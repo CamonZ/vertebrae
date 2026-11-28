@@ -7,7 +7,7 @@ use std::{collections::HashMap, sync::Mutex as TestMutex};
 use vertebrae_github::{
     CheckCancel, CheckOutcome, CheckRerun, CheckStatus, OpenPrSearchResult, PullRequestCheck,
     PullRequestChecks, PullRequestChecksBatch, PullRequestReviewThreads, RateLimitStatus, RepoRef,
-    ReviewThreadWrite,
+    ReviewThreadWrite, WrittenReviewThread,
 };
 
 fn check(id: &str, status: CheckStatus, job: Option<u64>) -> PullRequestCheck {
@@ -148,12 +148,19 @@ impl PrLookup for FakeLookup {
             .unwrap_or_else(|| Err(missing(repo.full_name())))
     }
 
-    async fn write_review_thread(&self, write: &ReviewThreadWrite) -> Result<String, GitHubError> {
+    async fn write_review_thread(
+        &self,
+        write: &ReviewThreadWrite,
+    ) -> Result<WrittenReviewThread, GitHubError> {
         self.record(format!("write {write:?}"));
         self.write_result
             .clone()
             .unwrap_or(Ok(()))
-            .map(|()| "PRRT_written".into())
+            .map(|()| WrittenReviewThread {
+                thread_id: "PRRT_written".into(),
+                comment_id: matches!(write, ReviewThreadWrite::Reply { .. })
+                    .then(|| "PRRC_written".into()),
+            })
     }
 }
 
@@ -479,7 +486,7 @@ async fn thread_writes_reach_github_once_and_invalidate_only_their_pr() {
     )
     .await
     .unwrap();
-    assert_eq!(written, "PRRT_written");
+    assert_eq!(written.thread_id, "PRRT_written");
     for number in [7, 8] {
         review_threads(&cache, &repo, number, false, &lookup)
             .await
@@ -569,7 +576,7 @@ async fn a_new_thread_for_another_pull_request_is_never_sent() {
     let written = write_review_thread(&cache, &demo(), 8, start("PR_kwDOsynthetic8"), &lookup)
         .await
         .unwrap();
-    assert_eq!(written, "PRRT_written");
+    assert_eq!(written.thread_id, "PRRT_written");
     // The check reuses the read the first attempt cached.
     assert_eq!(
         lookup

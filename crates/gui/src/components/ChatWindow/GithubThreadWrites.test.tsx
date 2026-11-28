@@ -13,7 +13,12 @@ import {
   waitFor,
   within,
 } from "@testing-library/react";
-import { useContext, useState, useSyncExternalStore } from "react";
+import {
+  useContext,
+  useState,
+  useSyncExternalStore,
+  type ReactNode,
+} from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   commands,
@@ -26,6 +31,7 @@ import { useChatStore } from "../../stores/chatStore";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
 import { SelectionDiscussionProvider } from "./SelectionDiscussionContext";
 import { InlineSelectionDiscussion } from "./SelectionDiscussionThread";
+import { SideDiscussions } from "./SideDiscussions";
 import { SelectionDiscussionContext } from "./selectionDiscussionState";
 import {
   SelectionDiscussions,
@@ -158,7 +164,10 @@ class World {
       return {
         outcome: {
           ok: true,
-          data: write.kind === "start" ? id : write.threadId,
+          data: {
+            threadId: write.kind === "start" ? id : write.threadId,
+            commentId: write.kind === "reply" ? id : null,
+          },
         },
         threads,
       };
@@ -191,12 +200,12 @@ function writesValue(threads: GithubReviewThread[]): GithubWritesValue {
     pr: { number: 7, url: PR_URL },
     viewer: VIEWER,
     threads: { ...world.pr(), threads },
-    port: (started) => ({
+    port: (posted) => ({
       scope: SCOPE,
       shown: () => world.pr(),
       send: (write) => world.send(write),
       reread: async () => world.pr(),
-      started,
+      posted,
     }),
   };
 }
@@ -207,6 +216,29 @@ function Probe() {
 }
 
 type Surface = "diff" | "rail";
+
+/** The side column's Discussions, with the PR's writes. */
+function ListedDiscussions() {
+  const threads = useSyncExternalStore(world.subscribe, world.snapshot);
+  return (
+    <GithubWritesContext.Provider value={writesValue(threads)}>
+      <SideDiscussions />
+    </GithubWritesContext.Provider>
+  );
+}
+
+/** Stands for Changes: each discussion drawn at its own lines. */
+function DrawnDiscussions() {
+  const threads = useSyncExternalStore(world.subscribe, world.snapshot);
+  const discussion = useContext(SelectionDiscussionContext)!;
+  return (
+    <GithubWritesContext.Provider value={writesValue(threads)}>
+      {discussion.threads.map((thread) => (
+        <InlineSelectionDiscussion key={thread.id} threadId={thread.id} />
+      ))}
+    </GithubWritesContext.Provider>
+  );
+}
 
 /** One thread in one surface; `line` stands for the shown comparison. */
 function ThreadSurface({ surface, line }: { surface: Surface; line: number }) {
@@ -251,7 +283,12 @@ function ThreadSurface({ surface, line }: { surface: Surface; line: number }) {
   );
 }
 
-function tree(surface: Surface, line = 1, onAttachGithub = vi.fn()) {
+function tree(
+  surface: Surface,
+  line = 1,
+  onAttachGithub = vi.fn(),
+  drawn: ReactNode = <DrawnDiscussions />
+) {
   return (
     <SelectionDiscussionProvider
       controller={controller}
@@ -277,6 +314,7 @@ function tree(surface: Surface, line = 1, onAttachGithub = vi.fn()) {
     >
       <Probe />
       <ThreadSurface surface={surface} line={line} />
+      {drawn}
     </SelectionDiscussionProvider>
   );
 }
@@ -559,25 +597,39 @@ describe.each<Surface>(["diff", "rail"])(
       expect(world.sends.map(({ kind }) => kind)).toEqual(["reply", "resolve"]);
     });
 
-    it("keeps the public reply and the private question apart through closing and a comparison switch", async () => {
+    it("keeps the card's reply, the discussion's reply and its question apart through closing and a comparison switch", async () => {
       const attach = vi.fn();
       const view = render(tree(surface, 1, attach));
       let card = await openCard(surface);
       await waitFor(() => expect(live.canAsk).toBe(true));
-      fireEvent.click(
-        within(card).getByRole("button", { name: "Discuss inline" })
+      await act(async () =>
+        fireEvent.click(
+          within(card).getByRole("button", { name: "Discuss privately" })
+        )
       );
-      const question = await screen.findByRole("textbox", {
-        name: "Ask about this GitHub thread",
+      // Drawn at its own lines, beside the card rather than inside it.
+      const discussion = await screen.findByTestId("selection-mini-thread");
+      expect(card).not.toContainElement(discussion);
+      const question = within(discussion).getByRole("textbox", {
+        name: "Ask about selected code",
       });
       fireEvent.change(question, { target: { value: "Is it idempotent?" } });
-      // Drafted from the discussion, posted only by its own action.
+      // Drafted from the discussion, posted only by its own action, apart
+      // from the card's own reply.
       fireEvent.click(
-        within(card).getByRole("button", { name: "Draft reply" })
+        within(discussion).getByRole("button", { name: "Reply on GitHub" })
       );
-      fireEvent.change(replyBox()!, { target: { value: "Yes: it is." } });
+      const discussionReply = () =>
+        screen.queryByRole("textbox", {
+          name: "Reply to alice on GitHub from this discussion",
+        });
+      fireEvent.change(discussionReply()!, {
+        target: { value: "Yes: it is." },
+      });
+      await draftReply(card, "From the card.");
 
-      // Esc in the reply closes the card; the drafts stay.
+      // Esc in the card's reply closes the card; every draft stays, and the
+      // discussion's reply stays in view without it.
       fireEvent.keyDown(replyBox()!, { key: "Escape" });
       await waitFor(() =>
         expect(
@@ -585,41 +637,193 @@ describe.each<Surface>(["diff", "rail"])(
         ).toBeNull()
       );
       view.rerender(tree(surface, 2, attach));
+      expect(discussionReply()).toHaveValue("Yes: it is.");
       card = await openCard(surface);
-      expect(replyBox()).toHaveValue("Yes: it is.");
-      if (
-        !screen.queryByRole("textbox", { name: "Ask about this GitHub thread" })
-      )
-        fireEvent.click(
-          within(card).getByRole("button", { name: "Show private discussion" })
-        );
-      expect(
-        screen.getByRole("textbox", { name: "Ask about this GitHub thread" })
-      ).toHaveValue("Is it idempotent?");
+      expect(replyBox()).toHaveValue("From the card.");
+      expect(question).toHaveValue("Is it idempotent?");
 
       fireEvent.click(
-        within(
-          screen.getByRole("region", { name: "Private discussion" })
-        ).getByRole("button", { name: "Send to main chat" })
+        within(discussion).getByRole("button", { name: "Send to main chat" })
       );
       expect(attach).toHaveBeenCalledTimes(1);
+      expect(attach.mock.calls[0][0]).toMatchObject({
+        githubThreadId: THREAD,
+        discussionId: live.threads[0].id,
+      });
       expect(world.sends).toEqual([]);
-      expect(replyBox()).toHaveValue("Yes: it is.");
 
       await act(async () =>
         fireEvent.click(
-          within(card).getByRole("button", { name: "Reply on GitHub" })
+          within(discussion).getByRole("button", { name: "Post reply" })
         )
       );
       expect(world.sends).toEqual([
         { kind: "reply", threadId: THREAD, body: "Yes: it is." },
       ]);
-      expect(
-        screen.getByRole("textbox", { name: "Ask about this GitHub thread" })
-      ).toHaveValue("Is it idempotent?");
+      expect(discussionReply()).toBeNull();
+      expect(replyBox()).toHaveValue("From the card.");
+      expect(question).toHaveValue("Is it idempotent?");
+      // Linked as the reply it posted, beside the thread it reads.
+      expect(live.threads[0].links).toEqual([
+        { kind: "context", threadId: THREAD, commentId: null },
+        { kind: "posted", threadId: THREAD, commentId: expect.any(String) },
+      ]);
     });
   }
 );
+
+describe("a discussion's reply from Discussions", () => {
+  it("shows the reply composer when the discussion asks for it, with the thread's card closed", async () => {
+    render(tree("diff", 1, vi.fn(), <ListedDiscussions />));
+    const card = await openCard("diff");
+    await waitFor(() => expect(live.canAsk).toBe(true));
+    await act(async () =>
+      fireEvent.click(
+        within(card).getByRole("button", { name: "Discuss privately" })
+      )
+    );
+    fireEvent.click(within(card).getByRole("button", { name: "Close thread" }));
+    expect(
+      screen.queryByRole("region", { name: /^GitHub thread from alice/ })
+    ).toBeNull();
+    act(() => live.reopen(null));
+
+    const row = await screen.findByRole("button", {
+      name: /^Discussion on .+, reads a GitHub thread$/,
+    });
+    fireEvent.keyDown(row, { key: "Enter" });
+    const discussion = await screen.findByTestId("selection-mini-thread");
+    fireEvent.click(
+      within(discussion).getByRole("button", { name: "Reply on GitHub" })
+    );
+    const box = within(discussion).getByRole("textbox", {
+      name: "Reply to alice on GitHub from this discussion",
+    });
+    expect(box).toBeVisible();
+    fireEvent.change(box, { target: { value: "Yes." } });
+    await act(async () =>
+      fireEvent.click(
+        within(discussion).getByRole("button", { name: "Post reply" })
+      )
+    );
+    expect(world.sends).toEqual([
+      { kind: "reply", threadId: THREAD, body: "Yes." },
+    ]);
+  });
+});
+
+describe("a discussion reading several GitHub threads", () => {
+  it("sends each thread it reads to the main chat with it, one attachment per thread", async () => {
+    world.threads = [
+      ...world.threads,
+      reviewThread("PRRT_other", {
+        path: "a",
+        line: 1,
+        author: "bob",
+        body: "And this?",
+      }),
+    ];
+    const attach = vi.fn();
+    render(tree("diff", 1, attach));
+    const card = await openCard("diff");
+    await waitFor(() => expect(live.canAsk).toBe(true));
+    await act(async () =>
+      fireEvent.click(
+        within(card).getByRole("button", { name: "Discuss privately" })
+      )
+    );
+    const { id } = live.threads[0];
+    await act(async () =>
+      live.link(id, [{ kind: "context", threadId: "PRRT_other" }])
+    );
+    act(() => live.attachThread(id, ""));
+    expect(
+      attach.mock.calls.map(([comment]) => [
+        comment.id,
+        comment.githubThreadId,
+        comment.discussionId,
+      ])
+    ).toEqual([
+      [`github-thread-${THREAD}-${id}`, THREAD, id],
+      [`github-thread-PRRT_other-${id}`, "PRRT_other", id],
+    ]);
+    expect(attach.mock.calls[1][0]).toMatchObject({
+      author: "bob",
+      comments: [{ author: "bob", body: "And this?" }],
+    });
+  });
+});
+
+describe("a discussion's link chips", () => {
+  it("shows one chip per thread, keeps what it posted in view, shows the thread, and stops reading on dismiss", async () => {
+    world.threads = [
+      ...world.threads,
+      reviewThread("PRRT_other", { path: "a", line: 1, author: "bob" }),
+    ];
+    render(tree("diff", 1));
+    const card = await openCard("diff");
+    await waitFor(() => expect(live.canAsk).toBe(true));
+    await act(async () =>
+      fireEvent.click(
+        within(card).getByRole("button", { name: "Discuss privately" })
+      )
+    );
+    const { id } = live.threads[0];
+    await act(async () =>
+      live.link(id, [
+        { kind: "posted", threadId: THREAD, commentId: "PRRC_reply" },
+        { kind: "context", threadId: "PRRT_other", commentId: null },
+      ])
+    );
+    const group = () =>
+      screen.getByRole("group", { name: "Linked GitHub threads" });
+    const labels = () =>
+      within(group())
+        .getAllByRole("button", { name: /thread/i })
+        .filter((button) => button.title === "Show the thread in Changes")
+        .map((button) => button.textContent);
+    // Reading a thread it replied to keeps the reply in view.
+    expect(labels()).toEqual([
+      "Reads thread by @alice · replied here",
+      "Reads thread by @bob",
+    ]);
+
+    fireEvent.click(
+      within(group()).getByRole("button", {
+        name: "Reads thread by @bob",
+      })
+    );
+    expect(live.reveal).toMatchObject({ githubThreadId: "PRRT_other" });
+
+    await act(async () =>
+      fireEvent.click(
+        within(group()).getByRole("button", {
+          name: "Stop reading the thread by @alice",
+        })
+      )
+    );
+    expect(commands.putReviewThread).toHaveBeenCalledWith("project-1", id, {
+      kind: "remove_link",
+      link: { kind: "context", threadId: THREAD, commentId: null },
+    });
+    // Provenance stays, still a way to the thread, but no longer dismissable.
+    expect(labels()).toEqual([
+      "Thread by @alice · replied here",
+      "Reads thread by @bob",
+    ]);
+    expect(
+      within(group()).queryByRole("button", {
+        name: "Stop reading the thread by @alice",
+      })
+    ).toBeNull();
+    fireEvent.click(
+      within(group()).getByRole("button", {
+        name: "Thread by @alice · replied here",
+      })
+    );
+    expect(live.reveal).toMatchObject({ githubThreadId: THREAD });
+  });
+});
 
 describe("Comment on GitHub from a line discussion", () => {
   const anchor = captureCodeSelection(
@@ -645,7 +849,9 @@ describe("Comment on GitHub from a line discussion", () => {
     );
   }
 
-  function lineTree() {
+  /** `headOid`: the PR head the lines are checked against. */
+  function lineTree(headOid = "1".repeat(40)) {
+    const writes = writesValue(world.threads);
     return (
       <SelectionDiscussionProvider
         controller={controller}
@@ -658,7 +864,9 @@ describe("Comment on GitHub from a line discussion", () => {
         onAttach={vi.fn()}
       >
         <Probe />
-        <GithubWritesContext.Provider value={writesValue(world.threads)}>
+        <GithubWritesContext.Provider
+          value={{ ...writes, threads: { ...writes.threads, headOid } }}
+        >
           <LineDiscussion />
         </GithubWritesContext.Provider>
       </SelectionDiscussionProvider>
@@ -699,7 +907,20 @@ describe("Comment on GitHub from a line discussion", () => {
     expect(button).toBeDisabled();
   });
 
-  it("starts a thread on a published line and moves the discussion under it", async () => {
+  it("says the PR head isn't fetched rather than asking to push when the check cannot run", async () => {
+    published("unavailable");
+    render(lineTree());
+    const button = await startDiscussion();
+    await waitFor(() =>
+      expect(button).toHaveAttribute(
+        "title",
+        "Can’t check these lines against PR #7: its commits aren’t in this worktree yet · fetch them, or reopen Changes"
+      )
+    );
+    expect(button).toBeDisabled();
+  });
+
+  it("starts a thread on a published line and links the discussion to it, where it stays", async () => {
     published("open");
     render(lineTree());
     const button = await startDiscussion();
@@ -720,11 +941,11 @@ describe("Comment on GitHub from a line discussion", () => {
     );
     // A failed post leaves the discussion on its lines, its draft kept.
     expect(box).toHaveValue("Should this retry?");
-    expect(live.threads[0].githubThreadId).toBeNull();
+    expect(live.threads[0].links).toEqual([]);
     expect(commands.putReviewThread).not.toHaveBeenCalledWith(
       "project-1",
       id,
-      expect.objectContaining({ kind: "github_thread" })
+      expect.objectContaining({ kind: "add_links" })
     );
 
     await act(async () =>
@@ -740,13 +961,90 @@ describe("Comment on GitHub from a line discussion", () => {
       body: "Should this retry?",
     });
     const started = world.threads.at(-1)!.id;
+    const links = [
+      { kind: "posted", threadId: started, commentId: null },
+      { kind: "context", threadId: started, commentId: null },
+    ];
     expect(commands.putReviewThread).toHaveBeenCalledWith("project-1", id, {
-      kind: "github_thread",
-      githubThreadId: started,
+      kind: "add_links",
+      links,
     });
-    // The same discussion, now under the new thread.
+    // The same discussion, still on its own lines, now linked to the thread
+    // it posted and reading it from its next turn.
     expect(live.threads).toHaveLength(1);
-    expect(live.threads[0]).toMatchObject({ id, githubThreadId: started });
+    expect(live.threads[0]).toMatchObject({ id, links });
+    expect(live.threads[0].anchor.startLine).toBe(1);
+  });
+
+  it("offers Link discussion when GitHub took the comment but the link failed, and links once without posting again", async () => {
+    published("open");
+    const view = render(lineTree());
+    const button = await startDiscussion();
+    await waitFor(() => expect(button).toBeEnabled());
+    const id = live.threads[0].id;
+    fireEvent.click(button);
+    fireEvent.change(
+      screen.getByRole("textbox", { name: "Comment on GitHub" }),
+      {
+        target: { value: "Should this retry?" },
+      }
+    );
+    const saves = () =>
+      vi
+        .mocked(commands.putReviewThread)
+        .mock.calls.filter(([, , update]) => update.kind === "add_links");
+    vi.mocked(commands.putReviewThread).mockResolvedValueOnce({
+      status: "error",
+      error: "catalog unavailable",
+    } as never);
+    await act(async () =>
+      fireEvent.click(screen.getByRole("button", { name: "Post comment" }))
+    );
+    expect(world.sends).toHaveLength(1);
+    const alert = screen.getByRole("alert");
+    expect(alert).toHaveTextContent(
+      "Comment posted on GitHub. The discussion isn’t linked to it."
+    );
+    // Nothing offers to post it again.
+    expect(screen.queryByRole("button", { name: "Retry comment" })).toBeNull();
+    expect(live.threads[0].links).toEqual([]);
+    expect(saves()).toHaveLength(1);
+
+    // A new PR head the worktree has not fetched: the lines can't be checked
+    // now, yet the posted comment is still offered Link discussion, and no
+    // draft is said to be kept.
+    view.rerender(lineTree("3".repeat(40)));
+    await waitFor(() =>
+      expect(
+        screen.getByRole("button", { name: "Comment on GitHub" })
+      ).toHaveAttribute(
+        "title",
+        "Can’t check these lines against PR #7: its commits aren’t in this worktree yet · fetch them, or reopen Changes"
+      )
+    );
+    expect(
+      screen.queryByRole("textbox", { name: "Comment on GitHub" })
+    ).toBeNull();
+    expect(screen.queryByText(/draft is kept/)).toBeNull();
+    await act(async () =>
+      fireEvent.click(
+        within(screen.getByRole("alert")).getByRole("button", {
+          name: "Link discussion",
+        })
+      )
+    );
+    expect(saves()).toHaveLength(2);
+    expect(saves()[1]).toEqual(saves()[0]);
+    expect(world.sends).toHaveLength(1);
+    expect(screen.queryByRole("alert")).toBeNull();
+    const started = world.threads.at(-1)!.id;
+    expect(live.threads[0]).toMatchObject({
+      id,
+      links: [
+        { kind: "posted", threadId: started, commentId: null },
+        { kind: "context", threadId: started, commentId: null },
+      ],
+    });
   });
 });
 

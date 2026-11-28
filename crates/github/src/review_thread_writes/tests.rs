@@ -144,18 +144,26 @@ async fn reply_resolve_and_reopen_send_one_mutation_each() {
         let client = client.clone();
         async move { client.write_review_thread(&token(), &write).await }
     };
+    // A reply answers the comment GitHub posted, so its link needs no read.
     assert_eq!(
         write(reply("Fixed in abc123.")).await.unwrap(),
-        "PRRT_synthetic1"
+        WrittenReviewThread {
+            thread_id: "PRRT_synthetic1".into(),
+            comment_id: Some("PRRC_new".into()),
+        }
     );
     let thread_id = "PRRT_synthetic1".to_string();
+    let thread = WrittenReviewThread {
+        thread_id: thread_id.clone(),
+        comment_id: None,
+    };
     assert_eq!(
         write(ReviewThreadWrite::Resolve {
             thread_id: thread_id.clone()
         })
         .await
         .unwrap(),
-        thread_id
+        thread
     );
     assert_eq!(
         write(ReviewThreadWrite::Reopen {
@@ -163,7 +171,7 @@ async fn reply_resolve_and_reopen_send_one_mutation_each() {
         })
         .await
         .unwrap(),
-        thread_id
+        thread
     );
 }
 
@@ -203,7 +211,8 @@ async fn a_new_thread_is_published_on_the_pull_request_github_names() {
         .write_review_thread(&token(), &start(Some(12), 14))
         .await
         .unwrap();
-    assert_eq!(id, "PRRT_started");
+    assert_eq!(id.thread_id, "PRRT_started");
+    assert_eq!(id.comment_id, None);
     // The pull request's node ID comes with the write: one request only.
     assert_eq!(server.received_requests().await.unwrap().len(), 1);
 }

@@ -13,10 +13,15 @@ import {
 } from "../../stores/chatStore";
 import {
   anchorNotice,
+  contextThreads,
   selectionLabel,
   type CodeSelection,
+  type DiscussionLink,
   type DiscussionState,
 } from "./selectionDiscussions";
+import { Chip } from "../atoms/Chip";
+import { useGithubWrites } from "./workspace/githubReview/threadWritesContext";
+import { authorOf } from "./workspace/githubReview/model";
 import { ChatTranscript } from "./ChatMessages";
 import { collapseTurns, earlierTurnsLabel } from "./discussionTurns";
 import {
@@ -100,7 +105,8 @@ export function MiniThread({
     setQuestionState(text);
     discussion.setDraft(thread.id, text);
   };
-  const github = thread.githubThreadId !== null;
+  // It reads GitHub threads: Send to main chat sends it with the thread.
+  const github = contextThreads(thread).length > 0;
   const composerRef = useRef<HTMLTextAreaElement>(null);
   useKeepFocus(composerRef);
   const thinkingStyle = useUIStore((state) => state.thinkingIndicatorStyle);
@@ -169,7 +175,7 @@ export function MiniThread({
       ref={cardRef}
       className="selection-mini-thread"
       data-private={github ? "" : undefined}
-      aria-label={github ? "Private discussion" : "Selection discussion"}
+      aria-label="Selection discussion"
       data-testid="selection-mini-thread"
       // Esc closes this thread, not the chat workspace around it.
       {...{ [OWNS_ESCAPE_ATTRIBUTE]: "" }}
@@ -188,7 +194,6 @@ export function MiniThread({
       }}
       onClick={(event) => {
         if (
-          github ||
           thread.status.kind !== "inline" ||
           event.currentTarget.ownerDocument.getSelection()?.isCollapsed ===
             false ||
@@ -200,34 +205,27 @@ export function MiniThread({
       }}
     >
       <header className="selection-mini-header">
-        {github ? (
-          <span className="selection-mini-private">
-            <LockGlyph />
-            <span>Private discussion</span>
-          </span>
-        ) : (
-          <button
-            type="button"
-            className="selection-mini-anchor"
-            disabled={thread.status.kind !== "inline"}
-            aria-label={`Highlight selected code: ${selectionLabel(thread.anchor)}`}
-            title="Highlight selected code"
-            onClick={() => discussion.select(thread.anchor)}
+        <button
+          type="button"
+          className="selection-mini-anchor"
+          disabled={thread.status.kind !== "inline"}
+          aria-label={`Highlight selected code: ${selectionLabel(thread.anchor)}`}
+          title="Highlight selected code"
+          onClick={() => discussion.select(thread.anchor)}
+        >
+          <svg
+            width="16"
+            height="16"
+            viewBox="0 0 24 24"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            aria-hidden="true"
           >
-            <svg
-              width="16"
-              height="16"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="1.5"
-              aria-hidden="true"
-            >
-              <path d="m8 8-4 4 4 4m8-8 4 4-4 4m-3-10-2 20" />
-            </svg>
-            <span>{selectionLabel(thread.anchor)}</span>
-          </button>
-        )}
+            <path d="m8 8-4 4 4 4m8-8 4 4-4 4m-3-10-2 20" />
+          </svg>
+          <span>{selectionLabel(thread.anchor)}</span>
+        </button>
         <span className="selection-mini-badge">Read only</span>
         {notice && (
           <span className="selection-mini-outdated" role="status">
@@ -287,6 +285,7 @@ export function MiniThread({
           </svg>
         </button>
       </header>
+      <DiscussionLinks thread={thread} discussion={discussion} />
       {code}
       {thread.status.kind !== "inline" &&
         thread.status.kind !== "unreadable" && (
@@ -346,15 +345,13 @@ export function MiniThread({
         <textarea
           ref={composerRef}
           {...focusKeepProps}
-          aria-label={
-            github ? "Ask about this GitHub thread" : "Ask about selected code"
-          }
+          aria-label="Ask about selected code"
           value={question}
           onChange={(event) => setQuestion(event.target.value)}
           rows={3}
           placeholder={
             github && !session?.messages.length
-              ? "Ask privately about this thread…"
+              ? "Ask privately about these lines and the thread…"
               : "Ask a follow-up question…"
           }
           onKeyDown={(event) => {
@@ -404,6 +401,78 @@ export function MiniThread({
 }
 
 const NO_MESSAGES: never[] = [];
+
+/**
+ * What a discussion posted to one thread, as the chip's suffix: it started
+ * the thread, or replied (once or more).
+ */
+function postedNote(links: readonly DiscussionLink[]): string | null {
+  const posted = links.filter((link) => link.kind === "posted");
+  if (posted.some((link) => !link.commentId)) return "started here";
+  const replies = posted.length;
+  if (replies === 0) return null;
+  return replies === 1 ? "replied here" : `replied here ×${replies}`;
+}
+
+/**
+ * A discussion's links, as one chip per GitHub thread under its header,
+ * each showing the thread in Changes: "Reads thread by @x" (its comments go
+ * into every turn; × stops that) or "Thread by @x" once it no longer reads
+ * it, with what the discussion posted there ("· replied here").
+ */
+function DiscussionLinks({
+  thread,
+  discussion,
+}: {
+  thread: DiscussionState["threads"][number];
+  discussion: DiscussionValue;
+}) {
+  const writes = useGithubWrites();
+  const byThread = new Map<string, DiscussionLink[]>();
+  for (const link of thread.links)
+    byThread.set(link.threadId, [...(byThread.get(link.threadId) ?? []), link]);
+  if (byThread.size === 0) return null;
+  const author = (threadId: string) => {
+    const github = writes?.threads.threads.find(({ id }) => id === threadId);
+    return github ? `@${authorOf(github.comments[0])}` : "a GitHub user";
+  };
+  return (
+    <div
+      className="selection-mini-links"
+      role="group"
+      aria-label="Linked GitHub threads"
+    >
+      <LockGlyph />
+      {[...byThread].map(([threadId, links]) => {
+        const context = links.find((link) => link.kind === "context");
+        const note = postedNote(links);
+        const label = (
+          <button
+            type="button"
+            className="selection-mini-link"
+            title="Show the thread in Changes"
+            onClick={() => discussion.revealGithub(threadId)}
+          >
+            {context ? "Reads thread" : "Thread"} by {author(threadId)}
+            {note && ` · ${note}`}
+          </button>
+        );
+        return context ? (
+          <Chip
+            key={threadId}
+            variant="input"
+            dismissLabel={`Stop reading the thread by ${author(threadId)}`}
+            onDismiss={() => void discussion.unlink(thread.id, context)}
+          >
+            {label}
+          </Chip>
+        ) : (
+          <Chip key={threadId}>{label}</Chip>
+        );
+      })}
+    </div>
+  );
+}
 
 /** Marks what stays in Vertebrae, never posted to GitHub. */
 export function LockGlyph() {

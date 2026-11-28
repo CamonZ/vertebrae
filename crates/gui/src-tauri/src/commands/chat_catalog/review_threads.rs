@@ -1,6 +1,9 @@
 use super::*;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
+mod links;
+pub use links::*;
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "UPPERCASE")]
 pub enum ReviewThreadSide {
@@ -57,8 +60,12 @@ pub struct ReviewThreadInput {
     pub outdated_noted: bool,
     #[serde(alias = "origin_kind")]
     pub origin_kind: ReviewThreadOrigin,
+    /// A local origin identity (a full-file discussion's `full-file:` key);
+    /// never a GitHub thread, which is a link.
     #[serde(alias = "origin_ref")]
     pub origin_ref: Option<String>,
+    #[serde(default)]
+    pub links: Vec<ReviewThreadLink>,
 }
 
 impl ReviewThreadInput {
@@ -79,6 +86,7 @@ impl ReviewThreadInput {
             "outdated_noted": self.outdated_noted,
             "origin_kind": self.origin_kind,
             "origin_ref": self.origin_ref,
+            "links": self.links.into_iter().map(ReviewThreadLink::into_wire).collect::<Vec<_>>(),
             "deleted": false,
         })
     }
@@ -461,11 +469,14 @@ pub enum ReviewThreadUpdate {
     Anchor {
         anchor: ReviewThreadInput,
     },
-    /// A line discussion was posted to GitHub as this new review thread: it
-    /// is drawn with that thread from now on, keeping its history.
-    GithubThread {
-        #[serde(rename = "githubThreadId")]
-        github_thread_id: String,
+    /// Adds links (a thread read as context, or a thread or reply the
+    /// discussion posted); one already there is kept once.
+    AddLinks {
+        links: Vec<ReviewThreadLink>,
+    },
+    /// Removes one link; an absent link is no change.
+    RemoveLink {
+        link: ReviewThreadLink,
     },
 }
 
@@ -483,7 +494,10 @@ fn edit_review_thread(
 ) -> Result<Option<Value>, CommandError> {
     let Some(record) = current else {
         return match update {
-            ReviewThreadUpdate::Anchor { anchor } => Ok(Some(anchor.into_wire())),
+            ReviewThreadUpdate::Anchor { mut anchor } => {
+                anchor.links = merged_links(&[], anchor.links).map_err(link_error)?;
+                Ok(Some(anchor.into_wire()))
+            }
             _ => Err(thread_error("Review thread was not found.")),
         };
     };
@@ -503,23 +517,10 @@ fn edit_review_thread(
         ReviewThreadUpdate::Anchor { .. } => {
             return Err(thread_error("The captured review anchor is immutable."));
         }
-        ReviewThreadUpdate::GithubThread { github_thread_id } => {
-            if !valid_github_thread_id(&github_thread_id) {
-                return Err(thread_error("That is not a GitHub review thread ID."));
-            }
-            let origin = format!("{GITHUB_THREAD_ORIGIN}{github_thread_id}");
-            match &stored.origin_ref {
-                Some(current) if *current == origin => {}
-                None if stored.home_kind == ReviewThreadHome::Worktree => {
-                    stored.origin_ref = Some(origin);
-                }
-                _ => {
-                    return Err(thread_error(
-                        "Only a line discussion in Changes can move under a GitHub thread.",
-                    ))
-                }
-            }
+        ReviewThreadUpdate::AddLinks { links } => {
+            stored.links = merged_links(&stored.links, links).map_err(link_error)?;
         }
+        ReviewThreadUpdate::RemoveLink { link } => stored.links.retain(|kept| *kept != link),
     }
     Ok((stored != previous).then(|| stored.into_wire()))
 }
@@ -568,6 +569,10 @@ fn thread_error(message: &str) -> CommandError {
     CommandError {
         message: message.into(),
     }
+}
+
+fn link_error(error: ReviewThreadLinkError) -> CommandError {
+    thread_error(error.message())
 }
 
 pub(super) struct ThreadWrite {
@@ -687,399 +692,4 @@ async fn write_thread(
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use vertebrae_sacrum_client::SacrumConfig;
-    use wiremock::{matchers, Mock, MockServer, ResponseTemplate};
-
-    #[test]
-    fn thread_ipc_uses_camel_case_and_maps_explicit_nulls_to_sacrum() {
-        let ipc = json!({
-            "parentChatId": "chat",
-            "path": "file.rs",
-            "side": "LEFT",
-            "homeKind": "tool_call",
-            "toolUseId": "tool-call",
-            "originalCommitId": "abc",
-            "originalBlobId": "def",
-            "originalStartLine": 1,
-            "originalLine": 2,
-            "startLine": null,
-            "line": null,
-            "status": "outdated",
-            "outdatedNoted": true,
-            "originKind": "local",
-            "originRef": null,
-        });
-
-        let input: ReviewThreadInput = serde_json::from_value(ipc.clone()).unwrap();
-        let wire = input.into_wire();
-
-        assert_eq!(
-            wire,
-            json!({
-                "parent_chat_id": "chat",
-                "path": "file.rs",
-                "side": "LEFT",
-                "home_kind": "tool_call",
-                "tool_use_id": "tool-call",
-                "original_commit_id": "abc",
-                "original_blob_id": "def",
-                "original_start_line": 1,
-                "original_line": 2,
-                "start_line": null,
-                "line": null,
-                "status": "outdated",
-                "outdated_noted": true,
-                "origin_kind": "local",
-                "origin_ref": null,
-                "deleted": false,
-            })
-        );
-
-        let decoded: ReviewThreadInput = serde_json::from_value(wire).unwrap();
-        assert_eq!(serde_json::to_value(decoded).unwrap(), ipc);
-    }
-
-    #[test]
-    fn edits_only_live_thread_positions_and_notes() {
-        let anchor = ReviewThreadInput {
-            parent_chat_id: "parent".into(),
-            path: "file.rs".into(),
-            side: ReviewThreadSide::Right,
-            home_kind: ReviewThreadHome::Worktree,
-            tool_use_id: None,
-            original_commit_id: "commit".into(),
-            original_blob_id: "blob".into(),
-            original_start_line: 1,
-            original_line: 2,
-            start_line: Some(1),
-            line: Some(2),
-            status: ReviewThreadStatus::Open,
-            outdated_noted: false,
-            origin_kind: ReviewThreadOrigin::Local,
-            origin_ref: None,
-        };
-        let position = |start_line, line| ReviewThreadUpdate::Position {
-            position: ReviewThreadPosition {
-                status: ReviewThreadStatus::Open,
-                start_line,
-                line,
-            },
-        };
-        let mut record = Record::default();
-        record.remote.payload = anchor.clone().into_wire();
-        assert!(
-            edit_review_thread(Some(&record), position(Some(1), Some(2)))
-                .unwrap()
-                .is_none()
-        );
-        assert_eq!(
-            edit_review_thread(None, ReviewThreadUpdate::OutdatedNote)
-                .unwrap_err()
-                .message,
-            "Review thread was not found."
-        );
-        assert_eq!(
-            edit_review_thread(Some(&record), ReviewThreadUpdate::Anchor { anchor })
-                .unwrap_err()
-                .message,
-            "The captured review anchor is immutable."
-        );
-
-        record.remote.payload = edit_review_thread(Some(&record), ReviewThreadUpdate::OutdatedNote)
-            .unwrap()
-            .unwrap();
-        assert!(
-            edit_review_thread(Some(&record), ReviewThreadUpdate::OutdatedNote)
-                .unwrap()
-                .is_none()
-        );
-        let moved = edit_review_thread(Some(&record), position(Some(4), Some(5)))
-            .unwrap()
-            .unwrap();
-        assert_eq!(moved["start_line"], 4);
-        assert_eq!(moved["line"], 5);
-        assert_eq!(moved["original_start_line"], 1);
-        assert_eq!(moved["outdated_noted"], true);
-
-        let id = Uuid::new_v4();
-        let mut catalog = Catalog::default();
-        *catalog.upsert("project", &EntityKey::Thread(ThreadId(id))) = record.clone();
-        assert!(thread_views(&catalog, "project")[&id]
-            .checkout_path
-            .is_none());
-        catalog
-            .anchor_checkouts
-            .entry("project".into())
-            .or_default()
-            .insert(id, "/checkout".into());
-        assert_eq!(
-            thread_views(&catalog, "project")[&id]
-                .checkout_path
-                .as_deref(),
-            Some("/checkout")
-        );
-
-        let before = thread_changes(&catalog, "project");
-        assert_eq!(
-            shared_thread_notification(&before, &catalog, "project", id),
-            Some(before.visible.get(&id).cloned())
-        );
-        catalog
-            .upsert("project", &EntityKey::Thread(ThreadId(id)))
-            .remote
-            .payload["deleted"] = json!(true);
-        assert_eq!(
-            shared_thread_notification(&before, &catalog, "project", id),
-            None
-        );
-        let after = thread_changes(&catalog, "project");
-        assert_eq!(
-            shared_thread_notification(&after, &catalog, "project", id),
-            Some(None)
-        );
-
-        // Posting a line discussion moves it under its new GitHub thread,
-        // once; it never moves again, and a tool call's discussion never does.
-        let github = |id: &str| ReviewThreadUpdate::GithubThread {
-            github_thread_id: id.into(),
-        };
-        let posted = edit_review_thread(Some(&record), github("PRRT_kwDOAbc"))
-            .unwrap()
-            .unwrap();
-        assert_eq!(posted["origin_ref"], "github-thread:PRRT_kwDOAbc");
-        assert_eq!(posted["original_blob_id"], "blob");
-        let mut moved_record = record.clone();
-        moved_record.remote.payload = posted;
-        assert!(
-            edit_review_thread(Some(&moved_record), github("PRRT_kwDOAbc"))
-                .unwrap()
-                .is_none()
-        );
-        assert!(edit_review_thread(Some(&moved_record), github("PRRT_other")).is_err());
-        assert!(edit_review_thread(Some(&record), github("not a node id")).is_err());
-        let mut tool_record = record.clone();
-        tool_record.remote.payload["home_kind"] = json!("tool_call");
-        assert!(edit_review_thread(Some(&tool_record), github("PRRT_kwDOAbc")).is_err());
-
-        record.remote.payload["deleted"] = json!(true);
-        assert_eq!(
-            edit_review_thread(Some(&record), ReviewThreadUpdate::OutdatedNote)
-                .unwrap_err()
-                .message,
-            "Review thread has been deleted."
-        );
-        record.remote.payload = json!({});
-        assert_eq!(
-            edit_review_thread(Some(&record), ReviewThreadUpdate::OutdatedNote)
-                .unwrap_err()
-                .message,
-            "The saved review thread is corrupt."
-        );
-    }
-
-    #[test]
-    fn cdc_deduplication_follows_the_cache_and_is_bounded_to_one_observer() {
-        let key = ("/test-catalog".into(), "project".into(), Uuid::new_v4());
-        let mut observed = RecentThreadRevisions::default();
-        assert!(observed.apply(key.clone(), 2, Some(2), || Ok(())).unwrap());
-        assert!(!observed
-            .apply(key.clone(), 2, Some(2), || panic!(
-                "duplicate must not merge"
-            ))
-            .unwrap());
-        assert!(!observed
-            .apply(key.clone(), 1, Some(2), || panic!(
-                "stale event must not merge"
-            ))
-            .unwrap());
-        assert!(observed.apply(key.clone(), 2, None, || Ok(())).unwrap());
-        assert!(observed.apply(key.clone(), 2, Some(1), || Ok(())).unwrap());
-        assert!(RecentThreadRevisions::default()
-            .apply(key, 2, Some(2), || Ok(()))
-            .unwrap());
-        for revision in 0..RECENT_THREAD_REVISIONS as u64 {
-            let key = ("/test-catalog".into(), "project".into(), Uuid::new_v4());
-            assert!(observed.apply(key, revision, None, || Ok(())).unwrap());
-        }
-        assert_eq!(observed.0.len(), RECENT_THREAD_REVISIONS);
-    }
-
-    #[test]
-    fn replayed_cdc_recreates_a_reset_catalog_in_the_same_observer() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("catalog.json");
-        let id = Uuid::new_v4();
-        let entity = EntityKey::Thread(ThreadId(id));
-        let key = (path.clone(), "project".into(), id);
-        let mut observed = RecentThreadRevisions::default();
-
-        for (iteration, expected) in [true, false, true].into_iter().enumerate() {
-            if iteration == 2 {
-                fs::remove_file(&path).unwrap();
-            }
-            let mut catalog = load(&path).unwrap();
-            let revision = catalog
-                .record("project", &entity)
-                .map(|record| record.remote.revision);
-            let applied = observed
-                .apply(key.clone(), 2, revision, || {
-                    apply_entry(
-                        &mut catalog,
-                        &path,
-                        "project",
-                        Entry {
-                            id: entity.clone(),
-                            revision: 2,
-                            payload: json!({"deleted": true}),
-                        },
-                    )?;
-                    Ok(())
-                })
-                .unwrap();
-            assert_eq!(applied, expected);
-            assert_eq!(
-                load(&path)
-                    .unwrap()
-                    .record("project", &entity)
-                    .unwrap()
-                    .remote
-                    .revision,
-                2
-            );
-        }
-    }
-
-    #[tokio::test]
-    async fn only_an_acknowledged_tombstone_releases_an_anchor() {
-        let directory = tempfile::tempdir().unwrap();
-        let repo = git2::Repository::init(directory.path()).unwrap();
-        let project_directory = tempfile::tempdir().unwrap();
-        let other_repo = git2::Repository::init(project_directory.path()).unwrap();
-        let id = Uuid::new_v4();
-        let name = format!("refs/vertebrae/threads/{id}");
-        let blob = repo.blob(b"selected\n").unwrap();
-        repo.reference(&name, blob, false, "fixture anchor")
-            .unwrap();
-
-        other_repo
-            .reference(
-                &name,
-                other_repo.blob(b"other repository").unwrap(),
-                false,
-                "fixture",
-            )
-            .unwrap();
-        let mut catalog = Catalog::default();
-        let key = EntityKey::Thread(ThreadId(id));
-        catalog
-            .anchor_repositories
-            .entry("project".into())
-            .or_default()
-            .insert(id, repo.commondir().to_path_buf());
-        catalog
-            .anchor_checkouts
-            .entry("project".into())
-            .or_default()
-            .insert(id, "/linked-checkout".into());
-        let catalog_path = project_directory.path().join("catalog.json");
-        catalog.upsert("project", &key).desired = Some(json!({"deleted": true}));
-        recover_anchor_cleanup(&mut catalog, "project", &catalog_path).await;
-        assert_eq!(repo.refname_to_id(&name).unwrap(), blob);
-
-        let mut catalog = storage::decode(&storage::encode(&catalog).unwrap()).unwrap();
-        assert_eq!(catalog.anchor_checkouts["project"][&id], "/linked-checkout");
-        catalog.upsert("project", &key).remote.payload = json!({"deleted": true});
-        recover_anchor_cleanup(&mut catalog, "project", &catalog_path).await;
-        assert!(repo.find_reference(&name).is_err());
-        assert!(other_repo.find_reference(&name).is_ok());
-        let saved = load(&catalog_path).unwrap();
-        assert!(saved.anchor_repositories.is_empty());
-        assert!(saved.anchor_checkouts.is_empty());
-    }
-
-    #[tokio::test]
-    async fn recovery_restores_paginated_threads_and_ignores_stale_or_duplicate_events() {
-        let live = Uuid::new_v4();
-        let deleted = Uuid::new_v4();
-        let server = MockServer::start().await;
-        Mock::given(matchers::method("POST"))
-            .respond_with(move |request: &wiremock::Request| {
-                let body: Value = serde_json::from_slice(&request.body).unwrap();
-                let query = body["query"].as_str().unwrap();
-                if query.contains("chatCatalog(") {
-                    return ResponseTemplate::new(200).set_body_json(json!({
-                        "data": {"chatCatalog": {"entries": [], "nextCursor": null}}
-                    }));
-                }
-
-                assert!(query.contains("reviewThreads(") && query.contains("$after:Uuid4"));
-                let (id, cursor, deleted) = match body["variables"]["after"].as_str() {
-                    None => (live, Some(live), false),
-                    Some(cursor) if cursor == live.to_string() => (deleted, None, true),
-                    _ => panic!("unexpected reviewThreads cursor"),
-                };
-                ResponseTemplate::new(200).set_body_json(json!({
-                    "data": {"reviewThreads": {"entries": [{
-                        "threadId": id,
-                        "revision": 2,
-                        "payload": {"parent_chat_id": "parent", "deleted": deleted}
-                    }], "nextCursor": cursor}}
-                }))
-            })
-            .expect(3)
-            .mount(&server)
-            .await;
-
-        let client = GraphqlClient::new(SacrumConfig {
-            base_url: server.uri(),
-            api_token: "fixture".into(),
-            project_id: "project".into(),
-        });
-        let dir = tempfile::tempdir().unwrap();
-        let path = dir.path().join("catalog.json");
-        let mut catalog = load(&path).unwrap();
-
-        exchange(&client, "project", "machine", &mut catalog, &path)
-            .await
-            .unwrap();
-
-        let mut recovered = load(&path).unwrap();
-        let live = EntityKey::Thread(ThreadId(live));
-        let deleted = EntityKey::Thread(ThreadId(deleted));
-        assert_eq!(
-            recovered.record("project", &live).unwrap().remote.revision,
-            2
-        );
-        assert!(recovered.record("project", &deleted).unwrap().tombstoned());
-
-        let before = fs::read(&path).unwrap();
-        for (id, revision) in [(live.clone(), 1), (live, 2), (deleted.clone(), 3)] {
-            assert!(!apply_entry(
-                &mut recovered,
-                &path,
-                "project",
-                Entry {
-                    id,
-                    revision,
-                    payload: json!({"parent_chat_id": "parent", "deleted": false, "path": "stale"}),
-                },
-            )
-            .unwrap());
-        }
-        assert_eq!(fs::read(&path).unwrap(), before);
-
-        enqueue_entity(
-            &mut recovered,
-            "project",
-            &deleted,
-            json!({"deleted": false}),
-        );
-        assert!(recovered
-            .record("project", &deleted)
-            .unwrap()
-            .desired
-            .is_none());
-    }
-}
+mod tests;

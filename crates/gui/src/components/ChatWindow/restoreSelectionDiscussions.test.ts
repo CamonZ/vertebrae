@@ -5,7 +5,7 @@ import { commands, type ReviewThread } from "../../bindings";
 import type { ChatSession } from "../../stores/chatStore";
 import { parsePatch } from "../thread/toolChange/diffLineMapper";
 import {
-  githubThreadOf,
+  savedLinks,
   readSavedDiscussion,
   placeWorktreeDiscussions,
 } from "./restoreSelectionDiscussions";
@@ -94,7 +94,12 @@ it("loads only readable anchors from the saved checkout and attaches their sessi
   const saved = (
     await Promise.all(
       rows.map((row) =>
-        readSavedDiscussion(row, { worktreePath: "/checkout", parentChatId: "main" }, sessions, snippets)
+        readSavedDiscussion(
+          row,
+          { worktreePath: "/checkout", parentChatId: "main" },
+          sessions,
+          snippets
+        )
       )
     )
   ).filter((record) => record !== null);
@@ -149,22 +154,33 @@ it("loads only readable anchors from the saved checkout and attaches their sessi
   expect(controller.getSnapshot().threads).toEqual(restored);
 });
 
-it("restores a GitHub thread's discussion with its thread, wherever the diff has its lines", () =>
+it("restores a linked discussion at its own lines, with its links", () =>
   hegel.test(
     (tc) => {
-      const originRef = tc.draw(
+      const originRef = tc.draw(gs.sampledFrom([null, "full-file:null"]));
+      const links = tc.draw(
         gs.sampledFrom([
-          null,
-          "full-file:null",
-          "github-thread:PRRT_kwDOsynthetic1",
-          "github-thread:",
+          undefined,
+          [],
+          [{ kind: "context" as const, threadId: "PRRT_kwDOsynthetic1" }],
+          [
+            { kind: "context" as const, threadId: "PRRT_kwDOsynthetic1" },
+            {
+              kind: "posted" as const,
+              threadId: "PRRT_kwDOsynthetic1",
+              commentId: "PRRC_kwDOsynthetic2",
+            },
+          ],
         ])
       );
       const status = tc.draw(gs.sampledFrom(["open", "outdated"] as const));
       const shown = tc.draw(gs.booleans());
       const row = thread("saved", "RIGHT");
       const record = {
-        thread: { ...row, payload: { ...row.payload, originRef, status } },
+        thread: {
+          ...row,
+          payload: { ...row.payload, originRef, status, links },
+        },
         home: { kind: "worktree" } as const,
         sessionId: null,
         code: "after",
@@ -178,22 +194,13 @@ it("restores a GitHub thread's discussion with its thread, wherever the diff has
         files,
         wholeBranch: false,
       });
-      const githubThreadId = githubThreadOf(originRef);
-      expect(restored.githubThreadId).toBe(githubThreadId);
-      expect(githubThreadId).toBe(
-        originRef === "github-thread:PRRT_kwDOsynthetic1"
-          ? "PRRT_kwDOsynthetic1"
-          : null
+      expect(restored.links).toEqual(
+        (links ?? []).map((link) => ({ commentId: null, ...link }))
       );
-      // GitHub places it: never detached or outdated by its own anchor.
+      expect(savedLinks({ links })).toEqual(restored.links);
+      // Its links never place it: its own anchor does.
       expect(restored.status.kind).toBe(
-        githubThreadId !== null
-          ? "inline"
-          : status === "outdated"
-            ? "outdated"
-            : shown
-              ? "inline"
-              : "detached"
+        status === "outdated" ? "outdated" : shown ? "inline" : "detached"
       );
     },
     { testCases: 100 }

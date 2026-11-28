@@ -1,5 +1,11 @@
 import { useCallback, useEffect, useRef } from "react";
-import { commands, events, type ReviewThread, type ReviewMappingRequest } from "../../bindings";
+import {
+  commands,
+  events,
+  type ReviewThread,
+  type ReviewThreadLink,
+  type ReviewMappingRequest,
+} from "../../bindings";
 import { unwrapCommand } from "../../query/commandResult";
 import { useChatStore } from "../../stores/chatStore";
 import {
@@ -11,6 +17,7 @@ import {
   matchesDiscussion,
   placeWorktreeDiscussions,
   readSavedDiscussion,
+  savedLinks,
 } from "./restoreSelectionDiscussions";
 import { reviewLocation, reviewRange, unwrapAnchor } from "./reviewAnchors";
 import {
@@ -20,7 +27,12 @@ import {
   type PositionWrite,
 } from "./selectionDiscussionPositions";
 import { SelectionDiscussionCatalogRows } from "./selectionDiscussionCatalogRows";
-import type { SelectionDiscussions } from "./selectionDiscussions";
+import {
+  sameLinks,
+  wireLink,
+  type DiscussionLink,
+  type SelectionDiscussions,
+} from "./selectionDiscussions";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
 
 interface Options {
@@ -45,7 +57,12 @@ export function useSelectionDiscussionCatalog({
   const scope = useRef<{
     reconcile(next: WorktreeSnapshot, changed: boolean): void;
     noteWriter(): ((threadId: string) => Promise<void>) | undefined;
-    moveUnderGithub(threadId: string, githubThreadId: string): Promise<void>;
+    saveLinks(
+      threadId: string,
+      update:
+        | { kind: "add_links"; links: ReviewThreadLink[] }
+        | { kind: "remove_link"; link: ReviewThreadLink }
+    ): Promise<void>;
   }>(null);
 
   useEffect(() => {
@@ -72,12 +89,9 @@ export function useSelectionDiscussionCatalog({
       if (!ids) snapshotVersion++;
       const version = snapshotVersion;
       const byCheckout = new Map<string, ReviewMappingRequest[]>();
-      for (const { id, git, status, githubThreadId } of controller.getSnapshot()
-        .threads) {
+      for (const { id, git, status } of controller.getSnapshot().threads) {
         const { original } = git;
-        // A GitHub thread's discussion follows GitHub's anchor, never its own.
         if (
-          githubThreadId !== null ||
           original.home.kind !== "worktree" ||
           original.fullFile?.turn ||
           (!next && !original.fullFile) ||
@@ -96,18 +110,24 @@ export function useSelectionDiscussionCatalog({
         byCheckout.set(checkout, requests);
       }
       if (!byCheckout.size) return;
-      void Promise.allSettled([...byCheckout].map(([checkout, requests]) =>
-        unwrapAnchor(commands.mapReviewThreads(checkout, requests))
-      )).then((results) => {
-        if (!current() || version !== snapshotVersion) return;
-        const live = results.flatMap((result) =>
-          result.status === "fulfilled" ? result.value.filter(({ threadId }) => !rows.isDeleted(threadId)) : []
-        );
-        controller.applyMappings(next, live);
-        const failed = results.find((result) => result.status === "rejected");
-        reportMapping(failed?.reason ?? null);
-        for (const { threadId } of live) savePosition(threadId);
-      }).catch(reportCurrent);
+      void Promise.allSettled(
+        [...byCheckout].map(([checkout, requests]) =>
+          unwrapAnchor(commands.mapReviewThreads(checkout, requests))
+        )
+      )
+        .then((results) => {
+          if (!current() || version !== snapshotVersion) return;
+          const live = results.flatMap((result) =>
+            result.status === "fulfilled"
+              ? result.value.filter(({ threadId }) => !rows.isDeleted(threadId))
+              : []
+          );
+          controller.applyMappings(next, live);
+          const failed = results.find((result) => result.status === "rejected");
+          reportMapping(failed?.reason ?? null);
+          for (const { threadId } of live) savePosition(threadId);
+        })
+        .catch(reportCurrent);
     }
 
     function savePosition(id: string) {
@@ -149,16 +169,11 @@ export function useSelectionDiscussionCatalog({
     })();
 
     scope.current = {
-      async moveUnderGithub(id, githubThreadId) {
+      async saveLinks(id, update) {
         const project = await projectLookup;
         if (!project)
           throw new Error("Could not find the project for the discussion.");
-        await unwrapCommand(
-          commands.putReviewThread(project, id, {
-            kind: "github_thread",
-            githubThreadId,
-          })
-        );
+        await unwrapCommand(commands.putReviewThread(project, id, update));
       },
       reconcile(next, changed) {
         map(next);
@@ -191,15 +206,18 @@ export function useSelectionDiscussionCatalog({
       if (rows.isDeleted(id) || row.payload.parentChatId !== parent) return;
       const previous = rows.row(id);
       const previousThread = controller.thread(id);
-      const threadBinding = { ...binding, worktreePath: previousThread?.anchor.fullFile?.checkout ?? worktreePath };
+      const threadBinding = {
+        ...binding,
+        worktreePath: previousThread?.anchor.fullFile?.checkout ?? worktreePath,
+      };
       if (
         previous &&
         (previous.revision > row.revision ||
           (previous.revision === row.revision &&
             samePosition(previous.payload, row.payload) &&
             previous.payload.outdatedNoted === row.payload.outdatedNoted &&
-            // A discussion linked to a GitHub thread keeps its revision.
-            previous.payload.originRef === row.payload.originRef &&
+            // A new link keeps the revision until it is acknowledged.
+            sameLinks(savedLinks(previous.payload), savedLinks(row.payload)) &&
             previous.checkoutPath === row.checkoutPath &&
             previousThread &&
             previousThread.status.kind !== "unreadable"))
@@ -281,7 +299,10 @@ export function useSelectionDiscussionCatalog({
       positions.remove(id);
       snippets.delete(id);
       const removed = controller.remove(id);
-      const threadBinding = { ...binding, worktreePath: removed?.anchor.fullFile?.checkout ?? worktreePath };
+      const threadBinding = {
+        ...binding,
+        worktreePath: removed?.anchor.fullFile?.checkout ?? worktreePath,
+      };
       const store = useChatStore.getState();
       const sessions = Object.values(store.sessions).filter((session) =>
         matchesDiscussion(session, threadBinding, id)
@@ -363,8 +384,10 @@ export function useSelectionDiscussionCatalog({
       await useChatStore.getState().hydrateLocalSessionIndex({
         isCurrent: current,
         include: (session) =>
-          matchesDiscussion(session, { ...binding, worktreePath: session.discussion?.worktreePath ?? worktreePath }) &&
-          !rows.isDeleted(session.discussion.reviewThreadId),
+          matchesDiscussion(session, {
+            ...binding,
+            worktreePath: session.discussion?.worktreePath ?? worktreePath,
+          }) && !rows.isDeleted(session.discussion.reviewThreadId),
       });
       indexLoaded = true;
       if (current()) await refresh();
@@ -392,12 +415,19 @@ export function useSelectionDiscussionCatalog({
   }, []);
   const noteWriter = useCallback(() => scope.current?.noteWriter(), []);
   const comparison = useCallback(() => snapshot.current?.comparison, []);
-  /** Saves that a discussion now discusses a GitHub thread. */
-  const saveGithubThread = useCallback(
-    (id: string, githubThreadId: string) =>
-      scope.current?.moveUnderGithub(id, githubThreadId) ??
-      Promise.reject(new Error("The discussion catalog is not open.")),
+  /** Saves links of a discussion (or removes one); rejects when that failed. */
+  const saveLinks = useCallback(
+    (
+      id: string,
+      change: { add: readonly DiscussionLink[] } | { remove: DiscussionLink }
+    ) =>
+      scope.current?.saveLinks(
+        id,
+        "add" in change
+          ? { kind: "add_links", links: change.add.map(wireLink) }
+          : { kind: "remove_link", link: wireLink(change.remove) }
+      ) ?? Promise.reject(new Error("The discussion catalog is not open.")),
     []
   );
-  return { mapSnapshot, noteWriter, comparison, saveGithubThread };
+  return { mapSnapshot, noteWriter, comparison, saveLinks };
 }

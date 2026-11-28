@@ -54,17 +54,21 @@ export interface PendingDiffComment {
 }
 
 /**
- * A GitHub review thread and its private discussion, attached to the main
- * composer by Send to main chat. It carries what both said when attached;
- * its chip reopens the discussion with its thread.
+ * A GitHub review thread, alone or with one private discussion that reads
+ * it, attached to the main composer by Send to main chat. It carries what
+ * both said when attached; its chip shows the thread and reopens that
+ * discussion.
  */
 export interface PendingGithubThreadComment {
   kind: "github_thread";
   id: string;
   body: string;
-  /** The GitHub review thread: one attachment per thread. */
+  /**
+   * The GitHub review thread: one attachment per thread and discussion, so
+   * two discussions of one thread attach side by side.
+   */
   githubThreadId: string;
-  /** Its private discussion; null when only the thread was sent. */
+  /** The private discussion sent with it; null when only the thread was. */
   discussionId: string | null;
   path: string;
   side: "new" | "old";

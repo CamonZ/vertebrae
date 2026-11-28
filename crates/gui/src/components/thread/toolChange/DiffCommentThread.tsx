@@ -13,7 +13,17 @@ import {
   type PendingDiffComment,
 } from "../../ChatWindow/assistantTextComments";
 import { SelectionDiscussionModelContext } from "../../ChatWindow/selectionDiscussionState";
-import type { CodeSelection } from "../../ChatWindow/selectionDiscussions";
+import type {
+  CodeSelection,
+  DiscussionLink,
+} from "../../ChatWindow/selectionDiscussions";
+import { Chip } from "../../atoms/Chip";
+import {
+  GithubReviewModelContext,
+  includableThreads,
+  includedThreads,
+} from "../../ChatWindow/workspace/githubReview/includeThreads";
+import { authorOf } from "../../ChatWindow/workspace/githubReview/model";
 import {
   DiscussionModelNotice,
   InlineSelectionDiscussion,
@@ -334,7 +344,8 @@ export function DiffCommentThread({
   annotation: ReviewAnnotation;
   onSaveDraft?(body: string): void;
   onCancelDraft(): void;
-  onDiscussDraft?(body: string): void;
+  /** `links`: the GitHub threads its "Include thread" chips leave on. */
+  onDiscussDraft?(body: string, links: readonly DiscussionLink[]): void;
   onAttachDraft?(body: string): void;
   /**
    * The draft's selection, when it may go to GitHub as a comment (offered
@@ -348,14 +359,39 @@ export function DiffCommentThread({
   const review = useContext(DiffReviewContext);
   const choice = useContext(SelectionDiscussionModelContext);
   const [draft, setDraft] = useState("");
+  // Chips flipped from their default; reset with the selection.
+  const [toggled, setToggled] = useState<{
+    anchor: CodeSelection | null;
+    ids: ReadonlySet<string>;
+  }>({ anchor: null, ids: new Set() });
+  const model = useContext(GithubReviewModelContext);
+  const offered =
+    annotation.draft && draftAnchor && onDiscussDraft
+      ? includableThreads(model, draftAnchor)
+      : [];
+  const flipped =
+    toggled.anchor === draftAnchor ? toggled.ids : new Set<string>();
+  const included = includedThreads(offered, flipped);
+  const toggle = (id: string) => {
+    const ids = new Set(flipped);
+    if (!ids.delete(id)) ids.add(id);
+    setToggled({ anchor: draftAnchor ?? null, ids });
+  };
   const comments = annotation.commentIds
     .map((id) => review?.comments.find((comment) => comment.id === id))
     .filter((comment): comment is PendingDiffComment => comment != null);
   const submitDraft = () => {
     const body = draft.trim();
-    const submit = onDiscussDraft ?? onSaveDraft;
-
-    submit?.(body);
+    if (onDiscussDraft)
+      onDiscussDraft(
+        body,
+        included.map((threadId) => ({
+          kind: "context",
+          threadId,
+          commentId: null,
+        }))
+      );
+    else onSaveDraft?.(body);
   };
   const sendDraftToMain = () => onAttachDraft?.(draft.trim());
   const github = useSelectionGithub(
@@ -388,6 +424,24 @@ export function DiffCommentThread({
           }
         >
           {onDiscussDraft && <DiscussionModelNotice />}
+          {offered.length > 0 && (
+            <div
+              className="selection-include-threads"
+              role="group"
+              aria-label="GitHub threads on these lines"
+            >
+              {offered.map(({ placed }) => (
+                <Chip
+                  key={placed.thread.id}
+                  variant="filter"
+                  active={included.includes(placed.thread.id)}
+                  onClick={() => toggle(placed.thread.id)}
+                >
+                  Include thread by @{authorOf(placed.thread.comments[0])}
+                </Chip>
+              ))}
+            </div>
+          )}
           <CommentEditor
             disabled={!!onDiscussDraft && !!choice?.error}
             label={

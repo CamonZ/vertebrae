@@ -33,6 +33,7 @@ import { applyThreadWrite, reviewThread } from "./fixture";
 import {
   ThreadWrites,
   commentSlot,
+  discussionReplySlot,
   landed,
   matching,
   replySlot,
@@ -40,6 +41,7 @@ import {
   type FailureKind,
   type WriteAnswer,
   type WritePlan,
+  type PostedWrite,
   type WritePort,
 } from "./threadWrites";
 
@@ -124,7 +126,7 @@ describe("whether a write landed", () => {
         // Resolving a resolved thread (or reopening an open one) changes
         // nothing GitHub shows.
         const noop = toggle && target?.resolved === (write.kind === "resolve");
-        expect(landed(after, write, before)).toEqual(
+        expect(landed(after, write, before)).toMatchObject(
           noop
             ? { kind: "absent" }
             : {
@@ -227,7 +229,10 @@ class FakeGithub {
           return {
             outcome: {
               ok: true,
-              data: write.kind === "start" ? id : write.threadId,
+              data: {
+                threadId: write.kind === "start" ? id : write.threadId,
+                commentId: write.kind === "reply" ? id : null,
+              },
             },
             threads,
           };
@@ -262,7 +267,9 @@ const planOf = (kind: PlanKind): WritePlan =>
       : { kind, threadId: "PRRT_a" };
 
 const writesOfPlan = (kind: PlanKind): WriteKind[] =>
-  kind === "reply_resolve" ? ["reply", "resolve"] : [kind === "reply" ? "reply" : kind];
+  kind === "reply_resolve"
+    ? ["reply", "resolve"]
+    : [kind === "reply" ? "reply" : kind];
 
 const isText = (kind: WriteKind) => kind === "reply" || kind === "start";
 
@@ -293,10 +300,7 @@ interface Model {
 const trimmed = (text: string | null) => text?.trim() ?? "";
 
 /** The model's send of the remaining writes, as GitHub answers each. */
-function modelSend(
-  model: Model,
-  next: () => { answer: Answer; read: Read }
-) {
+function modelSend(model: Model, next: () => { answer: Answer; read: Read }) {
   while (model.remaining.length > 0) {
     const write = model.remaining[0];
     const body = isText(write) ? trimmed(model.draft) : null;
@@ -463,7 +467,11 @@ describe("the drafts store through failure sequences", () => {
               gs.sampledFrom(["keep", "change", "clear"] as const)
             );
             const next =
-              edit === "keep" ? model.draft : edit === "change" ? "Fixed, thanks." : "";
+              edit === "keep"
+                ? model.draft
+                : edit === "change"
+                  ? "Fixed, thanks."
+                  : "";
             store.edit(key, next);
             model.draft = next;
           }
@@ -516,7 +524,8 @@ describe("the drafts store through failure sequences", () => {
             if (text) expect(model.posted).toHaveLength(1);
             if (kind === "reply_resolve" || kind === "resolve")
               expect(github.threads[0].resolved).toBe(true);
-            if (kind === "reopen") expect(github.threads[0].resolved).toBe(false);
+            if (kind === "reopen")
+              expect(github.threads[0].resolved).toBe(false);
           }
         }
       },
@@ -571,11 +580,177 @@ describe("the drafts store's scope", () => {
   });
 });
 
+describe("a discussion's post and its links", () => {
+  const OTHER_SCOPE = "example/demo-repo#8";
+
+  /** A port whose sends wait until `release`, and whose saves are logged. */
+  const gatedPort = (
+    github: FakeGithub,
+    scope: string,
+    fails: () => boolean
+  ) => {
+    const saves: { scope: string; post: PostedWrite }[] = [];
+    let release = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const base = github.port(scope);
+    const port: WritePort = {
+      ...base,
+      send: async (write) => {
+        await gate;
+        return base.send(write);
+      },
+      posted: (post) => {
+        saves.push({ scope, post });
+        if (fails()) throw new Error("catalog unavailable");
+      },
+    };
+    return { port, saves, release: () => release() };
+  };
+
+  it("lands a post on PR A after a switch to PR B without touching B's drafts or links", async () => {
+    const github = new FakeGithub(
+      [reviewThread("PRRT_a")],
+      () => ({ answer: "posted", read: "fresh" }),
+      () => "fresh"
+    );
+    const store = new ThreadWrites();
+    const onA = commentSlot(SCOPE, "discussion-1");
+    const onB = commentSlot(OTHER_SCOPE, "discussion-1");
+    const a = gatedPort(github, SCOPE, () => false);
+    store.open(onA, "Start here");
+    const posting = store.post(onA, planOf("start"), a.port);
+    // The user switches to PR B and drafts there while A's post is out.
+    store.open(onB, "On B");
+    const before = store.slot(onB);
+    a.release();
+    await posting;
+    expect(store.slot(onB)).toEqual(before);
+    expect(store.slot(onA).draft).toBeNull();
+    expect(a.saves.map(({ scope }) => scope)).toEqual([SCOPE]);
+  });
+
+  it("keeps the replies of two discussions linked to one thread apart", async () => {
+    const github = new FakeGithub(
+      [reviewThread("PRRT_a")],
+      () => ({ answer: "posted", read: "fresh" }),
+      () => "fresh"
+    );
+    const store = new ThreadWrites();
+    const first = discussionReplySlot(SCOPE, "discussion-1", "PRRT_a");
+    const second = discussionReplySlot(SCOPE, "discussion-2", "PRRT_a");
+    expect(first).not.toBe(second);
+    expect(first).not.toBe(REPLY);
+    store.open(first, "From one");
+    store.open(second, "From two");
+    const saves: PostedWrite[] = [];
+    await store.post(first, planOf("reply"), {
+      ...github.port(),
+      posted: (post) => {
+        saves.push(post);
+      },
+    });
+    expect(store.slot(first).draft).toBeNull();
+    expect(store.slot(second).draft).toBe("From two");
+    expect(store.slot(REPLY)).toEqual(store.slot("nothing"));
+    expect(saves).toEqual([
+      { kind: "reply", threadId: "PRRT_a", commentId: expect.any(String) },
+    ]);
+  });
+
+  it("links a reply by the comment GitHub answered, with no read after it", async () => {
+    // GitHub's answer names the new comment: the link needs no read, so a
+    // failed one loses no provenance.
+    const github = new FakeGithub(
+      [reviewThread("PRRT_a")],
+      () => ({ answer: "posted", read: "failed" }),
+      () => "fresh"
+    );
+    const store = new ThreadWrites();
+    const key = discussionReplySlot(SCOPE, "discussion-1", "PRRT_a");
+    const saves: PostedWrite[] = [];
+    store.open(key, "Thanks");
+    await store.post(key, planOf("reply"), {
+      ...github.port(),
+      posted: (post) => {
+        saves.push(post);
+      },
+    });
+    expect(github.sends).toHaveLength(1);
+    expect(saves).toEqual([
+      { kind: "reply", threadId: "PRRT_a", commentId: "PRRT_n1" },
+    ]);
+    expect(store.slot(key)).toMatchObject({
+      draft: null,
+      failure: null,
+      unlinked: null,
+    });
+  });
+
+  it("offers Link discussion after a failed save, and saves once more without posting again", () =>
+    hegel.testAsync(
+      async (tc) => {
+        // GitHub took the post, as it answered or as a lost answer's check
+        // confirmed on Retry.
+        const answer = tc.draw(
+          gs.sampledFrom(["posted", "lost_landed"] as const)
+        );
+        const kind = tc.draw(gs.sampledFrom(["start", "reply"] as const));
+        const github = new FakeGithub(
+          [reviewThread("PRRT_a")],
+          () => ({ answer, read: answer === "posted" ? "fresh" : "failed" }),
+          () => "fresh"
+        );
+        const store = new ThreadWrites();
+        const key =
+          kind === "start"
+            ? COMMENT
+            : discussionReplySlot(SCOPE, "discussion-1", "PRRT_a");
+        let failing = true;
+        const { port, saves, release } = gatedPort(
+          github,
+          SCOPE,
+          () => failing
+        );
+        release();
+        store.open(key, "Posted once");
+        await store.post(key, planOf(kind), port);
+        if (answer === "lost_landed") {
+          expect(store.slot(key).failure?.kind).toBe("ambiguous");
+          await store.retry(key, port);
+        }
+        expect(github.sends).toHaveLength(1);
+        const { unlinked, failure, draft } = store.slot(key);
+        expect(failure).toBeNull();
+        expect(draft).toBeNull();
+        expect(unlinked).toMatchObject({
+          scope: SCOPE,
+          linking: false,
+          message: "catalog unavailable",
+          post: { kind },
+        });
+        // Another PR's port cannot link it, and Forget keeps it.
+        await store.relink(key, github.port(OTHER_SCOPE));
+        store.forget(key);
+        expect(saves).toHaveLength(1);
+        failing = false;
+        await store.relink(key, port);
+        await store.relink(key, port);
+        expect(saves).toHaveLength(2);
+        expect(saves[1].post).toEqual(saves[0].post);
+        expect(store.slot(key).unlinked).toBeNull();
+        expect(github.sends).toHaveLength(1);
+      },
+      { testCases: 50 }
+    ));
+});
+
 describe("the drafts store under random user actions", () => {
-  it("posts only on request, round-trips Discard and Undo, and reports each started thread once", () =>
+  it("posts only on request, round-trips Discard and Undo, and saves each post's links once", () =>
     hegel.testAsync(
       async (tc) => {
         const started: string[] = [];
+        const posts: PostedWrite[] = [];
+        let saves = 0;
         const github = new FakeGithub(
           [reviewThread("PRRT_a", { body: "Please fix" })],
           () => ({
@@ -586,9 +761,11 @@ describe("the drafts store under random user actions", () => {
         );
         const port = (): WritePort => ({
           ...github.port(),
-          started: (threadId) => {
-            started.push(threadId);
-            if (tc.draw(gs.booleans())) throw new Error("following up threw");
+          posted: (post: PostedWrite) => {
+            saves += 1;
+            posts.push(post);
+            if (tc.draw(gs.booleans())) throw new Error("saving links threw");
+            if (post.kind === "start") started.push(post.threadId);
           },
         });
         const store = new ThreadWrites();
@@ -604,11 +781,18 @@ describe("the drafts store under random user actions", () => {
               "post",
               "toggle",
               "retry",
+              "relink",
             ] as const)
           );
           const slot = store.slot(key);
           const sent = github.sends.length;
-          if (op === "open") {
+          const saved = saves;
+          if (op === "relink") {
+            await store.relink(key, port());
+            // Saves the links again and writes nothing to GitHub.
+            expect(saves - saved).toBe(slot.unlinked ? 1 : 0);
+            expect(github.sends.length).toBe(sent);
+          } else if (op === "open") {
             store.open(key, tc.draw(gs.sampledFrom(["", ...BODIES])));
             if (slot.draft !== null)
               expect(store.slot(key).draft).toBe(slot.draft);
@@ -667,8 +851,19 @@ describe("the drafts store under random user actions", () => {
           }
           if (op !== "post" && op !== "toggle" && op !== "retry")
             expect(github.sends.length).toBe(sent);
+          if (
+            op === "open" ||
+            op === "edit" ||
+            op === "discard" ||
+            op === "undo"
+          )
+            expect(saves).toBe(saved);
           expect(store.slot(key).pending).toBeNull();
+          expect(store.slot(key).unlinked?.linking ?? false).toBe(false);
         }
+        // A reply is linked by its comment, never as the thread's start.
+        for (const post of posts)
+          if (post.kind === "reply") expect(post.commentId).not.toBeNull();
         expect(new Set(started).size).toBe(started.length);
         for (const id of started)
           expect(github.threads.some((thread) => thread.id === id)).toBe(true);

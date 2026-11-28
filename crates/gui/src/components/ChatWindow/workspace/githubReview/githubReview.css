@@ -545,3 +545,22 @@
   color: var(--color-fg-mute);
   font-size: var(--text-meta);
 }
+
+/*
+ * A thread's private discussions, as sibling chips: links, never nesting.
+ */
+.gh-thread-links {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 0 10px 8px;
+}
+
+.gh-thread-links-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-fg-mute);
+  font-size: var(--text-meta);
+}

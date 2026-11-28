@@ -7,7 +7,9 @@ import {
 import {
   SelectionDiscussions,
   type CodeSelection,
+  type DiscussionLink,
   type DiscussionState,
+  type SelectionThread,
   type ThreadAnchor,
 } from "./selectionDiscussions";
 import type { ReviewAnchorLocation } from "../../bindings";
@@ -15,37 +17,45 @@ import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
 import type { PlacedThread } from "./workspace/githubReview/model";
 
 /**
- * Whether a GitHub thread's discussion opened; else why not: the capture's
- * error, or null when it cannot start here (or one is already starting).
+ * Whether a GitHub thread's new discussion opened, and which; else why not:
+ * the capture's error, or null when it cannot start here (or one is
+ * already starting).
  */
 export type GithubDiscussResult =
-  | { opened: true }
+  | { opened: true; id: string }
   | { opened: false; error: string | null };
 
 export interface DiscussionActions {
   canAsk: boolean;
   canAskFullFile?: boolean;
   select(anchor: CodeSelection | null): void;
-  discuss(anchor: CodeSelection, question: string): Promise<boolean>;
+  /** Start a discussion; `links` are the threads it reads (included chips). */
+  discuss(
+    anchor: CodeSelection,
+    question: string,
+    links?: readonly DiscussionLink[]
+  ): Promise<boolean>;
   /**
-   * Discuss a GitHub review thread privately, at the lines it is commented
-   * on; reopens its discussion if it has one.
+   * Start a new private discussion of a GitHub review thread's lines that
+   * reads the thread. Its existing discussions are `linkedTo` it.
    */
   discussGithub(placed: PlacedThread): Promise<GithubDiscussResult>;
+  /** The discussions linked to a GitHub thread, in creation order. */
+  linkedTo(githubThreadId: string): SelectionThread[];
   attach(anchor: CodeSelection, outdated?: boolean, question?: string): void;
   /**
    * Where a selection in the worktree's Changes reads its lines (the shown
    * comparison's side); null for any other selection.
    */
   locate?(anchor: CodeSelection): ReviewAnchorLocation | null;
-  /** Send to main chat: attach a thread (and a GitHub thread's discussion). */
+  /**
+   * Send to main chat: a discussion's selection, or, when it reads a GitHub
+   * thread, that thread with the discussion.
+   */
   attachThread(id: string, question: string): void;
   /** Whether Send to main chat is offered for GitHub threads here. */
   canAttachGithub: boolean;
-  /**
-   * Send to main chat for a GitHub thread: with its private discussion when
-   * it has one, else the thread alone.
-   */
+  /** Send to main chat for a GitHub thread, alone. */
   attachGithub(placed: PlacedThread): void;
   /**
    * `focus` puts the caret in the opened discussion's composer. `inPlace`
@@ -64,12 +74,16 @@ export interface DiscussionActions {
   focusTaken(id: string): void;
   /** Changes showed the GitHub thread `reveal` asked for. */
   revealed(nonce: number): void;
+  /** Show a GitHub thread in Changes (a discussion's thread chip). */
+  revealGithub(githubThreadId: string): void;
   /**
-   * A line discussion's comment started GitHub thread `githubThreadId`:
-   * the discussion moves under it, saved first, and Changes shows it there.
-   * A failed save leaves it where it is and says why.
+   * Save links of a discussion (what it posted, what it reads); it stays
+   * where it is. Rejects when the save failed, for the caller to offer
+   * linking again.
    */
-  moveUnderGithub(id: string, githubThreadId: string): Promise<void>;
+  link(id: string, links: readonly DiscussionLink[]): Promise<void>;
+  /** Remove one link; a failed save says why. */
+  unlink(id: string, link: DiscussionLink): Promise<void>;
   /** A thread's unsent question, kept while it is closed. */
   draft(id: string): string;
   setDraft(id: string, text: string): void;

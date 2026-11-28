@@ -3235,15 +3235,20 @@ it("takes up a GitHub thread link that arrives at the same revision", async () =
   });
   render(fixture());
   await screen.findByRole("button", { name: "Reopen selection discussion" });
-  expect(liveDiscussion.threads[0].githubThreadId).toBeNull();
+  expect(liveDiscussion.threads[0].links).toEqual([]);
 
   await act(async () =>
     emitChange({
       ...row,
-      payload: { ...row.payload, originRef: "github-thread:PRRT_linked" },
+      payload: {
+        ...row.payload,
+        links: [{ kind: "context", threadId: "PRRT_linked" }],
+      },
     })
   );
-  expect(liveDiscussion.threads[0].githubThreadId).toBe("PRRT_linked");
+  expect(liveDiscussion.threads[0].links).toEqual([
+    { kind: "context", threadId: "PRRT_linked", commentId: null },
+  ]);
 });
 
 it("reports an unreadable anchor and retains the bound conversation even when a refresh omits the row", async () => {
@@ -3454,9 +3459,10 @@ it("rejects a direct discussion request for the deleted side of a tool patch", a
 });
 
 /*
- * A GitHub thread's private discussion (3e4d738d), on synthetic review data:
- * the thread card in Changes or the Discussions list, as the side column
- * shows one section at a time.
+ * Discussions linked to a GitHub thread (154704b4), on synthetic review
+ * data: peers at their own lines, listed on the thread's card as chips and
+ * In Changes in the Discussions list, as the side column shows one section
+ * at a time.
  */
 const GITHUB_THREAD = "PRRT_kwDOsynthetic1";
 const githubThreadData = reviewThread(GITHUB_THREAD, {
@@ -3520,24 +3526,27 @@ function githubTree({
   );
 }
 
-async function discussGithubThread() {
+async function discussGithubThread(name = "Discuss privately") {
   await waitFor(() => expect(liveDiscussion.canAsk).toBe(true));
-  const discuss = await screen.findByRole("button", {
-    name: "Discuss inline",
-  });
+  const discuss = await screen.findByRole("button", { name });
   // A private action: never the GitHub glyph.
   expect(discuss.querySelector(".pr-gh-glyph")).toBeNull();
-  fireEvent.click(discuss);
-  return screen.findByRole("region", { name: "Private discussion" });
+  await act(async () => fireEvent.click(discuss));
+  return liveDiscussion.threads.at(-1)!;
 }
 
-it("keeps a GitHub thread's private discussion through Esc, a comparison switch and Discussions", async () => {
+const READS_THREAD = {
+  kind: "context",
+  threadId: GITHUB_THREAD,
+  commentId: null,
+} as const;
+
+it("starts a peer discussion from a GitHub thread: at its own lines, linked as context, listed In Changes", async () => {
   const view = render(githubTree());
   const card = screen.getByRole("region", {
     name: "GitHub thread from alice, line 1",
   });
-  const discussion = await discussGithubThread();
-  expect(card).toContainElement(discussion);
+  const started = await discussGithubThread();
   // Captured where the thread is drawn, linked to it rather than a selection.
   expect(commands.captureReviewAnchor).toHaveBeenCalledWith({
     worktree: "/A",
@@ -3552,62 +3561,39 @@ it("keeps a GitHub thread's private discussion through Esc, a comparison switch 
     parent: { chatId: "main-chat", projectPath: "/project" },
   });
   // The capture returns the lines it kept: they are not read back.
-  expect(liveDiscussion.threads[0].anchor.code).toBe("selected");
+  expect(started.anchor.code).toBe("selected");
   expect(commands.readReviewAnchor).not.toHaveBeenCalled();
-  // Private, and never marked as GitHub's.
-  expect(discussion).toHaveAttribute("data-private");
-  expect(discussion.querySelector(".pr-gh-glyph")).toBeNull();
+  expect(started.links).toEqual([READS_THREAD]);
+  expect(liveDiscussion.activeId).toBe(started.id);
 
-  const composer = screen.getByRole("textbox", {
-    name: "Ask about this GitHub thread",
+  // The card lists it as a sibling chip; drawn at its own lines in Changes,
+  // it is not drawn inside the card.
+  const links = within(card).getByRole("group", {
+    name: "Discussed privately, 1",
   });
-  expect(composer).toHaveAttribute(
-    "placeholder",
-    "Ask privately about this thread…"
-  );
-  fireEvent.change(composer, { target: { value: "Is it idempotent?" } });
-  // Esc closes the discussion, not the GitHub thread around it.
-  fireEvent.keyDown(composer, { key: "Escape" });
-  await waitFor(() =>
-    expect(
-      screen.queryByRole("region", { name: "Private discussion" })
-    ).not.toBeInTheDocument()
-  );
-  expect(card).toBeInTheDocument();
-  expect(liveDiscussion.threads).toHaveLength(1);
-
-  // A comparison switch moves the thread's line; the discussion follows it.
-  view.rerender(
-    githubTree({ line: 3, target: "c".repeat(40), workingTree: false })
-  );
-  fireEvent.click(
-    screen.getByRole("button", { name: "Show private discussion" })
-  );
   expect(
-    within(
-      screen.getByRole("region", { name: "GitHub thread from alice, line 3" })
-    ).getByRole("region", { name: "Private discussion" })
-  ).toBeVisible();
+    within(links).getByRole("button", { name: /^Discussion · / })
+  ).toHaveAttribute("aria-pressed", "true");
   expect(
-    screen.getByRole("textbox", { name: "Ask about this GitHub thread" })
-  ).toHaveValue("Is it idempotent?");
-  fireEvent.keyDown(
-    screen.getByRole("textbox", { name: "Ask about this GitHub thread" }),
-    { key: "Escape" }
-  );
+    within(card).queryByRole("region", { name: "Selection discussion" })
+  ).toBeNull();
+  // Another discussion of the same thread is a new peer, not a move.
+  await discussGithubThread("New discussion");
+  expect(liveDiscussion.threads).toHaveLength(2);
+  expect(
+    within(card).getByRole("group", { name: "Discussed privately, 2" })
+  ).toBeInTheDocument();
 
-  // Listed under GitHub threads; `o` shows it with its thread in Changes.
-  view.rerender(githubTree({ section: "discussions", line: 3 }));
-  const group = screen.getByRole("group", { name: "On GitHub threads, 1" });
-  const row = within(group).getByRole("button", {
-    name: "Private discussion of the GitHub thread on a:1 (new)",
-  });
-  fireEvent.keyDown(row, { key: "o" });
-  expect(liveDiscussion.reveal?.githubThreadId).toBe(
-    liveDiscussion.threads[0].githubThreadId
-  );
-  expect(liveDiscussion.activeId).toBe(liveDiscussion.threads[0].id);
-  expect(commands.mapReviewThreads).not.toHaveBeenCalled();
+  // Listed In Changes, by line, as reading the thread.
+  act(() => controller.reopen(null));
+  view.rerender(githubTree({ section: "discussions" }));
+  const group = screen.getByRole("group", { name: "In Changes, 2" });
+  expect(
+    within(group).getAllByRole("button", {
+      name: /^Discussion on .+, reads a GitHub thread$/,
+    })
+  ).toHaveLength(2);
+  expect(commands.mapReviewThreads).toHaveBeenCalled();
 });
 
 it("says on the GitHub thread's card why its private discussion did not start", async () => {
@@ -3621,44 +3607,40 @@ it("says on the GitHub thread's card why its private discussion did not start", 
     name: "GitHub thread from alice, line 1",
   });
   await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Discuss inline" }))
+    fireEvent.click(screen.getByRole("button", { name: "Discuss privately" }))
   );
   expect(within(card).getByRole("alert")).toHaveTextContent(
     /^Couldn’t start the private discussion: .+/
   );
-  expect(
-    screen.queryByRole("region", { name: "Private discussion" })
-  ).toBeNull();
   expect(liveDiscussion.threads).toHaveLength(0);
 
   // Trying again clears it.
   await act(async () =>
-    fireEvent.click(screen.getByRole("button", { name: "Discuss inline" }))
+    fireEvent.click(screen.getByRole("button", { name: "Discuss privately" }))
   );
   expect(within(card).queryByRole("alert")).toBeNull();
-  expect(
-    await screen.findByRole("region", { name: "Private discussion" })
-  ).toBeInTheDocument();
+  expect(liveDiscussion.threads).toHaveLength(1);
 });
 
-it("sends a GitHub thread and its discussion to the main chat without sending, keeping the draft", async () => {
+it("sends each discussion of a GitHub thread to the main chat as its own attachment, keeping the draft", async () => {
   const onAttachGithub = vi.fn();
-  const view = render(githubTree({ onAttachGithub }));
-  await discussGithubThread();
-  const composer = screen.getByRole("textbox", {
-    name: "Ask about this GitHub thread",
-  });
-  fireEvent.change(composer, { target: { value: "Draft question" } });
-  fireEvent.click(screen.getByRole("button", { name: "Send to main chat" }));
+  render(githubTree({ onAttachGithub }));
+  const first = await discussGithubThread();
+  const second = await discussGithubThread("New discussion");
+  act(() => controller.setDraft(first.id, "Draft question"));
+  act(() => liveDiscussion.attachThread(first.id, ""));
+  act(() => liveDiscussion.attachThread(second.id, ""));
 
-  expect(onAttachGithub).toHaveBeenCalledTimes(1);
-  const [attached] = onAttachGithub.mock.calls[0] as [
-    PendingGithubThreadComment,
+  expect(onAttachGithub).toHaveBeenCalledTimes(2);
+  const [[attached], [other]] = onAttachGithub.mock.calls as [
+    [PendingGithubThreadComment],
+    [PendingGithubThreadComment],
   ];
   expect(attached).toMatchObject({
     kind: "github_thread",
-    githubThreadId: liveDiscussion.threads[0].githubThreadId,
-    discussionId: liveDiscussion.threads[0].id,
+    id: `github-thread-${GITHUB_THREAD}-${first.id}`,
+    githubThreadId: GITHUB_THREAD,
+    discussionId: first.id,
     path: "a",
     side: "new",
     startLine: 1,
@@ -3669,22 +3651,22 @@ it("sends a GitHub thread and its discussion to the main chat without sending, k
     turns: [],
     body: "",
   });
+  // Two discussions of one thread are two chips, never one.
+  expect(other.id).not.toBe(attached.id);
+  expect(other.discussionId).toBe(second.id);
   // Nothing is sent, and the discussion's draft stays.
   expect(commands.createLocalChatSession).not.toHaveBeenCalled();
   expect(commands.sendLocalChatMessage).not.toHaveBeenCalled();
-  expect(composer).toHaveValue("Draft question");
+  expect(controller.draft(first.id)).toBe("Draft question");
 
-  // The chip reveals its discussion again, draft intact.
-  fireEvent.keyDown(composer, { key: "Escape" });
-  view.rerender(githubTree({ onAttachGithub, line: 2 }));
-  act(() => controller.reveal(attached.discussionId!));
-  expect(
-    await screen.findByRole("textbox", { name: "Ask about this GitHub thread" })
-  ).toHaveValue("Draft question");
-  expect(liveDiscussion.reveal?.githubThreadId).toBe(attached.githubThreadId);
+  // Showing the thread asks Changes for it without opening anything.
+  act(() => controller.reopen(null));
+  act(() => liveDiscussion.revealGithub(GITHUB_THREAD));
+  expect(liveDiscussion.reveal?.githubThreadId).toBe(GITHUB_THREAD);
+  expect(liveDiscussion.activeId).toBeNull();
 });
 
-it("sends a GitHub thread to the main chat without a discussion, and c discusses it inline", async () => {
+it("sends a GitHub thread to the main chat without a discussion, and c discusses it privately", async () => {
   const onAttachGithub = vi.fn();
   render(githubTree({ onAttachGithub }));
   const card = screen.getByRole("region", {
@@ -3697,9 +3679,9 @@ it("sends a GitHub thread to the main chat without a discussion, and c discusses
   const send = within(card).getByRole("button", { name: "Send to main chat" });
   expect(send.querySelector(".pr-gh-glyph")).toBeNull();
   // Laid out as a selection discussion's composer: its action row, one
-  // primary (Discuss inline), and hints for the card's keys.
+  // primary (Discuss privately), and hints for the card's keys.
   const discuss = await within(card).findByRole("button", {
-    name: "Discuss inline",
+    name: "Discuss privately",
   });
   const actions = send.closest(".diff-comment-editor-actions");
   expect(actions).not.toBeNull();
@@ -3710,7 +3692,7 @@ it("sends a GitHub thread to the main chat without a discussion, and c discusses
     )
   ).toEqual([discuss]);
   expect(actions!.querySelector(".diff-comment-editor-hint")).toHaveTextContent(
-    /^c discuss inline · \S+ send to main chat · esc close$/
+    /^c discuss privately · \S+ send to main chat · esc close$/
   );
 
   fireEvent.click(send);
@@ -3730,8 +3712,8 @@ it("sends a GitHub thread to the main chat without a discussion, and c discusses
   });
   expect(commands.createLocalChatSession).not.toHaveBeenCalled();
 
-  // The card's keys: ⌘⇧↵ sends again (one attachment per thread), c opens
-  // the private discussion with the caret in its composer.
+  // The card's keys: ⌘⇧↵ sends again (one attachment per thread), c starts
+  // a private discussion focused in its composer.
   card.focus();
   fireEvent.keyDown(card, { key: "Enter", metaKey: true, shiftKey: true });
   expect(onAttachGithub).toHaveBeenCalledTimes(2);
@@ -3739,29 +3721,15 @@ it("sends a GitHub thread to the main chat without a discussion, and c discusses
     onAttachGithub.mock.calls[0][0].id
   );
   await waitFor(() => expect(liveDiscussion.canAsk).toBe(true));
-  fireEvent.keyDown(card, { key: "c" });
-  const discussion = await screen.findByRole("region", {
-    name: "Private discussion",
-  });
-  expect(card).toContainElement(discussion);
-  // Typing in its composer is not a card key.
-  const composer = within(discussion).getByRole("textbox", {
-    name: "Ask about this GitHub thread",
-  });
-  fireEvent.keyDown(composer, { key: "c" });
-  expect(
-    screen.getAllByRole("region", { name: "Private discussion" })
-  ).toHaveLength(1);
-  // Open, the discussion's composer offers Send to main chat; the card's
-  // own button steps aside.
+  await act(async () => fireEvent.keyDown(card, { key: "c" }));
+  expect(liveDiscussion.threads).toHaveLength(1);
+  expect(liveDiscussion.threads[0].links).toEqual([READS_THREAD]);
+  expect(liveDiscussion.focusRequest).toBe(liveDiscussion.threads[0].id);
+  // With a discussion, Send to main chat still sends the thread alone.
   expect(
     within(card).getAllByRole("button", { name: "Send to main chat" })
   ).toHaveLength(1);
-  // Esc closes the discussion and gives focus back to the card.
-  await waitFor(() => expect(liveDiscussion.focusRequest).toBeNull());
-  fireEvent.keyDown(composer, { key: "Escape" });
   expect(
-    screen.queryByRole("region", { name: "Private discussion" })
-  ).toBeNull();
-  expect(card).toHaveFocus();
+    within(card).getByRole("button", { name: "New discussion" })
+  ).toBeInTheDocument();
 });

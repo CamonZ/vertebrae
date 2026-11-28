@@ -17,8 +17,8 @@ use crate::{
 pub use crate::review_anchors::ReviewLineRange;
 
 use super::review_threads::{
-    ReviewThreadHome, ReviewThreadInput, ReviewThreadOrigin, ReviewThreadSide, ReviewThreadStatus,
-    ThreadWrite,
+    merged_links, ReviewThreadHome, ReviewThreadInput, ReviewThreadLink, ReviewThreadOrigin,
+    ReviewThreadSide, ReviewThreadStatus, ThreadWrite,
 };
 use super::AppState;
 
@@ -120,13 +120,9 @@ pub enum ReviewAnchorSubject {
     },
 }
 
-/// Prefix of the catalog `origin_ref` that links a discussion to the GitHub
-/// review thread it discusses.
-pub(super) const GITHUB_THREAD_ORIGIN: &str = "github-thread:";
-
-/// A GitHub thread link holds a GitHub node ID, checked as the adapter
+/// A link's thread and comment are GitHub node IDs, checked as the adapter
 /// checks the threads it writes to.
-pub(super) use vertebrae_github::is_valid_node_id as valid_github_thread_id;
+pub(super) use vertebrae_github::is_valid_node_id as valid_github_node_id;
 
 #[derive(Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
@@ -137,31 +133,43 @@ pub struct ReviewAnchorRequest {
     range: ReviewLineRange,
     subject: ReviewAnchorSubject,
     parent: Option<ReviewAnchorParent>,
+    /// GitHub threads the new discussion reads from its first turn (the
+    /// selection box's "Include thread" chips).
+    #[serde(default)]
+    links: Vec<ReviewThreadLink>,
 }
 
-/// The catalog home of a new thread: its kind, tool call and origin
-/// reference. A GitHub thread is anchored only on worktree content.
+/// Where a new thread lives in the catalog: its home kind, tool call, local
+/// origin identity and links. The origin identity and the links are apart:
+/// a full-file discussion keeps its `full-file:` key in `origin_ref`, and a
+/// GitHub thread is only ever a link.
+#[derive(Debug, PartialEq)]
+struct CatalogHome {
+    home_kind: ReviewThreadHome,
+    tool_use_id: Option<String>,
+    origin_ref: Option<String>,
+    links: Vec<ReviewThreadLink>,
+}
+
+/// The catalog home of a new thread. A GitHub thread's discussion is
+/// anchored only on worktree content and reads that thread; every link
+/// names GitHub nodes.
 fn catalog_home(
     source: &ReviewAnchorSource,
     subject: &ReviewAnchorSubject,
-) -> Result<(ReviewThreadHome, Option<String>, Option<String>), ReviewAnchorError> {
-    if let ReviewAnchorSubject::GithubThread { github_thread_id } = subject {
-        return match source {
-            ReviewAnchorSource::Worktree { .. } if valid_github_thread_id(github_thread_id) => {
-                Ok((
-                    ReviewThreadHome::Worktree,
-                    None,
-                    Some(format!("{GITHUB_THREAD_ORIGIN}{github_thread_id}")),
-                ))
-            }
-            _ => Err(ReviewAnchorError::ContentUnavailable),
-        };
-    }
-    Ok(match source {
+    requested: Vec<ReviewThreadLink>,
+) -> Result<CatalogHome, ReviewAnchorError> {
+    let home = |home_kind, tool_use_id, origin_ref| CatalogHome {
+        home_kind,
+        tool_use_id,
+        origin_ref,
+        links: Vec::new(),
+    };
+    let mut catalog = match source {
         ReviewAnchorSource::ToolCall { tool_use_id, .. } => {
-            (ReviewThreadHome::ToolCall, Some(tool_use_id.clone()), None)
+            home(ReviewThreadHome::ToolCall, Some(tool_use_id.clone()), None)
         }
-        ReviewAnchorSource::Worktree { .. } => (ReviewThreadHome::Worktree, None, None),
+        ReviewAnchorSource::Worktree { .. } => home(ReviewThreadHome::Worktree, None, None),
         // The catalog's worktree home supports local origin references. Keep
         // the full-file identity alongside its retained blob and checkout.
         ReviewAnchorSource::FullFile { turn } => {
@@ -169,13 +177,27 @@ fn catalog_home(
                 Some(turn) => serde_json::json!([turn.session_id, turn.turn_id]).to_string(),
                 None => "null".into(),
             };
-            (
+            home(
                 ReviewThreadHome::Worktree,
                 None,
                 Some(format!("full-file:{identity}")),
             )
         }
-    })
+    };
+    let own = match subject {
+        ReviewAnchorSubject::GithubThread { github_thread_id } => {
+            if !matches!(source, ReviewAnchorSource::Worktree { .. })
+                || !valid_github_node_id(github_thread_id)
+            {
+                return Err(ReviewAnchorError::ContentUnavailable);
+            }
+            Some(ReviewThreadLink::context(github_thread_id.clone()))
+        }
+        ReviewAnchorSubject::Selection { .. } => None,
+    };
+    catalog.links = merged_links(&[], own.into_iter().chain(requested))
+        .map_err(|_| ReviewAnchorError::ContentUnavailable)?;
+    Ok(catalog)
 }
 
 /// Whether the captured lines are what the discussion is about.
@@ -380,9 +402,15 @@ pub async fn capture_review_anchor(
         range,
         subject,
         parent,
+        links,
     } = request;
     let parent = parent.ok_or(ReviewAnchorError::ParentUnavailable)?;
-    let (home_kind, tool_use_id, origin_ref) = catalog_home(&location.source, &subject)?;
+    let CatalogHome {
+        home_kind,
+        tool_use_id,
+        origin_ref,
+        links,
+    } = catalog_home(&location.source, &subject, links)?;
     if let ReviewAnchorSource::FullFile { turn } = &location.source {
         if location.side != ReviewThreadSide::Right
             || turn
@@ -444,6 +472,7 @@ pub async fn capture_review_anchor(
         outdated_noted: false,
         origin_kind: ReviewThreadOrigin::Local,
         origin_ref,
+        links,
     };
     let mut write = match ThreadWrite::open(&state, &project, thread_id).await {
         Ok(write) => write,

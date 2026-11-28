@@ -3,7 +3,9 @@
 
 use crate::commands::chat_catalog::ReviewThreadSide;
 use serde::{Deserialize, Serialize};
-use vertebrae_github::{DiffSide, NewReviewThread, ReviewComment, ReviewThread, ReviewThreadWrite};
+use vertebrae_github::{
+    DiffSide, NewReviewThread, ReviewComment, ReviewThread, ReviewThreadWrite, WrittenReviewThread,
+};
 
 impl From<ReviewThreadSide> for DiffSide {
     fn from(side: ReviewThreadSide) -> Self {
@@ -178,6 +180,24 @@ impl From<GithubThreadWrite> for ReviewThreadWrite {
                     body,
                 },
             },
+        }
+    }
+}
+
+/// What a write put on GitHub: the thread it wrote and, for a reply, the
+/// comment GitHub posted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct GithubThreadWritten {
+    pub thread_id: String,
+    pub comment_id: Option<String>,
+}
+
+impl From<WrittenReviewThread> for GithubThreadWritten {
+    fn from(written: WrittenReviewThread) -> Self {
+        Self {
+            thread_id: written.thread_id,
+            comment_id: written.comment_id,
         }
     }
 }

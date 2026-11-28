@@ -10,12 +10,18 @@
  * retried against another. Nothing is sent without a call from a user
  * action; a write whose outcome is unknown is settled against the threads
  * read right after it, and checked again before it is sent again.
+ *
+ * Once GitHub has a discussion's post, the discussion's local links to it
+ * are saved (`WritePort.posted`). A failed save is kept as the slot's
+ * `unlinked` post: Link discussion saves those links again, through the PR
+ * that took the post, and never writes to GitHub.
  */
 import type {
   GithubFailure,
   GithubPrReviewThreads,
   GithubReviewThread,
   GithubThreadWrite,
+  GithubThreadWritten,
   ReviewThreadSide,
 } from "../../../../bindings";
 import type { GithubOutcome } from "../../../../stores/worktreePrStore";
@@ -72,6 +78,24 @@ export interface WriteFailure {
   before: readonly string[] | null;
 }
 
+/** A post GitHub has whose discussion links are not saved yet. */
+export interface UnlinkedPost {
+  /** The PR that took the post (its `WritePort.scope`). */
+  scope: string;
+  post: PostedWrite;
+  message: string;
+  /** Link discussion is saving the links. */
+  linking: boolean;
+}
+
+/** What a discussion's post put on GitHub: a new thread, or a reply in one. */
+export interface PostedWrite {
+  kind: "start" | "reply";
+  threadId: string;
+  /** The reply's comment, when the threads read after it show which. */
+  commentId: string | null;
+}
+
 export interface WriteSlot {
   /** The open composer's text; null while no composer is open. */
   draft: string | null;
@@ -82,6 +106,8 @@ export interface WriteSlot {
   failure: WriteFailure | null;
   /** Writes GitHub refused with a 403 here: they are not offered again. */
   refused: readonly GithubThreadWrite["kind"][];
+  /** A post GitHub took whose discussion links failed to save. */
+  unlinked: UnlinkedPost | null;
 }
 
 export const EMPTY_SLOT: WriteSlot = {
@@ -90,6 +116,7 @@ export const EMPTY_SLOT: WriteSlot = {
   pending: null,
   failure: null,
   refused: [],
+  unlinked: null,
 };
 
 /** A GitHub thread's slot: its node ID is unique across PRs. */
@@ -97,6 +124,16 @@ export const replySlot = (githubThreadId: string) => `thread:${githubThreadId}`;
 /** A discussion's new comment on the PR `scope`. */
 export const commentSlot = (scope: string, discussionId: string) =>
   `comment:${scope}:${discussionId}`;
+/**
+ * A discussion's reply to one GitHub thread it reads, on the PR `scope`:
+ * apart from the thread card's own reply and from any other discussion's
+ * reply to the same thread.
+ */
+export const discussionReplySlot = (
+  scope: string,
+  discussionId: string,
+  githubThreadId: string
+) => `discussion-reply:${scope}:${discussionId}:${githubThreadId}`;
 
 /**
  * Whether `failure` is the thread's own (a resolve or reopen, alone or after
@@ -203,7 +240,8 @@ export function matching(
 }
 
 export type Landed =
-  | { kind: "landed"; threadId: string }
+  /** `nodeId`: the new node the threads show (a reply's comment, a thread). */
+  | { kind: "landed"; threadId: string; nodeId: string }
   | { kind: "absent" }
   | { kind: "unknown" };
 
@@ -220,6 +258,7 @@ export function landed(
   return {
     kind: "landed",
     threadId: write.kind === "start" ? fresh : write.threadId,
+    nodeId: fresh,
   };
 }
 
@@ -257,7 +296,7 @@ export function writesOf(
 
 /** A sent write's answer, and the threads as read right after it. */
 export interface WriteAnswer {
-  outcome: GithubOutcome<string>;
+  outcome: GithubOutcome<GithubThreadWritten>;
   /** Null when the reread failed or the PR changed. */
   threads: GithubPrReviewThreads | null;
 }
@@ -272,8 +311,11 @@ export interface WritePort {
   send(write: GithubThreadWrite): Promise<WriteAnswer>;
   /** Reads the threads past every cache; null when that failed. */
   reread(): Promise<GithubPrReviewThreads | null>;
-  /** The slot's new thread is on GitHub as `threadId`. */
-  started?(threadId: string): Promise<void> | void;
+  /**
+   * The slot's discussion post is on GitHub: save its links. A throw leaves
+   * the post `unlinked` for Link discussion; it is never posted again.
+   */
+  posted?(post: PostedWrite): Promise<void> | void;
 }
 
 export class ThreadWrites {
@@ -298,7 +340,8 @@ export class ThreadWrites {
       next.discarded === null &&
       next.pending === null &&
       next.failure === null &&
-      next.refused.length === 0
+      next.refused.length === 0 &&
+      next.unlinked === null
     )
       this.slots.delete(key);
     else this.slots.set(key, next);
@@ -333,10 +376,10 @@ export class ThreadWrites {
    * and so do the writes GitHub refused.
    */
   forget(key: string) {
-    const { pending, refused } = this.slot(key);
+    const { pending, refused, unlinked } = this.slot(key);
     if (pending || !this.slots.has(key)) return;
-    if (refused.length > 0)
-      this.set(key, { ...EMPTY_SLOT, refused });
+    if (refused.length > 0 || unlinked)
+      this.set(key, { ...EMPTY_SLOT, refused, unlinked });
     else {
       this.slots.delete(key);
       this.listeners.forEach((listener) => listener());
@@ -390,7 +433,13 @@ export class ThreadWrites {
         return;
       }
       if (result.kind === "landed") {
-        await this.wrote(key, failure.sent, result.threadId, port);
+        await this.wrote(
+          key,
+          failure.sent,
+          result.threadId,
+          result.nodeId,
+          port
+        );
         // What the plan still has to do once its first write is in, from
         // the plan alone: the text may have been changed or cleared since.
         if (plan.kind === "reply" && plan.resolve) {
@@ -454,16 +503,18 @@ export class ThreadWrites {
         });
         return;
       }
-      await this.wrote(key, write, settled.threadId, port);
+      await this.wrote(key, write, settled.threadId, settled.nodeId, port);
     }
     this.set(key, { pending: null, failure: null });
   }
 
-  /** A reply or new thread posted: its draft is done. */
+  /** A reply or new thread posted: its draft is done, its links saved. */
   private async wrote(
     key: string,
     write: GithubThreadWrite,
     threadId: string,
+    /** A reply's comment, as GitHub answered it or the threads showed it. */
+    nodeId: string | null,
     port: WritePort
   ) {
     if (write.kind !== "reply" && write.kind !== "start") return;
@@ -471,14 +522,53 @@ export class ThreadWrites {
     // Text edited after a timed-out post that landed stays for Undo.
     const edited = draft !== null && !sameBody(draft, write.body);
     this.set(key, { draft: null, discarded: edited ? draft : null });
-    // The thread is on GitHub whatever happens next here; a failure to
-    // follow it up locally must not leave the slot pending.
-    if (write.kind === "start")
-      await Promise.resolve()
-        .then(() => port.started?.(threadId))
-        .catch((error: unknown) =>
-          console.error("Following up a started GitHub thread failed", error)
-        );
+    if (!port.posted) return;
+    // A reply whose comment is unknown (its answer was lost and the threads
+    // could not show it) has nothing to link: a posted link without a
+    // comment would say the discussion started the thread. The discussion
+    // already reads the thread it replied to.
+    if (write.kind === "reply" && nodeId === null) return;
+    await this.link(key, port, {
+      scope: port.scope,
+      post: {
+        kind: write.kind,
+        threadId,
+        commentId: write.kind === "reply" ? nodeId : null,
+      },
+      message: "",
+      linking: false,
+    });
+  }
+
+  /**
+   * Saves the links of a post GitHub has. The post is on GitHub whatever
+   * happens here: a failure is kept as `unlinked`, never as a failed write,
+   * so nothing offers to post it again.
+   */
+  private async link(key: string, port: WritePort, unlinked: UnlinkedPost) {
+    this.set(key, { unlinked: { ...unlinked, linking: true } });
+    try {
+      await port.posted?.(unlinked.post);
+      this.set(key, { unlinked: null });
+    } catch (error) {
+      this.set(key, {
+        unlinked: {
+          ...unlinked,
+          linking: false,
+          message: error instanceof Error ? error.message : String(error),
+        },
+      });
+    }
+  }
+
+  /**
+   * Link discussion: saves an unlinked post's links again, through the PR
+   * that took it. Writes nothing to GitHub.
+   */
+  async relink(key: string, port: WritePort) {
+    const { unlinked } = this.slot(key);
+    if (!unlinked || unlinked.linking || unlinked.scope !== port.scope) return;
+    await this.link(key, port, unlinked);
   }
 }
 
@@ -492,14 +582,21 @@ const UNSETTLED =
  * one with no read is checked again on Retry.
  */
 export function settle(
-  outcome: GithubOutcome<string>,
+  outcome: GithubOutcome<GithubThreadWritten>,
   threads: GithubPrReviewThreads | null,
   write: GithubThreadWrite,
   before: readonly string[] | null
 ):
-  | { kind: "posted"; threadId: string }
+  | { kind: "posted"; threadId: string; nodeId: string | null }
   | { kind: "failed"; failure: { kind: FailureKind; message: string } } {
-  if (outcome.ok) return { kind: "posted", threadId: outcome.data };
+  // GitHub's answer names the thread and a reply's comment; the threads
+  // read after a write only settle one whose answer was lost.
+  if (outcome.ok)
+    return {
+      kind: "posted",
+      threadId: outcome.data.threadId,
+      nodeId: outcome.data.commentId,
+    };
   const kind = failureKind(outcome.failure);
   const { message } = outcome.failure;
   if (kind !== "ambiguous" || !threads)
@@ -507,7 +604,11 @@ export function settle(
   const result = landed(threads, write, before);
   switch (result.kind) {
     case "landed":
-      return { kind: "posted", threadId: result.threadId };
+      return {
+        kind: "posted",
+        threadId: result.threadId,
+        nodeId: result.nodeId,
+      };
     case "unknown":
       return {
         kind: "failed",

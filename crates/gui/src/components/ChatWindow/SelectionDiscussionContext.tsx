@@ -1,6 +1,7 @@
 import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
 import { findDiscussionSession } from "./restoreSelectionDiscussions";
 import { useSelectionDiscussionCatalog } from "./useSelectionDiscussionCatalog";
+import { useGithubDiscussionActions } from "./useGithubDiscussionActions";
 import { useDiscussionModel } from "../../hooks/useDiscussionModel";
 import {
   useCallback,
@@ -17,15 +18,7 @@ import {
   type LocalChatHarnessKind,
 } from "../../bindings";
 import type { PendingGithubThreadComment } from "./assistantTextComments";
-import {
-  githubDiscussionAnchor,
-  githubDiscussionContext,
-  githubDiscussionTarget,
-  githubThreadAttachment,
-  githubThreadPlace,
-  discussionPlace,
-} from "./workspace/githubReview/githubDiscussion";
-import type { PlacedThread } from "./workspace/githubReview/model";
+import { githubDiscussionContext } from "./workspace/githubReview/githubDiscussion";
 import { errorMessage } from "../../query/commandResult";
 import {
   reviewLocation,
@@ -46,9 +39,11 @@ import { deliverLocalChatTurn } from "../../hooks/localChatTurnDelivery";
 import {
   SelectionDiscussions,
   anchorsInChanges,
-  isOutdated,
+  contextThreads,
   discussionTurn,
+  wireLink,
   type CodeSelection,
+  type DiscussionLink,
 } from "./selectionDiscussions";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
 import {
@@ -59,11 +54,7 @@ import {
   SelectionDiscussionSelectionContext,
   type DiscussionActions,
   type DiscussionValue,
-  type GithubDiscussResult,
 } from "./selectionDiscussionState";
-
-const OPENED: GithubDiscussResult = { opened: true };
-const UNAVAILABLE: GithubDiscussResult = { opened: false, error: null };
 
 export function SelectionDiscussionProvider({
   children,
@@ -237,7 +228,7 @@ export function SelectionDiscussionProvider({
   const reportMapping = useCallback((error: unknown | null) => {
     setMappingError(error === null ? null : errorMessage(error));
   }, []);
-  const { mapSnapshot, noteWriter, comparison, saveGithubThread } =
+  const { mapSnapshot, noteWriter, comparison, saveLinks } =
     useSelectionDiscussionCatalog({
       controller,
       projectPath,
@@ -322,13 +313,12 @@ export function SelectionDiscussionProvider({
 
       const continues =
         !!session && (!!session.backendSessionId || !!session.providerResumeId);
-      const github = githubThread(thread.githubThreadId);
-      const turn = discussionTurn(
-        thread,
-        continues,
-        question,
-        github && githubDiscussionContext(github)
-      );
+      // Every turn reads its context threads as last read.
+      const github = contextThreads(thread).flatMap((threadId) => {
+        const read = githubThread(threadId);
+        return read ? [githubDiscussionContext(read)] : [];
+      });
+      const turn = discussionTurn(thread, continues, question, github);
 
       controller.sent(id, sessionId, false);
       const writer = noteWriter();
@@ -377,7 +367,11 @@ export function SelectionDiscussionProvider({
   );
 
   const begin = useCallback(
-    async (anchor: CodeSelection, question?: string) => {
+    async (
+      anchor: CodeSelection,
+      question?: string,
+      links: readonly DiscussionLink[] = []
+    ) => {
       if (
         !(anchor.fullFile ? canAskFullFile : canAsk) ||
         !parentChatId ||
@@ -392,6 +386,7 @@ export function SelectionDiscussionProvider({
       const origin = document.activeElement;
       const id = crypto.randomUUID();
       const generation = getProjectScopeGeneration();
+      const wired = links.map(wireLink);
       try {
         const capture = await unwrapAnchor(
           commands.captureReviewAnchor({
@@ -401,11 +396,12 @@ export function SelectionDiscussionProvider({
             range: reviewRange(anchor),
             subject: { kind: "selection", selectedText: anchor.code },
             parent: { chatId: parentChatId, projectPath },
+            ...(links.length > 0 && { links: wired }),
           })
         );
         if (!mounted.current || generation !== getProjectScopeGeneration())
           return false;
-        controller.ask(anchor, id, capture);
+        controller.ask(anchor, id, capture, wired);
         // The draft the user typed in gives way to the discussion's composer,
         // unless they moved focus elsewhere while the anchor was captured.
         const active = document.activeElement;
@@ -438,92 +434,28 @@ export function SelectionDiscussionProvider({
     ]
   );
 
-  // A GitHub thread has one discussion: opening it again reopens that one.
-  const discussGithub = useCallback(
-    async (placed: PlacedThread) => {
-      const existing = controller.forGithubThread(placed.thread.id);
-      if (existing) {
-        controller.reopen(existing.id);
-        setFocusRequest(existing.id);
-        return OPENED;
-      }
-      const shown = comparison();
-      const target = shown && githubDiscussionTarget(placed, shown);
-      if (
-        !canAsk ||
-        !parentChatId ||
-        !projectPath ||
-        capturing.current ||
-        !target
-      )
-        return UNAVAILABLE;
-      capturing.current = true;
-      const id = crypto.randomUUID();
-      const generation = getProjectScopeGeneration();
-      try {
-        const capture = await unwrapAnchor(
-          commands.captureReviewAnchor({
-            worktree: worktreePath,
-            threadId: id,
-            location: target.location,
-            range: target.range,
-            subject: {
-              kind: "github_thread",
-              githubThreadId: target.githubThreadId,
-            },
-            parent: { chatId: parentChatId, projectPath },
-          })
-        );
-        if (!mounted.current || generation !== getProjectScopeGeneration())
-          return UNAVAILABLE;
-        controller.ask(
-          githubDiscussionAnchor(
-            target,
-            capture.code.replace(/\n$/, ""),
-            snapshotRef.current
-          ),
-          id,
-          capture,
-          target.githubThreadId
-        );
-        setFocusRequest(id);
-        return OPENED;
-      } catch (error) {
-        // Said on the thread's card, where it was asked for.
-        return generation === getProjectScopeGeneration()
-          ? { opened: false, error: errorMessage(error) }
-          : UNAVAILABLE;
-      } finally {
-        capturing.current = false;
-      }
-    },
-    [canAsk, comparison, controller, parentChatId, projectPath, worktreePath]
-  );
+  const github = useGithubDiscussionActions({
+    controller,
+    canAsk,
+    parentChatId,
+    projectPath,
+    worktreePath,
+    comparison,
+    mapSnapshot,
+    snapshotRef,
+    capturing,
+    mounted,
+    callbacks,
+    githubThread,
+    saveLinks,
+    reportCatalogError,
+    focus: setFocusRequest,
+  });
 
   // Only whether the chat takes GitHub threads matters here: its callback
   // is a new function each render and is read through `callbacks`.
   const canAttachGithub = !!onAttachGithub;
   const actions = useMemo<DiscussionActions>(() => {
-    const attachThread = (id: string, question: string) => {
-      const thread = controller.thread(id);
-      if (!thread || thread.status.kind === "unreadable") return;
-      if (thread.githubThreadId === null) {
-        callbacks.current.onAttach(thread.anchor, isOutdated(thread), question);
-        return;
-      }
-      const session = thread.sessionId
-        ? useChatStore.getState().sessions[thread.sessionId]
-        : undefined;
-      callbacks.current.onAttachGithub?.(
-        githubThreadAttachment(
-          thread.githubThreadId,
-          githubThread(thread.githubThreadId),
-          discussionPlace(thread),
-          { id: thread.id, messages: session?.messages ?? [] },
-          `github-thread-${thread.githubThreadId}`
-        )
-      );
-    };
     return {
       canAsk,
       canAskFullFile,
@@ -532,48 +464,20 @@ export function SelectionDiscussionProvider({
         if (anchor) void checkAvailability();
       },
       discuss: begin,
-      discussGithub,
+      ...github,
       attach: (...args) => callbacks.current.onAttach(...args),
       // A worktree location names no chat; only tool-call ones do.
       locate: (anchor) =>
         anchor.home.kind === "worktree" && !anchor.fullFile
           ? reviewLocation(anchor, "", comparison())
           : null,
-      attachThread,
       canAttachGithub,
-      attachGithub: (placed) => {
-        const existing = controller.forGithubThread(placed.thread.id);
-        if (existing && existing.status.kind !== "unreadable") {
-          attachThread(existing.id, "");
-          return;
-        }
-        callbacks.current.onAttachGithub?.(
-          githubThreadAttachment(
-            placed.thread.id,
-            placed.thread,
-            githubThreadPlace(
-              placed,
-              comparison() ?? null,
-              snapshotRef.current
-            ),
-            null,
-            `github-thread-${placed.thread.id}`
-          )
-        );
-      },
       reopen: (id, options) => {
         const thread = id ? controller.thread(id) : undefined;
-        // Shown with its GitHub thread, wherever Changes draws that.
-        if (id && thread?.githubThreadId && !options?.inPlace)
-          controller.reveal(id);
-        else controller.reopen(id);
+        controller.reopen(id);
         setFocusRequest(id && options?.focus ? id : null);
 
-        if (
-          !options?.inPlace &&
-          thread &&
-          (thread.githubThreadId !== null || anchorsInChanges(thread.anchor))
-        )
+        if (!options?.inPlace && thread && anchorsInChanges(thread.anchor))
           callbacks.current.onOpen();
         if (thread?.sessionId) {
           const store = useChatStore.getState();
@@ -596,16 +500,11 @@ export function SelectionDiscussionProvider({
       focusTaken: (id) =>
         setFocusRequest((current) => (current === id ? null : current)),
       revealed: (nonce) => controller.revealed(nonce),
-      moveUnderGithub: async (id, githubThreadId) => {
-        try {
-          await saveGithubThread(id, githubThreadId);
-        } catch (error) {
-          reportCatalogError(error);
-          return;
-        }
-        controller.moveUnderGithub(id, githubThreadId);
-        controller.reveal(id);
+      revealGithub: (threadId) => {
+        controller.revealGithub(threadId);
+        callbacks.current.onOpen();
       },
+      linkedTo: (threadId) => controller.linkedTo(threadId),
       draft: (id) => controller.draft(id),
       setDraft: (id, text) => controller.setDraft(id, text),
     };
@@ -616,14 +515,11 @@ export function SelectionDiscussionProvider({
     canAsk,
     canAskFullFile,
     begin,
-    discussGithub,
-    githubThread,
+    github,
     comparison,
     canAttachGithub,
     reconcile,
     checkAvailability,
-    saveGithubThread,
-    reportCatalogError,
   ]);
 
   const unreadable = state.threads.find(

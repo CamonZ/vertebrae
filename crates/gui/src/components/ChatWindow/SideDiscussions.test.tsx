@@ -67,7 +67,7 @@ function thread(
     },
     outdatedNoted: false,
     sessionId: null,
-    githubThreadId: null,
+    links: [],
   };
 }
 
@@ -117,14 +117,17 @@ function Discussions({
       cancel: vi.fn(),
       reconcile: vi.fn(),
       reveal: null,
-      discussGithub: vi.fn(async () => ({ opened: true as const })),
+      discussGithub: vi.fn(async () => ({ opened: true as const, id: "d-1" })),
       attachThread: vi.fn(),
       canAttachGithub: false,
       attachGithub: vi.fn(),
       revealed: vi.fn(),
       draft: () => "",
       setDraft: vi.fn(),
-      moveUnderGithub: vi.fn(async () => {}),
+      linkedTo: () => [],
+      revealGithub: vi.fn(),
+      link: vi.fn(async () => {}),
+      unlink: vi.fn(),
       toggleCollapsed: (id) =>
         setCollapsed((current) => {
           const next = new Set(current);

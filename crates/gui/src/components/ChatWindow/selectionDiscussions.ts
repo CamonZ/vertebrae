@@ -1,4 +1,8 @@
-import type { CapturedReviewAnchor, MappedReviewThread } from "../../bindings";
+import type {
+  CapturedReviewAnchor,
+  MappedReviewThread,
+  ReviewThreadLink,
+} from "../../bindings";
 import type { GithubDiscussionContext } from "./workspace/githubReview/githubDiscussion";
 import type { SelectedLineRange } from "@pierre/diffs";
 import type {
@@ -62,12 +66,80 @@ export interface SelectionThread {
   sessionId: string | null;
 
   /**
-   * The GitHub review thread this privately discusses. It is drawn with that
-   * thread wherever the thread shows (its line, Outdated group or the Review
-   * rail), so it follows GitHub's anchor rather than its own.
+   * Its links to GitHub threads: `context` threads go into its turns,
+   * `posted` ones it wrote. A discussion is never drawn under a thread; it
+   * keeps its own anchor beside the threads on its lines.
    */
-  githubThreadId: string | null;
+  links: readonly DiscussionLink[];
 }
+
+/** A discussion's link to a GitHub thread (or, posted, one reply). */
+export type DiscussionLink = {
+  kind: ReviewThreadLink["kind"];
+  threadId: string;
+  commentId?: string | null;
+};
+
+/** A link as the catalog stores it: an absent comment is null. */
+export const wireLink = ({
+  kind,
+  threadId,
+  commentId,
+}: DiscussionLink): ReviewThreadLink => ({
+  kind,
+  threadId,
+  commentId: commentId ?? null,
+});
+
+export const sameLink = (a: DiscussionLink, b: DiscussionLink) =>
+  a.kind === b.kind &&
+  a.threadId === b.threadId &&
+  (a.commentId ?? null) === (b.commentId ?? null);
+
+/** `links` with `added` appended, each at most once, in first-seen order. */
+export function mergeLinks(
+  links: readonly DiscussionLink[],
+  added: readonly DiscussionLink[]
+): DiscussionLink[] {
+  const merged = [...links];
+  for (const link of added)
+    if (!merged.some((kept) => sameLink(kept, link))) merged.push(link);
+  return merged;
+}
+
+export const sameLinks = (
+  a: readonly DiscussionLink[],
+  b: readonly DiscussionLink[]
+) =>
+  a.length === b.length && a.every((link, index) => sameLink(link, b[index]));
+
+/** The GitHub threads a discussion reads, once each, in link order. */
+export function contextThreads({ links }: Pick<SelectionThread, "links">) {
+  return [
+    ...new Set(
+      links.filter(({ kind }) => kind === "context").map((l) => l.threadId)
+    ),
+  ];
+}
+
+/** What a discussion posts when it starts a GitHub thread or replies. */
+export function postedLinks(
+  threadId: string,
+  commentId: string | null,
+  /** A new thread is also read from then on, so replies reach the turns. */
+  read: boolean
+): DiscussionLink[] {
+  return [
+    { kind: "posted", threadId, commentId },
+    ...(read ? [{ kind: "context" as const, threadId, commentId: null }] : []),
+  ];
+}
+
+/** Whether a discussion links to GitHub thread `threadId` in any way. */
+export const linksTo = (
+  { links }: Pick<SelectionThread, "links">,
+  threadId: string
+) => links.some((link) => link.threadId === threadId);
 
 export type ThreadStatus =
   | { kind: "inline" | "detached" | "outdated" }
@@ -120,23 +192,13 @@ export function anchorsInChanges(anchor: CodeSelection): boolean {
 }
 
 /**
- * Where a thread is drawn: with its GitHub thread, nowhere when detached,
- * else at its anchor in Changes, a tool call's patch in the transcript, or a
- * full-file document.
+ * Where a thread is drawn: nowhere when detached, else at its own anchor in
+ * Changes (beside any GitHub threads on those lines), a tool call's patch
+ * in the transcript, or a full-file document. Links never move it.
  */
-export type ThreadPlace =
-  | "detached"
-  | "changes"
-  | "github"
-  | "transcript"
-  | "document";
+export type ThreadPlace = "detached" | "changes" | "transcript" | "document";
 
-export function threadPlace({
-  status,
-  anchor,
-  githubThreadId,
-}: SelectionThread): ThreadPlace {
-  if (githubThreadId !== null) return "github";
+export function threadPlace({ status, anchor }: SelectionThread): ThreadPlace {
   if (status.kind !== "inline") return "detached";
   if (anchor.fullFile) return "document";
   return anchor.home.kind === "worktree" ? "changes" : "transcript";
@@ -145,7 +207,6 @@ export function threadPlace({
 export const THREAD_PLACES: readonly ThreadPlace[] = [
   "detached",
   "changes",
-  "github",
   "transcript",
   "document",
 ];
@@ -153,8 +214,9 @@ export const THREAD_PLACES: readonly ThreadPlace[] = [
 /**
  * The Discussions section's list, grouped by where each thread is drawn:
  * detached threads (their code changed or their anchor is gone) first, then
- * Changes, GitHub thread, transcript and document ones, each in creation
- * order. Every thread is listed exactly once.
+ * Changes, transcript and document ones. Within a group, discussions on the
+ * same file and lines sit together (by path, side and first line), else in
+ * creation order. Every thread is listed exactly once.
  */
 export function discussionList(
   threads: readonly SelectionThread[]
@@ -162,11 +224,17 @@ export function discussionList(
   const groups: Record<ThreadPlace, SelectionThread[]> = {
     detached: [],
     changes: [],
-    github: [],
     transcript: [],
     document: [],
   };
   for (const thread of threads) groups[threadPlace(thread)].push(thread);
+  for (const group of Object.values(groups))
+    group.sort(
+      (a, b) =>
+        a.anchor.path.localeCompare(b.anchor.path) ||
+        a.anchor.side.localeCompare(b.anchor.side) ||
+        a.anchor.startLine - b.anchor.startLine
+    );
   return groups;
 }
 
@@ -174,18 +242,13 @@ export type ThreadAnchor = Pick<SelectionThread, "id" | "anchor"> & {
   detached: boolean;
 };
 
-/**
- * What the diff surfaces draw at an anchor. A GitHub thread's discussion is
- * drawn with that thread instead, so it is never among them.
- */
+/** What the diff surfaces draw at an anchor: every discussion, linked or not. */
 function drawnAnchors(threads: readonly SelectionThread[]): ThreadAnchor[] {
-  return threads
-    .filter((thread) => thread.githubThreadId === null)
-    .map(({ id, anchor, status }) => ({
-      id,
-      anchor,
-      detached: status.kind !== "inline",
-    }));
+  return threads.map(({ id, anchor, status }) => ({
+    id,
+    anchor,
+    detached: status.kind !== "inline",
+  }));
 }
 
 /** Whether a diff surface draws this thread inline: only on its own home. */
@@ -217,8 +280,9 @@ export interface DiscussionState {
   threads: SelectionThread[];
   activeId: string | null;
   /**
-   * A GitHub thread to bring into view: Changes shows it (in the diff or the
-   * Review rail) and reports it taken.
+   * A GitHub thread to bring into view (a discussion's "reads thread" chip,
+   * a sent thread): Changes shows it, in the diff or the Review rail, and
+   * reports it taken.
    */
   reveal: { githubThreadId: string; nonce: number } | null;
 }
@@ -332,7 +396,7 @@ export function discussionFirstTurn(
   anchor: CodeSelection,
   outdated: boolean,
   question: string,
-  github?: GithubDiscussionContext
+  github: readonly GithubDiscussionContext[] = []
 ): string {
   const context = {
     path: anchor.path,
@@ -341,15 +405,26 @@ export function discussionFirstTurn(
     endLine: anchor.endLine,
     code: anchor.code,
     outdated,
-    ...(github ? { githubThread: github } : {}),
+    ...(github.length ? { githubThreads: github } : {}),
   };
 
   return `Context: ${JSON.stringify(context)}\nQuestion: ${question}`;
 }
 
-/** A follow-up carries only the question, plus a one-time outdated note. */
-export function discussionFollowUp(question: string, noteOutdated: boolean) {
-  return noteOutdated ? `${OUTDATED_CONTEXT_NOTE}\n\n${question}` : question;
+/**
+ * A follow-up carries the question, a one-time outdated note and, when it
+ * reads GitHub threads, those threads as now read: their replies since the
+ * last turn reach the conversation.
+ */
+export function discussionFollowUp(
+  question: string,
+  noteOutdated: boolean,
+  github: readonly GithubDiscussionContext[] = []
+) {
+  const threads = github.length
+    ? `GitHub threads now: ${JSON.stringify(github)}\n\n`
+    : "";
+  return `${noteOutdated ? `${OUTDATED_CONTEXT_NOTE}\n\n` : ""}${threads}${question}`;
 }
 
 /**
@@ -361,8 +436,8 @@ export function discussionTurn(
   thread: SelectionThread,
   continues: boolean,
   question: string,
-  /** The GitHub thread it discusses, as last read; a fresh session carries it. */
-  github?: GithubDiscussionContext
+  /** Its context threads, as last read; every turn carries them. */
+  github: readonly GithubDiscussionContext[] = []
 ): { payload: string; notesOutdated: boolean } {
   if (!continues)
     return {
@@ -378,7 +453,7 @@ export function discussionTurn(
   const noteOutdated = isOutdated(thread) && !thread.outdatedNoted;
 
   return {
-    payload: discussionFollowUp(question, noteOutdated),
+    payload: discussionFollowUp(question, noteOutdated, github),
     notesOutdated: noteOutdated,
   };
 }
@@ -429,7 +504,7 @@ export class SelectionDiscussions {
     anchor: CodeSelection,
     id: string,
     { originalCommitId, originalBlobId }: ReviewAnchorIds,
-    githubThreadId: string | null = null
+    links: readonly DiscussionLink[] = []
   ): string {
     // Capture can publish a catalog event before its command returns.
     if (this.thread(id)) {
@@ -444,7 +519,7 @@ export class SelectionDiscussions {
       status: { kind: "inline" },
       outdatedNoted: false,
       sessionId: null,
-      githubThreadId,
+      links,
     };
     const threads = [...this.state.threads, thread];
     const nextState = { ...this.state, activeId: id, threads };
@@ -492,26 +567,14 @@ export class SelectionDiscussions {
       this.publish({
         ...this.state,
         activeId: id,
-        // A GitHub thread's discussion highlights nothing: GitHub places it.
         selection:
-          thread?.status.kind === "inline" && thread.githubThreadId === null
+          thread?.status.kind === "inline"
             ? thread.anchor
             : this.state.selection,
       });
   }
 
-  /** Open a GitHub thread's discussion and ask Changes to show its thread. */
-  reveal(id: string) {
-    const githubThreadId = this.thread(id)?.githubThreadId;
-    if (!githubThreadId) return;
-    this.publish({
-      ...this.state,
-      activeId: id,
-      reveal: { githubThreadId, nonce: ++this.revealNonce },
-    });
-  }
-
-  /** Ask Changes to show a GitHub thread that was sent without discussion. */
+  /** Ask Changes to show a GitHub thread (a chip's, or a sent one). */
   revealGithub(githubThreadId: string) {
     this.publish({
       ...this.state,
@@ -525,23 +588,25 @@ export class SelectionDiscussions {
       this.publish({ ...this.state, reveal: null });
   }
 
-  /**
-   * A line discussion now discusses the GitHub thread its comment started:
-   * drawn with that thread from here on, its transcript and draft kept.
-   */
-  moveUnderGithub(id: string, githubThreadId: string) {
-    if (!this.thread(id)) return;
-    this.publishThreads(
-      this.state.threads.map((thread) =>
-        thread.id === id ? { ...thread, githubThreadId } : thread
-      )
-    );
+  /** Links saved for a discussion; it stays where it is drawn. */
+  link(id: string, links: readonly DiscussionLink[]) {
+    this.update(id, (thread) => ({
+      ...thread,
+      links: mergeLinks(thread.links, links),
+    }));
   }
 
-  /** The discussion of a GitHub review thread, if there is one. */
-  forGithubThread(githubThreadId: string): SelectionThread | undefined {
-    return this.state.threads.find(
-      (thread) => thread.githubThreadId === githubThreadId
+  unlink(id: string, link: DiscussionLink) {
+    this.update(id, (thread) => ({
+      ...thread,
+      links: thread.links.filter((kept) => !sameLink(kept, link)),
+    }));
+  }
+
+  /** The discussions linked to a GitHub review thread, in creation order. */
+  linkedTo(githubThreadId: string): SelectionThread[] {
+    return this.state.threads.filter((thread) =>
+      linksTo(thread, githubThreadId)
     );
   }
 
@@ -586,10 +651,8 @@ export class SelectionDiscussions {
     const positions = new Map(mappings.map((row) => [row.threadId, row]));
     const threads = this.state.threads.map((thread) => {
       const position = positions.get(thread.id);
-      // A GitHub thread's discussion follows GitHub's anchor, not its own.
       if (
         !position ||
-        thread.githubThreadId !== null ||
         thread.status.kind === "unreadable" ||
         thread.git.original.home.kind !== "worktree"
       )

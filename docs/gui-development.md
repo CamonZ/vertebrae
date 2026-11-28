@@ -1336,48 +1336,73 @@ local placement are kept apart:
 - Open threads and the rail survive comparison switches. A switch keeps the
   topmost visible line in place.
 
-#### Private discussions of GitHub threads
+#### Discussions linked to GitHub threads
 
-A thread card's **Discuss inline** (never the GitHub glyph) starts a
-read-only side discussion of that thread, using the same
-`SelectionDiscussions` controller and discussion sessions as a selection.
-The card's actions reuse the selection composer's action row
+Private discussions and GitHub threads are peers on a line. A discussion is
+always drawn at its own anchor, and the threads on the same lines are drawn
+beside it, never around it. They are joined by typed links on the discussion
+(`SelectionThread.links`, saved as the review thread's `links`):
+
+- `context`: the discussion reads the thread. Every turn carries it: the
+  first turn's `githubThreads` (resolution, outdated state, comments, from the
+  PR state `useWorktreePr` holds), and each follow-up's `GitHub threads now`.
+- `posted`: the discussion posted the thread (`start`) or a reply to it
+  (`commentId`). A posted new thread is read as context too.
+
+`put_review_thread` takes `add_links` (validated GitHub node IDs, merged
+once each) and `remove_link`. Neither moves the discussion. Every path that
+stores links (capturing an anchor, a new anchor, `add_links`) applies the
+same rules: node IDs only, a comment only on a `posted` link, each link
+once, at most 100 per discussion (Sacrum's limit). `origin_ref`
+holds only a full-file discussion's identity.
+
+A thread card's **Discuss privately** (never the GitHub glyph) starts a new
+read-only discussion of that thread's lines, linked as `context`, with the
+same `SelectionDiscussions` controller and sessions as a selection. Once the
+thread has discussions the primary is **New discussion**: another peer, never
+a move. The card's actions reuse the selection composer's action row
 (`.diff-comment-editor-actions`): key hints, a neutral **Send to main chat**
-and one accent primary, **Discuss inline** (or **Show private discussion**).
+and that one accent primary.
 
 - `githubDiscussion.ts` picks the lines to capture. A thread on a line is
   captured from the shown side, exactly as a selection of those lines would
   be. An outdated thread is captured from the commit its snippet came from
-  (`originalCommit` on the placement). File-level, not-shown and unplaceable
-  threads have no lines, so there is no button.
+  (`originalCommit` on the placement), then mapped onto the shown comparison
+  like any discussion. File-level, not-shown and unplaceable threads have no
+  lines, so there is no button.
 - `capture_review_anchor` takes a typed `subject`: a selection (its text is
   checked against the captured lines) or a GitHub thread (the lines are read
-  as is). A GitHub subject needs worktree content and a GitHub node ID, and
-  it is stored as `origin_ref = github-thread:<id>`. Restore reads the ID
-  back into `SelectionThread.githubThreadId`.
-- The discussion is drawn only inside its GitHub thread's card, wherever the
-  card shows: under its line, in the Outdated group or expanded in the Review
-  rail. It therefore follows the GitHub thread ID through refreshes and
-  comparison switches. It is never one of the diff's own anchors, and
-  re-mapping never moves it. Discussions lists it under **On GitHub
-  threads**, where `o` shows the thread in Changes.
-- The first turn carries the thread (`githubThread`: resolution, outdated
-  state, comments) from the PR state `useWorktreePr` holds.
+  as is). A GitHub subject needs worktree content and a GitHub node ID
+  (`vertebrae_github::is_valid_node_id`), and adds the `context` link.
+- The card lists its linked discussions as chips (**Discussed privately**,
+  `Discussion · <lines>` or `Posted from discussion · <lines>`). A chip opens
+  the discussion where it is drawn. One that Changes cannot draw (detached or
+  outdated) opens inside the card, so it is always in view.
+- A discussion shows one chip per linked GitHub thread under its header;
+  each label shows the thread in Changes. **Reads thread by @x** has a
+  dismiss that removes the `context` link; without it the chip reads
+  **Thread by @x**. What the discussion posted there is a suffix
+  (**· started here**, **· replied here**), so provenance stays visible
+  while the discussion reads the thread.
+- Discussions lists every discussion where it is drawn, by line. A row says
+  how many GitHub threads it reads.
+- A new line discussion offers **Include thread by @x** chips for the
+  line-placed GitHub threads on its path and side that overlap the
+  selection (`includeThreads.ts`). Included threads become `context` links of
+  the new discussion.
 - Esc, close, resolution and comparison switches only close the discussion
   view. The discussion and any unsent question (kept by the controller)
   stay.
-- **Send to main chat** (on every card, private, so no GitHub glyph)
-  attaches a `github_thread` pending comment: the code, the GitHub comments
-  and, when the thread has a discussion, its questions and replies. Without
-  one, it carries the lines the thread is drawn on and their code as the
-  diff shows them (an outdated thread's original snippet), else GitHub's
-  anchor lines without code (none for a file-level comment). It sends
-  nothing, and a discussion's draft stays. There is one attachment per
-  thread: sending again replaces it. The message is formatted like a diff
-  comment (without a code block or line range when it has none), so the sent
-  turn reads back into a code card. Its chip reveals the thread
-  (`SelectionDiscussions.reveal` or `revealGithub`), in the diff or the
-  Review rail, reopening its discussion when it has one.
+- **Send to main chat** on a card attaches the thread alone as a
+  `github_thread` pending comment: the code it is drawn on (an outdated
+  thread's original snippet), else GitHub's anchor lines without code, and the
+  GitHub comments. A discussion that reads threads sends one attachment for
+  each thread it reads (`github-thread-<thread>-<discussion>`), each with
+  its questions and replies. Neither sends anything, and a discussion's draft
+  stays. Sending the same pair again replaces its attachment. The message is
+  formatted like a diff comment, so the sent turn reads back into a code
+  card. Its chip shows the thread (`revealGithub`) and reopens its
+  discussion when it has one.
 
 #### Posting to GitHub threads
 
@@ -1413,17 +1438,22 @@ actions.
   saw. After any outcome it re-reads the threads past the cache and drops
   reads that started before the write.
 - `githubReview/threadWrites.ts` keeps the drafts per chat: one slot per
-  GitHub thread (`thread:<id>`, its reply and resolve state) and per line
-  discussion (`comment:<id>`), plus the selection box's post
+  GitHub thread (`thread:<id>`, its reply and resolve state), per line
+  discussion and PR (`comment:<scope>:<id>`), per discussion's reply to a
+  thread it reads (`discussion-reply:<scope>:<discussion>:<thread>`, so two
+  discussions of one thread reply apart), plus the selection box's post
   (`selection:<side>:<path>:<lines>`). They are separate from the unsent private
   questions of `SelectionDiscussions`, so closing a card, Esc and comparison
   switches keep both. `GithubWritesContext` (provided by `ChatWindow`)
   binds the store to the linked PR.
 - The composer names the PR, the lines and the audience before posting. A
   click posts, and so does ⌘↵ (the hint, a live status, names the post it
-  sends). **Discard** offers **Undo**, which takes the focus. **Draft reply** in a GitHub
-  thread's private discussion seeds the reply from the latest answer. It
-  never posts, and **Send to main chat** only attaches private context.
+  sends). **Discard** offers **Undo**, which takes the focus. **Reply on
+  GitHub** in a discussion that reads a thread (**Reply to @x** when it reads
+  several) seeds the reply from the latest answer and opens its composer
+  inside the discussion, wherever it is open, whether or not the thread's
+  card is. It never posts, and **Send to main chat** only attaches private
+  context.
 - A failed post keeps the draft. A 403 offers no Retry, only "<Action> on
   GitHub". Other failures keep Retry. A timeout's retry first re-reads the
   thread. The write counts as posted when a matching node (the viewer's
@@ -1439,10 +1469,26 @@ actions.
   until they are there unchanged. A posted comment starts a thread,
   published at once as a one-comment review rather than left in the
   viewer's pending review (where only they see it and it cannot be
-  resolved), and
-  `put_review_thread` with `github_thread` moves the discussion under it
-  (`origin_ref`). The discussion keeps its ID, transcript and draft. A failed
-  post leaves it on its lines.
+  resolved). Its tooltip tells lines that differ from the PR (push them)
+  from a check that could not run because the PR's commits are not fetched
+  (`usePlaceOnPr`: `unpublished` and `unavailable`). A failed post leaves
+  the discussion on its lines.
+- Once GitHub has a discussion's post (as it answered, or as a timeout's
+  check found it), the port's `posted` hook saves its links (`posted`, plus
+  `context` for a new thread) through `put_review_thread`. The discussion
+  stays on its lines. A failed save is the slot's `unlinked` post: the
+  composer shows **Link discussion**, which saves the links again through the
+  PR that took the post and never writes to GitHub. It shows whatever the
+  lines now check as against the PR (a new head, say), and Forget keeps it.
+  A reply's link takes its comment from GitHub's answer
+  (`write_github_pr_review_thread` returns the thread and, for a reply, the
+  comment). Only a reply whose answer was lost is matched in the threads
+  read after it; one they cannot show (unknown viewer, truncated comments)
+  is not linked, since a `posted` link without a comment would say the
+  discussion started the thread. Every
+  write and save goes through the port of the PR it was started on, so a
+  post that lands after a switch to another PR leaves that PR's drafts and
+  links alone.
 
 ### Tool activity disclosure
 

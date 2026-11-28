@@ -169,7 +169,6 @@ function gapReach(event: KeyboardEvent<HTMLDivElement>): GapReach | null {
   return event.altKey ? "other" : "batch";
 }
 
-
 function writeClipboard(text: string) {
   navigator.clipboard.writeText(text).catch((error: unknown) => {
     console.error("Failed to copy selected code", error);
@@ -237,7 +236,10 @@ export function useDiffComments(
   const toolUseId = surface.kind === "tool_call" ? surface.toolUseId : null;
   // `surface` by value, so memos keyed on its fields can use it.
   const here = useMemo<ReviewSurface>(
-    () => (toolUseId === null ? { kind: "worktree" } : { kind: "tool_call", toolUseId }),
+    () =>
+      toolUseId === null
+        ? { kind: "worktree" }
+        : { kind: "tool_call", toolUseId },
     [toolUseId]
   );
   // Closing a discussion puts the cursor back on its anchor; set each render
@@ -330,7 +332,14 @@ export function useDiffComments(
       });
     }
     return byPath;
-  }, [placements, threadAnchors, surface.kind, toolUseId, here, activeCommentId]);
+  }, [
+    placements,
+    threadAnchors,
+    surface.kind,
+    toolUseId,
+    here,
+    activeCommentId,
+  ]);
 
   const commentedRangesFor = useCallback(
     (path: string) => rangesByPath.get(path) ?? NO_RANGES,
@@ -421,12 +430,16 @@ export function useDiffComments(
             groupRef.current?.focus({ preventScroll: true });
           }}
           onDiscussDraft={
-            discussion?.canAsk && draft &&
+            discussion?.canAsk &&
+            draft &&
             supportsInlineDiscussion(draft.anchor)
-              ? (body) => {
-                  void discussion.discuss(draft.anchor, body).then((started) => {
-                    if (started && currentDraft.current === draft) clearDraft();
-                  });
+              ? (body, links) => {
+                  void discussion
+                    .discuss(draft.anchor, body, links)
+                    .then((started) => {
+                      if (started && currentDraft.current === draft)
+                        clearDraft();
+                    });
                 }
               : undefined
           }
@@ -483,7 +496,8 @@ export function useDiffComments(
     (path: string) => {
       if (sharedSelection) {
         const sameSurface =
-          !sharedSelection.fullFile && sharedSelection.home.kind === surface.kind &&
+          !sharedSelection.fullFile &&
+          sharedSelection.home.kind === surface.kind &&
           (sharedSelection.home.kind !== "tool_call" ||
             sharedSelection.home.toolUseId === toolUseId);
         if (!sameSurface || sharedSelection.path !== path) return null;
@@ -519,7 +533,11 @@ export function useDiffComments(
       const { path, range } = next;
       setGapCursor(null);
       onSelectionChange(path, range);
-      onCursorMove?.(path, range.end, range.endSide ?? range.side ?? "additions");
+      onCursorMove?.(
+        path,
+        range.end,
+        range.endSide ?? range.side ?? "additions"
+      );
       return;
     }
     if (draft) return;
@@ -550,8 +568,10 @@ export function useDiffComments(
     return threadAnchors.find(
       ({ anchor, detached }) =>
         !detached &&
-        !anchor.fullFile && anchor.home.kind === surface.kind &&
-        (anchor.home.kind !== "tool_call" || anchor.home.toolUseId === toolUseId) &&
+        !anchor.fullFile &&
+        anchor.home.kind === surface.kind &&
+        (anchor.home.kind !== "tool_call" ||
+          anchor.home.toolUseId === toolUseId) &&
         anchor.path === cursor.path &&
         (anchor.side === "old" ? "deletions" : "additions") === side &&
         anchor.startLine <= line &&
@@ -616,11 +636,19 @@ export function useDiffComments(
     const reach = !entry && expanding ? gapReach(event) : null;
     if (reach && expanding) {
       event.preventDefault();
-      const file = files.find((candidate) => canonicalPath(candidate) === expanding.path);
+      const file = files.find(
+        (candidate) => canonicalPath(candidate) === expanding.path
+      );
       const fileContext = view.context?.(expanding.path);
       const result =
         file && fileContext
-          ? revealGap(file, fileContext, expanding.gap, expanding.arrival, reach)
+          ? revealGap(
+              file,
+              fileContext,
+              expanding.gap,
+              expanding.arrival,
+              reach
+            )
           : null;
       if (!result) return;
       onRevealGap?.(expanding.path, expanding.gap, result.reveal);
@@ -727,7 +755,9 @@ export function useDiffComments(
       event.preventDefault();
       if (event.repeat) return;
       // Mark the file reviewed and carry on with the next one.
-      const at = files.findIndex((file) => canonicalPath(file) === current.path);
+      const at = files.findIndex(
+        (file) => canonicalPath(file) === current.path
+      );
       const next = moveCursor(files.slice(at + 1), view, null, 1, false);
       onToggleViewed(current.path);
       if (next) moveTo(next);
@@ -791,7 +821,8 @@ export function useDiffComments(
     tabIndex: review ? 0 : undefined,
     role: "group",
     "aria-label": "Code diff selection",
-    "data-line-cursor": gapCursor || revealing ? "gap" : selection ? "" : undefined,
+    "data-line-cursor":
+      gapCursor || revealing ? "gap" : selection ? "" : undefined,
     [DIFF_CURSOR_HOST_ATTRIBUTE]: "",
     // The diff fills the host and its scroller clips an outer ring.
     "data-focus-halo": "overlay",

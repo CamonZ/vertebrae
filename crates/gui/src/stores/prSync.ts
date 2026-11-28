@@ -6,6 +6,7 @@ import {
   type GithubFailure,
   type GithubPrReviewThreads,
   type GithubThreadWrite,
+  type GithubThreadWritten,
   type Result,
   type Task,
   type WorktreeGithub,
@@ -879,8 +880,9 @@ export async function rereadWorktreeReviewThreads(
  * Posts one write to the review threads of the linked PR `prNumber`, the
  * PR the user saw as its target; a different linked PR refuses it. Sent
  * once: success or not, the threads are read again so the view shows what
- * GitHub has. Answers the written thread's ID with that read (null when it
- * failed), which settles a write whose answer was lost.
+ * GitHub has. Answers what GitHub wrote (the thread and, for a reply, its
+ * comment) with that read (null when it failed), which settles a write
+ * whose answer was lost.
  */
 export async function writeWorktreeReviewThread(
   worktreePath: string,
@@ -888,7 +890,7 @@ export async function writeWorktreeReviewThread(
   prNumber: number,
   write: GithubThreadWrite
 ): Promise<{
-  outcome: GithubOutcome<string>;
+  outcome: GithubOutcome<GithubThreadWritten>;
   threads: GithubPrReviewThreads | null;
 }> {
   const pr = stateOf(worktreePath, branch).link?.pr;
