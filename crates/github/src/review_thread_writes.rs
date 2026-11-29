@@ -262,14 +262,30 @@ impl PublishedReview {
     }
 }
 
+/// What GitHub answered a write with: the thread it wrote (for a new
+/// thread, the one GitHub created) and, for a reply, the comment it posted.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct WrittenReviewThread {
+    pub thread_id: String,
+    pub comment_id: Option<String>,
+}
+
+impl WrittenReviewThread {
+    fn thread(thread_id: String) -> Self {
+        Self {
+            thread_id,
+            comment_id: None,
+        }
+    }
+}
+
 impl GitHubClient {
-    /// Sends `write` once and returns the ID of the thread it wrote (for a
-    /// new thread, the one GitHub created). Posts to GitHub.
+    /// Sends `write` once and returns what it wrote. Posts to GitHub.
     pub async fn write_review_thread(
         &self,
         token: &GitHubToken,
         write: &ReviewThreadWrite,
-    ) -> Result<String, GitHubError> {
+    ) -> Result<WrittenReviewThread, GitHubError> {
         validate(write)?;
         let (query, variables, field) = mutation(write);
         let mut data: serde_json::Map<String, Value> = self
@@ -294,25 +310,32 @@ impl GitHubClient {
             (
                 ReviewThreadWrite::Reply { thread_id, .. },
                 Payload {
-                    comment: Some(_), ..
+                    comment: Some(comment),
+                    ..
                 },
-            ) => Ok(thread_id.clone()),
+            ) => Ok(WrittenReviewThread {
+                thread_id: thread_id.clone(),
+                comment_id: Some(comment.id),
+            }),
             (
                 ReviewThreadWrite::Resolve { .. } | ReviewThreadWrite::Reopen { .. },
                 Payload {
                     thread: Some(thread),
                     ..
                 },
-            ) => Ok(thread.id),
+            ) => Ok(WrittenReviewThread::thread(thread.id)),
             (
                 ReviewThreadWrite::Start { .. },
                 Payload {
                     pull_request_review: Some(review),
                     ..
                 },
-            ) => review.thread_id().ok_or_else(|| GitHubError::Unconfirmed {
-                message: "GitHub published the thread without listing it".into(),
-            }),
+            ) => review
+                .thread_id()
+                .map(WrittenReviewThread::thread)
+                .ok_or_else(|| GitHubError::Unconfirmed {
+                    message: "GitHub published the thread without listing it".into(),
+                }),
             _ => Err(GitHubError::Unconfirmed {
                 message: format!("GitHub answered {field} without the written node"),
             }),

@@ -16,6 +16,7 @@ import { LockGlyph, MiniThread } from "./SelectionDiscussionThread";
 import {
   anchorNotice,
   codeUnderDiscussion,
+  contextThreads,
   discussionList,
   selectionLabel,
   threadPlace,
@@ -36,10 +37,10 @@ const GROUP: Record<ThreadPlace, { title: string; description?: string }> = {
     title: "Detached",
     description: "The code changed or moved; the original selection is kept.",
   },
-  changes: { title: "In Changes" },
-  github: {
-    title: "On GitHub threads",
-    description: "Private; shown with the GitHub thread they discuss.",
+  changes: {
+    title: "In Changes",
+    description:
+      "By line; beside any GitHub threads on the same lines, never under them.",
   },
   transcript: {
     title: "In the transcript",
@@ -52,7 +53,7 @@ const GROUP: Record<ThreadPlace, { title: string; description?: string }> = {
 };
 
 function showsInChanges(place: ThreadPlace) {
-  return place === "changes" || place === "github";
+  return place === "changes";
 }
 
 function copy(text: string) {
@@ -65,7 +66,7 @@ function copy(text: string) {
 function threadActions(thread: SelectionThread, discussion: DiscussionValue) {
   return {
     reply: () => discussion.reopen(thread.id, { focus: true, inPlace: true }),
-    // Not in place: the thread opens at its anchor (or GitHub thread) in Changes.
+    // Not in place: the thread opens at its anchor in Changes.
     showCode: showsInChanges(threadPlace(thread))
       ? () => discussion.reopen(thread.id, { focus: true })
       : null,
@@ -343,7 +344,8 @@ function DiscussionRow({
     );
   }
   const label = selectionLabel(thread.anchor);
-  const github = place === "github";
+  const reads = contextThreads(thread).length;
+  const github = reads > 0;
   return (
     <li className="side-discussion" data-thread-id={thread.id}>
       <button
@@ -351,7 +353,7 @@ function DiscussionRow({
         className="side-discussion-row"
         data-private={github ? "" : undefined}
         {...{ [ROW_ATTRIBUTE]: thread.id }}
-        aria-label={`${github ? "Private discussion of the GitHub thread" : "Discussion"} on ${label}${notice ? `, ${notice.label}` : ""}`}
+        aria-label={`Discussion on ${label}${github ? `, reads ${reads === 1 ? "a GitHub thread" : `${reads} GitHub threads`}` : ""}${notice ? `, ${notice.label}` : ""}`}
         aria-keyshortcuts={
           showsInChanges(place)
             ? `Enter ${DISCUSSION_OPEN_KEY} Meta+C`
@@ -359,7 +361,7 @@ function DiscussionRow({
         }
         title={
           showsInChanges(place)
-            ? `Open discussion (↵) · show ${github ? "its thread " : ""}in Changes (o) · copy code (⌘C)`
+            ? `Open discussion (↵) · show in Changes (o) · copy code (⌘C)`
             : `Open discussion (↵) · copy ${detached ? "original " : ""}code (⌘C)`
         }
         onClick={() =>

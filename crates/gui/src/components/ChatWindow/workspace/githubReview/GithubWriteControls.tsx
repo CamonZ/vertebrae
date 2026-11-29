@@ -19,6 +19,7 @@ import {
 import {
   threadLane,
   type ThreadWrites,
+  type UnlinkedPost,
   type WriteFailure,
   type WritePlan,
   type WritePort,
@@ -181,6 +182,66 @@ export function WriteFailureAlert({
   );
 }
 
+/**
+ * GitHub took a discussion's post but its links did not save. Link
+ * discussion saves them again; it never posts to GitHub.
+ */
+function UnlinkedPostAlert({
+  unlinked,
+  onLink,
+}: {
+  unlinked: UnlinkedPost;
+  onLink(): void;
+}) {
+  const what = unlinked.post.kind === "start" ? "Comment" : "Reply";
+  return (
+    <div className="gh-write-alert" role="alert">
+      <p>
+        <strong>
+          {what} posted on GitHub. The discussion isn’t linked to it.
+        </strong>{" "}
+        {unlinked.message || "Saving the link failed."} Linking again doesn’t
+        post anything.
+      </p>
+      <div className="gh-write-alert-actions">
+        <button
+          type="button"
+          className="gh-text-button"
+          disabled={unlinked.linking}
+          aria-busy={unlinked.linking || undefined}
+          onClick={onLink}
+        >
+          Link discussion
+        </button>
+      </div>
+    </div>
+  );
+}
+
+/**
+ * The Link discussion alert of one slot, relinking through `port`: the one
+ * place an unlinked post is offered, by the composer while it shows and by
+ * the discussion where its lines no longer take a composer.
+ */
+export function UnlinkedSlotAlert({
+  store,
+  slotKey,
+  port,
+}: {
+  store: ThreadWrites;
+  slotKey: string;
+  port: WritePort;
+}) {
+  const { unlinked } = useWriteSlot(store, slotKey);
+  if (!unlinked) return null;
+  return (
+    <UnlinkedPostAlert
+      unlinked={unlinked}
+      onLink={() => void store.relink(slotKey, port)}
+    />
+  );
+}
+
 export interface ComposerPost {
   label: string;
   plan: WritePlan;
@@ -240,19 +301,27 @@ export function GithubComposer({
     discarding.current = false;
     wasOpen.current = open;
   }, [open]);
+  const unlinked = (
+    <UnlinkedSlotAlert store={store} slotKey={slotKey} port={port} />
+  );
   if (draft === null)
-    return slot.discarded !== null ? (
-      <p className="gh-undo-row" role="status">
-        {title} draft discarded.
-        <button
-          ref={undo}
-          type="button"
-          className="gh-text-button"
-          onClick={() => store.undo(slotKey)}
-        >
-          Undo
-        </button>
-      </p>
+    return slot.discarded !== null || slot.unlinked ? (
+      <>
+        {unlinked}
+        {slot.discarded !== null && (
+          <p className="gh-undo-row" role="status">
+            {title} draft discarded.
+            <button
+              ref={undo}
+              type="button"
+              className="gh-text-button"
+              onClick={() => store.undo(slotKey)}
+            >
+              Undo
+            </button>
+          </p>
+        )}
+      </>
     ) : null;
   const busy = slot.pending !== null;
   const empty = !draft.trim();
@@ -283,6 +352,7 @@ export function GithubComposer({
       }draft kept if you close`;
   return (
     <section ref={section} className="gh-composer" aria-label={title}>
+      {unlinked}
       <header className="gh-composer-head">
         <GitHubGlyph size="xs" />
         <span>{title}</span>

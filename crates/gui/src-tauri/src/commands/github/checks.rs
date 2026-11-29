@@ -9,7 +9,7 @@ use std::{future::Future, path::Path};
 use vertebrae_github::{
     CheckCancel, CheckOutcome, CheckRerun, CheckStatus, GitHubError, OpenPrSearchResult,
     PullRequestCheck, PullRequestChecks, PullRequestChecksBatch, PullRequestReviewThreads,
-    PullRequestSummary, RateLimitStatus, RepoRef, ReviewThreadWrite,
+    PullRequestSummary, RateLimitStatus, RepoRef, ReviewThreadWrite, WrittenReviewThread,
 };
 
 /// Below this many remaining points, polling waits for the window to reset.
@@ -300,12 +300,11 @@ pub(super) trait PrLookup: Sync {
         number: u64,
     ) -> impl Future<Output = Result<PullRequestReviewThreads, GitHubError>> + Send;
 
-    /// Sends one review-thread write to the node it names; the ID of the
-    /// thread it wrote.
+    /// Sends one review-thread write to the node it names; what it wrote.
     fn write_review_thread(
         &self,
         write: &ReviewThreadWrite,
-    ) -> impl Future<Output = Result<String, GitHubError>> + Send;
+    ) -> impl Future<Output = Result<WrittenReviewThread, GitHubError>> + Send;
 }
 
 impl PrLookup for GitHubLookup {
@@ -355,7 +354,10 @@ impl PrLookup for GitHubLookup {
         client.list_review_threads(&token, repo, number).await
     }
 
-    async fn write_review_thread(&self, write: &ReviewThreadWrite) -> Result<String, GitHubError> {
+    async fn write_review_thread(
+        &self,
+        write: &ReviewThreadWrite,
+    ) -> Result<WrittenReviewThread, GitHubError> {
         let (client, token) = self.session().await?;
         client.write_review_thread(&token, write).await
     }

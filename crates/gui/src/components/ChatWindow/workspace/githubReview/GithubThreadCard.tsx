@@ -10,6 +10,7 @@ import {
 } from "react";
 import { MarkdownContent } from "../../../shared/MarkdownContent";
 import { Badge } from "../../../atoms/Badge";
+import { Chip } from "../../../atoms/Chip";
 import { formatRelative } from "../../../../utils/formatRelative";
 import {
   isAbsoluteHttpUrl,
@@ -31,7 +32,12 @@ import {
   OUTDATED_TOGGLE_ATTRIBUTE,
   type GithubDiffThreads,
 } from "./useReviewController";
-import { MiniThread } from "../../SelectionDiscussionThread";
+import { LockGlyph, MiniThread } from "../../SelectionDiscussionThread";
+import {
+  selectionLabel,
+  threadPlace,
+  type SelectionThread,
+} from "../../selectionDiscussions";
 import {
   SelectionDiscussionContext,
   type DiscussionValue,
@@ -316,7 +322,7 @@ export function GithubThreadCard({
           )}
         </div>
       )}
-      <GithubThreadDiscussion
+      <LinkedDiscussions
         placed={placed}
         onClosed={() => ref.current?.focus({ preventScroll: true })}
       />
@@ -332,10 +338,13 @@ export function GithubThreadCard({
 }
 
 /**
- * The private discussion of a GitHub thread, when it is open. Closing it
- * gives focus back to its card, so the card's keys go on working.
+ * The private discussions linked to this thread, as chips beside it
+ * ("discussed privately ×2"): each opens that discussion where it is
+ * drawn, at its own lines in Changes. One that Changes cannot draw
+ * (detached or outdated) opens here instead, so it is always in view.
+ * Closing it gives focus back to the card.
  */
-function GithubThreadDiscussion({
+function LinkedDiscussions({
   placed,
   onClosed,
 }: {
@@ -343,32 +352,83 @@ function GithubThreadDiscussion({
   onClosed(): void;
 }) {
   const discussion = useContext(SelectionDiscussionContext);
-  const thread = discussion?.threads.find(
-    ({ githubThreadId }) => githubThreadId === placed.thread.id
+  if (!discussion) return null;
+  const linked = discussion.linkedTo(placed.thread.id);
+  if (linked.length === 0) return null;
+  const inline = linked.find(
+    (thread) =>
+      thread.id === discussion.activeId && threadPlace(thread) !== "changes"
   );
-  if (!discussion || !thread || discussion.activeId !== thread.id) return null;
   return (
-    <div className="gh-thread-discussion">
-      <MiniThread thread={thread} discussion={discussion} onClosed={onClosed} />
-    </div>
+    <>
+      <div
+        className="gh-thread-links"
+        role="group"
+        aria-label={`Discussed privately, ${linked.length}`}
+      >
+        <span className="gh-thread-links-label">
+          <LockGlyph />
+          Discussed privately
+          {linked.length > 1 ? ` ×${linked.length}` : ""}
+        </span>
+        {linked.map((thread) => (
+          <Chip
+            key={thread.id}
+            variant="filter"
+            active={thread.id === discussion.activeId}
+            onClick={() => openLinked(discussion, thread)}
+          >
+            {discussionChipLabel(thread, placed.thread.id)}
+          </Chip>
+        ))}
+      </div>
+      {inline && (
+        <div className="gh-thread-discussion">
+          <MiniThread
+            thread={inline}
+            discussion={discussion}
+            onClosed={onClosed}
+          />
+        </div>
+      )}
+    </>
   );
+}
+
+/** What a linked discussion's chip says: what it posted, else its lines. */
+function discussionChipLabel(
+  thread: SelectionThread,
+  githubThreadId: string
+): string {
+  const label = selectionLabel(thread.anchor);
+  return thread.links.some(
+    ({ kind, threadId }) => kind === "posted" && threadId === githubThreadId
+  )
+    ? `Posted from discussion · ${label}`
+    : `Discussion · ${label}`;
+}
+
+/** Open a linked discussion where it is drawn, or here when it is not. */
+function openLinked(discussion: DiscussionValue, thread: SelectionThread) {
+  if (discussion.activeId === thread.id) discussion.reopen(null);
+  else
+    discussion.reopen(thread.id, {
+      focus: true,
+      inPlace: threadPlace(thread) !== "changes",
+    });
 }
 
 const sendKeys = shortcutText(DIFF_COMPOSER_SEND_SHORTCUT);
 
 /**
- * Show the thread's private discussion, focused, or start one when the
- * thread has lines to discuss here; the result of a start.
+ * Start a new private discussion of the thread's lines, focused, when the
+ * thread has lines to discuss here; the result of the start.
  */
 async function discussInline(
   discussion: DiscussionValue,
   placed: PlacedThread
 ): Promise<GithubDiscussResult | null> {
-  const thread = discussion.threads.find(
-    ({ githubThreadId }) => githubThreadId === placed.thread.id
-  );
-  if (thread) discussion.reopen(thread.id, { focus: true, inPlace: true });
-  else if (discussion.canAsk && canDiscussGithub(placed))
+  if (discussion.canAsk && canDiscussGithub(placed))
     return discussion.discussGithub(placed);
   return null;
 }
@@ -501,10 +561,9 @@ function GithubThreadButtons({
 
 /**
  * The card's actions, as a selection discussion's composer lays them out:
- * key hints, then the GitHub writes the viewer may make, Send to main chat,
- * then the primary Discuss inline (or Show private discussion). While the
- * discussion is open its composer offers the private actions, so only the
- * GitHub ones stay.
+ * key hints, then the GitHub writes the viewer may make, Send to main chat
+ * (the thread alone; each discussion sends itself), then the primary
+ * Discuss privately, or New discussion beside the ones it already has.
  */
 function ThreadActions({
   placed,
@@ -518,20 +577,15 @@ function ThreadActions({
   const discussion = useContext(SelectionDiscussionContext);
   const writes = useGithubWrites();
   const [starting, setStarting] = useState(false);
-  const thread = discussion?.threads.find(
-    ({ githubThreadId }) => githubThreadId === placed.thread.id
-  );
-  const open = !!thread && discussion?.activeId === thread.id;
+  const linked = discussion?.linkedTo(placed.thread.id).length ?? 0;
   const canDiscuss =
-    !!discussion &&
-    !open &&
-    (!!thread || (discussion.canAsk && canDiscussGithub(placed)));
-  const canSend = !!discussion?.canAttachGithub && !open;
+    !!discussion && discussion.canAsk && canDiscussGithub(placed);
+  const canSend = !!discussion?.canAttachGithub;
   const slot = useWriteSlot(writes?.store, replySlot(placed.thread.id));
   const offers = threadOffers(placed.thread, slot);
   const canWrite = !!writes && (offers.reply || offers.toggle !== null);
   if (!canDiscuss && !canSend && !canWrite) return null;
-  const discussLabel = thread ? "Show private discussion" : "Discuss inline";
+  const discussLabel = linked > 0 ? "New discussion" : "Discuss privately";
   const hints = [
     canDiscuss && ([GITHUB_THREAD_DISCUSS_KEY, discussLabel] as const),
     canSend && ([sendKeys, "Send to main chat"] as const),
@@ -568,7 +622,7 @@ function ThreadActions({
             title={`${discussLabel} (${GITHUB_THREAD_DISCUSS_KEY})`}
             aria-keyshortcuts={GITHUB_THREAD_DISCUSS_KEY}
             onClick={() => {
-              setStarting(!thread);
+              setStarting(true);
               void onDiscuss(discussion).finally(() => setStarting(false));
             }}
           >

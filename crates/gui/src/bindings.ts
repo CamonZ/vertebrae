@@ -1303,8 +1303,9 @@ async mapReviewThreads(worktree: string, threads: ReviewMappingRequest[]) : Prom
 }
 },
 /**
- * Where lines `range` of the shown `from` are in `onto` (such as the PR's
- * published side), unchanged. Reads only: nothing is retained or saved.
+ * Where lines `range` of the shown worktree `from` are in `onto` (such as
+ * the PR's published side), unchanged. Reads only: nothing is retained or
+ * saved.
  */
 async mapReviewSelection(worktree: string, from: ReviewAnchorLocation, range: ReviewLineRange, onto: ReviewAnchorLocation) : Promise<Result<MappedReviewRange, ReviewAnchorError>> {
     try {
@@ -1535,10 +1536,10 @@ async getGithubPrReviewThreads(worktreePath: string, branch: string, repo: strin
 },
 /**
  * Reply to, resolve, reopen or start a review thread on PR `pr_number` in
- * `repo` (one of the worktree's GitHub remotes); the ID of the thread
- * written. Posts to GitHub, once.
+ * `repo` (one of the worktree's GitHub remotes); the thread written and,
+ * for a reply, its comment. Posts to GitHub, once.
  */
-async writeGithubPrReviewThread(worktreePath: string, branch: string, repo: string, prNumber: number, write: GithubThreadWrite) : Promise<Result<string, GithubFailure>> {
+async writeGithubPrReviewThread(worktreePath: string, branch: string, repo: string, prNumber: number, write: GithubThreadWrite) : Promise<Result<GithubThreadWritten, GithubFailure>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("write_github_pr_review_thread", { worktreePath, branch, repo, prNumber, write }) };
 } catch (e) {
@@ -2114,7 +2115,7 @@ callee: string;
  * The callee's name at the call.
  */
 site: SourceLocation; resolution: Resolution }
-export type CapturedReviewAnchor = { originalCommitId: string; originalBlobId: string; 
+export type CapturedReviewAnchor = { originalCommitId: string; originalBlobId: string;
 /**
  * The captured lines, as the retained blob has them.
  */
@@ -2754,6 +2755,11 @@ export type GithubThreadWrite = { kind: "reply"; threadId: string; body: string 
  * its threads' read answered.
  */
 { kind: "start"; pullRequestId: string; path: string; side: ReviewThreadSide; startLine: number | null; line: number; body: string }
+/**
+ * What a write put on GitHub: the thread it wrote and, for a reply, the
+ * comment GitHub posted.
+ */
+export type GithubThreadWritten = { threadId: string; commentId: string | null }
 export type GithubUnplaceableReason =
 /**
  * The published range does not exist in the published file.
@@ -3260,7 +3266,12 @@ export type ResolvePermissionRequestInput = { request_id: string; behavior: Perm
 export type ReviewAnchorError = "not_repository" | "unborn_head" | "invalid_path" | "invalid_range" | "content_unavailable" | "catalog_unavailable" | "parent_unavailable" | "git"
 export type ReviewAnchorLocation = { path: string; side: ReviewThreadSide; source: ReviewAnchorSource }
 export type ReviewAnchorParent = { chatId: string; projectPath: string | null }
-export type ReviewAnchorRequest = { worktree: string; threadId: string; location: ReviewAnchorLocation; range: ReviewLineRange; subject: ReviewAnchorSubject; parent: ReviewAnchorParent | null }
+export type ReviewAnchorRequest = { worktree: string; threadId: string; location: ReviewAnchorLocation; range: ReviewLineRange; subject: ReviewAnchorSubject; parent: ReviewAnchorParent | null;
+/**
+ * GitHub threads the new discussion reads from its first turn (the
+ * selection box's "Include thread" chips).
+ */
+links?: ReviewThreadLink[] }
 export type ReviewAnchorSource = { kind: "worktree"; commit: string | null } | { kind: "full_file"; turn: ReviewAnchorTurn | null } | { kind: "tool_call"; chatId: string; toolUseId: string }
 /**
  * What a discussion is about: code the user selected (checked against what
@@ -3284,17 +3295,39 @@ export type ReviewThreadHome = "worktree" | "tool_call"
  * Complete anchor and current position. Snake-case aliases decode Sacrum rows;
  * the desktop IPC contract uses camelCase.
  */
-export type ReviewThreadInput = { parentChatId: string; path: string; side: ReviewThreadSide; homeKind: ReviewThreadHome; toolUseId: string | null; originalCommitId: string; originalBlobId: string; originalStartLine: number; originalLine: number; startLine: number | null; line: number | null; status: ReviewThreadStatus; outdatedNoted: boolean; originKind: ReviewThreadOrigin; originRef: string | null }
+export type ReviewThreadInput = { parentChatId: string; path: string; side: ReviewThreadSide; homeKind: ReviewThreadHome; toolUseId: string | null; originalCommitId: string; originalBlobId: string; originalStartLine: number; originalLine: number; startLine: number | null; line: number | null; status: ReviewThreadStatus; outdatedNoted: boolean; originKind: ReviewThreadOrigin;
+/**
+ * A local origin identity (a full-file discussion's `full-file:` key);
+ * never a GitHub thread, which is a link.
+ */
+originRef: string | null; links?: ReviewThreadLink[] }
+/**
+ * A typed link from a private discussion to a GitHub thread or comment, by
+ * GitHub node ID. Discussions and threads are peers on a line; the links
+ * are what join them. Only a `posted` link names a comment (the reply the
+ * discussion posted); a `context` link reads a whole thread.
+ */
+export type ReviewThreadLink = { kind: ReviewThreadLinkKind; threadId: string; commentId?: string | null }
+/**
+ * What a discussion's link to a GitHub review thread means: `context`, the
+ * thread's comments go into its turns; `posted`, the discussion wrote that
+ * thread (or, with `commentId`, that reply). Provenance only.
+ */
+export type ReviewThreadLinkKind = "context" | "posted"
 export type ReviewThreadOrigin = "local"
 export type ReviewThreadPosition = { status: ReviewThreadStatus; startLine: number | null; line: number | null }
 export type ReviewThreadSide = "LEFT" | "RIGHT"
 export type ReviewThreadStatus = "open" | "outdated"
 export type ReviewThreadUpdate = { kind: "position"; position: ReviewThreadPosition } | { kind: "outdated_note" } | { kind: "anchor"; anchor: ReviewThreadInput } |
 /**
- * A line discussion was posted to GitHub as this new review thread: it
- * is drawn with that thread from now on, keeping its history.
+ * Adds links (a thread read as context, or a thread or reply the
+ * discussion posted); one already there is kept once.
  */
-{ kind: "github_thread"; githubThreadId: string }
+{ kind: "add_links"; links: ReviewThreadLink[] } |
+/**
+ * Removes one link; an absent link is no change.
+ */
+{ kind: "remove_link"; link: ReviewThreadLink }
 /**
  * Config of a `route` step.
  */

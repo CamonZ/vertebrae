@@ -81,7 +81,8 @@ fn thread_payload(parent: &str) -> Value {
         "homeKind": "worktree", "originalCommitId": "a".repeat(40),
         "originalBlobId": "b".repeat(40), "originalStartLine": 1,
         "originalLine": 2, "startLine": 1, "line": 2, "status": "open",
-        "outdatedNoted": false, "originKind": "local", "toolUseId": null, "originRef": null
+        "outdatedNoted": false, "originKind": "local", "toolUseId": null, "originRef": null,
+        "links": []
     })
 }
 

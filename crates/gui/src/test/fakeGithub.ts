@@ -339,7 +339,10 @@ export function installFakeGithub(commands: GithubCommands, world: FakeGithub) {
             )
           );
         if (outcome) return err(outcome.failure);
-        return ok(write.kind === "start" ? nodeId : write.threadId);
+        return ok({
+          threadId: write.kind === "start" ? nodeId : write.threadId,
+          commentId: write.kind === "reply" ? nodeId : null,
+        });
       }
     );
 }

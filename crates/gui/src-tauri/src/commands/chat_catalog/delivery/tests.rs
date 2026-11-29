@@ -637,6 +637,7 @@ async fn durable_mixed_intents_replay_in_reference_order_across_passes() {
                     "deleted",
                     "home_kind",
                     "line",
+                    "links",
                     "origin_kind",
                     "origin_ref",
                     "original_blob_id",

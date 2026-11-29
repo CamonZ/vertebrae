@@ -11,6 +11,7 @@ import {
   drawnOn,
   SelectionDiscussions,
   THREAD_PLACES,
+  type DiscussionLink,
   type SelectionThread,
   type ThreadPlace,
 } from "./selectionDiscussions";
@@ -21,41 +22,51 @@ import {
  * against the current Changes) and removals,
  *
  * - every thread is listed exactly once, and the count is the list length;
- * - each is grouped where it is drawn, in creation order: detached first;
+ * - each is grouped where it is drawn, by line (creation order on a tie):
+ *   detached first;
  * - Changes draws exactly the threads grouped "In Changes", and a Changes
  *   thread is never drawn on a tool call's patch in the transcript.
  *
- * A GitHub thread's private discussion (3e4d738d) is always grouped under
- * GitHub threads, never drawn at an anchor of its own and never moved by a
- * mapping; revealing it opens it and asks Changes for its GitHub thread (a
- * thread sent without a discussion is asked for without opening anything),
- * and every discussion keeps its unsent draft through close and reopen
- * until it is removed.
+ * Discussions linked to GitHub review threads (154704b4) are peers on the
+ * line: drawn at their own anchor and moved by a mapping like any other,
+ * whatever they read or posted. Links are added and removed without moving
+ * the discussion, `linkedTo` answers every discussion linked to a thread,
+ * Changes is asked for a GitHub thread without opening anything, and every
+ * discussion keeps its unsent draft through close and reopen until it is
+ * removed.
  *
  * The model derives each thread's place from the mapping it last received,
  * not from the controller's statuses.
  */
 
-const file = parsePatch(
-  "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1,3 @@\n-old\n+one\n+two\n+three\n"
-)[0];
-/** Lines 1–3 are changed rows of `a`; 4–5 are outside its hunk. */
+/** Lines 1–3 of each side are changed rows of `a` and `b`; 4–5 are outside. */
+const patch = (path: string) =>
+  `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,3 @@\n-o1\n-o2\n-o3\n+n1\n+n2\n+n3\n`;
+const FILES = parsePatch(patch("a") + patch("b"));
+const PATHS = ["a", "b"];
 const ROWS = 3;
-const snapshot: WorktreeSnapshot = { wholeBranch: true, files: [file] };
+const snapshot: WorktreeSnapshot = { wholeBranch: true, files: FILES };
+type Side = "old" | "new";
 
-type Kind = "worktree" | "tool" | "file" | "github";
-const KINDS: Kind[] = ["worktree", "tool", "file", "github"];
-const githubId = (id: string) => `PRRT_${id}`;
+type Kind = "worktree" | "tool" | "file";
+const KINDS: Kind[] = ["worktree", "tool", "file"];
+const GITHUB_THREADS = ["PRRT_a", "PRRT_b"];
 const TOOL_USE = "tu-1";
 
-function thread(id: string, kind: Kind): SelectionThread {
+function thread(
+  id: string,
+  kind: Kind,
+  links: DiscussionLink[],
+  path: string,
+  side: Side
+): SelectionThread {
   const home: DiffCommentHome =
     kind === "tool"
       ? { kind: "tool_call", toolUseId: TOOL_USE }
       : { kind: "worktree", wholeBranch: true };
   const captured = captureCodeSelection(
-    file,
-    { start: 1, end: 1, side: "additions" },
+    FILES[PATHS.indexOf(path)],
+    { start: 1, end: 1, side: side === "old" ? "deletions" : "additions" },
     home
   )!;
   const anchor =
@@ -72,16 +83,34 @@ function thread(id: string, kind: Kind): SelectionThread {
     },
     outdatedNoted: false,
     sessionId: null,
-    githubThreadId: kind === "github" ? githubId(id) : null,
+    links,
   };
 }
+
+/**
+ * A link of either kind. A context link's comment is absent or null (the
+ * same link either way); a posted one started the thread (no comment) or
+ * names one of two replies.
+ */
+const drawLink = (tc: hegel.TestCase): DiscussionLink => {
+  const threadId = tc.draw(gs.sampledFrom(GITHUB_THREADS));
+  if (tc.draw(gs.booleans()))
+    return tc.draw(gs.booleans())
+      ? { kind: "context", threadId }
+      : { kind: "context", threadId, commentId: null };
+  const commentId = tc.draw(gs.sampledFrom([null, "PRRC_1", "PRRC_2"]));
+  return { kind: "posted", threadId, commentId };
+};
+
+/** The model's identity of a link, apart from `sameLink`: no comment is null. */
+const linkKey = ({ kind, threadId, commentId }: DiscussionLink) =>
+  JSON.stringify([kind, threadId, commentId ?? null]);
 
 /** Where a freshly asked thread of `kind` is drawn. */
 const HOME_PLACE: Record<Kind, ThreadPlace> = {
   worktree: "changes",
   tool: "transcript",
   file: "document",
-  github: "github",
 };
 
 /** Where a mapping puts a thread; tool-call threads are not re-mapped. */
@@ -91,7 +120,6 @@ function mappedPlace(
   line: number
 ): ThreadPlace {
   if (kind === "tool") return "transcript";
-  if (kind === "github") return "github";
   if (status !== "open") return "detached";
   if (kind === "file") return "document";
   return line <= ROWS ? "changes" : "detached";
@@ -100,11 +128,19 @@ function mappedPlace(
 interface Machine {
   controller: SelectionDiscussions;
   next: number;
-  /** Model: live threads in creation order, with their kind and place. */
-  live: { id: string; kind: Kind; place: ThreadPlace }[];
+  /** Model: live threads in creation order: kind, place, line and links. */
+  live: {
+    id: string;
+    kind: Kind;
+    place: ThreadPlace;
+    path: string;
+    side: Side;
+    line: number;
+    links: DiscussionLink[];
+  }[];
   /** Model: unsent drafts by thread. */
   drafts: Map<string, string>;
-  /** Model: the open discussion and the GitHub thread Changes was asked to show. */
+  /** Model: the open discussion, and the GitHub thread Changes was asked for. */
   activeId: string | null;
   reveal: string | null;
 }
@@ -114,8 +150,19 @@ const machine: hegel.stateful.StateMachine<Machine> = {
     add: (tc, m) => {
       const id = `t${m.next++}`;
       const kind = tc.draw(gs.sampledFrom<Kind>(KINDS));
-      m.controller.restore([thread(id, kind)]);
-      m.live.push({ id, kind, place: HOME_PLACE[kind] });
+      const links = tc.draw(gs.booleans()) ? [drawLink(tc)] : [];
+      const path = tc.draw(gs.sampledFrom(PATHS));
+      const side = tc.draw(gs.sampledFrom<Side>(["old", "new"]));
+      m.controller.restore([thread(id, kind, links, path, side)]);
+      m.live.push({
+        id,
+        kind,
+        place: HOME_PLACE[kind],
+        path,
+        side,
+        line: 1,
+        links,
+      });
     },
     refresh: (tc, m) => {
       tc.assume(m.live.length > 0);
@@ -133,6 +180,8 @@ const machine: hegel.stateful.StateMachine<Machine> = {
         const line = tc.draw(gs.integers({ minValue: 1, maxValue: ROWS + 2 }));
         mappings.push({ threadId: entry.id, startLine: line, line, status });
         entry.place = mappedPlace(entry.kind, status, line);
+        if (entry.kind !== "tool" && status !== "unavailable")
+          entry.line = status === "open" ? line : 1;
       }
       m.controller.reconcile(snapshot);
       m.controller.applyMappings(snapshot, mappings);
@@ -167,19 +216,26 @@ const machine: hegel.stateful.StateMachine<Machine> = {
       m.controller.reopen(null);
       m.activeId = null;
     },
-    reveal: (tc, m) => {
+    link: (tc, m) => {
       tc.assume(m.live.length > 0);
-      const { id, kind } = tc.draw(gs.sampledFrom(m.live));
-      m.controller.reveal(id);
-      // Only a GitHub thread's discussion is shown with another thread.
-      if (kind === "github") {
-        m.activeId = id;
-        m.reveal = githubId(id);
-      }
+      const entry = tc.draw(gs.sampledFrom(m.live));
+      const link = drawLink(tc);
+      m.controller.link(entry.id, [link, link]);
+      if (!entry.links.some((kept) => linkKey(kept) === linkKey(link)))
+        entry.links = [...entry.links, link];
+    },
+    unlink: (tc, m) => {
+      tc.assume(m.live.length > 0);
+      const entry = tc.draw(gs.sampledFrom(m.live));
+      const link = drawLink(tc);
+      m.controller.unlink(entry.id, link);
+      entry.links = entry.links.filter(
+        (kept) => linkKey(kept) !== linkKey(link)
+      );
     },
     revealGithub: (tc, m) => {
-      // A thread sent without discussion: shown, nothing opened.
-      const id = tc.draw(gs.sampledFrom(["PRRT_sent", "PRRT_other"]));
+      // Changes is asked for the thread; nothing is opened.
+      const id = tc.draw(gs.sampledFrom([...GITHUB_THREADS, "PRRT_sent"]));
       m.controller.revealGithub(id);
       m.reveal = id;
     },
@@ -208,6 +264,12 @@ const machine: hegel.stateful.StateMachine<Machine> = {
           expect(groups[place].map((t) => t.id)).toEqual(
             m.live
               .filter((entry) => entry.place === place)
+              .sort(
+                (a, b) =>
+                  PATHS.indexOf(a.path) - PATHS.indexOf(b.path) ||
+                  (a.side === b.side ? 0 : a.side === "new" ? -1 : 1) ||
+                  a.line - b.line
+              )
               .map((entry) => entry.id)
           );
       },
@@ -218,18 +280,33 @@ const machine: hegel.stateful.StateMachine<Machine> = {
         const state = m.controller.getSnapshot();
         expect(state.activeId).toBe(m.activeId);
         expect(state.reveal?.githubThreadId ?? null).toBe(m.reveal);
-        for (const { id, kind } of m.live) {
+        for (const { id } of m.live)
           expect(m.controller.draft(id)).toBe(m.drafts.get(id) ?? "");
-          if (kind === "github")
-            expect(m.controller.forGithubThread(githubId(id))?.id).toBe(id);
-        }
+      },
+    },
+    linksKept: {
+      alwaysCheck: true,
+      check: (_tc, m) => {
+        const { threads } = m.controller.getSnapshot();
+        for (const [i, entry] of m.live.entries())
+          expect(threads[i].links).toEqual(entry.links);
+        for (const githubThreadId of GITHUB_THREADS)
+          expect(
+            m.controller.linkedTo(githubThreadId).map(({ id }) => id)
+          ).toEqual(
+            m.live
+              .filter(({ links }) =>
+                links.some(({ threadId }) => threadId === githubThreadId)
+              )
+              .map(({ id }) => id)
+          );
       },
     },
     drawnWhereGrouped: {
       alwaysCheck: true,
       check: (_tc, m) => {
         const anchors = m.controller.getAnchors();
-        const drawn = m.live.filter((entry) => entry.kind !== "github");
+        const drawn = m.live;
         expect(anchors.map((a) => a.id)).toEqual(
           drawn.map((entry) => entry.id)
         );

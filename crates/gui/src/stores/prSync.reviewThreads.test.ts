@@ -252,7 +252,10 @@ describe("review thread writes", () => {
       kind: "resolve",
       threadId: "t1",
     });
-    expect(outcome.outcome).toEqual({ ok: true, data: "t1" });
+    expect(outcome.outcome).toEqual({
+      ok: true,
+      data: { threadId: "t1", commentId: null },
+    });
     expect(outcome.threads?.threads[0].resolved).toBe(true);
     expect(commands.writeGithubPrReviewThread).toHaveBeenCalledExactlyOnceWith(
       WT,
@@ -277,7 +280,10 @@ describe("review thread writes", () => {
       threadId: "t1",
     });
     expect(outcome).toEqual({
-      outcome: { ok: false, failure: expect.objectContaining({ kind: "rejected" }) },
+      outcome: {
+        ok: false,
+        failure: expect.objectContaining({ kind: "rejected" }),
+      },
       threads: null,
     });
     expect(commands.writeGithubPrReviewThread).not.toHaveBeenCalled();
@@ -298,7 +304,10 @@ describe("review thread writes", () => {
       7,
       { kind: "reply", threadId: "t1", body: "Done." }
     );
-    expect(outcome).toMatchObject({ ok: false, failure: { kind: "ambiguous" } });
+    expect(outcome).toMatchObject({
+      ok: false,
+      failure: { kind: "ambiguous" },
+    });
     // One read, past the cache; what it answered is what the store shows.
     expect(read).toHaveBeenCalledExactlyOnceWith(WT, BRANCH, REPO, 7, true);
     expect(reread).toBe(threads().data);

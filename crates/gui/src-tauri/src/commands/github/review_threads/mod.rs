@@ -55,7 +55,7 @@ pub(super) async fn write_review_thread<L: PrLookup>(
     pr_number: u32,
     write: GithubThreadWrite,
     lookup: &L,
-) -> Result<String, GithubFailure> {
+) -> Result<GithubThreadWritten, GithubFailure> {
     if let GithubThreadWrite::Start {
         pull_request_id, ..
     } = &write
@@ -74,7 +74,7 @@ pub(super) async fn write_review_thread<L: PrLookup>(
     let number = u64::from(pr_number);
     let result = lookup.write_review_thread(&write.into()).await;
     cache.invalidate(&ThreadsKey::new(repo, number));
-    result.map_err(GithubFailure::from)
+    result.map(Into::into).map_err(GithubFailure::from)
 }
 
 /// Review threads of PR `pr_number` in `repo` (one of the worktree's GitHub
@@ -108,8 +108,8 @@ pub async fn get_github_pr_review_threads(
 }
 
 /// Reply to, resolve, reopen or start a review thread on PR `pr_number` in
-/// `repo` (one of the worktree's GitHub remotes); the ID of the thread
-/// written. Posts to GitHub, once.
+/// `repo` (one of the worktree's GitHub remotes); the thread written and,
+/// for a reply, its comment. Posts to GitHub, once.
 #[tauri::command]
 #[specta::specta]
 pub async fn write_github_pr_review_thread(
@@ -119,7 +119,7 @@ pub async fn write_github_pr_review_thread(
     repo: String,
     pr_number: u32,
     write: GithubThreadWrite,
-) -> Result<String, GithubFailure> {
+) -> Result<GithubThreadWritten, GithubFailure> {
     if pr_number == 0 {
         return Err(GithubFailure::other(
             "Pull request number must be greater than zero",

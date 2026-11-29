@@ -4,11 +4,21 @@ import {
   fireEvent,
   render,
   screen,
+  within,
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PendingDiffComment } from "../../ChatWindow/assistantTextComments";
 import { DiffCommentThread } from "./DiffCommentThread";
 import { DiffReviewContext, type DiffReviewValue } from "./DiffReviewContext";
+import { parsePatch } from "./diffLineMapper";
+import { captureCodeSelection } from "../../ChatWindow/selectionDiscussions";
+import {
+  anchored,
+  at,
+  reviewThread,
+} from "../../ChatWindow/workspace/githubReview/fixture";
+import { buildReviewModel } from "../../ChatWindow/workspace/githubReview/model";
+import { GithubReviewModelContext } from "../../ChatWindow/workspace/githubReview/includeThreads";
 
 const comment = (body: string): PendingDiffComment => ({
   kind: "diff",
@@ -120,5 +130,92 @@ describe("DiffCommentThread composer focus", () => {
       />
     );
     expect(screen.getByRole("textbox")).toHaveAttribute("rows", "2");
+  });
+});
+
+describe("DiffCommentThread Include thread chips", () => {
+  const file = parsePatch(
+    "diff --git a/a.rs b/a.rs\n--- a/a.rs\n+++ b/a.rs\n@@ -1,1 +1,4 @@\n-old\n+one\n+two\n+three\n+four\n"
+  )[0];
+  // An exact thread on lines 2-3, and one sharing only line 3.
+  const model = buildReviewModel(
+    7,
+    [
+      reviewThread("PRRT_exact", { path: "a.rs", side: "RIGHT" }),
+      reviewThread("PRRT_partial", { path: "a.rs", side: "RIGHT" }),
+    ],
+    [
+      at("PRRT_exact", anchored(3, 3, 2)),
+      at("PRRT_partial", anchored(4, 4, 3)),
+    ],
+    false
+  );
+  const anchor = captureCodeSelection(
+    file,
+    { start: 2, end: 3, side: "additions" },
+    { kind: "worktree", wholeBranch: true }
+  )!;
+
+  it("starts the discussion with the chips left on, exact ones on by default", () => {
+    const discuss = vi.fn();
+    render(
+      <GithubReviewModelContext.Provider value={model}>
+        <DiffCommentThread
+          annotation={{ commentIds: [], draft: true }}
+          draftAnchor={anchor}
+          onDiscussDraft={discuss}
+          onCancelDraft={vi.fn()}
+        />
+      </GithubReviewModelContext.Provider>
+    );
+    const chips = within(
+      screen.getByRole("group", { name: "GitHub threads on these lines" })
+    ).getAllByRole("button");
+    expect(chips.map((chip) => chip.getAttribute("aria-pressed"))).toEqual([
+      "true",
+      "false",
+    ]);
+    // Turn the exact one off and the partial one on.
+    fireEvent.click(chips[0]);
+    fireEvent.click(chips[1]);
+    expect(chips.map((chip) => chip.getAttribute("aria-pressed"))).toEqual([
+      "false",
+      "true",
+    ]);
+    fireEvent.change(screen.getByRole("textbox"), {
+      target: { value: "Why?" },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Discuss inline" }));
+    expect(discuss).toHaveBeenCalledExactlyOnceWith("Why?", [
+      { kind: "context", threadId: "PRRT_partial", commentId: null },
+    ]);
+  });
+
+  it("offers no chips to a plain comment or without a linked PR", () => {
+    const { unmount } = render(
+      <DiffCommentThread
+        annotation={{ commentIds: [], draft: true }}
+        draftAnchor={anchor}
+        onDiscussDraft={vi.fn()}
+        onCancelDraft={vi.fn()}
+      />
+    );
+    expect(
+      screen.queryByRole("group", { name: "GitHub threads on these lines" })
+    ).toBeNull();
+    unmount();
+    render(
+      <GithubReviewModelContext.Provider value={model}>
+        <DiffCommentThread
+          annotation={{ commentIds: [], draft: true }}
+          draftAnchor={anchor}
+          onSaveDraft={vi.fn()}
+          onCancelDraft={vi.fn()}
+        />
+      </GithubReviewModelContext.Provider>
+    );
+    expect(
+      screen.queryByRole("group", { name: "GitHub threads on these lines" })
+    ).toBeNull();
   });
 });

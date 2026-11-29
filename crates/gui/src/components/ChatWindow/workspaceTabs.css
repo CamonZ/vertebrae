@@ -94,19 +94,31 @@
   line-height: 1.6;
 }
 
-/* A GitHub thread's private discussion: the rose accent bar and a lock. */
+/* A discussion that reads GitHub threads: the rose accent bar. */
 .selection-mini-thread[data-private] {
   border-inline-start: 3px solid var(--color-accent);
 }
 
-.selection-mini-private {
-  display: inline-flex;
-  flex: 1;
+/* Its links to GitHub threads, as chips under the header. */
+.selection-mini-links {
+  display: flex;
+  flex-wrap: wrap;
   align-items: center;
   gap: 6px;
-  min-width: 0;
   color: var(--color-accent);
-  font: 500 var(--text-meta)/1.4 var(--font-sans);
+}
+
+.selection-mini-link {
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+.selection-mini-link:hover {
+  text-decoration: underline;
 }
 
 .side-discussion-row[data-private] svg {
@@ -546,4 +558,12 @@ button:has(> .selection-chip-label) {
 }
 .side-empty-state p {
   margin: 0;
+}
+
+/* The selection box's "Include thread by @x" chips: offered, not forced. */
+.selection-include-threads {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 6px;
 }

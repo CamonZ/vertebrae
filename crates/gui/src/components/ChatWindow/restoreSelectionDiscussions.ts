@@ -3,17 +3,19 @@ import { errorMessage } from "../../query/commandResult";
 import type { ChatSession } from "../../stores/chatStore";
 import { canonicalPath, spanRows } from "../thread/toolChange/diffLineMapper";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
-import type { FullFileSource, SelectionThread } from "./selectionDiscussions";
+import {
+  wireLink,
+  type DiscussionLink,
+  type FullFileSource,
+  type SelectionThread,
+} from "./selectionDiscussions";
 import { unwrapAnchor } from "./reviewAnchors";
 
-/** `origin_ref` prefix of a GitHub review thread's private discussion. */
-const GITHUB_THREAD_ORIGIN = "github-thread:";
-
-/** The GitHub review thread a saved discussion is about, if any. */
-export function githubThreadOf(originRef: string | null): string | null {
-  return originRef?.startsWith(GITHUB_THREAD_ORIGIN)
-    ? originRef.slice(GITHUB_THREAD_ORIGIN.length) || null
-    : null;
+/** A saved discussion's links, as the catalog has them. */
+export function savedLinks(
+  payload: Pick<ReviewThread["payload"], "links">
+): DiscussionLink[] {
+  return (payload.links ?? []).map(wireLink);
 }
 
 interface SavedDiscussion {
@@ -71,14 +73,26 @@ export async function readSavedDiscussion(
   if (payload.parentChatId !== scope.parentChatId) return null;
   let fullFile: FullFileSource | undefined;
   const prefix = "full-file:";
-  if (payload.homeKind === "worktree" && payload.originRef?.startsWith(prefix)) {
+  if (
+    payload.homeKind === "worktree" &&
+    payload.originRef?.startsWith(prefix)
+  ) {
     if (!thread.checkoutPath) return null;
-    const identity: unknown = JSON.parse(payload.originRef.slice(prefix.length));
+    const identity: unknown = JSON.parse(
+      payload.originRef.slice(prefix.length)
+    );
     if (identity === null) {
       fullFile = { checkout: thread.checkoutPath, turn: null };
-    } else if (Array.isArray(identity) && identity.length === 2 &&
-        identity[0] === scope.parentChatId && typeof identity[1] === "string") {
-      fullFile = { checkout: thread.checkoutPath, turn: { sessionId: scope.parentChatId, turnId: identity[1] } };
+    } else if (
+      Array.isArray(identity) &&
+      identity.length === 2 &&
+      identity[0] === scope.parentChatId &&
+      typeof identity[1] === "string"
+    ) {
+      fullFile = {
+        checkout: thread.checkoutPath,
+        turn: { sessionId: scope.parentChatId, turnId: identity[1] },
+      };
     } else {
       return null;
     }
@@ -167,7 +181,6 @@ export function placeWorktreeDiscussions(
         ...(fullFile ? { fullFile } : {}),
       } as const;
       const outdated = payload.status === "outdated";
-      const githubThreadId = githubThreadOf(payload.originRef);
       const anchor = {
         ...original,
         startLine: payload.startLine ?? original.startLine,
@@ -186,21 +199,17 @@ export function placeWorktreeDiscussions(
         status: readError
           ? { kind: "unreadable", message: readError.message }
           : {
-              // GitHub places a GitHub thread's discussion, not the catalog.
-              kind:
-                githubThreadId !== null
-                  ? "inline"
-                  : outdated
-                    ? "outdated"
-                    : !fullFile &&
-                        home.kind === "worktree" &&
-                        (!worktreeFile || !spanRows(worktreeFile, anchor))
-                      ? "detached"
-                      : "inline",
+              kind: outdated
+                ? "outdated"
+                : !fullFile &&
+                    home.kind === "worktree" &&
+                    (!worktreeFile || !spanRows(worktreeFile, anchor))
+                  ? "detached"
+                  : "inline",
             },
         outdatedNoted: payload.outdatedNoted,
         sessionId,
-        githubThreadId,
+        links: savedLinks(payload),
       };
     }
   );

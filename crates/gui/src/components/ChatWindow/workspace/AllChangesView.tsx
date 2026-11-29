@@ -89,6 +89,7 @@ import {
 import type { LineShown } from "./githubReview/model";
 import { exposeViewportAnchor, type ViewportAnchor } from "./viewportAnchor";
 import type { GithubDiffThreads } from "./githubReview/useReviewController";
+import { GithubReviewModelContext } from "./githubReview/includeThreads";
 
 type ExpandedLabel = { id: string; label: SemanticLabel };
 
@@ -767,221 +768,225 @@ export default function AllChangesView({
 
   return (
     <WorkerPoolContext.Provider value={diffWorkerPool}>
-      <div
-        {...review.keyboardProps}
-        onClickCapture={gaps.onClickCapture}
-        // Pierre's scroller is click-focusable; a click anywhere in the diff
-        // lands in the line cursor instead, so arrows and PgUp/PgDn drive it.
-        onFocus={(event) => {
-          if (review.enabled && event.target === containerRef.current)
-            event.currentTarget.focus({ preventScroll: true });
-        }}
-        onClick={(event) => {
-          if (!review.enabled) return;
-          const clicked = clickedCodeLine(event.nativeEvent, viewRef.current);
-          if (clicked) placeCursor(clicked, false);
-        }}
-        className="diff-line-cursor-host diff-line-cursor-host--changes flex min-h-0 flex-1 flex-col"
-      >
+      <GithubReviewModelContext.Provider value={github?.model ?? null}>
         <div
-          ref={overlayRef}
-          className="changes-cursor-overlay"
-          aria-hidden="true"
+          {...review.keyboardProps}
+          onClickCapture={gaps.onClickCapture}
+          // Pierre's scroller is click-focusable; a click anywhere in the diff
+          // lands in the line cursor instead, so arrows and PgUp/PgDn drive it.
+          onFocus={(event) => {
+            if (review.enabled && event.target === containerRef.current)
+              event.currentTarget.focus({ preventScroll: true });
+          }}
+          onClick={(event) => {
+            if (!review.enabled) return;
+            const clicked = clickedCodeLine(event.nativeEvent, viewRef.current);
+            if (clicked) placeCursor(clicked, false);
+          }}
+          className="diff-line-cursor-host diff-line-cursor-host--changes flex min-h-0 flex-1 flex-col"
         >
-          <span className="changes-cursor-bar" hidden />
-          <span className="changes-cursor-caret" hidden />
-        </div>
-        {related.incomplete && (
-          <div className="semantic-relations-status" role="status">
-            Related symbols are incomplete for this comparison.
+          <div
+            ref={overlayRef}
+            className="changes-cursor-overlay"
+            aria-hidden="true"
+          >
+            <span className="changes-cursor-bar" hidden />
+            <span className="changes-cursor-caret" hidden />
           </div>
-        )}
-        <CodeView
-          ref={viewRef}
-          containerRef={containerRef}
-          className="changes-code-view"
-          items={reviewItems}
-          options={codeViewOptions}
-          selectedLines={selectedLines ?? evidenceSelection}
-          onSelectedLinesChange={
-            review.enabled
-              ? (next) => {
-                  const path = next ? (itemPaths.get(next.id) ?? next.id) : "";
-                  const range = next ? next.range : null;
+          {related.incomplete && (
+            <div className="semantic-relations-status" role="status">
+              Related symbols are incomplete for this comparison.
+            </div>
+          )}
+          <CodeView
+            ref={viewRef}
+            containerRef={containerRef}
+            className="changes-code-view"
+            items={reviewItems}
+            options={codeViewOptions}
+            selectedLines={selectedLines ?? evidenceSelection}
+            onSelectedLinesChange={
+              review.enabled
+                ? (next) => {
+                    const path = next
+                      ? (itemPaths.get(next.id) ?? next.id)
+                      : "";
+                    const range = next ? next.range : null;
 
-                  setDismissedEvidence(jumpTarget?.nonce ?? null);
-                  onSelectionChange(path, range);
-                }
-              : undefined
-          }
-          renderAnnotation={
-            review.enabled || semanticOn || github
-              ? (...args: CodeViewAnnotationArgs<ReviewAnnotation>) => {
-                  const [annotation, , item] = args;
-                  const path = itemPaths.get(item.id) ?? item.id;
-                  const label =
-                    "side" in annotation && expanded?.id === item.id
-                      ? semantic.labelAt(
-                          path,
-                          annotation.side,
-                          annotation.lineNumber
-                        )
-                      : undefined;
-                  const thread =
-                    review.enabled && hasReviewContent(annotation.metadata)
-                      ? review.renderAnnotation(annotation)
-                      : null;
-                  return (
-                    <>
-                      {label && label === expanded?.label && (
-                        <SemanticLabelRow
-                          label={label}
-                          onClose={() => {
-                            returnFocus.current = { id: item.id, label };
-                            setExpanded(null);
-                          }}
-                          related={linksAt(
-                            linksForFile(
-                              related.links,
-                              path,
-                              semantic.fileFor(path)
-                            ),
-                            label.declarationIndices ?? []
-                          )}
-                          onRelatedJump={onRelatedJump}
-                          onJump={(lineNumber, side) =>
-                            viewRef.current?.scrollTo({
-                              type: "line",
-                              id: path,
-                              lineNumber,
-                              side,
-                              align: "center",
-                            })
-                          }
-                        />
-                      )}
-                      {thread}
-                      {github && "side" in annotation && (
-                        <GithubAnnotationThreads
-                          github={github}
-                          path={path}
-                          lineNumber={annotation.lineNumber}
-                          metadata={annotation.metadata}
-                          view={viewRef.current}
-                        />
-                      )}
-                    </>
-                  );
-                }
-              : undefined
-          }
-          renderCustomHeader={(item) => {
-            const path = itemPaths.get(item.id) ?? item.id;
-            const collapsed = collapsedPaths.has(path);
-            const viewed = viewedPaths.has(path);
-            const fileDiff = item.type === "diff" ? item.fileDiff : undefined;
-            const semanticView = semantic.viewFor(path);
-            return (
-              <div
-                className="changes-diff-heading"
-                data-changes-path={path}
-                // pending until this file's semantic result (and its label
-                // rows) arrive; lets tests wait for the layout to settle.
-                data-semantic={semantic.status(path)}
-                {...{ [DIFF_CURSOR_ENTRY_ATTRIBUTE]: path }}
-              >
-                <button
-                  type="button"
-                  ref={
-                    jumpTarget?.path === path && jumpTarget.focusHeader
-                      ? jumpHeader
-                      : undefined
+                    setDismissedEvidence(jumpTarget?.nonce ?? null);
+                    onSelectionChange(path, range);
                   }
-                  className="changes-fold-button"
-                  aria-label={`Toggle diff for ${path}`}
-                  title={path}
-                  aria-expanded={!collapsed}
-                  onClick={() => {
-                    if (collapsed) {
-                      expandPath(path);
-                      return;
-                    }
-                    review.clearInteraction(path);
-                    setHandFolds((current) =>
-                      new Map(current).set(path, "folded")
+                : undefined
+            }
+            renderAnnotation={
+              review.enabled || semanticOn || github
+                ? (...args: CodeViewAnnotationArgs<ReviewAnnotation>) => {
+                    const [annotation, , item] = args;
+                    const path = itemPaths.get(item.id) ?? item.id;
+                    const label =
+                      "side" in annotation && expanded?.id === item.id
+                        ? semantic.labelAt(
+                            path,
+                            annotation.side,
+                            annotation.lineNumber
+                          )
+                        : undefined;
+                    const thread =
+                      review.enabled && hasReviewContent(annotation.metadata)
+                        ? review.renderAnnotation(annotation)
+                        : null;
+                    return (
+                      <>
+                        {label && label === expanded?.label && (
+                          <SemanticLabelRow
+                            label={label}
+                            onClose={() => {
+                              returnFocus.current = { id: item.id, label };
+                              setExpanded(null);
+                            }}
+                            related={linksAt(
+                              linksForFile(
+                                related.links,
+                                path,
+                                semantic.fileFor(path)
+                              ),
+                              label.declarationIndices ?? []
+                            )}
+                            onRelatedJump={onRelatedJump}
+                            onJump={(lineNumber, side) =>
+                              viewRef.current?.scrollTo({
+                                type: "line",
+                                id: path,
+                                lineNumber,
+                                side,
+                                align: "center",
+                              })
+                            }
+                          />
+                        )}
+                        {thread}
+                        {github && "side" in annotation && (
+                          <GithubAnnotationThreads
+                            github={github}
+                            path={path}
+                            lineNumber={annotation.lineNumber}
+                            metadata={annotation.metadata}
+                            view={viewRef.current}
+                          />
+                        )}
+                      </>
                     );
-                  }}
+                  }
+                : undefined
+            }
+            renderCustomHeader={(item) => {
+              const path = itemPaths.get(item.id) ?? item.id;
+              const collapsed = collapsedPaths.has(path);
+              const viewed = viewedPaths.has(path);
+              const fileDiff = item.type === "diff" ? item.fileDiff : undefined;
+              const semanticView = semantic.viewFor(path);
+              return (
+                <div
+                  className="changes-diff-heading"
+                  data-changes-path={path}
+                  // pending until this file's semantic result (and its label
+                  // rows) arrive; lets tests wait for the layout to settle.
+                  data-semantic={semantic.status(path)}
+                  {...{ [DIFF_CURSOR_ENTRY_ATTRIBUTE]: path }}
                 >
-                  <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
-                  <span className="changes-diff-name">
-                    {fileDiff?.prevName && <>{fileDiff.prevName} → </>}
-                    {fileDiff?.name ?? path}
-                  </span>
-                </button>
-                <FormattingBadge file={semantic.fileFor(path)} />
-                {github && path === item.id && (
-                  <GithubOutdatedPill
-                    github={github}
-                    path={path}
-                    onExpand={() => {
-                      if (collapsedPaths.has(path)) expandPath(path);
-                    }}
-                  />
-                )}
-                {semanticView && (
-                  <DeclarationCounts summary={semanticView.summary} />
-                )}
-                {/* +/− totals live in the summary bar and file list row. */}
-                {onViewedChange && (
                   <button
                     type="button"
-                    className="changes-viewed-button"
-                    aria-pressed={viewed}
-                    aria-keyshortcuts="V"
-                    title={`${viewed ? "Unmark" : "Mark"} viewed (v)`}
+                    ref={
+                      jumpTarget?.path === path && jumpTarget.focusHeader
+                        ? jumpHeader
+                        : undefined
+                    }
+                    className="changes-fold-button"
+                    aria-label={`Toggle diff for ${path}`}
+                    title={path}
+                    aria-expanded={!collapsed}
                     onClick={() => {
-                      if (!viewed) review.clearInteraction(path);
-                      onViewedChange(path, !viewed);
+                      if (collapsed) {
+                        expandPath(path);
+                        return;
+                      }
+                      review.clearInteraction(path);
+                      setHandFolds((current) =>
+                        new Map(current).set(path, "folded")
+                      );
                     }}
                   >
-                    {viewed ? "✓ Viewed" : "Viewed"}
+                    <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+                    <span className="changes-diff-name">
+                      {fileDiff?.prevName && <>{fileDiff.prevName} → </>}
+                      {fileDiff?.name ?? path}
+                    </span>
                   </button>
-                )}
-                {renderExternalEditor?.(path)}
-                <button
-                  type="button"
-                  className="changes-open-button"
-                  aria-label={`Open ${path}`}
-                  title={CHANGES_COMMANDS.diff}
-                  onClick={() => onOpen(path)}
-                >
-                  Open
-                </button>
-              </div>
-            );
-          }}
-          renderCodeViewHeader={
-            fallbacks.length > 0
-              ? () => (
-                  <div className="changes-fallbacks">
-                    {fallbacks.map(({ file, text }) => (
-                      <p
-                        key={file.path}
-                        tabIndex={-1}
-                        data-changes-path={file.path}
-                        className="changes-file-fallback"
-                        {...{ [FALLBACK_ATTRIBUTE]: file.path }}
-                      >
-                        <span className="font-mono">{file.path}</span>
-                        <span>{text}</span>
-                      </p>
-                    ))}
-                  </div>
-                )
-              : undefined
-          }
-        />
-      </div>
+                  <FormattingBadge file={semantic.fileFor(path)} />
+                  {github && path === item.id && (
+                    <GithubOutdatedPill
+                      github={github}
+                      path={path}
+                      onExpand={() => {
+                        if (collapsedPaths.has(path)) expandPath(path);
+                      }}
+                    />
+                  )}
+                  {semanticView && (
+                    <DeclarationCounts summary={semanticView.summary} />
+                  )}
+                  {/* +/− totals live in the summary bar and file list row. */}
+                  {onViewedChange && (
+                    <button
+                      type="button"
+                      className="changes-viewed-button"
+                      aria-pressed={viewed}
+                      aria-keyshortcuts="V"
+                      title={`${viewed ? "Unmark" : "Mark"} viewed (v)`}
+                      onClick={() => {
+                        if (!viewed) review.clearInteraction(path);
+                        onViewedChange(path, !viewed);
+                      }}
+                    >
+                      {viewed ? "✓ Viewed" : "Viewed"}
+                    </button>
+                  )}
+                  {renderExternalEditor?.(path)}
+                  <button
+                    type="button"
+                    className="changes-open-button"
+                    aria-label={`Open ${path}`}
+                    title={CHANGES_COMMANDS.diff}
+                    onClick={() => onOpen(path)}
+                  >
+                    Open
+                  </button>
+                </div>
+              );
+            }}
+            renderCodeViewHeader={
+              fallbacks.length > 0
+                ? () => (
+                    <div className="changes-fallbacks">
+                      {fallbacks.map(({ file, text }) => (
+                        <p
+                          key={file.path}
+                          tabIndex={-1}
+                          data-changes-path={file.path}
+                          className="changes-file-fallback"
+                          {...{ [FALLBACK_ATTRIBUTE]: file.path }}
+                        >
+                          <span className="font-mono">{file.path}</span>
+                          <span>{text}</span>
+                        </p>
+                      ))}
+                    </div>
+                  )
+                : undefined
+            }
+          />
+        </div>
+      </GithubReviewModelContext.Provider>
     </WorkerPoolContext.Provider>
   );
 }

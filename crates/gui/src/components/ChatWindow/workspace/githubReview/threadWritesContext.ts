@@ -33,8 +33,11 @@ export interface GithubWritesValue {
   /** The signed-in GitHub user posts appear as; null when unknown. */
   viewer: string | null;
   threads: GithubPrReviewThreads;
-  /** Writes to this PR; `started` hears of a thread a comment started. */
-  port(started?: WritePort["started"]): WritePort;
+  /**
+   * Writes to this PR; `posted` saves a discussion's links once GitHub has
+   * its new thread or reply.
+   */
+  port(posted?: WritePort["posted"]): WritePort;
 }
 
 export const GithubWritesContext = createContext<GithubWritesValue | null>(
@@ -94,7 +97,7 @@ export function useGithubWritesValue(
       pr: { number, url: pr.url },
       viewer: threads.viewerLogin,
       threads,
-      port: (started) => ({
+      port: (posted) => ({
         scope,
         shown: () => {
           const data = prEntryOf(key).reviewThreads.data;
@@ -105,7 +108,7 @@ export function useGithubWritesValue(
         send: (write) =>
           writeWorktreeReviewThread(worktreePath, branch, number, write),
         reread: () => rereadWorktreeReviewThreads(worktreePath, branch, number),
-        started,
+        posted,
       }),
     };
   }, [store, worktreePath, branch, pr, threads]);

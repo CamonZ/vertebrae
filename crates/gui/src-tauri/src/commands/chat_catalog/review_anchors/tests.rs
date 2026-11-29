@@ -22,6 +22,7 @@ fn crlf_selection_comparison_accepts_rendered_text_and_rejects_edits() {
     assert!(!selected_text_matches("a\r\nb\r\n", "a\nc"));
 }
 
+use super::super::review_threads::draw_link;
 use hegel::generators as gs;
 
 /// A generated anchor source of each kind.
@@ -39,19 +40,20 @@ fn source_of(tc: &hegel::TestCase) -> ReviewAnchorSource {
     }
 }
 
-/// A selection keeps the home its source implies, whatever the text; a
-/// GitHub thread is a worktree thread whose origin names it, accepted
-/// only on worktree content and with a node ID, and it never compares
-/// text (GitHub's anchor, not a UI selection, says which lines).
+/// A selection keeps the home its source implies, whatever the text, and
+/// only the links it asked for; a GitHub thread is a worktree thread that
+/// reads that thread through a context link (never its origin), accepted
+/// only on worktree content and with a node ID, and it never compares text
+/// (GitHub's anchor, not a UI selection, says which lines).
 #[hegel::test(test_cases = 200)]
-fn subject_decides_the_catalog_origin(tc: hegel::TestCase) {
+fn subject_decides_the_catalog_home_and_links(tc: hegel::TestCase) {
     let source = source_of(&tc);
     let snippet: String = tc.draw(gs::text().max_size(12));
     let selected: String = tc.draw(gs::text().max_size(12));
     let selection = ReviewAnchorSubject::Selection {
         selected_text: selected.clone(),
     };
-    let expected = match &source {
+    let (home_kind, tool_use_id, origin_ref) = match &source {
         ReviewAnchorSource::ToolCall { tool_use_id, .. } => {
             (ReviewThreadHome::ToolCall, Some(tool_use_id.clone()), None)
         }
@@ -62,8 +64,35 @@ fn subject_decides_the_catalog_origin(tc: hegel::TestCase) {
             Some("full-file:null".to_string()),
         ),
     };
-    let (home, tool_use_id, origin_ref) = catalog_home(&source, &selection).unwrap();
-    assert_eq!((home, tool_use_id, origin_ref), expected);
+    let drawn: Vec<(ReviewThreadLink, bool)> = (0..tc.draw(gs::integers::<usize>().max_value(3)))
+        .map(|_| draw_link(&tc))
+        .collect();
+    let links: Vec<_> = drawn.iter().map(|(link, _)| link.clone()).collect();
+    let requested_valid = drawn.iter().all(|(_, valid)| *valid);
+    let mut unique: Vec<ReviewThreadLink> = Vec::new();
+    for link in &links {
+        if !unique.contains(link) {
+            unique.push(link.clone());
+        }
+    }
+    match catalog_home(&source, &selection, links.clone()) {
+        Ok(home) => {
+            assert!(requested_valid);
+            assert_eq!(
+                home,
+                CatalogHome {
+                    home_kind,
+                    tool_use_id: tool_use_id.clone(),
+                    origin_ref: origin_ref.clone(),
+                    links: unique.clone(),
+                }
+            );
+        }
+        Err(error) => {
+            assert!(!requested_valid);
+            assert!(matches!(error, ReviewAnchorError::ContentUnavailable));
+        }
+    }
     assert_eq!(
         subject_matches(&snippet, &selection),
         selected_text_matches(&snippet, &selected)
@@ -75,17 +104,30 @@ fn subject_decides_the_catalog_origin(tc: hegel::TestCase) {
     };
     assert!(subject_matches(&snippet, &github));
     let valid = vertebrae_github::is_valid_node_id(&id);
-    match (catalog_home(&source, &github), &source) {
-        (Ok((home, tool_use_id, origin_ref)), ReviewAnchorSource::Worktree { .. }) => {
-            assert!(valid, "{id:?}");
-            assert_eq!(home, ReviewThreadHome::Worktree);
-            assert_eq!(tool_use_id, None);
-            assert_eq!(origin_ref, Some(format!("github-thread:{id}")));
+    // The thread's own context link comes first; the requested ones follow,
+    // each once (asking for the same thread again adds nothing).
+    let mut github_links = vec![ReviewThreadLink::context(id.clone())];
+    for link in &links {
+        if !github_links.contains(link) {
+            github_links.push(link.clone());
+        }
+    }
+    match (catalog_home(&source, &github, links.clone()), &source) {
+        (Ok(home), ReviewAnchorSource::Worktree { .. }) => {
+            assert!(valid && requested_valid, "{id:?} {links:?}");
+            assert_eq!(home.home_kind, ReviewThreadHome::Worktree);
+            assert_eq!(home.tool_use_id, None);
+            assert_eq!(home.origin_ref, None);
+            assert_eq!(home.links, github_links);
         }
         (Ok(_), _) => panic!("GitHub threads anchor only on worktree content"),
         (Err(error), source) => {
             assert!(matches!(error, ReviewAnchorError::ContentUnavailable));
-            assert!(!valid || !matches!(source, ReviewAnchorSource::Worktree { .. }));
+            assert!(
+                !valid
+                    || !requested_valid
+                    || !matches!(source, ReviewAnchorSource::Worktree { .. })
+            );
         }
     }
 }

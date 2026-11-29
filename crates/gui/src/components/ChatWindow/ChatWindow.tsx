@@ -542,13 +542,15 @@ export function ChatWindow({
 
     inputRef.current?.focus();
   };
-  // Sending a GitHub thread again replaces what it attached.
+  // Sending a GitHub thread (alone, or with one of its discussions) again
+  // replaces what that sent; each discussion of a thread is its own.
   const attachGithubThread = (attachment: PendingGithubThreadComment) => {
     updatePendingComments((comments) => [
       ...comments.filter(
         (comment) =>
           comment.kind !== "github_thread" ||
-          comment.githubThreadId !== attachment.githubThreadId
+          comment.githubThreadId !== attachment.githubThreadId ||
+          comment.discussionId !== attachment.discussionId
       ),
       attachment,
     ]);
@@ -557,15 +559,16 @@ export function ChatWindow({
   const handleNavigateComment = useCallback(
     (id: string) => {
       const comment = pendingComments.find((candidate) => candidate.id === id);
-      // A GitHub thread's chip shows the thread, reopening its discussion.
+      // A GitHub thread's chip shows the thread, reopening the discussion
+      // it was sent with beside it.
       if (comment?.kind === "github_thread") {
         if (!ownWorktreePath) return;
         setSourceRequest(null);
         activate(ownWorktreePath, null);
         showSection(sessionId, "changes");
         if (comment.discussionId)
-          discussions.controller.reveal(comment.discussionId);
-        else discussions.controller.revealGithub(comment.githubThreadId);
+          discussions.controller.reopen(comment.discussionId);
+        discussions.controller.revealGithub(comment.githubThreadId);
         return;
       }
       if (comment?.kind !== "diff") return;

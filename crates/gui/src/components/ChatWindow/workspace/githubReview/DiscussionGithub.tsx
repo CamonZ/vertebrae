@@ -1,21 +1,39 @@
 /**
- * A private discussion's ways onto GitHub, each needing its own post: a
- * GitHub thread's discussion drafts the thread's reply from its latest
- * answer; a line discussion starts a thread with a comment once its lines
- * are published on the PR, then moves under that thread.
+ * A private discussion's ways onto GitHub, the same however it started and
+ * each its own explicit post: Comment on GitHub starts a thread on its lines
+ * once they are published on the PR; Reply on GitHub answers one thread it
+ * reads (one composer per thread, apart from every other discussion's).
+ * GitHub's answer is established first; only then are the discussion's
+ * links saved (posted, and for a new thread read as context), and it stays
+ * where it is.
  */
 import { useMemo, type ReactNode } from "react";
 import {
   commands,
   type GithubPrReviewThreads,
+  type GithubReviewThread,
   type ReviewMappingRequest,
 } from "../../../../bindings";
 import type { ChatMessage } from "../../../../stores/chatStore";
 import { unwrapAnchor } from "../../reviewAnchors";
-import type { SelectionThread } from "../../selectionDiscussions";
+import {
+  contextThreads,
+  postedLinks,
+  type SelectionThread,
+} from "../../selectionDiscussions";
 import type { DiscussionValue } from "../../selectionDiscussionState";
-import { GithubComposer, GithubPostButton } from "./GithubWriteControls";
-import { commentSlot, replySlot, type NewThreadPlace } from "./threadWrites";
+import { authorOf } from "./model";
+import {
+  GithubComposer,
+  GithubPostButton,
+  UnlinkedSlotAlert,
+} from "./GithubWriteControls";
+import {
+  commentSlot,
+  discussionReplySlot,
+  type NewThreadPlace,
+  type WritePort,
+} from "./threadWrites";
 import {
   unplacedReason,
   usePlaceOnPr,
@@ -52,7 +70,6 @@ export function publishedRequest(
 ): ReviewMappingRequest | null {
   const { original, capture } = thread.git;
   if (
-    thread.githubThreadId !== null ||
     original.home.kind !== "worktree" ||
     original.fullFile ||
     thread.status.kind === "unreadable"
@@ -118,9 +135,25 @@ function usePublishedPlace(
 export const rangeLabel = ({ path, startLine, line }: NewThreadPlace) =>
   `${path}:${startLine !== null ? `${startLine}–${line}` : line}`;
 
+/** Saves a discussion's links to what it posted, once GitHub has it. */
+function linkPort(
+  writes: GithubWritesValue,
+  discussion: DiscussionValue,
+  id: string
+): WritePort {
+  return writes.port((post) =>
+    discussion.link(
+      id,
+      postedLinks(post.threadId, post.commentId, post.kind === "start")
+    )
+  );
+}
+
 /**
- * The discussion's GitHub action for its composer's row, and the comment
- * composer it opens. Nothing for a discussion with no PR to post to.
+ * The discussion's GitHub actions for its composer's row, and the composers
+ * they open: Comment on GitHub for a line discussion on the PR's lines,
+ * and Reply on GitHub for each thread it reads that the viewer may answer.
+ * Nothing for a discussion with no PR to post to.
  */
 export function useDiscussionGithub(
   thread: SelectionThread,
@@ -128,36 +161,136 @@ export function useDiscussionGithub(
   messages: readonly ChatMessage[]
 ): { action: ReactNode; composer: ReactNode } {
   const writes = useGithubWrites();
+  const comment = useDiscussionComment(thread, discussion, messages, writes);
+  if (!writes) return { action: null, composer: null };
+  const replies = contextThreads(thread).flatMap((threadId) => {
+    const github = writes.threads.threads.find(({ id }) => id === threadId);
+    return github?.viewerCanReply ? [github] : [];
+  });
+  const named = replies.length > 1;
+  return {
+    action: (
+      <>
+        {comment.action}
+        {replies.map((github) => (
+          <DiscussionReplyButton
+            key={github.id}
+            writes={writes}
+            discussionId={thread.id}
+            github={github}
+            named={named}
+            seed={() => latestAnswer(messages)}
+          />
+        ))}
+      </>
+    ),
+    composer: (
+      <>
+        {comment.composer}
+        {replies.map((github) => (
+          <DiscussionReplyComposer
+            key={github.id}
+            writes={writes}
+            discussion={discussion}
+            discussionId={thread.id}
+            github={github}
+          />
+        ))}
+      </>
+    ),
+  };
+}
+
+function DiscussionReplyButton({
+  writes,
+  discussionId,
+  github,
+  named,
+  seed,
+}: {
+  writes: GithubWritesValue;
+  discussionId: string;
+  github: GithubReviewThread;
+  /** Several threads to reply to: each button names its thread. */
+  named: boolean;
+  seed(): string;
+}) {
+  const key = discussionReplySlot(writes.scope, discussionId, github.id);
+  const slot = useWriteSlot(writes.store, key);
+  const author = authorOf(github.comments[0]);
+  return (
+    <GithubPostButton
+      disabled={slot.draft !== null || slot.pending !== null}
+      title={
+        slot.draft !== null
+          ? "The reply draft is open below"
+          : `Draft a reply to ${author}’s thread from this discussion; posting is separate`
+      }
+      onClick={() => writes.store.open(key, seed())}
+    >
+      {named ? `Reply to ${author}` : "Reply on GitHub"}
+    </GithubPostButton>
+  );
+}
+
+/**
+ * A discussion's reply to one thread it reads, shown with the discussion
+ * itself: wherever the discussion is open (Changes, Discussions), whether
+ * or not the thread's card is.
+ */
+function DiscussionReplyComposer({
+  writes,
+  discussion,
+  discussionId,
+  github,
+}: {
+  writes: GithubWritesValue;
+  discussion: DiscussionValue;
+  discussionId: string;
+  github: GithubReviewThread;
+}) {
+  const key = discussionReplySlot(writes.scope, discussionId, github.id);
+  const author = authorOf(github.comments[0]);
+  return (
+    <GithubComposer
+      store={writes.store}
+      slotKey={key}
+      title={`Reply to ${author} on GitHub`}
+      audience={`#${writes.pr.number}, ${github.anchor.path} · visible to everyone on the PR${
+        writes.viewer ? ` as ${writes.viewer}` : ""
+      }`}
+      textLabel={`Reply to ${author} on GitHub from this discussion`}
+      placeholder="Write a reply…"
+      posts={[
+        {
+          label: "Post reply",
+          plan: { kind: "reply", threadId: github.id, resolve: false },
+        },
+      ]}
+      port={linkPort(writes, discussion, discussionId)}
+      url={github.comments[0]?.url ?? null}
+    />
+  );
+}
+
+/** Comment on GitHub: a new thread on the discussion's published lines. */
+function useDiscussionComment(
+  thread: SelectionThread,
+  discussion: DiscussionValue,
+  messages: readonly ChatMessage[],
+  writes: GithubWritesValue | null
+): { action: ReactNode; composer: ReactNode } {
   const published = usePublishedPlace(thread, writes);
-  const key =
-    thread.githubThreadId !== null
-      ? replySlot(thread.githubThreadId)
-      : commentSlot(writes?.scope ?? "", thread.id);
+  const key = commentSlot(writes?.scope ?? "", thread.id);
   const slot = useWriteSlot(writes?.store, key);
   if (!writes) return { action: null, composer: null };
-  if (thread.githubThreadId !== null) {
-    const github = writes.threads.threads.find(
-      ({ id }) => id === thread.githubThreadId
-    );
-    if (!github?.viewerCanReply) return { action: null, composer: null };
-    return {
-      action: (
-        <GithubPostButton
-          disabled={slot.draft !== null}
-          title={
-            slot.draft !== null
-              ? "The reply draft is open on the thread"
-              : "Draft the thread’s reply from this discussion; posting is separate"
-          }
-          onClick={() => writes.store.open(key, latestAnswer(messages))}
-        >
-          Draft reply
-        </GithubPostButton>
-      ),
-      composer: null,
-    };
-  }
-  if (!published) return { action: null, composer: null };
+  // A posted comment whose links failed is offered Link discussion wherever
+  // the lines now check: it is on GitHub, whatever the PR head says.
+  const port = linkPort(writes, discussion, thread.id);
+  const unlinked = (
+    <UnlinkedSlotAlert store={writes.store} slotKey={key} port={port} />
+  );
+  if (!published) return { action: null, composer: unlinked };
   const place = published.kind === "published" ? published.place : null;
   const action = (
     <GithubPostButton
@@ -192,23 +325,27 @@ export function useDiscussionGithub(
           },
         },
       ]}
-      port={writes.port((threadId) =>
-        discussion.moveUnderGithub(thread.id, threadId)
-      )}
+      port={port}
       url={`${writes.pr.url}/files`}
     />
   );
   return {
     action,
-    composer:
-      composer ??
-      (slot.draft !== null || slot.discarded !== null ? (
-        <p className="gh-mute gh-thread-note" role="status">
-          Your comment draft is kept;{" "}
-          {published.kind === "unavailable"
-            ? `these lines can’t be checked against PR #${writes.pr.number} yet.`
-            : `these lines aren’t on PR #${writes.pr.number} yet.`}
-        </p>
-      ) : null),
+    composer: composer ?? (
+      <>
+        {unlinked}
+        {/* Only a draft is kept; a posted comment has none. */}
+        {(slot.draft !== null || slot.discarded !== null) && (
+          <p className="gh-mute gh-thread-note" role="status">
+            Your comment draft is kept;{" "}
+            {published.kind === "unavailable"
+              ? `these lines can’t be checked against PR #${writes.pr.number} yet.`
+              : published.kind === "checking"
+                ? `checking these lines against PR #${writes.pr.number}…`
+                : `these lines aren’t on PR #${writes.pr.number} yet.`}
+          </p>
+        )}
+      </>
+    ),
   };
 }

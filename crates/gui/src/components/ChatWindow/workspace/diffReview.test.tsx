@@ -590,14 +590,19 @@ describe("Changes keyboard line cursor", () => {
     reconcile: vi.fn(),
     toggleCollapsed: vi.fn(),
     focusTaken: vi.fn(),
-    discussGithub: vi.fn(() => Promise.resolve({ opened: true as const })),
+    discussGithub: vi.fn(() =>
+      Promise.resolve({ opened: true as const, id: "d-1" })
+    ),
     attachThread: vi.fn(),
     canAttachGithub: false,
     attachGithub: vi.fn(),
     revealed: vi.fn(),
     draft: vi.fn(() => ""),
     setDraft: vi.fn(),
-    moveUnderGithub: vi.fn(async () => {}),
+    linkedTo: vi.fn(() => []),
+    revealGithub: vi.fn(),
+    link: vi.fn(async () => {}),
+    unlink: vi.fn(),
   } satisfies DiscussionActions;
   const writeText = vi.fn(() => Promise.resolve());
 
@@ -713,7 +718,8 @@ describe("Changes keyboard line cursor", () => {
     fireEvent.keyDown(input, { key: "Enter", metaKey: true });
     expect(actions.discuss).toHaveBeenCalledWith(
       expect.objectContaining({ path: "f.ts", startLine: 3, endLine: 3 }),
-      "Why?"
+      "Why?",
+      []
     );
     expect(actions.attach).not.toHaveBeenCalled();
   });
