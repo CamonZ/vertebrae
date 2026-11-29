@@ -25,13 +25,24 @@ export interface ChangesKeyActions {
   toggleReview: (() => void) | null;
   /** [ and ]: the previous or next GitHub thread, from the focused one. */
   stepThread: ((origin: HTMLElement, direction: -1 | 1) => void) | null;
+  /**
+   * The hunk walk, when Changes is walked: ⌥↑/↓ and ⌥⇧↑/↓ move between its
+   * hunks and files, and v marks the hunk reviewed, the line cursor's
+   * included (they mean the same there: next hunk, next file, done).
+   */
+  walk: {
+    move(direction: -1 | 1): void;
+    moveFile(direction: -1 | 1): void;
+    toggleReviewed(): void;
+  } | null;
 }
 
 /**
  * Changes' keys, handled in the capture phase so they beat the diff and
  * editors: ⌘S, / to find a file, ⌥⇧↑/↓ between file headings, ⇧V to
  * unmark the last viewed file, ↑/↓ in the file list, v to mark viewed,
- * r for the Review rail, [ and ] between GitHub threads.
+ * r for the Review rail, [ and ] between GitHub threads. A hunk walk
+ * takes ⌥↑/↓, ⌥⇧↑/↓ and v for its own hunks, files and reviewed marks.
  */
 export function handleChangesKeyDown(
   event: KeyboardEvent<HTMLElement>,
@@ -80,6 +91,14 @@ export function handleChangesKeyDown(
 
   const inDiffCursor = !!origin.closest(`[${DIFF_CURSOR_HOST_ATTRIBUTE}=""]`);
   const vertical = event.key === "ArrowUp" || event.key === "ArrowDown";
+  const direction = event.key === "ArrowDown" ? 1 : -1;
+  const { walk } = actions;
+  if (walk && vertical && event.altKey && !event.metaKey && !event.ctrlKey) {
+    handled(() =>
+      event.shiftKey ? walk.moveFile(direction) : walk.move(direction)
+    );
+    return;
+  }
   // ⌥⇧↑/↓ outside the diff: previous/next file heading. The diff's own
   // headings and lines move the line cursor instead.
   if (
@@ -92,7 +111,7 @@ export function handleChangesKeyDown(
   ) {
     event.preventDefault();
     event.stopPropagation();
-    actions.moveFile(event.key === "ArrowDown" ? 1 : -1);
+    actions.moveFile(direction);
     return;
   }
   // ⇧V anywhere in Changes, the diff included: unmark the last viewed file.
@@ -107,6 +126,10 @@ export function handleChangesKeyDown(
     return;
   }
   if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+  if (walk && event.key === CHANGES_VIEWED_KEY) {
+    handled(walk.toggleReviewed);
+    return;
+  }
 
   const step = CHANGES_THREAD_STEP_CODES[event.code];
   if (step && actions.stepThread) {

@@ -216,6 +216,7 @@ fn create_builder() -> Builder {
             commands::map_worktree_pr_review_threads,
             commands::load_pr_changes,
             commands::compare_changed_symbols,
+            commands::split_code_blocks,
             commands::list_comparison_choices,
             commands::list_worktree_directory,
             commands::read_worktree_file,

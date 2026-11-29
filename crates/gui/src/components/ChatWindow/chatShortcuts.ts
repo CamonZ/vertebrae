@@ -311,6 +311,8 @@ export const CHANGES_COMMANDS = {
   external: "Open in external editor",
   unified: "Unified diff",
   split: "Split diff",
+  walk: "Walk changes hunk by hunk",
+  lineDiff: "Read changes as one diff",
   refresh: "Refresh changes",
   showChecks: "Show PR checks",
   hideChecks: "Hide PR checks",
@@ -496,6 +498,15 @@ export const CHANGES_HINT_GROUPS: readonly {
       { keys: [CHANGES_REVIEW_KEY], label: "Show or hide review threads" },
       THREAD_STEP_HINT,
       ...RESIZE_HINTS,
+    ],
+  },
+  {
+    title: "Changes · hunk walk",
+    hints: [
+      { keys: ["⌥", "↑ / ↓"], label: "Previous / next hunk" },
+      ...FILE_JUMP_HINTS,
+      { keys: [CHANGES_VIEWED_KEY], label: "Mark hunk reviewed, go to next" },
+      THREAD_STEP_HINT,
     ],
   },
   {

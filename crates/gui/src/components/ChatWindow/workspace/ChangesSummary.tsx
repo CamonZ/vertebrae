@@ -1,15 +1,29 @@
 import type { WorktreeChanges as Changes } from "../../../bindings";
+import { SegmentedControl } from "../../molecules/SegmentedControl";
 
-/** The loaded comparison's totals and what it includes. */
+/** How Changes is read: as one diff, or walked hunk by hunk. */
+export interface ChangesReading {
+  walk: boolean;
+  onWalkChange(walk: boolean): void;
+}
+
+const READINGS = [
+  { value: "diff", label: "Line diff" },
+  { value: "walk", label: "Hunk walk" },
+] as const;
+
+/** The loaded comparison's totals, what it includes, and how it is read. */
 export function ChangesSummary({
   data,
   viewedCount,
   prNumber = null,
+  reading = null,
 }: {
   data: Changes;
   viewedCount: number;
   /** The linked PR whose changes these are. */
   prNumber?: number | null;
+  reading?: ChangesReading | null;
 }) {
   const fileCount = data.files.length;
   return (
@@ -40,6 +54,15 @@ export function ChangesSummary({
             ? "Includes active working tree: staged, unstaged and untracked"
             : "Committed contents only · read-only · linked worktree dirty files excluded"}
       </span>
+      {reading && fileCount > 0 && (
+        <SegmentedControl
+          ariaLabel="Read changes as"
+          className="changes-reading"
+          options={READINGS}
+          value={reading.walk ? "walk" : "diff"}
+          onChange={(value) => reading.onWalkChange(value === "walk")}
+        />
+      )}
     </div>
   );
 }

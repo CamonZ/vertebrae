@@ -1,5 +1,4 @@
 import {
-  hydratePartialDiff,
   type CodeViewRenderedItem,
   type FileDiffLoadedChangedFiles,
   type FileDiffMetadata,
@@ -28,6 +27,7 @@ import {
 } from "../../thread/toolChange/diffGaps";
 import type { FilePatch } from "../../thread/toolChange/diffLineMapper";
 import { contentsMatchPatch } from "./changeContents";
+import { hydrateChange, type HydratedChange } from "./hydrateChange";
 
 /** Marks the separator the keyboard cursor rests on; the value is the end ↵ reveals. */
 export const GAP_CURSOR_ATTRIBUTE = "data-cursor-gap";
@@ -37,7 +37,7 @@ type Contents = FileDiffLoadedChangedFiles | null;
 interface Hydration {
   contents: Contents;
   /** Null when the contents do not match the patch. */
-  diff: FileDiffMetadata | null;
+  hydrated: HydratedChange | null;
 }
 
 const NO_REVEALS: ReadonlyMap<number, GapReveal> = new Map();
@@ -132,20 +132,23 @@ export function useChangeGaps({
       const cached = hydrated.current.get(fileDiff);
       if (cached?.contents === contents) {
         hydratedByPath.current.set(path, cached);
-        return cached.diff ?? fileDiff;
+        return cached.hydrated?.diff ?? fileDiff;
       }
-      let diff: FileDiffMetadata | null = null;
+      let change: HydratedChange | null = null;
       try {
-        diff = hydratePartialDiff("clone", fileDiff, contents);
-        if (!contentsMatchPatch(patch, diff.deletionLines, diff.additionLines))
-          diff = null;
+        change = hydrateChange(fileDiff, contents);
+        if (
+          change &&
+          !contentsMatchPatch(patch, change.oldLines, change.newLines)
+        )
+          change = null;
       } catch (error: unknown) {
         console.error("Could not expand unchanged lines for", path, error);
       }
-      const entry = { contents, diff };
+      const entry = { contents, hydrated: change };
       hydrated.current.set(fileDiff, entry);
       hydratedByPath.current.set(path, entry);
-      return diff ?? fileDiff;
+      return change?.diff ?? fileDiff;
     },
     [contentsFor, patches, enabled]
   );
@@ -155,10 +158,12 @@ export function useChangeGaps({
       if (!enabled) return undefined;
       const contents = contentsFor(path);
       const entry = hydratedByPath.current.get(path);
-      const diff = contents && entry?.contents === contents ? entry.diff : null;
+      const change =
+        contents && entry?.contents === contents ? entry.hydrated : null;
       return {
         revealed: reveals.get(path) ?? NO_REVEALS,
-        lines: diff ? diff.additionLines : null,
+        lines: change ? change.newLines : null,
+        above: change?.above,
       };
     },
     [enabled, contentsFor, reveals]

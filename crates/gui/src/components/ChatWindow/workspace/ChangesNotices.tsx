@@ -1,4 +1,4 @@
-import { ChangesSummary } from "./ChangesSummary";
+import { ChangesSummary, type ChangesReading } from "./ChangesSummary";
 import { localWorkText } from "./changesQuery";
 import type { LoadState } from "./useWorktreeChangesLoad";
 
@@ -14,6 +14,7 @@ export function ChangesNotices({
   choicesError,
   watchError,
   viewedCount,
+  reading,
 }: {
   state: LoadState;
   /** The PR whose changes are shown; null on the worktree view. */
@@ -23,6 +24,7 @@ export function ChangesNotices({
   choicesError: string | null;
   watchError: string | null;
   viewedCount: number;
+  reading: ChangesReading;
 }) {
   const ready = state.status === "ready" ? state : null;
   const files = ready?.data.files ?? [];
@@ -50,6 +52,7 @@ export function ChangesNotices({
           data={ready.data}
           viewedCount={viewedCount}
           prNumber={prNumber}
+          reading={reading}
         />
       )}
       {leftOut && (

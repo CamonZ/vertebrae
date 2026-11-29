@@ -1,4 +1,5 @@
 import type { ChatMessage, ChatSession } from "../stores/chatStore";
+import { fnv1a64 } from "./fnv1a64";
 import { localChatActivityStatus } from "./localChatActivity";
 
 /**
@@ -97,16 +98,6 @@ export interface ChatTurnSignals {
 
 const isRoot = (message: ChatMessage) =>
   !("parentToolUseId" in message && message.parentToolUseId);
-
-/** FNV-1a 64-bit, hex: a compact local identity, not a security boundary. */
-function fnv1a64(text: string): string {
-  let hash = 0xcbf29ce484222325n;
-  for (let i = 0; i < text.length; i += 1) {
-    hash ^= BigInt(text.charCodeAt(i));
-    hash = (hash * 0x100000001b3n) & 0xffffffffffffffffn;
-  }
-  return hash.toString(16).padStart(16, "0");
-}
 
 function permissionReason(toolName: string) {
   return toolName === "ExitPlanMode" ? "Plan" : `Permission: ${toolName}`;

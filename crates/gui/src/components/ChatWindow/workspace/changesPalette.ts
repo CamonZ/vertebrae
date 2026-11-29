@@ -169,6 +169,8 @@ export interface ChangesPaletteState {
   viewedPaths: ReadonlySet<string>;
   filesOpen: boolean;
   diffStyle: DiffStyle;
+  /** Changes are walked hunk by hunk rather than read as one diff. */
+  walk: boolean;
   discussion: DiscussionValue | null;
   /** The linked PR the source switch offers, and whether its changes show. */
   prSource: { number: number; shown: boolean } | null;
@@ -192,6 +194,7 @@ export interface ChangesPaletteActions {
   openSelected(view: "file" | "diff"): void;
   openExternal(): void;
   setDiffStyle(style: DiffStyle): void;
+  setWalk(walk: boolean): void;
   /** Show the linked PR's changes, or the worktree's. */
   setSource(source: ChangesSource): void;
   refresh(): void;
@@ -405,6 +408,17 @@ export function changesPaletteItems(
       keywords: "diff layout view",
       run: () => {
         actions.setDiffStyle(state.diffStyle === "split" ? "unified" : "split");
+        refocus();
+      },
+    },
+    {
+      id: "changes-walk",
+      scope: "changes",
+      label: state.walk ? CHANGES_COMMANDS.lineDiff : CHANGES_COMMANDS.walk,
+      access: "palette-only",
+      keywords: "hunk walk review step queue line diff view",
+      run: () => {
+        actions.setWalk(!state.walk);
         refocus();
       },
     },

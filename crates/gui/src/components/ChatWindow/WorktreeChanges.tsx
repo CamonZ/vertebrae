@@ -23,6 +23,7 @@ import {
   useId,
   type KeyboardEvent,
   type Ref,
+  type RefObject,
 } from "react";
 import type {
   FileStatus,
@@ -103,10 +104,14 @@ import {
   useWorktreeChangesLoad,
   type ChangesRefresh,
 } from "./workspace/useWorktreeChangesLoad";
+import { useHunkWalk } from "./workspace/hunkWalk/useHunkWalk";
+import { reviewScope } from "./workspace/hunkWalk/reviewedSteps";
+import type { StepDiffProps } from "./workspace/hunkWalk/HunkWalk";
 import "./workspaceTabs.css";
 import "./worktreeChanges.css";
 
 const AllChangesView = lazy(() => import("./workspace/AllChangesView"));
+const HunkWalk = lazy(() => import("./workspace/hunkWalk/HunkWalk"));
 
 const NO_PATHS: readonly string[] = [];
 const NO_FILES: readonly WorktreeChange[] = [];
@@ -124,6 +129,13 @@ function resumeLineCursor(section: HTMLElement): boolean {
   );
   cursor?.focus({ preventScroll: true });
   return !!cursor;
+}
+
+/** The line cursor keeps the keys once a remounted diff has rendered. */
+function resumeLineCursorSoon(section: RefObject<HTMLElement | null>) {
+  requestAnimationFrame(() => {
+    if (section.current) resumeLineCursor(section.current);
+  });
 }
 
 /**
@@ -205,9 +217,9 @@ export function WorktreeChanges({
     () => ({ sessionId, worktreePath }),
     [sessionId, worktreePath]
   );
-  const { base, target, activePath, reviewOpen, source } =
+  const { base, target, activePath, reviewOpen, source, walk } =
     useChangesView(changesKey);
-  const [lineCursor] = useChangesCursor(changesKey);
+  const [lineCursor, setLineCursor] = useChangesCursor(changesKey);
   const saveChanges = useChatSideColumnStore((state) => state.saveChanges);
   const saveView = useCallback(
     (patch: Parameters<typeof saveChanges>[2]) =>
@@ -454,10 +466,10 @@ export function WorktreeChanges({
   /**
    * A new comparison remounts the diff: bring it back to the line at the top
    * of the view (else the line cursor, else the active file) rather than to
-   * the top or an older jump.
+   * the top or an older jump. A walk's place is its step.
    */
   const keepPlace = () => {
-    const shown = viewport.current?.();
+    const shown = walk ? hunkWalk.step?.anchor : viewport.current?.();
     if (shown) {
       setJumpTarget({ ...shown, nonce: --nextLocalJump.current, keep: true });
       return;
@@ -477,6 +489,15 @@ export function WorktreeChanges({
         ? { line: cursor.range.end, side: side === "deletions" ? "old" : "new" }
         : {}),
     });
+  };
+  /**
+   * Walk the changes, or read them as one diff, at the same place, reading
+   * on in the diff (↑/↓ move its line cursor, not the reading choice).
+   */
+  const setWalk = (on: boolean) => {
+    keepPlace();
+    saveView({ walk: on });
+    resumeLineCursorSoon(sectionRef);
   };
   /** Show another comparison, at the same place, in the diff. */
   const switchComparison = (patch: Partial<ChangesViewMemory>) => {
@@ -499,7 +520,7 @@ export function WorktreeChanges({
   const jumpToFile = (
     path: string,
     focusHeader = false,
-    location?: Pick<JumpTarget, "line" | "side">
+    location?: Pick<JumpTarget, "line" | "side" | "keep">
   ) => {
     dismissTurn();
     setReveal(null);
@@ -531,6 +552,33 @@ export function WorktreeChanges({
   });
 
   useThreadRevealRequests(review, discussion);
+
+  // A walk follows the jump target, so jumps from anywhere move it. A move
+  // puts the line cursor on the step's first change; a move made from the
+  // cursor keeps the keys there, in the step's new diff.
+  const hunkWalk = useHunkWalk({
+    files,
+    parsed: walk ? parsedPatches : null,
+    place: effectiveJumpTarget,
+    goTo: (place) => {
+      const { line } = place;
+      if (line !== undefined) {
+        const side = place.side === "old" ? "deletions" : "additions";
+        setLineCursor({
+          path: place.path,
+          range: { start: line, end: line, side },
+        });
+      }
+      if (document.activeElement?.closest(`[${DIFF_CURSOR_HOST_ATTRIBUTE}]`))
+        resumeLineCursorSoon(sectionRef);
+      jumpToFile(place.path, false, { ...place, keep: true });
+    },
+    scope: reviewScope(
+      shownPr === null ? null : (linkedPr?.url ?? null),
+      worktreePr.reviewThreads.data?.viewerLogin,
+      queryKey
+    ),
+  });
 
   const open = (path: string, view: "file" | "diff") => {
     dismissTurn();
@@ -602,6 +650,7 @@ export function WorktreeChanges({
           viewedPaths,
           filesOpen,
           diffStyle,
+          walk,
           discussion,
           prSource,
           baseButton: baseButton.current,
@@ -619,6 +668,7 @@ export function WorktreeChanges({
           openSelected,
           openExternal: () => void external.open(),
           setDiffStyle,
+          setWalk,
           setSource: (source) => switchComparison({ source }),
           refresh: refreshAll,
           refocus,
@@ -652,7 +702,31 @@ export function WorktreeChanges({
             review.stepThreads(stepOrigin(origin, lineCursor), direction);
           }
         : null,
+      walk: walk && showingChanges ? hunkWalk : null,
     });
+
+  const jumpIn = (path: string) =>
+    effectiveJumpTarget?.path === path ? effectiveJumpTarget : null;
+  const diffProps: StepDiffProps = {
+    onOpen: (path) => open(path, "diff"),
+    renderExternalEditor: (path) => (
+      <OpenInExternalEditor
+        root={worktreePath}
+        path={path}
+        line={jumpIn(path)?.line}
+        column={jumpIn(path)?.column}
+      />
+    ),
+    diffStyle,
+    onCursorFile: setActivePath,
+    chatChanges: changesKey,
+    onExit,
+    loadSides,
+    symbolGraphRequest,
+    onRelatedJump: (location) => jumpToFile(location.path, false, location),
+    github: review.diff,
+    localLines: state.status === "ready" ? state.localLines : null,
+  };
 
   // Loading, failure and an empty comparison share the side column's
   // empty-state pattern.
@@ -694,44 +768,26 @@ export function WorktreeChanges({
             </p>
           }
         >
-          <AllChangesView
-            key={queryKey}
-            files={state.data.files}
-            parsedPatches={state.parsed}
-            jumpTarget={effectiveJumpTarget}
-            onOpen={(path) => open(path, "diff")}
-            renderExternalEditor={(path) => (
-              <OpenInExternalEditor
-                root={worktreePath}
-                path={path}
-                line={
-                  effectiveJumpTarget?.path === path
-                    ? effectiveJumpTarget.line
-                    : undefined
-                }
-                column={
-                  effectiveJumpTarget?.path === path
-                    ? effectiveJumpTarget.column
-                    : undefined
-                }
-              />
-            )}
-            diffStyle={diffStyle}
-            onCursorFile={setActivePath}
-            chatChanges={changesKey}
-            onExit={onExit}
-            viewedPaths={viewedPaths}
-            onViewedChange={setViewed}
-            loadSides={loadSides}
-            symbolGraphRequest={symbolGraphRequest}
-            onRelatedJump={(location) =>
-              jumpToFile(location.path, false, location)
-            }
-            github={review.diff}
-            localLines={state.status === "ready" ? state.localLines : null}
-            onLinesShown={review.onLinesShown}
-            viewportRef={viewport}
-          />
+          {walk ? (
+            <HunkWalk
+              key={queryKey}
+              walk={hunkWalk}
+              jumpTarget={effectiveJumpTarget}
+              diff={diffProps}
+            />
+          ) : (
+            <AllChangesView
+              {...diffProps}
+              key={queryKey}
+              files={state.data.files}
+              parsedPatches={state.parsed}
+              jumpTarget={effectiveJumpTarget}
+              viewedPaths={viewedPaths}
+              onViewedChange={setViewed}
+              onLinesShown={review.onLinesShown}
+              viewportRef={viewport}
+            />
+          )}
         </Suspense>
       </div>
     );
@@ -793,6 +849,7 @@ export function WorktreeChanges({
         choicesError={comparisonChoices.error}
         watchError={watchError}
         viewedCount={viewedPaths.size}
+        reading={{ walk, onWalkChange: setWalk }}
       />
       <div
         ref={resize.containerRef}
@@ -820,6 +877,7 @@ export function WorktreeChanges({
                   selectedPath={selectedFile?.path ?? null}
                   activePath={activePath}
                   onJump={(path) => jumpToFile(path)}
+                  walk={walk ? hunkWalk : null}
                 />
               )}
               <div
