@@ -1,4 +1,9 @@
-import { useCallback, useMemo, type Dispatch, type SetStateAction } from "react";
+import {
+  useCallback,
+  useMemo,
+  type Dispatch,
+  type SetStateAction,
+} from "react";
 import { create } from "zustand";
 import { useShallow } from "zustand/react/shallow";
 import type { SelectedLineRange } from "@pierre/diffs";
@@ -28,6 +33,12 @@ export const SIDE_SECTION_LABEL: Record<SideSection, string> = {
 export type DiffCursor = { path: string; range: SelectedLineRange } | null;
 
 /**
+ * What Changes compares: the linked PR's own changes, or the worktree's
+ * chosen base and target. Without a linked PR it is always the worktree.
+ */
+export type ChangesSource = "pr" | "worktree";
+
+/**
  * What a chat's Changes shows for one checkout: owned here, not by the
  * view, so it is where the view left it when it mounts again.
  */
@@ -39,6 +50,7 @@ export interface ChangesViewMemory {
   cursor: DiffCursor;
   /** The Review rail (the linked PR's GitHub threads) is open beside the diff. */
   reviewOpen: boolean;
+  source: ChangesSource;
 }
 
 export interface SideColumnView {
@@ -84,7 +96,9 @@ export function openingSection(
 ): SideSection | null {
   if (last && available(last)) return last;
   return (
-    SIDE_SECTIONS.find((section) => available(section) && counts[section] > 0) ??
+    SIDE_SECTIONS.find(
+      (section) => available(section) && counts[section] > 0
+    ) ??
     SIDE_SECTIONS.find(available) ??
     null
   );
@@ -111,6 +125,7 @@ export const NO_CHANGES_MEMORY: ChangesViewMemory = {
   target: { kind: "working_tree" },
   cursor: null,
   reviewOpen: false,
+  source: "pr",
 };
 
 function viewOf(
@@ -138,7 +153,10 @@ export const useChatSideColumnStore = create<SideColumnState>((set) => ({
       const view = viewOf(state, sessionId);
       if (!view.open) return state;
       return {
-        bySession: { ...state.bySession, [sessionId]: { ...view, open: false } },
+        bySession: {
+          ...state.bySession,
+          [sessionId]: { ...view, open: false },
+        },
       };
     }),
   saveChanges: (sessionId, worktreePath, patch) =>
@@ -196,8 +214,11 @@ export function useChangesView(
 ): Omit<ChangesViewMemory, "cursor"> {
   return useChatSideColumnStore(
     useShallow((state) => {
-      const { base, target, activePath, reviewOpen } = memoryOf(state, key);
-      return { base, target, activePath, reviewOpen };
+      const { base, target, activePath, reviewOpen, source } = memoryOf(
+        state,
+        key
+      );
+      return { base, target, activePath, reviewOpen, source };
     })
   );
 }

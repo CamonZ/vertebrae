@@ -214,6 +214,7 @@ fn create_builder() -> Builder {
             commands::get_github_pr_review_threads,
             commands::write_github_pr_review_thread,
             commands::map_worktree_pr_review_threads,
+            commands::load_pr_changes,
             commands::compare_changed_symbols,
             commands::list_comparison_choices,
             commands::list_worktree_directory,

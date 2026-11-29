@@ -65,7 +65,12 @@ import {
 } from "./workspace/changeContents";
 import { routeSource, type FileReveal } from "./workspace/sourceRoute";
 import { ChangedFilesList } from "./workspace/ChangedFilesList";
-import { ChangesSummary } from "./workspace/ChangesSummary";
+import { ChangesNotices } from "./workspace/ChangesNotices";
+import {
+  ChangesFilesHeader,
+  type SidebarMode,
+} from "./workspace/ChangesFilesHeader";
+import { isCommittedOnly, useShownComparison } from "./workspace/changesQuery";
 import { SideEmptyState } from "./SideEmptyState";
 import { CodeGlyph } from "./commentIcons";
 import { ComparisonControls } from "./workspace/ComparisonControls";
@@ -74,6 +79,11 @@ import {
   type PrBarHandle,
 } from "./workspace/PrAssociationBar";
 import { useWorktreePr } from "../../hooks/useWorktreePr";
+import {
+  linkedPullRequest,
+  publishedPrRead,
+} from "../../stores/worktreePrStore";
+import type { ChangesViewMemory } from "../../stores/chatSideColumnStore";
 import { ReviewRail } from "./workspace/githubReview/ReviewRail";
 import {
   stepOrigin,
@@ -100,8 +110,6 @@ const AllChangesView = lazy(() => import("./workspace/AllChangesView"));
 
 const NO_PATHS: readonly string[] = [];
 const NO_FILES: readonly WorktreeChange[] = [];
-
-type SidebarMode = "changes" | "files";
 
 /**
  * Jump nonces, each jump handled once: references count up from 1, jumps
@@ -197,7 +205,8 @@ export function WorktreeChanges({
     () => ({ sessionId, worktreePath }),
     [sessionId, worktreePath]
   );
-  const { base, target, activePath, reviewOpen } = useChangesView(changesKey);
+  const { base, target, activePath, reviewOpen, source } =
+    useChangesView(changesKey);
   const [lineCursor] = useChangesCursor(changesKey);
   const saveChanges = useChatSideColumnStore((state) => state.saveChanges);
   const saveView = useCallback(
@@ -206,7 +215,6 @@ export function WorktreeChanges({
     [saveChanges, sessionId, worktreePath]
   );
   const setBase = (base: ComparisonEndpoint | null) => saveView({ base });
-  const setTarget = (target: ComparisonEndpoint) => saveView({ target });
   const setActivePath = useCallback(
     (activePath: string | null) => saveView({ activePath }),
     [saveView]
@@ -227,7 +235,19 @@ export function WorktreeChanges({
     [base, target, wholeBranch]
   );
 
-  const historical = comparisonRequest.target.kind !== "working_tree";
+  const linkedPr = linkedPullRequest(worktreePr.association);
+  const shown = useShownComparison(
+    source,
+    linkedPr && publishedPrRead(linkedPr, worktreePr.reviewThreads),
+    prBranch,
+    comparisonRequest
+  );
+  const shownPr = shown.view === "pr" ? shown.prNumber : null;
+  const prSource =
+    shown.prNumber === null
+      ? null
+      : { number: shown.prNumber, shown: shownPr !== null };
+  const queryKey = JSON.stringify([worktreePath, shown.query]);
 
   // A narrow file list leaves the width to the diff.
   const resize = useSidebarResize({ initial: 200 });
@@ -241,9 +261,13 @@ export function WorktreeChanges({
     setRefresh((value) => ({ count: value.count + 1, background }));
   const { state, generation, baseBranch } = useWorktreeChangesLoad(
     worktreePath,
-    comparisonRequest,
+    shown.query,
     refresh,
     onChangesLoaded
+  );
+  const historical = isCommittedOnly(
+    shown.query,
+    state.status === "ready" ? state.data.comparison : null
   );
   // Changes entered before its diff loaded: the cursor takes the keys once
   // the diff is there, unless focus has moved on meanwhile.
@@ -282,8 +306,8 @@ export function WorktreeChanges({
     setHistoricalDocument(null);
     saveView((current) =>
       current.target.kind === "working_tree"
-        ? {}
-        : { target: { kind: "working_tree" } }
+        ? { source: "worktree" }
+        : { target: { kind: "working_tree" }, source: "worktree" }
     );
     setPendingSource(sourceJump);
   }, [sourceJump, saveView]);
@@ -415,10 +439,7 @@ export function WorktreeChanges({
   );
   const viewport = useRef<(() => ViewportAnchor | null) | null>(null);
 
-  const { viewedPaths, setViewed } = useViewedPaths(
-    JSON.stringify([worktreePath, comparisonRequest]),
-    statuses
-  );
+  const { viewedPaths, setViewed } = useViewedPaths(queryKey, statuses);
 
   const selectedFile =
     files.find((file) => file.path === activePath) ?? files[0];
@@ -456,6 +477,15 @@ export function WorktreeChanges({
         ? { line: cursor.range.end, side: side === "deletions" ? "old" : "new" }
         : {}),
     });
+  };
+  /** Show another comparison, at the same place, in the diff. */
+  const switchComparison = (patch: Partial<ChangesViewMemory>) => {
+    dismissTurn();
+    saveView(patch);
+    setHistoricalDocument(null);
+    setMode("changes");
+    keepPlace();
+    reload(false);
   };
   // Navigating by hand drops a reference's revealed lines.
   /** ⇧V: the file most recently marked viewed comes back, under the cursor. */
@@ -573,6 +603,7 @@ export function WorktreeChanges({
           filesOpen,
           diffStyle,
           discussion,
+          prSource,
           baseButton: baseButton.current,
           targetButton: targetButton.current,
           pr: prBranch ? worktreePr : null,
@@ -588,6 +619,7 @@ export function WorktreeChanges({
           openSelected,
           openExternal: () => void external.open(),
           setDiffStyle,
+          setSource: (source) => switchComparison({ source }),
           refresh: refreshAll,
           refocus,
           // A stepped-to card takes focus itself; a deferred refocus would
@@ -625,7 +657,17 @@ export function WorktreeChanges({
   // Loading, failure and an empty comparison share the side column's
   // empty-state pattern.
   const changesBody =
-    state.status === "loading" ? (
+    shown.view === "pr" && shown.failure ? (
+      <SideEmptyState
+        icon={<CodeGlyph />}
+        message={
+          <span role="alert">
+            PR #{shown.prNumber} changes unavailable: {shown.failure.message}
+          </span>
+        }
+        hint="Refresh the pull request to try again, or show the worktree."
+      />
+    ) : state.status === "loading" ? (
       <SideEmptyState
         icon={<CodeGlyph />}
         message={<span role="status">Loading changes…</span>}
@@ -653,7 +695,7 @@ export function WorktreeChanges({
           }
         >
           <AllChangesView
-            key={JSON.stringify([worktreePath, comparisonRequest])}
+            key={queryKey}
             files={state.data.files}
             parsedPatches={state.parsed}
             jumpTarget={effectiveJumpTarget}
@@ -686,6 +728,7 @@ export function WorktreeChanges({
               jumpToFile(location.path, false, location)
             }
             github={review.diff}
+            localLines={state.status === "ready" ? state.localLines : null}
             onLinesShown={review.onLinesShown}
             viewportRef={viewport}
           />
@@ -724,6 +767,7 @@ export function WorktreeChanges({
       }}
     >
       <ComparisonControls
+        prShown={prSource?.shown ?? false}
         comparison={comparisonChoices}
         base={base}
         target={target}
@@ -735,52 +779,21 @@ export function WorktreeChanges({
           keepPlace();
           reload(false);
         }}
-        onTargetChange={(endpoint) => {
-          dismissTurn();
-          setTarget(endpoint);
-          setHistoricalDocument(null);
-          setMode("changes");
-          keepPlace();
-          reload(false);
-        }}
-        diffStyle={diffStyle}
-        onDiffStyleChange={setDiffStyle}
-        refreshDisabled={state.status === "loading"}
-        onRefresh={refreshAll}
+        onTargetChange={(target) => switchComparison({ target })}
       />
       {/* Band 2 (review bar) and band 3 (checks drawer) sit under the
           comparison toolbar. */}
       {prBranch && (
         <PrAssociationBar ref={prBar} pr={worktreePr} review={review.review} />
       )}
-      {jumpTarget &&
-        state.status === "ready" &&
-        files.length > 0 &&
-        !files.some((file) => file.path === jumpTarget.path) && (
-          <p role="status" className="changes-notice">
-            {jumpTarget.path} has no diff against this baseline. Choose another
-            comparison to inspect its changes.
-          </p>
-        )}
-      {comparisonChoices.error && (
-        <p role="status" className="changes-notice">
-          Comparison choices unavailable: {comparisonChoices.error}. Refresh to
-          retry.
-        </p>
-      )}
-      {state.status === "ready" && (
-        <ChangesSummary data={state.data} viewedCount={viewedPaths.size} />
-      )}
-      {watchError && (
-        <p role="status" className="changes-notice">
-          Automatic refresh unavailable: {watchError}. Use Refresh to update.
-        </p>
-      )}
-      {state.status === "ready" && state.data.base_unavailable && (
-        <p role="status" className="changes-notice">
-          {state.data.base_unavailable}
-        </p>
-      )}
+      <ChangesNotices
+        state={state}
+        prNumber={shownPr}
+        jumpPath={jumpTarget?.path ?? null}
+        choicesError={comparisonChoices.error}
+        watchError={watchError}
+        viewedCount={viewedPaths.size}
+      />
       <div
         ref={resize.containerRef}
         className="changes-workspace flex min-h-0 flex-1"
@@ -789,55 +802,15 @@ export function WorktreeChanges({
           className={`changes-files-panel${filesOpen ? "" : " is-collapsed"}`}
           style={{ flexBasis: filesOpen ? resize.width : 36 }}
         >
-          <div className="changes-files-header">
-            {filesOpen && (
-              <div
-                role="group"
-                aria-label="Sidebar mode"
-                className="changes-modes workspace-tabs"
-              >
-                <button
-                  type="button"
-                  aria-pressed={mode === "changes"}
-                  onClick={() => setMode("changes")}
-                >
-                  Changes{" "}
-                  <span className="changes-files-count">{files.length}</span>
-                </button>
-                <button
-                  type="button"
-                  aria-pressed={mode === "files"}
-                  onClick={() => setMode("files")}
-                  disabled={historical}
-                >
-                  Files
-                </button>
-              </div>
-            )}
-            <button
-              type="button"
-              className="changes-files-toggle"
-              aria-label={filesOpen ? "Hide files" : "Show files"}
-              title={`${filesOpen ? "Collapse" : "Expand"} file list`}
-              aria-expanded={filesOpen}
-              aria-controls={filesOpen ? fileListId : undefined}
-              onClick={() => setFilesOpen((value) => !value)}
-            >
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="1.5"
-                aria-hidden="true"
-              >
-                <rect x="3" y="4" width="18" height="16" rx="2" />
-                <path d="M9 4v16" />
-                <path d={filesOpen ? "m16 9-3 3 3 3" : "m13 9 3 3-3 3"} />
-              </svg>
-            </button>
-          </div>
+          <ChangesFilesHeader
+            filesOpen={filesOpen}
+            onFilesOpenChange={setFilesOpen}
+            mode={mode}
+            onModeChange={setMode}
+            fileCount={files.length}
+            filesDisabled={historical}
+            fileListId={fileListId}
+          />
           {filesOpen && (
             <div id={fileListId} className="flex min-h-0 flex-1 flex-col">
               {mode === "changes" && (

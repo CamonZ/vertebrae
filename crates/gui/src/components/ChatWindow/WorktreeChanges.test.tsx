@@ -503,15 +503,17 @@ describe("WorktreeChanges", () => {
     );
     expect(screen.queryByText("/worktree")).toBeNull();
     expect(
-      screen.getByRole("button", { name: "Refresh changes" })
-    ).toBeDisabled();
+      screen.queryByRole("button", { name: "Refresh changes" })
+    ).toBeNull();
     await screen.findByText("No changes against this baseline.");
     expect(load).toHaveBeenCalledExactlyOnceWith("/worktree", {
       base: null,
       target: { kind: "working_tree" },
       merge_base: true,
     });
-    fireEvent.click(screen.getByRole("button", { name: "Refresh changes" }));
+    const changes = screen.getByRole("region", { name: "Worktree changes" });
+    changes.focus();
+    await runChangesCommand(changes, "Refresh changes");
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
     await screen.findByText("No changes against this baseline.");
     selectComparison(screen.getByLabelText("Comparison base"), "head");
@@ -1183,9 +1185,10 @@ it("offers only Base and Compare and switches diff layout without reloading Git 
   render(<WorktreeChanges sessionId="chat" worktreePath="/worktree" />);
   await screen.findByLabelText("Diff for src/app.ts");
   expect(screen.getAllByRole("combobox")).toHaveLength(2);
-  const split = screen.getByRole("button", { name: "Split" });
-  fireEvent.click(split);
-  expect(split).toHaveAttribute("aria-pressed", "true");
+  const changes = screen.getByRole("region", { name: "Worktree changes" });
+  expect(screen.queryByRole("group", { name: "Diff layout" })).toBeNull();
+  changes.focus();
+  await runChangesCommand(changes, "Split diff");
   expect(screen.getByTestId("all-diffs")).toHaveAttribute(
     "data-layout",
     "split"
@@ -1197,7 +1200,7 @@ it("offers only Base and Compare and switches diff layout without reloading Git 
   fireEvent.change(editor, {
     target: { value: "draft through layout changes" },
   });
-  fireEvent.click(screen.getByRole("button", { name: "Unified" }));
+  await runChangesCommand(editor, "Unified diff");
   expect(screen.getByTestId("document-editor")).toHaveAttribute(
     "data-layout",
     "unified"

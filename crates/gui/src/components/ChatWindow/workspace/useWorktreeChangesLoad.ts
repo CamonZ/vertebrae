@@ -6,10 +6,12 @@ import type {
 } from "../../../background/types";
 import {
   commands,
-  type ComparisonRequest,
+  type LocalLines,
+  type LocalWork,
   type WorktreeChanges as Changes,
 } from "../../../bindings";
 import type { WorktreeSnapshot } from "../../thread/toolChange/diffComments";
+import type { ChangesQuery } from "./changesQuery";
 
 export type LoadState =
   | { status: "loading" }
@@ -24,6 +26,10 @@ export type LoadState =
       data: Changes;
       wholeBranch: boolean;
       parsed: BackgroundOutputs["patch"];
+      /** Local work the PR head lacks; null on other comparisons. */
+      localWork: LocalWork | null;
+      /** Per file, the shown lines the PR head lacks; null likewise. */
+      localLines: LocalLines[] | null;
     };
 
 /** A reload request; a background one keeps the current list visible. */
@@ -32,18 +38,36 @@ export interface ChangesRefresh {
   background: boolean;
 }
 
+async function loadQuery(worktreePath: string, query: ChangesQuery) {
+  if (query.kind === "comparison") {
+    const result = await commands.loadWorktreeChanges(
+      worktreePath,
+      query.request
+    );
+    return result.status === "ok"
+      ? {
+          ...result,
+          data: { changes: result.data, localWork: null, localLines: null },
+        }
+      : result;
+  }
+  return commands.loadPrChanges(worktreePath, query.branch, query.pr);
+}
+
 /**
- * Loads and parses the comparison's changes, again on every `refresh`.
+ * Loads and parses the query's changes, again on every `refresh`; a null
+ * query (a PR view whose commits are not read yet) stays loading.
  * Requests made while a load runs coalesce into one more load.
  * `onChangesLoaded` gets the parsed snapshot after every successful load.
  */
 export function useWorktreeChangesLoad(
   worktreePath: string,
-  comparisonRequest: ComparisonRequest,
+  query: ChangesQuery | null,
   refresh: ChangesRefresh,
   onChangesLoaded?: (snapshot: WorktreeSnapshot) => void
 ) {
-  const wholeBranch = comparisonRequest.merge_base;
+  // A PR's changes are against the merge base of its head and base.
+  const wholeBranch = query?.kind !== "comparison" || query.request.merge_base;
   const [state, setState] = useState<LoadState>({ status: "loading" });
   const [generation, setGeneration] = useState(0);
   const [baseBranch, setBaseBranch] = useState<string | null>(null);
@@ -60,7 +84,15 @@ export function useWorktreeChangesLoad(
     let pending = false;
     const controller = new AbortController();
 
-    const workingTree = comparisonRequest.target.kind === "working_tree";
+    if (!query) {
+      setState({ status: "loading" });
+      return () => {
+        current = false;
+      };
+    }
+    const workingTree =
+      query.kind === "comparison" &&
+      query.request.target.kind === "working_tree";
     const load = async () => {
       pending = true;
       if (running) return;
@@ -72,10 +104,7 @@ export function useWorktreeChangesLoad(
         if (!refreshRef.current.background) setState({ status: "loading" });
 
         try {
-          const result = await commands.loadWorktreeChanges(
-            worktreePath,
-            comparisonRequest
-          );
+          const result = await loadQuery(worktreePath, query);
           if (!current) break;
 
           if (result.status === "error") {
@@ -85,9 +114,10 @@ export function useWorktreeChangesLoad(
               workingTree,
             });
           } else {
+            const { changes, localWork, localLines } = result.data;
             const task: Extract<BackgroundTask, { kind: "patch" }> = {
               kind: "patch",
-              patches: result.data.files.map((file) =>
+              patches: changes.files.map((file) =>
                 file.marker ? "" : file.patch
               ),
               review: true,
@@ -101,12 +131,14 @@ export function useWorktreeChangesLoad(
                 : await backgroundClient.run(task, controller.signal);
             if (!current) break;
 
-            setBaseBranch(result.data.base_branch);
+            setBaseBranch(changes.base_branch);
             setState({
               status: "ready",
-              data: result.data,
+              data: changes,
               wholeBranch,
               parsed,
+              localWork,
+              localLines,
             });
             setGeneration((value) => value + 1);
           }
@@ -128,11 +160,11 @@ export function useWorktreeChangesLoad(
       controller.abort();
       requestLoad.current = null;
     };
-  }, [worktreePath, wholeBranch, comparisonRequest]);
+  }, [worktreePath, wholeBranch, query]);
 
   useEffect(() => {
     requestLoad.current?.();
-  }, [worktreePath, wholeBranch, comparisonRequest, refresh]);
+  }, [worktreePath, wholeBranch, query, refresh]);
 
   const onChangesLoadedRef = useRef(onChangesLoaded);
   useLayoutEffect(() => {

@@ -24,6 +24,7 @@ import { usePendingCommentsStore } from "../../stores/pendingCommentsStore";
 import { useChatStore } from "../../stores/chatStore";
 import type { ChatSession } from "../../stores/chatStore";
 import { commands } from "../../bindings";
+import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
 import {
   filePatch,
   numbered,
@@ -474,6 +475,21 @@ function seedSession(withAnnotations = true) {
     },
     activeSessionId: "test-session",
     panelOpen: true,
+  });
+}
+
+/** Run Changes' ⌘K "Refresh changes", as from focus in Changes. */
+async function refreshChanges() {
+  const side = screen.getByRole("complementary", { name: "Side column" });
+  const { contexts } = focusedPaletteScopes(
+    within(side).getByRole("region", { name: "Worktree changes" })
+  );
+  const refresh = contexts
+    .find((scope) => scope.id === "changes")
+    ?.items.find((item) => item.label === "Refresh changes");
+  if (!refresh) throw new Error("Missing Changes command: Refresh changes");
+  await act(async () => {
+    await refresh.run();
   });
 }
 
@@ -999,9 +1015,7 @@ describe("ChatWindow diff review comments", () => {
           );
         } else if (action === "refresh") {
           const count = mockedCommands.loadWorktreeChanges.mock.calls.length;
-          fireEvent.click(
-            screen.getByRole("button", { name: "Refresh changes" })
-          );
+          await refreshChanges();
           await waitFor(() =>
             expect(
               mockedCommands.loadWorktreeChanges.mock.calls.length
@@ -1036,7 +1050,9 @@ describe("ChatWindow diff review comments", () => {
         const open = !!opened[session];
         if (open) remembered.add(`${session}:${worktree}`);
         if (open && action !== "document")
-          await screen.findByRole("button", { name: "Refresh changes" });
+          await within(
+            await screen.findByRole("complementary", { name: "Side column" })
+          ).findByRole("region", { name: "Worktree changes" });
         await act(async () => {});
         expect(
           screen.queryByRole("complementary", { name: "Side column" }) !== null,
@@ -1642,7 +1658,7 @@ describe("ChatWindow diff review comments", () => {
         ],
       },
     }));
-    fireEvent.click(screen.getByRole("button", { name: "Refresh changes" }));
+    await refreshChanges();
     await waitFor(() =>
       expect(screen.getByText("outdated")).toBeInTheDocument()
     );

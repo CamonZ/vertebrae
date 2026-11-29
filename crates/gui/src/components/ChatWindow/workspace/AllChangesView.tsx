@@ -19,7 +19,7 @@ import {
   type CodeViewHandle,
 } from "@pierre/diffs/react";
 import type { CodeViewRenderedItem, SelectedLineRange } from "@pierre/diffs";
-import type { WorktreeChange } from "../../../bindings";
+import type { LocalLines, WorktreeChange } from "../../../bindings";
 import { usePierreDiffOptions } from "../../../hooks/useCodeAppearance";
 import { useDiffComments } from "../../../hooks/useDiffComments";
 import {
@@ -50,6 +50,7 @@ import {
   useCommentedLines,
 } from "../../thread/toolChange/commentedLines";
 import { diffWorkerPool } from "../../thread/toolChange/diffWorkerPool";
+import { LOCAL_LINES_CSS, localLineCount, useLocalLines } from "./localLines";
 import {
   clickedCodeLine,
   pageChanges,
@@ -101,6 +102,19 @@ export interface JumpTarget extends SourceLocation {
   keep?: true;
 }
 
+/** A file's count of lines the PR head lacks, beside its name. */
+function LocalLinesBadge({ count }: { count: number }) {
+  if (count === 0) return null;
+  return (
+    <span
+      className="changes-diff-mode"
+      title="Lines not on the PR head yet: local commits or uncommitted edits"
+    >
+      {count} local {count === 1 ? "line" : "lines"}
+    </span>
+  );
+}
+
 export interface AllChangesViewProps {
   files: readonly WorktreeChange[];
   parsedPatches: BackgroundOutputs["patch"];
@@ -130,6 +144,8 @@ export interface AllChangesViewProps {
   chatChanges?: ChangesKey;
   /** The linked PR's review threads, placed on this comparison. */
   github?: GithubDiffThreads | null;
+  /** Per file, the lines the linked PR's head does not have yet. */
+  localLines?: readonly LocalLines[] | null;
   /** Which lines the diff shows now, revealed context included. */
   onLinesShown?(shown: LineShown): void;
   /** Set to read the line at the top of the view (kept across remounts). */
@@ -210,6 +226,7 @@ export default function AllChangesView({
   onRelatedJump,
   chatChanges,
   github = null,
+  localLines = null,
   onLinesShown,
   viewportRef,
 }: AllChangesViewProps): ReactNode {
@@ -613,6 +630,18 @@ export default function AllChangesView({
       [commentedRangesFor, itemPaths]
     )
   );
+  const localCounts = useMemo(
+    () =>
+      new Map(
+        (localLines ?? []).map((file) => [file.path, localLineCount(file)])
+      ),
+    [localLines]
+  );
+  const scheduleLocalPaint = useLocalLines(
+    viewRef,
+    localLines,
+    useCallback((id: string) => itemPaths.get(id) ?? id, [itemPaths])
+  );
   const { overlayRef, schedule: scheduleCursorPaint } = useChangesCursorOverlay(
     viewRef,
     containerRef,
@@ -629,7 +658,7 @@ export default function AllChangesView({
       // No top padding: the focus halo sits flush on the first file.
       layout: CODE_VIEW_LAYOUT,
       expansionLineCount: GAP_BATCH,
-      unsafeCSS: `${options.unsafeCSS}\n${GAP_CSS}\n${CHANGES_CURSOR_CSS}\n${COMMENTED_LINES_CSS}\n${GITHUB_MARKERS_CSS}\n${semanticOn ? SEMANTIC_GUTTER_CSS : ""}`,
+      unsafeCSS: `${options.unsafeCSS}\n${GAP_CSS}\n${CHANGES_CURSOR_CSS}\n${COMMENTED_LINES_CSS}\n${LOCAL_LINES_CSS}\n${GITHUB_MARKERS_CSS}\n${semanticOn ? SEMANTIC_GUTTER_CSS : ""}`,
       onPostRender: (...args: Parameters<typeof onGapsPostRender>) => {
         onGapsPostRender(...args);
         // Pierre renders an item before adding it to its rendered range, so
@@ -647,6 +676,7 @@ export default function AllChangesView({
         });
         scheduleCursorPaint();
         scheduleCommentPaint();
+        scheduleLocalPaint();
       },
       ...(review.enabled
         ? {
@@ -674,6 +704,7 @@ export default function AllChangesView({
       onGapsPostRender,
       scheduleCursorPaint,
       scheduleCommentPaint,
+      scheduleLocalPaint,
       requestFile,
       semanticOn,
       paintGutter,
@@ -932,6 +963,7 @@ export default function AllChangesView({
                       }}
                     />
                   )}
+                  <LocalLinesBadge count={localCounts.get(path) ?? 0} />
                   {semanticView && (
                     <DeclarationCounts summary={semanticView.summary} />
                   )}

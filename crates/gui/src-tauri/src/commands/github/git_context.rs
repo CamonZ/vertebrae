@@ -153,6 +153,22 @@ fn github_remote(repo: &git2::Repository, remote_name: &str) -> Option<RepoRef> 
     parse_github_remote_url(remote.url().ok()?)
 }
 
+/// The name of the local remote that points at `target`, if any.
+pub(super) fn remote_name(repo: &git2::Repository, target: &RepoRef) -> Option<String> {
+    let names = repo.remotes().ok()?;
+    names
+        .iter()
+        .flatten()
+        .flatten()
+        .find(|name| {
+            github_remote(repo, name).is_some_and(|remote| {
+                remote.host.eq_ignore_ascii_case(&target.host)
+                    && remote.is_same(&target.owner, &target.repo)
+            })
+        })
+        .map(str::to_owned)
+}
+
 pub(super) fn github_remotes(repo: &git2::Repository) -> Vec<RepoRef> {
     let mut found = Vec::new();
     let Ok(names) = repo.remotes() else {
