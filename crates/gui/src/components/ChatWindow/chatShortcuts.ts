@@ -300,6 +300,8 @@ export function shortcutTooltip(
 
 /** Changes actions that live in the ⌘K palette rather than on single keys. */
 export const CHANGES_COMMANDS = {
+  showPrChanges: "Show PR changes",
+  showWorktreeChanges: "Show worktree changes",
   base: "Choose base",
   target: "Choose compare target",
   files: "Show file list",

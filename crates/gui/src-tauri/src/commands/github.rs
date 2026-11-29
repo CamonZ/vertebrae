@@ -327,7 +327,9 @@ pub async fn get_worktree_published_head(
     .map_err(|err| GithubFailure::other(format!("Git lookup task failed: {err}")))
 }
 
+mod pr_changes;
 mod review_threads;
+pub use pr_changes::*;
 pub use review_threads::*;
 
 #[cfg(test)]

@@ -1,5 +1,6 @@
 import type { WorktreeChange } from "../../../bindings";
 import type { WorktreePr } from "../../../hooks/useWorktreePr";
+import type { ChangesSource } from "../../../stores/chatSideColumnStore";
 import {
   isAbsoluteHttpUrl,
   openExternalUrl,
@@ -169,6 +170,8 @@ export interface ChangesPaletteState {
   filesOpen: boolean;
   diffStyle: DiffStyle;
   discussion: DiscussionValue | null;
+  /** The linked PR the source switch offers, and whether its changes show. */
+  prSource: { number: number; shown: boolean } | null;
   /** The comparison selects' triggers, opened by their entries. */
   baseButton: HTMLButtonElement | null;
   targetButton: HTMLButtonElement | null;
@@ -189,6 +192,8 @@ export interface ChangesPaletteActions {
   openSelected(view: "file" | "diff"): void;
   openExternal(): void;
   setDiffStyle(style: DiffStyle): void;
+  /** Show the linked PR's changes, or the worktree's. */
+  setSource(source: ChangesSource): void;
   refresh(): void;
   /** Return focus to Changes; entering resumes the line cursor. */
   refocus(): void;
@@ -309,23 +314,59 @@ export function changesPaletteItems(
             ]),
       ]
     : [];
+  const pr = state.prSource;
+  const sourceItems: PaletteItem[] = pr
+    ? [
+        pr.shown
+          ? {
+              id: "changes-show-worktree",
+              scope: "changes",
+              label: CHANGES_COMMANDS.showWorktreeChanges,
+              access: "palette-only",
+              keywords: "comparison local branch uncommitted toggle",
+              run: () => {
+                actions.setSource("worktree");
+                refocus();
+              },
+            }
+          : {
+              id: "changes-show-pr",
+              scope: "changes",
+              label: CHANGES_COMMANDS.showPrChanges,
+              hint: `#${pr.number}`,
+              access: "palette-only",
+              keywords: "comparison pull request github toggle",
+              run: () => {
+                actions.setSource("pr");
+                refocus();
+              },
+            },
+      ]
+    : [];
+  // The PR view compares the PR's own commits: no selects to open.
+  const selectItems: PaletteItem[] = pr?.shown
+    ? []
+    : [
+        {
+          id: "changes-base",
+          scope: "changes",
+          label: CHANGES_COMMANDS.base,
+          access: "palette-only",
+          keywords: "comparison branch",
+          run: pick(state.baseButton),
+        },
+        {
+          id: "changes-target",
+          scope: "changes",
+          label: CHANGES_COMMANDS.target,
+          access: "palette-only",
+          keywords: "comparison head branch worktree",
+          run: pick(state.targetButton),
+        },
+      ];
   const commands: PaletteItem[] = [
-    {
-      id: "changes-base",
-      scope: "changes",
-      label: CHANGES_COMMANDS.base,
-      access: "palette-only",
-      keywords: "comparison branch",
-      run: pick(state.baseButton),
-    },
-    {
-      id: "changes-target",
-      scope: "changes",
-      label: CHANGES_COMMANDS.target,
-      access: "palette-only",
-      keywords: "comparison head branch worktree",
-      run: pick(state.targetButton),
-    },
+    ...sourceItems,
+    ...selectItems,
     {
       id: "changes-files",
       scope: "changes",

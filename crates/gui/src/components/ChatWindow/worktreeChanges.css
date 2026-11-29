@@ -45,7 +45,6 @@
 .changes-tab-close,
 .changes-open-button,
 .changes-viewed-button,
-.changes-refresh,
 .document-save,
 .document-conflict button {
   transition:
@@ -179,27 +178,6 @@
   background: var(--color-bg-1);
   color: var(--color-fg-mute);
   font-size: var(--text-secondary);
-}
-
-.changes-refresh {
-  display: grid;
-  place-items: center;
-  width: 32px;
-  height: 32px;
-  flex-shrink: 0;
-  border-radius: var(--radius-md);
-  color: var(--color-fg-mute);
-  cursor: pointer;
-}
-
-.changes-refresh:hover:not(:disabled) {
-  background: var(--color-bg-hover-raised);
-  color: var(--color-fg);
-}
-
-.changes-refresh:disabled {
-  opacity: 0.5;
-  cursor: not-allowed;
 }
 
 .changes-modes {
@@ -993,7 +971,6 @@ button.semantic-chip--moved:hover {
   .changes-tab-close,
   .changes-open-button,
   .changes-viewed-button,
-  .changes-refresh,
   .document-save,
   .document-conflict button,
   .changes-file-row,

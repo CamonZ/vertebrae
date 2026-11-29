@@ -1559,6 +1559,18 @@ async mapWorktreePrReviewThreads(worktreePath: string, request: GithubThreadMapp
 }
 },
 /**
+ * The PR's changes with the checked-out branch's local work, which is
+ * marked line by line, and what local work exists.
+ */
+async loadPrChanges(worktreePath: string, branch: string, pr: PublishedPr) : Promise<Result<PrChanges, GithubFailure>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_pr_changes", { worktreePath, branch, pr }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Semantic edits and their one-hop call relations for a comparison.
  */
 async compareChangedSymbols(worktreePath: string, comparison: ComparisonSnapshot, paths: ChangedPath[]) : Promise<Result<ChangedSymbols, CodeIntelligenceError>> {
@@ -2876,6 +2888,10 @@ export type IntelligenceSnapshot = { kind: "working_tree" } |
 { kind: "commit"; commit: string }
 export type JsonValue = null | boolean | number | string | JsonValue[] | Partial<{ [key in string]: JsonValue }>
 /**
+ * An inclusive run of line numbers on one side of a file's diff.
+ */
+export type LineRange = { start: number; end: number }
+/**
  * 1-based inclusive line range.
  */
 export type LineSpan = { start: number; end: number }
@@ -3105,6 +3121,35 @@ export type LocalChatTurnStartedEvent = { backend_session_id: string; harness: L
  */
 export type LocalFileEditor = { id: string; name: string; path: string }
 /**
+ * One file's local-only lines in the PR view.
+ */
+export type LocalLines = {
+/**
+ * The file's path in the PR view (its new path).
+ */
+path: string;
+/**
+ * Added lines, by worktree line number, the PR head does not have.
+ */
+additions: LineRange[];
+/**
+ * Removed lines, by base line number, the PR head still has.
+ */
+deletions: LineRange[] }
+/**
+ * Local work the PR head does not have. Counted only while the worktree
+ * has the PR's branch checked out: any other checkout's work is not the PR's.
+ */
+export type LocalWork = {
+/**
+ * Commits on the checked-out branch that are not on the PR head.
+ */
+commits: number;
+/**
+ * Staged, unstaged or untracked edits.
+ */
+uncommitted: boolean }
+/**
  * Where a selection's lines are in another version of the file.
  */
 export type MappedReviewRange = { startLine: number | null; line: number | null; status: ReviewMappingStatus }
@@ -3215,11 +3260,24 @@ export type PipelineWorkflow = { id: string; name: string; description: string |
  * Inter-workflow transition entry returned by `pipeline_summary`.
  */
 export type PipelineWorkflowTransition = { id: string; from_workflow_id: string; to_workflow_id: string; target_step_id: string | null; label: string }
+export type PrChanges = { changes: WorktreeChanges; localWork: LocalWork;
+/**
+ * Per file, the shown lines that are local only (not on the PR head).
+ */
+localLines: LocalLines[] }
 /**
  * Which provider produced an answer, such as `embedded`.
  */
 export type ProviderId = string
 export type ProviderSettings = { id: string; harness: string; endpoint: string; endpoint_hidden: boolean; models: string[]; default_model: string; api_key_env: string; has_api_key: boolean; key_storage: string; credential_override: boolean; environment_names: string[]; wire_api: string }
+/**
+ * The PR's published commits, as GitHub last reported them.
+ */
+export type PublishedPr = {
+/**
+ * `owner/name`: one of the worktree's GitHub remotes.
+ */
+repo: string; number: number; headOid: string; baseOid: string }
 export type QuestionPresentation = "approval" | "fixed_choice"
 export type RecoveredAcpMessage = { user: boolean; text: string }
 /**

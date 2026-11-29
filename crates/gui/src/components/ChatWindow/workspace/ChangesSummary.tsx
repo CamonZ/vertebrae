@@ -4,9 +4,12 @@ import type { WorktreeChanges as Changes } from "../../../bindings";
 export function ChangesSummary({
   data,
   viewedCount,
+  prNumber = null,
 }: {
   data: Changes;
   viewedCount: number;
+  /** The linked PR whose changes these are. */
+  prNumber?: number | null;
 }) {
   const fileCount = data.files.length;
   return (
@@ -29,9 +32,13 @@ export function ChangesSummary({
         )}
       </div>
       <span className="changes-summary-note">
-        {data.comparison.working_tree
-          ? "Includes active working tree: staged, unstaged and untracked"
-          : "Committed contents only · read-only · linked worktree dirty files excluded"}
+        {prNumber !== null
+          ? data.comparison.working_tree
+            ? `PR #${prNumber} against its base · includes your working tree`
+            : `PR #${prNumber} as GitHub compares it · read-only`
+          : data.comparison.working_tree
+            ? "Includes active working tree: staged, unstaged and untracked"
+            : "Committed contents only · read-only · linked worktree dirty files excluded"}
       </span>
     </div>
   );

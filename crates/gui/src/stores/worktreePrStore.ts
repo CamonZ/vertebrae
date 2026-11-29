@@ -4,6 +4,7 @@ import type {
   GithubPrChecks,
   GithubPrReviewThreads,
   GithubPullRequest,
+  PublishedPr,
   Result,
   WorktreeGithub,
 } from "../bindings";
@@ -81,6 +82,41 @@ const IDLE_REVIEW_THREADS: PrReviewThreadsState = {
 /** Unresolved threads, for counts on entry points. */
 export function openThreadCount(threads: PrReviewThreadsState): number {
   return threads.data?.threads.filter((thread) => !thread.resolved).length ?? 0;
+}
+
+/**
+ * The linked PR's published commits, which its Changes view compares. They
+ * come with its review threads, so showing the PR asks GitHub nothing more;
+ * a read kept from before a failed or pending one still counts.
+ */
+export type PublishedPrRead =
+  | { status: "reading"; prNumber: number }
+  | { status: "failed"; prNumber: number; failure: GithubFailure }
+  | { status: "ready"; prNumber: number; pr: PublishedPr };
+
+export function publishedPrRead(
+  pr: LinkedPr,
+  threads: PrReviewThreadsState
+): PublishedPrRead {
+  const prNumber = pr.number;
+  const data = threads.data;
+  if (
+    data?.prNumber === prNumber &&
+    data.repo.toLowerCase() === `${pr.owner}/${pr.repo}`.toLowerCase()
+  )
+    return {
+      status: "ready",
+      prNumber,
+      pr: {
+        repo: data.repo,
+        number: prNumber,
+        headOid: data.headOid,
+        baseOid: data.baseOid,
+      },
+    };
+  return threads.error && !threads.loading
+    ? { status: "failed", prNumber, failure: threads.error }
+    : { status: "reading", prNumber };
 }
 
 /** The linked PR's checks and threads, reset whenever the link changes. */

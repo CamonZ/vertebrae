@@ -1,6 +1,7 @@
-import { useCallback, useLayoutEffect, useRef, type RefObject } from "react";
+import { useCallback, type RefObject } from "react";
 import type { CodeViewHandle } from "@pierre/diffs/react";
 import type { ReviewAnnotation } from "./DiffCommentThread";
+import { useLineMarks, type LineMark } from "./lineMarks";
 
 /** Lines a diff comment or inline discussion is about, on one side. */
 export interface CommentedRange {
@@ -80,75 +81,18 @@ export function useCommentedLines(
   /** The commented ranges of one rendered item, by item id. */
   rangesFor: (itemId: string) => readonly CommentedRange[]
 ): () => void {
-  const rangesRef = useRef(rangesFor);
-  rangesRef.current = rangesFor;
-  const marked = useRef(new Map<Element, string>());
-  const markedEnds = useRef(new Set<Element>());
-  const frame = useRef(0);
-
-  const paint = useCallback(() => {
-    frame.current = 0;
-    const next = new Map<Element, string>();
-    const nextEnds = new Set<Element>();
-    const rendered = viewRef.current?.getInstance()?.getRenderedItems() ?? [];
-    for (const item of rendered) {
-      const root = item.element.shadowRoot;
-      if (item.type !== "diff" || !root) continue;
-      for (const range of rangesRef.current(item.id)) {
-        const value = range.active ? "active" : "";
-        const column =
-          root.querySelector(`[data-code][data-${range.side}]`) ??
-          root.querySelector("[data-code][data-unified]");
-        if (!column) continue;
-        for (let line = range.start; line <= range.end; line++) {
-          const index = item.instance.getLineIndex(line, range.side)?.join(",");
-          if (index === undefined) continue;
-          for (const row of column.querySelectorAll(
-            `[data-line-index="${index}"]:is([data-line], [data-column-number])`
-          )) {
-            // An active comment wins where ranges overlap.
-            if (next.get(row) !== "active") next.set(row, value);
-            if (line === range.end && row.hasAttribute("data-column-number"))
-              nextEnds.add(row);
-          }
-        }
-      }
-    }
-    for (const row of marked.current.keys())
-      if (!next.has(row)) row.removeAttribute(COMMENTED_LINE_ATTRIBUTE);
-    for (const [row, value] of next)
-      if (row.getAttribute(COMMENTED_LINE_ATTRIBUTE) !== value)
-        row.setAttribute(COMMENTED_LINE_ATTRIBUTE, value);
-    marked.current = next;
-    for (const row of markedEnds.current)
-      if (!nextEnds.has(row)) row.removeAttribute(COMMENT_END_ATTRIBUTE);
-    for (const row of nextEnds)
-      if (!row.hasAttribute(COMMENT_END_ATTRIBUTE))
-        row.setAttribute(COMMENT_END_ATTRIBUTE, "");
-    markedEnds.current = nextEnds;
-  }, [viewRef]);
-
-  const schedule = useCallback(() => {
-    if (!frame.current) frame.current = requestAnimationFrame(paint);
-  }, [paint]);
-
-  useLayoutEffect(() => {
-    schedule();
-  }, [rangesFor, schedule]);
-
-  useLayoutEffect(
-    () => () => {
-      cancelAnimationFrame(frame.current);
-      frame.current = 0;
-      for (const row of marked.current.keys())
-        row.removeAttribute(COMMENTED_LINE_ATTRIBUTE);
-      marked.current = new Map();
-      for (const row of markedEnds.current)
-        row.removeAttribute(COMMENT_END_ATTRIBUTE);
-      markedEnds.current = new Set();
-    },
-    []
+  const marksFor = useCallback(
+    (itemId: string) =>
+      rangesFor(itemId).map(
+        (range): LineMark => ({
+          ...range,
+          value: range.active ? "active" : "",
+        })
+      ),
+    [rangesFor]
   );
-
-  return schedule;
+  return useLineMarks(viewRef, marksFor, {
+    line: COMMENTED_LINE_ATTRIBUTE,
+    end: COMMENT_END_ATTRIBUTE,
+  });
 }

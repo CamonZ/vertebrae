@@ -14,6 +14,7 @@ import {
 } from "../../test/fakeGithub";
 import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
 import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
+import { useChatSideColumnStore } from "../../stores/chatSideColumnStore";
 import { WorktreeChanges } from "./WorktreeChanges";
 import { useWorktreeWatch } from "./workspace/useWorktreeWatch";
 
@@ -85,10 +86,15 @@ describe("WorktreeChanges PR association", () => {
 
   afterEach(() => {
     resetFakeGithub();
+    useChatSideColumnStore.getState().forget();
   });
 
   it("resolves the pinned branch once and never again on reloads or commits", async () => {
     load.mockResolvedValue({ status: "ok", data: changesAt("sha-a") });
+    // The worktree view reloads on every file edit.
+    useChatSideColumnStore
+      .getState()
+      .saveChanges("chat", "/wt", { source: "worktree" });
 
     render(
       <WorktreeChanges

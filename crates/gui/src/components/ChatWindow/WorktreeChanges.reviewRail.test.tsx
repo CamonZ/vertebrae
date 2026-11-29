@@ -41,6 +41,7 @@ vi.mock("./workspace/useWorktreeWatch", () => ({
 vi.mock("../../bindings", () => ({
   commands: {
     loadWorktreeChanges: vi.fn(),
+    loadPrChanges: vi.fn(),
     listComparisonChoices: vi.fn(),
     listWorktreeDirectory: vi.fn(),
     worktreeFileExists: vi.fn(),
@@ -105,6 +106,15 @@ beforeEach(() => {
   vi.mocked(commands.loadWorktreeChanges).mockResolvedValue({
     status: "ok",
     data: changes,
+  });
+  // A linked PR opens Changes on its own changes.
+  vi.mocked(commands.loadPrChanges).mockResolvedValue({
+    status: "ok",
+    data: {
+      changes,
+      localWork: { commits: 0, uncommitted: false },
+      localLines: [],
+    },
   });
   vi.mocked(commands.listComparisonChoices).mockResolvedValue({
     status: "ok",
