@@ -25,6 +25,7 @@ import {
   type GithubFailure,
   type GithubPrReviewThreads,
   type GithubReviewThread,
+  type GithubThreadPlacement,
   type GithubThreadWrite,
 } from "../../bindings";
 import { useChatStore } from "../../stores/chatStore";
@@ -46,6 +47,7 @@ import {
   anchored,
   applyThreadWrite,
   at,
+  outdated,
   reviewThread,
 } from "./workspace/githubReview/fixture";
 import { GithubComposer } from "./workspace/githubReview/GithubWriteControls";
@@ -128,6 +130,8 @@ const SCOPE = "example/demo-repo#7";
 /** A synthetic GitHub: its threads, what it was sent, how it answers next. */
 class World {
   threads: GithubReviewThread[] = [];
+  /** Where a refresh places the threads; at the surface's line when null. */
+  placement: GithubThreadPlacement | null = null;
   sends: GithubThreadWrite[] = [];
   answers: Answer[] = [];
   private listeners = new Set<() => void>();
@@ -137,6 +141,12 @@ class World {
     return () => void this.listeners.delete(listener);
   };
   snapshot = () => this.threads;
+  /** A refresh: GitHub's read and its placement change; threads re-render. */
+  refresh(next: Partial<Pick<World, "placement">>) {
+    Object.assign(this, next);
+    this.threads = [...this.threads];
+    this.listeners.forEach((listener) => listener());
+  }
   pr = (): GithubPrReviewThreads => ({
     repo: "example/demo-repo",
     prNumber: 7,
@@ -247,7 +257,9 @@ function ThreadSurface({ surface, line }: { surface: Surface; line: number }) {
   const model = buildReviewModel(
     7,
     threads,
-    threads.map((thread) => at(thread.id, anchored(line))),
+    threads.map((thread) =>
+      at(thread.id, world.placement ?? anchored(line))
+    ),
     false
   );
   const placed = model.byThread.get(THREAD)!;
@@ -323,7 +335,7 @@ async function openCard(surface: Surface) {
   fireEvent.click(
     surface === "diff"
       ? screen.getByRole("button", { name: "Open thread" })
-      : screen.getByRole("button", { name: /^line \d+/ })
+      : screen.getByRole("button", { name: /^(line \d+|outdated)/ })
   );
   return screen.findByRole("region", { name: /^GitHub thread from alice/ });
 }
@@ -668,6 +680,47 @@ describe.each<Surface>(["diff", "rail"])(
         { kind: "context", threadId: THREAD, commentId: null },
         { kind: "posted", threadId: THREAD, commentId: expect.any(String) },
       ]);
+    });
+  }
+);
+
+describe.each<Surface>(["diff", "rail"])(
+  "a GitHub thread a refresh moves, in the %s",
+  (surface) => {
+    it("keeps the reply draft and the private discussion on the thread as a refresh moves it", async () => {
+      render(tree(surface));
+      let card = await openCard(surface);
+      await waitFor(() => expect(live.canAsk).toBe(true));
+      await act(async () =>
+        fireEvent.click(
+          within(card).getByRole("button", { name: "Discuss privately" })
+        )
+      );
+      await screen.findByTestId("selection-mini-thread");
+      await draftReply(card, "From the card.");
+      fireEvent.keyDown(replyBox()!, { key: "Escape" });
+      await waitFor(() =>
+        expect(
+          screen.queryByRole("region", { name: /^GitHub thread from alice/ })
+        ).toBeNull()
+      );
+
+      for (const placement of [anchored(9, 1), outdated(1, "selected")]) {
+        act(() => world.refresh({ placement }));
+        card = await openCard(surface);
+        expect(replyBox()).toHaveValue("From the card.");
+        expect(
+          within(card).getByRole("group", { name: "Discussed privately, 1" })
+        ).toBeInTheDocument();
+        fireEvent.keyDown(replyBox()!, { key: "Escape" });
+        await waitFor(() =>
+          expect(
+            screen.queryByRole("region", { name: /^GitHub thread from alice/ })
+          ).toBeNull()
+        );
+      }
+      expect(live.linkedTo(THREAD)).toHaveLength(1);
+      expect(world.sends).toEqual([]);
     });
   }
 );

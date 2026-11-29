@@ -1271,7 +1271,11 @@ local placement are kept apart:
   reset whenever its link changes. A shown branch's threads are read with
   each fresh read of its PR, so they share the poller's cadence, its pause
   while the window is hidden, its backoff and GitHub's rate-limit hold-off.
-  Refreshing the PR re-reads them past the cache. One read per branch is in
+  Refreshing the PR re-reads them past the cache, and so does a PR read whose
+  head differs from the threads' (`headOid`): after a push lands, GitHub's
+  new anchors are read rather than the cached ones. The PR bar's
+  fresh state names the head GitHub has ("PR head abc1234"), after
+  "Waiting for GitHub to pick up" while a push is out. One read per branch is in
   flight at a time, an answer a later read replaced is dropped, and a failed
   read keeps the threads already shown. `useWorktreePr` exposes them and the
   open (unresolved) count.

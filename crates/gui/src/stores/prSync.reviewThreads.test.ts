@@ -219,6 +219,65 @@ describe("review thread reads", () => {
   });
 });
 
+describe("after a push", () => {
+  const OLD_HEAD = "1".repeat(40);
+  const NEW_HEAD = "3".repeat(40);
+  /** GitHub has picked up the push: its head, checks and anchors. */
+  function githubSeesPush() {
+    world.headSha = NEW_HEAD;
+    world.checks.set(prId(REPO, 7), {
+      ...world.checks.get(prId(REPO, 7))!,
+      headSha: NEW_HEAD,
+    });
+    setThreads(
+      reviewThread("moved", { line: 20 }),
+      reviewThread("rewritten", { line: null, outdated: true })
+    );
+  }
+
+  it("waits for GitHub's head, then reads its new anchors past the cache", async () => {
+    vi.useFakeTimers({ toFake: ["setInterval", "clearInterval"] });
+    world.threadsCache = new Map();
+    world.publishedHead = OLD_HEAD;
+    setThreads(
+      reviewThread("moved", { line: 13 }),
+      reviewThread("rewritten", { line: 30 })
+    );
+    const hide = await show();
+    expect(threads().data?.headOid).toBe(OLD_HEAD);
+
+    // Pushed: the local probe sees the new head before GitHub does.
+    world.publishedHead = NEW_HEAD;
+    await vi.advanceTimersByTimeAsync(10_000);
+    await settle(20);
+    expect(prEntryOf(KEY).awaitingHead).toBe(NEW_HEAD);
+    expect(threads().data?.headOid).toBe(OLD_HEAD);
+
+    githubSeesPush();
+    read.mockClear();
+    await pollWatchedPrsNow();
+    await settle(20);
+    expect(prEntryOf(KEY).awaitingHead).toBeNull();
+    expect(read).toHaveBeenLastCalledWith(WT, BRANCH, REPO, 7, true);
+    const data = threads().data!;
+    expect(data.headOid).toBe(NEW_HEAD);
+    expect(
+      data.threads.map(({ id, anchor }) => [id, anchor.line, anchor.outdated])
+    ).toEqual([
+      ["moved", 20, false],
+      ["rewritten", null, true],
+    ]);
+
+    // Same head again: the cache may answer.
+    read.mockClear();
+    await pollWatchedPrsNow();
+    await settle(20);
+    expect(read).toHaveBeenLastCalledWith(WT, BRANCH, REPO, 7, false);
+    hide();
+    vi.useRealTimers();
+  });
+});
+
 describe("review thread writes", () => {
   it("sends a write once to the PR it was meant for, then shows GitHub's threads past a read already out", async () => {
     setThreads(reviewThread("t1"));
