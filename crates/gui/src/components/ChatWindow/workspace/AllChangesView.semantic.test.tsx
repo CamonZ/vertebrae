@@ -21,6 +21,8 @@ import type {
 } from "../../../bindings";
 
 const scrollTo = vi.fn();
+/** List items a frame after their first render, as Pierre can on mount. */
+let listOnNextFrame = false;
 
 // CodeView needs real layout; this stand-in renders headers and annotations
 // and calls onPostRender for each item. Like Pierre, it lists an item as
@@ -80,7 +82,11 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
       useEffect(() => {
         const items = all();
         for (const item of items) props.options.onPostRender?.(document.body, item.instance);
-        for (const item of items) listed.add(item.id);
+        const list = () => {
+          for (const item of items) listed.add(item.id);
+        };
+        if (listOnNextFrame) requestAnimationFrame(list);
+        else list();
       });
       return (
         <div ref={props.containerRef}>
@@ -208,7 +214,10 @@ beforeEach(() => {
   });
   vi.stubGlobal("cancelAnimationFrame", () => {});
 });
-afterEach(() => vi.unstubAllGlobals());
+afterEach(() => {
+  vi.unstubAllGlobals();
+  listOnNextFrame = false;
+});
 
 async function renderSemantic() {
   const view = render(<AllChangesView files={files} loadSides={load} />);
@@ -260,6 +269,21 @@ describe("AllChangesView semantic data", () => {
     expect(heading()).toHaveAttribute("data-semantic", "pending");
     await act(async () => resolve(results["f.ts"]));
     expect(heading()).toHaveAttribute("data-semantic", "ready");
+  });
+
+  it("reads the files a view shows once laid out, though it renders only once", async () => {
+    const frames: FrameRequestCallback[] = [];
+    vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+      frames.push(callback)
+    );
+    listOnNextFrame = true;
+    render(<AllChangesView files={files} loadSides={load} />);
+    // The render pass ends with nothing listed yet.
+    await act(async () => {});
+    await act(async () => {
+      while (frames.length) frames.shift()?.(0);
+    });
+    expect(load.mock.calls.map(([file]) => file.path).sort()).toEqual(["f.ts", "fmt.rs", "notes.md"]);
   });
 
   it("shows a file without semantic data as its plain line diff", async () => {

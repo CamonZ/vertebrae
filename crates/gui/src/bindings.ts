@@ -1581,6 +1581,19 @@ async compareChangedSymbols(worktreePath: string, comparison: ComparisonSnapshot
     else return { status: "error", error: e  as any };
 }
 },
+/**
+ * Each source's code blocks, the steps a hunk walk reads a new file in;
+ * `None` for a file it does not cut (another language, or too slow to
+ * parse).
+ */
+async splitCodeBlocks(files: CodeBlocksSource[]) : Promise<Result<(LineSpan[] | null)[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("split_code_blocks", { files }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 async listComparisonChoices(worktreePath: string) : Promise<Result<ComparisonChoice[], CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("list_comparison_choices", { worktreePath }) };
@@ -2144,6 +2157,10 @@ export type ChangedSymbol = { id: SymbolId; change: EditKind; edits: SymbolEdit[
  */
 effects: number[] }
 export type ChangedSymbols = { symbols: ChangedSymbol[]; calls: ComparisonCall[]; provider: ProviderId; incomplete: boolean }
+/**
+ * A new file's text, to cut into code blocks.
+ */
+export type CodeBlocksSource = { path: string; source: string }
 /**
  * Why a request has no answer. `Provider` keeps the provider's reason,
  * so a caller can tell a stale symbol key (`unknown_symbol`: fetch the

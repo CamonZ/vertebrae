@@ -1846,6 +1846,33 @@ pub async fn load_change_sides(
     .await
 }
 
+/// A new file's text, to cut into code blocks.
+#[derive(Debug, serde::Deserialize, specta::Type)]
+pub struct CodeBlocksSource {
+    pub path: String,
+    pub source: String,
+}
+
+/// Each source's code blocks, the steps a hunk walk reads a new file in;
+/// `None` for a file it does not cut (another language, or too slow to
+/// parse).
+#[tauri::command]
+#[specta::specta]
+pub async fn split_code_blocks(
+    files: Vec<CodeBlocksSource>,
+) -> Result<Vec<Option<Vec<vertebrae_syntax::semantic::LineSpan>>>, CommandError> {
+    tauri::async_runtime::spawn_blocking(move || {
+        files
+            .iter()
+            .map(|file| vertebrae_syntax::code_blocks::code_blocks(&file.path, &file.source))
+            .collect()
+    })
+    .await
+    .map_err(|error| CommandError {
+        message: error.to_string(),
+    })
+}
+
 /// Code-intelligence requests run on blocking workers; a burst of
 /// expansions in a call tree must not occupy them all.
 static INTELLIGENCE_IN_FLIGHT: tokio::sync::Semaphore = tokio::sync::Semaphore::const_new(2);

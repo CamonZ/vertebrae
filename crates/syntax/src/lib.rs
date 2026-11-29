@@ -3,6 +3,7 @@
 mod activity;
 pub mod changed_symbols;
 mod classification;
+pub mod code_blocks;
 pub mod intelligence;
 mod registry;
 pub mod semantic;

@@ -37,6 +37,12 @@ export interface FileContext {
    * the last hunk exists); null while only the patch is known.
    */
   lines: readonly string[] | null;
+  /**
+   * Lines the gap above the first hunk spans once loaded, when fewer than
+   * all lines before it (a patch narrowed to some of a file's hunks ends its
+   * context where the change above begins).
+   */
+  above?: number;
 }
 
 export type GapEnd = "top" | "bottom";
@@ -53,14 +59,25 @@ interface Gap {
 const linesBefore = (start: number, count: number) =>
   count === 0 ? start : start - 1;
 
-function fileGaps(file: FilePatch, lineCount: number | null): Gap[] {
+function fileGaps(file: FilePatch, context: FileContext): Gap[] {
+  const lineCount = context.lines?.length ?? null;
   const gaps: Gap[] = [];
   let oldEnd = 0;
   let newEnd = 0;
   file.hunks.forEach((hunk, index) => {
-    const size = linesBefore(hunk.newStart, hunk.newCount) - newEnd;
+    const before = linesBefore(hunk.newStart, hunk.newCount) - newEnd;
+    const size =
+      index === 0 && lineCount !== null && context.above !== undefined
+        ? Math.min(before, context.above)
+        : before;
+    const skipped = before - size;
     if (size > 0)
-      gaps.push({ index, oldStart: oldEnd + 1, newStart: newEnd + 1, size });
+      gaps.push({
+        index,
+        oldStart: linesBefore(hunk.oldStart, hunk.oldCount) - size + 1,
+        newStart: newEnd + skipped + 1,
+        size,
+      });
     oldEnd = linesBefore(hunk.oldStart, hunk.oldCount) + hunk.oldCount;
     newEnd = linesBefore(hunk.newStart, hunk.newCount) + hunk.newCount;
   });
@@ -152,9 +169,7 @@ export function fileRows(file: FilePatch, context?: FileContext): DiffRow[] {
     file.hunks[index].rows.map((row) => ({ kind: "line", row, hunk: index }));
   if (!context) return file.hunks.flatMap((_, index) => hunkRows(index));
 
-  const gaps = new Map(
-    fileGaps(file, context.lines?.length ?? null).map((gap) => [gap.index, gap])
-  );
+  const gaps = new Map(fileGaps(file, context).map((gap) => [gap.index, gap]));
   const rows: DiffRow[] = [];
   for (let index = 0; index <= file.hunks.length; index++) {
     const gap = gaps.get(index);
@@ -177,7 +192,7 @@ export function hiddenLines(
   context: FileContext,
   gap: number
 ): number {
-  const found = fileGaps(file, context.lines?.length ?? null).find(
+  const found = fileGaps(file, context).find(
     (candidate) => candidate.index === gap
   );
   return found ? shown(file, found, context).hidden : 0;
@@ -213,7 +228,7 @@ export function revealGap(
   batch = GAP_BATCH
 ): GapRevealResult | null {
   if (context.lines === null) return null;
-  const found = fileGaps(file, context.lines.length).find(
+  const found = fileGaps(file, context).find(
     (candidate) => candidate.index === gap
   );
   if (!found) return null;
@@ -261,7 +276,7 @@ export function growGap(
   count: number
 ): GapReveal | null {
   if (context.lines === null) return null;
-  const found = fileGaps(file, context.lines.length).find(
+  const found = fileGaps(file, context).find(
     (candidate) => candidate.index === gap
   );
   if (!found) return null;

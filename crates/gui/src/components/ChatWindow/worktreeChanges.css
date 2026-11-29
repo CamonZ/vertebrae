@@ -191,6 +191,40 @@
   align-items: center;
 }
 
+/* The hunk walk's queue: a file's steps nested under its row in the changed files. */
+.hunk-walk-queue {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.hunk-walk-queue .changes-file-row {
+  min-height: 26px;
+  padding-left: 34px;
+  font: 500 var(--text-meta) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-fg-soft);
+}
+
+.hunk-walk-queue .changes-file-row[aria-current="step"] {
+  background: var(--color-accent-wash);
+  box-shadow: inset 2px 0 0 var(--color-accent);
+  color: var(--color-fg);
+}
+
+.hunk-walk-queue-mark {
+  width: 12px;
+  color: var(--color-ok);
+}
+
+.changes-file-item:has(> .hunk-walk-queue) {
+  flex-wrap: wrap;
+}
+
+.changes-file-item > .hunk-walk-queue {
+  flex-basis: 100%;
+}
+
 .changes-tab-close,
 .changes-open-button,
 .changes-viewed-button {
@@ -522,6 +556,10 @@
   font-size: var(--text-secondary);
   line-height: 1.5;
   color: var(--color-fg-soft);
+}
+
+.changes-reading {
+  margin-left: auto;
 }
 
 .changes-comparison-controls {

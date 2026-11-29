@@ -51,6 +51,8 @@ export interface ChangesViewMemory {
   /** The Review rail (the linked PR's GitHub threads) is open beside the diff. */
   reviewOpen: boolean;
   source: ChangesSource;
+  /** The comparison is walked hunk by hunk instead of read as one diff. */
+  walk: boolean;
 }
 
 export interface SideColumnView {
@@ -126,6 +128,7 @@ export const NO_CHANGES_MEMORY: ChangesViewMemory = {
   cursor: null,
   reviewOpen: false,
   source: "pr",
+  walk: false,
 };
 
 function viewOf(
@@ -214,11 +217,11 @@ export function useChangesView(
 ): Omit<ChangesViewMemory, "cursor"> {
   return useChatSideColumnStore(
     useShallow((state) => {
-      const { base, target, activePath, reviewOpen, source } = memoryOf(
+      const { base, target, activePath, reviewOpen, source, walk } = memoryOf(
         state,
         key
       );
-      return { base, target, activePath, reviewOpen, source };
+      return { base, target, activePath, reviewOpen, source, walk };
     })
   );
 }

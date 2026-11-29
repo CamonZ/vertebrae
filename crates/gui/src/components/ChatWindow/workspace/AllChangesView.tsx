@@ -488,6 +488,17 @@ export default function AllChangesView({
       paintGutter(item);
     }
   }, [semantic, related, expanded, itemPaths, paintGutter, github]);
+  // A view's first render can finish before Pierre lists the items it drew,
+  // so `onPostRender` misses them: load what it shows once it is laid out
+  // (else a view that never re-renders, like a walk's step, stays partial).
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => {
+      for (const item of viewRef.current?.getInstance()?.getRenderedItems() ??
+        [])
+        requestFile(itemPaths.get(item.id) ?? item.id);
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [itemPaths, requestFile]);
 
   const itemVersions = useRef(
     new Map<

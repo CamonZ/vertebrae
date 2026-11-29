@@ -1,10 +1,19 @@
-import type { Ref } from "react";
+import { useEffect, useMemo, useRef, type Ref } from "react";
 import type { WorktreeChange } from "../../../bindings";
 import { STATUS_LETTER } from "./status";
+import { stepRange, type WalkStep } from "./hunkWalk/walkSteps";
+import type { HunkWalk } from "./hunkWalk/useHunkWalk";
+
+/** The hunk walk's queue, nested in the list: each file's steps under it. */
+export type WalkQueue = Pick<
+  HunkWalk,
+  "steps" | "step" | "reviewed" | "goToStep"
+>;
 
 /**
  * The sidebar's changed files. One row is in the tab order (the selected
- * file); ↑/↓ between rows is handled by Changes' key handler.
+ * file); ↑/↓ between rows is handled by Changes' key handler. During a
+ * hunk walk each file lists its steps, marking the current and reviewed.
  */
 export function ChangedFilesList({
   listRef,
@@ -12,13 +21,29 @@ export function ChangedFilesList({
   selectedPath,
   activePath,
   onJump,
+  walk = null,
 }: {
   listRef: Ref<HTMLElement>;
   files: readonly WorktreeChange[];
   selectedPath: string | null;
   activePath: string | null;
   onJump(path: string): void;
+  walk?: WalkQueue | null;
 }) {
+  const byPath = useMemo(() => {
+    const steps = new Map<string, WalkStep[]>();
+    for (const step of walk?.steps ?? [])
+      steps.set(step.path, [...(steps.get(step.path) ?? []), step]);
+    return steps;
+  }, [walk?.steps]);
+  const list = useRef<HTMLUListElement>(null);
+  const current = walk?.step?.id ?? null;
+  useEffect(() => {
+    if (current === null) return;
+    list.current
+      ?.querySelector('[aria-current="step"]')
+      ?.scrollIntoView?.({ block: "nearest" });
+  }, [current]);
   return (
     <nav
       ref={listRef}
@@ -27,7 +52,7 @@ export function ChangedFilesList({
       aria-keyshortcuts="ArrowUp ArrowDown"
       className="changes-files-list"
     >
-      <ul>
+      <ul ref={list}>
         {files.map((item) => {
           const slash = item.path.lastIndexOf("/");
           const name = item.path.slice(slash + 1);
@@ -94,6 +119,36 @@ export function ChangedFilesList({
                   </span>
                 )}
               </button>
+              {byPath.has(item.path) && walk && (
+                <ol aria-label={`Hunks in ${name}`} className="hunk-walk-queue">
+                  {byPath.get(item.path)!.map((step) => {
+                    const reviewed = walk.reviewed.has(step.id);
+                    return (
+                      <li key={step.id}>
+                        <button
+                          type="button"
+                          className="changes-file-row"
+                          tabIndex={-1}
+                          aria-current={
+                            step.id === current ? "step" : undefined
+                          }
+                          onClick={() => walk.goToStep(step)}
+                        >
+                          <span className="hunk-walk-queue-mark">
+                            {reviewed && (
+                              <>
+                                <span aria-hidden>✓</span>
+                                <span className="sr-only">Reviewed</span>
+                              </>
+                            )}
+                          </span>
+                          {stepRange(step) ?? "Whole file"}
+                        </button>
+                      </li>
+                    );
+                  })}
+                </ol>
+              )}
             </li>
           );
         })}
