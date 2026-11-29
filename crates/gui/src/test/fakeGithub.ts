@@ -5,6 +5,7 @@ import type {
   GithubPrCheck,
   GithubPrChecks,
   GithubPrPollRequest,
+  GithubPrReviewThreads,
   GithubPullRequest,
   GithubRemotePoll,
   GithubReviewThread,
@@ -135,11 +136,17 @@ export interface FakeGithub {
   /** Fails a whole poll before it reaches GitHub. */
   failPoll: GithubFailure | null;
   publishedHead: string | null;
+  /** The PR head GitHub reports, with its checks and its threads' anchors. */
   headSha: string;
   /** Branches whose open-PR list GitHub cuts short. */
   incomplete: Set<string>;
   /** Review threads by `owner/name#number`; a PR without an entry has none. */
   reviewThreads: Map<string, GithubReviewThread[]>;
+  /**
+   * The backend's short-lived thread cache, when modelled: a read that is
+   * not a refresh answers what was last read for the PR. Off when null.
+   */
+  threadsCache: Map<string, GithubPrReviewThreads> | null;
   /** Fails every review-thread read until cleared. */
   failThreads: GithubFailure | null;
   /** The signed-in user, who authors replies and new threads. */
@@ -168,9 +175,10 @@ export function fakeGithub(): FakeGithub {
     failRemote: new Map(),
     failPoll: null,
     publishedHead: null,
-    headSha: "abc1234",
+    headSha: "1".repeat(40),
     incomplete: new Set(),
     reviewThreads: new Map(),
+    threadsCache: null,
     failThreads: null,
     viewer: "octo-viewer",
     writes: [],
@@ -301,19 +309,24 @@ export function installFakeGithub(commands: GithubCommands, world: FakeGithub) {
   );
   if (commands.getGithubPrReviewThreads)
     vi.mocked(commands.getGithubPrReviewThreads).mockImplementation(
-      async (_worktreePath, _branch, repo, prNumber) =>
-        world.failThreads
-          ? err(world.failThreads)
-          : ok({
-              repo,
-              prNumber,
-              pullRequestId: pullRequestNodeId(repo, prNumber),
-              headOid: "1".repeat(40),
-              baseOid: "2".repeat(40),
-              threads: world.reviewThreads.get(prId(repo, prNumber)) ?? [],
-              truncated: false,
-              viewerLogin: world.viewer,
-            })
+      async (_worktreePath, _branch, repo, prNumber, refresh) => {
+        if (world.failThreads) return err(world.failThreads);
+        const id = prId(repo, prNumber);
+        const cached = world.threadsCache?.get(id);
+        if (cached && !refresh) return ok(cached);
+        const read = {
+          repo,
+          prNumber,
+          pullRequestId: pullRequestNodeId(repo, prNumber),
+          headOid: world.headSha,
+          baseOid: "2".repeat(40),
+          threads: world.reviewThreads.get(id) ?? [],
+          truncated: false,
+          viewerLogin: world.viewer,
+        };
+        world.threadsCache?.set(id, read);
+        return ok(read);
+      }
     );
   if (commands.writeGithubPrReviewThread)
     vi.mocked(commands.writeGithubPrReviewThread).mockImplementation(

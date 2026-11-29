@@ -384,4 +384,7 @@ test("freshness says failed, then refreshing, then loading, awaiting a push, sta
     expect(freshness.kind).toBe(expected);
     if (freshness.kind !== "loading")
       expect(freshness.fetchedAt).toBe(fetchedAt);
+    // Fresh says which head GitHub has: what a push has to reach.
+    if (freshness.kind === "fresh")
+      expect(freshness.head).toBe(entry.snapshot?.headSha ?? null);
   }));

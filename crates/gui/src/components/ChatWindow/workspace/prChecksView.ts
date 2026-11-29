@@ -86,7 +86,8 @@ export function countChecks(views: readonly PrCheckView[]): PrCheckCounts {
 
 export type PrChecksFreshness =
   | { kind: "loading" }
-  | { kind: "fresh"; fetchedAt: number }
+  /** `head`: the PR head GitHub has, which the checks ran on. */
+  | { kind: "fresh"; fetchedAt: number; head: string | null }
   | { kind: "refreshing"; fetchedAt: number | null }
   | { kind: "stale"; fetchedAt: number }
   | { kind: "awaiting_push"; head: string; fetchedAt: number }
@@ -98,7 +99,10 @@ export type PrChecksFreshness =
     };
 
 export function checksFreshness(
-  entry: Pick<WorktreePrEntry, "fetchedAt" | "read" | "awaitingHead">,
+  entry: Pick<
+    WorktreePrEntry,
+    "fetchedAt" | "read" | "awaitingHead" | "snapshot"
+  >,
   now: number
 ): PrChecksFreshness {
   const { fetchedAt, read } = entry;
@@ -115,7 +119,11 @@ export function checksFreshness(
     return { kind: "awaiting_push", head: entry.awaitingHead, fetchedAt };
   if (now - fetchedAt >= CHECKS_STALE_AFTER_MS)
     return { kind: "stale", fetchedAt };
-  return { kind: "fresh", fetchedAt };
+  return {
+    kind: "fresh",
+    fetchedAt,
+    head: entry.snapshot?.headSha ?? null,
+  };
 }
 
 /** "18s ago", "4m ago", "2h ago": always from the same clock as the entry. */

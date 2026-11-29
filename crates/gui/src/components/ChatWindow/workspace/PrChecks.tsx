@@ -94,6 +94,14 @@ export function ChecksRefreshLine({
       return (
         <span className="pr-checks-refresh pr-assoc-mute is-routine">
           Updated {formatAge(freshness.fetchedAt, now)}
+          {freshness.head && (
+            <>
+              {" · PR head "}
+              <code className="pr-checks-sha" title={freshness.head}>
+                {freshness.head.slice(0, 7)}
+              </code>
+            </>
+          )}
         </span>
       );
     case "refreshing":

@@ -423,9 +423,16 @@ function applyPr(
     };
   });
   if (state.link?.pr) refreshLink(state, linkedPrFrom(state.link.pr.host, pr));
-  // A refresh reads the threads itself, past the cache.
-  if (shown.has(state.key) && prEntryOf(state.key).read.status !== "refreshing")
-    void readThreads(state, false);
+  // A refresh reads the threads itself, past the cache. Threads read for
+  // another head are read past the cache too: after a push, GitHub's new
+  // anchors and the pushed commits are what the threads must show.
+  const entry = prEntryOf(state.key);
+  const threadsHead = entry.reviewThreads.data?.headOid;
+  if (shown.has(state.key) && entry.read.status !== "refreshing")
+    void readThreads(
+      state,
+      threadsHead !== undefined && threadsHead !== checks.headSha
+    );
 }
 
 /**
