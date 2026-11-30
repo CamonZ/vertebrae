@@ -2592,7 +2592,8 @@ describe("ChatWindow", () => {
         })
     );
     const session = createSession({
-      backendSessionId: "claude-stop-end-race",
+      backendSessionId: "codex-stop-end-race",
+      harness: "codex",
       lifecycle: "streaming",
       activeTurn: {
         localId: "local-turn-stop-end-race",
@@ -2611,8 +2612,8 @@ describe("ChatWindow", () => {
     act(() => {
       expect(
         routeLocalChatSessionEndEvent({
-          backend_session_id: "claude-stop-end-race",
-          harness: "claude",
+          backend_session_id: "codex-stop-end-race",
+          harness: "codex",
           turn_id: "root-turn-stop-end-race",
           thread_id: "root-thread-stop-end-race",
           is_root: true,
@@ -2672,64 +2673,86 @@ describe("ChatWindow", () => {
     );
   });
 
-  it("stops ACP generation and sends the follow-up to the same backend", async () => {
-    const user = userEvent.setup();
-    const session = createSession({
-      harness: "acp",
-      backendSessionId: "acp-stop",
-      lifecycle: "streaming",
-      activeTurn: {
-        localId: "local-turn",
-        turnId: "acp-turn",
-        phase: "active",
-      },
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-    render(<ChatWindow sessionId="test-session" />);
+  it.each(["acp", "claude"] as const)(
+    "stops %s generation and reuses the backend",
+    async (harness) => {
+      const user = userEvent.setup();
+      const session = createSession({
+        harness,
+        backendSessionId: "acp-stop",
+        lifecycle: "streaming",
+        providerResumeId: "original-conversation",
+        messages: [
+          {
+            kind: "permission_request",
+            requestId: "active-permission",
+            toolName: "Bash",
+            message: "Run pwd?",
+            timestamp: "2026-07-26T00:00:00Z",
+          },
+        ],
+        activeTurn: {
+          localId: "local-turn",
+          turnId: "acp-turn",
+          phase: "active",
+        },
+      });
+      useChatStore.setState({
+        sessions: { "test-session": session },
+        activeSessionId: "test-session",
+        panelOpen: true,
+      });
+      render(<ChatWindow sessionId="test-session" />);
 
-    await user.click(screen.getByTestId("local-chat-stop-generation"));
-    expect(mockedCommands.interruptLocalChatTurn).toHaveBeenCalledWith(
-      "acp-stop"
-    );
-    expect(mockedCommands.closeLocalChatSession).not.toHaveBeenCalled();
-
-    act(() => {
-      expect(
-        routeLocalChatSessionEndEvent({
-          backend_session_id: "acp-stop",
-          harness: "acp",
-          turn_id: "acp-turn",
-          thread_id: "acp-stop",
-          is_root: true,
-          duration_ms: 1,
-          cost_usd: 0,
-          num_turns: 1,
-          result: "",
-          is_error: true,
-          completion_status: "interrupted",
-          context_tokens: 0,
-          context_window: 0,
-        })
-      ).toBe(true);
-    });
-
-    await user.type(
-      screen.getByTestId("local-chat-composer"),
-      "Follow up{Enter}"
-    );
-    await waitFor(() =>
-      expect(mockedCommands.sendLocalChatMessage).toHaveBeenCalledWith(
+      await user.click(screen.getByTestId("local-chat-stop-generation"));
+      expect(mockedCommands.interruptLocalChatTurn).toHaveBeenCalledWith(
         "acp-stop",
-        "Follow up",
-        expect.anything()
-      )
-    );
-    expect(mockedCommands.createLocalChatSession).not.toHaveBeenCalled();
-  });
+        "acp-turn"
+      );
+      expect(mockedCommands.closeLocalChatSession).not.toHaveBeenCalled();
+
+      act(() => {
+        expect(
+          routeLocalChatSessionEndEvent({
+            backend_session_id: "acp-stop",
+            harness,
+            turn_id: "acp-turn",
+            thread_id: "acp-stop",
+            is_root: true,
+            duration_ms: 1,
+            cost_usd: 0,
+            num_turns: 1,
+            result: "",
+            is_error: true,
+            completion_status: "interrupted",
+            context_tokens: 0,
+            context_window: 0,
+          })
+        ).toBe(true);
+      });
+
+      if (harness === "claude")
+        expect(screen.queryByRole("button", { name: "Approve" })).toBeNull();
+      expect(useChatStore.getState().sessions["test-session"]).toMatchObject({
+        backendSessionId: "acp-stop",
+        providerResumeId: "original-conversation",
+        activeTurn: null,
+        lifecycle: "idle",
+      });
+      await user.type(
+        screen.getByTestId("local-chat-composer"),
+        "Follow up{Enter}"
+      );
+      await waitFor(() =>
+        expect(mockedCommands.sendLocalChatMessage).toHaveBeenCalledWith(
+          "acp-stop",
+          "Follow up",
+          expect.anything()
+        )
+      );
+      expect(mockedCommands.createLocalChatSession).not.toHaveBeenCalled();
+    }
+  );
 
   it("disables Stop while a clear is already closing the session", async () => {
     const user = userEvent.setup();
@@ -2775,11 +2798,11 @@ describe("ChatWindow", () => {
     });
   });
 
-  it("restores Stop for retry when the close transport fails", async () => {
+  it("restores Stop for retry when the interrupt transport fails", async () => {
     const user = userEvent.setup();
-    mockedCommands.closeLocalChatSession.mockResolvedValueOnce({
+    mockedCommands.interruptLocalChatTurn.mockResolvedValueOnce({
       status: "error",
-      error: { SendFailed: "close transport failed" },
+      error: { SendFailed: "interrupt transport failed" },
     } as never);
     const session = createSession({
       backendSessionId: "claude-stop-retry",
@@ -2812,7 +2835,7 @@ describe("ChatWindow", () => {
     });
 
     await user.click(stop);
-    expect(mockedCommands.closeLocalChatSession).toHaveBeenCalledTimes(2);
+    expect(mockedCommands.interruptLocalChatTurn).toHaveBeenCalledTimes(2);
   });
 
   it("hides stop after a persistent turn returns to idle", () => {
@@ -2874,7 +2897,8 @@ describe("ChatWindow", () => {
         expect(stop).toBeEnabled();
         expect(screen.getByText("Thinking...")).toBeInTheDocument();
       };
-      expectTurnActive();
+      if (harness === "claude") expect(stop).toBeDisabled();
+      else expectTurnActive();
 
       act(() => {
         expect(
@@ -3175,13 +3199,39 @@ describe("ChatWindow", () => {
     expect(screen.getByTitle("Queue message")).toBeDisabled();
     fireEvent.keyDown(window, { key: ".", metaKey: true });
 
-    await waitFor(() => {
-      expect(mockedCommands.closeLocalChatSession).toHaveBeenCalledWith(
-        "claude-question"
-      );
+    expect(mockedCommands.interruptLocalChatTurn).toHaveBeenCalledWith(
+      "claude-question",
+      "root-turn-question"
+    );
+    act(() => {
       expect(
-        useChatStore.getState().sessions["test-session"].messages[0]
-      ).toMatchObject({ kind: "user_question", status: "unavailable" });
+        routeLocalChatSessionEndEvent({
+          backend_session_id: "claude-question",
+          harness: "claude",
+          turn_id: "root-turn-question",
+          thread_id: "root-thread-question",
+          is_root: true,
+          duration_ms: 0,
+          cost_usd: 0,
+          num_turns: 1,
+          result: "",
+          is_error: true,
+          completion_status: "interrupted",
+          context_tokens: 0,
+          context_window: 0,
+        })
+      ).toBe(true);
+    });
+    expect(useChatStore.getState().sessions["test-session"]).toMatchObject({
+      messages: expect.arrayContaining([
+        expect.objectContaining({
+          kind: "user_question",
+          status: "unavailable",
+        }),
+      ]),
+      lifecycle: "idle",
+      backendSessionId: "claude-question",
+      providerResumeId: "claude-conversation",
     });
   });
 

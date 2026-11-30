@@ -1100,9 +1100,9 @@ async compactLocalChatSession(backendSessionId: string) : Promise<Result<null, L
 /**
  * Interrupt a local chat session's in-flight turn; the session stays open.
  */
-async interruptLocalChatTurn(backendSessionId: string) : Promise<Result<null, LocalChatSessionError>> {
+async interruptLocalChatTurn(backendSessionId: string, expectedTurnId: string | null) : Promise<Result<null, LocalChatSessionError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("interrupt_local_chat_turn", { backendSessionId }) };
+    return { status: "ok", data: await TAURI_INVOKE("interrupt_local_chat_turn", { backendSessionId, expectedTurnId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };

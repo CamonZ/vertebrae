@@ -18,9 +18,11 @@ export function PermissionRequestTurn({
   onSettled?: (requestId: string, status: "resolved" | "unavailable") => void;
 }) {
   const [updatedInput, setUpdatedInput] = useState(message.input ?? "");
-  const [status, setStatus] = useState<
+  const [localStatus, setStatus] = useState<
     "pending" | "allowing" | "denying" | "resolved" | "unavailable" | "error"
   >(message.requestId ? (message.status ?? "pending") : "resolved");
+  const status =
+    message.status === "unavailable" ? message.status : localStatus;
   const [error, setError] = useState<string | null>(null);
   const [decision, setDecision] = useState<"allow" | "deny" | null>(null);
 

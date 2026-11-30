@@ -1005,7 +1005,7 @@ impl LocalChatHarness for IdleHarness {
         Ok(())
     }
 
-    async fn interrupt_turn(&self, _: &str) -> Result<(), LocalChatSessionError> {
+    async fn interrupt_turn(&self, _: &str, _: Option<&str>) -> Result<(), LocalChatSessionError> {
         Ok(())
     }
 

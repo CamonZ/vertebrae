@@ -144,7 +144,11 @@ impl LocalChatHarness for MockHarness {
         Ok(())
     }
 
-    async fn interrupt_turn(&self, backend_session_id: &str) -> Result<(), LocalChatSessionError> {
+    async fn interrupt_turn(
+        &self,
+        backend_session_id: &str,
+        _expected_turn_id: Option<&str>,
+    ) -> Result<(), LocalChatSessionError> {
         self.calls
             .lock()
             .expect("mock calls lock poisoned")
@@ -515,7 +519,7 @@ async fn interrupt_routes_to_the_owning_harness_and_keeps_the_session() {
         .expect("create");
 
     manager
-        .interrupt_turn("discussion")
+        .interrupt_turn("discussion", None)
         .await
         .expect("interrupt routes");
     manager
@@ -535,7 +539,7 @@ async fn interrupt_routes_to_the_owning_harness_and_keeps_the_session() {
         .iter()
         .any(|call| matches!(call, MockCall::Close { .. })));
     assert!(matches!(
-        manager.interrupt_turn("missing").await,
+        manager.interrupt_turn("missing", None).await,
         Err(LocalChatSessionError::SessionNotFound(_))
     ));
 }

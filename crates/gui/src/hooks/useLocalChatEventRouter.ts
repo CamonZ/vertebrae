@@ -536,10 +536,10 @@ export function routeLocalChatSessionEndEvent(
   if (!matchesActiveRootTurn(sessionId, payload.backend_session_id, payload)) {
     return false;
   }
-  if (
+  const interruptedClaude =
     payload.harness === "claude" &&
-    ["interrupted", "cancelled"].includes(payload.completion_status ?? "")
-  )
+    ["interrupted", "cancelled"].includes(payload.completion_status ?? "");
+  if (interruptedClaude)
     useChatStore.getState().settleProviderChildren(sessionId);
 
   const wasStopping =
@@ -556,11 +556,12 @@ export function routeLocalChatSessionEndEvent(
   store.settleActiveTurn(sessionId, payload.turn_id);
   store.setSessionCompaction(sessionId, false);
   store.markPendingUserQuestionsUnavailable(sessionId);
+  if (interruptedClaude) store.markPendingPermissionsUnavailable(sessionId);
   handleEndEvent(
     payload,
     payload.backend_session_id,
     sessionId,
-    wasStopping ? () => {} : store.setSessionLifecycle,
+    wasStopping || closing ? () => {} : store.setSessionLifecycle,
     store.clearStreamingAssistant,
     store.interruptStreamingAssistant,
     store.completeAssistantMessage
@@ -573,7 +574,7 @@ export function routeLocalChatSessionEndEvent(
       costUsd: payload.cost_usd,
       numTurns: payload.num_turns,
       successful:
-        !wasStopping &&
+        (!wasStopping || !closing) &&
         !payload.is_error &&
         (!payload.completion_status ||
           payload.completion_status === "completed"),
@@ -589,7 +590,7 @@ export function routeLocalChatSessionEndEvent(
     store.setSessionLifecycle(sessionId, "idle");
   }
 
-  if (!wasStopping) void flushNextQueuedMessage(sessionId);
+  if (!wasStopping && !closing) void flushNextQueuedMessage(sessionId);
 
   return true;
 }

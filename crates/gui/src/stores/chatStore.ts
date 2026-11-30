@@ -785,6 +785,7 @@ interface ChatStoreActions {
   markUserQuestionUnavailable: (sessionId: string, requestId: string) => void;
   /** Disable unresolved question cards after their backend session exits. */
   markPendingUserQuestionsUnavailable: (sessionId: string) => void;
+  markPendingPermissionsUnavailable: (sessionId: string) => void;
   /** Update the last assistant message (for streaming) */
   updateLastAssistantMessage: (
     sessionId: string,
@@ -3101,13 +3102,14 @@ export const useChatStore = create<ChatStore>((set, get) => {
         }));
 
       for (const session of Object.values(get().sessions)) {
-        if (session.providerChild?.ownerSessionId === ownerSessionId)
-          get().setProviderChildActivity(
-            session.id,
-            false,
-            session.providerChild.turnId
-          );
+        if (session.providerChild?.ownerSessionId !== ownerSessionId) continue;
+        get().setProviderChildActivity(
+          session.id,
+          false,
+          session.providerChild.turnId
+        );
         get().markPendingUserQuestionsUnavailable(session.id);
+        get().markPendingPermissionsUnavailable(session.id);
       }
     },
 
@@ -3660,6 +3662,19 @@ export const useChatStore = create<ChatStore>((set, get) => {
         ...session,
         messages: session.messages.map((message) =>
           message.kind === "user_question" && message.requestId === requestId
+            ? { ...message, status: "unavailable" as const }
+            : message
+        ),
+      }));
+    },
+
+    markPendingPermissionsUnavailable: (sessionId) => {
+      updateSession(sessionId, (session) => ({
+        ...session,
+        messages: session.messages.map((message) =>
+          message.kind === "permission_request" &&
+          message.requestId &&
+          (message.status === undefined || message.status === "pending")
             ? { ...message, status: "unavailable" as const }
             : message
         ),

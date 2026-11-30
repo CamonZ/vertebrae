@@ -23,8 +23,20 @@ const managedHarnessCapabilities = {
   recoverQueue: false,
 };
 
+const claudeCapabilities = {
+  ...managedHarnessCapabilities,
+  interruptInPlace: true,
+};
+
 export function localChatCapabilities(harness: LocalChatHarnessKind) {
-  return harness === "acp" ? externalAgentCapabilities : managedHarnessCapabilities;
+  switch (harness) {
+    case "acp":
+      return externalAgentCapabilities;
+    case "claude":
+      return claudeCapabilities;
+    case "codex":
+      return managedHarnessCapabilities;
+  }
 }
 
 export function harnessDisplayName(harness: LocalChatHarnessKind): string {

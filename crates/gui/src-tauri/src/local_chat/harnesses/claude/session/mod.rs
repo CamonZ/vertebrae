@@ -533,6 +533,25 @@ impl EventSink for ClaudeGuiEventSink {
                 }
             }
         }
+        if matches!(&payload, HarnessEventPayloadV1::TurnFinished(outcome)
+            if outcome.status == CompletionStatus::Interrupted)
+            && stream_id.as_str() == format!("local-chat:{}", self.backend_session_id)
+        {
+            let _lifecycle = self.lifecycle_gate.lock().await;
+            if self
+                .sessions
+                .read()
+                .await
+                .active
+                .get(&self.backend_session_id)
+                .is_some_and(|session| session.generation == self.generation)
+            {
+                self.permission_bridge.fail_pending_permissions_for_session(
+                    &self.backend_session_id,
+                    "Claude turn was interrupted",
+                );
+            }
+        }
         match payload {
             HarnessEventPayloadV1::SessionClosed(outcome) => {
                 let _lifecycle = self.lifecycle_gate.lock().await;
@@ -1142,6 +1161,7 @@ impl ClaudeSessionRuntime {
     pub(crate) async fn interrupt_turn(
         &self,
         session_id: &str,
+        expected_turn_id: Option<&str>,
     ) -> Result<(), LocalChatSessionError> {
         let active_turn = self
             .sessions
@@ -1156,8 +1176,14 @@ impl ClaudeSessionRuntime {
             .map_err(|_| LocalChatSessionError::SendFailed("Claude turn state is poisoned".into()))?
             .clone();
         match turn {
-            Some(turn) => turn.interrupt().await.map_err(send_error),
-            None => Ok(()),
+            Some(turn) if expected_turn_id.is_none_or(|id| id == turn.turn_id().as_str()) => {
+                turn.interrupt().await.map_err(send_error)
+            }
+            // TurnStarted can reach the UI before send() publishes its handle.
+            None if expected_turn_id.is_some() => Err(LocalChatSessionError::SendFailed(
+                "Claude turn handle is not available".into(),
+            )),
+            _ => Ok(()),
         }
     }
 

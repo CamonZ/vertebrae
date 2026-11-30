@@ -54,6 +54,9 @@ pub(super) async fn run_persistent_process_v2(
     // that echo means the provider is consuming the input as a follow-up.
     let mut steering: Option<PendingSteering> = None;
     let mut pending_turn: Option<PendingTurn> = None;
+    let mut interrupt: Option<PendingInterrupt> = None;
+    let mut interrupt_timer = Box::pin(tokio::time::sleep(initialization_timeout));
+    let mut deferred_result = None;
     let mut pending_settings: Option<PendingSettings> = None;
     let mut ready_turn: Option<TurnSubmission> = None;
     let mut steering_timer = Box::pin(tokio::time::sleep(initialization_timeout));
@@ -102,6 +105,12 @@ pub(super) async fn run_persistent_process_v2(
             _ = &mut steering_timer, if steering.is_some() && pending_turn.is_none() => {
                 close_status = SessionCloseStatus::Failed;
                 close_error = Some("Claude ended the turn without confirming steering delivery".into());
+                break 'process;
+            }
+            _ = &mut interrupt_timer, if interrupt.is_some() => {
+                close_status = SessionCloseStatus::Failed;
+                close_error = Some("Claude did not finish the interrupt handshake".into());
+                requested_stop = true;
                 break 'process;
             }
             _ = &mut settings_timer, if pending_settings.is_some() => {
@@ -218,6 +227,7 @@ pub(super) async fn run_persistent_process_v2(
                 Some(SessionCommand::Steer { turn_id, content, response }) => {
                     if content.trim().is_empty()
                         || steering.is_some()
+                        || interrupt.is_some()
                         || !pending_turn.as_ref().is_some_and(|turn| turn.id == turn_id && turn.input_emitted)
                     {
                         let _ = response.send(Err("The requested turn is unavailable for steering".into()));
@@ -235,45 +245,35 @@ pub(super) async fn run_persistent_process_v2(
                     steering = Some(PendingSteering { id, content, response });
                 }
                 Some(SessionCommand::Interrupt { turn_id, response }) => {
-                    if pending_turn.as_ref().map(|turn| &turn.id) != Some(&turn_id) {
-                        let _ = response.send(Err(format!("turn {turn_id} is not active")));
+                    if pending_turn.as_ref().map(|turn| &turn.id) != Some(&turn_id)
+                        || interrupt.is_some()
+                        || deferred_result.is_some()
+                    {
+                        let _ = response.send(Ok(()));
                         continue;
                     }
-                    let outcome = TurnOutcome { status: CompletionStatus::Interrupted, result_text: None, structured_output: None, usage: None, metrics: vertebrae_harness_core::OutcomeMetrics::default(), error: None };
-                    if let Some(mut turn) = pending_turn.take() {
-                        if let Some(response) = turn.response.take() {
-                            let _ = response.send(Err(
-                                "Claude turn was interrupted before canonical initialization".into(),
-                            ));
-                        }
-                        let context = decoder.context().clone();
-                        if let Err(error) = settle_turn(
-                            &sequenced,
-                            turn,
-                            outcome,
-                            Some((
-                                stream_id.clone(),
-                                correlation(
-                                    context.session_id,
-                                    &context.root_thread_id,
-                                    Some(turn_id),
-                                    None,
-                                ),
-                            )),
-                        )
-                        .await
-                        {
-                            close_status = SessionCloseStatus::Failed;
-                            close_error = Some(error.to_string());
-                        } else {
-                            close_status = SessionCloseStatus::Closed;
-                            close_error = None;
-                        }
+                    // Until Claude echoes steering, that input can become a
+                    // separate turn. A session-wide provider interrupt would
+                    // risk stopping it instead of the requested turn.
+                    if steering.is_some() {
+                        let _ = response.send(Err("Claude is still confirming steering delivery".into()));
+                        continue;
                     }
-                    stop_source = ResolutionSource::Interrupted;
-                    requested_stop = true;
-                    let _ = response.send(Ok(()));
-                    break 'process;
+                    let request_id = uuid::Uuid::new_v4().to_string();
+                    let frame = serde_json::json!({
+                        "type": "control_request",
+                        "request_id": request_id,
+                        "request": {"subtype": "interrupt"},
+                    });
+                    if let Err(error) = write_line(&mut stdin, &frame.to_string()).await {
+                        let error = format!("failed to write Claude interrupt: {error}");
+                        let _ = response.send(Err(error.clone()));
+                        close_status = SessionCloseStatus::Failed;
+                        close_error = Some(error);
+                        break 'process;
+                    }
+                    interrupt_timer.as_mut().reset(tokio::time::Instant::now() + initialization_timeout);
+                    interrupt = Some(PendingInterrupt { request_id, response: Some(response) });
                 }
                 Some(SessionCommand::Close { response }) => {
                     close_response = Some(response);
@@ -354,7 +354,15 @@ pub(super) async fn run_persistent_process_v2(
                     }
                 }
             }
-            message = output.recv() => match message {
+            message = async {
+                if interrupt.as_ref().is_none_or(|stop| stop.response.is_none())
+                    && deferred_result.is_some()
+                {
+                    deferred_result.take()
+                } else {
+                    output.recv().await
+                }
+            } => match message {
                 Some(ProcessOutput::Stdout(line)) => {
                     trace(
                         decoder.context().root_thread_id.as_str(),
@@ -365,18 +373,46 @@ pub(super) async fn run_persistent_process_v2(
                         None,
                         Some(&line),
                     );
-                    if let Ok(record) = serde_json::from_str(&line)
-                        && let Some(pending) = pending_settings.as_mut()
-                        && pending.resolve(&record, &mut confirmed_settings)
-                    {
-                        decoder.context_mut().requested_speed_tier = confirmed_settings.speed_tier;
-                        if pending.is_complete() {
-                            ready_turn = pending_settings.take().expect("settings response has an owner").finish();
+                    let record = serde_json::from_str::<serde_json::Value>(&line).ok();
+                    if let Some(record) = &record {
+                        let reply = &record["response"];
+                        if record["type"] == "control_response"
+                            && let Some(stop) = interrupt.as_mut()
+                            && reply["request_id"].as_str() == Some(&stop.request_id)
+                        {
+                            if let Some(response) = stop.response.take() {
+                                if reply["subtype"] == "success" {
+                                    let _ = response.send(Ok(()));
+                                } else {
+                                    let reason = reply["error"].as_str().unwrap_or("no reason given");
+                                    let _ = response.send(Err(format!("Claude rejected interrupt: {reason}")));
+                                    interrupt = None;
+                                }
+                            }
+                            continue;
                         }
-                        continue;
+                        // A result can race the acknowledgement. Keep the
+                        // turn active until the provider has consumed Stop.
+                        if interrupt.as_ref().is_some_and(|stop| stop.response.is_some())
+                            && record["type"] == "result"
+                            && ["parent_tool_use_id", "agent_id", "agentId"]
+                                .iter().all(|key| record[key].is_null())
+                        {
+                            deferred_result = Some(ProcessOutput::Stdout(line));
+                            continue;
+                        }
+                        if let Some(pending) = pending_settings.as_mut()
+                            && pending.resolve(record, &mut confirmed_settings)
+                        {
+                            decoder.context_mut().requested_speed_tier = confirmed_settings.speed_tier;
+                            if pending.is_complete() {
+                                ready_turn = pending_settings.take().expect("settings response has an owner").finish();
+                            }
+                            continue;
+                        }
                     }
                     if steering.as_ref().is_some_and(|steer| {
-                        serde_json::from_str::<serde_json::Value>(&line).is_ok_and(|record|
+                        record.as_ref().is_some_and(|record|
                             record["type"] == "user" && record["uuid"].as_str() == Some(&steer.id))
                     }) && let Some(steer) = steering.take() {
                         let turn_id = match accept_steering(&steer, &mut pending_turn, &mut decoder, &sequenced).await {
@@ -394,8 +430,24 @@ pub(super) async fn run_persistent_process_v2(
                     match decoder.decode_line(&line) {
                             Ok(drafts) => {
                         let mut saw_root_declaration = false;
-                        for draft in drafts {
+                        for mut draft in drafts {
                             saw_root_declaration |= matches!(&draft.payload, HarnessEventPayloadV1::ThreadDeclared(declaration) if declaration.kind == ThreadKind::Root);
+                            if draft.stream_id == stream_id
+                                && let HarnessEventPayloadV1::TurnFinished(outcome) = &mut draft.payload
+                                && interrupt.take().is_some()
+                                && outcome.status == CompletionStatus::Failed
+                            {
+                                outcome.status = CompletionStatus::Interrupted;
+                                outcome.error = None;
+                                outcome.result_text = None;
+                                if let Err(error) = settle_pending_controls(
+                                    &sequenced, &mut controls, ResolutionSource::Interrupted, "Claude turn interrupted",
+                                ).await {
+                                    close_status = SessionCloseStatus::Failed;
+                                    close_error = Some(error.to_string());
+                                    break 'process;
+                                }
+                            }
                             let terminal = match &draft.payload {
                                 HarnessEventPayloadV1::TurnFinished(outcome)
                                     if draft.stream_id == stream_id =>
@@ -630,6 +682,11 @@ pub(super) async fn run_persistent_process_v2(
         }
     }
 
+    if let Some(response) = interrupt.and_then(|stop| stop.response) {
+        let _ = response.send(Err(close_error
+            .clone()
+            .unwrap_or_else(|| "Claude session closed during interrupt".into())));
+    }
     if let Some(steer) = steering.take() {
         let message = close_error
             .clone()
@@ -877,6 +934,13 @@ pub(super) enum BeginTurnError {
     StdinClosed(PendingTurn, String),
     /// The turn was rejected and already answered.
     Failed(String),
+}
+
+struct PendingInterrupt {
+    request_id: String,
+    // None means Claude acknowledged the interrupt. The active turn still
+    // owns the stream until its result arrives.
+    response: Option<oneshot::Sender<Result<(), String>>>,
 }
 
 struct PendingSteering {

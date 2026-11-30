@@ -461,7 +461,10 @@ it("cancels during creation and interrupts only the first turn of a runtime that
 
   await act(async () => complete({ status: "ok", data: null }));
 
-  expect(commands.interruptLocalChatTurn).toHaveBeenCalledWith(id);
+  expect(commands.interruptLocalChatTurn).toHaveBeenCalledWith(
+    id,
+    turnIds.get(id)
+  );
   expect(commands.closeLocalChatSession).not.toHaveBeenCalled();
 
   act(() => end(id, transport.end, "interrupted"));
@@ -498,7 +501,10 @@ it("cancel interrupts the in-flight turn of a live session without closing it", 
 
   fireEvent.click(screen.getByText("Cancel response"));
 
-  expect(commands.interruptLocalChatTurn).toHaveBeenCalledWith(id);
+  expect(commands.interruptLocalChatTurn).toHaveBeenCalledWith(
+    id,
+    turnIds.get(id)
+  );
   expect(commands.closeLocalChatSession).not.toHaveBeenCalled();
   expect(screen.getByText("Stopping...")).toBeInTheDocument();
 

@@ -1,5 +1,6 @@
 import { useCallback } from "react";
 import { useChatStore } from "../stores/chatStore";
+import { doCloseSession } from "./useLocalChat";
 import {
   activeEntry,
   type ChatPane,
@@ -22,6 +23,7 @@ export interface UseChatPaneManagementResult {
   /** ⌘⌥J / ⌘⌥⇧J: next / previous open chat needing the user. */
   focusNeedingYou: (offset: 1 | -1) => boolean;
   activatePane: (paneId: string) => void;
+  closePane: (paneId: string) => boolean;
   closeActivePane: () => boolean;
   moveActivePane: (offset: number) => boolean;
 }
@@ -40,7 +42,6 @@ export function useChatPaneManagement({
   const focusPane = useChatStore((s) => s.focusPane);
   const focusStoreByOffset = useChatStore((s) => s.focusPaneByOffset);
   const requestComposerFocus = useChatStore((s) => s.requestComposerFocus);
-  const closePane = useChatStore((s) => s.closePane);
   const moveChat = useChatStore((s) => s.moveChat);
   const shownPane = activeEntry(layout) ?? layout.order[0] ?? null;
 
@@ -90,12 +91,51 @@ export function useChatPaneManagement({
     [activatePane, layout.activeId, needingYou]
   );
 
+  const closePane = useCallback((paneId: string) => {
+    const store = useChatStore.getState();
+    const { order } = store.paneLayout;
+    const pane = order.find((entry) => entry.id === paneId);
+    if (!pane || order.length <= 1) return false;
+
+    store.closePane(paneId);
+    const session = pane.sessionId ? store.sessions[pane.sessionId] : undefined;
+    if (
+      session?.harness === "claude" &&
+      session.backendSessionId &&
+      session.lifecycle !== "closing"
+    ) {
+      void doCloseSession(
+        session.backendSessionId,
+        session.id,
+        {
+          markSessionClosed: (id) => store.setSessionLifecycle(id, "idle"),
+          setSessionLifecycle: store.setSessionLifecycle,
+          setBackendSessionId: store.setBackendSessionId,
+          getBackendSessionId: (id) =>
+            useChatStore.getState().sessions[id]?.backendSessionId ?? null,
+          clearStreamingAssistant: store.clearStreamingAssistant,
+          interruptStreamingAssistant: store.interruptStreamingAssistant,
+          clearQueuedMessages: store.clearQueuedMessages,
+          markPendingUserQuestionsUnavailable: (id) => {
+            store.markPendingUserQuestionsUnavailable(id);
+            store.markPendingPermissionsUnavailable(id);
+          },
+          settleActiveTurn: store.settleActiveTurn,
+        },
+        {
+          preserveInterrupted: !!session.activeTurn,
+          interruptTurnId: session.activeTurn?.turnId,
+        }
+      );
+    }
+    return true;
+  }, []);
+
   const closeActivePane = useCallback(() => {
-    if (layout.order.length <= 1 || !layout.activeId) return false;
-    closePane(layout.activeId);
+    if (!layout.activeId || !closePane(layout.activeId)) return false;
     requestComposerFocus();
     return true;
-  }, [closePane, layout.activeId, layout.order.length, requestComposerFocus]);
+  }, [closePane, layout.activeId, requestComposerFocus]);
 
   const moveActivePane = useCallback(
     (offset: number) => {
@@ -113,6 +153,7 @@ export function useChatPaneManagement({
     focusPaneByOffset,
     focusNeedingYou,
     activatePane,
+    closePane,
     closeActivePane,
     moveActivePane,
   };
