@@ -27,7 +27,9 @@ test(
     hegel.test(
       (tc) => {
         const initialCount = tc.draw(gs.integers({ minValue: 1, maxValue: 4 }));
-        const argument = tc.draw(gs.text({ maxSize: 50 }));
+        const command = `echo generated-command ${tc.draw(gs.text({ maxSize: 50 }))}`;
+        const isBash = tc.draw(gs.booleans());
+        const hasDescription = tc.draw(gs.booleans());
         const output = tc.draw(gs.text({ maxSize: 80 }));
         const actions = tc.draw(
           gs.arrays(
@@ -51,15 +53,21 @@ test(
           session = 0;
         const newCall = (): ToolMessage => {
           const evt = `call-${nextId++}`;
+          const description = `Reported activity for ${evt}`;
+          const name = isBash ? "Bash" : "run_command";
+          const input = isBash
+            ? { command, description: hasDescription ? description : undefined }
+            : { CommandLine: command };
           return {
             type: "tool",
             body: <ExpensiveRaw id={evt} mounted={mounted} />,
             evt,
             toolId: evt,
-            name: "exec",
+            name,
             status: "pending",
-            activityInput: { name: "exec", input: { code: argument } },
-            rawInput: ` \n${JSON.stringify({ code: argument, id: evt })}\t `,
+            reportedSummary: hasDescription ? description : undefined,
+            activityInput: { name, input },
+            rawInput: ` \n${JSON.stringify({ ...input, id: evt })}\t `,
           };
         };
         let calls = Array.from({ length: initialCount }, newCall);
@@ -78,6 +86,13 @@ test(
           expect(group.textContent).toMatch(
             new RegExp(`^${calls.length} calls? for`)
           );
+          expect(group).not.toHaveAccessibleName(/generated-command/);
+          expect(group).not.toHaveTextContent("generated-command");
+          if (hasDescription && calls.length === 1) {
+            expect(group).toHaveAccessibleName(
+              new RegExp(`^1 call for Reported activity for ${calls[0].evt}`)
+            );
+          }
           const visible = groupOpen
             ? calls.filter((c) => rawOpen.has(c.evt))
             : [];
@@ -106,6 +121,13 @@ test(
                 name: /Raw arguments and recorded result/,
               })
               .forEach((button, index) => {
+                expect(button).not.toHaveAccessibleName(/generated-command/);
+                expect(button).not.toHaveTextContent("generated-command");
+                if (hasDescription) {
+                  expect(button).toHaveAccessibleName(
+                    `Reported activity for ${calls[index].evt} — Raw arguments and recorded result`
+                  );
+                }
                 expect(button).toHaveAttribute(
                   "aria-expanded",
                   String(rawOpen.has(calls[index].evt))

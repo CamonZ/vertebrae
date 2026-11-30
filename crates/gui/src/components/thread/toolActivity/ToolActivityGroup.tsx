@@ -9,18 +9,6 @@ import { useActivities } from "./useActivities";
 import { TurnLiveContext } from "./TurnLiveContext";
 import type { ActivityAnalysis } from "./types";
 
-function commandDetail(call?: ToolMessage): string | undefined {
-  const activity = call?.activityInput;
-  if (!activity) return;
-  const { name, input } = activity;
-  if (typeof input.CommandLine === "string" && input.CommandLine.trim()) {
-    return `CommandLine: ${input.CommandLine}`;
-  }
-  if (name === "Bash" && typeof input.command === "string" && input.command.trim()) {
-    return `Bash: ${input.command}`;
-  }
-}
-
 function Chevron({ open }: { open: boolean }) {
   return (
     <svg
@@ -110,19 +98,28 @@ function CallDisclosure({
       )
     ),
   ];
-  const label = call.reportedSummary || (
-    analysis.analysisState === "loading"
+  const label =
+    call.reportedSummary ||
+    (analysis.analysisState === "loading"
       ? "Analyzing…"
       : analysis.analysisState === "unavailable"
         ? "Analysis unavailable"
         : labels.length
           ? labels.slice(0, 2).join(" · ") +
             (labels.length > 2 ? ` · +${labels.length - 2} more` : "")
-          : "Unclassified"
-  );
+          : "Unclassified");
   const toolName = call.activityInput?.name ?? call.name;
-  const detail = commandDetail(call) ?? toolName;
-  const showDetail = !!call.reportedSummary && !!detail && detail !== label;
+  const input = call.activityInput?.input;
+  const hasShellCommand =
+    (typeof input?.CommandLine === "string" && !!input.CommandLine.trim()) ||
+    (toolName === "Bash" &&
+      typeof input?.command === "string" &&
+      !!input.command.trim());
+  const showToolName =
+    !!call.reportedSummary &&
+    !!toolName &&
+    toolName !== label &&
+    !hasShellCommand;
   const targets = [...new Set(operations.flatMap((op) => op.targets ?? []))];
   const relationships = [
     ...new Set(operations.flatMap((op) => op.relationships)),
@@ -136,7 +133,7 @@ function CallDisclosure({
       <button
         type="button"
         className="tool-activity-call-toggle"
-        aria-label={`${label}${showDetail ? ` (${detail})` : ""} — Raw arguments and recorded result`}
+        aria-label={`${label}${showToolName ? ` (${toolName})` : ""} — Raw arguments and recorded result`}
         aria-expanded={open}
         aria-controls={open ? rawId : undefined}
         onClick={() => {
@@ -146,7 +143,9 @@ function CallDisclosure({
       >
         <Chevron open={open} />
         <span className="tool-activity-call-label">{label}</span>
-        {showDetail && <code className="tool-activity-call-name">{detail}</code>}
+        {showToolName && (
+          <code className="tool-activity-call-name">{toolName}</code>
+        )}
         {operations.some((op) => op.inferredActivities?.length) ? (
           <span
             className="tool-activity-inferred"
@@ -250,7 +249,6 @@ function ActivityGroup({
   const summary = activitySummary(rows);
   const singleCall = calls.length === 1 ? calls[0] : undefined;
   const singleSummary = singleCall?.reportedSummary;
-  const singleCommand = singleSummary ? commandDetail(singleCall) : undefined;
   const turnLive = useContext(TurnLiveContext);
   const pending = turnLive
     ? calls.filter((call) => call.status === "pending").length
@@ -276,9 +274,6 @@ function ActivityGroup({
           <span className="tool-activity-label">
             {singleSummary || summary.labels.join(", ") || "tool activity"}
           </span>
-          {singleCommand && (
-            <code className="tool-activity-call-name">{singleCommand}</code>
-          )}
           {!singleSummary && summary.overflow ? (
             <span className="tool-activity-overflow">
               {" "}

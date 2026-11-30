@@ -8,6 +8,7 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { reportedToolSummary } from "../../../types/conversation";
 import { ToolActivityGroup } from "./ToolActivityGroup";
 import { TurnLiveContext } from "./TurnLiveContext";
 import { activityLabel, groupToolMessages } from "./grouping";
@@ -84,31 +85,101 @@ describe("activity disclosure", () => {
     expect(screen.queryByText("Unclassified")).toBeNull();
   });
 
-  it("shows the description and command in a collapsed single-call group", () => {
-    render(<ToolActivityGroup calls={[{
-      ...call("pwd", "done"),
-      reportedSummary: "Print working directory",
-      activityInput: { name: "run_command", input: { CommandLine: "pwd" } },
-    }]} />);
-    const group = screen.getByRole("button", { name: /Print working directory.*CommandLine: pwd/ });
-    expect(group).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(group);
-    expect(screen.getByRole("button", { name: /Print working directory.*CommandLine: pwd.*Raw arguments/ })).toBeVisible();
-  });
+  const description = "Print working directory";
+  const command = "  cd /tmp && pwd\n";
+  const shellCalls = [
+    {
+      provider: "ACP",
+      name: "run_command",
+      input: { CommandLine: command },
+      summary: description,
+    },
+    {
+      provider: "Claude",
+      name: "Bash",
+      input: { command, description },
+      summary: undefined,
+    },
+  ];
 
-  it("shows Claude's Bash description and command in both disclosures", () => {
-    render(
-      <ToolActivityGroup calls={[{
-        ...call("claude", "done"),
-        reportedSummary: "Print working directory",
-        activityInput: { name: "Bash", input: { command: "pwd" } },
-      }]} />
-    );
-    const group = screen.getByRole("button", { name: /Print working directory.*Bash: pwd/ });
-    expect(group).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(group);
-    expect(screen.getByRole("button", { name: /Print working directory.*Bash: pwd.*Raw arguments/ })).toBeVisible();
-  });
+  it.each(shellCalls)(
+    "shows the $provider shell description in both headers and the exact command in raw arguments",
+    async ({ name, input, summary }) => {
+      const rawInput = ` ${JSON.stringify(input)}\n`;
+      render(
+        <ToolActivityGroup
+          calls={[
+            {
+              ...call("shell", "done"),
+              activityInput: { name, input },
+              reportedSummary: reportedToolSummary(name, input, summary),
+              rawInput,
+            },
+          ]}
+        />
+      );
+
+      const groupName = `1 call for ${description}`;
+      const group = screen.getByRole("button", { name: groupName });
+      expect(group).toHaveTextContent(new RegExp(`^${groupName}$`));
+      expect(group).toHaveAttribute("aria-expanded", "false");
+      fireEvent.click(group);
+
+      const row = screen.getByRole("button", {
+        name: `${description} — Raw arguments and recorded result`,
+      });
+      expect(row).toHaveTextContent(new RegExp(`^${description}$`));
+      expect(row).toHaveAttribute("aria-expanded", "false");
+      expect(screen.queryByLabelText("Raw arguments")).not.toBeInTheDocument();
+      expect(
+        screen.queryByLabelText("Raw recorded result")
+      ).not.toBeInTheDocument();
+      fireEvent.click(row);
+
+      expect(screen.getByLabelText("Raw arguments").textContent).toBe(rawInput);
+      expect(screen.getByLabelText("Raw recorded result").textContent).toBe(
+        "exact\nrecorded result"
+      );
+      await act(async () => {});
+    }
+  );
+
+  it.each(shellCalls)(
+    "uses activity labels for $provider shell calls without a description",
+    async ({ name }) => {
+      analyze.mockResolvedValue({
+        status: "ok",
+        data: [
+          {
+            operations: [
+              { source: name, activities: ["checks"], relationships: [] },
+            ],
+          },
+        ],
+      });
+      const input = name === "Bash" ? { command } : { CommandLine: command };
+      render(
+        <ToolActivityGroup
+          calls={[
+            {
+              ...call("shell", "done"),
+              activityInput: { name, input },
+              reportedSummary: reportedToolSummary(name, input),
+            },
+          ]}
+        />
+      );
+
+      fireEvent.click(
+        await screen.findByRole("button", { name: "1 call for checks" })
+      );
+      expect(
+        screen.getByRole("button", {
+          name: "Validation — Raw arguments and recorded result",
+        })
+      ).toBeVisible();
+    }
+  );
 
   it("supports keyboard disclosure and lazily mounts raw content", async () => {
     const user = userEvent.setup();
