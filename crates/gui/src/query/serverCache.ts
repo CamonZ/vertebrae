@@ -535,12 +535,17 @@ export function removeTaskFromQueryCache(
 export function replaceTaskRunControlsInQueryCache(
   taskId: string,
   runControls: TaskRunControls | null,
-  generation = getProjectScopeGeneration()
+  generation = getProjectScopeGeneration(),
+  endedRunId?: string
 ) {
-  const replaceControls = (task: Task): Task =>
-    taskRunControlsEqual(task.run_controls, runControls)
+  const replaceControls = (task: Task): Task => {
+    if (endedRunId && task.run_controls?.active_run?.id !== endedRunId) {
+      return task;
+    }
+    return taskRunControlsEqual(task.run_controls, runControls)
       ? task
       : { ...task, run_controls: runControls };
+  };
 
   queryClient.setQueryData<Task | undefined>(
     queryKeys.tasks.detail(generation, taskId),

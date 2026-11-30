@@ -1,4 +1,5 @@
 import { commands, type Task, type TaskRun } from "../bindings";
+import { isActiveRunStatus } from "../utils/runState";
 import { unwrapCommand } from "./commandResult";
 import { queryClient } from "./queryClient";
 import { queryKeys } from "./queryKeys";
@@ -36,5 +37,18 @@ export function hydrateActiveTaskRunsFromTasks(
     if (existingRuns !== undefined) continue;
 
     queryClient.setQueryData<TaskRun[]>(queryKey, [activeRun]);
+  }
+}
+
+/** Refresh cached live runs after a project rejoin, including cache-only readers. */
+export function reconcileActiveTaskRuns(generation: number) {
+  const queryKey = queryKeys.taskRuns.all(generation);
+  const cachedRuns = queryClient.getQueriesData<TaskRun[]>({ queryKey });
+  void queryClient.invalidateQueries({ queryKey });
+  for (const [, runs] of cachedRuns) {
+    const activeRun = runs?.find((run) => isActiveRunStatus(run.status));
+    if (!activeRun) continue;
+    void queryClient.fetchQuery(taskRunsQueryOptions(generation, activeRun.task_id))
+      .catch((error: unknown) => console.error("Could not reconcile task runs", error));
   }
 }
