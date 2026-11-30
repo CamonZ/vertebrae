@@ -193,7 +193,8 @@ pub struct ClaudeProviderConfig {
     /// Grace allowed for a one-shot process to exit after its terminal result.
     pub terminal_exit_timeout: Duration,
     /// Surface-owned canonical locator discovery used when real init records
-    /// omit transcript_path. `None` requires a later explicit decoder locator.
+    /// omit transcript_path. Without a resolver the adapter uses the session ID.
+    /// A configured resolver returning `Ok(None)` defers declaration.
     pub root_locator_resolver: Option<Arc<dyn ClaudeRootLocatorResolver>>,
 }
 

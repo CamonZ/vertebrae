@@ -873,7 +873,7 @@ fn top_level_controls_and_ask_user_tool_calls_both_decode_canonically() {
 }
 
 #[test]
-fn subagent_records_wait_for_spawn_lineage_and_provider_locator() {
+fn subagent_records_wait_for_spawn_lineage_and_preserve_explicit_locator() {
     let mut child_before_spawn = configured_decoder(ClaudeDecodeContext::one_shot(
         RunId::from("run-buffer"),
         StreamId::from("stream-buffer"),
@@ -910,29 +910,6 @@ fn subagent_records_wait_for_spawn_lineage_and_provider_locator() {
         declaration.provider_thread_ref.as_ref().unwrap().as_str(),
         "subagents/agent-child.jsonl"
     );
-
-    let mut locator_later = configured_decoder(ClaudeDecodeContext::one_shot(
-        RunId::from("run-locator"),
-        StreamId::from("stream-locator"),
-    ));
-    locator_later
-        .decode_line(r#"{"type":"system","subtype":"init","session_id":"root-2"}"#)
-        .unwrap();
-    locator_later.decode_line(r#"{"type":"assistant","message":{"content":[{"type":"tool_use","id":"spawn-2","name":"Task","input":{"prompt":"prompt-2"}}]}}"#).unwrap();
-    assert!(locator_later.decode_line(r#"{"type":"assistant","agent_id":"child-2","parent_tool_use_id":"spawn-2","message":{"content":[{"type":"text","text":"before locator"}]}}"#).unwrap().is_empty());
-    let flushed = locator_later.decode_line(r#"{"type":"assistant","agent_id":"child-2","parent_tool_use_id":"spawn-2","transcript_path":"subagents/agent-child-2.jsonl","message":{"content":[{"type":"text","text":"after locator"}]}}"#).unwrap();
-    let texts = flushed
-        .iter()
-        .filter_map(|draft| match &draft.payload {
-            HarnessEventPayloadV1::Text(text) => Some(text.text.as_str()),
-            _ => None,
-        })
-        .collect::<Vec<_>>();
-    assert_eq!(texts, vec!["before locator", "after locator"]);
-    assert!(matches!(
-        flushed[0].payload,
-        HarnessEventPayloadV1::ThreadDeclared(_)
-    ));
 }
 
 #[test]
@@ -965,10 +942,10 @@ fn real_init_waits_for_a_canonical_root_locator_and_never_amends_declaration() {
         "surface://transcripts/real-init"
     );
 
-    let mut later = ClaudeStreamDecoder::new(ClaudeDecodeContext::one_shot(
-        RunId::from("later-run"),
-        StreamId::from("later-stream"),
-    ));
+    let mut later = ClaudeStreamDecoder::with_root_locator_resolver(
+        ClaudeDecodeContext::one_shot(RunId::from("later-run"), StreamId::from("later-stream")),
+        Some(Arc::new(|_: &SessionId| Ok(None))),
+    );
     assert!(
         later
             .decode_line(r#"{"type":"system","subtype":"init","session_id":"later-init"}"#)
@@ -1400,4 +1377,191 @@ fn historical_init_recovers_only_reported_tiers_without_inferring_from_model() {
         .unwrap();
     assert_eq!(status.requested, Some(SpeedTier::Default));
     assert_eq!(status.active, None);
+}
+
+#[test]
+fn child_lineage_matches_the_ordered_transcript_across_spawn_positions() {
+    use serde_json::json;
+
+    const COUNT: usize = 160;
+    for spawn_at in 0..=COUNT {
+        let mut decoder = ClaudeStreamDecoder::new(ClaudeDecodeContext::one_shot(
+            RunId::new("run"),
+            StreamId::new("stream"),
+        ));
+        decoder
+            .decode_line(r#"{"type":"system","subtype":"init","session_id":"root"}"#)
+            .unwrap();
+        let mut seen = Vec::new();
+        let mut declarations = 0;
+        let mut source_position = 1;
+        for position in 0..=COUNT {
+            let mut input = Vec::new();
+            if position == spawn_at {
+                input.push(json!({"type":"assistant","message":{"content":[
+                    {"type":"tool_use","id":"spawn","name":"Task","input":{"prompt":"work"}}
+                ]}}));
+            }
+            if position < COUNT {
+                input.push(
+                    json!({"type":"assistant","agent_id":"child","parent_tool_use_id":"spawn",
+                    "message":{"content":[{"type":"text","text":position.to_string()}]}}),
+                );
+            }
+            for value in input {
+                source_position += 1;
+                let timestamp = chrono::DateTime::from_timestamp(source_position, 0).unwrap();
+                for draft in decoder
+                    .decode_line_at(&value.to_string(), timestamp)
+                    .unwrap()
+                {
+                    match draft.payload {
+                        HarnessEventPayloadV1::ThreadDeclared(child) => {
+                            declarations += 1;
+                            assert_eq!(declarations, 1);
+                            assert_eq!(child.thread_id.as_str(), "child");
+                            assert_eq!(child.parent_thread_id.unwrap().as_str(), "root");
+                            assert_eq!(child.caused_by_tool_call_id.unwrap().as_str(), "spawn");
+                            assert_eq!(
+                                child.provider_thread_ref.unwrap().as_str(),
+                                "claude://agent/child"
+                            );
+                        }
+                        HarnessEventPayloadV1::Text(text) => {
+                            assert_eq!(declarations, 1);
+                            assert_eq!(draft.correlation.thread_id.unwrap().as_str(), "child");
+                            let index = text.text.parse::<usize>().unwrap();
+                            let source_position = 2 + index + usize::from(index >= spawn_at);
+                            assert_eq!(draft.provider_sequence, Some(source_position as u64));
+                            assert_eq!(draft.timestamp.timestamp(), source_position as i64);
+                            seen.push(index);
+                        }
+                        HarnessEventPayloadV1::Warning(warning) => panic!("{}", warning.message),
+                        _ => {}
+                    }
+                }
+            }
+            let expected = if position < spawn_at {
+                0
+            } else {
+                (position + 1).min(COUNT)
+            };
+            assert_eq!(seen, (0..expected).collect::<Vec<_>>());
+        }
+        assert!(decoder.unresolved_diagnostics().is_empty());
+    }
+}
+
+#[test]
+fn unresolved_byte_budget_preserves_admitted_records_and_recovers_capacity() {
+    use serde_json::json;
+
+    let mut decoder = ClaudeStreamDecoder::new(ClaudeDecodeContext::one_shot(
+        RunId::new("run"),
+        StreamId::new("stream"),
+    ));
+    decoder
+        .decode_line(r#"{"type":"system","subtype":"init","session_id":"root"}"#)
+        .unwrap();
+    let record = |agent: &str, spawn: &str, text: &str| {
+        json!({
+        "type":"assistant","agent_id":agent,"parent_tool_use_id":spawn,
+        "message":{"content":[{"type":"text","text":text}]}})
+    };
+    let spawn = |id: &str| {
+        json!({"type":"assistant","message":{"content":[
+            {"type":"tool_use","id":id,"name":"Agent","input":{"prompt":"work"}}
+        ]}})
+    };
+    let admitted = "a".repeat(3 * 1024 * 1024);
+    let rejected = "b".repeat(3 * 1024 * 1024);
+    assert!(
+        decoder
+            .decode_line(&record("first", "spawn-1", &admitted).to_string())
+            .unwrap()
+            .is_empty()
+    );
+    for attempt in 0..3 {
+        let events = decoder
+            .decode_line(&record("second", "spawn-2", &rejected).to_string())
+            .unwrap();
+        assert_eq!(events.len(), usize::from(attempt == 0));
+        for event in events {
+            assert!(
+                matches!(event.payload, HarnessEventPayloadV1::Warning(warning)
+                if warning.code.as_deref() == Some("claude_pending_buffer_overflow"))
+            );
+        }
+    }
+    for (id, expected) in [("spawn-1", Some(&admitted)), ("spawn-2", None)] {
+        let events = decoder.decode_line(&spawn(id).to_string()).unwrap();
+        assert_eq!(
+            events.iter().find_map(|draft| match &draft.payload {
+                HarnessEventPayloadV1::Text(text) => Some(&text.text),
+                _ => None,
+            }),
+            expected
+        );
+    }
+    // A different unresolved agent can now use the same space.
+    assert!(
+        decoder
+            .decode_line(&record("third", "spawn-3", &rejected).to_string())
+            .unwrap()
+            .is_empty()
+    );
+    let events = decoder.decode_line(&spawn("spawn-3").to_string()).unwrap();
+    assert!(events.iter().any(
+        |draft| matches!(&draft.payload, HarnessEventPayloadV1::Text(text) if text.text == rejected)
+    ));
+    assert!(decoder.unresolved_diagnostics().is_empty());
+}
+
+#[test]
+fn deferred_root_falls_back_when_unresolved_children_exhaust_the_shared_budget() {
+    use serde_json::json;
+
+    let mut decoder = ClaudeStreamDecoder::with_root_locator_resolver(
+        ClaudeDecodeContext::one_shot(RunId::new("run"), StreamId::new("stream")),
+        Some(Arc::new(|_: &SessionId| Ok(None))),
+    );
+    let inputs = [
+        json!({"type":"system","subtype":"init","session_id":"root"}),
+        json!({"type":"assistant","agent_id":"orphan","message":{"content":[
+            {"type":"text","text":"c".repeat(3 * 1024 * 1024)}
+        ]}}),
+        json!({"type":"assistant","message":{"content":[
+            {"type":"text","text":"r".repeat(2 * 1024 * 1024)}
+        ]}}),
+        json!({"type":"result","subtype":"success","result":"done"}),
+    ];
+    let mut seen = Vec::new();
+    for input in inputs {
+        for event in decoder.decode_line(&input.to_string()).unwrap() {
+            match event.payload {
+                HarnessEventPayloadV1::ThreadDeclared(thread) => {
+                    assert_eq!(
+                        thread.provider_thread_ref.unwrap().as_str(),
+                        "claude://session/root"
+                    );
+                    seen.push("root declared");
+                }
+                HarnessEventPayloadV1::Text(text) => {
+                    assert!(text.text.bytes().all(|byte| byte == b'r'));
+                    assert_eq!(text.text.len(), 2 * 1024 * 1024);
+                    seen.push("root text");
+                }
+                HarnessEventPayloadV1::Warning(warning) => {
+                    assert_eq!(
+                        warning.code.as_deref(),
+                        Some("claude_pending_buffer_overflow")
+                    );
+                    seen.push("overflow");
+                }
+                _ => {}
+            }
+        }
+    }
+    assert_eq!(seen, ["overflow", "root declared", "root text"]);
+    assert!(decoder.unresolved_diagnostics().is_empty());
 }

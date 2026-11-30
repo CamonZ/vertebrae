@@ -48,32 +48,8 @@ impl ClaudeStreamDecoder {
         let agent_id = string(object, "agent_id")
             .or_else(|| string(object, "agentId"))
             .map(str::to_owned);
-        let (thread_id, stream_id, declaration) =
-            self.resolve_thread(object, agent_id.as_deref(), parent_tool_call.as_ref());
+        let (thread_id, stream_id, declaration) = self.resolve_thread(object, agent_id.as_deref());
         let mut drafts = Vec::new();
-        if matches!(record_type, "ai-title" | "custom-title") {
-            let title = object
-                .get(if record_type == "ai-title" {
-                    "aiTitle"
-                } else {
-                    "customTitle"
-                })
-                .and_then(Value::as_str)
-                .map(str::trim)
-                .filter(|title| !title.is_empty());
-            if let Some(title) = title {
-                drafts.push(self.draft(
-                    stream_id,
-                    &thread_id,
-                    parent_tool_call,
-                    UpdateSemantics::Snapshot,
-                    HarnessEventPayloadV1::SessionTitle(SessionTitle {
-                        title: title.into(),
-                    }),
-                ));
-            }
-            return Ok(drafts);
-        }
         if let Some(declaration) = declaration {
             let spawn = declaration
                 .caused_by_tool_call_id
@@ -102,8 +78,32 @@ impl ClaudeStreamDecoder {
             }
         }
 
+        if matches!(record_type, "ai-title" | "custom-title") {
+            let title = object
+                .get(if record_type == "ai-title" {
+                    "aiTitle"
+                } else {
+                    "customTitle"
+                })
+                .and_then(Value::as_str)
+                .map(str::trim)
+                .filter(|title| !title.is_empty());
+            if let Some(title) = title {
+                drafts.push(self.draft(
+                    stream_id,
+                    &thread_id,
+                    parent_tool_call,
+                    UpdateSemantics::Snapshot,
+                    HarnessEventPayloadV1::SessionTitle(SessionTitle {
+                        title: title.into(),
+                    }),
+                ));
+            }
+            return Ok(drafts);
+        }
+
         match record_type {
-            "system" if string(object, "subtype") == Some("init") => {
+            "system" if agent_id.is_none() && string(object, "subtype") == Some("init") => {
                 let conversation_id = string(object, "session_id")
                     .or_else(|| string(object, "uuid"))
                     .unwrap_or(self.context.root_thread_id.as_str())
