@@ -467,6 +467,37 @@ describe("TasksPage", () => {
     expect(screen.queryByText("Old done")).not.toBeInTheDocument();
   });
 
+  it.each([2, 0])(
+    "shows the recent task count in both View options badges when %i tasks are recent",
+    async (recentCount) => {
+      const user = userEvent.setup();
+      const now = Date.now();
+      const hourMs = 60 * 60 * 1000;
+      mockTasks = [0, 1, 2].map((index) =>
+        createMockTask({
+          id: `90000000-0000-0000-0000-00000000000${index}`,
+          updated_at: new Date(
+            now - (index < recentCount ? 1 : 48) * hourMs
+          ).toISOString(),
+        })
+      );
+      render(<TasksPageWithHeader />);
+
+      const trigger = screen.getByRole("button", { name: "View options" });
+      expect(trigger.textContent).toBe(recentCount ? String(recentCount) : "");
+
+      await user.click(trigger);
+      const item = screen.getByRole("menuitemcheckbox", {
+        name: "Updated in last 24h",
+      });
+      expect(item.textContent).toBe(
+        recentCount
+          ? `Updated in last 24h${recentCount}`
+          : "Updated in last 24h"
+      );
+    }
+  );
+
   it("opens the command palette scoped to tasks from the search button", () => {
     mockTasks = [];
     useCommandPaletteStore.setState({ open: false, scope: "all" });
