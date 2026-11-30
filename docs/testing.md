@@ -390,7 +390,7 @@ python3 scripts/acceptance.py gui
 GUI_ACCEPTANCE_PODMAN_ONLY=1 python3 scripts/acceptance.py gui
 ```
 
-`local_backend_podman.feature` invokes real Tauri commands to provision a stack,
+The `local_backend_podman_*.feature` files invoke real Tauri commands to provision a stack,
 authenticate with saved GUI settings, restart the application, and reopen the saved
 installation. It checks loopback reachability and refusal of non-loopback TCP
 ingress. A combined setup scenario provisions a fresh self-hosted backend,
@@ -499,6 +499,21 @@ python3 scripts/acceptance.py gui          # One suite
 GUI_ACCEPTANCE_SCREENSHOTS=all python3 scripts/acceptance.py gui
 python3 -m unittest discover -s scripts/tests -p test_acceptance_runner.py
 ```
+
+GUI shards use the measured feature durations in
+`scripts/gui-feature-timings.json`. To refresh them, pass logs from successful
+Acceptance Tests runs or the `gui-timings.jsonl` files from their GUI shard
+artifacts:
+
+```bash
+gh run view <run-id> --log > acceptance.log
+python3 scripts/refresh-gui-feature-timings.py acceptance.log
+```
+
+The refresh sums median scenario durations for each complete feature. Features
+with missing or ambiguous samples use the existing work estimate on the
+millisecond scale. The initial weights come from Acceptance Tests run
+`45976759580`.
 
 The runner creates a unique Compose project for every invocation and always
 tears it down, including its database and temporary GUI node_modules volume.

@@ -59,7 +59,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(actual, [
             ("cli", [1, 2], [2]),
             ("daemon", [1, 2, 3, 4, 5, 6], [2, 4]),
-            ("gui", [1, 2, 3, 4, 5, 6, 7, 8], [2, 4, 8]),
+            ("gui", [1, 2, 3, 4, 5, 6, 7, 8], []),
         ])
         self.assertIn("shard: ${{ fromJSON(inputs.shards) }}", shard_job)
         self.assertIn("contains(fromJSON(inputs.homelab-shards), matrix.shard) && 'homelab' || 'ubuntu-latest'",
@@ -87,6 +87,23 @@ class RunnerTests(unittest.TestCase):
             self.assertEqual(partitions, reverse_partitions)
             self.assertLessEqual(max(loads) - min(loads), 10)
             self.assertNotEqual(partitions[0], features[::2])
+
+    def test_gui_shards_balance_measured_and_estimated_weights(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            directory = root / runner.GUI_FEATURE_DIRECTORY
+            directory.mkdir(parents=True)
+            timings = root / runner.GUI_FEATURE_TIMINGS
+            timings.parent.mkdir()
+            timings.write_text(json.dumps({"a.feature": 30_000, "b.feature": 15_000}))
+            for name in ("a", "b", "c"):
+                (directory / f"{name}.feature").write_text(
+                    "Feature: fixture\nScenario: fixture\n" + "  Then fixture\n" * 25
+                )
+
+            with patch.object(runner, "ROOT", root):
+                self.assertEqual(runner.shard_features("gui", 1, 2)[1], ["a.feature"])
+                self.assertEqual(runner.shard_features("gui", 2, 2)[1], ["b.feature", "c.feature"])
 
     def test_work_estimate_accounts_for_steps_scenarios_and_example_rows(self):
         with tempfile.TemporaryDirectory() as tmp:

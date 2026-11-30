@@ -22,6 +22,10 @@ CACHE_TYPES = ("cargo", "target", "rustup", "npm")
 DOCKERFILES = {"cli": "test-runner.Dockerfile", "gui": "gui-test-runner.Dockerfile",
                "daemon": "daemon-test-runner.Dockerfile"}
 IMAGE_REGISTRY = "ghcr.io/camonz"
+GUI_FEATURE_DIRECTORY = Path("crates/gui-acceptance/tests/features")
+GUI_FEATURE_TIMINGS = Path("scripts/gui-feature-timings.json")
+# Approximate milliseconds per work-estimate point in the measured GUI baseline.
+GUI_ESTIMATE_UNIT_MS = 450
 
 
 def cache_key(value):
@@ -56,8 +60,14 @@ def feature_weight(path):
     return max(1, weight)
 
 
-def balanced_partitions(features, count):
-    weighted = [(feature_weight(path), path) for path in features]
+def balanced_partitions(features, count, measured_ms=None):
+    if measured_ms is None:
+        weighted = [(feature_weight(path), path) for path in features]
+    else:
+        weighted = [
+            (measured_ms[path] if path in measured_ms else feature_weight(path) * GUI_ESTIMATE_UNIT_MS, path)
+            for path in features
+        ]
     ordered = sorted(weighted, key=lambda item: (-item[0], item[1]))
     partitions = [[] for _ in range(count)]
     loads = [0] * count
@@ -85,9 +95,13 @@ def shard_features(suite, index, count):
     if count > len(features):
         raise ValueError("empty acceptance shard; reduce shard count")
 
-    if suite in ("gui", "daemon"):
-        partitions = balanced_partitions(features, count)
-        selected = partitions[index - 1]
+    if suite == "gui":
+        timing_file = ROOT / GUI_FEATURE_TIMINGS
+        timings = json.loads(timing_file.read_text()) if timing_file.exists() else {}
+        measured_ms = {directory / name: duration for name, duration in timings.items()}
+        selected = balanced_partitions(features, count, measured_ms)[index - 1]
+    elif suite == "daemon":
+        selected = balanced_partitions(features, count)[index - 1]
     else:
         selected = features[index - 1::count]
 
