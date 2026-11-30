@@ -33,7 +33,9 @@ export function SemanticLabelRow({
   const panelId = useId();
   const details = useRef<HTMLDivElement>(null);
   useEffect(() => details.current?.focus({ preventScroll: true }), []);
-  const namedEdit = chips.some((chip) => "declaration" in chip && chip.declaration);
+  const namedEdit = chips.some(
+    (chip) => "declaration" in chip && chip.declaration
+  );
   const scope = namedEdit ? undefined : label.scope.at(-1);
   const showFacts = label.facts.length > 0;
   const showLabel = !!scope || label.test || chips.length > 0 || showFacts;
@@ -59,7 +61,8 @@ export function SemanticLabelRow({
               {scope && (
                 <span className="semantic-scope-segment">
                   <span className="semantic-scope-keyword">
-                    {label.inScope && "In "}{scope.keyword}
+                    {label.inScope && "In "}
+                    {scope.keyword}
                   </span>{" "}
                   {scope.name}
                 </span>
@@ -79,7 +82,10 @@ export function SemanticLabelRow({
                 {chipText(chip)} ↗
               </button>
             ) : (
-              <span key={index} className={`semantic-chip semantic-chip--${chip.kind}`}>
+              <span
+                key={index}
+                className={`semantic-chip semantic-chip--${chip.kind}`}
+              >
                 {chipText(chip)}
               </span>
             )
@@ -133,12 +139,18 @@ function RelatedLinks({
     </button>
   );
   return (
-    <div className="semantic-relations" aria-label="Related changed symbols" role="group">
+    <div
+      className="semantic-relations"
+      aria-label="Related changed symbols"
+      role="group"
+    >
       {linkButton(links[0])}
       {links.length > 1 && (
         <details>
           <summary>{links.length - 1} more</summary>
-          <div className="semantic-relations-list">{links.slice(1).map(linkButton)}</div>
+          <div className="semantic-relations-list">
+            {links.slice(1).map(linkButton)}
+          </div>
         </details>
       )}
     </div>
@@ -176,7 +188,9 @@ function FactPanel({
         <section key={index} className="semantic-facts-section">
           {sections.length > 1 && section.owner && (
             <h4 className="semantic-facts-owner">
-              <span className="semantic-scope-keyword">{section.owner.keyword}</span>{" "}
+              <span className="semantic-scope-keyword">
+                {section.owner.keyword}
+              </span>{" "}
               {section.owner.name}
             </h4>
           )}
@@ -221,12 +235,20 @@ export function FormattingBadge({
  * The file header's count of declarations added, removed, renamed and
  * moved, e.g. `2 added · 1 renamed`; each one is listed in the tooltip.
  */
-export function DeclarationCounts({ summary }: { summary: DeclarationSummary }): ReactNode {
+export function DeclarationCounts({
+  summary,
+}: {
+  summary: DeclarationSummary;
+}): ReactNode {
   const counts = summaryCounts(summary);
   if (!counts) return null;
   const detail = summaryDetail(summary);
   return (
-    <span className="changes-declarations" title={detail} aria-label={`Declarations: ${detail}`}>
+    <span
+      className="changes-declarations"
+      title={detail}
+      aria-label={`Declarations: ${detail}`}
+    >
       {counts}
     </span>
   );

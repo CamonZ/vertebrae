@@ -18,12 +18,15 @@ export function ChangesSummary({
   viewedCount,
   prNumber = null,
   reading = null,
+  localWork = null,
 }: {
   data: Changes;
   viewedCount: number;
   /** The linked PR whose changes these are. */
   prNumber?: number | null;
   reading?: ChangesReading | null;
+  /** What the PR head lacks of the shown work, said on hover. */
+  localWork?: string | null;
 }) {
   const fileCount = data.files.length;
   return (
@@ -45,7 +48,7 @@ export function ChangesSummary({
           </span>
         )}
       </div>
-      <span className="changes-summary-note">
+      <span className="changes-summary-note" title={localWork ?? undefined}>
         {prNumber !== null
           ? data.comparison.working_tree
             ? `PR #${prNumber} against its base · includes your working tree`

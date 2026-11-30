@@ -89,7 +89,8 @@ pub(crate) use harness::{
     LocalChatHarnessCatalog, LocalChatHarnessInfo, LocalChatHarnessKind, LocalChatModelOption,
     LocalChatPermissionModeOption, LocalChatPersonalityOption, LocalChatProviderInfo,
     LocalChatProviderSelection, LocalChatReasoningEffortOption, LocalChatRuntime,
-    LocalChatSessionError, LocalChatSpeedTierOption, LocalChatTurnSettings,
+    LocalChatSessionError, LocalChatSpeedTierOption, LocalChatTurnSettings, RunActivity,
+    RunProgress, RunProgressSink, RunStop, StructuredRunInput,
 };
 pub(crate) use harnesses::claude::ClaudeStartupCapabilities;
 pub(crate) use manager::LocalChatSessionManager;

@@ -658,6 +658,15 @@ export function ChatWindow({
       : chat.session
         ? savedPrOf(chat.session)
         : null;
+  const storyTicketId =
+    (association.record.entityLevel ?? "ticket") === "ticket"
+      ? association.record.ticketId
+      : null;
+  const projectPath = chat.session?.projectPath ?? null;
+  const storyTicket = useMemo(
+    () => ({ ticketId: storyTicketId ?? null, projectPath }),
+    [storyTicketId, projectPath]
+  );
   const threadWrites = useThreadWritesStore(discussionKey);
   const githubWrites = useGithubWritesValue(
     threadWrites,
@@ -830,6 +839,7 @@ export function ChatWindow({
                   key={`${sessionId}:${worktreePath}`}
                   worktreePath={worktreePath}
                   prBranch={worktreePath === prWorktree ? prBranch : null}
+                  storyTicket={storyTicket}
                   sessionId={sessionId}
                   onChangesLoaded={
                     worktreePath === evidenceCheckout

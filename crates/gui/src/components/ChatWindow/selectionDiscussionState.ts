@@ -13,6 +13,7 @@ import {
   type ThreadAnchor,
 } from "./selectionDiscussions";
 import type { ReviewAnchorLocation } from "../../bindings";
+import type { DiscussionModelChoice } from "../../utils/inlineDiscussionModel";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
 import type { PlacedThread } from "./workspace/githubReview/model";
 
@@ -116,10 +117,14 @@ export const SelectionDiscussionContext = createContext<DiscussionValue | null>(
   null
 );
 
-export const SelectionDiscussionModelContext = createContext<{
-  label: string;
-  error: string | null;
-} | null>(null);
+/**
+ * The discussion model, loaded once something needs it: a discussion, or
+ * a caller that asks with `want` (a review story).
+ */
+export type DiscussionModelValue = DiscussionModelChoice & { want(): void };
+
+export const SelectionDiscussionModelContext =
+  createContext<DiscussionModelValue | null>(null);
 
 /** What the header's Discussions toggle and the switcher count show. */
 export function useDiscussionSummary(): { count: number; alert: boolean } {

@@ -1,5 +1,6 @@
-/* The hunk walk: the step's place and reviewed count, its diff, then the
-   moves. The header and footer are quiet rows; the diff takes the height. */
+/* The hunk walk: what is said about the step, its diff, then the moves
+   with its place. The header and footer are quiet; the diff takes the
+   height. */
 .hunk-walk {
   display: flex;
   flex: 1;
@@ -9,11 +10,12 @@
   min-width: 0;
 }
 
+/* Groups stacked with room between them: the controls, what a story says
+   around the step, then what it says of the step. */
 .hunk-walk-header {
   display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: 4px 12px;
+  flex-direction: column;
+  gap: 12px;
   padding: 0 4px;
 }
 
@@ -24,33 +26,24 @@
   color: var(--color-fg-soft);
 }
 
-.hunk-walk-title {
+/* Between the moves: where the walk is, then the reviewed mark. */
+.hunk-walk-progress {
   display: flex;
-  align-items: baseline;
-  gap: 8px;
-  min-width: 0;
-  margin: 0;
-  font: 600 var(--text-content) / 1.4 var(--font-sans);
-  color: var(--color-fg);
+  align-items: center;
+  gap: 4px 12px;
 }
 
-.hunk-walk-range,
-.hunk-walk-title .changes-file-added,
-.hunk-walk-title .changes-file-deleted {
+/* A step's +/−, beside its file's name in the step's diff. */
+.changes-step-totals {
+  display: inline-flex;
+  gap: 6px;
   font: 500 var(--text-meta) / 1.4 var(--font-mono);
   font-variant-numeric: tabular-nums;
 }
 
-.hunk-walk-range {
-  color: var(--color-fg-soft);
-}
-
-.hunk-walk-reviewed {
-  color: var(--color-ok);
-}
-
 .hunk-walk-footer {
   display: flex;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
 }

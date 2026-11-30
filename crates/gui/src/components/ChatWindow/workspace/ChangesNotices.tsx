@@ -3,8 +3,8 @@ import { localWorkText } from "./changesQuery";
 import type { LoadState } from "./useWorktreeChangesLoad";
 
 /**
- * The notices above the diff: what the comparison includes, which of it
- * the PR head lacks, and what is unavailable. The PR view compares against
+ * The notices above the diff: what the comparison includes (and, on
+ * hover, which of it the PR head lacks), and what is unavailable. The PR view compares against
  * the PR's own base, so the worktree selects' notices do not apply to it.
  */
 export function ChangesNotices({
@@ -53,13 +53,11 @@ export function ChangesNotices({
           viewedCount={viewedCount}
           prNumber={prNumber}
           reading={reading}
+          localWork={
+            leftOut &&
+            `${leftOut} Their lines are tagged Local: teal for additions, violet for removals.`
+          }
         />
-      )}
-      {leftOut && (
-        <p role="status" className="changes-notice">
-          {leftOut} Their lines are tagged Local: teal for additions, violet for
-          removals.
-        </p>
       )}
       {watchError && (
         <p role="status" className="changes-notice">

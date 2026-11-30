@@ -1,0 +1,345 @@
+/* The review story in the hunk walk: its controls above the step, then
+   what the story says about the step. The why line reads as the step's
+   lead; everything else is quiet. */
+.review-story-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 10px;
+  width: 100%;
+}
+
+.review-story-save {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.review-story-save input {
+  width: 14ch;
+  height: 26px;
+}
+
+.review-story-note,
+.review-story-count {
+  margin: 0;
+  font: 400 var(--text-secondary) / 1.5 var(--font-sans);
+  color: var(--color-fg-soft);
+}
+
+.review-story-provenance {
+  margin-left: auto;
+}
+
+.review-story-note:empty {
+  display: none;
+}
+
+.review-story-count {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.review-story-error {
+  margin: 0;
+  font: 400 var(--text-secondary) / 1.5 var(--font-sans);
+  color: var(--color-err);
+}
+
+.review-story-lead {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  width: 100%;
+}
+
+.review-story-about summary {
+  cursor: pointer;
+  font: 500 var(--text-secondary) / 1.5 var(--font-sans);
+  color: var(--color-fg-mute);
+}
+
+.review-story-about .review-story-prose {
+  margin-top: 4px;
+  max-width: 72ch;
+  color: var(--color-fg);
+}
+
+.review-story-where {
+  font: 500 var(--text-meta) / 1.4 var(--font-sans);
+  color: var(--color-fg-mute);
+}
+
+.review-story-summary {
+  margin: 4px 0 0 18px;
+  max-width: 80ch;
+  font: 400 var(--text-secondary) / 1.5 var(--font-sans);
+  color: var(--color-fg-soft);
+}
+
+/* The chapter: one line (where, title, the step's place in it) that opens
+   to its summary. */
+.review-story-chapter {
+  padding: 4px 10px;
+  border-left: 2px solid var(--color-accent);
+  background: var(--color-bg-1);
+  border-radius: 0 var(--radius-sm) var(--radius-sm) 0;
+}
+
+.review-story-chapter[data-kind="unplaced"],
+.review-story-chapter[data-kind="new"] {
+  border-left-color: var(--color-line-strong);
+}
+
+.review-story-chapter > summary {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  cursor: pointer;
+}
+
+.review-story-chapter > summary::before {
+  content: "▸";
+  width: 10px;
+  color: var(--color-fg-mute);
+}
+
+.review-story-chapter[open] > summary::before {
+  content: "▾";
+}
+
+.review-story-chapter > summary::-webkit-details-marker {
+  display: none;
+}
+
+.review-story-chapter-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 600 var(--text-content) / 1.4 var(--font-sans);
+  color: var(--color-fg);
+}
+
+.review-story-place {
+  margin-left: auto;
+  flex-shrink: 0;
+  font-variant-numeric: tabular-nums;
+}
+
+/* The step's why, read under its file row: body text, not a heading. */
+.review-story-why {
+  max-width: 80ch;
+  color: var(--color-fg);
+}
+
+/* What the story wrote, as markdown: compact, its blocks spaced as prose. */
+.review-story-prose .markdown-content > :first-child {
+  margin-top: 0;
+}
+
+.review-story-prose .markdown-content > :last-child {
+  margin-bottom: 0;
+}
+
+.review-story-prose .markdown-content :is(p, ul, ol, blockquote, pre) {
+  margin: 6px 0 0;
+}
+
+.review-story-prose .markdown-content :is(ul, ol) {
+  padding-left: 20px;
+}
+
+.review-story-summary .markdown-content :is(p, li) {
+  font-size: var(--text-secondary);
+  color: var(--color-fg-soft);
+}
+
+/* A tag before the why: its code changed since the why was written. */
+.review-story-changed {
+  display: inline-block;
+  margin-bottom: 4px;
+  padding: 0 6px;
+  background: var(--color-warn-wash);
+  border-radius: var(--radius-sm);
+  font: 500 var(--text-meta) / 1.5 var(--font-sans);
+  color: var(--color-warn-fg);
+  white-space: nowrap;
+}
+
+/* While the model writes: what it was given, how long it has taken and
+   what it is doing now, on one line that truncates the activity. */
+.review-story-status {
+  flex-basis: 100%;
+  min-width: 0;
+}
+
+.review-story-status:empty {
+  display: none;
+}
+
+.review-story-progress {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font: 400 var(--text-secondary) / 1.5 var(--font-sans);
+  color: var(--color-fg-soft);
+}
+
+.review-story-progress-spinner {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  color: var(--color-accent);
+}
+
+.review-story-progress-what {
+  flex: none;
+  color: var(--color-fg);
+}
+
+.review-story-progress-now {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-mono);
+  color: var(--color-fg-mute);
+}
+
+/* The sidebar's queue in the story's order. The outline (the story's
+   progress and its chapters) stays in view above; the current chapter's
+   hunks scroll below it, under their files, each a range and its why.
+   The current chapter and hunk take the shared selected-row treatment. */
+.story-queue-panel {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-height: 0;
+  outline: none;
+}
+
+.story-queue-outline {
+  flex: none;
+  max-height: 45%;
+  overflow-y: auto;
+  padding-bottom: 6px;
+  border-bottom: 1px solid var(--color-line);
+}
+
+.story-queue-summary {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  margin: 0;
+  padding: 2px 10px 4px;
+  font: 500 var(--text-secondary) / 1.4 var(--font-sans);
+  color: var(--color-fg-mute);
+}
+
+.story-queue,
+.story-queue-files,
+.story-queue-hunks {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.story-queue-chapter,
+.story-queue-hunk {
+  display: flex;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  color: var(--color-fg-soft);
+  cursor: pointer;
+}
+
+.story-queue-chapter {
+  align-items: baseline;
+  padding: 4px 10px;
+  font: 400 var(--text-secondary) / 1.4 var(--font-sans);
+}
+
+.story-queue-chapter:hover,
+.story-queue-hunk:hover {
+  background: var(--color-bg-hover);
+  color: var(--color-fg);
+}
+
+/* Selected keeps its look under the pointer. */
+.story-queue-chapter[aria-current="true"],
+.story-queue-hunk[aria-current="step"] {
+  background: var(--color-selection);
+  box-shadow: inset 3px 0 0 var(--color-accent);
+  color: var(--color-fg);
+}
+
+.story-queue-chapter[aria-current="true"] .story-queue-name {
+  font-weight: 500;
+}
+
+[data-kind="unplaced"] > .story-queue-chapter .story-queue-name,
+[data-kind="new"] > .story-queue-chapter .story-queue-name {
+  font-style: italic;
+}
+
+.story-queue-number,
+.story-queue-count,
+.story-queue-range {
+  flex: none;
+  font: 500 var(--text-meta) / 1.4 var(--font-mono);
+  font-variant-numeric: tabular-nums;
+  color: var(--color-fg-mute);
+}
+
+.story-queue-number {
+  width: 1.5ch;
+  text-align: right;
+}
+
+/* Two lines of a long title, the rest in its tooltip. */
+.story-queue-name {
+  display: -webkit-box;
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+}
+
+.story-queue-files {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  padding: 2px 0 10px;
+}
+
+.story-queue-file {
+  overflow: hidden;
+  margin: 0;
+  padding: 8px 10px 2px 30px;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 var(--text-meta) / 1.4 var(--font-mono);
+  color: var(--color-fg-soft);
+}
+
+.story-queue-hunk {
+  align-items: baseline;
+  gap: 6px;
+  min-height: 24px;
+  padding: 3px 10px 3px 16px;
+}
+
+/* Two lines of the why, so a narrow sidebar still says what each hunk
+   does; the rest is in the row's tooltip. */
+.story-queue-why {
+  display: -webkit-box;
+  min-width: 0;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  font: 400 var(--text-meta) / 1.4 var(--font-sans);
+}

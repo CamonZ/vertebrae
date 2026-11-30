@@ -90,7 +90,7 @@ async fn save_chat_diagram(
     body: String,
     ticket_id: String,
 ) -> Result<Artifact, CommandError> {
-    use vertebrae_core::{CreateArtifactInput, Level};
+    use vertebrae_core::CreateArtifactInput;
 
     // Keep the service and attachment target in one project snapshot. Project
     // switching takes these locks in the same order.
@@ -102,20 +102,7 @@ async fn save_chat_diagram(
     let client = client
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
-    let ticket = service.tasks().get_task_without_lookups(&ticket_id).await?;
-    if ticket.level != Level::Ticket
-        || ticket
-            .project_id
-            .as_deref()
-            .is_some_and(|id| id != client.project_id())
-    {
-        return Err(CommandError {
-            message: format!(
-                "{} must be saved to a ticket in the active project.",
-                kind.noun()
-            ),
-        });
-    }
+    require_active_ticket(service, client, &ticket_id, kind.noun()).await?;
     let (filename, metadata) = kind.presentation(&body);
     let input = CreateArtifactInput::new(filename, body)
         .with_subject("task", ticket_id)
@@ -127,6 +114,27 @@ async fn save_chat_diagram(
         .await
         .map(Into::into)
         .map_err(Into::into)
+}
+
+/// Refuse to attach `what` anywhere but a ticket of the active project.
+pub(crate) async fn require_active_ticket(
+    service: &VertebraeServices,
+    client: &vertebrae_sacrum_client::GraphqlClient,
+    ticket_id: &str,
+    what: &str,
+) -> Result<(), CommandError> {
+    let ticket = service.tasks().get_task_without_lookups(ticket_id).await?;
+    if ticket.level != vertebrae_core::Level::Ticket
+        || ticket
+            .project_id
+            .as_deref()
+            .is_some_and(|id| id != client.project_id())
+    {
+        return Err(CommandError {
+            message: format!("{what} must be saved to a ticket in the active project."),
+        });
+    }
+    Ok(())
 }
 
 /// List artifact files attached to one task.

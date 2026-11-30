@@ -328,8 +328,10 @@ pub async fn get_worktree_published_head(
 }
 
 mod pr_changes;
+mod review_story;
 mod review_threads;
 pub use pr_changes::*;
+pub use review_story::*;
 pub use review_threads::*;
 
 #[cfg(test)]

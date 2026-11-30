@@ -7,7 +7,9 @@ use vertebrae_harness_core::{
 };
 
 use super::*;
-use crate::local_chat::{HarnessCreateSessionInput, LocalChatHarnessInfo, LocalChatModelOption};
+use crate::local_chat::{
+    HarnessCreateSessionInput, LocalChatHarnessInfo, LocalChatModelOption, RunStop,
+};
 
 // Test-only call log; boxing the create input would only obscure assertions.
 #[allow(clippy::large_enum_variant)]
@@ -154,6 +156,15 @@ impl LocalChatHarness for MockHarness {
 
     async fn has_session(&self, _backend_session_id: &str) -> bool {
         true
+    }
+
+    /// Runs until stopped.
+    async fn run_structured(
+        &self,
+        input: StructuredRunInput,
+    ) -> Result<serde_json::Value, LocalChatSessionError> {
+        input.stop.stopped().await;
+        Err(LocalChatSessionError::RunStopped {})
     }
 }
 
@@ -1109,4 +1120,81 @@ async fn create_rejects_an_invalid_chat_session_id() {
     }
     assert!(calls.lock().unwrap().is_empty());
     assert!(!manager.has_session("backend-invalid").await);
+}
+
+fn structured_input() -> StructuredRunInput {
+    StructuredRunInput {
+        working_dir: "/tmp/project".into(),
+        provider: None,
+        model_id: None,
+        reasoning_effort: None,
+        instructions: String::new(),
+        prompt: "tell".to_string(),
+        output_schema: serde_json::json!({}),
+        timeout: std::time::Duration::from_secs(60),
+        progress: Default::default(),
+        stop: RunStop::default(),
+    }
+}
+
+/// Starts a structured run asked as `request_id` and waits until it is known.
+async fn running(
+    manager: &Arc<LocalChatSessionManager>,
+    request_id: &'static str,
+) -> tokio::task::JoinHandle<Result<serde_json::Value, LocalChatSessionError>> {
+    let run = tokio::spawn({
+        let manager = manager.clone();
+        async move {
+            manager
+                .run_structured(
+                    request_id,
+                    LocalChatHarnessKind::Claude,
+                    None,
+                    structured_input(),
+                )
+                .await
+        }
+    });
+    while !manager
+        .structured_runs
+        .lock()
+        .unwrap()
+        .contains_key(request_id)
+    {
+        tokio::task::yield_now().await;
+    }
+    run
+}
+
+#[tokio::test]
+async fn a_structured_run_stops_by_its_request_and_is_then_forgotten() {
+    let manager = Arc::new(LocalChatSessionManager::with_harnesses_for_tests(vec![
+        Arc::new(MockHarness::new(LocalChatHarnessKind::Claude)),
+    ]));
+    assert!(!manager.stop_structured_run("unknown"));
+    let run = running(&manager, "story-1").await;
+    assert!(!manager.stop_structured_run("story-2"));
+    assert!(manager.stop_structured_run("story-1"));
+    assert!(matches!(
+        run.await.unwrap(),
+        Err(LocalChatSessionError::RunStopped {})
+    ));
+    assert!(!manager.stop_structured_run("story-1"));
+}
+
+#[tokio::test]
+async fn closing_every_session_stops_structured_runs() {
+    let manager = Arc::new(LocalChatSessionManager::with_harnesses_for_tests(vec![
+        Arc::new(MockHarness::new(LocalChatHarnessKind::Claude)),
+    ]));
+    let first = running(&manager, "story-1").await;
+    let second = running(&manager, "story-2").await;
+    manager.close_all_sessions().await;
+    for run in [first, second] {
+        assert!(matches!(
+            run.await.unwrap(),
+            Err(LocalChatSessionError::RunStopped {})
+        ));
+    }
+    assert!(manager.structured_runs.lock().unwrap().is_empty());
 }

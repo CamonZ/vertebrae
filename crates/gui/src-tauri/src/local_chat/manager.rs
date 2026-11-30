@@ -20,7 +20,7 @@ use crate::local_chat::{
     CreateLocalChatSessionInput, LocalChatAnnotationStore, LocalChatHarness,
     LocalChatHarnessCatalog, LocalChatHarnessInfo, LocalChatHarnessKind, LocalChatModelOption,
     LocalChatProviderInfo, LocalChatProviderSelection, LocalChatRuntime, LocalChatSessionError,
-    LocalChatTurnSettings,
+    LocalChatTurnSettings, RunStop, StructuredRunInput,
 };
 
 pub struct LocalChatSessionManager {
@@ -34,6 +34,8 @@ pub struct LocalChatSessionManager {
     annotation_store: Option<LocalChatAnnotationStore>,
     recorder_config: RecorderConfig,
     recordings: std::sync::Mutex<HashMap<String, RuntimeRecording>>,
+    /// Structured runs in flight, by their caller's request id.
+    structured_runs: std::sync::Mutex<HashMap<String, RunStop>>,
 }
 
 /// What the manager knows about a live runtime beyond its harness: the
@@ -42,6 +44,47 @@ struct RuntimeRecording {
     chat_session_id: String,
     project_root: Option<String>,
     tap: RecordingTap,
+}
+
+/// A structured run known by its request id while it runs: it is forgotten
+/// when this drops (the run ended or its caller went away), unless a newer
+/// run took the id.
+struct RegisteredRun<'a> {
+    runs: &'a std::sync::Mutex<HashMap<String, RunStop>>,
+    request_id: String,
+    stop: RunStop,
+}
+
+impl<'a> RegisteredRun<'a> {
+    fn new(
+        runs: &'a std::sync::Mutex<HashMap<String, RunStop>>,
+        request_id: &str,
+        stop: &RunStop,
+    ) -> Self {
+        runs.lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .insert(request_id.to_string(), stop.clone());
+        Self {
+            runs,
+            request_id: request_id.to_string(),
+            stop: stop.clone(),
+        }
+    }
+}
+
+impl Drop for RegisteredRun<'_> {
+    fn drop(&mut self) {
+        let mut runs = self
+            .runs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if runs
+            .get(&self.request_id)
+            .is_some_and(|stop| stop.same(&self.stop))
+        {
+            runs.remove(&self.request_id);
+        }
+    }
 }
 
 const LOCAL_CHAT_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
@@ -174,6 +217,7 @@ impl LocalChatSessionManager {
             annotation_store: None,
             recorder_config: RecorderConfig::default(),
             recordings: std::sync::Mutex::new(HashMap::new()),
+            structured_runs: std::sync::Mutex::new(HashMap::new()),
         }
     }
 
@@ -597,6 +641,54 @@ impl LocalChatSessionManager {
         result
     }
 
+    /// One read-only structured run with a chat's harness and provider,
+    /// outside any session: the provider is resolved as a new chat's is.
+    /// The run is known by `request_id` while it runs, so it can be stopped
+    /// ([`Self::stop_structured_run`]); closing every session (a project
+    /// switch, shutdown) stops it too. Only its setup holds the lifecycle
+    /// gate, so a long run never holds up a switch or shutdown.
+    pub(crate) async fn run_structured(
+        &self,
+        request_id: &str,
+        harness_kind: LocalChatHarnessKind,
+        provider_id: Option<&str>,
+        input: StructuredRunInput,
+    ) -> Result<serde_json::Value, LocalChatSessionError> {
+        let (harness, input, _registered) = {
+            let _lifecycle = self.lifecycle_gate.read().await;
+            if self.shutdown_started.load(Ordering::Acquire) {
+                return Err(LocalChatSessionError::StartFailed(
+                    "cannot run a model while the application is shutting down".into(),
+                ));
+            }
+            let provider = self.provider_selection(harness_kind, provider_id).await?;
+            let harness = self.harness(harness_kind)?;
+            let info = harness.info().await;
+            if !info.available {
+                return Err(LocalChatSessionError::UnavailableHarness {
+                    harness: harness_kind,
+                    reason: info.unavailable_reason,
+                });
+            }
+            let registered = RegisteredRun::new(&self.structured_runs, request_id, &input.stop);
+            (
+                harness,
+                StructuredRunInput { provider, ..input },
+                registered,
+            )
+        };
+        harness.run_structured(input).await
+    }
+
+    /// Stop the structured run asked as `request_id`; false when none runs.
+    pub(crate) fn stop_structured_run(&self, request_id: &str) -> bool {
+        let runs = self
+            .structured_runs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        runs.get(request_id).map(RunStop::stop).is_some()
+    }
+
     pub async fn has_session(&self, backend_session_id: &str) -> bool {
         let _lifecycle = self.lifecycle_gate.read().await;
         let Ok(harness_kind) = self.registry_harness(backend_session_id).await else {
@@ -642,6 +734,14 @@ impl LocalChatSessionManager {
     }
 
     async fn close_all_sessions_locked(&self, permission_message: &str) {
+        for stop in self
+            .structured_runs
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .values()
+        {
+            stop.stop();
+        }
         let session_entries = self
             .session_registry
             .read()

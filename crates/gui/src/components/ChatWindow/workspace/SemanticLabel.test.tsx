@@ -18,7 +18,9 @@ const lock: Fact = {
 const label = (facts: FactGroup[], test = false): SemanticLabel => ({
   side: "additions",
   lineNumber: 3,
-  scope: [{ kind: "function", keyword: "fn", name: "diff", old_line: 1, new_line: 1 }],
+  scope: [
+    { kind: "function", keyword: "fn", name: "diff", old_line: 1, new_line: 1 },
+  ],
   chips: [{ kind: "changed" }],
   facts,
   test,
@@ -49,9 +51,11 @@ describe("SemanticLabelRow", () => {
     fireEvent.click(more);
     const panel = screen.getByRole("region", { name: "Facts" });
     expect(panel).toHaveFocus();
-    expect(within(panel).getAllByRole("listitem").map((item) => item.textContent)).toEqual(
-      ["+ if language != Language::Rust"]
-    );
+    expect(
+      within(panel)
+        .getAllByRole("listitem")
+        .map((item) => item.textContent)
+    ).toEqual(["+ if language != Language::Rust"]);
     fireEvent.keyDown(panel, { key: "Escape" });
     expect(screen.queryByRole("region", { name: "Facts" })).toBeNull();
     expect(more).toHaveFocus();
@@ -60,7 +64,10 @@ describe("SemanticLabelRow", () => {
   it("groups an added declaration's facts in the disclosure", () => {
     const calls = [call("a"), call("b"), call("c")];
     render(
-      <SemanticLabelRow label={label([group([...calls, lock], true, 1)])} onJump={vi.fn()} />
+      <SemanticLabelRow
+        label={label([group([...calls, lock], true, 1)])}
+        onJump={vi.fn()}
+      />
     );
     fireEvent.click(screen.getByRole("button", { name: "Facts" }));
     const panel = screen.getByRole("region", { name: "Facts" });
@@ -70,9 +77,13 @@ describe("SemanticLabelRow", () => {
   });
 
   it("tags test code on the scope and shows no fact chips without facts", () => {
-    const { container } = render(<SemanticLabelRow label={label([], true)} onJump={vi.fn()} />);
+    const { container } = render(
+      <SemanticLabelRow label={label([], true)} onJump={vi.fn()} />
+    );
     expect(screen.queryByRole("button")).toBeNull();
-    expect(container.querySelector(".semantic-scope")?.textContent).toBe("fn difftest");
+    expect(container.querySelector(".semantic-scope")?.textContent).toBe(
+      "fn difftest"
+    );
     expect(screen.queryByText("changed")).toBeNull();
   });
 });
@@ -90,7 +101,9 @@ it("keeps a single-line edit quiet while exposing facts and related hunks", () =
   );
   expect(screen.queryByText("changed")).toBeNull();
   expect(container).not.toHaveTextContent("CACHE.lock");
-  fireEvent.click(screen.getByRole("button", { name: "Calls retry (added) ↗" }));
+  fireEvent.click(
+    screen.getByRole("button", { name: "Calls retry (added) ↗" })
+  );
   expect(jump).toHaveBeenCalledWith(location);
   fireEvent.click(screen.getByRole("button", { name: "Facts" }));
   const panel = screen.getByRole("region", { name: "Facts" });
@@ -105,7 +118,9 @@ it("omits an empty row for a self-explanatory single-line addition", () => {
         ...label([]),
         singleLine: true,
         scope: [],
-        chips: [{ kind: "added", declaration: { keyword: "const", name: "LIMIT" } }],
+        chips: [
+          { kind: "added", declaration: { keyword: "const", name: "LIMIT" } },
+        ],
       }}
       onJump={vi.fn()}
     />

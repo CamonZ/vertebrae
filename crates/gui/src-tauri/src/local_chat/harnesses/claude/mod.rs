@@ -201,6 +201,13 @@ impl LocalChatHarness for ClaudeLocalChatHarness {
     async fn has_session(&self, backend_session_id: &str) -> bool {
         self.runtime.has_session(backend_session_id).await
     }
+
+    async fn run_structured(
+        &self,
+        input: crate::local_chat::StructuredRunInput,
+    ) -> Result<serde_json::Value, LocalChatSessionError> {
+        self.runtime.run_structured(input).await
+    }
 }
 
 #[cfg(test)]

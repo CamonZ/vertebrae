@@ -1571,6 +1571,90 @@ async loadPrChanges(worktreePath: string, branch: string, pr: PublishedPr) : Pro
 }
 },
 /**
+ * Ask the discussion model for a story of every hunk in `request`.
+ */
+async generateReviewStory(request: ReviewStoryRequest) : Promise<Result<ReviewStoryDraft, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("generate_review_story", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Ask the discussion model where `request`'s hunks go in `story`.
+ */
+async amendReviewStory(request: ReviewStoryRequest, story: StoryOutline) : Promise<Result<ReviewStoryAmendment, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("amend_review_story", { request, story }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The story `ticket_id` keeps for `pr`, as saved; none when it keeps none.
+ */
+async loadReviewStory(ticketId: string, pr: ReviewStoryPr) : Promise<Result<string | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_review_story", { ticketId, pr }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Keep `body` as the story `ticket_id` has for `pr`, replacing the last.
+ */
+async saveReviewStory(ticketId: string, pr: ReviewStoryPr, meta: ReviewStoryMeta, body: string) : Promise<Result<Artifact, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_review_story", { ticketId, pr, meta, body }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * The story this app keeps for `pr`: for `head`, else its newest.
+ */
+async loadLocalReviewStory(pr: ReviewStoryPr, head: string) : Promise<Result<string | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("load_local_review_story", { pr, head }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Keep `body` in this app as `pr`'s newest story, for `head`.
+ */
+async saveLocalReviewStory(pr: ReviewStoryPr, head: string, body: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("save_local_review_story", { pr, head, body }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Forget the stories this app keeps for `pr` (once a ticket keeps it).
+ */
+async forgetLocalReviewStories(pr: ReviewStoryPr) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("forget_local_review_stories", { pr }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Stop the story request `request_id` is writing or amending; false when
+ * none runs.
+ */
+async stopReviewStory(requestId: string) : Promise<boolean> {
+    return await TAURI_INVOKE("stop_review_story", { requestId });
+},
+/**
  * Semantic edits and their one-hop call relations for a comparison.
  */
 async compareChangedSymbols(worktreePath: string, comparison: ComparisonSnapshot, paths: ChangedPath[]) : Promise<Result<ChangedSymbols, CodeIntelligenceError>> {
@@ -1913,6 +1997,7 @@ localChatToolResultEvent: LocalChatToolResultEvent,
 localChatTurnStartedEvent: LocalChatTurnStartedEvent,
 notificationChangedEvent: NotificationChangedEvent,
 permissionRequestEvent: PermissionRequestEvent,
+reviewStoryProgress: ReviewStoryProgress,
 reviewThreadCatalogRecovered: ReviewThreadCatalogRecovered,
 reviewThreadCatalogRecoveryNeeded: ReviewThreadCatalogRecoveryNeeded,
 reviewThreadChanged: ReviewThreadChanged,
@@ -1952,6 +2037,7 @@ localChatToolResultEvent: "local-chat-tool-result-event",
 localChatTurnStartedEvent: "local-chat-turn-started-event",
 notificationChangedEvent: "notification-changed-event",
 permissionRequestEvent: "permission-request-event",
+reviewStoryProgress: "review-story-progress",
 reviewThreadCatalogRecovered: "review-thread-catalog-recovered",
 reviewThreadCatalogRecoveryNeeded: "review-thread-catalog-recovery-needed",
 reviewThreadChanged: "review-thread-changed",
@@ -2157,6 +2243,10 @@ export type ChangedSymbol = { id: SymbolId; change: EditKind; edits: SymbolEdit[
  */
 effects: number[] }
 export type ChangedSymbols = { symbols: ChangedSymbol[]; calls: ComparisonCall[]; provider: ProviderId; incomplete: boolean }
+/**
+ * An existing chapter an amendment may add hunks to.
+ */
+export type ChapterOutline = { title: string; summary: string }
 /**
  * A new file's text, to cut into code blocks.
  */
@@ -2417,6 +2507,19 @@ path: string;
  */
 kind: EntryKind; symlink: boolean }
 export type DirectoryListing = { path: string; entries: DirectoryEntry[]; truncated: boolean }
+/**
+ * The discussion model: a chat harness, its provider and model.
+ */
+export type DiscussionModel = { harness: LocalChatHarnessKind; providerId?: string | null; modelId?: string | null; reasoningEffort?: string | null }
+/**
+ * A chapter as the model wrote it.
+ */
+export type DraftChapter = { title: string; summary: string; refs: DraftRef[] }
+export type DraftRef = {
+/**
+ * A hunk id from the request, if the model kept to them.
+ */
+hunk: string; why: string }
 export type EditKind = "added" | "removed" | "modified" | "renamed" | "moved" | "signature_changed"
 /**
  * What a known API touches.
@@ -3086,7 +3189,7 @@ export type LocalChatProviderInfo = { id: string; label: string; harness: LocalC
 models: LocalChatModelOption[] | null; default_model_id: string | null; discovered?: LocalChatHarnessInfo | null; supports_steering?: boolean | null }
 export type LocalChatReasoningEffortOption = { id: string; label: string }
 export type LocalChatSessionEndEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id: string; thread_id?: string | null; is_root: boolean; duration_ms: number; cost_usd: number; num_turns: number; result: string; is_error: boolean; context_tokens: number; context_window: number; item_id?: string | null; completion_status?: string | null }
-export type LocalChatSessionError = { SessionExists: string } | { SessionNotFound: string } | { SendFailed: string } | { CompactionFailed: string } | { SpawnFailed: string } | { StartFailed: string } | { UnavailableHarness: { harness: LocalChatHarnessKind; reason: string | null } } | { UnsupportedHarness: LocalChatHarnessKind } | { InvalidChatSessionId: string } | { InvalidRecordingWorktree: string }
+export type LocalChatSessionError = { SessionExists: string } | { SessionNotFound: string } | { SendFailed: string } | { CompactionFailed: string } | { SpawnFailed: string } | { StartFailed: string } | { UnavailableHarness: { harness: LocalChatHarnessKind; reason: string | null } } | { UnsupportedHarness: LocalChatHarnessKind } | { InvalidChatSessionId: string } | { InvalidRecordingWorktree: string } | { RunFailed: string } | { RunStopped: Record<string, never> }
 export type LocalChatSessionErrorEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; error: string; item_id?: string | null }
 export type LocalChatSessionIndexEntry = { activityStatus?: LocalChatActivityStatus;
 /**
@@ -3175,6 +3278,7 @@ export type MappedReviewThread = { threadId: string; startLine: number | null; l
  * Why a changed file is listed without hunks.
  */
 export type MarkerReason = "binary" | "too_large" | "baseline_unavailable" | "patch_limit" | "unreadable"
+export type NewChapter = { title: string; summary: string }
 /**
  * A durable project notification. `message` is Markdown exactly as
  * published; timestamps are RFC 3339 with microseconds so they can be sent
@@ -3277,6 +3381,7 @@ export type PipelineWorkflow = { id: string; name: string; description: string |
  * Inter-workflow transition entry returned by `pipeline_summary`.
  */
 export type PipelineWorkflowTransition = { id: string; from_workflow_id: string; to_workflow_id: string; target_step_id: string | null; label: string }
+export type PlacedRef = { hunk: string; chapter: number; why: string }
 export type PrChanges = { changes: WorktreeChanges; localWork: LocalWork;
 /**
  * Per file, the shown lines that are local only (not on the PR head).
@@ -3361,6 +3466,43 @@ export type ReviewAnchorTurn = { sessionId: string; turnId: string }
 export type ReviewLineRange = { startLine: number; line: number }
 export type ReviewMappingRequest = { threadId: string; originalBlobId: string; range: ReviewLineRange; location: ReviewAnchorLocation }
 export type ReviewMappingStatus = "open" | "outdated" | "unavailable"
+/**
+ * New chapters, if any, then where each hunk goes: `chapter` counts the
+ * existing chapters first, then the new ones.
+ */
+export type ReviewStoryAmendment = { chapters: NewChapter[]; refs: PlacedRef[] }
+/**
+ * The story as the model wrote it.
+ */
+export type ReviewStoryDraft = { explanation: string; chapters: DraftChapter[] }
+/**
+ * What a saved story records about itself.
+ */
+export type ReviewStoryMeta = { base: string; head: string; model: string }
+/**
+ * The PR a story is about.
+ */
+export type ReviewStoryPr = { owner: string; repo: string; number: number }
+/**
+ * How far the model has got with a story request.
+ */
+export type ReviewStoryProgress = { requestId: string; progress: RunProgress }
+/**
+ * What the model is given to write or amend a story from.
+ */
+export type ReviewStoryRequest = { worktreePath: string; model: DiscussionModel; pr: ReviewStoryPr; prTitle?: string | null;
+/**
+ * The PR's linked ticket, read for context.
+ */
+ticketId?: string | null;
+/**
+ * Generating: every hunk of the PR. Amending: the hunks to place.
+ */
+hunks: StoryHunk[];
+/**
+ * Names this request's progress events.
+ */
+requestId: string }
 export type ReviewThread = { threadId: string; revision: number; checkoutPath: string | null; payload: ReviewThreadInput }
 export type ReviewThreadCatalogRecovered = { projectId: string }
 export type ReviewThreadCatalogRecoveryNeeded = { projectId: string }
@@ -3411,6 +3553,19 @@ export type RouteStepConfig = { version: number;
  * Opaque deterministic route configuration
  */
 route_config: JsonValue | null }
+export type RunActivity = { kind: "starting" } | { kind: "tool"; summary: string } | { kind: "thinking" } | { kind: "writing" }
+/**
+ * What a structured run is doing, for whoever waits on it.
+ */
+export type RunProgress = {
+/**
+ * Tools the model has called so far.
+ */
+tools: number;
+/**
+ * What it is doing now: the last tool's summary, thinking or writing.
+ */
+activity: RunActivity }
 export type RuntimeKind = "docker" | "podman"
 /**
  * Current Sacrum settings state for GUI onboarding.
@@ -3814,6 +3969,16 @@ export type StepType = "llm_inference" | "structured_inference" | "execute" | "r
  * StopRun command input. Provide either `task_run_id` or `task_id`.
  */
 export type StopRunRequest = { task_run_id: string | null; task_id: string | null }
+/**
+ * A hunk as the model reads it: `id` is what its answer names it by.
+ */
+export type StoryHunk = { id: string; path: string;
+/**
+ * The enclosing declarations (`impl GhCliAuth > fn resolve`); empty at
+ * a file's top level or when unknown.
+ */
+scope: string; patch: string }
+export type StoryOutline = { explanation: string; chapters: ChapterOutline[] }
 /**
  * Config of a `structured_inference` step.
  */
