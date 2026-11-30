@@ -290,13 +290,18 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
     );
   }, [activeRunId, ticketGroups, ticketKey]);
 
+  // Group data can change while a shortcut waits for its row to mount.
+  // Once scrolled, subsequent history updates leave the viewport alone.
+  const scrolledReveal = useRef(revealSession);
   useEffect(() => {
-    if (!revealSession) return;
+    if (!revealSession || scrolledReveal.current === revealSession) return;
 
     const frame = requestAnimationFrame(() => {
-      sessionButtonRefs.current
-        .get(revealSession.sessionId)
-        ?.scrollIntoView?.({ block: "nearest", inline: "nearest" });
+      const button = sessionButtonRefs.current.get(revealSession.sessionId);
+      if (!button) return;
+
+      scrolledReveal.current = revealSession;
+      button.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     });
 
     return () => cancelAnimationFrame(frame);
