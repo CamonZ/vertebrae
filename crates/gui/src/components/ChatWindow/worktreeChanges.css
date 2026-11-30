@@ -562,9 +562,11 @@
   margin-left: auto;
 }
 
+/* A band of the Changes column: natural height, never sharing the space the
+   diff workspace fills. */
 .changes-comparison-controls {
   display: flex;
-  flex: 1 1 220px;
+  flex: none;
   min-width: 0;
   flex-wrap: wrap;
   align-items: center;
