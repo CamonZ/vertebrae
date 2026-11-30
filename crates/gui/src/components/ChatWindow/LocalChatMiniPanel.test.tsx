@@ -1,6 +1,9 @@
+import * as hegel from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
 import { StatefulMiniPanel } from "../../test/miniPanel";
 import { useState } from "react";
 import {
+  act,
   fireEvent,
   render,
   screen,
@@ -1561,5 +1564,125 @@ it("keeps a revealed conversation visible as parent metadata arrives, while allo
     expect(parentToggle).toHaveAttribute("aria-expanded", "false");
   } finally {
     runMetadata.tasks = new Map();
+  }
+});
+
+it("scrolls once per shortcut after its row mounts, across history updates", async () => {
+  const descriptor = Object.getOwnPropertyDescriptor(
+    HTMLElement.prototype,
+    "scrollIntoView"
+  );
+  const scrolledChats: string[] = [];
+  Object.defineProperty(HTMLElement.prototype, "scrollIntoView", {
+    configurable: true,
+    value(this: HTMLElement) {
+      const label = this.getAttribute("aria-label");
+      if (label?.startsWith("Load local chat ")) scrolledChats.push(label);
+    },
+  });
+  vi.useFakeTimers();
+
+  const target = makeSession("target", {
+    association: { ticketId: "ticket", ticketTitle: "Ticket" },
+  });
+  const unrelated = makeSession("unrelated");
+  const actions = [
+    "shortcut",
+    "refresh",
+    "show",
+    "hide",
+    "remount",
+    "frame",
+  ] as const;
+  type Action = (typeof actions)[number];
+
+  try {
+    await hegel.testAsync(
+      async (tc) => {
+        const generated = tc.draw(
+          gs.arrays(gs.sampledFrom(actions), { maxSize: 18 })
+        );
+        let request: { sessionId: string; revision: number } | undefined;
+        let present = true;
+        let pending = false;
+        const expectedScrolls: string[] = [];
+        scrolledChats.length = 0;
+        const panel = () => (
+          <ControlledPanel
+            sessionGroups={[
+              makeGroup(
+                "alpha",
+                "Alpha",
+                present ? [unrelated, target] : [unrelated]
+              ),
+            ]}
+            revealSession={request}
+          />
+        );
+        let view = render(panel());
+
+        try {
+          const trace: Action[] = [
+            "frame",
+            "shortcut",
+            "frame",
+            "refresh",
+            "frame",
+            ...generated,
+          ];
+          for (const action of trace) {
+            switch (action) {
+              case "shortcut":
+                request = {
+                  sessionId: target.id,
+                  revision: (request?.revision ?? 0) + 1,
+                };
+                pending = true;
+                break;
+              case "show":
+                present = true;
+                break;
+              case "hide":
+                present = false;
+                break;
+              case "refresh":
+                break;
+              case "remount":
+                pending = false;
+                view.unmount();
+                view = render(panel());
+                break;
+              case "frame":
+                if (present && pending) {
+                  expectedScrolls.push(
+                    "Load local chat target into active pane"
+                  );
+                  pending = false;
+                }
+                act(() => vi.advanceTimersToNextFrame());
+                expect(scrolledChats).toEqual(expectedScrolls);
+                continue;
+            }
+
+            view.rerender(panel());
+            expect(scrolledChats).toEqual(expectedScrolls);
+          }
+        } finally {
+          view.unmount();
+        }
+      },
+      { testCases: 35 }
+    );
+  } finally {
+    vi.useRealTimers();
+    if (descriptor) {
+      Object.defineProperty(
+        HTMLElement.prototype,
+        "scrollIntoView",
+        descriptor
+      );
+    } else {
+      Reflect.deleteProperty(HTMLElement.prototype, "scrollIntoView");
+    }
   }
 });
