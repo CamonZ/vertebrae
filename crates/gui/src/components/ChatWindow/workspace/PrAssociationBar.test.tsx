@@ -305,7 +305,11 @@ describe("PrAssociationBar", () => {
   });
 
   it("offers Create PR on GitHub and shows progress while Check again runs", async () => {
-    world.worktrees.set("/wt/none", github("feature/new"));
+    const tracked = github(BRANCH, {
+      headRef: "feature/new",
+      createPrUrl: github("feature/new").createPrUrl,
+    });
+    world.worktrees.set("/wt/none", tracked);
     renderBar("/wt/none");
 
     fireEvent.click(
@@ -326,8 +330,8 @@ describe("PrAssociationBar", () => {
     expect(check).toHaveAttribute("aria-busy", "true");
     expect(check).toHaveFocus();
 
-    addPr(world, PR_482);
-    await act(async () => pending.resolve(ok(github("feature/new"))));
+    addPr(world, { ...PR_482, headRef: tracked.headRef });
+    await act(async () => pending.resolve(ok(tracked)));
     expect(await openButton(482)).toHaveFocus();
   });
 

@@ -157,6 +157,7 @@ fn fork_checkout_pushes_to_origin_and_targets_upstream() {
         ctx.github(),
         WorktreeGithub::Github {
             branch: "feature/retry".into(),
+            head_ref: "feature/retry".into(),
             host: "github.com".into(),
             head_repo: "alice/demo-repo".into(),
             base_repo: "example/demo-repo".into(),
@@ -286,3 +287,64 @@ fn github_errors_map_to_typed_failure_kinds() {
 }
 
 mod checks;
+
+#[tokio::test]
+async fn checkout_context_follows_git_head_and_tracks_the_remote_branch_across_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = init_repo(dir.path(), "topic/original", &[ORIGIN]);
+    let git = |args: &[&str]| {
+        let output = std::process::Command::new("git")
+            .current_dir(dir.path())
+            .args(args)
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    git(&["update-ref", "refs/remotes/origin/topic/original", "HEAD"]);
+    git(&["branch", "--set-upstream-to=origin/topic/original"]);
+    let published = repo.head().unwrap().target().unwrap().to_string();
+
+    for rename in ["topic/renamed", "topic/renamed-again"] {
+        git(&["branch", "-m", rename]);
+        let actual = git(&["branch", "--show-current"]);
+        let upstream = git(&["rev-parse", "--abbrev-ref", "@{upstream}"]);
+        let resolved = resolve_worktree_github(
+            dir.path().to_str().unwrap().to_owned(),
+            "topic/original".to_owned(),
+        )
+        .await
+        .unwrap();
+        let WorktreeGithub::Github {
+            branch, head_ref, ..
+        } = resolved
+        else {
+            panic!("expected GitHub checkout");
+        };
+        assert_eq!(branch, actual);
+        assert_eq!(format!("origin/{head_ref}"), upstream);
+        assert_eq!(
+            super::checks::published_head(dir.path(), rename).as_deref(),
+            Some(published.as_str())
+        );
+    }
+
+    git(&["switch", "-c", "topic/unrelated"]);
+    let WorktreeGithub::Github {
+        branch, head_ref, ..
+    } = resolve_worktree_github(
+        dir.path().to_str().unwrap().to_owned(),
+        "topic/renamed-again".to_owned(),
+    )
+    .await
+    .unwrap()
+    else {
+        panic!("expected GitHub checkout");
+    };
+    assert_eq!(branch, git(&["branch", "--show-current"]));
+    assert_eq!(head_ref, branch);
+}

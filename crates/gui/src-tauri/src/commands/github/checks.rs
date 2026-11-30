@@ -651,6 +651,13 @@ pub(super) async fn cancel_check<L: PrLookup>(
 /// without asking GitHub.
 pub(super) fn published_head(worktree_path: &Path, branch: &str) -> Option<String> {
     let repo = git::repository(worktree_path).ok()?;
+    if super::git_context::tracking_branch(&repo, branch).is_some() {
+        let upstream = repo
+            .branch_upstream_name(&format!("refs/heads/{branch}"))
+            .ok()?;
+        let reference = repo.find_reference(upstream.as_str().ok()?).ok()?;
+        return Some(reference.peel_to_commit().ok()?.id().to_string());
+    }
     push_remote_candidates(&repo, branch)
         .into_iter()
         .find_map(|remote| {

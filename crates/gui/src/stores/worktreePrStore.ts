@@ -229,6 +229,7 @@ export function branchCandidates(
 export function isOwnHead(github: WorktreeGithub, pr: GithubPullRequest) {
   return (
     github.status === "github" &&
+    pr.headRef === github.headRef &&
     pr.headRepo !== null &&
     pr.headRepo.toLowerCase() === github.headRepo.toLowerCase()
   );

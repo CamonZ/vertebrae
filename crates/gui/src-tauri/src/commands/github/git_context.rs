@@ -15,6 +15,7 @@ pub enum WorktreeGithub {
     #[serde(rename_all = "camelCase")]
     Github {
         branch: String,
+        head_ref: String,
         host: String,
         /// `owner/name` the branch is pushed to; a PR's head must live here
         /// to be linked automatically.
@@ -41,12 +42,6 @@ pub(super) struct NotApplicable {
     pub(super) reason: String,
 }
 
-impl From<NotApplicable> for WorktreeGithub {
-    fn from(NotApplicable { branch, reason }: NotApplicable) -> Self {
-        WorktreeGithub::NotApplicable { branch, reason }
-    }
-}
-
 fn not_applicable(branch: Option<&str>, reason: impl Into<String>) -> NotApplicable {
     NotApplicable {
         branch: branch.map(str::to_owned),
@@ -58,6 +53,7 @@ fn not_applicable(branch: Option<&str>, reason: impl Into<String>) -> NotApplica
 pub(super) struct WorktreeGitContext {
     pub(super) branch: String,
     pub(super) head_repo: RepoRef,
+    pub(super) head_ref: String,
     pub(super) base_repo: RepoRef,
     /// Head repository first, then the base, then the other remotes.
     pub(super) github_remotes: Vec<RepoRef>,
@@ -83,11 +79,14 @@ impl WorktreeGitContext {
     pub(super) fn github(&self) -> WorktreeGithub {
         WorktreeGithub::Github {
             branch: self.branch.clone(),
+            head_ref: self.head_ref.clone(),
             host: self.head_repo.host.clone(),
             head_repo: self.head_repo.full_name(),
             base_repo: self.base_repo.full_name(),
             search_repos: self.github_remotes.iter().map(RepoRef::full_name).collect(),
-            create_pr_url: self.base_repo.create_pr_url(&self.head_repo, &self.branch),
+            create_pr_url: self
+                .base_repo
+                .create_pr_url(&self.head_repo, &self.head_ref),
         }
     }
 }
@@ -101,6 +100,13 @@ pub(super) fn resolve_worktree_git_context(
 ) -> Result<WorktreeGitContext, NotApplicable> {
     let repo = git::repository(worktree_path)
         .map_err(|_| not_applicable(None, "Worktree is not a Git repository"))?;
+    resolve_git_context_in_repo(&repo, branch)
+}
+
+fn resolve_git_context_in_repo(
+    repo: &git2::Repository,
+    branch: &str,
+) -> Result<WorktreeGitContext, NotApplicable> {
     if !git2::Branch::name_is_valid(branch).unwrap_or(false) {
         return Err(not_applicable(
             None,
@@ -108,7 +114,7 @@ pub(super) fn resolve_worktree_git_context(
         ));
     }
     let branch = branch.to_owned();
-    match default_branch_name(&repo) {
+    match default_branch_name(repo) {
         Ok(Some(default)) if default == branch => {
             return Err(not_applicable(
                 Some(&branch),
@@ -120,18 +126,24 @@ pub(super) fn resolve_worktree_git_context(
         Err(err) => tracing::warn!(error = %err, "Could not read the default branch"),
     }
 
-    let remotes = github_remotes(&repo);
-    let head_repo = push_remote_candidates(&repo, &branch)
-        .into_iter()
-        .find_map(|name| github_remote(&repo, &name))
-        .or_else(|| remotes.first().cloned())
+    let remotes = github_remotes(repo);
+    let tracking = tracking_branch(repo, &branch);
+    let head_repo = tracking
+        .as_ref()
+        .map(|(_, remote)| remote.clone())
+        .or_else(|| {
+            push_remote_candidates(repo, &branch)
+                .into_iter()
+                .find_map(|name| github_remote(repo, &name))
+                .or_else(|| remotes.first().cloned())
+        })
         .ok_or_else(|| {
             not_applicable(
                 Some(&branch),
                 "No GitHub remote configured for this repository",
             )
         })?;
-    let base_repo = github_remote(&repo, "upstream").unwrap_or_else(|| head_repo.clone());
+    let base_repo = github_remote(repo, "upstream").unwrap_or_else(|| head_repo.clone());
 
     let mut search_order = vec![head_repo.clone()];
     for remote in std::iter::once(&base_repo).chain(&remotes) {
@@ -141,11 +153,45 @@ pub(super) fn resolve_worktree_git_context(
     }
 
     Ok(WorktreeGitContext {
+        head_ref: tracking.map_or_else(|| branch.clone(), |(name, _)| name),
         branch,
         head_repo,
         base_repo,
         github_remotes: search_order,
     })
+}
+
+/// The upstream's remote branch, even before its tracking ref has been fetched.
+pub(super) fn tracking_branch(repo: &git2::Repository, branch: &str) -> Option<(String, RepoRef)> {
+    let config = repo.config().ok()?.snapshot().ok()?;
+    let remote = config.get_string(&format!("branch.{branch}.remote")).ok()?;
+    let merge = config.get_string(&format!("branch.{branch}.merge")).ok()?;
+    let head = merge.strip_prefix("refs/heads/")?;
+    git2::Branch::name_is_valid(head).ok()?.then_some(())?;
+    Some((head.to_owned(), github_remote(repo, &remote)?))
+}
+
+pub(super) async fn resolve_checkout_github(
+    worktree_path: String,
+    branch: String,
+) -> Result<WorktreeGithub, GithubFailure> {
+    tokio::task::spawn_blocking(move || {
+        let result = git::repository(Path::new(&worktree_path))
+            .map_err(|_| not_applicable(None, "Worktree is not a Git Repository"))
+            .and_then(|repo| {
+                let checkout = repo.head().ok().filter(git2::Reference::is_branch);
+                let actual = checkout.as_ref().and_then(|head| head.shorthand().ok());
+                resolve_git_context_in_repo(&repo, actual.unwrap_or(&branch))
+            });
+        match result {
+            Ok(ctx) => ctx.github(),
+            Err(NotApplicable { branch, reason }) => {
+                WorktreeGithub::NotApplicable { branch, reason }
+            }
+        }
+    })
+    .await
+    .map_err(|err| GithubFailure::other(format!("Git context task failed: {err}")))
 }
 
 fn github_remote(repo: &git2::Repository, remote_name: &str) -> Option<RepoRef> {

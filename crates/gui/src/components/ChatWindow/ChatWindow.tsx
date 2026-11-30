@@ -60,7 +60,7 @@ import { useChatStore } from "../../stores/chatStore";
 import { useChatAssociation } from "../../hooks/useChatAssociation";
 import { WorktreeChanges } from "./WorktreeChanges";
 import { useWorktreePr } from "../../hooks/useWorktreePr";
-import { savedPrOf } from "../../stores/prLinks";
+import { chatBranchOf, savedPrOf } from "../../stores/prLinks";
 import { linkedPullRequest } from "../../stores/worktreePrStore";
 import {
   activate,
@@ -642,13 +642,11 @@ export function ChatWindow({
   }, [composerFocusRevision, markComposerFocusHandled, sessionId]);
 
   const showChanges = !!worktreePath && changesOpen;
-  // The chat's GitHub PR follows the worktree and branch pinned on its
-  // association record, never the checkout's HEAD. The creation default (not
-  // yet associated) and an association without a branch have no PR target.
-  const prWorktree = association.record.defaultWorktree
-    ? null
-    : association.record.worktreePath;
-  const prBranch = prWorktree ? association.record.branch : null;
+  // PR sync follows the associated worktree's checkout. The creation default
+  // and a chat without a branch have no local PR target.
+  const prTarget = chat.session ? chatBranchOf(chat.session) : null;
+  const prWorktree = prTarget?.worktreePath ?? null;
+  const prBranch = prTarget?.branch ?? null;
   const worktreePr = useWorktreePr(prWorktree, prBranch);
   // A chat synced from another machine has no worktree here: its saved PR
   // is shown as is, never read.

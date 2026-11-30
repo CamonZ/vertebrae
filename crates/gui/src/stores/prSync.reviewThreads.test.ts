@@ -12,6 +12,7 @@ import {
   chatSession,
   failure,
   fakeGithub,
+  github,
   installFakeGithub,
   linkedPr,
   prId,
@@ -22,14 +23,18 @@ import {
   settle,
   type FakeGithub,
 } from "../test/fakeGithub";
+import { useChatStore } from "./chatStore";
+import { chatBranchOf, savedPrOf } from "./prLinks";
 import { useNotificationStore } from "./notificationStore";
 import {
   acquireWorktreePr,
   pollWatchedPrsNow,
   refreshWorktreePr,
+  unlinkWorktreePr,
   writeWorktreeReviewThread,
 } from "./prSync";
 import {
+  associationView,
   openThreadCount,
   prEntryOf,
   useWorktreePrStore,
@@ -83,6 +88,86 @@ beforeEach(() => {
 });
 
 afterEach(() => resetFakeGithub());
+
+describe("checkout PR model", () => {
+  const aliases = ["feature/renamed", "feature/renamed-again"];
+  const other = { branch: "feature/other", ref: "feature/other", repo: REPO };
+  const fork = { branch: "feature/fork", ref: BRANCH, repo: "fork/demo-repo" };
+
+  it.each([other, fork])(
+    "preserves links and unlinks by head across $branch",
+    async (away) => {
+      vi.useFakeTimers();
+      let hide = await show();
+      const sessions = () => useChatStore.getState().sessions;
+      const expectProjection = (branch: string, linked: boolean) => {
+        expect(chatBranchOf(sessions().chat)?.branch).toBe(branch);
+        expect(savedPrOf(sessions().chat)?.number ?? null).toBe(
+          linked ? 7 : null
+        );
+        const entry = prEntryOf(worktreePrKey(WT, branch));
+        expect(associationView(entry)?.status === "linked").toBe(linked);
+        expect(
+          entry.reviewThreads.data?.threads.map((thread) => thread.id) ?? []
+        ).toEqual(linked ? ["discussion"] : []);
+      };
+
+      try {
+        setThreads(reviewThread("discussion"));
+        await refreshWorktreePr(WT, BRANCH);
+        expectProjection(BRANCH, true);
+        // Discovery cannot repair a lost link when two PRs share the same head.
+        addPr(world, pullRequest(8, { headRef: BRANCH }));
+
+        // Each row is a checkout as Git reports it and whether its remote
+        // branch owns the model's one PR. Unlink removes that head from the model.
+        const owner = { ref: BRANCH, repo: REPO };
+        const checkouts = [
+          { ...owner, branch: aliases[0] },
+          away,
+          { ...owner, branch: BRANCH },
+          { ...owner, branch: aliases[1], unlink: true },
+          away,
+          { ...owner, branch: aliases[0] },
+        ];
+        let linked = true;
+        for (const checkout of checkouts) {
+          const { branch, ref, repo } = checkout;
+          world.worktrees.set(
+            WT,
+            github(branch, { headRef: ref, headRepo: repo })
+          );
+          await vi.advanceTimersByTimeAsync(10_000);
+          await settle(20);
+          hide();
+          hide = acquireWorktreePr(WT, branch);
+          await settle(20);
+          const ownsPr = ref === owner.ref && repo === owner.repo;
+          expectProjection(branch, ownsPr && linked);
+          if ("unlink" in checkout) {
+            expect(await unlinkWorktreePr(WT, branch)).toBe(true);
+            linked = false;
+            world.prs.delete(prId(REPO, 8));
+            await settle(20);
+            expectProjection(branch, false);
+          }
+        }
+
+        // GitHub was asked about the remote ref, even with a renamed local branch.
+        const branches = vi
+          .mocked(commands.pollGithubPrs)
+          .mock.calls.flatMap(([requests]) =>
+            requests.flatMap((request) => request.branches)
+          );
+        expect(branches).toContain(BRANCH);
+        for (const alias of aliases) expect(branches).not.toContain(alias);
+      } finally {
+        hide();
+        vi.useRealTimers();
+      }
+    }
+  );
+});
 
 describe("review thread reads", () => {
   it("reads a shown linked PR's threads once, with its PR read", async () => {

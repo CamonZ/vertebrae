@@ -1436,8 +1436,9 @@ async codeIntelligence(worktreePath: string, snapshot: IntelligenceSnapshot, req
 }
 },
 /**
- * Where the branch's PRs live on GitHub, from git config alone. The
- * repository's default branch and non-GitHub worktrees are `not_applicable`.
+ * The checked-out branch and where its PRs live on GitHub, from local Git.
+ * Uses the supplied branch if HEAD has no branch. The repository's default
+ * branch and non-GitHub worktrees are `not_applicable`.
  */
 async resolveWorktreeGithub(worktreePath: string, branch: string) : Promise<Result<WorktreeGithub, GithubFailure>> {
     try {
@@ -4579,7 +4580,7 @@ export type WorktreeChanges = { base_branch: string | null; base_unavailable: st
  * Where a worktree branch's pull requests live. Read from git config only;
  * GitHub is never asked.
  */
-export type WorktreeGithub = { status: "github"; branch: string; host: string; headRepo: string; baseRepo: string; searchRepos: string[]; createPrUrl: string } |
+export type WorktreeGithub = { status: "github"; branch: string; headRef: string; host: string; headRepo: string; baseRepo: string; searchRepos: string[]; createPrUrl: string } |
 /**
  * There is no GitHub branch to look up (no Git repository, an invalid
  * branch name, the repository's default branch, or no GitHub remote).
