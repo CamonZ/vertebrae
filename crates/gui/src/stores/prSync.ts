@@ -22,6 +22,7 @@ import {
   isSamePr,
   linkedPrFrom,
   newerLink,
+  prHead,
   remoteKey,
   sameLink,
   type BranchLink,
@@ -41,6 +42,7 @@ import {
   IDLE_CHECKS,
   isPendingStatus,
   isPrBusy,
+  isOwnHead,
   onlyOwnPr,
   prEntryOf,
   prScope,
@@ -178,13 +180,12 @@ const prRequest = (pr: LinkedPr): GithubPrPollRequest => ({
 });
 
 function listRequests(
-  state: BranchState,
   github: Extract<WorktreeGithub, { status: "github" }>
 ): GithubPrPollRequest[] {
   return github.searchRepos.map((repo) => ({
     host: github.host,
     repo,
-    branches: [state.branch],
+    branches: [github.headRef],
     numbers: [],
   }));
 }
@@ -198,7 +199,7 @@ function readRequests(state: BranchState): GithubPrPollRequest[] {
   if (github?.status !== "github") return [];
   const pr = state.link?.pr;
   if (state.link && !pr) return [];
-  return [...(pr ? [prRequest(pr)] : []), ...listRequests(state, github)];
+  return [...(pr ? [prRequest(pr)] : []), ...listRequests(github)];
 }
 
 /** A watched branch's reads: polled, or listed only beside other reads. */
@@ -236,26 +237,43 @@ function resolve(worktreePath: string, branch: string): Promise<boolean> {
   const pending = resolving.get(key);
   if (pending) return pending;
   const at = prScope();
-  const read = (async () => {
-    const outcome = await settleGithubCommand(() =>
-      commands.resolveWorktreeGithub(worktreePath, branch)
-    );
-    update(
-      key,
-      (entry) =>
-        outcome.ok
-          ? {
-              ...entry,
-              github: outcome.data,
-              read: entry.read.status === "failed" ? IDLE_READ : entry.read,
-            }
-          : { ...entry, read: failedRead(outcome.failure, null, 1) },
-      at
-    );
-    return outcome.ok;
-  })().finally(() => {
-    if (resolving.get(key) === read) resolving.delete(key);
-  });
+  const read = settleGithubCommand(() =>
+    commands.resolveWorktreeGithub(worktreePath, branch)
+  )
+    .then((outcome) => {
+      if (prScope() !== at || resolving.get(key) !== read) return false;
+      if (outcome.ok) {
+        const github = outcome.data;
+        const checkout = github.branch ?? branch;
+        const state = stateOf(worktreePath, branch);
+        const store = useChatStore.getState();
+        if (github.branch !== null)
+          for (const id of state.sessionIds)
+            store.setSessionPrCheckout(id, worktreePath, checkout, github);
+        const target = worktreePrKey(worktreePath, checkout);
+        update(target, (entry) => {
+          const changed =
+            JSON.stringify(entry.github) !== JSON.stringify(github);
+          if (!changed) return entry;
+          return {
+            ...entry,
+            github,
+            openPrs: {},
+            read: entry.read.status === "failed" ? IDLE_READ : entry.read,
+          };
+        });
+        if (checkout !== branch) forgetThreadRead(key);
+        return checkout === branch;
+      }
+      update(key, (entry) => ({
+        ...entry,
+        read: failedRead(outcome.failure, null, 1),
+      }));
+      return false;
+    })
+    .finally(() => {
+      if (resolving.get(key) === read) resolving.delete(key);
+    });
   resolving.set(key, read);
   return read;
 }
@@ -278,11 +296,18 @@ function saveLink(state: BranchState, link: ChatPrLink) {
 }
 
 /** Sets a new link: the checks start over and the branch is read again. */
-function writeLink(state: BranchState, pr: LinkedPr | null, now = Date.now()) {
+function writeLink(
+  state: BranchState,
+  pr: GithubPullRequest | null,
+  now = Date.now()
+) {
+  const github = prEntryOf(state.key).github;
+  if (github?.status !== "github") return;
   saveLink(state, {
+    head: !pr || isOwnHead(github, pr) ? prHead(github) : null,
     worktreePath: state.worktreePath,
     branch: state.branch,
-    pr,
+    pr: pr ? linkedPrFrom(github.host, pr) : null,
     changedAt: new Date(now).toISOString(),
   });
   update(state.key, (entry) => ({
@@ -338,7 +363,10 @@ function sync() {
       }
     if (!sameLink(entry.link, state.link)) {
       const samePr = isSameLinkedPr(entry.link?.pr, state.link?.pr ?? null);
-      if (!samePr) readOnce.add(state.key);
+      if (!samePr) {
+        forgetThreadRead(state.key);
+        readOnce.add(state.key);
+      }
       update(state.key, (current) => ({
         ...current,
         ...(samePr ? {} : IDLE_CHECKS),
@@ -392,6 +420,7 @@ function scheduleSync() {
 
 function evict(key: string) {
   readOnce.delete(key);
+  forgetThreadRead(key);
   useWorktreePrStore.setState((state) => {
     if (!(key in state.entries)) return state;
     const entries = { ...state.entries };
@@ -446,12 +475,11 @@ function decide(state: BranchState, now: number) {
   const linked = state.link?.pr;
   const only = onlyOwnPr(entry);
   if (!state.link) {
-    if (only) writeLink(state, linkedPrFrom(github.host, only), now);
+    if (only) writeLink(state, only, now);
     return;
   }
   if (!linked || only?.number === linked.number) return;
-  if (linked.state === "closed" && only)
-    writeLink(state, linkedPrFrom(github.host, only), now);
+  if (linked.state === "closed" && only) writeLink(state, only, now);
   else if (linked.state === "merged") {
     const newer = only && only.number !== entry.dismissedNewer ? only : null;
     if (newer?.number !== entry.newer?.number)
@@ -471,12 +499,16 @@ function deliver({ requests, outcome, retries, now }: PrPollAnswer) {
         )
       : undefined;
   };
+  const headRef = (state: BranchState) => {
+    const github = prEntryOf(state.key).github;
+    return github?.status === "github" ? github.headRef : undefined;
+  };
   const listed = (state: BranchState, host: string, repo: string) =>
     !!searches(state, host, repo) &&
     requests.some(
       (request) =>
         remoteKey(request.host, request.repo) === remoteKey(host, repo) &&
-        request.branches.includes(state.branch)
+        request.branches.some((branch) => branch === headRef(state))
     );
   // An unwatched branch is not read again on its own.
   const fail = (
@@ -531,7 +563,7 @@ function deliver({ requests, outcome, retries, now }: PrPollAnswer) {
         continue;
       }
       const found = open.branches.find(
-        (branch) => branch.branch === state.branch
+        (branch) => branch.branch === headRef(state)
       );
       const repo = searches(state, remote.host, remote.repo);
       if (!found || !repo) continue;
@@ -589,10 +621,16 @@ export function retainPrSync(): () => void {
   };
 }
 
-async function probePublishedHead(worktreePath: string, branch: string) {
+async function probePublishedHead(
+  worktreePath: string,
+  branch: string,
+  checkCheckout = false
+) {
   const key = worktreePrKey(worktreePath, branch);
   const probe = probes.get(key);
   if (!probe || document.visibilityState === "hidden") return;
+  if (checkCheckout && !(await resolve(worktreePath, branch))) return;
+  if (probes.get(key) !== probe) return;
   const result = await settleGithubCommand(() =>
     commands.getWorktreePublishedHead(worktreePath, branch)
   );
@@ -628,12 +666,16 @@ export function acquireWorktreePr(
   if (!probes.has(key)) {
     probes.set(key, {
       timer: setInterval(
-        () => void probePublishedHead(worktreePath, branch),
+        () => void probePublishedHead(worktreePath, branch, true),
         PUBLISHED_HEAD_PROBE_MS
       ),
       head: undefined,
     });
-    void probePublishedHead(worktreePath, branch);
+    void probePublishedHead(
+      worktreePath,
+      branch,
+      prEntryOf(key).github !== null
+    );
   }
   scheduleSync();
 
@@ -691,7 +733,6 @@ async function mutate(
   branch: string,
   run: (
     state: BranchState,
-    host: string,
     current: () => boolean
   ) => Promise<GithubFailure | null>
 ): Promise<boolean> {
@@ -700,12 +741,19 @@ async function mutate(
   const at = prScope();
   const current = () => prScope() === at;
   update(key, (entry) => ({ ...entry, linking: true, error: null }));
-  if (!prEntryOf(key).github) await resolve(worktreePath, branch);
+  if (!prEntryOf(key).github && !(await resolve(worktreePath, branch))) {
+    update(key, (entry) => ({ ...entry, linking: false }), at);
+    return false;
+  }
   const entry = prEntryOf(key);
   const github = entry.github;
+  const sameCheckout = () =>
+    current() &&
+    prEntryOf(key).github === github &&
+    stateOf(worktreePath, branch).sessionIds.length > 0;
   const failure =
     github?.status === "github"
-      ? await run(stateOf(worktreePath, branch), github.host, current)
+      ? await run(stateOf(worktreePath, branch), sameCheckout)
       : entry.read.status === "failed"
         ? entry.read.failure
         : {
@@ -716,7 +764,7 @@ async function mutate(
             retryAfterSecs: null,
           };
   update(key, (next) => ({ ...next, linking: false, error: failure }), at);
-  return current() && failure === null;
+  return sameCheckout() && failure === null;
 }
 
 /** Links PR `prNumber` in `repo` (a GitHub remote; the base repository by default). */
@@ -726,12 +774,12 @@ export function linkWorktreePr(
   prNumber: number,
   repo: string | null
 ): Promise<boolean> {
-  return mutate(worktreePath, branch, async (state, host, current) => {
+  return mutate(worktreePath, branch, async (state, current) => {
     const outcome = await settleGithubCommand(() =>
       commands.getGithubPr(worktreePath, branch, repo, prNumber)
     );
     if (!outcome.ok) return outcome.failure;
-    if (current()) writeLink(state, linkedPrFrom(host, outcome.data));
+    if (current()) writeLink(state, outcome.data);
     return null;
   });
 }
@@ -741,8 +789,8 @@ export function unlinkWorktreePr(
   worktreePath: string,
   branch: string
 ): Promise<boolean> {
-  return mutate(worktreePath, branch, async (state) => {
-    writeLink(state, null);
+  return mutate(worktreePath, branch, async (state, current) => {
+    if (current()) writeLink(state, null);
     return null;
   });
 }
@@ -753,8 +801,8 @@ export function acceptNewerWorktreePr(
   branch: string
 ): Promise<boolean> {
   const newer = prEntryOf(worktreePrKey(worktreePath, branch)).newer;
-  return mutate(worktreePath, branch, async (state, host) => {
-    if (newer) writeLink(state, linkedPrFrom(host, newer));
+  return mutate(worktreePath, branch, async (state, current) => {
+    if (newer && current()) writeLink(state, newer);
     return null;
   });
 }

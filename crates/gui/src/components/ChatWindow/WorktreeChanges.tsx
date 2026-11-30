@@ -158,9 +158,8 @@ export function WorktreeChanges({
   onExit?(): void;
   worktreePath: string;
   /**
-   * Branch whose GitHub PR the bar shows: the chat's pinned branch when this
-   * is the chat's own worktree. Null shows no PR bar (the checkout's HEAD is
-   * never used).
+   * The branch PR sync is showing for the chat's own worktree. Null shows
+   * no PR bar.
    */
   prBranch?: string | null;
   /** Where the PR's review story is kept: the chat's ticket, if any. */

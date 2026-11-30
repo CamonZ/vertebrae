@@ -1,4 +1,10 @@
-import { savedPrLinkValue, withPrLink, type ChatPrLink } from "./prLinks";
+import {
+  chatBranchOf,
+  keepPrLinks,
+  withPrCheckout,
+  withPrLink,
+  type ChatPrLink,
+} from "./prLinks";
 import { recoverAcpHistory, resetAcpHistoryRecovery } from "../utils/acpTranscriptPersistence";
 import { isOpenLocalChatConversation } from "../utils/localChatDiscussion";
 import { replaySpeedTier } from "../utils/localChatSpeedTier";
@@ -873,6 +879,13 @@ interface ChatStoreActions {
    * time. The linked PR on it is kept: only `setSessionPrLink` changes that.
    */
   setSessionAssociation: (sessionId: string, association: JsonValue) => void;
+  /** Update the active PR projection for the resolved checkout. */
+  setSessionPrCheckout: (
+    sessionId: string,
+    worktreePath: string,
+    branch: string,
+    github: Parameters<typeof withPrCheckout>[3]
+  ) => void;
   /** Persist the chat's linked PR on its association (see `prLinks`). */
   setSessionPrLink: (sessionId: string, link: ChatPrLink) => void;
   /** Record the association driver's latest diagnostic; never persisted. */
@@ -4285,25 +4298,42 @@ export const useChatStore = create<ChatStore>((set, get) => {
     setSessionAssociation: (sessionId, association) => {
       updateSession(sessionId, (session) => {
         if (session.discussion) return session;
-        const link = savedPrLinkValue(session.association);
-        const next =
-          link !== undefined &&
-          association &&
-          typeof association === "object" &&
-          !Array.isArray(association)
-            ? { ...association, pullRequest: link }
-            : association;
-        return { ...session, association: next };
+        return {
+          ...session,
+          association: keepPrLinks(session.association, association),
+        };
       }).catch((error) => {
         console.warn("Failed to persist chat association", error);
+      });
+    },
+
+    setSessionPrCheckout: (sessionId, worktreePath, branch, github) => {
+      updateSession(sessionId, (session) => {
+        const association = session.association;
+        if (
+          session.discussion ||
+          !association ||
+          typeof association !== "object" ||
+          Array.isArray(association) ||
+          association.worktreePath !== worktreePath
+        )
+          return session;
+        const next = withPrCheckout(association, worktreePath, branch, github);
+        return next === association
+          ? session
+          : { ...session, association: next };
+      }).catch((error) => {
+        console.warn("Failed to persist the chat's PR checkout", error);
       });
     },
 
     setSessionPrLink: (sessionId, link) => {
       updateSession(sessionId, (session) => {
         const association = session.association;
+        const target = chatBranchOf(session);
         if (
-          session.discussion ||
+          target?.worktreePath !== link.worktreePath ||
+          target.branch !== link.branch ||
           !association ||
           typeof association !== "object" ||
           Array.isArray(association)

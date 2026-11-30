@@ -1,8 +1,8 @@
 //! GitHub reads and writes for chat worktree branches. Nothing here keeps
 //! PR state: the frontend owns each chat's linked PR and asks, per remote,
 //! for the open PRs of the branches it watches and for the linked PRs with
-//! their checks. The branch is always the caller's (the chat's pinned
-//! branch), never the worktree's checked-out HEAD.
+//! their checks. Checkout discovery reads HEAD. Subsequent reads and writes
+//! use the caller's explicit branch and PR identity.
 
 use crate::{
     helpers::find_gh_binary_with_shell_environment, shell_environment::user_shell_environment,
@@ -22,7 +22,7 @@ pub use checks::{
     GithubPrPollBatch, GithubPrPollRequest, GithubRemotePoll,
 };
 pub use git_context::WorktreeGithub;
-use git_context::{push_remote_candidates, require_git_context, resolve_git_context};
+use git_context::{push_remote_candidates, require_git_context};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -211,18 +211,16 @@ impl GitHubLookup {
     }
 }
 
-/// Where the branch's PRs live on GitHub, from git config alone. The
-/// repository's default branch and non-GitHub worktrees are `not_applicable`.
+/// The checked-out branch and where its PRs live on GitHub, from local Git.
+/// Uses the supplied branch if HEAD has no branch. The repository's default
+/// branch and non-GitHub worktrees are `not_applicable`.
 #[tauri::command]
 #[specta::specta]
 pub async fn resolve_worktree_github(
     worktree_path: String,
     branch: String,
 ) -> Result<WorktreeGithub, GithubFailure> {
-    Ok(match resolve_git_context(worktree_path, branch).await? {
-        Ok(ctx) => ctx.github(),
-        Err(not_applicable) => not_applicable.into(),
-    })
+    git_context::resolve_checkout_github(worktree_path, branch).await
 }
 
 /// One round of PR polling: per remote, the open PRs of the given branches

@@ -248,6 +248,10 @@ fn text_field<'a>(association: &'a Value, field: &str) -> Option<&'a str> {
     association.get(field).and_then(Value::as_str)
 }
 
+fn pr_branch(association: &Value) -> Option<&str> {
+    text_field(association, "prBranch").or_else(|| text_field(association, "branch"))
+}
+
 /// The PR linked where the association is now: the same worktree and
 /// branch, or no worktree for both. A link saved for elsewhere, an unlink or
 /// a malformed record links nothing.
@@ -255,7 +259,7 @@ fn linked_pr(association: &Value) -> Option<LinkedPrRecord> {
     let link: PrLinkRecord =
         serde_json::from_value(association.get("pullRequest")?.clone()).ok()?;
     let here = link.worktree_path.as_deref() == text_field(association, "worktreePath")
-        && link.branch.as_deref() == text_field(association, "branch");
+        && link.branch.as_deref() == pr_branch(association);
     link.pr.filter(|pr| here && pr.number > 0)
 }
 
@@ -292,7 +296,7 @@ fn hydrate_pr_link(association: &mut Value, metadata: &Value) {
             }
             let link = PrLinkRecord {
                 worktree_path: text_field(association, "worktreePath").map(str::to_owned),
-                branch: text_field(association, "branch").map(str::to_owned),
+                branch: pr_branch(association).map(str::to_owned),
                 pr: Some(LinkedPrRecord {
                     url: format!("https://{host}/{owner}/{repo}/pull/{number}"),
                     host,
@@ -1821,7 +1825,12 @@ mod tests {
         let at = chat_at(&tc);
         let kind = tc.draw(gs::integers::<u8>().max_value(4));
         let local = pr(tc.draw(gs::sampled_from(&["example", "Example"][..])), 7);
-        let association = pr_association(kind, &at, &local);
+        let mut association = pr_association(kind, &at, &local);
+        if !at.0.is_null() && tc.draw(gs::booleans()) {
+            association["prBranch"] = at.1.clone();
+            association["branch"] = json!("pinned/recording-branch");
+            association["prLinkHistory"] = json!([pr("example", 11)]);
+        }
         let linked_here = kind == 2 || (kind == 4 && at.0.is_null());
         let mut session = payload(1)["metadata"].clone();
         session["id"] = json!("chat");
@@ -1871,6 +1880,7 @@ mod tests {
             None => association["pullRequest"].clone(),
         };
         assert_eq!(hydrated["pullRequest"], expected);
+        assert_eq!(hydrated["prLinkHistory"], association["prLinkHistory"]);
     }
 
     #[hegel::test]

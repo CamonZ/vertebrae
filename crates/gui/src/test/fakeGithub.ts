@@ -102,10 +102,11 @@ export function check(
 export function github(
   branch: string,
   overrides: Partial<Extract<WorktreeGithub, { status: "github" }>> = {}
-): WorktreeGithub {
+): Extract<WorktreeGithub, { status: "github" }> {
   return {
     status: "github",
     branch,
+    headRef: branch,
     host: HOST,
     headRepo: REPO,
     baseRepo: REPO,
