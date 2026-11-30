@@ -4,7 +4,6 @@
 //! and subscribes to real-time task/workflow change events.
 
 use futures::{stream::SplitSink, stream::SplitStream, SinkExt, StreamExt};
-use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::Duration;
@@ -620,6 +619,15 @@ impl SacrumSocket {
                         )
                         .await;
                     } else {
+                        // Recovery reads must start after project event delivery resumes.
+                        log::info!("[WebSocket] Connected and joined channels");
+                        Self::set_state(
+                            &state,
+                            ConnectionState::Connected,
+                            Some("connected"),
+                            Some(&app_handle),
+                        )
+                        .await;
                         match Self::connection_loop(
                             connection,
                             &api_token,
@@ -730,15 +738,6 @@ impl SacrumSocket {
         let (socket, _) = tokio_tungstenite::connect_async(&ws_url)
             .await
             .map_err(|e| format!("WebSocket connection failed: {}", e))?;
-
-        log::info!("[WebSocket] Connected");
-        Self::set_state(
-            state,
-            ConnectionState::Connected,
-            Some("connected"),
-            Some(app_handle),
-        )
-        .await;
 
         let (write, read) = socket.split();
         Ok(ActiveConnection {
@@ -1697,66 +1696,33 @@ impl SacrumSocket {
         event: &str,
         payload: &serde_json::Value,
     ) -> Result<TaskRunChangedEvent, String> {
-        let task_run_id = payload
-            .get("id")
-            .and_then(|v| v.as_str())
-            .ok_or("Missing id in task run payload")?
-            .to_string();
-
-        let task_id = payload
-            .get("task_id")
-            .and_then(|v| v.as_str())
-            .ok_or("Missing task_id in task run payload")?
-            .to_string();
-
-        let status = payload
-            .get("status")
-            .cloned()
-            .ok_or_else(|| "Missing status in task run payload".to_string())
-            .and_then(|value| {
-                serde_json::from_value::<types::TaskRunStatus>(value)
-                    .map_err(|e| format!("Failed to parse task run status: {}", e))
-            })?;
-
+        let task_run = serde_json::from_value::<types::TaskRun>(payload.clone())
+            .map_err(|e| format!("Failed to parse TaskRun payload: {e}"))?;
         let change_type = match event {
             "task_run_created" => TaskRunChangeType::Created,
-            "task_run_updated" => TaskRunChangeType::Updated,
             _ => TaskRunChangeType::Updated,
         };
-
-        // Deserialize the flat channel row once. `run_controls` remains raw
-        // until the valid TaskRun has been retained, so a malformed controls
-        // object cannot erase a live run update.
-        #[derive(Deserialize)]
-        struct FlatTaskRunPayload {
-            #[serde(flatten)]
-            task_run: types::TaskRun,
-            run_controls: serde_json::Value,
-        }
-
-        let run_controls_value = payload
-            .get("run_controls")
-            .ok_or("Missing run_controls in task run payload")?;
-        let flat_payload = serde_json::from_value::<FlatTaskRunPayload>(payload.clone())
-            .map_err(|e| format!("Failed to parse TaskRun payload: {e}"))?;
-        let run_controls = if run_controls_value.is_null() {
-            TaskRunControlsPayload::Deleted
-        } else {
-            match serde_json::from_value::<types::TaskRunControls>(flat_payload.run_controls) {
+        let run_controls = match payload.get("run_controls") {
+            Some(value) if value.is_null() => TaskRunControlsPayload::Deleted,
+            Some(value) => match serde_json::from_value::<types::TaskRunControls>(value.clone()) {
                 Ok(controls) => TaskRunControlsPayload::Present(Box::new(controls)),
                 Err(error) => {
                     log::warn!("[WebSocket] Malformed TaskRunControls payload: {error}");
                     TaskRunControlsPayload::Malformed
                 }
+            },
+            None => {
+                log::warn!("[WebSocket] Missing run_controls in task run payload");
+                TaskRunControlsPayload::Malformed
             }
         };
 
         Ok(TaskRunChangedEvent {
-            task_run_id,
-            task_id,
-            status,
+            task_run_id: task_run.id.clone(),
+            task_id: task_run.task_id.clone(),
+            status: task_run.status.clone(),
             change_type,
-            task_run: Some(flat_payload.task_run),
+            task_run: Some(task_run),
             run_controls,
         })
     }
@@ -2704,18 +2670,27 @@ mod tests {
     }
 
     #[test]
-    fn task_run_ws_payload_requires_run_controls_field() {
+    fn task_run_ws_payload_retains_boundary_without_controls() {
         let payload = serde_json::json!({
             "id": "run-ws-missing-controls",
             "task_id": "task-1",
             "project_id": "project-1",
-            "status": "executing"
+            "status": "stopped",
+            "ended_at": "2026-11-30T20:05:02Z",
+            "outcome_kind": "run_boundary"
         });
 
-        let err = SacrumSocket::task_run_changed_event_from_payload("task_run_updated", &payload)
-            .expect_err("task_run_updated payload should include run_controls");
-
-        assert_eq!(err, "Missing run_controls in task run payload");
+        let event = SacrumSocket::task_run_changed_event_from_payload("task_run_updated", &payload)
+            .expect("a valid boundary must survive missing controls");
+        let run = event.task_run.expect("terminal run projection");
+        assert_eq!(run.id, "run-ws-missing-controls");
+        assert_eq!(run.status, types::TaskRunStatus::Stopped);
+        assert!(run.ended_at.is_some());
+        assert_eq!(run.outcome_kind.as_deref(), Some("run_boundary"));
+        assert!(matches!(
+            event.run_controls,
+            TaskRunControlsPayload::Malformed
+        ));
     }
 
     // ===== Socket Actor Tests =====
@@ -3058,6 +3033,7 @@ mod tests {
         let addr = listener.local_addr().expect("read reconnect listener addr");
         let (events_tx, mut events) = tokio_mpsc::unbounded_channel();
 
+        let (allow_rejoin, mut rejoin_permission) = oneshot::channel();
         let server = tokio::spawn(async move {
             for id in 1..=2 {
                 let (stream, _) = listener.accept().await.expect("accept websocket");
@@ -3072,6 +3048,19 @@ mod tests {
                     if let Some(Ok(Message::Text(text))) = socket.next().await {
                         let value = serde_json::from_str::<serde_json::Value>(&text)
                             .expect("join message should be JSON");
+                        if id == 2
+                            && value.get(2).and_then(|topic| topic.as_str())
+                                == Some("project:project-a")
+                        {
+                            events_tx
+                                .send(TestServerEvent::Text(id, value.clone()))
+                                .expect("record pending project rejoin");
+                            (&mut rejoin_permission)
+                                .await
+                                .expect("allow project rejoin");
+                            send_join_reply(&mut socket, &value).await;
+                            continue;
+                        }
                         if is_phx_join(&value) {
                             send_join_reply(&mut socket, &value).await;
                         }
@@ -3116,6 +3105,18 @@ mod tests {
         let (connection_id, rejoin) = next_text_event(&mut events).await;
         assert_eq!(connection_id, 2);
         assert_channel_message(&rejoin, "project:project-a", "phx_join");
+
+        assert_eq!(socket.get_state().await, ConnectionState::Reconnecting);
+        allow_rejoin
+            .send(())
+            .expect("acknowledge the project rejoin");
+        timeout(TokioDuration::from_secs(2), async {
+            while socket.get_state().await != ConnectionState::Connected {
+                tokio::task::yield_now().await;
+            }
+        })
+        .await
+        .expect("connection must become ready after the project rejoin");
 
         socket.shutdown().await;
         server.abort();

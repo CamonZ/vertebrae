@@ -5,10 +5,13 @@ import {
   useProjectScopeGeneration,
 } from "../stores/projectScopedStores";
 import {
+  queryClient,
+  queryKeys,
   replaceTaskRunControlsInQueryCache,
   upsertTaskRunInHistoryCache,
   upsertTaskRunInQueryCache,
 } from "../query";
+import { isActiveRunStatus } from "../utils/runState";
 
 interface UseTaskRunChangeListenerOptions {
   /** Whether the listener is enabled (default: true) */
@@ -17,8 +20,8 @@ interface UseTaskRunChangeListenerOptions {
 
 /**
  * Applies TaskRun websocket payloads directly to GUI state. The server-provided
- * TaskRun queries are the authority for active-run state. The controls payload
- * only refreshes server-derived eligibility metadata.
+ * TaskRun and task projections feed the run history and task surfaces.
+ * Eligibility is always supplied by Sacrum.
  */
 export function useTaskRunChangeListener(
   options: UseTaskRunChangeListenerOptions = {}
@@ -43,6 +46,22 @@ export function useTaskRunChangeListener(
           run_controls.controls,
           projectScopeGeneration
         );
+      } else if (task_run && !isActiveRunStatus(task_run.status)) {
+        // The terminal row retires only its own active projection. Until the
+        // task fetch returns, eligibility for that projection is unknown.
+        replaceTaskRunControlsInQueryCache(
+          task_id,
+          null,
+          projectScopeGeneration,
+          task_run.id
+        );
+        for (const queryKey of [
+          queryKeys.tasks.lists(projectScopeGeneration),
+          queryKeys.tasks.detail(projectScopeGeneration, task_id),
+          queryKeys.tasks.ready(projectScopeGeneration),
+        ]) {
+          void queryClient.invalidateQueries({ queryKey });
+        }
       } else {
         console.error(
           `[TaskRunChangeListener] Missing valid run_controls projection for ${task_id}`
