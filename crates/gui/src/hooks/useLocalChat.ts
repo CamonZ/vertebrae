@@ -1352,7 +1352,7 @@ export function useLocalChat(sessionId: string | null) {
     if (!markActiveTurnStopping(sessionId)) return false;
     if (localChatCapabilities(session.harness).interruptInPlace) {
       const result = await commands
-        .interruptLocalChatTurn(session.backendSessionId)
+        .interruptLocalChatTurn(session.backendSessionId, activeTurn.turnId)
         .catch(() => null);
       if (result?.status === "ok") return true;
       restoreActiveTurn(sessionId, activeTurn.localId);

@@ -576,14 +576,13 @@ export function SelectionDiscussionProvider({
 
 /** Interrupt the in-flight turn; the process and conversation stay live. */
 async function interrupt(sessionId: string, backendSessionId: string) {
-  const localId =
-    useChatStore.getState().sessions[sessionId]?.activeTurn?.localId;
+  const turn = useChatStore.getState().sessions[sessionId]?.activeTurn;
   const result = await commands
-    .interruptLocalChatTurn(backendSessionId)
+    .interruptLocalChatTurn(backendSessionId, turn?.turnId ?? null)
     .catch(() => null);
 
-  if (result?.status !== "ok" && localId)
-    useChatStore.getState().restoreActiveTurn(sessionId, localId);
+  if (result?.status !== "ok" && turn)
+    useChatStore.getState().restoreActiveTurn(sessionId, turn.localId);
 }
 
 /** Close an idle process, keeping the session so the next ask resumes it. */

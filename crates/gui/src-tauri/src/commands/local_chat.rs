@@ -547,12 +547,15 @@ pub async fn steer_local_chat_turn(
 pub async fn interrupt_local_chat_turn(
     local_chat_manager: State<'_, LocalChatSessionManager>,
     backend_session_id: String,
+    expected_turn_id: Option<String>,
 ) -> Result<(), LocalChatSessionError> {
     log::info!(
         "interrupt_local_chat_turn called: backend_session_id={}",
         backend_session_id
     );
-    local_chat_manager.interrupt_turn(&backend_session_id).await
+    local_chat_manager
+        .interrupt_turn(&backend_session_id, expected_turn_id.as_deref())
+        .await
 }
 
 /// Close a provider-neutral local chat session.

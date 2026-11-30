@@ -442,10 +442,16 @@ impl LocalChatHarness for AcpLocalChatHarness {
         Ok(())
     }
 
-    async fn interrupt_turn(&self, id: &str) -> Result<(), LocalChatSessionError> {
+    async fn interrupt_turn(
+        &self,
+        id: &str,
+        expected_turn_id: Option<&str>,
+    ) -> Result<(), LocalChatSessionError> {
         let session = self.session(id).await?;
         let turn = session.active_turn.lock().await.clone();
-        if let Some(turn) = turn {
+        if let Some(turn) =
+            turn.filter(|turn| expected_turn_id.is_none_or(|id| id == turn.turn_id().as_str()))
+        {
             turn.interrupt()
                 .await
                 .map_err(|error| LocalChatSessionError::SendFailed(error.to_string()))?;

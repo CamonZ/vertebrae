@@ -330,7 +330,11 @@ impl LocalChatHarness for CodexLocalChatHarness {
         .await
     }
 
-    async fn interrupt_turn(&self, backend_session_id: &str) -> Result<(), LocalChatSessionError> {
+    async fn interrupt_turn(
+        &self,
+        backend_session_id: &str,
+        expected_turn_id: Option<&str>,
+    ) -> Result<(), LocalChatSessionError> {
         let session = self
             .sessions
             .read()
@@ -339,7 +343,7 @@ impl LocalChatHarness for CodexLocalChatHarness {
             .cloned()
             .ok_or_else(|| LocalChatSessionError::SessionNotFound(backend_session_id.into()))?;
         let turn = session.active_turn.lock().await.clone();
-        match turn {
+        match turn.filter(|turn| expected_turn_id.is_none_or(|id| id == turn.turn_id().as_str())) {
             Some(turn) => turn
                 .interrupt()
                 .await

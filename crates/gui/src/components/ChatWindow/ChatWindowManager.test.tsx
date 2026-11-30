@@ -2858,7 +2858,7 @@ describe("ChatWindowManager", () => {
     expect(loadPersistedLocalChatSession("history-only")).toBeNull();
   });
 
-  it("closes one tab while keeping the other session intact", async () => {
+  it("releases the closed Claude tab while keeping both conversations", async () => {
     Object.defineProperty(window, "innerWidth", {
       configurable: true,
       value: 1200,
@@ -2870,7 +2870,12 @@ describe("ChatWindowManager", () => {
     const second = useChatStore
       .getState()
       .startFreshSessionInNewTab("Task Two", "/test/project");
-    useChatStore.getState().addMessage(second, {
+    const store = useChatStore.getState();
+    store.setSessionHarness(second, "claude");
+    store.setBackendSessionId(first, "first-backend");
+    store.setBackendSessionId(second, "second-backend");
+    store.setProviderResumeId(second, "second-conversation");
+    store.addMessage(second, {
       kind: "assistant",
       text: "keep this pane session",
       timestamp: "2026-01-02T00:00:00Z",
@@ -2883,7 +2888,15 @@ describe("ChatWindowManager", () => {
     await user.click(screen.getByRole("button", { name: "Close Task Two" }));
 
     expect(screen.getAllByRole("tab")).toHaveLength(1);
+    expect(commands.closeLocalChatSession).toHaveBeenCalledExactlyOnceWith(
+      "second-backend"
+    );
+    await waitFor(() =>
+      expect(useChatStore.getState().sessions[second].backendSessionId).toBeNull()
+    );
+    expect(useChatStore.getState().sessions[first].backendSessionId).toBe("first-backend");
     expect(useChatStore.getState().sessions[second]).toMatchObject({
+      providerResumeId: "second-conversation",
       messages: [
         expect.objectContaining({
           kind: "assistant",

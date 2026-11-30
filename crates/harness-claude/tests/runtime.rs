@@ -1254,51 +1254,196 @@ sleep 30
     );
 }
 
+// The provider fixture keeps its first prompt in process memory, echoes the
+// interrupt request ID, and accepts exactly one user frame for the next turn.
+const INTERRUPT_PROVIDER: &str = r#"#!/usr/bin/env python3
+import json
+import sys
+import time
+from pathlib import Path
+
+def send(**record):
+    print(json.dumps(record), flush=True)
+
+def read():
+    return json.loads(sys.stdin.readline())
+
+prompt = read()["message"]["content"]
+order, result_kind, control = prompt.split()
+send(type="system", subtype="init", session_id="interrupt-session")
+if control == "permission":
+    send(type="control_request", request_id="permission",
+         request=dict(subtype="can_use_tool", tool_name="Bash", input=dict(command="pwd")))
+elif control == "question":
+    send(type="control_request", request_id="question",
+         request=dict(subtype="can_use_tool", tool_name="AskUserQuestion", input=dict(questions=[
+             dict(question="Which environment?", header="Environment", multiSelect=False, options=[
+                 dict(label="Staging", description="Use staging"),
+                 dict(label="Production", description="Use production")
+             ])
+         ])))
+request = read()
+assert request["type"] == "control_request" and request["request"]["subtype"] == "interrupt"
+
+def reply():
+    rejection = dict(error="fixture rejected Stop") if result_kind == "rejected" else {}
+    send(type="control_response", response=dict(
+        subtype="error" if rejection else "success", request_id=request["request_id"], **rejection
+    ))
+
+def result():
+    if result_kind == "interrupted":
+        send(type="result", subtype="error_during_execution", is_error=True)
+    else:
+        send(type="result", subtype="success", result="completed before Stop")
+
+first, second = (reply, result) if order == "ack-first" else (result, reply)
+first()
+if control != "ungated":
+    send(type="assistant", message=dict(content=[dict(type="text", text="interrupt barrier")]))
+    while not Path(__file__).with_name("release-interrupt").exists():
+        time.sleep(0.005)
+second()
+
+assert read()["type"] == "user"
+send(type="result", subtype="success", result=prompt)
+# A stale interrupt must not reach the provider, even when another turn owns it.
+assert read()["type"] == "user"
+send(type="result", subtype="success", result="third turn")
+sys.stdin.read()
+"#;
+
 #[tokio::test]
-async fn interrupt_settles_the_turn_and_reaps_the_persistent_process() {
-    let temp = TempDir::new().unwrap();
-    let executable = script(
-        &temp,
-        "interrupt",
-        r#"#!/bin/sh
-printf '%s\n' '{"type":"system","subtype":"init","session_id":"interrupt-session"}'
-IFS= read -r _
-sleep 30
-"#,
-    );
-    let sink = Arc::new(CollectSink::default());
-    let session = runtime(executable)
-        .start_session(
-            StartSessionRequest {
-                session_id: SessionId::from("requested"),
-                stream_id: StreamId::from("interrupt-stream"),
-                mode: SessionMode::New,
-                config: RequestConfig::default(),
-            },
-            sink.clone(),
-            Arc::new(ResolvingControls::default()),
-        )
-        .await
-        .unwrap();
-    let turn = session
-        .send(SendTurnRequest {
-            turn_id: TurnId::from("interrupt-turn"),
-            content: "start".into(),
-            output_schema: None,
-            settings: Default::default(),
-        })
-        .await
-        .unwrap();
-    turn.interrupt().await.unwrap();
-    let first = turn.await_outcome().await.unwrap();
-    let second = turn.await_outcome().await.unwrap();
-    assert_eq!(first.status, CompletionStatus::Interrupted);
-    assert_eq!(second.status, CompletionStatus::Interrupted);
-    assert_balanced_turn(&sink.0.lock().unwrap(), turn.turn_id().as_str(), &first);
-    assert_eq!(
-        session.close().await.unwrap().status,
-        vertebrae_harness_core::SessionCloseStatus::Closed
-    );
+async fn interrupt_protocol_matches_the_turn_lifecycle_model() {
+    for order in ["ack-first", "result-first"] {
+        for kind in ["interrupted", "completed", "rejected"] {
+            for control in ["none", "permission", "question"] {
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    let temp = TempDir::new().unwrap();
+                    let executable = script(&temp, "interrupt", INTERRUPT_PROVIDER);
+                    let sink = Arc::new(CollectSink::default());
+                    let session = runtime(executable)
+                        .start_session(
+                            StartSessionRequest {
+                                session_id: SessionId::from("requested"),
+                                stream_id: StreamId::from("interrupt-stream"),
+                                mode: SessionMode::New,
+                                config: RequestConfig::default(),
+                            },
+                            sink.clone(),
+                            Arc::new(NeverControls),
+                        )
+                        .await
+                        .unwrap();
+                    let prompt = format!("{order} {kind} {control}");
+                    let send = |id, content: String| {
+                        session.send(SendTurnRequest {
+                            turn_id: TurnId::from(id),
+                            content,
+                            output_schema: None,
+                            settings: Default::default(),
+                        })
+                    };
+                    let first = send("first", prompt.clone()).await.unwrap();
+                    if control != "none" {
+                        wait_for_payload(&sink, |payload| {
+                            matches!(payload, HarnessEventPayloadV1::ControlRequested(_))
+                        })
+                        .await;
+                    }
+
+                    let stop = {
+                        let first = first.clone();
+                        tokio::spawn(async move { first.interrupt().await })
+                    };
+                    wait_for_payload(&sink, |payload| matches!(
+                        payload, HarnessEventPayloadV1::Text(text) if text.text == "interrupt barrier"
+                    )).await;
+                    if order == "result-first" || kind != "rejected" {
+                        first.interrupt().await.unwrap();
+                    }
+                    assert!(send("too-early", "Must stay local".into()).await.is_err());
+                    assert!(sink.0.lock().unwrap().iter().all(|event|
+                        !matches!(event.payload, HarnessEventPayloadV1::TurnFinished(_))
+                    ));
+                    fs::write(temp.path().join("release-interrupt"), []).unwrap();
+                    assert_eq!(stop.await.unwrap().is_err(), kind == "rejected");
+                    let outcome = first.await_outcome().await.unwrap();
+                    let expected = if kind == "interrupted" {
+                        CompletionStatus::Interrupted
+                    } else {
+                        CompletionStatus::Completed
+                    };
+                    assert_eq!(outcome.status, expected);
+                    assert_eq!(first.await_outcome().await.unwrap(), outcome);
+
+                    let next = send("next", "What did I say?".into()).await.unwrap();
+                    first.interrupt().await.unwrap();
+                    let follow_up = next.await_outcome().await.unwrap();
+                    assert_eq!(follow_up.result_text.as_deref(), Some(prompt.as_str()));
+                    let third = send("third", "Continue".into()).await.unwrap();
+                    assert_eq!(
+                        third.await_outcome().await.unwrap().status,
+                        CompletionStatus::Completed
+                    );
+
+                    assert_eq!(
+                        session.close().await.unwrap().status,
+                        vertebrae_harness_core::SessionCloseStatus::Closed
+                    );
+                    let events = sink.0.lock().unwrap();
+                    assert_balanced_turn(&events, first.turn_id().as_str(), &outcome);
+                    assert_balanced_turn(&events, next.turn_id().as_str(), &follow_up);
+                    assert_eq!(
+                        events
+                            .iter()
+                            .filter(|event| matches!(
+                                event.payload,
+                                HarnessEventPayloadV1::SessionClosed(_)
+                            ))
+                            .count(),
+                        1
+                    );
+                    assert!(matches!(
+                        events.last().unwrap().payload,
+                        HarnessEventPayloadV1::SessionClosed(_)
+                    ));
+                    for event in events.iter().filter(|event| {
+                        matches!(
+                            event.payload,
+                            HarnessEventPayloadV1::TurnStarted(_)
+                                | HarnessEventPayloadV1::TurnFinished(_)
+                        )
+                    }) {
+                        assert_eq!(
+                            event.correlation.session_id.as_ref().map(SessionId::as_str),
+                            Some("interrupt-session")
+                        );
+                    }
+                    if control != "none" {
+                        let resolutions = events
+                            .iter()
+                            .filter_map(|event| match &event.payload {
+                                HarnessEventPayloadV1::ControlResolved(resolution) => {
+                                    Some(resolution)
+                                }
+                                _ => None,
+                            })
+                            .collect::<Vec<_>>();
+                        assert_eq!(resolutions.len(), 1);
+                        let expected = if kind == "interrupted" {
+                            ResolutionSource::Interrupted
+                        } else {
+                            ResolutionSource::Cancelled
+                        };
+                        assert_eq!(resolutions[0].source, expected);
+                    }
+                })
+                .await
+                .unwrap_or_else(|_| panic!("timed out for {order} {kind} {control}"));
+            }
+        }
+    }
 }
 
 #[tokio::test]
@@ -1370,15 +1515,7 @@ sleep 30
 #[tokio::test]
 async fn interrupt_dispatches_terminal_event_before_outcome() {
     let temp = TempDir::new().unwrap();
-    let executable = script(
-        &temp,
-        "ordered-interrupt",
-        r#"#!/bin/sh
-printf '%s\n' '{"type":"system","subtype":"init","session_id":"interrupt-ordered-session"}'
-IFS= read -r _
-sleep 30
-"#,
-    );
+    let executable = script(&temp, "ordered-interrupt", INTERRUPT_PROVIDER);
     let sink = Arc::new(LifecycleProbeSink::default());
     let session = runtime(executable)
         .start_session(
@@ -1396,7 +1533,7 @@ sleep 30
     let turn = session
         .send(SendTurnRequest {
             turn_id: TurnId::from("interrupt-ordered-turn"),
-            content: "wait".into(),
+            content: "ack-first interrupted ungated".into(),
             output_schema: None,
             settings: Default::default(),
         })
@@ -1967,7 +2104,7 @@ sleep 30
 }
 
 #[tokio::test]
-async fn never_resolving_controls_do_not_block_cancel_or_interrupt() {
+async fn never_resolving_controls_do_not_block_one_shot_cancel() {
     let temp = TempDir::new().unwrap();
     let control_line = r#"{"type":"control_request","request_id":"never","request":{"subtype":"can_use_tool","tool_name":"Bash","input":{"command":"pwd"}}}"#;
     let one_shot = script(
@@ -2006,52 +2143,6 @@ async fn never_resolving_controls_do_not_block_cancel_or_interrupt() {
         CompletionStatus::Cancelled
     );
     assert!(run_sink.0.lock().unwrap().iter().any(|event| matches!(&event.payload, HarnessEventPayloadV1::ControlResolved(resolution) if resolution.source == ResolutionSource::Cancelled)));
-
-    let persistent = script(
-        &temp,
-        "never-session",
-        &format!(
-            "#!/bin/sh\nprintf '%s\\n' '{{\"type\":\"system\",\"subtype\":\"init\",\"session_id\":\"never-session\"}}'\nIFS= read -r _\nprintf '%s\\n' '{}'\nsleep 30\n",
-            control_line
-        ),
-    );
-    let session_sink = Arc::new(CollectSink::default());
-    let session = runtime(persistent)
-        .start_session(
-            StartSessionRequest {
-                session_id: SessionId::from("placeholder"),
-                stream_id: StreamId::from("never-session-stream"),
-                mode: SessionMode::New,
-                config: RequestConfig::default(),
-            },
-            session_sink.clone(),
-            Arc::new(NeverControls),
-        )
-        .await
-        .unwrap();
-    let turn = session
-        .send(SendTurnRequest {
-            turn_id: TurnId::from("never-turn"),
-            content: "go".into(),
-            output_schema: None,
-            settings: Default::default(),
-        })
-        .await
-        .unwrap();
-    wait_for_payload(&session_sink, |payload| {
-        matches!(payload, HarnessEventPayloadV1::ControlRequested(_))
-    })
-    .await;
-    turn.interrupt().await.unwrap();
-    assert_eq!(
-        tokio::time::timeout(Duration::from_secs(2), turn.await_outcome())
-            .await
-            .unwrap()
-            .unwrap()
-            .status,
-        CompletionStatus::Interrupted
-    );
-    assert!(session_sink.0.lock().unwrap().iter().any(|event| matches!(&event.payload, HarnessEventPayloadV1::ControlResolved(resolution) if resolution.source == ResolutionSource::Interrupted)));
 }
 
 #[tokio::test]
@@ -2475,8 +2566,10 @@ while IFS= read -r line; do :; done
             let (status, diagnostic) = if finish_turn {
                 (CompletionStatus::Completed, "ended the turn without confirming")
             } else {
-                turn.interrupt().await.unwrap();
-                (CompletionStatus::Interrupted, "before confirming")
+                let error = turn.interrupt().await.unwrap_err();
+                assert!(error.to_string().contains("confirming steering delivery"));
+                session.close().await.unwrap();
+                (CompletionStatus::Cancelled, "before confirming")
             };
             assert!(send.await.unwrap().unwrap_err().to_string().contains(diagnostic));
             let outcome = turn.await_outcome().await.unwrap();

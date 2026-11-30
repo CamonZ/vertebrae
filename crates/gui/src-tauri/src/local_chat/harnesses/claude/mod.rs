@@ -194,8 +194,14 @@ impl LocalChatHarness for ClaudeLocalChatHarness {
             .await
     }
 
-    async fn interrupt_turn(&self, backend_session_id: &str) -> Result<(), LocalChatSessionError> {
-        self.runtime.interrupt_turn(backend_session_id).await
+    async fn interrupt_turn(
+        &self,
+        backend_session_id: &str,
+        expected_turn_id: Option<&str>,
+    ) -> Result<(), LocalChatSessionError> {
+        self.runtime
+            .interrupt_turn(backend_session_id, expected_turn_id)
+            .await
     }
 
     async fn has_session(&self, backend_session_id: &str) -> bool {

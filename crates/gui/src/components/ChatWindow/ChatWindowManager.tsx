@@ -117,7 +117,6 @@ export function ChatWindowManager({
   const openSessionInNewTab = useChatStore((s) => s.openSessionInNewTab);
   const focusPane = useChatStore((s) => s.focusPane);
   const openRunPane = useChatStore((s) => s.openRunPane);
-  const closePane = useChatStore((s) => s.closePane);
   const moveChatBefore = useChatStore((s) => s.moveChatBefore);
   const markSessionClosed = useChatStore((s) => s.markSessionClosed);
   const setSessionLifecycle = useChatStore((s) => s.setSessionLifecycle);
@@ -297,6 +296,7 @@ export function ChatWindowManager({
     focusPaneByOffset,
     focusNeedingYou,
     activatePane,
+    closePane,
     closeActivePane,
     moveActivePane,
   } = useChatPaneManagement({ needingYou });

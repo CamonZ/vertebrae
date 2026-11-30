@@ -1089,7 +1089,24 @@ sleep 30
 }
 
 fn hanging_script(temp: &TempDir) -> PathBuf {
-    script(temp, "hanging", &scenario_script("sleep 30"))
+    script(
+        temp,
+        "hanging",
+        &scenario_script(
+            r#"
+case " $* " in
+  *" --input-format "*)
+    IFS= read -r interrupt
+    id=$(printf '%s' "$interrupt" | sed 's/.*"request_id":"\([^"]*\)".*/\1/')
+    printf '{"type":"control_response","response":{"request_id":"%s","subtype":"success"}}\n' "$id"
+    printf '%s\n' '{"type":"result","subtype":"error_during_execution","is_error":true}'
+    IFS= read -r _
+    ;;
+  *) sleep 30 ;;
+esac
+"#,
+        ),
+    )
 }
 
 fn scenario_script(scenario: &str) -> String {
