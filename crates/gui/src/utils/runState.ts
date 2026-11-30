@@ -36,6 +36,17 @@ export function isActiveRunStatus(
 }
 
 /**
+ * Whether the daemon is executing a TaskRun right now -- the only status the
+ * UI calls "running". Queued, waiting, and stopping runs are active (see
+ * `isActiveRunStatus`) but not running.
+ */
+export function isRunningRunStatus(
+  status: TaskRunStatus | null | undefined
+): status is "executing" {
+  return status === "executing";
+}
+
+/**
  * Whether a task is considered "done" for the purposes of list scoping and the
  * hide-done / done-summary list controls.
  *
@@ -167,7 +178,7 @@ const TERMINAL_RUN_STATUSES: ReadonlySet<TaskRunStatus> = new Set([
 export function taskRunStatusToHearthRunState(
   status: TaskRunStatus
 ): HearthRunState {
-  return status === "executing" ? "running" : status;
+  return isRunningRunStatus(status) ? "running" : status;
 }
 
 export function deriveHearthRunChipState(
@@ -194,7 +205,7 @@ export function hearthBreakdownVariantForTask(
 ): HearthStateBreakdownVariant {
   const status = activeRun?.status ?? null;
   if (task.completed_at || status === "completed") return "done";
-  if (status === "executing") return "running";
+  if (isRunningRunStatus(status)) return "running";
   if (status === "waiting") return "waiting";
   return "queued";
 }

@@ -38,6 +38,7 @@ export {
   deriveRunControlsState,
   getRunChipStyles,
   isActiveRunStatus,
+  isRunningRunStatus,
   taskRunStatusToHearthRunState,
 } from "./runState";
 export type {

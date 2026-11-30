@@ -19,48 +19,15 @@ import { PaletteSearchButton } from "../components/molecules/PaletteSearchButton
 import { Dropdown } from "../components/molecules/Dropdown";
 import { ScopeChip } from "../components/molecules/ScopeChip";
 import { LiveCount } from "../components/shared/LiveCount";
-import { isActiveRunStatus, isTaskDone } from "../utils/runState";
 import { useSummaryExpanded } from "../hooks/useSummaryExpanded";
 import { useEntityPanelStore } from "../stores/entityPanelStore";
 import { OverflowMenu } from "../components/molecules/OverflowMenu";
-
-type TaskScope =
-  | "all"
-  | "active"
-  | "waiting"
-  | "blocked"
-  | "recent"
-  | "queued"
-  | "done";
-
-type TaskScopeCounts = Record<
-  "active" | "waiting" | "blocked" | "recent" | "queued" | "done",
-  number
->;
-
-interface TaskScopeChipDefinition {
-  key: Exclude<TaskScope, "all">;
-  label: string;
-  countKey?: keyof TaskScopeCounts;
-}
-
-/** Status filter: one choice, "All" by default. "Recent" is not a status;
- * it is the "Updated in last 24h" toggle in the View menu and combines with
- * any status. */
-const TASK_SCOPE_CHIPS: TaskScopeChipDefinition[] = [
-  { key: "active", label: "Active", countKey: "active" },
-  { key: "waiting", label: "Waiting", countKey: "waiting" },
-  { key: "blocked", label: "Blocked", countKey: "blocked" },
-  { key: "queued", label: "Queued", countKey: "queued" },
-  { key: "done", label: "Done", countKey: "done" },
-];
-
-const COUNTED_TASK_SCOPE_CHIPS = TASK_SCOPE_CHIPS.filter(
-  (
-    chip
-  ): chip is TaskScopeChipDefinition & { countKey: keyof TaskScopeCounts } =>
-    Boolean(chip.countKey)
-);
+import {
+  TASK_SCOPE_CHIPS,
+  deriveScopedTasks,
+  deriveTaskListCounts,
+  type TaskScope,
+} from "./tasksScope";
 
 const LEVEL_SELECT_OPTIONS: { value: string; label: string }[] = [
   { value: "", label: "All levels" },
@@ -79,79 +46,6 @@ const INITIAL_FILTERS: TaskFilterOptions = {
   workflow_id: null,
   step_id: null,
 };
-
-function matchesScope(
-  task: Task,
-  scope: TaskScope,
-  activeRuns: ReadonlyMap<string, import("../bindings").TaskRun>
-): boolean {
-  const status = activeRuns.get(task.id)?.status ?? null;
-
-  switch (scope) {
-    case "active":
-      return isActiveRunStatus(status);
-    case "waiting":
-      return status === "waiting";
-    case "blocked":
-      return task.run_controls?.disabled_reason_code === "blocked";
-    case "recent": {
-      const updated = task.updated_at
-        ? new Date(task.updated_at).getTime()
-        : NaN;
-      if (!Number.isFinite(updated)) return false;
-      return Date.now() - updated <= 24 * 60 * 60 * 1000;
-    }
-    case "queued":
-      return status === "queued";
-    case "done":
-      return isTaskDone(task, activeRuns.get(task.id));
-    default:
-      return true;
-  }
-}
-
-function deriveScopedTasks(
-  tasks: Task[],
-  scope: TaskScope,
-  activeRuns: ReadonlyMap<string, import("../bindings").TaskRun>,
-  recentOnly = false
-): Task[] {
-  if (scope === "all" && !recentOnly) return tasks;
-
-  const byId = new Map(tasks.map((task) => [task.id, task]));
-  const include = new Set<string>();
-
-  for (const task of tasks) {
-    if (scope !== "all" && !matchesScope(task, scope, activeRuns)) continue;
-    if (recentOnly && !matchesScope(task, "recent", activeRuns)) continue;
-    include.add(task.id);
-
-    let parentId = task.parent_id;
-    while (parentId) {
-      const parent = byId.get(parentId);
-      if (!parent) break;
-      include.add(parent.id);
-      parentId = parent.parent_id;
-    }
-  }
-
-  return tasks.filter((task) => include.has(task.id));
-}
-
-function scopeCounts(
-  tasks: Task[],
-  activeRuns: ReadonlyMap<string, import("../bindings").TaskRun>
-) {
-  return tasks.reduce(
-    (counts, task) => {
-      COUNTED_TASK_SCOPE_CHIPS.forEach(({ key, countKey }) => {
-        if (matchesScope(task, key, activeRuns)) counts[countKey] += 1;
-      });
-      return counts;
-    },
-    { active: 0, waiting: 0, blocked: 0, recent: 0, queued: 0, done: 0 }
-  );
-}
 
 function containsAllExpandedIds(
   expandedIds: ReadonlySet<string>,
@@ -197,7 +91,7 @@ export function TasksPage() {
     [activeRunsByTaskId, tasks, scope, recentOnly]
   );
   const counts = useMemo(
-    () => scopeCounts(tasks, activeRunsByTaskId),
+    () => deriveTaskListCounts(tasks, activeRunsByTaskId),
     [activeRunsByTaskId, tasks]
   );
 
@@ -259,7 +153,7 @@ export function TasksPage() {
     }
   }, [allExpanded, expandableIds, expandedNodes]);
 
-  const runningCount = counts.active;
+  const runningCount = counts.running;
 
   const headerActions = useMemo(
     () => (
@@ -298,7 +192,7 @@ export function TasksPage() {
                   <ScopeChip
                     key={item.key}
                     active={scope === item.key}
-                    count={item.countKey ? counts[item.countKey] : undefined}
+                    count={counts.scopes[item.key]}
                     label={item.label}
                     onClick={() =>
                       setScope(scope === item.key ? "all" : item.key)
@@ -331,7 +225,7 @@ export function TasksPage() {
                       key: "recent",
                       label: "Updated in last 24h",
                       checked: recentOnly,
-                      badge: counts.recent || undefined,
+                      badge: counts.scopes.recent || undefined,
                       testId: "tasks-recent-only",
                       onSelect: () => setRecentOnly((value) => !value),
                     },
