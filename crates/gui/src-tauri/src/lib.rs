@@ -215,6 +215,14 @@ fn create_builder() -> Builder {
             commands::write_github_pr_review_thread,
             commands::map_worktree_pr_review_threads,
             commands::load_pr_changes,
+            commands::generate_review_story,
+            commands::amend_review_story,
+            commands::load_review_story,
+            commands::save_review_story,
+            commands::load_local_review_story,
+            commands::save_local_review_story,
+            commands::forget_local_review_stories,
+            commands::stop_review_story,
             commands::compare_changed_symbols,
             commands::split_code_blocks,
             commands::list_comparison_choices,
@@ -252,6 +260,7 @@ fn create_builder() -> Builder {
         ])
         .events(collect_events![
             commands::chat_catalog::ReviewThreadChanged,
+            commands::ReviewStoryProgress,
             commands::chat_catalog::ReviewThreadCatalogRecovered,
             commands::chat_catalog::ReviewThreadCatalogRecoveryNeeded,
             worktree_watch::WorktreeChangedEvent,

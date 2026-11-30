@@ -49,22 +49,29 @@ function cutNewFiles(files: readonly NewFile[]) {
     });
 }
 
-/** The order the walk takes its steps in; source order unless another is given. */
+/**
+ * The order the walk takes its steps in, and the groups ⌥⇧↑/↓ move
+ * between (a file in source order, a chapter in a story's). `steps` holds
+ * every step once, each group's together.
+ */
 export interface WalkOrder {
   key: string;
-  label: string;
-  arrange(steps: readonly WalkStep[]): readonly WalkStep[];
+  steps: readonly WalkStep[];
+  groupOf(step: WalkStep): string;
 }
 
-export const SOURCE_ORDER: WalkOrder = {
+/** File by file, top to bottom: the order the steps are cut in. */
+export const sourceOrder = (steps: readonly WalkStep[]): WalkOrder => ({
   key: "source",
-  label: "Source order",
-  arrange: (steps) => steps,
-};
+  steps,
+  groupOf: (step) => step.path,
+});
 
 export interface HunkWalk {
-  /** Null until new files are cut. */
+  /** Null until new files are cut. In the walk's order. */
   steps: readonly WalkStep[] | null;
+  /** The same steps in source order (the file list's queue). */
+  source: readonly WalkStep[] | null;
   /** The current step's position in `steps`. */
   index: number;
   step: WalkStep | null;
@@ -74,35 +81,24 @@ export interface HunkWalk {
   goToStep(step: WalkStep): void;
   /** ⌥↑/⌥↓: the previous or next step. */
   move(direction: -1 | 1): void;
-  /** ⌥⇧↑/⌥⇧↓: the previous or next file's first step (⌥⇧↑ first goes to the current file's). */
-  moveFile(direction: -1 | 1): void;
+  /**
+   * ⌥⇧↑/⌥⇧↓: the previous or next group's first step (⌥⇧↑ first goes to
+   * the current group's).
+   */
+  moveGroup(direction: -1 | 1): void;
   /** v: mark the step reviewed and go on, or unmark it. */
   toggleReviewed(): void;
   setReviewed(step: WalkStep, reviewed: boolean): void;
 }
 
 /**
- * A walk of a comparison hunk by hunk. The current step is wherever
- * Changes' place is (`place`, its jump target), so a jump made anywhere
- * (a reference, a GitHub thread, the file list) lands on the step holding
- * it, and leaving the walk keeps the step's place. Moving calls `goTo`
- * with the next step's place.
+ * A comparison's walk steps in source order: modified files' hunks and new
+ * files' code blocks. Null until new files are cut.
  */
-export function useHunkWalk({
-  files,
-  parsed,
-  place,
-  goTo,
-  scope,
-  order = SOURCE_ORDER,
-}: {
-  files: readonly WorktreeChange[];
-  parsed: BackgroundOutputs["patch"] | null;
-  place: WalkPlace | null;
-  goTo(place: WalkPlace): void;
-  scope: ReviewScope;
-  order?: WalkOrder;
-}): HunkWalk {
+export function useWalkSteps(
+  files: readonly WorktreeChange[],
+  parsed: BackgroundOutputs["patch"] | null
+): readonly WalkStep[] | null {
   const patches = useMemo(
     () =>
       parsed?.map(
@@ -156,17 +152,48 @@ export function useHunkWalk({
   }, [newFiles, cuts]);
 
   const uncut = newFiles?.some((file) => !cuts.has(file.path)) ?? true;
-  const steps = useMemo(() => {
+  return useMemo(() => {
     if (!patches || uncut) return null;
-    return order.arrange(
-      walkSteps(files, patches, (path) => cuts.get(path)?.blocks ?? null)
-    );
-  }, [files, patches, uncut, cuts, order]);
+    return walkSteps(files, patches, (path) => cuts.get(path)?.blocks ?? null);
+  }, [files, patches, uncut, cuts]);
+}
 
-  const { reviewed, setReviewed } = useReviewedSteps(scope, steps ?? []);
-  const index = steps?.length
-    ? Math.max(0, place ? stepAt(steps, place) : 0)
-    : 0;
+/**
+ * A walk of a comparison hunk by hunk. The current step is wherever
+ * Changes' place is (`place`, its jump target), so a jump made anywhere
+ * (a reference, a GitHub thread, the file list) lands on the step holding
+ * it, and leaving the walk keeps the step's place. Moving calls `goTo`
+ * with the next step's place. A place finds its step in source order, so
+ * changing the order keeps the current step, and reviewed marks are the
+ * steps' own whatever the order.
+ */
+export function useHunkWalk({
+  steps: source,
+  order: given = null,
+  place,
+  goTo,
+  scope,
+}: {
+  steps: readonly WalkStep[] | null;
+  /** Source order unless given. */
+  order?: WalkOrder | null;
+  place: WalkPlace | null;
+  goTo(place: WalkPlace): void;
+  scope: ReviewScope;
+}): HunkWalk {
+  const order = useMemo(
+    () => source && (given ?? sourceOrder(source)),
+    [given, source]
+  );
+  const steps = order?.steps ?? null;
+  const positions = useMemo(
+    () => new Map(steps?.map((step, i) => [step.id, i])),
+    [steps]
+  );
+
+  const { reviewed, setReviewed } = useReviewedSteps(scope, source ?? []);
+  const at = source && place ? stepAt(source, place) : -1;
+  const index = (at >= 0 && positions.get(source![at].id)) || 0;
   const step = steps?.[index] ?? null;
 
   const go = (to: number) => {
@@ -174,29 +201,32 @@ export function useHunkWalk({
     const target = steps[Math.min(Math.max(to, 0), steps.length - 1)];
     if (target !== step) goTo(target.anchor);
   };
-  const fileStart = (from: number) => {
+  const groupStart = (from: number) => {
     let start = from;
-    while (start > 0 && steps?.[start - 1]?.path === steps?.[from]?.path)
-      start--;
+    const group = order!.groupOf(steps![from]);
+    while (start > 0 && order!.groupOf(steps![start - 1]) === group) start--;
     return start;
   };
   return {
     steps,
+    source,
     index,
     step,
     reviewed,
     go,
     goToStep: (target) => goTo(target.anchor),
     move: (direction) => go(index + direction),
-    moveFile: (direction) => {
-      if (!steps) return;
+    moveGroup: (direction) => {
+      if (!order || !steps?.length) return;
       if (direction === -1) {
-        const start = fileStart(index);
-        go(start < index ? start : fileStart(Math.max(start - 1, 0)));
+        const start = groupStart(index);
+        go(start < index ? start : groupStart(Math.max(start - 1, 0)));
         return;
       }
+      const group = order.groupOf(steps[index]);
       let next = index;
-      while (next < steps.length && steps[next].path === step?.path) next++;
+      while (next < steps.length && order.groupOf(steps[next]) === group)
+        next++;
       if (next < steps.length) go(next);
     },
     toggleReviewed: () => {

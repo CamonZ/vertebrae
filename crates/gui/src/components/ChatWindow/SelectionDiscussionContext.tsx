@@ -157,7 +157,15 @@ export function SelectionDiscussionProvider({
   };
   const hasDiscussionContext =
     state.selection !== null || state.threads.length > 0;
-  const choice = useDiscussionModel(mainSelection, hasDiscussionContext);
+  const [modelWanted, setModelWanted] = useState(false);
+  const choice = useDiscussionModel(
+    mainSelection,
+    hasDiscussionContext || modelWanted
+  );
+  const model = useMemo(
+    () => ({ ...choice, want: () => setModelWanted(true) }),
+    [choice]
+  );
 
   const callbacks = useRef({ onOpen, onAttach, onAttachGithub, githubThreads });
   callbacks.current = { onOpen, onAttach, onAttachGithub, githubThreads };
@@ -550,7 +558,7 @@ export function SelectionDiscussionProvider({
   );
 
   return (
-    <SelectionDiscussionModelContext.Provider value={choice}>
+    <SelectionDiscussionModelContext.Provider value={model}>
       <SelectionDiscussionActionsContext.Provider value={actions}>
         <SelectionDiscussionAnchorsContext.Provider
           value={controller.getAnchors()}

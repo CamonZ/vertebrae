@@ -233,8 +233,9 @@ async function matchesModel(m: Model) {
     ).toBe(source === "worktree");
     const leftOut =
       source === "pr" && hasWork(m.work) ? localWorkText(m.work) : null;
+    // What the PR head lacks is said on the summary, on hover.
     expect(
-      screen.queryByText(
+      screen.queryByTitle(
         `${leftOut} Their lines are tagged Local: teal for additions, violet for removals.`
       ) !== null
     ).toBe(leftOut !== null);

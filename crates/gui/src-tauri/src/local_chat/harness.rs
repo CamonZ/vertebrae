@@ -291,6 +291,108 @@ pub enum LocalChatSessionError {
     InvalidChatSessionId(String),
     #[error("Invalid recording worktree: {0}")]
     InvalidRecordingWorktree(String),
+    #[error("The model's run failed: {0}")]
+    RunFailed(String),
+    #[error("The model's run was stopped")]
+    RunStopped {},
+}
+
+/// One read-only run outside any chat: the model reads the working
+/// directory, follows `instructions`, and answers `prompt` with a value of
+/// `output_schema`'s shape.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) struct StructuredRunInput {
+    pub(crate) working_dir: std::path::PathBuf,
+    pub(crate) provider: Option<LocalChatProviderSelection>,
+    pub(crate) model_id: Option<String>,
+    pub(crate) reasoning_effort: Option<String>,
+    pub(crate) instructions: String,
+    pub(crate) prompt: String,
+    pub(crate) output_schema: serde_json::Value,
+    pub(crate) timeout: std::time::Duration,
+    pub(crate) progress: RunProgressSink,
+    pub(crate) stop: RunStop,
+}
+
+/// What a structured run is doing, for whoever waits on it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(rename_all = "camelCase")]
+pub struct RunProgress {
+    /// Tools the model has called so far.
+    pub tools: u32,
+    /// What it is doing now: the last tool's summary, thinking or writing.
+    pub activity: RunActivity,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Type)]
+#[serde(tag = "kind", rename_all = "camelCase")]
+pub enum RunActivity {
+    Starting,
+    Tool { summary: String },
+    Thinking,
+    Writing,
+}
+
+/// Where a structured run reports its progress; nowhere by default.
+#[derive(Clone, Default)]
+pub(crate) struct RunProgressSink(Option<std::sync::Arc<dyn Fn(RunProgress) + Send + Sync>>);
+
+impl RunProgressSink {
+    pub(crate) fn new(report: impl Fn(RunProgress) + Send + Sync + 'static) -> Self {
+        Self(Some(std::sync::Arc::new(report)))
+    }
+
+    pub(crate) fn report(&self, progress: RunProgress) {
+        if let Some(report) = &self.0 {
+            report(progress);
+        }
+    }
+}
+
+impl std::fmt::Debug for RunProgressSink {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(if self.0.is_some() {
+            "RunProgressSink(reported)"
+        } else {
+            "RunProgressSink(none)"
+        })
+    }
+}
+
+/// Sinks are not compared: two inputs are equal when they ask the same run.
+impl PartialEq for RunProgressSink {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
+}
+
+/// Stops a structured run: once stopped, a run not yet started does not
+/// start, and a running one is cancelled. Clones stop the same run.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct RunStop(std::sync::Arc<tokio::sync::watch::Sender<bool>>);
+
+impl RunStop {
+    pub(crate) fn stop(&self) {
+        self.0.send_replace(true);
+    }
+
+    /// Whether `other` stops the same run.
+    pub(crate) fn same(&self, other: &Self) -> bool {
+        std::sync::Arc::ptr_eq(&self.0, &other.0)
+    }
+
+    /// Resolves once the run is stopped.
+    pub(crate) async fn stopped(&self) {
+        let mut seen = self.0.subscribe();
+        let _ = seen.wait_for(|stopped| *stopped).await;
+    }
+}
+
+/// Stops are not compared, as sinks are not.
+impl PartialEq for RunStop {
+    fn eq(&self, _other: &Self) -> bool {
+        true
+    }
 }
 
 #[derive(Clone)]
@@ -421,4 +523,32 @@ pub(crate) trait LocalChatHarness: Send + Sync {
     async fn interrupt_turn(&self, backend_session_id: &str) -> Result<(), LocalChatSessionError>;
 
     async fn has_session(&self, backend_session_id: &str) -> bool;
+
+    /// Run once, read-only, and return the answer in the requested shape.
+    /// A harness without structured output cannot.
+    async fn run_structured(
+        &self,
+        _input: StructuredRunInput,
+    ) -> Result<serde_json::Value, LocalChatSessionError> {
+        Err(LocalChatSessionError::UnsupportedHarness(self.kind()))
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::RunStop;
+
+    #[tokio::test]
+    async fn a_stop_reaches_every_clone_waiting_before_or_after() {
+        let stop = RunStop::default();
+        let clone = stop.clone();
+        assert!(stop.same(&clone));
+        assert!(!stop.same(&RunStop::default()));
+        let waiting = tokio::spawn(async move { clone.stopped().await });
+        tokio::task::yield_now().await;
+        stop.stop();
+        waiting.await.unwrap();
+        // Already stopped: resolves at once.
+        stop.stopped().await;
+    }
 }

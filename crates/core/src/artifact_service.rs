@@ -4,9 +4,10 @@
 //! GUI, and backend clients. Root reads are user-scoped in Sacrum, while
 //! attachment-context operations establish a project and subject scope.
 
-use crate::error::ServiceResult;
+use crate::error::{ServiceError, ServiceResult};
 use crate::models::{
-    Artifact, CreateArtifactInput, GetArtifactByLogicalNameInput, UpdateArtifactInput,
+    Artifact, ArtifactLinkMetadata, CreateArtifactInput, GetArtifactByLogicalNameInput,
+    UpdateArtifactInput,
 };
 use async_trait::async_trait;
 
@@ -46,4 +47,51 @@ pub trait ArtifactService: Send + Sync {
 
     /// Delete an artifact by ID within the active project.
     async fn delete_artifact(&self, id: &str) -> ServiceResult<Artifact>;
+
+    /// The attachment a subject keeps under a logical name, or `None` when
+    /// the subject or the name is absent.
+    async fn find_artifact_by_logical_name(
+        &self,
+        input: GetArtifactByLogicalNameInput,
+    ) -> ServiceResult<Option<Artifact>> {
+        match self.get_artifact_by_logical_name(input).await {
+            Ok(artifact) => Ok(Some(artifact)),
+            Err(ServiceError::TaskNotFound { .. } | ServiceError::ArtifactNotFound { .. }) => {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Write the one artifact a subject keeps under a logical name: replace
+    /// its filename, body and metadata, or attach a new one.
+    async fn put_artifact_by_logical_name(
+        &self,
+        address: GetArtifactByLogicalNameInput,
+        filename: String,
+        body: String,
+        metadata: ArtifactLinkMetadata,
+    ) -> ServiceResult<Artifact> {
+        match self.find_artifact_by_logical_name(address.clone()).await? {
+            Some(existing) => {
+                self.update_artifact(
+                    &existing.id,
+                    UpdateArtifactInput::new()
+                        .with_filename(filename)
+                        .with_body(body)
+                        .with_metadata(metadata),
+                )
+                .await
+            }
+            None => {
+                self.create_artifact(
+                    CreateArtifactInput::new(filename, body)
+                        .with_subject(address.subject_type, address.subject_id)
+                        .with_logical_name(address.logical_name)
+                        .with_metadata(metadata),
+                )
+                .await
+            }
+        }
+    }
 }

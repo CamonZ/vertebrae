@@ -35,7 +35,9 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
       props: {
         items: readonly CodeViewDiffItem<{ commentIds: string[] }>[];
         options: { onPostRender?(node: HTMLElement, instance: unknown): void };
-        renderCustomHeader(item: CodeViewDiffItem<{ commentIds: string[] }>): ReactNode;
+        renderCustomHeader(
+          item: CodeViewDiffItem<{ commentIds: string[] }>
+        ): ReactNode;
         renderAnnotation?(...args: unknown[]): ReactNode;
         containerRef?: Ref<HTMLDivElement>;
       },
@@ -69,10 +71,19 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
         props.items.map((item) => {
           if (!instances.has(item.id)) {
             instances.set(item.id, {
-              getLineIndex: (line: number, side: string) => [line, side === "additions" ? 1 : 0],
+              getLineIndex: (line: number, side: string) => [
+                line,
+                side === "additions" ? 1 : 0,
+              ],
             });
           }
-          return { id: item.id, type: "diff", item, instance: instances.get(item.id), element: hosts.get(item.id) ?? document.body };
+          return {
+            id: item.id,
+            type: "diff",
+            item,
+            instance: instances.get(item.id),
+            element: hosts.get(item.id) ?? document.body,
+          };
         });
       const rendered = () => all().filter((item) => listed.has(item.id));
       useImperativeHandle(ref, () => ({
@@ -81,7 +92,8 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
       }));
       useEffect(() => {
         const items = all();
-        for (const item of items) props.options.onPostRender?.(document.body, item.instance);
+        for (const item of items)
+          props.options.onPostRender?.(document.body, item.instance);
         const list = () => {
           for (const item of items) listed.add(item.id);
         };
@@ -96,7 +108,10 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
               aria-label={`diff ${item.id}`}
               data-version={item.version}
             >
-              <div data-test-gutter="" ref={(node) => mountGutter(item.id, node)} />
+              <div
+                data-test-gutter=""
+                ref={(node) => mountGutter(item.id, node)}
+              />
               {props.renderCustomHeader(item)}
               {!item.collapsed &&
                 item.annotations?.map((annotation) => (
@@ -123,7 +138,8 @@ const change = (path: string, patch: string): WorktreeChange => ({
 
 const tsPatch =
   "diff --git a/f.ts b/f.ts\n--- a/f.ts\n+++ b/f.ts\n@@ -12,7 +12,7 @@\n   a();\n   b();\n   c();\n-  count += 1;\n+  count += 2;\n   d();\n   e();\n   f();\n";
-const mdPatch = "diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-a\n+b\n";
+const mdPatch =
+  "diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-a\n+b\n";
 const fmtPatch =
   "diff --git a/fmt.rs b/fmt.rs\n--- a/fmt.rs\n+++ b/fmt.rs\n@@ -1,1 +1,3 @@\n-fn a() { 1 }\n+fn a() {\n+    1\n+}\n";
 
@@ -194,7 +210,12 @@ function AllChangesView(
     [props.files]
   );
   return (
-    <AllChangesRenderer {...props} parsedPatches={parsedPatches} jumpTarget={null} onOpen={() => {}} />
+    <AllChangesRenderer
+      {...props}
+      parsedPatches={parsedPatches}
+      jumpTarget={null}
+      onOpen={() => {}}
+    />
   );
 }
 
@@ -226,9 +247,12 @@ async function renderSemantic() {
 }
 
 function indicator(path: string, side: "old" | "new", line: number) {
-  return screen.getByRole("region", { name: `diff ${path}` })
-    .querySelector("[data-test-gutter]")?.shadowRoot
-    ?.querySelector<HTMLButtonElement>(`button[aria-label^="Semantic details for ${side} line ${line}"]`);
+  return screen
+    .getByRole("region", { name: `diff ${path}` })
+    .querySelector("[data-test-gutter]")
+    ?.shadowRoot?.querySelector<HTMLButtonElement>(
+      `button[aria-label^="Semantic details for ${side} line ${line}"]`
+    );
 }
 
 describe("AllChangesView semantic data", () => {
@@ -241,14 +265,20 @@ describe("AllChangesView semantic data", () => {
     fireEvent.click(button);
     expect(button).toHaveAttribute("aria-expanded", "true");
     expect(diff).toHaveTextContent("function f");
-    const details = within(diff).getByRole("region", { name: "Semantic details" });
+    const details = within(diff).getByRole("region", {
+      name: "Semantic details",
+    });
     expect(details).toHaveFocus();
     fireEvent.keyDown(details, { key: "Escape" });
     expect(diff).not.toHaveTextContent("function f");
     expect(button.getRootNode()).toHaveProperty("activeElement", button);
     expect(diff).not.toHaveTextContent("changed");
     // One request per file and patch, however often it renders.
-    expect(load.mock.calls.map(([file]) => file.path).sort()).toEqual(["f.ts", "fmt.rs", "notes.md"]);
+    expect(load.mock.calls.map(([file]) => file.path).sort()).toEqual([
+      "f.ts",
+      "fmt.rs",
+      "notes.md",
+    ]);
   });
 
   it("marks each file header pending until its semantic result arrives", async () => {
@@ -257,10 +287,7 @@ describe("AllChangesView semantic data", () => {
       loader(() => new Promise<SemanticOutcome>((done) => (resolve = done)))
     );
     const { container } = render(
-      <AllChangesView
-        files={[change("f.ts", tsPatch)]}
-        loadSides={slow}
-      />
+      <AllChangesView files={[change("f.ts", tsPatch)]} loadSides={slow} />
     );
     const heading = () => container.querySelector('[data-changes-path="f.ts"]');
     // Requested from the first render alone, before any interaction.
@@ -283,14 +310,22 @@ describe("AllChangesView semantic data", () => {
     await act(async () => {
       while (frames.length) frames.shift()?.(0);
     });
-    expect(load.mock.calls.map(([file]) => file.path).sort()).toEqual(["f.ts", "fmt.rs", "notes.md"]);
+    expect(load.mock.calls.map(([file]) => file.path).sort()).toEqual([
+      "f.ts",
+      "fmt.rs",
+      "notes.md",
+    ]);
   });
 
   it("shows a file without semantic data as its plain line diff", async () => {
     await renderSemantic();
     const notes = screen.getByRole("region", { name: "diff notes.md" });
     expect(notes).not.toHaveTextContent("line diff");
-    expect(notes.querySelector("[data-test-gutter]")?.shadowRoot?.querySelector("button")).toBeFalsy();
+    expect(
+      notes
+        .querySelector("[data-test-gutter]")
+        ?.shadowRoot?.querySelector("button")
+    ).toBeFalsy();
   });
 
   it("labels nothing when the file changed since its patch, or the request failed", async () => {
@@ -305,9 +340,7 @@ describe("AllChangesView semantic data", () => {
         new: { kind: "text", contents: "edited since\n", revision: "r2" },
       };
     };
-    render(
-      <AllChangesView files={files.slice(0, 2)} loadSides={edited} />
-    );
+    render(<AllChangesView files={files.slice(0, 2)} loadSides={edited} />);
     await act(async () => {});
     expect(indicator("f.ts", "new", 15)).toBeFalsy();
     expect(screen.queryByText("line diff")).toBeNull();
@@ -316,9 +349,13 @@ describe("AllChangesView semantic data", () => {
 
   it("marks a whitespace-only file as formatting only, without folding it", async () => {
     await renderSemantic();
-    const toggle = screen.getByRole("button", { name: "Toggle diff for fmt.rs" });
+    const toggle = screen.getByRole("button", {
+      name: "Toggle diff for fmt.rs",
+    });
     expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("region", { name: "diff fmt.rs" })).toHaveTextContent("formatting only");
+    expect(
+      screen.getByRole("region", { name: "diff fmt.rs" })
+    ).toHaveTextContent("formatting only");
     fireEvent.click(toggle);
     expect(toggle).toHaveAttribute("aria-expanded", "false");
   });
@@ -368,6 +405,29 @@ describe("AllChangesView semantic data", () => {
     expect(screen.queryByText("function")).toBeNull();
   });
 
+  it("reads sides without semantics and labels nothing in a plain diff", async () => {
+    render(
+      <AllChangesView
+        files={files}
+        loadSides={load}
+        plain={{ added: 1, deleted: 0 }}
+      />
+    );
+    await act(async () => {});
+    expect(load.mock.calls.every(([, semantic]) => semantic === false)).toBe(
+      true
+    );
+    expect(
+      document.querySelector('[data-changes-path="f.ts"]')
+    ).toHaveAttribute("data-semantic", "off");
+    expect(
+      screen
+        .getByRole("region", { name: "diff f.ts" })
+        .querySelector("[data-test-gutter]")
+        ?.shadowRoot?.querySelector("button")
+    ).toBeFalsy();
+  });
+
   it("links a moved copy to the other location", async () => {
     const movePatch =
       "diff --git a/m.rs b/m.rs\n--- a/m.rs\n+++ b/m.rs\n@@ -1,3 +1,0 @@\n-fn a() {\n-    1\n-}\n@@ -9,1 +6,4 @@\n }\n+fn a() {\n+    1\n+}\n";
@@ -402,7 +462,9 @@ describe("AllChangesView semantic data", () => {
     );
     await act(async () => {});
     fireEvent.click(indicator("m.rs", "new", 7)!);
-    fireEvent.click(screen.getByRole("button", { name: "moved fn a from L1 ↗" }));
+    fireEvent.click(
+      screen.getByRole("button", { name: "moved fn a from L1 ↗" })
+    );
     expect(scrollTo).toHaveBeenCalledWith({
       type: "line",
       id: "m.rs",
@@ -410,7 +472,9 @@ describe("AllChangesView semantic data", () => {
       side: "deletions",
       align: "center",
     });
-    expect(screen.getByRole("region", { name: "diff m.rs" })).toHaveTextContent("1 moved");
+    expect(screen.getByRole("region", { name: "diff m.rs" })).toHaveTextContent(
+      "1 moved"
+    );
     fireEvent.click(indicator("m.rs", "old", 1)!);
     fireEvent.click(screen.getByRole("button", { name: "moved fn a to L7 ↗" }));
     expect(scrollTo).toHaveBeenLastCalledWith({
@@ -420,18 +484,31 @@ describe("AllChangesView semantic data", () => {
       side: "additions",
       align: "center",
     });
-    expect(screen.getByLabelText("Declarations: moved fn a")).toBeInTheDocument();
+    expect(
+      screen.getByLabelText("Declarations: moved fn a")
+    ).toBeInTheDocument();
   });
 });
 
 it("links the current hunk to an ambiguous changed-symbol candidate", async () => {
   const path = "target.ts";
-  const patch = "diff --git a/target.ts b/target.ts\n--- a/target.ts\n+++ b/target.ts\n@@ -1 +1 @@\n-function target() { return 1; }\n+function target() { return 2; }\n";
+  const patch =
+    "diff --git a/target.ts b/target.ts\n--- a/target.ts\n+++ b/target.ts\n@@ -1 +1 @@\n-function target() { return 1; }\n+function target() { return 2; }\n";
   const source = results["f.ts"];
-  if (source.status !== "semantic") throw new Error("expected semantic fixture");
+  if (source.status !== "semantic")
+    throw new Error("expected semantic fixture");
   const origin = source.declarations[0];
-  const makeSymbol = (path: string, name: string, line: number): CodeSymbol => ({
-    path, name, line, kind: "function", scope: [], span: { start: line, end: line },
+  const makeSymbol = (
+    path: string,
+    name: string,
+    line: number
+  ): CodeSymbol => ({
+    path,
+    name,
+    line,
+    kind: "function",
+    scope: [],
+    span: { start: line, end: line },
   });
   const target = makeSymbol(path, "target", 1);
   const caller = makeSymbol("f.ts", "f", 10);
@@ -439,39 +516,77 @@ it("links the current hunk to an ambiguous changed-symbol candidate", async () =
     origin,
     {
       ...origin,
-      subject: { kind: "function" as const, name: target.name, keyword: "function", old_line: 1, new_line: 1 },
-      parts: [{
-        kind: "changed" as const, old: target.span, new: target.span, facts: origin.facts,
-      }],
+      subject: {
+        kind: "function" as const,
+        name: target.name,
+        keyword: "function",
+        old_line: 1,
+        new_line: 1,
+      },
+      parts: [
+        {
+          kind: "changed" as const,
+          old: target.span,
+          new: target.span,
+          facts: origin.facts,
+        },
+      ],
     },
   ];
   const comparison: ChangedSymbols = {
     provider: "embedded",
     incomplete: false,
     symbols: [caller, target].map((symbol, i) => ({
-      id: { path: symbol.path, scope: [symbol.name], kind: symbol.kind, occurrence: 0 },
+      id: {
+        path: symbol.path,
+        scope: [symbol.name],
+        kind: symbol.kind,
+        occurrence: 0,
+      },
       change: "modified",
-      edits: [{
-        path: symbol.path, old_path: symbol.path, index: 0,
-        old_revision: "r", new_revision: "r", declaration: declarations[i],
-      }],
+      edits: [
+        {
+          path: symbol.path,
+          old_path: symbol.path,
+          index: 0,
+          old_revision: "r",
+          new_revision: "r",
+          declaration: declarations[i],
+        },
+      ],
       effects: [],
     })),
-    calls: [{
-      side: "new", changed_caller: 0, changed_targets: [1], effect: null, callee_effects: [],
-      call: {
-        caller, callee: target.name, site: { path: caller.path, line: 15, column: 1 },
-        resolution: { quality: "ambiguous", candidates: [target, makeSymbol("another.ts", "target", 1)] },
+    calls: [
+      {
+        side: "new",
+        changed_caller: 0,
+        changed_targets: [1],
+        effect: null,
+        callee_effects: [],
+        call: {
+          caller,
+          callee: target.name,
+          site: { path: caller.path, line: 15, column: 1 },
+          resolution: {
+            quality: "ambiguous",
+            candidates: [target, makeSymbol("another.ts", "target", 1)],
+          },
+        },
       },
-    }],
+    ],
   };
   const jump = vi.fn();
   let resolveGraph!: (graph: ChangedSymbols) => void;
-  const graph = new Promise<ChangedSymbols>((resolve) => { resolveGraph = resolve; });
+  const graph = new Promise<ChangedSymbols>((resolve) => {
+    resolveGraph = resolve;
+  });
   const changedFiles = [files[0], change(path, patch)];
-  const loadSides = loader((file) => Promise.resolve({
-    ...source, declarations: [declarations[file.path === path ? 1 : 0]],
-  }));
+  const loadSides = loader((file) =>
+    Promise.resolve({
+      ...source,
+      declarations: [declarations[file.path === path ? 1 : 0]],
+    })
+  );
   const view = (load: () => Promise<ChangedSymbols>) => (
     <AllChangesView
       files={changedFiles}
@@ -493,10 +608,14 @@ it("links the current hunk to an ambiguous changed-symbol candidate", async () =
   expect(initialLoad).toHaveBeenCalledTimes(1);
   expect(refreshLoad).not.toHaveBeenCalled();
   expect(originDiff.getAttribute("data-version")).not.toBe(initialVersion);
-  const link = within(originDiff).getByRole("button", { name: /Calls target.*ambiguous/ });
+  const link = within(originDiff).getByRole("button", {
+    name: /Calls target.*ambiguous/,
+  });
   fireEvent.click(link);
   expect(jump).toHaveBeenCalledWith({ path, line: 1, side: "new" });
   const targetDiff = screen.getByRole("region", { name: `diff ${path}` });
   fireEvent.click(indicator(path, "new", 1)!);
-  expect(within(targetDiff).getByRole("button", { name: /Called by f.*ambiguous/ })).toBeVisible();
+  expect(
+    within(targetDiff).getByRole("button", { name: /Called by f.*ambiguous/ })
+  ).toBeVisible();
 });

@@ -351,6 +351,40 @@ impl LocalChatHarness for CodexLocalChatHarness {
     async fn has_session(&self, backend_session_id: &str) -> bool {
         self.sessions.read().await.contains_key(backend_session_id)
     }
+
+    /// One read-only structured run; no skills, as nothing is changed.
+    async fn run_structured(
+        &self,
+        input: crate::local_chat::StructuredRunInput,
+    ) -> Result<serde_json::Value, LocalChatSessionError> {
+        let binary = find_codex_binary_with_shell_environment(&self.shell_environment)
+            .map_err(LocalChatSessionError::StartFailed)?;
+        let mut factory_config = codex_factory_config(binary, Vec::new(), &self.shell_environment);
+        let model = match &input.provider {
+            Some(provider) => Some(provider.resolve_model(input.model_id.as_deref()).0),
+            None => requested_model_override(input.model_id.as_deref()).map(str::to_owned),
+        };
+        let mut agent_config = AgentConfig {
+            provider: Some(ProviderId::openai()),
+            model,
+            reasoning_effort: requested_reasoning_effort(input.reasoning_effort.as_deref())
+                .map(str::to_owned),
+            ..AgentConfig::default()
+        };
+        if let Some(provider) = &input.provider {
+            provider.apply(&mut factory_config, &mut agent_config);
+        }
+        let input = crate::local_chat::StructuredRunInput {
+            reasoning_effort: agent_config.reasoning_effort.clone(),
+            ..input
+        };
+        crate::local_chat::harnesses::structured_run::run_structured(
+            factory_config,
+            agent_config,
+            input,
+        )
+        .await
+    }
 }
 
 fn codex_factory_config(

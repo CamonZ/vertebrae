@@ -9,6 +9,10 @@ import { SelectionDiscussionContext } from "./selectionDiscussionState";
 import { CHAT_AREA_ATTRIBUTE } from "./chatAreas";
 import { contextScope, usePaletteScope } from "../CommandPalette/paletteScopes";
 import { DIFF_CURSOR_HOST_ATTRIBUTE } from "../thread/toolChange/diffCursor";
+import {
+  resumeLineCursor,
+  resumeLineCursorSoon,
+} from "./workspace/resumeLineCursor";
 import { OpenInExternalEditor } from "./workspace/OpenInExternalEditor";
 
 import {
@@ -23,7 +27,6 @@ import {
   useId,
   type KeyboardEvent,
   type Ref,
-  type RefObject,
 } from "react";
 import type {
   FileStatus,
@@ -65,7 +68,7 @@ import {
   sharedChangedSymbols,
 } from "./workspace/changeContents";
 import { routeSource, type FileReveal } from "./workspace/sourceRoute";
-import { ChangedFilesList } from "./workspace/ChangedFilesList";
+import { ChangesQueue } from "./workspace/ChangesQueue";
 import { ChangesNotices } from "./workspace/ChangesNotices";
 import {
   ChangesFilesHeader,
@@ -104,14 +107,17 @@ import {
   useWorktreeChangesLoad,
   type ChangesRefresh,
 } from "./workspace/useWorktreeChangesLoad";
-import { useHunkWalk } from "./workspace/hunkWalk/useHunkWalk";
+import {
+  useStoryWalk,
+  type StoryTicket,
+} from "./workspace/reviewStory/useStoryWalk";
 import { reviewScope } from "./workspace/hunkWalk/reviewedSteps";
 import type { StepDiffProps } from "./workspace/hunkWalk/HunkWalk";
 import "./workspaceTabs.css";
 import "./worktreeChanges.css";
 
 const AllChangesView = lazy(() => import("./workspace/AllChangesView"));
-const HunkWalk = lazy(() => import("./workspace/hunkWalk/HunkWalk"));
+const HunkWalk = lazy(() => import("./workspace/reviewStory/StoryHunkWalk"));
 
 const NO_PATHS: readonly string[] = [];
 const NO_FILES: readonly WorktreeChange[] = [];
@@ -121,22 +127,6 @@ const NO_FILES: readonly WorktreeChange[] = [];
  * made inside Changes down from -1, and 0 restores a remounted view's file.
  */
 const RESTORE_JUMP_NONCE = 0;
-
-/** Focus the diff's line cursor inside `section`; false if none yet. */
-function resumeLineCursor(section: HTMLElement): boolean {
-  const cursor = section.querySelector<HTMLElement>(
-    `[${DIFF_CURSOR_HOST_ATTRIBUTE}]`
-  );
-  cursor?.focus({ preventScroll: true });
-  return !!cursor;
-}
-
-/** The line cursor keeps the keys once a remounted diff has rendered. */
-function resumeLineCursorSoon(section: RefObject<HTMLElement | null>) {
-  requestAnimationFrame(() => {
-    if (section.current) resumeLineCursor(section.current);
-  });
-}
 
 /**
  * The worktree workspace: Git changes and a file browser in the sidebar,
@@ -156,6 +146,7 @@ export function WorktreeChanges({
   onExit,
   sessionId,
   prBranch = null,
+  storyTicket = null,
 }: {
   ref?: Ref<HTMLElement>;
   /**
@@ -172,6 +163,8 @@ export function WorktreeChanges({
    * never used).
    */
   prBranch?: string | null;
+  /** Where the PR's review story is kept: the chat's ticket, if any. */
+  storyTicket?: StoryTicket | null;
   sourceJump?: JumpTarget | null;
   turnDocument?: {
     nonce: number;
@@ -556,9 +549,14 @@ export function WorktreeChanges({
   // A walk follows the jump target, so jumps from anywhere move it. A move
   // puts the line cursor on the step's first change; a move made from the
   // cursor keeps the keys there, in the step's new diff.
-  const hunkWalk = useHunkWalk({
+  const { walk: hunkWalk, story, queue } = useStoryWalk({
     files,
     parsed: walk ? parsedPatches : null,
+    pr: walk && shown.query?.kind === "pr" ? shown.query.pr : null,
+    title: linkedPr?.title || null,
+    ticket: storyTicket,
+    worktreePath,
+    symbols: symbolGraphRequest?.load,
     place: effectiveJumpTarget,
     goTo: (place) => {
       const { line } = place;
@@ -772,6 +770,7 @@ export function WorktreeChanges({
             <HunkWalk
               key={queryKey}
               walk={hunkWalk}
+              story={story}
               jumpTarget={effectiveJumpTarget}
               diff={diffProps}
             />
@@ -871,13 +870,13 @@ export function WorktreeChanges({
           {filesOpen && (
             <div id={fileListId} className="flex min-h-0 flex-1 flex-col">
               {mode === "changes" && (
-                <ChangedFilesList
+                <ChangesQueue
                   listRef={fileList}
                   files={files}
                   selectedPath={selectedFile?.path ?? null}
                   activePath={activePath}
                   onJump={(path) => jumpToFile(path)}
-                  walk={walk ? hunkWalk : null}
+                  walk={walk ? queue : null}
                 />
               )}
               <div

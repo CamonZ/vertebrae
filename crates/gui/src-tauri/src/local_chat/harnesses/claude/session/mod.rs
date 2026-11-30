@@ -712,6 +712,49 @@ impl ClaudeSessionRuntime {
         })
     }
 
+    /// One read-only structured run with the Claude CLI resolved at startup:
+    /// no gate, permission socket or plugins, as nothing is approved or
+    /// resumed.
+    pub(crate) async fn run_structured(
+        &self,
+        input: crate::local_chat::StructuredRunInput,
+    ) -> Result<serde_json::Value, LocalChatSessionError> {
+        let capabilities = &self.startup_capabilities;
+        let binary = capabilities.binary.clone().ok_or_else(|| {
+            LocalChatSessionError::SpawnFailed(
+                capabilities
+                    .binary_diagnostic
+                    .clone()
+                    .unwrap_or_else(|| "Claude Code CLI was not resolved at startup".into()),
+            )
+        })?;
+        let mut factory_config = HarnessFactoryConfig {
+            anthropic_executable: Some(binary),
+            provider_resolution_cached: true,
+            search_path: Some(capabilities.augmented_path.clone().into()),
+            environment: capabilities.shell_environment.variables.clone(),
+            ..HarnessFactoryConfig::default()
+        };
+        let model = match &input.provider {
+            Some(provider) => Some(provider.resolve_model(input.model_id.as_deref()).0),
+            None => resolve_requested_claude_model(input.model_id.clone(), false).model_id,
+        };
+        let mut agent_config = AgentConfig {
+            provider: Some(ProviderId::anthropic()),
+            model,
+            ..AgentConfig::default()
+        };
+        if let Some(provider) = &input.provider {
+            provider.apply(&mut factory_config, &mut agent_config);
+        }
+        crate::local_chat::harnesses::structured_run::run_structured(
+            factory_config,
+            agent_config,
+            input,
+        )
+        .await
+    }
+
     pub(crate) async fn create_session(
         &self,
         input: HarnessCreateSessionInput,

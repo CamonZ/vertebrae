@@ -27,12 +27,13 @@ export interface ChangesKeyActions {
   stepThread: ((origin: HTMLElement, direction: -1 | 1) => void) | null;
   /**
    * The hunk walk, when Changes is walked: ⌥↑/↓ and ⌥⇧↑/↓ move between its
-   * hunks and files, and v marks the hunk reviewed, the line cursor's
-   * included (they mean the same there: next hunk, next file, done).
+   * hunks and groups (files, or a story's chapters), and v marks the hunk
+   * reviewed, the line cursor's included (they mean the same there: next
+   * hunk, next group, done).
    */
   walk: {
     move(direction: -1 | 1): void;
-    moveFile(direction: -1 | 1): void;
+    moveGroup(direction: -1 | 1): void;
     toggleReviewed(): void;
   } | null;
 }
@@ -95,7 +96,7 @@ export function handleChangesKeyDown(
   const { walk } = actions;
   if (walk && vertical && event.altKey && !event.metaKey && !event.ctrlKey) {
     handled(() =>
-      event.shiftKey ? walk.moveFile(direction) : walk.move(direction)
+      event.shiftKey ? walk.moveGroup(direction) : walk.move(direction)
     );
     return;
   }

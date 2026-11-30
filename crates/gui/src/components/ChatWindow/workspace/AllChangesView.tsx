@@ -51,6 +51,7 @@ import {
 } from "../../thread/toolChange/commentedLines";
 import { diffWorkerPool } from "../../thread/toolChange/diffWorkerPool";
 import { LOCAL_LINES_CSS, localLineCount, useLocalLines } from "./localLines";
+import { HeaderCounts } from "./LocalLinesBadge";
 import {
   clickedCodeLine,
   pageChanges,
@@ -102,19 +103,6 @@ export interface JumpTarget extends SourceLocation {
   keep?: true;
 }
 
-/** A file's count of lines the PR head lacks, beside its name. */
-function LocalLinesBadge({ count }: { count: number }) {
-  if (count === 0) return null;
-  return (
-    <span
-      className="changes-diff-mode"
-      title="Lines not on the PR head yet: local commits or uncommitted edits"
-    >
-      {count} local {count === 1 ? "line" : "lines"}
-    </span>
-  );
-}
-
 export interface AllChangesViewProps {
   files: readonly WorktreeChange[];
   parsedPatches: BackgroundOutputs["patch"];
@@ -137,6 +125,8 @@ export interface AllChangesViewProps {
   loadSides?: LoadSides;
   symbolGraphRequest?: SymbolGraphRequest;
   onRelatedJump?(location: SourceLocation): void;
+  /** Just the code and these +/−: no semantic labels or related symbols. */
+  plain?: { added: number; deleted: number };
   /**
    * The chat's Changes this view shows: its line cursor lives in the store,
    * read here so a cursor move re-renders only this view.
@@ -224,6 +214,7 @@ export default function AllChangesView({
   loadSides,
   symbolGraphRequest,
   onRelatedJump,
+  plain,
   chatChanges,
   github = null,
   localLines = null,
@@ -250,7 +241,7 @@ export default function AllChangesView({
     return byPath;
   }, [parsedPatches]);
   // The line diff, with semantic labels wherever the sides can be read.
-  const semanticOn = !!loadSides;
+  const semanticOn = !!loadSides && !plain;
   const gapsEnabled =
     !!loadSides && LINE_INFO_SEPARATORS.has(options.hunkSeparators);
   const changeFiles = useChangeFiles(
@@ -974,11 +965,10 @@ export default function AllChangesView({
                       }}
                     />
                   )}
-                  <LocalLinesBadge count={localCounts.get(path) ?? 0} />
+                  <HeaderCounts step={plain} local={localCounts.get(path)} />
                   {semanticView && (
                     <DeclarationCounts summary={semanticView.summary} />
                   )}
-                  {/* +/− totals live in the summary bar and file list row. */}
                   {onViewedChange && (
                     <button
                       type="button"

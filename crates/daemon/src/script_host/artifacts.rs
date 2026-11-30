@@ -9,7 +9,7 @@
 
 use rhai::{Array, Dynamic, Map, Module};
 use vertebrae_core::models::{Artifact, GetArtifactByLogicalNameInput};
-use vertebrae_core::{ServiceError, ServiceResult, VertebraeServices};
+use vertebrae_core::{ServiceResult, VertebraeServices};
 
 use super::tasks::scoped_task;
 use super::{read, set_host_fn, set_host_fn2, string_argument, timestamp, uuid_text};
@@ -137,15 +137,10 @@ pub(super) async fn named_artifact(
     services: &VertebraeServices,
     input: GetArtifactByLogicalNameInput,
 ) -> ServiceResult<Option<Artifact>> {
-    match services
+    services
         .artifacts()
-        .get_artifact_by_logical_name(input)
+        .find_artifact_by_logical_name(input)
         .await
-    {
-        Ok(artifact) => Ok(Some(artifact)),
-        Err(ServiceError::TaskNotFound { .. } | ServiceError::ArtifactNotFound { .. }) => Ok(None),
-        Err(error) => Err(error),
-    }
 }
 
 /// serde_json parses integers beyond `u64` as floats, which would silently
