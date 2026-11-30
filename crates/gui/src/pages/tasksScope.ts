@@ -18,7 +18,7 @@ export type TaskScope =
 
 export type TaskScopeCounts = Record<Exclude<TaskScope, "all">, number>;
 
-/** Scope chip tallies plus the "N running" header readout. `running` counts
+/** Scope tallies plus the "N running" header readout. `running` counts
  * only executing runs, so it never exceeds `scopes.active`. */
 export interface TaskListCounts {
   scopes: TaskScopeCounts;
@@ -109,6 +109,7 @@ export function deriveTaskListCounts(
   };
 
   for (const task of tasks) {
+    if (matchesScope(task, "recent", activeRuns)) counts.scopes.recent += 1;
     for (const { key } of TASK_SCOPE_CHIPS) {
       if (matchesScope(task, key, activeRuns)) counts.scopes[key] += 1;
     }

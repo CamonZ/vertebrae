@@ -116,20 +116,14 @@ function expectedCounts(specs: readonly TaskSpec[]) {
     queued: count((s) => s.run === "queued"),
     blocked: count((s) => s.blocked),
     done: count((s) => s.completed),
+    recent: count((s) => s.recent === true),
   };
 }
 
 function project(specs: readonly TaskSpec[]) {
   const tasks = specs.map(toTask);
   const counts = deriveTaskListCounts(tasks, activeRunsFromTasks(tasks));
-  return {
-    running: counts.running,
-    active: counts.scopes.active,
-    waiting: counts.scopes.waiting,
-    queued: counts.scopes.queued,
-    blocked: counts.scopes.blocked,
-    done: counts.scopes.done,
-  };
+  return { running: counts.running, ...counts.scopes };
 }
 
 describe("Tasks page run tallies", () => {
@@ -141,7 +135,7 @@ describe("Tasks page run tallies", () => {
           run: null,
           blocked: tc.draw(gs.booleans()),
           completed: tc.draw(gs.booleans()),
-          recent: null,
+          recent: tc.draw(gs.sampledFrom([true, false, null])),
           parent: null,
         }));
         const steps = tc.draw(gs.integers({ minValue: 0, maxValue: 40 }));
@@ -170,7 +164,7 @@ describe("Tasks page run tallies", () => {
       { testCases: 200 }
     ));
 
-  test("agree with the reference counts for any snapshot of run statuses", () =>
+  test("agree with the reference counts for snapshots of run statuses and update times", () =>
     hegel.test(
       (tc) => {
         const size = tc.draw(gs.integers({ minValue: 0, maxValue: 8 }));
@@ -178,7 +172,7 @@ describe("Tasks page run tallies", () => {
           run: tc.draw(gs.booleans()) ? tc.draw(gs.sampledFrom(ALL_STATUSES)) : null,
           blocked: tc.draw(gs.booleans()),
           completed: tc.draw(gs.booleans()),
-          recent: null,
+          recent: tc.draw(gs.sampledFrom([true, false, null])),
           parent: null,
         }));
 
