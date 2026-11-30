@@ -277,7 +277,11 @@ let aborted = false;
 const settle = async (m: Model, rule: string) => {
   ran.set(rule, (ran.get(rule) ?? 0) + 1);
   m.trace.push(rule);
-  await act(async () => {});
+  // A move can queue focus restoration even if the current cursor stays
+  // focused. Finish that frame before the oracle or the next generated action.
+  await act(
+    () => new Promise<void>((resolve) => requestAnimationFrame(() => resolve()))
+  );
   try {
     await waitFor(() => expectModel(m), { timeout: 100 });
   } catch (error) {
