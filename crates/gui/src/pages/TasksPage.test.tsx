@@ -14,7 +14,7 @@ import {
 import { TasksPage } from "./TasksPage";
 import { GlobalEntityPanelHost } from "../components/GlobalEntityPanelHost";
 import { useShellStore } from "../stores/shellStore";
-import type { Task, TaskFilterOptions } from "../bindings";
+import type { Task, TaskFilterOptions, TaskRunStatus } from "../bindings";
 import { queryClient, queryKeys } from "../query";
 import { getProjectScopeGeneration } from "../stores/projectScopedStores";
 import { useEntityPanelStore } from "../stores/entityPanelStore";
@@ -291,23 +291,43 @@ describe("TasksPage", () => {
     expect(headerActions.textContent).not.toMatch(/tasks|roots/);
   });
 
-  it("renders the accent 'N running' pulse readout when runs are active", () => {
-    mockTasks = [
+  it("counts only executing runs as running while Active counts every live run", () => {
+    const withRun = (id: string, status: TaskRunStatus) =>
       createMockTask({
-        id: "40000000-0000-0000-0000-000000000000",
-        title: "Executing task",
+        id,
+        title: `${status} task`,
         run_controls: createMockTaskRunControls(
-          createMockTaskRun({ status: "executing" })
+          createMockTaskRun({ task_id: id, status })
         ),
-      }),
+      });
+    const executingId = "40000000-0000-0000-0000-000000000000";
+    const others = [
+      withRun("40000000-0000-0000-0000-000000000001", "queued"),
+      withRun("40000000-0000-0000-0000-000000000002", "waiting"),
+      withRun("40000000-0000-0000-0000-000000000003", "stopping"),
     ];
+    mockTasks = [withRun(executingId, "executing"), ...others];
     seedTaskRuns(mockTasks);
 
-    render(<TasksPageWithHeader />);
+    const { rerender } = render(<TasksPageWithHeader />);
 
-    const liveCount = screen.getByTestId("topbar-live-count");
-    expect(liveCount).toHaveTextContent("1 running");
-    expect(screen.queryByText(/\bactive\b/)).not.toBeInTheDocument();
+    const statuses = screen.getByRole("group", {
+      name: "Filter tasks by status",
+    });
+    expect(screen.getByTestId("topbar-live-count")).toHaveTextContent(
+      "1 running"
+    );
+    expect(
+      within(statuses).getByRole("button", { name: "Active4" })
+    ).toBeInTheDocument();
+
+    mockTasks = [withRun(executingId, "stopped"), ...others];
+    rerender(<TasksPageWithHeader />);
+
+    expect(screen.queryByTestId("topbar-live-count")).not.toBeInTheDocument();
+    expect(
+      within(statuses).getByRole("button", { name: "Active3" })
+    ).toBeInTheDocument();
   });
 
   it("omits the running readout entirely when nothing is active", () => {
