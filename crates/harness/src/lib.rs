@@ -1133,10 +1133,9 @@ fn codex_permission_config(
 pub fn daemon_opaque_claude_locator(
     session_id: &SessionId,
 ) -> Result<Option<ProviderThreadRef>, String> {
-    Ok(Some(ProviderThreadRef::new(format!(
-        "claude://session/{}",
-        session_id.as_str()
-    ))))
+    Ok(Some(vertebrae_harness_claude::opaque_claude_root_locator(
+        session_id,
+    )))
 }
 
 #[cfg(test)]

@@ -2584,3 +2584,90 @@ while IFS= read -r line; do :; done
         }).await.unwrap();
     }
 }
+
+#[tokio::test]
+async fn long_root_stream_matches_transcript_with_default_and_overridden_locators() {
+    const COUNT: usize = 160;
+    let temp = TempDir::new().unwrap();
+    let expected = (0..COUNT)
+        .map(|index| format!("root-{index}"))
+        .collect::<Vec<_>>();
+    for (name, path, configure_resolver, locator) in [
+        ("default", None, false, "claude://session/root"),
+        ("resolver", None, true, "fixture://root/root"),
+        (
+            "path",
+            Some("/fixture/root.jsonl"),
+            true,
+            "/fixture/root.jsonl",
+        ),
+    ] {
+        let mut init = serde_json::json!({"type":"system","subtype":"init","session_id":"root"});
+        if let Some(path) = path {
+            init["transcript_path"] = path.into();
+        }
+        let mut source = format!("#!/bin/sh\ncat <<'CLAUDE_JSON'\n{init}\n");
+        for text in &expected {
+            source.push_str(&format!(
+                "{}\n",
+                serde_json::json!({
+                    "type":"assistant",
+                    "message":{"content":[{"type":"text","text":text}]}
+                })
+            ));
+        }
+        source.push_str(
+            "{\"type\":\"result\",\"subtype\":\"success\",\"result\":\"done\"}\nCLAUDE_JSON\n",
+        );
+        let executable = script(&temp, name, &source);
+        let runtime = if configure_resolver {
+            runtime(executable)
+        } else {
+            ClaudeRuntime::new(ClaudeProviderConfig {
+                executable: Some(executable),
+                ..ClaudeProviderConfig::default()
+            })
+        };
+        let sink = Arc::new(CollectSink::default());
+        let outcome = runtime
+            .run_once(
+                RunRequest {
+                    run_id: RunId::new("root-run"),
+                    stream_id: StreamId::new("root-stream"),
+                    prompt: "work".into(),
+                    config: RequestConfig::default(),
+                },
+                sink.clone(),
+                Arc::new(ResolvingControls::default()),
+            )
+            .await
+            .unwrap()
+            .await_outcome()
+            .await
+            .unwrap();
+        assert_eq!(outcome.status, CompletionStatus::Completed);
+        let events = sink.0.lock().unwrap();
+        let mut declared = false;
+        let mut actual = Vec::new();
+        for event in events.iter() {
+            match &event.payload {
+                HarnessEventPayloadV1::ThreadDeclared(thread) => {
+                    assert!(!declared);
+                    assert_eq!(thread.thread_id.as_str(), "root");
+                    assert_eq!(
+                        thread.provider_thread_ref.as_ref().unwrap().as_str(),
+                        locator
+                    );
+                    declared = true;
+                }
+                HarnessEventPayloadV1::Text(text) => {
+                    assert!(declared);
+                    assert_eq!(event.provider_sequence, Some(actual.len() as u64 + 2));
+                    actual.push(text.text.clone());
+                }
+                _ => {}
+            }
+        }
+        assert_eq!(actual, expected);
+    }
+}
