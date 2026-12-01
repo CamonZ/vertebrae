@@ -290,6 +290,7 @@ pub const UPDATE_EXECUTION: &str = r#"
             native_session_id: $native_session_id
         ) {
             id
+            status
         }
     }
 "#;

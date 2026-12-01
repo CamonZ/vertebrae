@@ -802,7 +802,16 @@ impl DaemonSupervisor {
         );
         let services = Arc::new(vertebrae_sacrum_client::from_sacrum(client));
 
+        let project = std::path::Path::new(project_id);
+        if !matches!(project.components().next(), Some(std::path::Component::Normal(name)) if name == project_id)
+        {
+            return Err("Invalid project id for execution receipts".into());
+        }
         let project_config = ProjectConfig {
+            receipt_dir: crate::config::daemon_config_path()
+                .map_err(|error| error.to_string())?
+                .with_file_name("execution-receipts")
+                .join(project),
             script_worker: Arc::clone(&state.script_worker),
             project_id: project_id.to_string(),
             services,

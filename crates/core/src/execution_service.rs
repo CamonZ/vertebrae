@@ -84,7 +84,7 @@ pub type ExecutionMutationCallback = Arc<dyn Fn(ExecutionMutationEvent) + Send +
 ///
 /// Used by [`ExecutionService::update_execution_status`] to report
 /// status transitions along with optional output and usage data.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct UpdateExecutionStatusParams {
     /// The new execution status (required).
     pub status: ExecutionStatus,

@@ -18,6 +18,7 @@ use vertebrae_core::execution_service::UpdateExecutionStatusParams;
 use vertebrae_core::models::{AgentConfig, ExecutionStatus};
 use vertebrae_core::{ProviderId, StepHarness, VertebraeServices};
 
+use super::receipts::{Receipt, Receipts};
 use crate::actors::step_executor::{
     ExecutionKind, StepConfig, StepExecutor, StepExecutorConfig, StepExecutorMessage, StepResult,
     StepSession,
@@ -49,6 +50,7 @@ pub(crate) fn build_failure_output_payload(
 
 /// Configuration needed to start a ProjectSupervisor.
 pub struct ProjectConfig {
+    pub receipt_dir: PathBuf,
     /// The Sacrum project ID (UUID string).
     pub project_id: String,
     /// Per-project Sacrum-backed services (tasks, workflows, executions, steps).
@@ -72,6 +74,7 @@ impl std::fmt::Debug for ProjectConfig {
 }
 
 pub enum ProjectMessage {
+    RecoverReceipts,
     ChannelEvent(PhoenixMessage),
     /// Spawn a StepExecutor to run a workflow step.
     ExecuteStep {
@@ -102,16 +105,13 @@ pub enum ProjectMessage {
         execution_id: String,
         native_session_id: String,
     },
-    /// A script child persisted shutdown after joining its evaluation.
-    ScriptStopped {
-        execution_id: String,
-    },
     Shutdown,
 }
 
 impl std::fmt::Debug for ProjectMessage {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
+            Self::RecoverReceipts => f.write_str("RecoverReceipts"),
             Self::ChannelEvent(msg) => f
                 .debug_struct("ChannelEvent")
                 .field("topic", &msg.topic)
@@ -164,9 +164,6 @@ impl std::fmt::Debug for ProjectMessage {
                 .field("native_session_id", native_session_id)
                 .finish(),
             Self::Shutdown => write!(f, "Shutdown"),
-            Self::ScriptStopped { execution_id } => {
-                f.debug_tuple("ScriptStopped").field(execution_id).finish()
-            }
         }
     }
 }
@@ -600,6 +597,7 @@ pub const CHECKPOINT_STEP_CONFIG_BUILT: &str = "step_config_built";
 
 /// Runtime state held by the ProjectSupervisor actor.
 pub struct ProjectState {
+    receipts: Receipts,
     /// The project ID this actor manages.
     project_id: String,
     /// Per-project Sacrum-backed services.
@@ -637,7 +635,7 @@ impl Actor for ProjectSupervisor {
 
     async fn pre_start(
         &self,
-        _myself: ActorRef<Self::Msg>,
+        myself: ActorRef<Self::Msg>,
         args: Self::Arguments,
     ) -> Result<Self::State, ActorProcessingErr> {
         tracing::info!(
@@ -646,7 +644,10 @@ impl Actor for ProjectSupervisor {
             args.project_root.display()
         );
 
+        let receipts = Receipts::open(args.receipt_dir)?;
+        myself.cast(ProjectMessage::RecoverReceipts)?;
         Ok(ProjectState {
+            receipts,
             project_id: args.project_id,
             services: args.services,
             project_root: args.project_root,
@@ -666,6 +667,12 @@ impl Actor for ProjectSupervisor {
         state: &mut Self::State,
     ) -> Result<(), ActorProcessingErr> {
         match message {
+            ProjectMessage::RecoverReceipts => {
+                for id in state.receipts.recovery.clone() {
+                    self.recover_receipt(&myself, &id, state).await?;
+                }
+                myself.send_after(Duration::from_secs(5), || ProjectMessage::RecoverReceipts);
+            }
             ProjectMessage::ChannelEvent(msg) => {
                 self.handle_channel_event(msg, &myself, state).await;
             }
@@ -675,15 +682,10 @@ impl Actor for ProjectSupervisor {
                 step_config,
                 worktree,
             } => {
-                self.handle_execute_step(
-                    myself.clone(),
-                    &execution_id,
-                    &task_id,
-                    *step_config,
-                    worktree,
-                    state,
-                )
-                .await?;
+                state
+                    .receipts
+                    .receive(&execution_id, task_id, step_config, worktree)?;
+                self.recover_receipt(&myself, &execution_id, state).await?;
             }
             ProjectMessage::CancelStep {
                 step_execution_id,
@@ -720,11 +722,6 @@ impl Actor for ProjectSupervisor {
             }
             ProjectMessage::Shutdown => {
                 self.handle_shutdown(myself, state);
-            }
-            ProjectMessage::ScriptStopped { execution_id } => {
-                state.running_executors.remove(&execution_id);
-                state.pending_metadata.remove(&execution_id);
-                state.script_completions.remove(&execution_id);
             }
         }
         Ok(())
@@ -833,7 +830,7 @@ impl ProjectSupervisor {
         &self,
         payload: &serde_json::Value,
         error: &str,
-        state: &ProjectState,
+        state: &mut ProjectState,
     ) {
         let Some(execution_id) = payload.get("id").and_then(serde_json::Value::as_str) else {
             tracing::error!(
@@ -843,21 +840,16 @@ impl ProjectSupervisor {
         };
 
         let output = format!("Step dispatch validation failed: {error}");
-        if let Err(update_error) = state
-            .services
-            .executions()
-            .update_execution_status(
-                execution_id,
-                UpdateExecutionStatusParams::new(ExecutionStatus::Failed).with_output(output),
-            )
-            .await
-        {
-            tracing::error!(
-                "[project:{}] Failed to report invalid run_step payload for execution {}: {}",
-                state.project_id,
-                execution_id,
-                update_error
-            );
+        match state.receipts.read(execution_id) {
+            Ok(None) => {
+                let params =
+                    UpdateExecutionStatusParams::new(ExecutionStatus::Failed).with_output(output);
+                if let Err(error) = self.persist_terminal(execution_id, params, state).await {
+                    tracing::error!(execution_id, %error, "Could not journal invalid dispatch");
+                }
+            }
+            Ok(Some(_)) => (),
+            Err(error) => tracing::error!(execution_id, %error, "Cannot inspect dispatch receipt"),
         }
     }
 
@@ -1057,9 +1049,6 @@ impl ProjectSupervisor {
             task_id
         );
 
-        if state.running_executors.contains_key(execution_id) {
-            return Ok(());
-        }
         // A fork never writes to its source, so it neither waits for nor
         // claims it; its own id is reported only after its turn.
         let resume_id = match &step_config.session {
@@ -1077,19 +1066,7 @@ impl ProjectSupervisor {
                     "Provider session {resume_id} is already running a turn in execution \
                      {busy_execution}; parallel steps must fork the session instead of resuming it"
                 ));
-            if let Err(error) = state
-                .services
-                .executions()
-                .update_execution_status(execution_id, params)
-                .await
-            {
-                tracing::error!(
-                    "[project:{}] Failed to fail execution {} on a busy session: {}",
-                    state.project_id,
-                    execution_id,
-                    error
-                );
-            }
+            self.persist_terminal(execution_id, params, state).await?;
             return Ok(());
         }
         let request_capabilities =
@@ -1101,14 +1078,7 @@ impl ProjectSupervisor {
                     Err(error) => {
                         let params = UpdateExecutionStatusParams::new(ExecutionStatus::Failed)
                             .with_output(format!("Provider settings reload failed: {error}"));
-                        if let Err(error) = state
-                            .services
-                            .executions()
-                            .update_execution_status(execution_id, params)
-                            .await
-                        {
-                            tracing::error!(%error, "Could not report provider settings failure");
-                        }
+                        self.persist_terminal(execution_id, params, state).await?;
                         return Ok(());
                     }
                 }
@@ -1142,6 +1112,9 @@ impl ProjectSupervisor {
             return Ok(());
         }
 
+        if !state.receipts.begin(execution_id)? {
+            return Ok(());
+        }
         if let Some(metadata) = metadata {
             state
                 .pending_metadata
@@ -1208,6 +1181,9 @@ impl ProjectSupervisor {
                     state.running_executors.remove(execution_id);
                     state.pending_metadata.remove(execution_id);
                     state.script_completions.remove(execution_id);
+                    let params = UpdateExecutionStatusParams::new(ExecutionStatus::Failed)
+                        .with_output(format!("Executor could not receive dispatch: {e}"));
+                    self.persist_terminal(execution_id, params, state).await?;
                 }
             }
             Err(e) => {
@@ -1225,11 +1201,8 @@ impl ProjectSupervisor {
                 if let Some(metadata) = metadata.as_ref() {
                     failure_params = attach_resolved_metadata(failure_params, metadata);
                 }
-                let _ = state
-                    .services
-                    .executions()
-                    .update_execution_status(execution_id, failure_params)
-                    .await;
+                self.persist_terminal(execution_id, failure_params, state)
+                    .await?;
             }
         }
 
@@ -1257,6 +1230,18 @@ impl ProjectSupervisor {
                     e
                 );
             }
+        } else if matches!(
+            state.receipts.read(step_execution_id),
+            Ok(Some(Receipt::Received { .. }))
+        ) {
+            let params = UpdateExecutionStatusParams::new(ExecutionStatus::Failed)
+                .with_output("Cancelled before executor launch");
+            if let Err(error) = self
+                .persist_terminal(step_execution_id, params, state)
+                .await
+            {
+                tracing::error!(execution_id = step_execution_id, %error, "Could not journal cancellation");
+            }
         } else {
             tracing::warn!(
                 "[project:{}] cancel_step for unknown execution {}, task {}",
@@ -1278,85 +1263,118 @@ impl ProjectSupervisor {
         state.running_executors.remove(execution_id);
         state.active_sessions.remove(execution_id);
         let metadata = state.pending_metadata.remove(execution_id);
-        if let Some(completion) = state.script_completions.remove(execution_id)
-            && !completion.claim_persistence()
-        {
-            return;
-        }
-
-        match result {
-            StepResult::Completed {
-                exit_code,
-                metrics,
-                output,
-            } => {
-                tracing::info!(
-                    "[project:{}] Step completed: execution_id={}, task_id={}, exit_code={}, metrics={:?}, has_output={}",
-                    state.project_id,
-                    execution_id,
-                    task_id,
-                    exit_code,
-                    metrics,
-                    output.is_some(),
-                );
-
-                // Sacrum derives execution rollups from SessionLog rows. The
-                // daemon only reports terminal status, output, and resolved
-                // provider metadata here to avoid duplicating those rollups.
-                let params = completed_update_params(output.as_ref(), metadata.as_ref());
-
-                // Report completed status to Sacrum via updateStepExecution.
-                if let Err(e) = state
-                    .services
-                    .executions()
-                    .update_execution_status(execution_id, params)
-                    .await
-                {
-                    tracing::error!(
-                        "[project:{}] Failed to update execution {} to completed: {}",
-                        state.project_id,
-                        execution_id,
-                        e
-                    );
-                }
+        state.script_completions.remove(execution_id);
+        let params = match result {
+            StepResult::Completed { output, .. } => {
+                completed_update_params(output.as_ref(), metadata.as_ref())
             }
             StepResult::Failed {
-                exit_code,
                 error,
                 schema_errors,
+                ..
             } => {
-                tracing::warn!(
-                    "[project:{}] Step failed: execution_id={}, task_id={}, exit_code={:?}, error={}, schema_errors={}",
-                    state.project_id,
-                    execution_id,
-                    task_id,
-                    exit_code,
-                    error,
-                    schema_errors.as_ref().map(|e| e.len()).unwrap_or(0),
+                let params = UpdateExecutionStatusParams::new(ExecutionStatus::Failed).with_output(
+                    build_failure_output_payload(error, schema_errors.as_deref()),
                 );
-
-                let output_payload = build_failure_output_payload(error, schema_errors.as_deref());
-
-                let mut params = UpdateExecutionStatusParams::new(ExecutionStatus::Failed)
-                    .with_output(output_payload);
-                if let Some(metadata) = metadata.as_ref() {
-                    params = attach_resolved_metadata(params, metadata);
-                }
-                if let Err(e) = state
-                    .services
-                    .executions()
-                    .update_execution_status(execution_id, params)
-                    .await
-                {
-                    tracing::error!(
-                        "[project:{}] Failed to update execution {} to failed: {}",
-                        state.project_id,
-                        execution_id,
-                        e
-                    );
+                match metadata.as_ref() {
+                    Some(metadata) => attach_resolved_metadata(params, metadata),
+                    None => params,
                 }
             }
+        };
+        tracing::info!(
+            execution_id,
+            task_id,
+            status = params.status.as_str(),
+            "Step executor finished"
+        );
+        if let Err(error) = self.persist_terminal(execution_id, params, state).await {
+            tracing::error!(execution_id, task_id, %error, "Could not journal terminal result");
         }
+    }
+
+    async fn persist_terminal(
+        &self,
+        id: &str,
+        params: UpdateExecutionStatusParams,
+        state: &mut ProjectState,
+    ) -> std::io::Result<()> {
+        if !state.receipts.record(id, &params)? {
+            return Ok(());
+        }
+        self.deliver(id, params, state).await
+    }
+
+    async fn deliver(
+        &self,
+        id: &str,
+        params: UpdateExecutionStatusParams,
+        state: &mut ProjectState,
+    ) -> std::io::Result<()> {
+        match state
+            .services
+            .executions()
+            .update_execution_status(id, params)
+            .await
+        {
+            Ok(()) => {
+                state.receipts.acknowledge(id)?;
+            }
+            Err(error) => {
+                tracing::warn!(execution_id=id, %error, "Terminal acknowledgment pending")
+            }
+        }
+        Ok(())
+    }
+
+    async fn recover_receipt(
+        &self,
+        myself: &ActorRef<ProjectMessage>,
+        id: &str,
+        state: &mut ProjectState,
+    ) -> Result<(), ActorProcessingErr> {
+        match state.receipts.read(id)? {
+            Some(Receipt::Received {
+                task_id,
+                step_config,
+                worktree,
+            }) => {
+                return self
+                    .handle_execute_step(
+                        myself.clone(),
+                        id,
+                        &task_id,
+                        *step_config,
+                        worktree,
+                        state,
+                    )
+                    .await;
+            }
+            Some(Receipt::Pending(params)) => {
+                self.deliver(id, params, state).await?;
+                return Ok(());
+            }
+            Some(Receipt::Started) if state.receipts.recovery.contains(id) => (),
+            _ => return Ok(()),
+        }
+        let remote = match state.services.executions().get_execution(id).await {
+            Ok(Some(remote)) if remote.id.as_deref() == Some(id) => remote,
+            Ok(_) => {
+                tracing::warn!(
+                    execution_id = id,
+                    "Could not identify execution during reconciliation"
+                );
+                return Ok(());
+            }
+            Err(error) => {
+                tracing::debug!(execution_id=id, %error, "Execution reconciliation deferred");
+                return Ok(());
+            }
+        };
+        if remote.status.is_terminal() {
+            state.receipts.acknowledge(id)?;
+        }
+        Ok(())
     }
 
     /// Handle graceful shutdown: stop self.
@@ -1371,6 +1389,7 @@ impl ProjectSupervisor {
 
 #[cfg(test)]
 mod tests {
+    mod recovery;
     use super::*;
 
     fn execute_payload() -> serde_json::Value {
@@ -1480,6 +1499,7 @@ mod tests {
     fn test_execute_config(
         server: &wiremock::MockServer,
         worker: Arc<ScriptWorker>,
+        receipt_dir: PathBuf,
     ) -> ProjectConfig {
         use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
         let services = Arc::new(vertebrae_sacrum_client::from_sacrum(Arc::new(
@@ -1510,6 +1530,7 @@ mod tests {
             provider_profiles: Default::default(),
         });
         ProjectConfig {
+            receipt_dir,
             project_id: format!("execute-project-{}", uuid::Uuid::new_v4()),
             services,
             project_root: PathBuf::from("/nonexistent/provider/root"),
@@ -1525,9 +1546,16 @@ mod tests {
         ActorRef<ProjectMessage>,
         ractor::concurrency::JoinHandle<()>,
     ) {
-        Actor::spawn(None, ProjectSupervisor, test_execute_config(server, worker))
-            .await
-            .unwrap()
+        let temp = tempfile::tempdir().unwrap();
+        let config = test_execute_config(server, worker, temp.path().into());
+        let (actor, handle) = Actor::spawn(None, ProjectSupervisor, config).await.unwrap();
+        (
+            actor,
+            tokio::spawn(async move {
+                handle.await.unwrap();
+                drop(temp);
+            }),
+        )
     }
 
     async fn execution_requests(
@@ -1545,17 +1573,22 @@ mod tests {
         }).await.unwrap()
     }
 
+    fn acknowledge_execution(request: &wiremock::Request) -> wiremock::ResponseTemplate {
+        let body: serde_json::Value = request.body_json().unwrap();
+        wiremock::ResponseTemplate::new(200).set_body_json(
+            serde_json::json!({"data":{"update_step_execution":{"id":body["variables"]["id"],"status":body["variables"]["status"]}}}),
+        )
+    }
+
     async fn execution_server() -> wiremock::MockServer {
         use wiremock::{
-            Mock, MockServer, ResponseTemplate,
+            Mock, MockServer,
             matchers::{method, path},
         };
         let server = MockServer::start().await;
         Mock::given(method("POST"))
             .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({"data":{"update_step_execution":{"id":"execute-attempt"}}}),
-            ))
+            .respond_with(acknowledge_execution)
             .mount(&server)
             .await;
         server
@@ -1689,8 +1722,12 @@ mod tests {
         let server = execution_server().await;
         let worker = Arc::new(ScriptWorker::default());
         let (project, handle) = test_execute_project(&server, Arc::clone(&worker)).await;
+        let temp = tempfile::tempdir().unwrap();
         let mut state = ProjectSupervisor
-            .pre_start(project.clone(), test_execute_config(&server, worker))
+            .pre_start(
+                project.clone(),
+                test_execute_config(&server, worker, temp.path().into()),
+            )
             .await
             .unwrap();
         let completion = Arc::new(ScriptCompletion::default());
@@ -1713,18 +1750,10 @@ mod tests {
         assert_eq!(requests[0]["id"], "queued-completion");
         assert_eq!(requests[0]["status"], "completed");
         assert_eq!(requests[0]["output"], "42");
-        assert!(
-            !completion.claim_persistence(),
-            "shutdown owns the single terminal request"
-        );
-        // A result already persisted by a forced child stop must be drained
-        // without another terminal update from the stopping parent.
-        let claimed = Arc::new(ScriptCompletion::default());
-        claimed.record(StepResult::failed(None, "Cancelled"));
-        assert!(claimed.claim_persistence());
+        // A duplicate shutdown handoff observes the acknowledged receipt.
         state
             .script_completions
-            .insert("already-persisted".into(), claimed);
+            .insert("queued-completion".into(), completion);
         ProjectSupervisor
             .post_stop(project.clone(), &mut state)
             .await
@@ -1916,9 +1945,7 @@ done
             .await;
         Mock::given(method("POST"))
             .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(
-                serde_json::json!({"data":{"update_step_execution":{"id":"session-attempt"}}}),
-            ))
+            .respond_with(acknowledge_execution)
             .with_priority(2)
             .mount(&server)
             .await;
@@ -1934,7 +1961,11 @@ done
         ractor::concurrency::JoinHandle<()>,
     ) {
         let executable = fake_claude(temp.path(), &temp.path().join("args.txt"));
-        let mut config = test_execute_config(server, Arc::new(ScriptWorker::default()));
+        let mut config = test_execute_config(
+            server,
+            Arc::new(ScriptWorker::default()),
+            temp.path().join("receipts"),
+        );
         let mut capabilities = (*config.capabilities).clone();
         capabilities.provider_binaries.anthropic = Some(executable);
         capabilities.shell_path = std::env::var("PATH").unwrap_or_default();
@@ -2464,6 +2495,7 @@ done
     #[test]
     fn project_config_debug_format() {
         let config = ProjectConfig {
+            receipt_dir: PathBuf::new(),
             script_worker: Arc::new(ScriptWorker::default()),
             project_id: "proj-123".to_string(),
             services: test_services(),

@@ -44,7 +44,7 @@ pub const CHECKPOINT_HARNESS_SESSION_INIT: &str = "harness_session_init";
 const CANCELLED_TERMINAL_PERSISTENCE_TIMEOUT: std::time::Duration =
     std::time::Duration::from_millis(250);
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub enum ExecutionKind {
     LlmInference,
     StructuredInference,
@@ -60,7 +60,7 @@ impl ExecutionKind {
 /// Session dispatch from Sacrum's `run_step` `session` field: start a new
 /// provider conversation, continue the bound one, or branch a new one from
 /// it. `resume_id` names the existing conversation for both resume and fork.
-#[derive(Debug, Clone, PartialEq, Eq, serde::Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 #[serde(tag = "mode", rename_all = "snake_case")]
 pub enum StepSession {
     New,
@@ -79,7 +79,7 @@ impl StepSession {
     }
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct StepConfig {
     /// Explicit workflow-step harness selection. `None` preserves legacy
     /// provider config/default behavior.
@@ -528,34 +528,21 @@ impl Actor for StepExecutor {
             state.config.step_config.execution_kind,
             ExecutionKind::Execute(_)
         ) {
-            if let Some(attempt) = state.script_attempt.take() {
+            let result = if let Some(attempt) = state.script_attempt.take() {
                 attempt.cancel();
-                let _ = attempt.settle().await;
-            }
+                attempt.settle().await
+            } else {
+                StepResult::failed(None, "Cancelled during executor shutdown")
+            };
             if !state.terminal_reported {
-                // A stopping supervisor cannot consume normal terminal messages.
-                // The child retains persistence ownership until its worker joins.
-                let result = StepResult::failed(None, "Cancelled during executor shutdown");
+                // Leave the joined result available if the parent is already stopping.
                 if let Some(completion) = &state.config.script_completion {
-                    completion.record(result);
-                    if !completion.claim_persistence() {
-                        return Ok(());
-                    }
-                }
-                let params = vertebrae_core::execution_service::UpdateExecutionStatusParams::new(
-                    vertebrae_core::models::ExecutionStatus::Failed,
-                )
-                .with_output("Cancelled during executor shutdown");
-                if let Err(error) = state
-                    .config
-                    .execution_service
-                    .update_execution_status(&state.execution_id, params)
-                    .await
-                {
-                    tracing::error!(execution_id = %state.execution_id, %error, "Failed to persist settled script shutdown");
+                    completion.record(result.clone());
                 }
                 state.terminal_reported = true;
-                let _ = state.parent.cast(ProjectMessage::ScriptStopped {
+                let _ = state.parent.cast(ProjectMessage::StepFinished {
+                    task_id: state.task_id.clone(),
+                    result,
                     execution_id: state.execution_id.clone(),
                 });
             }
