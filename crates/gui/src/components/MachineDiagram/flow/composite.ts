@@ -51,11 +51,14 @@ import {
   levelKey,
   reservedRuns,
   segments,
+  unspiked,
   verticalRuns,
   type FlowLayout,
   type FlowLayoutOptions,
 } from "./layout";
 import type { Position } from "./spec";
+
+export { unspiked };
 
 /** Bump when the composition below changes its output. */
 const COMPOSITE_VERSION = 5;
@@ -469,29 +472,6 @@ function degraded(
   const out = legToLane(exit, fromSide, lane, parts, [], []);
   const home = legToLane(entry, toSide, lane, parts, [], []);
   return out && home ? [...out, ...[...home].reverse()] : undefined;
-}
-
-/**
- * Drop corners where a route runs along a line and comes back on it (the
- * degraded route's legs meet on one line when both ends share it). The
- * shortened path lies within the run it doubled back on, so it stays clear.
- */
-export function unspiked(points: readonly Point[]): Point[] {
-  const out: Point[] = [];
-  for (const p of points) {
-    out.push(p);
-    while (out.length >= 3) {
-      const [a, b, c] = out.slice(-3);
-      const collinear =
-        (Math.abs(a[0] - b[0]) < 0.5 && Math.abs(b[0] - c[0]) < 0.5) ||
-        (Math.abs(a[1] - b[1]) < 0.5 && Math.abs(b[1] - c[1]) < 0.5);
-      const back =
-        (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) < 0;
-      if (!collinear || !back) break;
-      out.splice(out.length - 2, 1);
-    }
-  }
-  return out;
 }
 
 function boxOf([a, b]: readonly [Point, Point]): Box {

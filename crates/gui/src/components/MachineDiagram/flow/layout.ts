@@ -986,13 +986,17 @@ async function computeLevel(
       out && home
         ? [...out, ...[...home].reverse()]
         : [exit, [exit[0], lane] as Point, [entry[0], lane] as Point, entry];
-    const points = dedupe([
-      portAt(r.from.part, r.from.port),
-      bf,
-      ...middle,
-      bt,
-      portAt(r.to.part, r.to.port),
-    ]);
+    // Legs that drop on one vertical leave no lane between them: drop the
+    // spike rather than double back.
+    const points = unspiked(
+      dedupe([
+        portAt(r.from.part, r.from.port),
+        bf,
+        ...middle,
+        bt,
+        portAt(r.to.part, r.to.port),
+      ])
+    );
     const text = labelOf(r.id);
     const labelAt = text
       ? labelOnRoute(points, text, [...parts, ...regionHeaders])
@@ -2018,6 +2022,29 @@ export function dedupe(points: readonly Point[]): Point[] {
     )
       continue;
     out.push(p);
+  }
+  return out;
+}
+
+/**
+ * Drop corners where a route runs along a line and comes back on it (the
+ * degraded route's legs meet on one line when both ends share it). The
+ * shortened path lies within the run it doubled back on, so it stays clear.
+ */
+export function unspiked(points: readonly Point[]): Point[] {
+  const out: Point[] = [];
+  for (const p of points) {
+    out.push(p);
+    while (out.length >= 3) {
+      const [a, b, c] = out.slice(-3);
+      const collinear =
+        (Math.abs(a[0] - b[0]) < 0.5 && Math.abs(b[0] - c[0]) < 0.5) ||
+        (Math.abs(a[1] - b[1]) < 0.5 && Math.abs(b[1] - c[1]) < 0.5);
+      const back =
+        (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) < 0;
+      if (!collinear || !back) break;
+      out.splice(out.length - 2, 1);
+    }
   }
   return out;
 }
