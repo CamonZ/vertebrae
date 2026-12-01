@@ -281,9 +281,25 @@ impl ExecutionService for SacrumExecutionService {
             variables["native_session_id"] = json!(native_session_id);
         }
 
-        self.client
-            .execute_void(UPDATE_EXECUTION, variables)
+        #[derive(serde::Deserialize)]
+        struct StatusAcknowledgment {
+            id: String,
+            status: ExecutionStatus,
+        }
+        let ack: StatusAcknowledgment = self
+            .client
+            .execute(UPDATE_EXECUTION, variables, "update_step_execution")
             .await?;
+        // Sacrum can reject structured output and durably fail a completion.
+        let accepted = ack.status == params.status
+            || (params.status == ExecutionStatus::Completed
+                && ack.status == ExecutionStatus::Failed);
+        if ack.id != execution_id || !accepted {
+            return Err(ServiceError::validation_failed(format!(
+                "Execution update for {execution_id} ({:?}) acknowledged {} ({:?})",
+                params.status, ack.id, ack.status
+            )));
+        }
 
         Ok(())
     }
@@ -1601,7 +1617,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "update_step_execution": {
-                        "id": "exec-1"
+                        "id": "exec-1", "status":"in_progress"
                     }
                 }
             })))
@@ -1625,7 +1641,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "update_step_execution": {
-                        "id": "exec-2"
+                        "id": "exec-2", "status":"completed"
                     }
                 }
             })))
@@ -1649,7 +1665,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "update_step_execution": {
-                        "id": "exec-3"
+                        "id": "exec-3", "status":"failed"
                     }
                 }
             })))
@@ -1663,6 +1679,39 @@ mod tests {
         .with_output("Process exited with code 1");
         let result = service.update_execution_status("exec-3", params).await;
         assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn terminal_acknowledgment_requires_the_attempt_id_and_durable_disposition() {
+        for (ack, accepted) in [
+            (json!({"id":"attempt","status":"completed"}), true),
+            // Structured output may fail server validation.
+            (json!({"id":"attempt","status":"failed"}), true),
+            (json!({"id":"other","status":"completed"}), false),
+            (json!({"id":"attempt","status":"in_progress"}), false),
+            (json!({"id":"attempt"}), false),
+            (serde_json::Value::Null, false),
+        ] {
+            let server = MockServer::start().await;
+            Mock::given(method("POST"))
+                .respond_with(
+                    ResponseTemplate::new(200)
+                        .set_body_json(json!({"data":{"update_step_execution":ack}})),
+                )
+                .mount(&server)
+                .await;
+            let params = vertebrae_core::execution_service::UpdateExecutionStatusParams::new(
+                ExecutionStatus::Completed,
+            );
+            assert_eq!(
+                create_wiremock_service(&server.uri())
+                    .update_execution_status("attempt", params)
+                    .await
+                    .is_ok(),
+                accepted,
+                "{ack}"
+            );
+        }
     }
 
     #[tokio::test]
@@ -1714,7 +1763,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "update_step_execution": { "id": "exec-meta" } }
+                "data": { "update_step_execution": { "id": "exec-meta", "status":"in_progress" } }
             })))
             .mount(&server)
             .await;
@@ -1750,7 +1799,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "update_step_execution": { "id": "exec-bare" } }
+                "data": { "update_step_execution": { "id": "exec-bare", "status":"in_progress" } }
             })))
             .mount(&server)
             .await;
@@ -1792,7 +1841,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "update_step_execution": { "id": "exec-claude" } }
+                "data": { "update_step_execution": { "id": "exec-claude", "status":"completed" } }
             })))
             .mount(&server)
             .await;

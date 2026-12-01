@@ -280,7 +280,6 @@ pub struct ScriptAttempt {
 #[derive(Default)]
 pub struct ScriptCompletion {
     result: std::sync::Mutex<Option<StepResult>>,
-    claimed: AtomicBool,
 }
 
 impl ScriptCompletion {
@@ -299,12 +298,6 @@ impl ScriptCompletion {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .clone()
-    }
-
-    pub fn claim_persistence(&self) -> bool {
-        // This atomic only arbitrates one request; result publication uses
-        // the mutex above, independently of this relaxed ownership flag.
-        !self.claimed.swap(true, Ordering::Relaxed)
     }
 }
 

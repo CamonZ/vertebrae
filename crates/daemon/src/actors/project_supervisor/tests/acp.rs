@@ -55,7 +55,11 @@ async fn named_acp_provider_runs_its_model_on_workflow_dispatch() {
             }
         })
         .await;
-        let mut config = test_execute_config(&server, Arc::new(ScriptWorker::default()));
+        let mut config = test_execute_config(
+            &server,
+            Arc::new(ScriptWorker::default()),
+            temp.path().join("receipts").join(scenario),
+        );
         let profiles = [
             (
                 provider_id,
@@ -234,7 +238,11 @@ async fn real_acp_daemon_step() {
     let shell_path = std::env::var("PATH").unwrap_or_default();
     let temp = tempfile::tempdir().unwrap();
     let server = provider_execution_server().await;
-    let mut config = test_execute_config(&server, Arc::new(ScriptWorker::default()));
+    let mut config = test_execute_config(
+        &server,
+        Arc::new(ScriptWorker::default()),
+        temp.path().join("receipts"),
+    );
     let mut capabilities = (*config.capabilities).clone().with_provider_profiles(
         [(
             ProviderId::new("smoke-agent").unwrap(),
