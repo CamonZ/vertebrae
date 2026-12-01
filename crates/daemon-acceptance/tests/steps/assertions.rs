@@ -101,22 +101,28 @@ pub async fn no_recorded_metrics(world: &mut DaemonWorld) {
     );
 }
 
-#[then(expr = "the task artifact {string} has body containing {string}")]
-pub async fn task_artifact_body_contains(
+#[then(expr = "the task has one {string} artifact with JSON body {string}")]
+pub async fn task_has_one_json_artifact(
     world: &mut DaemonWorld,
     logical_name: String,
     expected: String,
 ) {
     let artifacts = task_artifacts(world).await;
-    let artifact = artifacts
+    let mut matching = artifacts
         .iter()
-        .find(|artifact| artifact.logical_name.as_deref() == Some(logical_name.as_str()))
-        .unwrap_or_else(|| panic!("artifact {logical_name:?} not found: {artifacts:?}"));
-    assert_eq!(artifact.filename, format!("{logical_name}.json"));
+        .filter(|artifact| artifact.logical_name.as_deref() == Some(logical_name.as_str()));
+    let artifact = matching
+        .next()
+        .unwrap_or_else(|| panic!("missing {logical_name:?}: {artifacts:?}"));
     assert!(
-        artifact.body.contains(&expected),
-        "artifact {logical_name:?} body did not contain {expected:?}: {}",
-        artifact.body
+        matching.next().is_none(),
+        "duplicate {logical_name:?}: {artifacts:?}"
+    );
+    assert_eq!(artifact.filename, format!("{logical_name}.json"));
+    assert_eq!(
+        serde_json::from_str::<serde_json::Value>(&artifact.body)
+            .expect("artifact body must be JSON"),
+        serde_json::from_str::<serde_json::Value>(&expected).expect("scenario specifies JSON")
     );
 }
 

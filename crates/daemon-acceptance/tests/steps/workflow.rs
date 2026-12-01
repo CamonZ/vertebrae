@@ -195,6 +195,14 @@ pub async fn given_workflow_with_schema(world: &mut DaemonWorld) {
     create_workflow_and_step(world, Some(schema.to_string())).await;
 }
 
+#[given("the run step transitions to finish")]
+pub async fn run_transitions_to_finish(world: &mut DaemonWorld) {
+    let workflow_id = world.workflow_id.clone().expect("workflow not created");
+    let finish = super::stop::step_id_by_name(world, &workflow_id, "finish").await;
+    let run = world.step_id.as_deref().expect("run step not created");
+    super::execute::connect(world, run, &finish).await;
+}
+
 #[given(expr = "the step is configured with persistence logical name {string}")]
 pub async fn given_step_persistence_options(world: &mut DaemonWorld, logical_name: String) {
     let step_id = world.step_id.as_ref().expect("step not created").clone();
