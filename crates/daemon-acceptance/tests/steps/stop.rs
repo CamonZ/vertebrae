@@ -129,18 +129,33 @@ pub async fn wait_for_task_run_outcome(
 
 #[when(expr = "I wait for the TaskRun to reach status {string}")]
 pub async fn wait_for_task_run_status(world: &mut DaemonWorld, expected_status: String) {
+    wait_for_run_status(world, None, &expected_status).await;
+}
+
+#[when(expr = "I wait for its TaskRun to reach status {string}")]
+pub async fn wait_for_execution_run_status(world: &mut DaemonWorld, expected_status: String) {
+    let run_id = world
+        .last_execution
+        .as_ref()
+        .and_then(|execution| execution.task_run_id.as_deref())
+        .expect("polled execution must belong to a TaskRun");
+    wait_for_run_status(world, Some(run_id), &expected_status).await;
+}
+
+async fn wait_for_run_status(world: &DaemonWorld, run_id: Option<&str>, expected_status: &str) {
     let task_id = world.task_id.as_ref().expect("task not created").clone();
     let deadline = Instant::now() + STOP_RUN_TIMEOUT;
     loop {
         let runs = list_task_runs(world, &task_id).await;
-        if runs
-            .iter()
-            .any(|run| run.status.eq_ignore_ascii_case(&expected_status))
-        {
+        if runs.iter().any(|run| {
+            run_id.is_none_or(|id| id == run.id) && run.status.eq_ignore_ascii_case(expected_status)
+        }) {
             return;
         }
         if Instant::now() >= deadline {
-            panic!("timed out waiting for TaskRun status={expected_status:?}; runs={runs:?}");
+            panic!(
+                "timed out waiting for TaskRun {run_id:?} status={expected_status:?}; runs={runs:?}"
+            );
         }
         tokio::time::sleep(POLL_INTERVAL).await;
     }
@@ -198,7 +213,11 @@ pub async fn task_is_complete(world: &mut DaemonWorld) {
     }
 }
 
-async fn step_id_by_name(world: &mut DaemonWorld, workflow_id: &str, name: &str) -> String {
+pub(super) async fn step_id_by_name(
+    world: &mut DaemonWorld,
+    workflow_id: &str,
+    name: &str,
+) -> String {
     let steps = world
         .run_vtb_json(&["step", "list", workflow_id])
         .await
