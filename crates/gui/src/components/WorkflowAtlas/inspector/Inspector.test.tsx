@@ -48,7 +48,9 @@ vi.mock("../../../hooks", () => ({ useStep: vi.fn(), useSteps: vi.fn() }));
 vi.mock("../../../bindings", () => ({
   commands: {
     createStep: vi.fn(),
-    getSharedSettings: vi.fn().mockResolvedValue({ status: "ok", data: { acp_providers: [] } }),
+    getSharedSettings: vi
+      .fn()
+      .mockResolvedValue({ status: "ok", data: { acp_providers: [] } }),
     updateStep: vi.fn(),
     deleteStep: vi.fn(),
     updateWorkflow: vi.fn(),
@@ -278,7 +280,11 @@ describe("WorkflowInspector", () => {
           status: "ok",
           data: {
             decision_model: {
-              enabled: false, provider: "", model: "", harness: null, validation_error: null,
+              enabled: false,
+              provider: "",
+              model: "",
+              harness: null,
+              validation_error: null,
             },
             revision: "fixture",
             path: "/fixture/config.toml",
@@ -296,13 +302,23 @@ describe("WorkflowInspector", () => {
             typesafe_url_override: false,
             providers: [],
             observability: {
-              enabled: false, endpoint: "", protocol: "", signals: [],
-              subsystems: [], level: "info", capture_message_content: false,
+              enabled: false,
+              endpoint: "",
+              protocol: "",
+              signals: [],
+              subsystems: [],
+              level: "info",
+              capture_message_content: false,
             },
-            acp_providers: [{
-              id: "gemini-neon", name: "Gemini Neon", executable: "neon",
-              args: [], models: ["agent-model"],
-            }],
+            acp_providers: [
+              {
+                id: "gemini-neon",
+                name: "Gemini Neon",
+                executable: "neon",
+                args: [],
+                models: ["agent-model"],
+              },
+            ],
           },
         });
       }
@@ -322,24 +338,37 @@ describe("WorkflowInspector", () => {
         target: { value: harness },
       });
       if (harness === "acp") {
-        fireEvent.change(screen.getByLabelText("ACP provider"), { target: { value: "gemini-neon" } });
+        fireEvent.change(screen.getByLabelText("ACP provider"), {
+          target: { value: "gemini-neon" },
+        });
         const model = screen.getByLabelText("Model");
         await waitFor(() => {
           const options = document.getElementById(model.getAttribute("list")!);
-          expect(options?.querySelector('option[value="agent-model"]')).toBeInTheDocument();
+          expect(
+            options?.querySelector('option[value="agent-model"]')
+          ).toBeInTheDocument();
         });
-        fireEvent.change(screen.getByLabelText("Model"), { target: { value: "agent-model" } });
+        fireEvent.change(screen.getByLabelText("Model"), {
+          target: { value: "agent-model" },
+        });
       }
       fireEvent.click(screen.getByRole("button", { name: "Create step" }));
 
       await waitFor(() =>
         expect(commands.createStep).toHaveBeenCalledWith(
-          expect.objectContaining(harness === "acp" ? {
-          harness,
-          config: expect.objectContaining({ agent_config: expect.objectContaining({
-            provider: "gemini-neon", model: "agent-model",
-          }) }),
-        } : { harness })
+          expect.objectContaining(
+            harness === "acp"
+              ? {
+                  harness,
+                  config: expect.objectContaining({
+                    agent_config: expect.objectContaining({
+                      provider: "gemini-neon",
+                      model: "agent-model",
+                    }),
+                  }),
+                }
+              : { harness }
+          )
         )
       );
     }
@@ -1193,18 +1222,29 @@ describe("StepInspector", () => {
       fireEvent.click(screen.getByRole("button", { name: "Edit" }));
       expect(screen.getByLabelText("Step harness")).toHaveValue(harness);
       if (harness === "acp") {
-        fireEvent.change(screen.getByLabelText("ACP provider"), { target: { value: "gemini-neon" } });
-        fireEvent.change(screen.getByLabelText("Model"), { target: { value: "agent-model" } });
+        fireEvent.change(screen.getByLabelText("ACP provider"), {
+          target: { value: "gemini-neon" },
+        });
+        fireEvent.change(screen.getByLabelText("Model"), {
+          target: { value: "agent-model" },
+        });
       }
       fireEvent.click(screen.getByRole("button", { name: "Save step" }));
       await waitFor(() =>
         expect(commands.updateStep).toHaveBeenCalledWith(
-          expect.objectContaining(harness === "acp" ? {
-          harness,
-          config: expect.objectContaining({ agent_config: expect.objectContaining({
-            provider: "gemini-neon", model: "agent-model",
-          }) }),
-        } : { harness })
+          expect.objectContaining(
+            harness === "acp"
+              ? {
+                  harness,
+                  config: expect.objectContaining({
+                    agent_config: expect.objectContaining({
+                      provider: "gemini-neon",
+                      model: "agent-model",
+                    }),
+                  }),
+                }
+              : { harness }
+          )
         )
       );
     }
@@ -1213,27 +1253,44 @@ describe("StepInspector", () => {
   it.each(["claude", "codex"] as const)(
     "clears the ACP provider when switching to %s",
     async (harness) => {
-      mockUseStep(stepFixture({
-        harness: "acp",
-        config: {
-          version: 1, prompt: "Run", output_schema: null, agents: [], skills: [],
-          agent_config: createMockAgentConfig({ provider: "gemini-neon" }),
-        },
-      }));
-      render(<StepInspector model={MODEL} workflowId="wf-build" stepId="s1"
-        onSelect={vi.fn()} onClose={vi.fn()} />);
+      mockUseStep(
+        stepFixture({
+          harness: "acp",
+          config: {
+            version: 1,
+            prompt: "Run",
+            output_schema: null,
+            agents: [],
+            skills: [],
+            agent_config: createMockAgentConfig({ provider: "gemini-neon" }),
+          },
+        })
+      );
+      render(
+        <StepInspector
+          model={MODEL}
+          workflowId="wf-build"
+          stepId="s1"
+          onSelect={vi.fn()}
+          onClose={vi.fn()}
+        />
+      );
       fireEvent.click(screen.getByRole("button", { name: "Edit" }));
       expect(screen.getByLabelText("ACP provider")).toHaveValue("gemini-neon");
-      fireEvent.change(screen.getByLabelText("Step harness"), { target: { value: harness } });
+      fireEvent.change(screen.getByLabelText("Step harness"), {
+        target: { value: harness },
+      });
       fireEvent.click(screen.getByRole("button", { name: "Save step" }));
-      await waitFor(() => expect(commands.updateStep).toHaveBeenCalledWith(
-        expect.objectContaining({
-          harness,
-          config: expect.objectContaining({
-            agent_config: expect.objectContaining({ provider: null }),
-          }),
-        })
-      ));
+      await waitFor(() =>
+        expect(commands.updateStep).toHaveBeenCalledWith(
+          expect.objectContaining({
+            harness,
+            config: expect.objectContaining({
+              agent_config: expect.objectContaining({ provider: null }),
+            }),
+          })
+        )
+      );
     }
   );
 

@@ -180,11 +180,7 @@ function ArtifactCrop({
           ? "Unable to load image artifact."
           : "Image artifact has no supported image URL."}
       {error && (
-        <button
-          type="button"
-          className="underline"
-          onClick={refetch}
-        >
+        <button type="button" className="underline" onClick={refetch}>
           Retry image
         </button>
       )}

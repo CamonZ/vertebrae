@@ -1,7 +1,13 @@
 import { isActivationKey } from "../interaction";
 import { SvgText } from "../SvgText";
 import type { DiagramRegion } from "./compile";
-import { regionLabelAt, regionCountAt } from "./extent";
+import {
+  REGION_COUNT_SIZE,
+  REGION_LABEL_SIZE,
+  REGION_NAME,
+  regionLabelAt,
+  regionCountAt,
+} from "./extent";
 import { textWidth } from "./measure";
 import {
   countDescription,
@@ -30,7 +36,7 @@ export function LiveCount({
       <SvgText
         x={x}
         y={y}
-        size={18}
+        size={REGION_COUNT_SIZE}
         runs={[
           [`${count.total} parked`, 600, "ink"],
           ...(count.running > 0
@@ -42,7 +48,10 @@ export function LiveCount({
   );
 }
 
-/** Header hit target stays inside the compiled region's reserved header. */
+/** Room the name's hit target (and its focus ring) leaves after the text. */
+const HIT_PAD = 8;
+
+/** The name's hit target stays inside the region's name lane, above its tone. */
 export function RegionHeader({
   region: g,
   presentation: p,
@@ -55,7 +64,10 @@ export function RegionHeader({
   const [labelX, labelY] = regionLabelAt(g);
   const [countX, countY] = regionCountAt(g);
   const countWidth = count
-    ? textWidth(`${count.total} parked · ${count.running} active`, 18)
+    ? textWidth(
+        `${count.total} parked · ${count.running} active`,
+        REGION_COUNT_SIZE
+      )
     : 0;
   return (
     <g
@@ -82,19 +94,22 @@ export function RegionHeader({
     >
       <rect
         className="md-header-hit"
-        x={g.x + 6}
+        x={g.x}
         y={g.y + 2}
         width={Math.min(
-          g.width - 12,
-          Math.max(textWidth(g.label ?? "", 18), countWidth) + 28
+          g.width,
+          labelX -
+            g.x +
+            Math.max(textWidth(g.label ?? "", REGION_LABEL_SIZE), countWidth) +
+            HIT_PAD
         )}
-        height={46}
+        height={REGION_NAME - 4}
         rx={8}
       />
       <SvgText
         x={labelX}
         y={labelY}
-        size={18}
+        size={REGION_LABEL_SIZE}
         runs={[[g.label ?? "", 600, "ink"]]}
       />
       {g.liveHeader && <LiveCount count={count} x={countX} y={countY} />}

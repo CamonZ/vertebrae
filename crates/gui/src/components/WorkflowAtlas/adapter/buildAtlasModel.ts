@@ -126,9 +126,11 @@ function orderPhases(
     return from !== undefined && to !== undefined && from !== to;
   });
   const rank = new Map(
-    topologicalColumnSort(new Set(columnOf.values()), transitions, columnOf).map(
-      (name, index) => [name, index]
-    )
+    topologicalColumnSort(
+      new Set(columnOf.values()),
+      transitions,
+      columnOf
+    ).map((name, index) => [name, index])
   );
   const minOrder = (members: PipelineWorkflow[]) =>
     Math.min(...members.map((w) => w.display_order));

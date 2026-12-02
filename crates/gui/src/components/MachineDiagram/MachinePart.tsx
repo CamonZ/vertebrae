@@ -43,6 +43,7 @@ import {
   type Timeline,
 } from "./timeline";
 import type { UniversalState } from "./universalStates";
+import { useTurnedTextLayout } from "./turnedTextLayout";
 import { useReducedMotion } from "./useReducedMotion";
 
 export {
@@ -143,6 +144,7 @@ export function MachinePart({
   direction = "right",
   children,
 }: MachinePartProps) {
+  const turnedText = useTurnedTextLayout(direction);
   const parent = usePart();
   const layer = useContext(LabelLayerContext);
   const [hovered, setHovered] = useState(false);
@@ -198,9 +200,7 @@ export function MachinePart({
       : undefined;
 
   const pointed =
-    hovered ||
-    focused ||
-    (id !== undefined && interaction?.pointedPart === id);
+    hovered || focused || (id !== undefined && interaction?.pointedPart === id);
   const reveal =
     labelPlacement?.title === "hover" || labelPlacement?.subtitle === "hover";
   const handlers =
@@ -255,6 +255,7 @@ export function MachinePart({
   return (
     <PartContext.Provider value={ctx}>
       <g
+        ref={turnedText.part}
         className="md-part"
         role={interactive ? "button" : "img"}
         aria-label={
@@ -296,6 +297,15 @@ export function MachinePart({
           interactive && interaction?.pointedPart === id ? "true" : undefined
         }
       >
+        {turn && (
+          <path
+            ref={turnedText.leaderPath}
+            aria-hidden="true"
+            fill="none"
+            stroke="var(--md-rail)"
+            strokeWidth={1}
+          />
+        )}
         {turned(
           <>
             {(interactive || reveal) && <PartHit bb={bb} />}

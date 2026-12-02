@@ -56,6 +56,10 @@ import {
   REGION_HEAD,
   REGION_PAD,
   canonicalExtentLocal,
+  framedBy,
+  regionBox,
+  leaves,
+  runWithin,
   regionLabels,
   railLabelText,
   pad,
@@ -1407,7 +1411,59 @@ async function computeLevel(
     ]);
     if (labelAt) routes[id] = { ...route, labelAt };
   }
-  const kept = keptOnCanvas(positions, routes, extents, labelOf);
+  // A region frames its inner rails too (compile's withRegions), so a loop
+  // lane above its parts lifts its name lane; keep that on the canvas.
+  const grouped = new Set(first.regions.flatMap((g) => g.parts));
+  const frames = first.regions.map((g) => {
+    const inside = new Set(g.parts);
+    const own = g.parts.map(extentOf);
+    const span = own.length ? union(own) : undefined;
+    return regionBox(
+      framedBy(
+        own,
+        [
+          ...rails
+            .filter((r) => inside.has(r.from.part) && inside.has(r.to.part))
+            .map((r) => {
+              const q = routes[r.id];
+              const text = labelOf(r.id);
+              if (!q) return [];
+              return [
+                ...q.points.map(([x, y]) => ({ x0: x, y0: y, x1: x, y1: y })),
+                ...(q.labelAt && text ? [labelBox(q.labelAt, text)] : []),
+              ];
+            }),
+          // As compile's regionContents: a leaving rail's run under the parts.
+          ...(span
+            ? rails
+                .filter((r) => leaves(inside, grouped, r.from.part, r.to.part))
+                .map((r) =>
+                  runWithin(routes[r.id]?.points ?? [], span.x0, span.x1)
+                )
+            : []),
+        ],
+        [
+          ...first.parts
+            .filter((p) => !inside.has(p.id))
+            .map((p) => extentOf(p.id)),
+          // As compile's regionContents: clear of free rails' labels.
+          ...rails
+            .filter((r) => !grouped.has(r.from.part) && !grouped.has(r.to.part))
+            .flatMap((r) => {
+              const q = routes[r.id];
+              const text = labelOf(r.id);
+              return q?.labelAt && text ? [labelBox(q.labelAt, text)] : [];
+            }),
+        ]
+      )
+    );
+  });
+  const kept = keptOnCanvas(
+    positions,
+    routes,
+    [...extents, ...frames],
+    labelOf
+  );
   const ids = rails.filter((r) => kept.routes?.[r.id]).map((r) => r.id);
   const jumps = crossingJumps(ids.map((id) => kept.routes![id].points));
   return {
@@ -1614,6 +1670,8 @@ function elkGraph(
             "elk.hierarchyHandling": "SEPARATE_CHILDREN",
             "elk.separateConnectedComponents": "true",
             "elk.aspectRatio": String(PACK_ASPECT),
+            // Pieces pack in spec order, so the main one (listed first) leads.
+            "elk.layered.considerModelOrder.components": "MODEL_ORDER",
           }
         : { "elk.hierarchyHandling": "INCLUDE_CHILDREN" }),
       "elk.layered.cycleBreaking.strategy": "MODEL_ORDER",

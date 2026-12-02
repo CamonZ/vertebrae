@@ -42,11 +42,10 @@ import { layoutBand, type DiagramBand } from "./band";
 import { createFlowRegistry } from "./defaults";
 import { FlowSpecErrors, type FlowSpecError } from "./errors";
 import {
-  REGION_HEAD,
-  REGION_PAD,
-  pad,
   partExtent,
   railLabels,
+  regionBox,
+  regionContents,
   regionLabels,
   union,
 } from "./extent";
@@ -181,7 +180,7 @@ export interface DiagramRail extends RouteStyle {
   readonly attachments: readonly AttachmentSpec[];
 }
 
-/** A boundary around parts, drawn as a dashed region (spec `regions`). */
+/** A boundary around parts, drawn as a faint filled tone (spec `regions`). */
 export interface DiagramRegion {
   readonly liveHeader?: boolean;
   readonly id: string;
@@ -1024,7 +1023,7 @@ function arrange(
 }
 
 /**
- * Frame each region around its parts' extents in every arrangement at once,
+ * Frame each region around its parts and inner rails in every arrangement at once,
  * so a region does not move when the toggle changes a status line, grow the
  * canvas to hold regions, rail routes and their labels, and lay the band
  * out below all of it.
@@ -1034,15 +1033,10 @@ function withRegions(
   spec: FlowSpec,
   phased: boolean
 ): DiagramTimeline[] {
+  const grouped = new Set((spec.regions ?? []).flatMap((g) => g.parts));
   const regions: DiagramRegion[] = (spec.regions ?? []).map((g) => {
-    const box = pad(
-      union(
-        arranged.flatMap((d) =>
-          d.parts.filter((p) => g.parts.includes(p.id)).map(partExtent)
-        )
-      ),
-      REGION_PAD,
-      REGION_HEAD
+    const box = regionBox(
+      arranged.flatMap((d) => regionContents(d, g.parts, grouped))
     );
     return {
       id: g.id,

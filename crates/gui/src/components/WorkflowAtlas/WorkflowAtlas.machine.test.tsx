@@ -1,3 +1,4 @@
+import { chooseDropdownValue } from "../../test/dropdown";
 import { drawnLeads } from "../MachineDiagram/flow/railTestHelpers";
 import {
   act,
@@ -29,13 +30,12 @@ import { route, routePath } from "../MachineDiagram/route";
 import { WorkflowAtlas } from "./WorkflowAtlas";
 import { fixture, step, workflow } from "./adapter/machineFlow.fixture";
 import { machineId } from "./adapter/buildMachineFlow";
-import { FactoryOverview } from "./FactoryOverview";
 
-/** The Graph inside one workflow (its steps), once laid out. */
-const stepScene = (v: ReturnType<typeof render>) =>
-  v.container.querySelector('[aria-label="Workflow step graph"]');
-const factoryScene = (v: ReturnType<typeof render>) =>
-  v.container.querySelector('[aria-label="Factory graph"]');
+/** The visible canvas (factory flow or step graph) after layout completes. */
+const scene = (v: ReturnType<typeof render>) =>
+  v.container.querySelector(
+    '[aria-label="Factory flow"], [aria-label="Workflow step graph"]'
+  );
 /** The interactive part of a part id, once drawn. */
 const partEl = (v: ReturnType<typeof render>, id: string) =>
   v.container.querySelector(`[data-part-id="${id}"]`);
@@ -59,11 +59,8 @@ const data = vi.hoisted(() => ({ summary: vi.fn(), steps: vi.fn() }));
 vi.mock("../../hooks/usePipelineSummary", () => ({
   usePipelineSummary: () => data.summary(),
 }));
-vi.mock("../../hooks/useStep", () => ({ useSteps: () => data.steps() }));
-// The background warm-up compiles and lays out every scope on its own
-// timer; it has its own tests, and here it would add to the Graph's counts.
-vi.mock("./adapter/useAtlasLayoutWarmup", () => ({
-  useAtlasLayoutWarmup: () => undefined,
+vi.mock("../../hooks/useStep", () => ({
+  useSteps: (ids: string[]) => data.steps(ids),
 }));
 vi.mock("./hooks/useRunConsoleTasks", () => ({
   useRunConsoleTasks: () => ({ tasks: [], isLoading: false, error: null }),
@@ -78,10 +75,14 @@ beforeEach(() => {
     isLoading: false,
     error: null,
   }));
-  data.steps.mockImplementation(() =>
-    [...input.configs.values()].map(
-      (config) =>
-        ({ step_type: "route", config: { route_config: config } }) as Step
+  data.steps.mockClear();
+  data.steps.mockImplementation((ids: string[]) =>
+    ids.map(
+      (id) =>
+        ({
+          step_type: "route",
+          config: { route_config: input.configs.get(id) },
+        }) as Step
     )
   );
   useFactoryFilterStore.getState().setFactoryName("factory");
@@ -101,15 +102,22 @@ async function reply(index: number) {
   });
   return layout;
 }
-const scene = (v: ReturnType<typeof render>) =>
-  v.container.querySelector('[aria-label="Factory workflow graph"]');
+/**
+ * Shows the named workflows' steps on the factory canvas from the list beside
+ * it, then lays out the result (earlier pending requests are retired).
+ */
+async function showSteps(v: ReturnType<typeof render>, ...names: string[]) {
+  for (const name of names)
+    fireEvent.click(v.getByTestId(`atlas-workflow-row-${name}`));
+  return reply(transport.requests.length - 1);
+}
 const paths = (v: ReturnType<typeof render>) =>
   [...v.container.querySelectorAll(".md-wire path")].map((p) =>
     p.getAttribute("d")
   );
 
 /**
- * Membership oracle for a search at the steps level: only the parts in
+ * Membership oracle for a search on the step canvas: only the parts in
  * `matches` (and rails entirely between them) stay lit; the workflow region
  * dims unless it matches.
  */
@@ -136,50 +144,32 @@ function expectSearch(
   }
 }
 
-/**
- * From the factory's workflows Graph (request 0), open workflow `id` by a
- * double-click. Its steps request becomes request 0; `clear` resets spies
- * just before the steps level mounts.
- */
-async function openSteps(
-  v: ReturnType<typeof render>,
-  id = "a",
-  clear: readonly { mockClear(): unknown }[] = []
-) {
-  await reply(0);
-  const station = await waitFor(() => {
-    const el = partEl(v, machineId("station", id));
-    if (!el) throw new Error(`station ${id} not drawn yet`);
-    return el;
-  });
-  for (const spy of clear) spy.mockClear();
-  fireEvent.doubleClick(station);
-  transport.requests.splice(0, 1);
-}
-
 it("integrates the real steps graph and preserves routes/camera/compile counts under live interaction", async () => {
   const compile = vi.spyOn(compiler, "compileFlow");
   const elkCalls = vi.spyOn(elk, "layout");
   const v = render(<WorkflowAtlas />);
-  await openSteps(v, "a", [compile, elkCalls]);
+
   expect(transport.requests).toHaveLength(1);
-  expect(stepScene(v)).toBeNull();
+  expect(scene(v)).toBeNull();
   await reply(0);
-  await waitFor(() => expect(stepScene(v)).not.toBeNull());
+  await waitFor(() => expect(scene(v)).not.toBeNull());
+  // Route configs are read only for workflows drawn at step level.
+  expect(data.steps).toHaveBeenLastCalledWith([]);
+  await showSteps(v, "a", "b", "empty");
+  expect(data.steps).toHaveBeenLastCalledWith(["choose"]);
+  await waitFor(() => expect(scene(v)).not.toBeNull());
   const result = compile.mock.results.at(-1)!.value as compiler.CompileResult;
   if (!result.ok) throw new Error(JSON.stringify(result.errors));
   const d = result.flow.arrangements[0];
-  expect(compile).toHaveBeenCalledTimes(2);
-  expect(elkCalls).toHaveBeenCalledTimes(1);
-  // Only workflow a is drawn; its handoffs end at stubs naming b and empty.
-  expect(d.regions).toHaveLength(1);
+  const requests = transport.requests.length;
+  expect(elkCalls.mock.calls.length).toBeGreaterThan(0);
+  expect(d.regions).toHaveLength(3);
   const a = input.summary.workflows[0];
-  expect(d.regions[0].parts).toHaveLength(a.workflow_steps.length + 1);
-  const toB = machineId("stub", "out", "a", "b");
-  const toEmpty = machineId("stub", "out", "a", "empty");
-  expect(d.parts.map((p) => p.id).sort()).toEqual(
-    [...d.regions[0].parts, toB, toEmpty].sort()
+  expect(d.regions.find((r) => r.label === "a")!.parts).toHaveLength(
+    a.workflow_steps.length + 1
   );
+  const toB = machineId("step", "b", "end");
+  const toEmpty = machineId("workflow", "empty");
   expect(paths(v)).toEqual(
     d.rails.map((r) => routePath(route(r.points, undefined, r)))
   );
@@ -203,7 +193,8 @@ it("integrates the real steps graph and preserves routes/camera/compile counts u
       .transform;
   const originalCamera = camera(),
     originalPaths = paths(v),
-    calls = compile.mock.calls.length;
+    calls = compile.mock.calls.length,
+    initialLayouts = elkCalls.mock.calls.length;
   for (let n = 1; n <= 8; n++) {
     input = structuredClone(input);
     input.summary.workflows[0].workflow_steps[0].pipeline_counts = {
@@ -236,8 +227,8 @@ it("integrates the real steps graph and preserves routes/camera/compile counts u
     });
     // Keep the inspector open: selection must not suppress the search. Only
     // the stub naming b matches.
-    fireEvent.change(v.getByPlaceholderText("Find a workflow…"), {
-      target: { value: "b" },
+    fireEvent.change(v.getByPlaceholderText("Find a step or workflow…"), {
+      target: { value: "end" },
     });
     expectSearch(v, d, new Set([toB]));
     fireEvent.mouseEnter(header);
@@ -261,8 +252,8 @@ it("integrates the real steps graph and preserves routes/camera/compile counts u
     expect(camera()).toBe(originalCamera);
     expect(paths(v)).toEqual(originalPaths);
     expect(compile).toHaveBeenCalledTimes(calls);
-    expect(elkCalls).toHaveBeenCalledTimes(1);
-    expect(transport.requests).toHaveLength(1);
+    expect(elkCalls).toHaveBeenCalledTimes(initialLayouts);
+    expect(transport.requests).toHaveLength(requests);
   }
   input.configs = new Map([
     [
@@ -275,12 +266,12 @@ it("integrates the real steps graph and preserves routes/camera/compile counts u
     ],
   ]);
   v.rerender(<WorkflowAtlas />);
-  expect(stepScene(v)).toBeNull();
-  expect(transport.requests).toHaveLength(2);
-  await reply(1);
-  await waitFor(() => expect(stepScene(v)).not.toBeNull());
+  expect(scene(v)).toBeNull();
+  expect(transport.requests).toHaveLength(requests + 1);
+  await reply(requests);
+  await waitFor(() => expect(scene(v)).not.toBeNull());
   expect(compile).toHaveBeenCalledTimes(calls + 2);
-  expect(elkCalls).toHaveBeenCalledTimes(2);
+  expect(elkCalls.mock.calls.length).toBeGreaterThan(initialLayouts);
 }, 30_000);
 
 it("retires old factory/project replies and unmounts, shows worker-error fallback and recovers on retry", async () => {
@@ -332,7 +323,7 @@ it("retires old factory/project replies and unmounts, shows worker-error fallbac
   expect(v.container).toBeEmptyDOMElement();
 });
 
-it("aggregates handoffs into one rail per workflow pair in a dense nonplanar factory", async () => {
+it("joins the declared handoffs per workflow pair in a dense nonplanar factory", async () => {
   input.summary.workflows = ["a", "b", "c", "x", "y", "z"].map((id) =>
     workflow(id)
   );
@@ -353,9 +344,11 @@ it("aggregates handoffs into one rail per workflow pair in a dense nonplanar fac
   const result = compile.mock.results.at(-1)!.value as compiler.CompileResult;
   if (!result.ok) throw new Error("compile failed");
   const d = result.flow.arrangements[0];
-  // a-0 and a-3 both go a → x: one rail carrying both transitions.
-  expect(d.rails).toHaveLength(9);
-  expect(new Set(d.rails.map((r) => JSON.stringify(r.points))).size).toBe(9);
+  // a-0 and a-3 both go a → x: one rail carrying both transitions, so nine
+  // handoff rails. Each of a, b and c also gets a "Starts here" rail: nothing
+  // inside the factory feeds them.
+  expect(d.rails).toHaveLength(12);
+  expect(new Set(d.rails.map((r) => r.id)).size).toBe(12);
   for (const rail of d.rails) {
     expect(rail.points).toEqual(layout.routes![rail.id].points);
     expect(rail.jumps).toEqual(layout.routes![rail.id].jumps);
@@ -441,7 +434,8 @@ it("keeps geometry and camera on an equivalent reconnect refetch and refreshes c
   const originalCamera = camera(),
     originalPaths = paths(v);
   expect(compile).toHaveBeenCalledTimes(2);
-  expect(elkCalls).toHaveBeenCalledTimes(1);
+  expect(elkCalls.mock.calls.length).toBeGreaterThan(0);
+  const initialLayouts = elkCalls.mock.calls.length;
   const reconnect = async (expectedFetches: number) => {
     const listener = vi
       .mocked(listen)
@@ -482,7 +476,7 @@ it("keeps geometry and camera on an equivalent reconnect refetch and refreshes c
   expect(camera()).toBe(originalCamera);
   expect(paths(v)).toEqual(originalPaths);
   expect(compile).toHaveBeenCalledTimes(2);
-  expect(elkCalls).toHaveBeenCalledTimes(1);
+  expect(elkCalls).toHaveBeenCalledTimes(initialLayouts);
   expect(transport.requests).toHaveLength(1);
   input = structuredClone(input);
   // Two more steps widen b's station (its frame fits four lamps), a change of
@@ -497,8 +491,10 @@ it("keeps geometry and camera on an equivalent reconnect refetch and refreshes c
   await reply(1);
   await waitFor(() => expect(scene(v)).not.toBeNull());
   expect(compile).toHaveBeenCalledTimes(4);
-  expect(elkCalls).toHaveBeenCalledTimes(2);
-  expect(v.getByTestId("workflow-station-b")).toBeInTheDocument();
+  expect(elkCalls.mock.calls.length).toBeGreaterThan(initialLayouts);
+  expect(
+    v.getByTestId("workflow-station-b").querySelector("[data-part-id]")
+  ).toHaveAttribute("aria-label", expect.stringMatching(/4 steps/));
 });
 
 it("reports deterministic compile errors without offering a layout retry", async () => {
@@ -506,143 +502,64 @@ it("reports deterministic compile errors without offering a layout retry", async
     input.summary.workflows[0].workflow_steps[0]
   );
   const v = render(<WorkflowAtlas />);
-  // The workflow station draws step types only; the steps level cannot compile.
-  await openSteps(v, "a");
+  // A station draws no step parts, so the error shows once a's steps do.
+  await reply(0);
+  fireEvent.click(v.getByTestId("atlas-workflow-row-a"));
+
   expect(v.getByRole("alert")).toHaveTextContent(
-    "Unable to compile step graph"
+    "Unable to compile factory flow"
   );
   expect(v.queryByRole("button", { name: "Retry layout" })).toBeNull();
-  expect(transport.requests).toHaveLength(0);
-  expect(stepScene(v)).toBeNull();
-});
-
-it("drills factories → factory → workflow and returns up the breadcrumb with each level's camera, across Map and Board", async () => {
-  act(() => useFactoryFilterStore.getState().reset());
-  input.summary.workflows.push({
-    ...workflow("other-wf", [step("other-step", "execute", 0)]),
-    factory_name: "other",
-    transitions: [
-      {
-        id: "to-a",
-        from_workflow_id: "other-wf",
-        to_workflow_id: "a",
-        target_step_id: null,
-        label: "hand over",
-      },
-    ],
-  });
-  const v = render(<WorkflowAtlas />);
-  const camera = () =>
-    v.container.querySelector<HTMLElement>(".uv-machine-scene")!.style
-      .transform;
-  const crumb = () =>
-    v.getByRole("navigation", { name: "Breadcrumb" }).textContent;
-  // Between factories: one station per factory, one rail per factory route.
-  await reply(0);
-  await waitFor(() => expect(factoryScene(v)).not.toBeNull());
-  expect(v.getByTestId("factory-station-factory")).toBeInTheDocument();
-  expect(v.getByTestId("factory-station-other")).toBeInTheDocument();
-  expect(
-    v.container.querySelector(
-      `[data-rail-id="${machineId("factory-route", "other", "factory")}"]`
-    )
-  ).not.toBeNull();
-  fireEvent.click(v.getByRole("button", { name: "Zoom in" }));
-  const factoriesCamera = camera();
-
-  // Enter on a factory station opens its workflows, framed fresh.
-  fireEvent.keyDown(partEl(v, machineId("factory", "factory"))!, {
-    key: "Enter",
-  });
-  expect(useFactoryFilterStore.getState().factoryName).toBe("factory");
-  await reply(transport.requests.length - 1);
-  await waitFor(() => expect(scene(v)).not.toBeNull());
-  expect(crumb()).toBe("Factories/factory");
-  // The handoff from the other factory arrives from a stub naming it.
-  expect(v.getByTestId("handoff-stub-other")).toBeInTheDocument();
-  fireEvent.click(v.getByRole("button", { name: "Zoom out" }));
-  const workflowsCamera = camera();
-
-  // Double-click a workflow station: only its steps.
-  fireEvent.doubleClick(partEl(v, machineId("station", "a"))!);
-  await reply(transport.requests.length - 1);
-  await waitFor(() => expect(stepScene(v)).not.toBeNull());
-  expect(crumb()).toBe("Factories/factory/a");
-  expect(partEl(v, machineId("step", "b", "start"))).toBeNull();
-  fireEvent.click(v.getByRole("button", { name: "Zoom in" }));
-  fireEvent.click(v.getByRole("button", { name: "Zoom in" }));
-  const stepsCamera = camera();
-
-  // Level and camera survive Map and Board.
-  for (const view of ["Map", "Board"]) {
-    fireEvent.click(v.getByRole("radio", { name: view }));
-    expect(stepScene(v)).toBeNull();
-    fireEvent.click(v.getByRole("radio", { name: "Graph" }));
-    await reply(transport.requests.length - 1);
-    await waitFor(() => expect(stepScene(v)).not.toBeNull());
-    expect(camera()).toBe(stepsCamera);
-    expect(crumb()).toBe("Factories/factory/a");
-  }
-
-  // The breadcrumb goes back up with each level's previous camera.
-  fireEvent.click(v.getByRole("button", { name: "factory" }));
-  await reply(transport.requests.length - 1);
-  await waitFor(() => expect(scene(v)).not.toBeNull());
-  expect(camera()).toBe(workflowsCamera);
-  fireEvent.click(v.getByRole("button", { name: "Factories" }));
-  await reply(transport.requests.length - 1);
-  await waitFor(() => expect(factoryScene(v)).not.toBeNull());
-  expect(camera()).toBe(factoriesCamera);
-
-  // A stub opens the level it names: other's handoff into a goes to factory.
-  fireEvent.click(partEl(v, machineId("factory", "other"))!);
-  await reply(transport.requests.length - 1);
-  await waitFor(() => expect(scene(v)).not.toBeNull());
-  fireEvent.doubleClick(
-    partEl(v, machineId("stub", "out", "other-wf", "factory"))!
-  );
-  expect(useFactoryFilterStore.getState().factoryName).toBe("factory");
-}, 30_000);
-
-it("searches between factories without layout requests and retires replies across project changes", async () => {
-  input.summary.workflows.push({
-    ...workflow("outside"),
-    factory_name: "other",
-  });
-  act(() => useFactoryFilterStore.getState().reset());
-  const v = render(<WorkflowAtlas />);
-  const search = v.getByPlaceholderText("Find a factory…");
-  search.focus();
-  await reply(0);
-  await waitFor(() => expect(factoryScene(v)).not.toBeNull());
-  // Search decorates the scene; it is never a layout input.
-  fireEvent.change(search, { target: { value: "other" } });
   expect(transport.requests).toHaveLength(1);
-  expect(
-    v.getByTestId("factory-station-factory").hasAttribute("data-search-dim")
-  ).toBe(true);
-  expect(
-    v.getByTestId("factory-station-other").hasAttribute("data-search-dim")
-  ).toBe(false);
-  expect(document.activeElement).toBe(search);
-  fireEvent.click(v.getByRole("radio", { name: "Map" }));
-  expect(v.container.querySelectorAll("[data-scene-part]")).toHaveLength(0);
-  fireEvent.click(v.getByRole("radio", { name: "Graph" }));
-  act(() => resetProjectScopedStores());
-  const retired = transport.requests.length - 2;
-  await reply(retired);
-  expect(v.container.querySelectorAll("[data-scene-part]")).toHaveLength(0);
-  await reply(transport.requests.length - 1);
-  expect(
-    v.container.querySelectorAll("[data-scene-part]").length
-  ).toBeGreaterThan(0);
-  input = { ...input, summary: { workflows: [] } };
-  v.rerender(<WorkflowAtlas />);
-  expect(v.getByText("No factories configured")).toBeInTheDocument();
-  expect(v.container.querySelectorAll("[data-scene-part]")).toHaveLength(0);
+  expect(scene(v)).toBeNull();
 });
 
-it("restores the scoped Graph camera after Map and Board, including pending worker navigation", async () => {
+it("expands a cross-factory handoff on the same factory canvas", async () => {
+  input.summary.workflows[1].factory_name = "delivery";
+  const v = render(<WorkflowAtlas />);
+  await reply(0);
+  const graph = v.getByTestId("atlas-graph");
+  expect(partEl(v, machineId("step", "b", "end"))).toBeNull();
+  fireEvent.click(partEl(v, machineId("stub", "out", "a", "b"))!);
+  await reply(1);
+  expect(v.getByTestId("atlas-graph")).toBe(graph);
+  expect(partEl(v, machineId("step", "b", "end"))).toBeInTheDocument();
+  // The factory's own workflow stays a station.
+  expect(partEl(v, machineId("workflow", "a"))).toBeInTheDocument();
+  expect(useFactoryFilterStore.getState().factoryName).toBe("factory");
+});
+
+it("defers layout and route reads until selection and retires pending work on project change", async () => {
+  input.summary.workflows.push(
+    workflow("outside", [step("outside-route", "route", 0)])
+  );
+  act(() => useFactoryFilterStore.getState().reset());
+  const v = render(<WorkflowAtlas />);
+  const picker = () => v.getByLabelText("Starting workflow");
+  expect(transport.requests).toHaveLength(0);
+  expect(data.steps.mock.calls.every(([ids]) => ids.length === 0)).toBe(true);
+  chooseDropdownValue(picker(), "a");
+  expect(data.steps).toHaveBeenLastCalledWith(["choose"]);
+  await reply(0);
+  expect(v.getByTestId("step-node-llm")).toBeInTheDocument();
+  expect(v.queryByTestId("step-node-start")).toBeNull();
+  fireEvent.click(partEl(v, machineId("stub", "out", "a", "b"))!);
+  await reply(1);
+  expect(v.getByTestId("step-node-start")).toBeInTheDocument();
+  chooseDropdownValue(picker(), "");
+  expect(scene(v)).toBeNull();
+  expect(data.steps).toHaveBeenLastCalledWith([]);
+  chooseDropdownValue(picker(), "outside");
+  expect(data.steps).toHaveBeenLastCalledWith(["outside-route"]);
+  act(() => resetProjectScopedStores());
+  await reply(2);
+  expect(transport.requests).toHaveLength(3);
+  expect(scene(v)).toBeNull();
+  expect(picker()).toHaveTextContent("Choose a workflow");
+  expect(data.steps).toHaveBeenLastCalledWith([]);
+});
+
+it("restores the scoped Flow camera after Board, including pending worker navigation", async () => {
   const v = render(<WorkflowAtlas />);
   await reply(0);
   const camera = () =>
@@ -650,10 +567,10 @@ it("restores the scoped Graph camera after Map and Board, including pending work
       .transform;
   fireEvent.click(v.getByRole("button", { name: "Zoom in" }));
   const saved = camera();
-  for (const view of ["Map", "Board", "Map"]) {
-    fireEvent.click(v.getByRole("radio", { name: view }));
+  for (let round = 0; round < 2; round++) {
+    fireEvent.click(v.getByRole("radio", { name: "Board" }));
     expect(scene(v)).toBeNull();
-    fireEvent.click(v.getByRole("radio", { name: "Graph" }));
+    fireEvent.click(v.getByRole("radio", { name: "Flow" }));
     expect(scene(v)).toBeNull();
     await reply(transport.requests.length - 1);
     expect(camera()).toBe(saved);
@@ -663,8 +580,8 @@ it("restores the scoped Graph camera after Map and Board, including pending work
   input.summary.workflows[0].name = "topology changed";
   v.rerender(<WorkflowAtlas />);
   const stale = transport.requests.length - 1;
-  fireEvent.click(v.getByRole("radio", { name: "Map" }));
-  fireEvent.click(v.getByRole("radio", { name: "Graph" }));
+  fireEvent.click(v.getByRole("radio", { name: "Board" }));
+  fireEvent.click(v.getByRole("radio", { name: "Flow" }));
   await reply(stale);
   expect(scene(v)).toBeNull();
   await reply(transport.requests.length - 1);
@@ -674,40 +591,34 @@ it("restores the scoped Graph camera after Map and Board, including pending work
 it("retains each scope's search, recent factory and selection across the default navigation cycle", async () => {
   act(() => useFactoryFilterStore.getState().reset());
   const v = render(<WorkflowAtlas />);
-  fireEvent.change(v.getByPlaceholderText("Find a factory…"), {
+  fireEvent.change(v.getByPlaceholderText("Find a factory or workflow…"), {
     target: { value: "factory" },
   });
-  fireEvent.click(v.getByRole("radio", { name: "Map" }));
-  fireEvent.click(v.getByTestId("factory-index").querySelector("button")!);
-  expect(v.getByPlaceholderText("Find a workflow…")).toHaveValue("");
-  fireEvent.change(v.getByPlaceholderText("Find a workflow…"), {
-    target: { value: "b" },
-  });
-  fireEvent.click(v.getByRole("radio", { name: "Graph" }));
-  await reply(transport.requests.length - 1);
-  await waitFor(() =>
-    expect(partEl(v, machineId("station", "b"))).not.toBeNull()
-  );
-  fireEvent.keyDown(partEl(v, machineId("station", "b"))!, { key: "Enter" });
-  await reply(transport.requests.length - 1);
-  await waitFor(() => expect(stepScene(v)).not.toBeNull());
+  fireEvent.click(v.getByRole("button", { name: /^factory/ }));
+  const stepSearch = () => v.getByPlaceholderText("Find a step or workflow…");
+  expect(stepSearch()).toHaveValue("");
+  fireEvent.change(stepSearch(), { target: { value: "b" } });
+  await showSteps(v, "b");
   // Enter on a step (nothing below it) inspects it.
   fireEvent.keyDown(partEl(v, machineId("step", "b", "start"))!, {
     key: "Enter",
   });
   fireEvent.click(v.getByRole("radio", { name: "Board" }));
+  fireEvent.click(v.getByRole("radio", { name: "Flow" }));
   fireEvent.click(v.getByRole("button", { name: "Factories" }));
-  expect(v.getByPlaceholderText("Find a factory…")).toHaveValue("factory");
+  expect(v.getByPlaceholderText("Find a factory or workflow…")).toHaveValue(
+    "factory"
+  );
   expect(useEntityPanelStore.getState().selection).toMatchObject({
     type: "step",
     workflowId: "b",
     stepId: "start",
   });
   expect(useFactoryFilterStore.getState().lastFactoryName).toBe("factory");
-  fireEvent.click(v.getByTestId("factory-index").querySelector("button")!);
-  expect(v.getByPlaceholderText("Find a workflow…")).toHaveValue("b");
+  fireEvent.click(v.getByRole("button", { name: /^factory/ }));
+  expect(stepSearch()).toHaveValue("b");
   act(() => resetProjectScopedStores());
-  expect(v.getByPlaceholderText("Find a factory…")).toHaveValue("");
+  expect(v.getByPlaceholderText("Find a factory or workflow…")).toHaveValue("");
   expect(useEntityPanelStore.getState().selection).toBeNull();
 });
 
@@ -727,10 +638,11 @@ it.each([null, "empty-factory"])(
     await reply(0);
     expect(
       v.container.querySelector(
-        `[data-scene-part="${machineId("station", "unconfigured")}"]`
+        `[data-scene-part="${machineId("workflow", "unconfigured")}"]`
       )
     ).not.toBeNull();
-    expect(v.container.querySelectorAll("[data-scene-part]")).toHaveLength(1);
+    // The empty workflow and the "Starts here" marker leading into it.
+    expect(v.container.querySelectorAll("[data-scene-part]")).toHaveLength(2);
     input = structuredClone(input);
     input.summary.workflows = input.summary.workflows.filter(
       (w) => w.id !== "unconfigured"
@@ -738,11 +650,11 @@ it.each([null, "empty-factory"])(
     v.rerender(<WorkflowAtlas />);
     expect(useFactoryFilterStore.getState().factoryName).toBeNull();
     expect(v.container.querySelectorAll("[data-scene-part]")).toHaveLength(0);
-    await reply(transport.requests.length - 1);
-    await waitFor(() => expect(factoryScene(v)).not.toBeNull());
+    expect(transport.requests).toHaveLength(1);
+    expect(v.getByLabelText("Starting workflow")).toBeInTheDocument();
     expect(
       v.container.querySelector(
-        `[data-scene-part="${machineId("station", "unconfigured")}"]`
+        `[data-scene-part="${machineId("workflow", "unconfigured")}"]`
       )
     ).toBeNull();
   }
@@ -790,7 +702,7 @@ it.each([false, true])(
     fireEvent.click(v.getByRole("radio", { name: "Board" }));
     if (pendingExit) await reply(0);
     width = 900;
-    fireEvent.click(v.getByRole("radio", { name: "Graph" }));
+    fireEvent.click(v.getByRole("radio", { name: "Flow" }));
     await reply(1);
     expect(camera()).toBe(expectedFit());
     for (const nextWidth of [680, 1400, 1000]) {
@@ -803,37 +715,29 @@ it.each([false, true])(
     // manual snapshot that suppresses fitting on the next view mount.
     fireEvent.click(v.getByRole("button", { name: "Zoom in" }));
     fireEvent.click(v.getByRole("button", { name: "Fit to view" }));
-    fireEvent.click(v.getByRole("radio", { name: "Map" }));
+    fireEvent.click(v.getByRole("radio", { name: "Board" }));
     width = 780;
-    fireEvent.click(v.getByRole("radio", { name: "Graph" }));
+    fireEvent.click(v.getByRole("radio", { name: "Flow" }));
     await reply(2);
     expect(camera()).toBe(expectedFit());
   }
 );
 
-it("starts no worker in the factories Map, even during search", async () => {
-  const select = vi.fn();
-  const props = { summary: input.summary, onSelect: select };
-  const v = render(<FactoryOverview {...props} query="" />);
+it("starts no worker on the factories page, even during search", () => {
+  act(() => useFactoryFilterStore.getState().reset());
+  const v = render(<WorkflowAtlas />);
+  const search = v.getByPlaceholderText("Find a factory or workflow…");
   for (const query of ["f", "fa", "factory", "missing", ""]) {
-    v.rerender(<FactoryOverview {...props} query={query} />);
+    fireEvent.change(search, { target: { value: query } });
     expect(transport.requests).toHaveLength(0);
   }
+  expect(v.getByTestId("factories-page")).toBeInTheDocument();
   expect(v.container.querySelectorAll("[data-scene-part]")).toHaveLength(0);
-  fireEvent.wheel(v.getByTestId("factory-overview-stage"), { deltaY: -400 });
-  expect(
-    v.container.querySelectorAll(".factory-overview-workflows .al-cond").length
-  ).toBeGreaterThan(0);
 });
 
-it("lists each Graph level's elements beside it, traced both ways, and drills down from the list", async () => {
-  act(() => useFactoryFilterStore.getState().reset());
-  input.summary.workflows.push({
-    ...workflow("other-wf", [step("other-step", "execute", 0)]),
-    factory_name: "other",
-  });
+it("lists the factory's workflows and steps and traces them in both directions", async () => {
   const v = render(<WorkflowAtlas />);
-  const index = () => v.getByTestId("atlas-level-index");
+  const index = () => v.getByTestId("atlas-workflow-index");
   const rows = () =>
     [...index().querySelectorAll(".factory-index-name")].map(
       (el) => el.textContent
@@ -843,56 +747,29 @@ it("lists each Graph level's elements beside it, traced both ways, and drills do
       .querySelector(`[data-scene-part="${id}"]`)!
       .hasAttribute("data-traced");
 
-  // Between factories: one row per factory station.
   await reply(0);
-  await waitFor(() => expect(factoryScene(v)).not.toBeNull());
-  expect(index()).toHaveAttribute("data-level", "factories");
-  expect(rows()).toEqual(expect.arrayContaining(["factory", "other"]));
-  expect(rows()).toHaveLength(2);
-
-  // Pointing at a row traces its station and shows its hover labels.
-  const otherStation = machineId("factory", "other");
-  fireEvent.mouseEnter(v.getByTestId("atlas-level-row-other"));
-  expect(traced(otherStation)).toBe(true);
-  expect(partEl(v, otherStation)).toHaveAttribute("data-pointed", "true");
-  fireEvent.mouseLeave(v.getByTestId("atlas-level-row-other"));
-  expect(traced(otherStation)).toBe(false);
-
-  // Pointing at a station lights its row.
-  fireEvent.focus(partEl(v, otherStation)!);
-  await waitFor(() =>
-    expect(v.getByTestId("atlas-level-row-other")).toHaveClass("is-hot")
-  );
-  fireEvent.blur(partEl(v, otherStation)!);
-
-  // A factory row opens its workflows; stubs are not listed.
-  fireEvent.click(v.getByTestId("atlas-level-row-factory"));
-  expect(useFactoryFilterStore.getState().factoryName).toBe("factory");
-  await reply(transport.requests.length - 1);
   await waitFor(() => expect(scene(v)).not.toBeNull());
-  expect(index()).toHaveAttribute("data-level", "workflows");
-  expect(rows()).toEqual(["a", "empty", "b"]);
+  expect(index()).toHaveAccessibleName("Workflows");
+  // Each workflow, in handoff order from where work starts, with its steps.
+  expect(rows().slice(0, 3)).toEqual(["a", "llm", "typed"]);
+  expect(rows()).toEqual(
+    expect.arrayContaining(["b", "start", "end", "empty"])
+  );
+  // While a workflow is a station, its rows point at the station.
+  fireEvent.mouseEnter(v.getByTestId("atlas-step-row-choose"));
+  expect(traced(machineId("workflow", "a"))).toBe(true);
+  fireEvent.mouseLeave(v.getByTestId("atlas-step-row-choose"));
 
-  // A workflow row opens its steps, listed once each in step order.
-  fireEvent.click(v.getByTestId("atlas-level-row-a"));
-  await reply(transport.requests.length - 1);
-  await waitFor(() => expect(stepScene(v)).not.toBeNull());
-  expect(index()).toHaveAttribute("data-level", "steps");
-  expect(rows()).toEqual([
-    "llm",
-    "typed",
-    "script",
-    "choose",
-    "approve",
-    "join",
-    "pause",
-    "done",
-  ]);
-  fireEvent.mouseEnter(v.getByTestId("atlas-level-row-choose"));
+  await showSteps(v, "a", "b");
+  const other = partEl(v, machineId("step", "b", "end"))!;
+  fireEvent.focus(other);
+  expect(v.getByTestId("atlas-step-row-end")).toHaveClass("is-hot");
+  fireEvent.blur(other);
+  fireEvent.mouseEnter(v.getByTestId("atlas-step-row-choose"));
   expect(traced(machineId("step", "a", "choose"))).toBe(true);
 
   // A step row inspects the step.
-  fireEvent.click(v.getByTestId("atlas-level-row-choose"));
+  fireEvent.click(v.getByTestId("atlas-step-row-choose"));
   expect(useEntityPanelStore.getState().selection).toMatchObject({
     type: "step",
     stepId: "choose",

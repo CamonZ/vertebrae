@@ -1,28 +1,47 @@
-import { render } from "@testing-library/react";
+import { render, screen } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { StepStrip } from "./StepStrip";
-import type { Kind } from "./layout/types";
+import type { PipelineStep, PipelineWorkflow } from "../../bindings";
+import { STRIP_CAP, StepStrip } from "./StepStrip";
 
-const SHAPE: Kind[] = ["llm", "llm", "llm", "route", "wait", "human", "finish"];
+const step = (i: number, step_type: string): PipelineStep =>
+  ({
+    id: `s${i}`,
+    name: `step ${i}`,
+    step_type,
+    step_order: i,
+  }) as PipelineStep;
+
+const workflow = (steps: PipelineStep[]) =>
+  ({ id: "wf", workflow_steps: steps }) as unknown as PipelineWorkflow;
 
 describe("StepStrip", () => {
-  it("renders the ribbon with one segment per step", () => {
-    const { getByTestId, container } = render(<StepStrip shape={SHAPE} />);
-    expect(getByTestId("step-strip-ribbon")).toBeInTheDocument();
-    expect(container.querySelectorAll(".al-ribbon .seg")).toHaveLength(
-      SHAPE.length
+  it("draws one square per step in step order, coloured and named by type", () => {
+    render(
+      <StepStrip
+        workflow={workflow([step(1, "route"), step(0, "llm_inference")])}
+      />
     );
+    const strip = screen.getByRole("img", {
+      name: "2 steps: 1 · step 0 · AI step, 2 · step 1 · Route",
+    });
+    expect(
+      Array.from(strip.children).map((square) => [
+        square.className,
+        square.getAttribute("title"),
+      ])
+    ).toEqual([
+      ["k-llm", "1 · step 0 · AI step"],
+      ["k-route", "2 · step 1 · Route"],
+    ]);
   });
 
-  it("carries the k-<kind> token class for colour", () => {
-    const { container } = render(<StepStrip shape={SHAPE} />);
-    expect(container.querySelector(".seg.k-llm")).toBeInTheDocument();
-    expect(container.querySelector(".seg.k-route")).toBeInTheDocument();
-  });
-
-  it("renders an empty ribbon for an empty shape", () => {
-    const { getByTestId, container } = render(<StepStrip shape={[]} />);
-    expect(getByTestId("step-strip-ribbon")).toBeInTheDocument();
-    expect(container.querySelectorAll(".al-ribbon .seg")).toHaveLength(0);
+  it("stops at the cap and counts the rest", () => {
+    const steps = Array.from({ length: STRIP_CAP + 3 }, (_, i) =>
+      step(i, "execute")
+    );
+    render(<StepStrip workflow={workflow(steps)} />);
+    const strip = screen.getByRole("img", { name: /^17 steps: / });
+    expect(strip.querySelectorAll("span")).toHaveLength(STRIP_CAP);
+    expect(strip).toHaveTextContent("+3");
   });
 });

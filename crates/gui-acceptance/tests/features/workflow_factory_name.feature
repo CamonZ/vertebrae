@@ -14,6 +14,8 @@ Feature: Workflow factory name in the GUI
     When I click on the element with test id "factory-name-edit"
     And I click on the element with test id "factory-name-clear"
     And I click on the element with test id "factory-name-save"
+    # The open panel covers part of the canvas; close it to reach the station.
+    And I press the "Escape" key
     And I select factory "No Factory"
     And I click on the element with test id "workflow-station-Factory GUI Workflow"
     Then the GUI element with test id "factory-name-value" should have text "None" within 10 seconds

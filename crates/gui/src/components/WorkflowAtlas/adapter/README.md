@@ -1,54 +1,55 @@
 # Atlas machine-flow adapter
 
-## Levels
+## Factory flow and step canvas
 
-The Atlas Graph has three levels, each one shared machine scene
-(`ScopedMachineGraph` → `useAtlasLevelFlow` → `AtlasMachineScene`), built by
-`buildAtlasLevel` (`atlasLevels.ts`) from the whole project's summary:
+The Atlas canvas is `ScopedMachineGraph` → `useAtlasMachineFlow` →
+`AtlasMachineScene`. `WorkflowAtlas` chooses the workflows it draws: the
+selected factory's workflows, or a single workflow opened from the factories
+page. The factories page (`FactoriesPage`, the Atlas root) lays nothing out
+and reads no route configs; layout starts only once one of those is chosen.
 
-- **Between factories** (`buildFactoryLevel`): one `factory` station per
-  factory, one rail per directed factory route (`factoryRoutes`, the routes
-  `factoryLinkCounts` counts).
-- **Inside a factory** (`buildWorkflowLevel`): one `workflow` station per
-  workflow (lamps by `step_type`, never names) and one rail per ordered pair of
-  workflows that hand work to each other, carrying every backend transition
-  in `transitionIds`. An empty workflow is a labelled endpoint.
-- **Inside a workflow** (`buildMachineFlow` with a `context`): only that
-  workflow's steps.
+Inside a factory the canvas is the **flow view** (`FlowViewOptions`): each
+workflow is one `workflow` station (its name, step-type strip and counts)
+unless it is expanded, in which case it is a region of steps as below.
+`factoryEntries` marks the workflows fed from outside the factory, or not fed
+from inside it (else the first by display order), and each gets a
+"Starts here" endpoint. `handoffOrder` puts those entries first and orders
+the rest to keep handoffs pointing back to a minimum (a greedy feedback-arc
+heuristic), so workflows that only receive work sit last; the layout reads the
+handoffs that still point back as return rails. Handoffs aggregate to one rail per ordered pair of drawn parts;
+their conditions travel on the transition (`conditions`) and appear only on
+hover or selection. So do the conditions of a rail looping back to the same or
+an earlier step of its workflow, so they never ride the long return lane. Only expanded workflows read route configs. A single
+workflow opened from the root has no flow view and always draws its steps.
 
-No connection is dropped: a handoff either joins two parts of the level or
-ends at a short labelled stub (`topology endpoint`) naming where it goes or
-comes from — the other factory inside a factory, the other workflow inside a
-workflow. Only a handoff to a workflow missing from the project is diagnosed
-and omitted. Inbound stubs lead the spec and station parts are listed in flow
-order, because the layout reads spec order as model order.
-
-`destinations` maps stations and stubs to the level they open. A click on a
-part with an inspector entity inspects it; double-click or Enter opens its
-level (`DiagramInteraction.onOpenPart`); a part with nothing to inspect (a
-factory station, a stub) opens on click too. `WorkflowAtlas` keeps the opened
-workflow per factory scope and one camera per level, so the breadcrumb returns
-up with the previous camera and level and camera survive Map and Board.
-Opening a level from a station frames it fresh. Station levels have no
-regions; the composite layout packs their unconnected pieces in rows
-(`FlowLayoutOptions.pack`). Station parts use the neutral `topology` prop: no
-status line, counts in the title gap.
+A handoff to or from a workflow off the canvas ends at a short labelled stub
+(`topology endpoint`) naming that workflow. `destinations` maps each stub and
+each station to its workflow; opening one (click, double-click or Enter)
+brings that workflow onto the canvas at step level. The list beside the
+canvas (`WorkflowIndex`) shows and hides each workflow's steps. `WorkflowAtlas`
+keeps the added and expanded workflows, search and camera per
+project/factory/starting-workflow scope, so they survive Board. Only a handoff
+to a workflow missing from the project is diagnosed and omitted. In the step
+canvas, inbound stubs lead the spec, because the layout reads spec order as
+model order.
 
 `TaskRunMotion` draws TaskRun motion: a realtime `task_run_step_changed` move
-sends one card along the rail that carries it at the current level
-(`railForMove`). Frames run only while a card travels, travel is capped and
-skipped off-screen, and reduced motion shows the card at its destination.
+sends one card along the rail that carries it (`railForMove`: the exact step
+connection, else a handoff between the two workflows). Frames run only while a
+card travels, travel is capped and skipped off-screen, and reduced motion
+shows the card at its destination. Follow run (`FollowRun`) replaces it with
+one marker that steps through a chosen TaskRun's recorded attempts; when an
+attempt's step is inside a collapsed station, it opens that workflow's steps.
 
-## Steps level
+## Building the canvas
 
-`buildMachineFlow(scopedSummary, routeConfigs, scopeKey, context?)` is a pure,
+`buildMachineFlow(scopedSummary, routeConfigs, scopeKey, context?, flowView?)` is a pure,
 additive adapter. The caller scopes the summary; it supplies only already
-loaded configs. `useAtlasLevelFlow` stabilizes its spec and uses the shipped
+loaded configs. `useAtlasMachineFlow` stabilizes its spec and uses the shipped
 `useLaidOutFlow` compiler/worker/cache lifecycle. It is the only Graph renderer
-(the legacy ELK Graph, its morph and its build-time rollback toggle were
-removed). Map retains `layoutCondensed` phase columns, and the unscoped Map
-is `FactoryOverview`; Board and Run Console retain their hosts. Searches and
-Graph cameras are retained per project/factory/level; project generation
+(the legacy ELK Graph, its morph, its build-time rollback toggle and the
+phase-column Map were removed). Board and Run Console retain their hosts.
+Searches and cameras are retained per canvas scope; project generation
 retires old scenes. Pending topology hides prior geometry; worker errors show
 the shared row fallback with an explicit warning and Retry layout action. A
 retry remounts the shared hook; the adapter does not introduce another worker
@@ -146,10 +147,8 @@ labels and endpoint identity. No second rail or catalogue lead is drawn.
 
 ## Layout
 
-Every level lays out through the composite entry
-(`MachineDiagram/flow/composite.ts`): region flows compose per-region layouts,
-flat station levels pack their pieces. Layouts are memoized and persisted in
-IndexedDB (`layoutStore.ts`). `useAtlasLayoutWarmup` precomputes every level
-(`atlasWarmupLevels`) at background priority after the pipeline summary and
-route configs load; the visible Graph always jumps the queue.
+The canvas lays out through the composite entry
+(`MachineDiagram/flow/composite.ts`), composing per-region layouts. Layouts
+are memoized and persisted in IndexedDB (`layoutStore.ts`); there is no
+background warm-up, so a layout starts only when a canvas is chosen.
 Persisted layouts are keyed by build, so a new build recomputes them once.

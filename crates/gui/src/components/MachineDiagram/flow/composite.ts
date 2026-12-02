@@ -23,12 +23,10 @@ import type {
 import { crossingJumps } from "./crossings";
 import {
   CROSS_LABEL_SIZE,
-  REGION_HEAD,
   canonicalFrameLocal,
-  REGION_PAD,
-  pad,
   canonicalExtentLocal,
   railLabelText,
+  regionBox,
   regionLabels,
   union,
   type Box,
@@ -108,8 +106,8 @@ interface Group {
   readonly parts: ReadonlySet<string>;
   readonly inner: readonly DiagramRail[];
   layout: LevelLayout;
-  /** Everything the region draws (frame, header, rails, labels), in its own space. */
-  occupied: Box;
+  /** Everything the region draws (frame, name lane, inner rails), in its own space. */
+  readonly frame: Box;
   offset: Point;
 }
 
@@ -200,13 +198,10 @@ async function layoutComposite(
             laidOut.positions[anchor]
           )
     );
-    const frame = pad(
-      union(region.parts.map((id) => extentAt(id, layout.positions[id]))),
-      REGION_PAD,
-      REGION_HEAD
-    );
-    const drawn = [
-      frame,
+    // The frame holds the region's parts and its inner rails, so a loop
+    // never runs along its edge (the compiler frames it the same way).
+    const frame = regionBox([
+      ...region.parts.map((id) => extentAt(id, layout.positions[id])),
       ...Object.entries(layout.routes ?? {}).flatMap(([id, route]) => {
         const text = labelOf(id);
         return [
@@ -214,13 +209,13 @@ async function layoutComposite(
           ...(route.labelAt && text ? [labelBox(route.labelAt, text)] : []),
         ];
       }),
-    ];
+    ]);
     groups.push({
       id: region.id,
       parts: members,
       inner,
       layout,
-      occupied: union(drawn),
+      frame,
       offset: [0, 0],
     });
   }
@@ -247,8 +242,8 @@ async function layoutComposite(
     },
     children: groups.map((g) => ({
       id: g.id,
-      width: g.occupied.x1 - g.occupied.x0,
-      height: g.occupied.y1 - g.occupied.y0,
+      width: g.frame.x1 - g.frame.x0,
+      height: g.frame.y1 - g.frame.y0,
     })),
     edges: [...links.values()].map((l, i) => ({
       id: `link${i}`,
@@ -260,7 +255,7 @@ async function layoutComposite(
   const placed = new Map((laid.children ?? []).map((c) => [c.id, c]));
   for (const g of groups) {
     const c = placed.get(g.id)!;
-    g.offset = [(c.x ?? 0) - g.occupied.x0, (c.y ?? 0) - g.occupied.y0];
+    g.offset = [(c.x ?? 0) - g.frame.x0, (c.y ?? 0) - g.frame.y0];
   }
 
   /* compose */
@@ -294,12 +289,12 @@ async function layoutComposite(
   };
   const boxOfGroup = (g: Group): Box => {
     const [dx, dy] = g.offset;
-    const o = g.occupied;
+    const o = g.frame;
     return { x0: o.x0 + dx, y0: o.y0 + dy, x1: o.x1 + dx, y1: o.y1 + dy };
   };
   const headerOf = (g: Group): Box[] => {
     const region = first.regions.find((r) => r.id === g.id)!;
-    const b = pad(union(region.parts.map(extentOf)), REGION_PAD, REGION_HEAD);
+    const b = boxOfGroup(g);
     return regionLabels({
       ...region,
       x: b.x0,

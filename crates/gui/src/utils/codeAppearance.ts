@@ -322,7 +322,7 @@ export const INLINE_CODE_FOREGROUNDS: readonly InlineCodeColor[] = [
   { id: "err", label: "Red", value: "var(--color-err)" },
   { id: "violet", label: "Violet", value: "var(--color-step-llm)" },
   { id: "teal", label: "Teal", value: "var(--color-step-structured)" },
-  { id: "lime", label: "Lime", value: "var(--color-step-route)" },
+  { id: "lime", label: "Lime", value: "var(--color-lime)" },
   // Fixed accents: keep their colour whichever app accent is chosen.
   ...ACCENTS.map((accent) => ({
     id: `accent-${accent.value}`,

@@ -133,7 +133,9 @@ export function fitLabel(label: string, room: number): string {
  * Station ports for `targets` (catalogue "Bundling", shared by the workflow
  * and factory stations): at most four, port 4 bundling the rest as
  * `+k more`. One port sits at `ty`; 2–4 are spread from `y0 + 30` to
- * `y0 + h − 30`. Labels are cut to `room` px.
+ * `y0 + h − 30`, or with `straight` port 1 stays at `ty`, level with the way
+ * in, so the first target continues the line, and 2–4 rise from it evenly to
+ * `y0 + 30`. Labels are cut to `room` px.
  */
 export function bundlePorts(
   targets: readonly string[],
@@ -141,7 +143,8 @@ export function bundlePorts(
   y0: number,
   h: number,
   ty: number,
-  room: number
+  room: number,
+  straight = false
 ): WorkflowOut[] {
   const bundled = targets.length > WORKFLOW_PORT_CAP;
   const shown = bundled ? WORKFLOW_PORT_CAP : targets.length;
@@ -155,7 +158,12 @@ export function bundlePorts(
         room
       ),
       targets: more ? targets.slice(j) : [targets[j]],
-      y: shown === 1 ? ty : Math.round(y0 + 30 + (j * (h - 60)) / (shown - 1)),
+      y:
+        shown === 1
+          ? ty
+          : straight
+            ? Math.round(ty - (j * (ty - y0 - 30)) / (shown - 1))
+            : Math.round(y0 + 30 + (j * (h - 60)) / (shown - 1)),
       bundle: more,
     });
   }
@@ -168,7 +176,9 @@ export const shownPorts = (n: number) => Math.min(n, WORKFLOW_PORT_CAP);
 /** The catalogue layout rules for `steps` and `transitions`. */
 export function workflowLayout(
   steps: readonly string[],
-  transitions: readonly string[]
+  transitions: readonly string[],
+  /** Port 1 level with the way in (see `bundlePorts`), for a station on a main line. */
+  mainLine = false
 ): WorkflowLayout {
   const n = Math.max(1, steps.length);
   const per = n > 10 ? Math.ceil(n / 2) : n;
@@ -183,7 +193,15 @@ export function workflowLayout(
   const ty = y0 + h - 40;
   const lx = (i: number) => x0 + (w - (per - 1) * s) / 2 + (i % per) * s;
   const ly = (i: number) => 150 + ROW_PITCH * Math.floor(i / per);
-  const outs = bundlePorts(transitions, "out", y0, h, ty, labelRoom(x1));
+  const outs = bundlePorts(
+    transitions,
+    "out",
+    y0,
+    h,
+    ty,
+    labelRoom(x1),
+    mainLine
+  );
   const lamps = steps.map((type, i) => ({ x: lx(i), y: ly(i), type }));
   const half = Math.min(s, 56) / 2 - 2;
   return {

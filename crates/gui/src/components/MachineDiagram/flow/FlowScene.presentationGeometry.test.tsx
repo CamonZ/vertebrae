@@ -79,7 +79,7 @@ it("header render anchors and reserved label/count boxes agree across names and 
         // A route/label obstacle at either drawn line is visible to geometry consumers.
         expect(labels.some((box) => overlaps(box, countBox))).toBe(true);
         const legacy = { ...region, liveHeader: undefined };
-        expect(regionLabelAt(legacy)).toEqual([37, 47]);
+        expect(regionLabelAt(legacy)).toEqual([21, 48]);
         expect(regionLabels(legacy)).toHaveLength(1);
       } finally {
         view.unmount();
@@ -103,7 +103,23 @@ it("Atlas count-bearing parts are unchanged full-scale neutral pictures without 
       expect(p.neutral).toBe(true);
       expect(p.change).toBe("unchanged");
       expect(p.changeNote).toBeUndefined();
-      const count = textBox(24, 75, "99999 parked · 99999 active", 18);
+      const view = render(
+        <FlowScene
+          diagram={diagram}
+          t={0}
+          presentation={{
+            counts: new Map([[p.id, { total: 99999, running: 99999 }]]),
+          }}
+        />
+      );
+      const text = view.container.querySelector(".md-live-count text")!;
+      const count = textBox(
+        Number(text.getAttribute("x")),
+        Number(text.getAttribute("y")),
+        text.textContent!,
+        18
+      );
+      view.unmount();
       expect(partLabelsLocal(p).every((label) => !overlaps(label, count))).toBe(
         true
       );

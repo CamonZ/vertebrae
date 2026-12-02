@@ -1,16 +1,15 @@
 /**
- * The pure side of TaskRun motion: which rail a step move travels at each
- * Graph level, where a card is along it, and the realtime move source.
+ * The pure side of TaskRun motion: which rail a step move travels on the
+ * Graph canvas, where a card is along it, and the realtime move source.
  */
 import {
   events,
   type PipelineSummary,
   type TaskRunStepChangedEvent,
 } from "../../../bindings";
+import type { DiagramPart } from "../../MachineDiagram/flow/compile";
 import type { Point } from "../../MachineDiagram/route";
-import type { AtlasGraphLevel } from "./atlasLevels";
-import { machineId, type AtlasMachineFlow } from "./buildMachineFlow";
-import { NO_FACTORY_KEY } from "../factoryOverviewModel";
+import type { AtlasMachineFlow } from "./buildMachineFlow";
 
 /** Seconds a card takes to travel its rail. */
 export const TRAVEL_MS = 900;
@@ -46,12 +45,13 @@ export const taskRunMoves: MoveSource = (onMove) => {
 };
 
 /**
- * The rail that carries a step move at `level`, or null when the move stays
- * inside one station of the level (or the level does not draw it).
+ * The rail that carries a step move on the canvas, or null when the canvas
+ * does not draw it. The exact step connection wins; a move into another
+ * workflow otherwise travels the handoff into its target step, or any
+ * handoff between the two workflows.
  */
 export function railForMove(
   summary: PipelineSummary,
-  level: AtlasGraphLevel,
   model: Pick<AtlasMachineFlow, "transitions">,
   fromStepId: string | null,
   toStepId: string | null
@@ -64,25 +64,25 @@ export function railForMove(
   const from = workflowOf(fromStepId);
   const to = workflowOf(toStepId);
   if (!from || !to) return null;
-  if (level.kind === "factories") {
-    const a = from.factory_name ?? NO_FACTORY_KEY;
-    const b = to.factory_name ?? NO_FACTORY_KEY;
-    if (a === b) return null;
-    const id = machineId("factory-route", a, b);
-    return model.transitions.has(id) ? id : null;
-  }
   let fallback: string | null = null;
   for (const [id, t] of model.transitions) {
     if (t.workflowId !== from.id || t.targetWorkflowId !== to.id) continue;
-    if (level.kind === "workflows") return id;
-    if (from.id === to.id) {
-      if (t.stepId === fromStepId && t.targetStepId === toStepId) return id;
-    } else if (t.kind === "handoff") {
+    if (t.stepId === fromStepId && t.targetStepId === toStepId) return id;
+    if (from.id !== to.id && t.kind === "handoff") {
       if (t.targetStepId === toStepId) return id;
       fallback ??= id;
     }
   }
   return fallback;
+}
+
+/** The centre of a laid-out part, in diagram coordinates. */
+export function partCenter(part: DiagramPart): Point {
+  const [left, top, width, height] = part.bb;
+  return [
+    part.position.x + (left + width / 2) * part.scale,
+    part.position.y + (top + height / 2) * part.scale,
+  ];
 }
 
 /** The point `f` (0–1) of the way along a polyline. */

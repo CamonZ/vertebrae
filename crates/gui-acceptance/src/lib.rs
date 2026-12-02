@@ -529,61 +529,68 @@ async fn pointer_clicks_svg_when_ready(
 /// (a trigger button whose open menu is an ARIA listbox of options carrying
 /// `data-value`). Factory options can rerender while a workflow update
 /// completes, and catalog-backed options can arrive disabled, so this retries.
+/// One attempt to choose `value` in a native select or a listbox dropdown:
+/// `Ok(true)` once it is selected, `Ok(false)` to retry.
+pub async fn try_select(
+    client: &Client,
+    locator: fantoccini::Locator<'_>,
+    value: &str,
+) -> Result<bool, fantoccini::error::CmdError> {
+    let element = client.find(locator).await?;
+    if !element.is_displayed().await? || !element.is_enabled().await? {
+        return Ok(false);
+    }
+    if element.tag_name().await?.eq_ignore_ascii_case("select") {
+        element.select_by_value(value).await?;
+        return Ok(true);
+    }
+    if element.attr("data-value").await?.as_deref() == Some(value) {
+        return Ok(true);
+    }
+    if element.attr("aria-expanded").await?.as_deref() != Some("true")
+        && let Err(error) = element.click().await
+    {
+        if !retryable_click(&error) {
+            return Err(error);
+        }
+        client
+            .execute(
+                "arguments[0].click();",
+                vec![serde_json::to_value(&element)?],
+            )
+            .await?;
+    }
+    let Some(list) = element.attr("aria-controls").await? else {
+        return Ok(false);
+    };
+    // A missing or still-disabled option is retried; once chosen,
+    // the next pass sees the trigger's new `data-value`. A menu
+    // near a scroll edge can be reported as obscured, so an
+    // intercepted pointer click falls back to activating the
+    // option directly.
+    let option_css =
+        format!("[id='{list}'] [role='option'][data-value='{value}']:not([aria-disabled='true'])");
+    let option = client.find(fantoccini::Locator::Css(&option_css)).await?;
+    if let Err(error) = option.click().await {
+        if !retryable_click(&error) {
+            return Err(error);
+        }
+        client
+            .execute(
+                "document.querySelector(arguments[0])?.click();",
+                vec![option_css.into()],
+            )
+            .await?;
+    }
+    Ok(false)
+}
+
 pub async fn select_when_ready(client: &Client, locator: fantoccini::Locator<'_>, value: &str) {
     wait_until(
         &format!("select option {value}"),
         std::time::Duration::from_secs(10),
         || async {
-            let result = async {
-                let element = client.find(locator).await?;
-                if !element.is_displayed().await? || !element.is_enabled().await? {
-                    return Ok(false);
-                }
-                if element.tag_name().await?.eq_ignore_ascii_case("select") {
-                    element.select_by_value(value).await?;
-                    return Ok(true);
-                }
-                if element.attr("data-value").await?.as_deref() == Some(value) {
-                    return Ok(true);
-                }
-                if element.attr("aria-expanded").await?.as_deref() != Some("true")
-                    && let Err(error) = element.click().await
-                {
-                    if !retryable_click(&error) {
-                        return Err(error);
-                    }
-                    client
-                        .execute("arguments[0].click();", vec![serde_json::to_value(&element)?])
-                        .await?;
-                }
-                let Some(list) = element.attr("aria-controls").await? else {
-                    return Ok(false);
-                };
-                // A missing or still-disabled option is retried; once chosen,
-                // the next pass sees the trigger's new `data-value`. A menu
-                // near a scroll edge can be reported as obscured, so an
-                // intercepted pointer click falls back to activating the
-                // option directly.
-                let option_css = format!(
-                    "[id='{list}'] [role='option'][data-value='{value}']:not([aria-disabled='true'])"
-                );
-                let option = client
-                    .find(fantoccini::Locator::Css(&option_css))
-                    .await?;
-                if let Err(error) = option.click().await {
-                    if !retryable_click(&error) {
-                        return Err(error);
-                    }
-                    client
-                        .execute(
-                            "document.querySelector(arguments[0])?.click();",
-                            vec![option_css.into()],
-                        )
-                        .await?;
-                }
-                Ok(false)
-            }
-            .await;
+            let result = try_select(client, locator, value).await;
             match result {
                 Ok(selected) => Ok(selected),
                 Err(error) if retryable_click(&error) => Err(error.to_string()),

@@ -1,8 +1,8 @@
 /**
  * A small absolutely-positioned chip carrying a transition/condition label on
- * the Workflow Atlas MAP face: the trigger condition on a workflow→workflow
- * handoff (`.al-cond`). When the underlying aggregate edge carries several
- * conditions, the first is shown with a `+N` overflow badge.
+ * a diagram edge: the trigger condition on a transition (`.al-cond`). When
+ * the underlying aggregate edge carries several conditions, the first is
+ * shown with a `+N` overflow badge.
  *
  * `state` mirrors the edge's trace state ('' rest · 'lit' on trace · 'dim'
  * faded). Render-only; positioned by its `left`/`top` (the layout's `labelPos`).

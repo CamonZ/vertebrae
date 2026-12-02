@@ -4,20 +4,20 @@
  * `WorkflowAtlas` is the page rendered at `/design`. The rest are the canvas
  * building blocks; the pure layout + adapter modules are re-exported for tests.
  */
-export { WorkflowAtlas, layoutKey } from "./WorkflowAtlas";
-export { WfBox } from "./WfBox";
-export type { WfBoxProps, WfBoxState } from "./WfBox";
+export { WorkflowAtlas } from "./WorkflowAtlas";
+export type { AtlasView } from "./WorkflowAtlas";
 export { StepStrip } from "./StepStrip";
-export type { StepStripProps } from "./StepStrip";
 export { EdgeLabel } from "./EdgeLabel";
 export type { EdgeLabelProps, EdgeLabelState } from "./EdgeLabel";
-export { ColumnHeader } from "./ColumnHeader";
-export type { ColumnHeaderProps } from "./ColumnHeader";
 export { ZoomWidget } from "./ZoomWidget";
 export type { ZoomWidgetProps } from "./ZoomWidget";
 export { KindLegend } from "./KindLegend";
 export { GraphEdge } from "./GraphEdge";
-export type { GraphEdgeProps, GraphEdgeKind, GraphEdgeState } from "./GraphEdge";
+export type {
+  GraphEdgeProps,
+  GraphEdgeKind,
+  GraphEdgeState,
+} from "./GraphEdge";
 export { GraphMarkers } from "./GraphMarkers";
 
 export { WorkflowInspector } from "./inspector/WorkflowInspector";
@@ -43,5 +43,4 @@ export type {
 export { useRunConsoleTasks } from "./hooks/useRunConsoleTasks";
 
 export { buildAtlasModel } from "./adapter/buildAtlasModel";
-export { layoutCondensed } from "./layout/layoutCondensed";
 export * from "./layout/types";

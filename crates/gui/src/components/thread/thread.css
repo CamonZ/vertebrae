@@ -37,7 +37,7 @@
 .thread.k-execute,
 .subthread.k-execute,
 .thread-head.k-execute {
-  --kc: var(--line-strong);
+  --kc: var(--fg-mute);
   --kf: var(--fg-soft);
 }
 .thread.k-route,

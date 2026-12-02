@@ -13,13 +13,15 @@ const p = (wf: string, id: string) => machineId("step", wf, id);
 const w = (wf: string) => machineId("workflow", wf);
 
 // Independent semantic inventory: no traversal of the adapter's graph to derive expectations.
+// Rails back to the same or an earlier step print no label; their condition
+// waits in `conditions` for hover or selection (`loops` below).
 const expected = [
   ["inferred", "a", "llm", "a", "typed", "", ""],
   ["inferred", "a", "typed", "a", "script", "", ""],
   ["explicit", "a", "script", "a", "choose", "", ""],
-  ["explicit", "a", "script", "a", "llm", "", "resume · typed"],
-  ["decision", "a", "choose", "a", "llm", "retry", "retry · resume · typed"],
-  ["decision", "a", "choose", "a", "choose", "self", "self · new"],
+  ["explicit", "a", "script", "a", "llm", "", ""],
+  ["decision", "a", "choose", "a", "llm", "retry", ""],
+  ["decision", "a", "choose", "a", "choose", "self", ""],
   ["decision", "a", "choose", "a", "done", "yes", "yes · new"],
   ["decision", "a", "choose", "a", "done", "also", "also · fork · llm"],
   ["decision", "a", "choose", "empty", "", "elsewhere", "elsewhere · new"],
@@ -32,6 +34,11 @@ const expected = [
   ["handoff", "a", "", "b", "start", "", "restart"],
   ["handoff", "a", "", "empty", "", "", "empty handoff"],
   ["handoff", "empty", "", "b", "start", "", "empty origin"],
+].sort();
+const loops = [
+  ["script", "llm", "resume · typed"],
+  ["choose", "llm", "retry · resume · typed"],
+  ["choose", "choose", "self · new"],
 ].sort();
 
 it("preserves an independent entity/port/label inventory through the real compiler and shared layout client", async () => {
@@ -122,6 +129,12 @@ it("preserves an independent entity/port/label inventory through the real compil
       .sort();
   expect(inventory(adapted.spec.rails!)).toEqual(expected);
   expect(inventory(diagram.rails)).toEqual(expected);
+  expect(
+    [...adapted.transitions.values()]
+      .filter((m) => m.kind !== "handoff" && m.conditions)
+      .map((m) => [m.stepId, m.targetStepId, ...m.conditions!])
+      .sort()
+  ).toEqual(loops);
   for (const r of diagram.rails) {
     const m = adapted.transitions.get(r.id)!;
     const from = diagram.parts.find((part) => part.id === r.from.part)!;
@@ -167,9 +180,25 @@ it("preserves an independent entity/port/label inventory through the real compil
   // Workflow endpoints are small handles named by what leaves through them.
   expect(markup).toContain(">handoffs<");
   expect(markup).not.toContain("workflow endpoint");
-  expect(markup).toContain("retry · resume · typed");
+  // Forward conditions print; a loop's waits for hover or selection.
+  expect(markup).toContain("also · fork · llm");
+  expect(markup).not.toContain("retry · resume · typed");
   expect(markup).not.toMatch(/NaN|evaluating rules|3 children forked/);
 }, 15000);
+
+it("marks rails back to the same or an earlier step as returns", () => {
+  const { summary, configs } = fixture();
+  const adapted = buildMachineFlow(summary, configs);
+  const returns = [...adapted.returns]
+    .map((id) => adapted.transitions.get(id)!)
+    .map((t) => [t.stepId, t.targetStepId])
+    .sort();
+  expect(returns).toEqual([
+    ["choose", "choose"],
+    ["choose", "llm"],
+    ["script", "llm"],
+  ]);
+});
 
 describe("fallbacks", () => {
   it("retains unknown steps, empty workflows and malformed/dangling diagnostics without invalid specs", async () => {

@@ -75,10 +75,18 @@ export const RAIL_LABEL_DY = 22;
 /** Name drawn above a part cell under full scale (FlowDiagram). */
 export const NAME_SIZE = 20;
 export const NAME_DY = 12;
-/** Region frame padding around its parts, and room for its name on top. */
+/** Room inside a region's filled frame around its parts and inner rails. */
 export const REGION_PAD = 24;
-export const REGION_HEAD = 48;
-export const REGION_LABEL_SIZE = 18;
+/** The lane above a region's filled frame that holds its name and counts. */
+export const REGION_NAME = 50;
+/** Everything a region reserves above its contents: name lane, then padding. */
+export const REGION_HEAD = REGION_NAME + REGION_PAD;
+/** A region's name lines up with its frame's left edge. */
+const REGION_LABEL_INSET = 4;
+/** A workflow frame's name reads above its parts' names (NAME_SIZE). */
+export const REGION_LABEL_SIZE = 22;
+/** The live-count line under a region name keeps the smaller data size. */
+export const REGION_COUNT_SIZE = 18;
 /** Pill gate half-extents when fully open (Gate, `offset` up to 24). */
 const GATE_HALF_LONG = 34;
 const GATE_HALF_SHORT = 4.5;
@@ -384,14 +392,133 @@ export function railLabels(r: DiagramRail): LabelBox[] {
   return out;
 }
 
-/** Where a region names itself: inside its top-left corner. */
+/**
+ * What a region frames in one arrangement: its parts, and the rails that run
+ * between them with their labels, so a loop inside a workflow never runs
+ * along the frame's edge. A region laid out with the rest of a diagram can
+ * send a loop round a lane shared with other parts; framing that lane would
+ * swallow them (or reach another rail's label), so such a region frames its
+ * parts alone.
+ */
+export function regionContents(
+  d: Pick<DiagramTimeline, "parts" | "rails">,
+  members: readonly string[],
+  /** Every part in some region; rails between other parts keep the name lane clear of their labels. */
+  grouped: ReadonlySet<string> = new Set(members)
+): Box[] {
+  const inside = new Set(members);
+  const own = d.parts.filter((p) => inside.has(p.id)).map(partExtent);
+  const span = own.length ? union(own) : undefined;
+  return framedBy(
+    own,
+    [
+      ...d.rails
+        .filter((r) => inside.has(r.from.part) && inside.has(r.to.part))
+        .map((r) => [
+          ...r.points.map(([x, y]) => ({ x0: x, y0: y, x1: x, y1: y })),
+          ...railLabels(r),
+        ]),
+      ...(span
+        ? d.rails
+            .filter((r) => leaves(inside, grouped, r.from.part, r.to.part))
+            .map((r) => runWithin(r.points, span.x0, span.x1))
+        : []),
+    ],
+    [
+      ...d.parts.filter((p) => !inside.has(p.id)).map(partExtent),
+      // Nor rise into the label of a rail between parts in no region (a
+      // region's frame never depends on other regions' rails).
+      ...d.rails
+        .filter((r) => !grouped.has(r.from.part) && !grouped.has(r.to.part))
+        .flatMap(railLabels),
+    ]
+  );
+}
+
+/**
+ * A rail between a region and a part in no region (a station, stub or
+ * endpoint). Rails to another region stay out of both frames, so framing
+ * never pushes one region into its neighbour.
+ */
+export function leaves(
+  inside: ReadonlySet<string>,
+  grouped: ReadonlySet<string>,
+  from: string,
+  to: string
+): boolean {
+  return inside.has(from)
+    ? !inside.has(to) && !grouped.has(to)
+    : inside.has(to) && !grouped.has(from);
+}
+
+/**
+ * The stretch of a rail that runs within `[x0, x1]`: a rail leaving a region
+ * keeps that stretch inside the frame, so its lane under the parts sits in
+ * the tone instead of along the frame's edge.
+ */
+export function runWithin(
+  points: readonly Point[],
+  x0: number,
+  x1: number
+): Box[] {
+  const runs: Box[] = [];
+  for (let i = 1; i < points.length; i++) {
+    const [ax, ay] = points[i - 1]!;
+    const [bx, by] = points[i]!;
+    const lo = Math.max(Math.min(ax, bx), x0);
+    const hi = Math.min(Math.max(ax, bx), x1);
+    if (lo > hi) continue;
+    runs.push({ x0: lo, y0: Math.min(ay, by), x1: hi, y1: Math.max(ay, by) });
+  }
+  return runs;
+}
+
+/**
+ * A region's own parts plus each inner rail (its points and label, as one
+ * group) whose framing keeps the region clear of the `others`. Rails are
+ * taken one at a time, so one rail that would cover an outside part leaves
+ * the rest framed instead of running along the frame's edge.
+ */
+export function framedBy(
+  own: readonly Box[],
+  inner: readonly (readonly Box[])[],
+  others: readonly Box[]
+): Box[] {
+  if (!own.length) return [];
+  const kept = [...own];
+  for (const rail of inner) {
+    if (!rail.length) continue;
+    const grown = regionBox([...kept, ...rail]);
+    if (!others.some((o) => overlaps(grown, o))) kept.push(...rail);
+  }
+  return kept;
+}
+
+/** A region's reserved box around its contents: padded, name lane on top. */
+export const regionBox = (contents: readonly Box[]): Box =>
+  pad(union(contents), REGION_PAD, REGION_HEAD);
+
+/** The filled frame a region draws: its reserved box below the name lane. */
+export function regionFrame(g: DiagramRegion): Box {
+  return {
+    x0: g.x,
+    y0: g.y + REGION_NAME,
+    x1: g.x + g.width,
+    y1: g.y + g.height,
+  };
+}
+
+/** Where a region names itself: in the lane above its frame's top-left corner. */
 export function regionLabelAt(g: DiagramRegion): Point {
-  return [g.x + 20, g.y + (g.liveHeader ? 14 : REGION_HEAD / 2)];
+  return [
+    g.x + REGION_LABEL_INSET,
+    g.y + (g.liveHeader ? 14 : REGION_NAME / 2),
+  ];
 }
 
 /** Count line reserved structurally, independent of live count magnitudes. */
 export function regionCountAt(g: DiagramRegion): Point {
-  return [g.x + 20, g.y + 37];
+  return [g.x + REGION_LABEL_INSET, g.y + 38];
 }
 
 export function regionLabels(g: DiagramRegion): LabelBox[] {
@@ -410,9 +537,9 @@ export function regionLabels(g: DiagramRegion): LabelBox[] {
     const [cx, cy] = regionCountAt(g);
     labels.push({
       x0: cx,
-      x1: g.x + g.width - 20,
-      y0: cy - (REGION_LABEL_SIZE * LINE_EM) / 2,
-      y1: cy + (REGION_LABEL_SIZE * LINE_EM) / 2,
+      x1: g.x + g.width - REGION_LABEL_INSET,
+      y0: cy - (REGION_COUNT_SIZE * LINE_EM) / 2,
+      y1: cy + (REGION_COUNT_SIZE * LINE_EM) / 2,
       kind: "region",
       owner: g.id,
       text: "reserved live counts",

@@ -148,7 +148,7 @@
   --kw: var(--step-structured-wash);
 }
 .k-execute {
-  --kc: var(--line-strong);
+  --kc: var(--fg-mute);
   --kf: var(--fg-soft);
   --kw: var(--bg-1);
 }
