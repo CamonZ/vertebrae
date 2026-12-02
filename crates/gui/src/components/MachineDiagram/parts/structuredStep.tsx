@@ -1,18 +1,21 @@
+/* eslint-disable react-refresh/only-export-components -- a part definition with its private mechanism component */
 /**
  * structured step · asks typed questions (catalogue "structured step"): an
- * answer hole with one lamp per question, then a schema check frame. Ported
- * from the gallery line for line.
+ * answer hole with one slider per question in a tab frame, then a schema
+ * check frame.
  */
-import { Hole, Lamp, PartBox, Spinner } from "../fixtures";
+import { Hole, Spinner } from "../fixtures";
 import { lampAt, type LampStep } from "../geometry";
 import { RAIL_Y as Y } from "../MachinePart";
 import type { CardRole } from "../palette";
 import { Rail } from "../Rail";
 import { card, gateV, note, seal, story } from "../timeline";
-import { CheckFrame } from "./draw";
 import type { MachinePartDef, PartScenario } from "./types";
+import type { ReactNode } from "react";
+import { Mechanisms, PartFrame } from "./frames";
+import { Check, Dot, Line, Plate } from "./kit";
 
-interface StructuredExtra {
+export interface StructuredExtra {
   /** The spinner turns between these times. */
   readonly wait: readonly [number, number];
   /** Schema check flashes `[at, outcome]`. */
@@ -107,6 +110,62 @@ function structuredStory(
   };
 }
 
+const X0 = 180;
+const W = 280;
+const H = 180;
+
+/** The W and E leads. */
+function Scene({ children }: { children?: ReactNode }) {
+  return (
+    <>
+      <Rail
+        points={[
+          [24, Y],
+          [X0, Y],
+        ]}
+      />
+      <Rail
+        points={[
+          [X0 + W, Y],
+          [616, Y],
+        ]}
+      />
+      <Mechanisms entity="structured step">{children}</Mechanisms>
+    </>
+  );
+}
+
+type Props = { t: number } & StructuredExtra;
+
+/** Fill 0..1 of question `i`'s lamp at `t`. */
+const fill = (lamps: StructuredExtra["lamps"], i: number, t: number) =>
+  Math.min(1, lampAt(lamps[i] ?? [], t)[1]);
+const role = (lamps: StructuredExtra["lamps"], i: number, t: number) =>
+  lampAt(lamps[i] ?? [], t)[0];
+
+/* ---------- Sliders: one slider per question ---------- */
+
+function Sliders({ t, lamps, chk, wait }: Props) {
+  return (
+    <Scene>
+      <PartFrame entity="structured step" x={X0} y={110} w={W} h={H} />
+      <Hole x={270} y={Y} />
+      <Spinner x={270} y={Y} t={t} from={wait[0]} to={wait[1]} />
+      {[134, 156, 178].map((y, i) => {
+        const x = 222 + 96 * fill(lamps, i, t);
+        return (
+          <g key={y}>
+            <Line x1={214} y1={y} x2={326} y2={y} />
+            <Plate x={x - 5} y={y - 7} w={10} h={14} r={2} />
+            <Dot cx={x} cy={y} r={2.5} role={role(lamps, i, t) ?? "edge"} />
+          </g>
+        );
+      })}
+      <Check x={402} y={Y} t={t} flashes={chk} />
+    </Scene>
+  );
+}
+
 export const structuredStepMachine: MachinePartDef<StructuredExtra> = {
   part: {
     name: "structured step",
@@ -118,30 +177,5 @@ export const structuredStepMachine: MachinePartDef<StructuredExtra> = {
   bb: [180, 110, 280, 180],
   status: { x: 320, y: 322 },
   scenarios: [structuredStory("answered"), structuredStory("answer rejected")],
-  draw: (t, { wait, chk, lamps }) => (
-    <>
-      <Rail
-        points={[
-          [24, Y],
-          [180, Y],
-        ]}
-      />
-      <Rail
-        points={[
-          [460, Y],
-          [616, Y],
-        ]}
-      />
-      <PartBox x={180} y={110} w={280} h={180} />
-      <Hole x={270} y={Y} />
-      <Spinner x={270} y={Y} t={t} from={wait[0]} to={wait[1]} />
-      {[0, 1, 2].map((i) => {
-        const [role, k] = lampAt(lamps[i], t);
-        return (
-          <Lamp key={i} x={230 + 40 * i} y={142} r={9} role={role} k={k} />
-        );
-      })}
-      <CheckFrame x={402} y={Y} t={t} flashes={chk} />
-    </>
-  ),
+  draw: (t, e) => <Sliders t={t} {...e} />,
 };

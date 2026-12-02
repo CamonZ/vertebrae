@@ -380,6 +380,8 @@ describe("parts", () => {
     fireEvent.mouseLeave(part("process"));
     expect(screen.queryByTestId("flow-part-inspector")).toBeNull();
 
+    // Keyboard focus (Tab), not the focus a click leaves behind.
+    fireEvent.keyDown(document.body, { key: "Tab" });
     act(() => part("tools").focus());
     expect(screen.getByTestId("flow-part-inspector")).toHaveAttribute(
       "data-part-id",

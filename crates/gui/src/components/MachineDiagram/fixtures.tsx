@@ -47,6 +47,7 @@ export function PartBox({
         />
       )}
       <rect
+        className="md-box-edge"
         x={x}
         y={y}
         width={w}

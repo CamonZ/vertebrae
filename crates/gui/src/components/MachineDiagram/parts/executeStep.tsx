@@ -1,22 +1,27 @@
+/* eslint-disable react-refresh/only-export-components -- a part definition with its private mechanism component */
 /**
  * execute step · runs a Rhai script (catalogue "execute step"): a stamp on the
- * context card, with dashed host stubs up to tasks, artifacts and cmd. Ported
- * from the gallery line for line.
+ * context card turns a three-gear train, with dashed host stubs up to tasks,
+ * artifacts and cmd.
  */
-import { Burst, PartBox } from "../fixtures";
+import { Burst } from "../fixtures";
 import { RAIL_Y as Y } from "../MachinePart";
-import { held } from "../motion";
-import { roleColor } from "../palette";
+import type { WorkClock } from "../motion";
 import { Rail } from "../Rail";
 import { card, dot, gateV, note, seal, story } from "../timeline";
-import { HostStub, PlateLine, Wash } from "./draw";
+import { HostStub, Wash } from "./draw";
 import type { MachinePartDef, PartScenario } from "./types";
+import type { ReactNode } from "react";
+import { Mechanisms, PartFrame } from "./frames";
+import { Gear, Plate, clampK, spinAngle, WORK_RATE } from "./kit";
 
-interface ExecuteExtra {
+export interface ExecuteExtra {
   /** When the stamp comes down. */
   readonly st: number;
   /** A script error bursts at this time. */
   readonly crash: number | null;
+  /** While a task runs (the Atlas): the stamp works on the shared clock. */
+  readonly work?: WorkClock;
 }
 
 function executeStory(
@@ -155,6 +160,72 @@ function executeStory(
   };
 }
 
+const X0 = 200;
+const W = 260;
+
+/** The leads and host stubs. */
+function Scene({ children }: { children?: ReactNode }) {
+  return (
+    <>
+      <Rail
+        points={[
+          [24, Y],
+          [X0, Y],
+        ]}
+      />
+      <Rail
+        points={[
+          [X0 + W, Y],
+          [616, Y],
+        ]}
+      />
+      <HostStub x={250} y0={140} y1={96} label="tasks" />
+      <HostStub x={350} y0={140} y1={96} label="artifacts" />
+      <HostStub x={440} y0={140} y1={96} label="cmd" />
+      <Mechanisms entity="execute step">{children}</Mechanisms>
+    </>
+  );
+}
+
+type Props = { t: number } & ExecuteExtra;
+
+/** The stamp's amber wash and the script-error burst, as the catalogue part draws them. */
+function Stamp({ t, st, crash }: Props) {
+  const k = clampK(t, st, st + 0.25);
+  return (
+    <>
+      {k > 0 && (
+        <Wash x={308} y={Y - 18} w={44} h={36} role="amber" alpha={0.22 * k} />
+      )}
+      {crash != null && (
+        <Burst x={330} y={Y} t={t} at={crash} role="red" r0={24} r1={90} />
+      )}
+    </>
+  );
+}
+
+/* ---------- Gear train: three gears turn at the stamp ---------- */
+
+function GearTrain(p: Props) {
+  const { t, st, work } = p;
+  // At work the train turns steadily on the shared clock.
+  const a = work
+    ? work.still
+      ? 0
+      : work.t * WORK_RATE
+    : spinAngle(t, st - 0.4, st + 0.3);
+  return (
+    <Scene>
+      <PartFrame entity="execute step" x={X0} y={140} w={W} h={120} />
+      {[294, 330, 366].map((x, i) => (
+        <Gear key={x} cx={x} cy={168} r={16} angle={i % 2 ? -a : a} />
+      ))}
+      <Plate x={294} y={184} w={72} h={4} role="edge" />
+      <Stamp {...p} />
+    </Scene>
+  );
+}
+
 export const executeStepMachine: MachinePartDef<ExecuteExtra> = {
   part: {
     name: "execute step",
@@ -170,56 +241,5 @@ export const executeStepMachine: MachinePartDef<ExecuteExtra> = {
     executeStory("script error"),
     executeStory("calls the host"),
   ],
-  draw: (t, { st, crash }) => {
-    const k = held(t, st, st + 0.25);
-    return (
-      <>
-        <Rail
-          points={[
-            [24, Y],
-            [200, Y],
-          ]}
-        />
-        <Rail
-          points={[
-            [460, Y],
-            [616, Y],
-          ]}
-        />
-        <HostStub x={250} y0={140} y1={96} label="tasks" />
-        <HostStub x={350} y0={140} y1={96} label="artifacts" />
-        <HostStub x={440} y0={140} y1={96} label="cmd" />
-        <PartBox x={200} y={140} w={260} h={120} />
-        <rect
-          x={306}
-          y={148}
-          width={48}
-          height={8}
-          rx={3}
-          fill={roleColor("edge")}
-        />
-        <PlateLine x1={330} y1={156} x2={330} y2={164 + 8 * k} />
-        <rect
-          x={314}
-          y={162 + 8 * k}
-          width={32}
-          height={8}
-          fill={roleColor("plate")}
-        />
-        {k > 0 && (
-          <Wash
-            x={308}
-            y={Y - 18}
-            w={44}
-            h={36}
-            role="amber"
-            alpha={0.22 * k}
-          />
-        )}
-        {crash != null && (
-          <Burst x={330} y={Y} t={t} at={crash} role="red" r0={24} r1={90} />
-        )}
-      </>
-    );
-  },
+  draw: (t, e) => <GearTrain t={t} {...e} />,
 };

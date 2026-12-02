@@ -11,6 +11,7 @@ import {
   type FlowViewOptions,
 } from "./adapter/buildMachineFlow";
 import { AtlasMachineScene } from "./adapter/AtlasMachineScene";
+import { useAtlasWork } from "./adapter/useAtlasWork";
 import { FollowRun } from "./FollowRun";
 import { TaskRunMotion } from "./adapter/TaskRunMotion";
 import { usePanZoom, type PanZoomTransform } from "./hooks/usePanZoom";
@@ -73,6 +74,7 @@ function MachineGraph({
     context: summary,
     flowView,
   });
+  const work = useAtlasWork(model);
   const state = model.layout;
   const diagram =
     state.status === "done" && state.result.ok
@@ -167,6 +169,7 @@ function MachineGraph({
                 onOpen={onOpen}
                 pointed={pointed}
                 onTrace={setTraced}
+                work={work}
               />
               {!following && (
                 <TaskRunMotion

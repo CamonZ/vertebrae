@@ -20,7 +20,11 @@ import { placedLabels, type PartLabels } from "./partLabels";
 import { Card } from "./Card";
 import { ChangeMark, RemovedGhost, tabWidth, type BBox } from "./ChangeMark";
 import { Gate } from "./Gate";
-import { isActivationKey, useDiagramInteraction } from "./interaction";
+import {
+  isActivationKey,
+  keyboardFocus,
+  useDiagramInteraction,
+} from "./interaction";
 import { PartContext, usePart } from "./partContext";
 import {
   applyRect,
@@ -280,6 +284,7 @@ export function MachinePart({
                 handlers?.onMouseLeave();
               },
               onFocus: (e: FocusEvent<SVGGElement>) => {
+                if (!keyboardFocus(e.currentTarget)) return;
                 setFocused(true);
                 handlers?.onFocus(e);
               },
@@ -443,7 +448,7 @@ function partHandlers(
       i.onHoverPart?.(null);
     },
     onFocus: (e: FocusEvent<SVGGElement>) => {
-      if (e.target === e.currentTarget) {
+      if (e.target === e.currentTarget && keyboardFocus(e.currentTarget)) {
         i.onInspectPart?.(id);
         i.onFocusPart?.(id);
       }

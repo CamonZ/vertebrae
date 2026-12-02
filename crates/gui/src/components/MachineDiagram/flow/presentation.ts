@@ -1,3 +1,5 @@
+import type { PartWork } from "./partWork";
+
 /** Live scene data. Deliberately outside the compiler and layout-worker input. */
 export interface FlowPresentation {
   /** Host search decoration, outside geometric compilation. */
@@ -24,6 +26,11 @@ export interface FlowPresentation {
   readonly flow?: ReadonlyMap<string, "in" | "out">;
   /** The part playing its hover preview (see hoverPreview), if any. */
   readonly preview?: string;
+  /**
+   * Live work per part id (active runs on it). A part with work draws its
+   * working overlay and status line in place of its still and live count.
+   */
+  readonly work?: ReadonlyMap<string, PartWork>;
   readonly onActivateRegion?: (id: string) => void;
   readonly onHoverRegion?: (id: string | null) => void;
   readonly onFocusRegion?: (id: string | null) => void;

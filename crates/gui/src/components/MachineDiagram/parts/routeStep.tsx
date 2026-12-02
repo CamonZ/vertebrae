@@ -1,19 +1,20 @@
+/* eslint-disable react-refresh/only-export-components -- a part definition with its private mechanism component */
 import { routeTopology, type RouteTopologyProps } from "../flow/parts/topology";
-/**
- * route step · picks the next step by rules (catalogue "route step"): rule
- * tiles r1, r2, else lit in order, then the arm swings to the chosen
- * transition. Ported from the gallery line for line.
- */
-import { PartBox } from "../fixtures";
 import { RAIL_Y as Y } from "../MachinePart";
 import { clamp, valueAt } from "../motion";
 import type { CardRole } from "../palette";
-import { roleColor } from "../palette";
 import { Rail } from "../Rail";
 import { SvgText } from "../SvgText";
 import { card, gateV, note, seal, story } from "../timeline";
-import { PlateLine, Tile } from "./draw";
 import type { MachinePartDef, PartScenario } from "./types";
+import type { ReactNode } from "react";
+import { Mechanisms, PartFrame } from "./frames";
+import { Dot, Line, Pivot, Plate, clampK } from "./kit";
+/**
+ * route step · picks the next step by rules (catalogue "route step"): rule
+ * tiles r1, r2, else lit in order, then a throw bar shifts the turnout's
+ * blades to the chosen transition, in a pointed frame.
+ */
 
 interface RuleTile {
   readonly x: number;
@@ -22,7 +23,7 @@ interface RuleTile {
   readonly col: readonly (readonly [number, CardRole])[];
 }
 
-interface RouteExtra {
+export interface RouteExtra {
   readonly topology?: RouteTopologyProps;
   readonly tiles: readonly RuleTile[];
   /** The arm swings to out rail `to` (0 top, 1 middle, 2 bottom) at `at`. */
@@ -126,6 +127,148 @@ function routeStory(
 
 const armAngle = (i: 0 | 1 | 2) => Math.atan2(OUT_Y[i] - Y, 100);
 
+const X0 = 200;
+const W = 200;
+
+type Props = { t: number } & RouteExtra;
+
+/** Story leads: in from W, three out rails with their labels. */
+function Story({
+  labels,
+  children,
+}: {
+  labels: readonly string[];
+  children: ReactNode;
+}) {
+  return (
+    <>
+      <Rail
+        points={[
+          [24, Y],
+          [X0, Y],
+        ]}
+      />
+      {OUT_Y.map((y) => (
+        <Rail
+          key={y}
+          points={[
+            [400, y],
+            [600, y],
+          ]}
+        />
+      ))}
+      {labels.slice(0, 3).map((label, i) => (
+        <SvgText
+          key={label}
+          x={596}
+          y={170 + 50 * i}
+          runs={[[label, 400, "dim"]]}
+          size={18}
+          align="right"
+        />
+      ))}
+      <Mechanisms entity="route step">{children}</Mechanisms>
+    </>
+  );
+}
+
+/** The rule tiles' colour at `t`. */
+const tileRole = (q: RouteExtra["tiles"][number], t: number) =>
+  valueAt<CardRole>([[-1e9, "edge"], ...q.col], t);
+
+/** The topology frame with the pivot and the rows' glyphs. */
+function Topology({
+  topology,
+  row,
+  children,
+}: {
+  topology: RouteTopologyProps;
+  row?: (
+    r: { id: string; x: number; y: number; label: string },
+    i: number
+  ) => ReactNode;
+  children?: ReactNode;
+}) {
+  const { bb, rows } = routeTopology(topology);
+  // The decision frame's own anchors: the in port and one out port per row.
+  const ports = { w: [Y], e: rows.map((r) => r.y), top: [] };
+  return (
+    <g aria-label="Route decisions">
+      <PartFrame
+        entity="route step"
+        x={bb[0]}
+        y={bb[1]}
+        w={bb[2]}
+        h={bb[3]}
+        ports={ports}
+      />
+      <Mechanisms entity="route step" bb={bb} ports={ports}>
+        <Line x1={200} y1={Y} x2={220} y2={Y} role="plate" w={3} />
+        <Dot cx={220} cy={Y} r={8} role="plate" />
+        {rows.map((r, i) => (
+          <g key={r.id} data-port={r.id}>
+            {row?.(r, i)}
+            <Line x1={r.x - 32} y1={r.y} x2={r.x} y2={r.y} role="plate" w={3} />
+            <SvgText
+              x={240}
+              y={r.y + 1}
+              runs={[[r.label, 400, "dim"]]}
+              size={18}
+            />
+          </g>
+        ))}
+        {children}
+      </Mechanisms>
+    </g>
+  );
+}
+
+/** The pivot hub. */
+function Hub() {
+  return <Dot cx={PIVOT[0]} cy={PIVOT[1]} r={8} role="plate" />;
+}
+
+/* ---------- Turnout: a throw bar shifts the blades ---------- */
+
+function Turnout({ t, tiles, arm, labels = OUT_LABELS, topology }: Props) {
+  if (topology) {
+    // A yard ladder: one spine through the pivot, a short lead into each
+    // row. A blade per decision fanned across the labels and read as noise.
+    const ys = [Y, ...routeTopology(topology).rows.map((r) => r.y)];
+    return (
+      <Topology
+        topology={topology}
+        row={(r) => (
+          <Line x1={220} y1={r.y} x2={232} y2={r.y} role="plate" w={3} />
+        )}
+      >
+        <Line
+          x1={220}
+          y1={Math.min(...ys)}
+          x2={220}
+          y2={Math.max(...ys)}
+          role="plate"
+          w={3}
+        />
+      </Topology>
+    );
+  }
+  const k = clampK(t, arm[0], arm[0] + 0.3);
+  const a = armAngle(arm[1]) * clamp(t - arm[0]);
+  const dx = (arm[1] === 0 ? -10 : arm[1] === 2 ? 10 : 0) * k;
+  return (
+    <Story labels={labels}>
+      <PartFrame entity="route step" x={X0} y={110} w={W} h={150} />
+      {[222, 240, 258].map((x, i) => (
+        <Dot key={x} cx={x} cy={182} r={4} role={tileRole(tiles[i], t)} />
+      ))}
+      <Plate x={296 + dx} y={172} w={8} h={56} />
+      <Pivot px={PIVOT[0]} py={PIVOT[1]} len={70} angle={a} w={5} />
+      <Hub />
+    </Story>
+  );
+}
+
 export const routeStepMachine: MachinePartDef<RouteExtra> = {
   part: {
     name: "route step",
@@ -141,83 +284,5 @@ export const routeStepMachine: MachinePartDef<RouteExtra> = {
     routeStory("no rule, no default"),
     routeStory("default taken"),
   ],
-  draw: (t, { tiles, arm, labels = OUT_LABELS, topology }) => {
-    if (topology) {
-      const { bb, rows } = routeTopology(topology);
-      return (
-        <g aria-label="Route decisions">
-          <PartBox x={bb[0]} y={bb[1]} w={bb[2]} h={bb[3]} />
-          <PlateLine x1={200} y1={Y} x2={220} y2={Y} w={3} />
-          <circle cx={220} cy={Y} r={8} fill={roleColor("plate")} />
-          {rows.map((row) => (
-            <g key={row.id} data-port={row.id}>
-              <PlateLine
-                x1={row.x - 32}
-                y1={row.y}
-                x2={row.x}
-                y2={row.y}
-                w={3}
-              />
-              <SvgText
-                x={240}
-                y={row.y + 1}
-                runs={[[row.label, 400, "dim"]]}
-                size={18}
-              />
-            </g>
-          ))}
-        </g>
-      );
-    }
-    const a = t >= arm[0] ? armAngle(arm[1]) * clamp(t - arm[0]) : 0;
-    return (
-      <>
-        <Rail
-          points={[
-            [24, Y],
-            [200, Y],
-          ]}
-        />
-        {OUT_Y.map((y) => (
-          <Rail
-            key={y}
-            points={[
-              [400, y],
-              [600, y],
-            ]}
-          />
-        ))}
-        <PartBox x={200} y={110} w={200} h={180} />
-        {tiles.map((q) => (
-          <Tile
-            key={q.label}
-            x={q.x}
-            y={128}
-            label={q.label}
-            role={valueAt<CardRole>([[-1e9, "edge"], ...q.col], t)}
-            w={52}
-            k={1}
-          />
-        ))}
-        <PlateLine
-          x1={PIVOT[0]}
-          y1={PIVOT[1]}
-          x2={PIVOT[0] + 62 * Math.cos(a)}
-          y2={PIVOT[1] + 62 * Math.sin(a)}
-          w={6}
-        />
-        <circle cx={PIVOT[0]} cy={PIVOT[1]} r={8} fill={roleColor("plate")} />
-        {labels.slice(0, 3).map((label, i) => (
-          <SvgText
-            key={label}
-            x={596}
-            y={170 + 50 * i}
-            runs={[[label, 400, "dim"]]}
-            size={18}
-            align="right"
-          />
-        ))}
-      </>
-    );
-  },
+  draw: (t, e) => <Turnout t={t} {...e} />,
 };

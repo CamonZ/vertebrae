@@ -106,6 +106,7 @@ function Page() {
   return (
     <g className="md-box">
       <path
+        className="md-box-edge"
         d={d}
         fill={roleColor("fill")}
         stroke={roleColor("edge")}

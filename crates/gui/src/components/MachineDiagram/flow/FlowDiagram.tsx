@@ -27,6 +27,7 @@ import type {
   DiagramTimeline,
 } from "./compile";
 import { useFlowDrawings } from "./drawings";
+import { WorkingPart } from "./WorkingPart";
 import { useReducedMotion } from "../useReducedMotion";
 import { hoverPreview, usePreviewClock } from "./hoverPreview";
 import { DrillMark } from "./DrillMark";
@@ -396,7 +397,13 @@ function PartView({
 }) {
   const drawings = useFlowDrawings();
   const parent = usePart();
-  const previewing = !leaving && presentation?.preview === p.id;
+  // A hovered part plays its own mechanism only while it is stopped: with
+  // work on it, the live state stays on screen.
+  const work = leaving ? undefined : presentation?.work?.get(p.id);
+  const active =
+    (presentation?.counts?.get(p.id)?.running ?? 0) > 0 ||
+    (work?.runs.length ?? 0) > 0;
+  const previewing = !leaving && !active && presentation?.preview === p.id;
   const preview = useMemo(
     () => (previewing ? hoverPreview(p) : null),
     [previewing, p]
@@ -404,6 +411,14 @@ function PartView({
   const prefersReduced = useReducedMotion();
   const previewReduced = reducedMotion ?? prefersReduced;
   const previewT = usePreviewClock(preview?.period ?? null, previewReduced);
+  // Live work draws on neutral, full-scale parts (the Atlas) only.
+  const working =
+    work &&
+    (work.runs.length > 0 || (work.failed ?? 0) > 0) &&
+    p.neutral &&
+    p.scale >= 1
+      ? work
+      : undefined;
   const ctx = useMemo(
     () => ({
       ...parent,
@@ -451,14 +466,24 @@ function PartView({
               <>
                 {preview ? (
                   preview.draw(previewT, previewReduced)
+                ) : working ? (
+                  <WorkingPart
+                    kind={p.kind}
+                    bb={p.bb}
+                    work={working}
+                    base={draw?.(frame.t, p)}
+                    reducedMotion={previewReduced}
+                    statusAt={p.changeNote ? undefined : liveCountAt(p)}
+                  />
                 ) : draw ? (
                   draw(frame.t, p)
                 ) : (
                   <PartBox x={p.bb[0]} y={p.bb[1]} w={p.bb[2]} h={p.bb[3]} />
                 )}
                 {/* Atlas uses unchanged, full-scale neutral parts. Other flows
-                  keep their change-note/name slot instead of overlaying it. */}
-                {p.neutral && p.scale >= 1 && !p.changeNote && (
+                  keep their change-note/name slot instead of overlaying it.
+                  A working part says its counts in its status line. */}
+                {p.neutral && p.scale >= 1 && !p.changeNote && !working && (
                   <LiveCount
                     count={presentation?.counts?.get(p.id)}
                     {...liveCountAt(p)}

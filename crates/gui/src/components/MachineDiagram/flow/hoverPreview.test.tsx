@@ -197,4 +197,29 @@ describe("FlowDiagram preview", () => {
     act(() => frames.shift()!(1000 + MID * 1000));
     expect(rims(v.container.innerHTML)).toEqual(["ok", "run", "off"]);
   });
+
+  it("does not play over a part with active work; a stopped one plays", () => {
+    const diagram = compileFlowOrThrow(SPEC).arrangements[0];
+    const frames: FrameRequestCallback[] = [];
+    vi.spyOn(window, "requestAnimationFrame").mockImplementation((cb) => {
+      frames.push(cb);
+      return frames.length;
+    });
+    vi.spyOn(window, "cancelAnimationFrame").mockImplementation(() => {});
+    const at = (running: number) => (
+      <FlowDiagram
+        diagram={diagram}
+        t={0}
+        reducedMotion={false}
+        presentation={{
+          preview: "wf",
+          counts: new Map([["wf", { total: 2, running }]]),
+        }}
+      />
+    );
+    const v = render(at(1));
+    expect(frames).toHaveLength(0);
+    v.rerender(at(0));
+    expect(frames).toHaveLength(1);
+  });
 });

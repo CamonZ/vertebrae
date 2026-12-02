@@ -2,17 +2,18 @@
 /**
  * workflow · a whole workflow as one station (catalogue v2.2 "workflow"):
  * one lamp per step in order, its core in the step type's hue and its rim
- * carrying the step execution's state, a type mark under each lamp, TaskRuns
- * at the station as chips, in W and one out port per outgoing workflow
- * transition (at most four, bundled past that). Endings happen at the lamps:
- * finish sinks the run into the finish lamp, a failure stops it at its lamp.
- * Prop-driven: each scenario names its steps and transitions, and its frame,
- * gates and status anchor come from `workflowLayout`. Ported from the gallery
- * (wfLay, wfLamp, wfMark, wfChips, build/draw) line for line.
+ * carrying the step execution's state, TaskRuns at the station as chips, in
+ * W and one out port per outgoing workflow transition (at most four, bundled
+ * past that). Endings happen at the lamps: finish sinks the run into the
+ * finish lamp, a failure stops it at its lamp. Prop-driven: each scenario
+ * names its steps and transitions, and its frame, gates and status anchor
+ * come from `workflowLayout`. The station is a barrel frame with a tally
+ * strip behind the lamps; no type mark is drawn under a lamp (catalogue
+ * v2.6, at the requester's direction).
  *
  * Keys on `step_type` and TaskRun state only, never on step names.
  */
-import { Burst, PartBox, Spinner } from "../fixtures";
+import { Burst, Spinner } from "../fixtures";
 import { pop, smoothstep, valueAt, windowed } from "../motion";
 import { roleColor, type CardRole, type StateRole } from "../palette";
 import { usePart } from "../partContext";
@@ -28,6 +29,8 @@ import {
   type StoryDraft,
 } from "../timeline";
 import type { MachinePartDef, PartScenario } from "./types";
+import { FrameClip, PartFrame, type FramePorts } from "./frames";
+import { Box } from "./kit";
 import {
   EDGE_IN,
   EDGE_OUT,
@@ -163,87 +166,6 @@ export function WorkflowLamp({
   );
 }
 
-/** The type mark under a lamp: the step type in shape, plate grey, 18 px wide. */
-export function TypeMark({
-  x,
-  y,
-  type,
-}: {
-  x: number;
-  y: number;
-  type: string;
-}) {
-  const plate = roleColor("plate");
-  const line = {
-    fill: "none",
-    stroke: plate,
-    strokeWidth: 2,
-    strokeLinecap: "round" as const,
-    strokeLinejoin: "round" as const,
-  };
-  let body;
-  switch (type) {
-    case "llm_inference":
-      body = (
-        <path
-          d={`M${x - 9} ${y - 5}h18v3h-18z M${x - 9} ${y + 2}h18v3h-18z`}
-          fill={plate}
-        />
-      );
-      break;
-    case "structured_inference":
-      body = [-7, 0, 7].map((d) => (
-        <circle key={d} cx={x + d} cy={y} r={2} fill={plate} />
-      ));
-      break;
-    case "execute":
-      body = <rect x={x - 5} y={y - 5} width={10} height={10} fill={plate} />;
-      break;
-    case "route":
-      body = (
-        <path
-          d={`M${x} ${y + 6}L${x} ${y}L${x - 7} ${y - 6}M${x} ${y}L${x + 7} ${y - 6}`}
-          {...line}
-        />
-      );
-      break;
-    case "wait_children":
-      body = (
-        <path
-          d={`M${x} ${y - 6}L${x - 7} ${y + 6}M${x} ${y - 6}L${x} ${y + 6}M${x} ${y - 6}L${x + 7} ${y + 6}`}
-          {...line}
-        />
-      );
-      break;
-    case "human_input":
-      body = <circle cx={x} cy={y} r={5} {...line} />;
-      break;
-    case "stop":
-      body = (
-        <>
-          <path d={`M${x} ${y - 6}L${x} ${y + 1}`} {...line} />
-          <rect x={x - 8} y={y + 1} width={16} height={4} fill={plate} />
-        </>
-      );
-      break;
-    case "finish":
-      body = (
-        <>
-          <circle cx={x} cy={y} r={6} {...line} />
-          <circle cx={x} cy={y} r={2.5} fill={plate} />
-        </>
-      );
-      break;
-    default:
-      return null;
-  }
-  return (
-    <g className="md-type-mark" data-step-type={type}>
-      {body}
-    </g>
-  );
-}
-
 /**
  * TaskRuns at a station (workflow or factory): one chip per run,
  * right-aligned, 20 px apart.
@@ -314,7 +236,40 @@ export function StationPortLabel({
   );
 }
 
-/** The whole station at `t`: rails, port labels, frame, track, lamps, marks, bursts, chips. */
+/** The station frame's anchors: the layout's ports. */
+const stationPorts = (L: WorkflowLayout): FramePorts => ({
+  w: [L.ty],
+  e: L.outs.map((o) => o.y),
+  top: [],
+  clear: { top: 6, bottom: 6 },
+});
+
+/**
+ * The tally strip: a cell around each lamp on a strip per lamp row, clipped
+ * to the barrel frame.
+ */
+function TallyStrip({ layout: L }: { layout: WorkflowLayout }) {
+  return (
+    <FrameClip
+      entity="workflow"
+      bb={[L.x0, L.y0, L.w, L.h]}
+      ports={stationPorts(L)}
+    >
+      {[...new Set(L.lamps.map((l) => l.y))].map((y) => (
+        <g key={y}>
+          <Box x={L.x0 + 8} y={y - 18} w={L.w - 16} h={60} r={6} />
+          {L.lamps
+            .filter((l) => l.y === y)
+            .map((l, i) => (
+              <Box key={i} x={l.x - 14} y={y - 14} w={28} h={52} r={4} />
+            ))}
+        </g>
+      ))}
+    </FrameClip>
+  );
+}
+
+/** The whole station at `t`: rails, port labels, frame, track, lamps, bursts, chips. */
 export function WorkflowStation({ t, x }: { t: number; x: WorkflowExtra }) {
   const L = x.layout;
   const { ty, x0, x1, y0, w, h, turn } = L;
@@ -354,7 +309,15 @@ export function WorkflowStation({ t, x }: { t: number; x: WorkflowExtra }) {
           </g>
         );
       })}
-      <PartBox x={x0} y={y0} w={w} h={h} />
+      <PartFrame
+        entity="workflow"
+        x={x0}
+        y={y0}
+        w={w}
+        h={h}
+        ports={stationPorts(L)}
+      />
+      <TallyStrip layout={L} />
       <Rail
         points={[
           [x0, ty],
@@ -387,7 +350,6 @@ export function WorkflowStation({ t, x }: { t: number; x: WorkflowExtra }) {
             list={x.lamps[i] ?? OFF}
             t={t}
           />
-          <TypeMark x={l.x} y={l.y + 26} type={l.type} />
         </g>
       ))}
       {x.bursts.map(([i, at, role], k) => {

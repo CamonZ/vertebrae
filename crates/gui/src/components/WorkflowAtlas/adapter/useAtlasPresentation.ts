@@ -286,7 +286,9 @@ export function useAtlasPresentation(
     handoffs,
     returns: model.returns,
     flow,
-    // No hover preview: on the Atlas, motion means a TaskRun is moving.
+    // A stopped step previews its motion on hover; a step with live work
+    // never does (FlowDiagram), so that motion still means a TaskRun.
+    preview: trace ?? undefined,
     onHoverRail: setHoverRail,
     onActivateRegion: activate,
     onHoverRegion: (id) => inspect("hover", id),

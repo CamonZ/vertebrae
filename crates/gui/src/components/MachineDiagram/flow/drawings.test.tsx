@@ -71,8 +71,12 @@ describe("registered flow mechanisms", () => {
 
       // A trace at rest is only its frame; its spans appear as steps record them.
       expect(elements.length).toBeGreaterThan(kind === "trace" ? 0 : 1);
+      // Frame clips take React ids, which differ per render.
+      const ids = (html: string) => html.replace(/_[rR]_[0-9a-zA-Z]+_/g, "id");
       expect(
-        part.innerHTML.startsWith(elements.map((e) => e.outerHTML).join(""))
+        ids(part.innerHTML).startsWith(
+          ids(elements.map((e) => e.outerHTML).join(""))
+        )
       ).toBe(true);
       expect(part.innerHTML).not.toContain("NaN");
     }

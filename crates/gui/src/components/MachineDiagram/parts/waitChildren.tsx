@@ -1,25 +1,27 @@
 /* eslint-disable react-refresh/only-export-components -- a part definition with its private mechanism component */
 /**
  * wait children · parks for child tasks (catalogue "wait children"): the
- * parent slot forks to one ring per child task, then a check on the combined
- * output. Ported from the gallery line for line.
+ * parent berth forks to one docking bay per child task, in a notched frame,
+ * then a check on the combined output.
  */
-import { Hole, PartBox, Ring, Spinner } from "../fixtures";
+import { Hole, Ring, Spinner } from "../fixtures";
 import { arcPath } from "../geometry";
-import type { CardRole } from "../palette";
-import { roleColor } from "../palette";
+import { type CardRole, roleColor } from "../palette";
 import { usePart } from "../partContext";
 import { Rail } from "../Rail";
 import { SvgText } from "../SvgText";
 import { card, dot, gateV, note, seal, story } from "../timeline";
 import { CheckFrame } from "./draw";
 import type { MachinePartDef, PartScenario } from "./types";
+import type { ReactNode } from "react";
+import { Mechanisms, PartFrame } from "./frames";
+import { Box, Line } from "./kit";
 
 const WY = 235;
 const M = [315, WY] as const;
 const CHILD_X = [255, 315, 375] as const;
 
-interface WaitExtra {
+export interface WaitExtra {
   /** One ring per child: `[x, from, to, outcome | null]` (null keeps it waiting). */
   readonly rings: readonly (readonly [
     x: number,
@@ -141,6 +143,94 @@ function Settled({ x, role }: { x: number; role: CardRole }) {
   );
 }
 
+const X0 = 180;
+const W = 270;
+
+type Props = { t: number } & WaitExtra;
+type Ring = WaitExtra["rings"][number];
+
+/** Leads, frame, the parent slot and the schema check. */
+function Scene({
+  chk,
+  t,
+  children,
+}: {
+  chk: WaitExtra["chk"];
+  t: number;
+  children?: ReactNode;
+}) {
+  return (
+    <>
+      <Rail
+        points={[
+          [24, WY],
+          [X0, WY],
+        ]}
+      />
+      <Rail
+        points={[
+          [X0 + W, WY],
+          [616, WY],
+        ]}
+      />
+      <PartFrame entity="wait children" x={X0} y={110} w={W} h={180} />
+      <Mechanisms entity="wait children" bb={[X0, 110, W, 180]}>
+        {children}
+      </Mechanisms>
+      <Hole x={M[0]} y={WY} r={22} />
+      <CheckFrame x={400} y={WY} t={t} flashes={chk} />
+    </>
+  );
+}
+
+/** One child station: slot, name, and its ring (filling, popped or spinning). */
+function Station({ x, ring, t }: { x: number; ring: Ring; t: number }) {
+  const [, a, b, c] = ring;
+  return (
+    <g>
+      <Hole x={x} y={150} r={20} />
+      <SvgText
+        x={x}
+        y={151}
+        runs={[[`c${1 + (x - 255) / 60}`, 400, "dim"]]}
+        size={18}
+        align="center"
+      />
+      {c ? (
+        <Ring x={x} y={150} t={t} from={a} to={b} result={c} r={20} />
+      ) : (
+        <Spinner x={x} y={150} t={t} from={a} to={b} r={20} />
+      )}
+      {c && t >= b + 0.45 && <Settled x={x} role={c} />}
+    </g>
+  );
+}
+
+const Stations = ({ rings, t }: { rings: readonly Ring[]; t: number }) => (
+  <>
+    {rings.map(([x, a, b, c]) => (
+      <Station key={x} x={x} ring={[x, a, b, c]} t={t} />
+    ))}
+  </>
+);
+
+/* ---------- Docking bays: a bay per child, a parent berth ---------- */
+
+function DockingBays(p: Props) {
+  return (
+    <Scene chk={p.chk} t={p.t}>
+      <Box x={283} y={213} w={64} h={44} r={6} />
+      {CHILD_X.map((x) => (
+        <Line key={x} x1={315} y1={213} x2={x} y2={174} />
+      ))}
+      {CHILD_X.map((x) => (
+        <Box key={x} x={x - 24} y={126} w={48} h={48} r={6} />
+      ))}
+      <Stations rings={p.rings} t={p.t} />
+    </Scene>
+  );
+}
+
 export const waitChildrenMachine: MachinePartDef<WaitExtra> = {
   part: {
     name: "wait children",
@@ -156,47 +246,5 @@ export const waitChildrenMachine: MachinePartDef<WaitExtra> = {
     waitStory("combined output rejected"),
     waitStory("child still running"),
   ],
-  draw: (t, { rings, chk }) => (
-    <>
-      <Rail
-        points={[
-          [24, WY],
-          [180, WY],
-        ]}
-      />
-      <Rail
-        points={[
-          [450, WY],
-          [616, WY],
-        ]}
-      />
-      <PartBox x={180} y={110} w={270} h={180} />
-      <Hole x={M[0]} y={WY} r={22} />
-      <path
-        d={CHILD_X.map((x) => `M315 213 L${x} 170`).join(" ")}
-        fill="none"
-        stroke={roleColor("edge")}
-        strokeWidth={2}
-      />
-      {rings.map(([x, a, b, c]) => (
-        <g key={x}>
-          <Hole x={x} y={150} r={20} />
-          <SvgText
-            x={x}
-            y={151}
-            runs={[[`c${1 + (x - 255) / 60}`, 400, "dim"]]}
-            size={18}
-            align="center"
-          />
-          {c ? (
-            <Ring x={x} y={150} t={t} from={a} to={b} result={c} r={20} />
-          ) : (
-            <Spinner x={x} y={150} t={t} from={a} to={b} r={20} />
-          )}
-          {c && t >= b + 0.45 && <Settled x={x} role={c} />}
-        </g>
-      ))}
-      <CheckFrame x={400} y={WY} t={t} flashes={chk} />
-    </>
-  ),
+  draw: (t, e) => <DockingBays t={t} {...e} />,
 };

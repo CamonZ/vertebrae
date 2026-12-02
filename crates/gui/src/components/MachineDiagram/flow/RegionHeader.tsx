@@ -1,4 +1,4 @@
-import { isActivationKey } from "../interaction";
+import { isActivationKey, keyboardFocus } from "../interaction";
 import { SvgText } from "../SvgText";
 import type { DiagramRegion } from "./compile";
 import {
@@ -89,7 +89,9 @@ export function RegionHeader({
       }}
       onMouseEnter={() => p.onHoverRegion?.(g.id)}
       onMouseLeave={() => p.onHoverRegion?.(null)}
-      onFocus={() => p.onFocusRegion?.(g.id)}
+      onFocus={(e) => {
+        if (keyboardFocus(e.currentTarget)) p.onFocusRegion?.(g.id);
+      }}
       onBlur={() => p.onFocusRegion?.(null)}
     >
       <rect
