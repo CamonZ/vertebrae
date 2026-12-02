@@ -2,10 +2,9 @@
    Workflow Atlas — canvas chrome.
 
    Ported from docs/design/workflow-views.css (the `.uv-*` / `.al-*`
-   vocabularies): the canvas/scaler/board, Map workflow cards and factory
-   nodes, phase columns, condition chips, the factory overview, the shared
-   Graph host, the zoom widget, the legend, the loading/empty states and the
-   inspector content. The Graph scene itself is styled by MachineDiagram.
+   vocabularies): the canvas/scaler, condition chips, the factory canvas
+   host, the zoom widget, the legend, the loading/empty states and the
+   inspector content. The flow scene itself is styled by MachineDiagram.
 
    Kind palette + `.gedge` / `.edge-label` live in src/index.css (ported in
    P0); they are intentionally NOT duplicated here.
@@ -119,30 +118,7 @@
   cursor: grabbing;
 }
 
-/* ── Factory overview ──
-   A quiet two-pane surface: the factory index (a scannable list, the primary
-   way in) beside a map of the same factories. Both share one highlight, so
-   pointing at a factory on either side finds it on the other. */
-.factory-overview {
-  position: absolute;
-  inset: 0;
-  display: grid;
-  grid-template-columns: clamp(232px, 24vw, 300px) minmax(0, 1fr);
-  /* Recessed list, gutter, page canvas: the canvas tone shows between them. */
-  gap: var(--s-2);
-  padding: var(--s-2);
-  background: var(--color-canvas);
-  overflow: hidden;
-}
-.factory-overview-map {
-  position: relative;
-  min-width: 0;
-  overflow: hidden;
-  border-radius: var(--r-lg);
-  background: var(--bg);
-}
-
-/* ── Factory index (rail) ── */
+/* ── Step index (rail) ── */
 .factory-index {
   display: flex;
   flex-direction: column;
@@ -311,214 +287,6 @@
   line-height: 1.45;
 }
 
-/* ── Factory map ── */
-.factory-overview-stage {
-  position: absolute;
-  inset: 0;
-  overflow: hidden;
-}
-.factory-overview-scaler {
-  position: absolute;
-  top: 0;
-  left: 0;
-  transform-origin: 0 0;
-  will-change: transform;
-}
-.factory-overview-canvas {
-  position: relative;
-  min-width: max-content;
-  margin: 0;
-}
-.factory-overview-world {
-  position: absolute;
-}
-.factory-overview-workflows {
-  position: absolute;
-  inset: 0;
-  z-index: 2;
-  pointer-events: none;
-  transition: opacity 0.32s var(--ease);
-}
-.factory-overview-workflows.is-expanded {
-  opacity: 1;
-  pointer-events: auto;
-}
-.factory-overview-workflows.is-collapsed {
-  opacity: 0;
-}
-.factory-overview-workflows .uv-wf {
-  pointer-events: auto;
-}
-.factory-overview-workflows.is-collapsed .uv-wf {
-  pointer-events: none;
-}
-.factory-overview-workflow-edges,
-.factory-overview-map-columns {
-  transition: opacity 0.32s var(--ease);
-}
-/* Column titles are only legible once the regions expand. */
-.factory-overview-map-columns.is-hidden {
-  opacity: 0;
-}
-.factory-overview-regions,
-.factory-overview-factories,
-.factory-overview-route-labels {
-  position: absolute;
-  inset: 0;
-  transition: opacity 0.32s var(--ease);
-}
-.factory-overview-regions {
-  z-index: 4;
-  pointer-events: none;
-}
-.factory-overview-regions.is-hidden,
-.factory-overview-factories.is-hidden,
-.factory-overview-route-labels.is-hidden,
-.factory-overview-workflow-edges.is-hidden,
-.factory-overview-factory-edges.is-hidden {
-  opacity: 0;
-  pointer-events: none;
-}
-.factory-overview-regions.is-visible,
-.factory-overview-factories.is-visible,
-.factory-overview-route-labels.is-visible,
-.factory-overview-workflow-edges.is-visible,
-.factory-overview-factory-edges.is-visible {
-  opacity: 1;
-}
-.factory-overview-region {
-  position: absolute;
-  border: 1px dashed color-mix(in oklch, var(--fg-faint) 70%, transparent);
-  border-radius: var(--r-lg);
-  box-shadow: inset 0 0 0 1px color-mix(in oklch, var(--line) 40%, transparent);
-  transition: border-color var(--t-fast) var(--ease);
-}
-.factory-overview-region.is-hot {
-  border-color: var(--accent-mute);
-}
-.factory-overview-region-name,
-.factory-overview-region-meta {
-  position: absolute;
-  top: 14px;
-  font-family: var(--mono);
-  font-size: var(--text-meta);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-}
-.factory-overview-region-name {
-  left: 18px;
-  color: var(--fg);
-}
-.factory-overview-region-enter {
-  pointer-events: auto;
-  border: none;
-  padding: 0;
-  background: none;
-  cursor: pointer;
-  text-decoration: underline;
-  text-underline-offset: 3px;
-}
-.factory-overview-region-enter:hover,
-.factory-overview-region-enter:focus-visible {
-  color: var(--accent);
-}
-.factory-overview-region-meta {
-  right: 18px;
-  color: var(--fg-faint);
-}
-
-/* Screen-space overlay: markers, routes and route counts. */
-.factory-overview-factory-edges {
-  position: absolute;
-  inset: 0;
-  z-index: 5;
-  width: 100%;
-  height: 100%;
-  pointer-events: none;
-  overflow: visible;
-  transition: opacity 0.32s var(--ease);
-}
-.factory-overview-factories {
-  z-index: 6;
-  pointer-events: none;
-}
-.factory-overview-route-labels {
-  z-index: 7;
-  pointer-events: none;
-}
-.factory-overview-factories .uv-wf.factory-node {
-  display: flex;
-  align-items: center;
-  padding: 0 var(--s-3);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-full);
-  background: var(--surface-page);
-  color: var(--fg-soft);
-  pointer-events: auto;
-  box-shadow: var(--shadow-1);
-  /* Markers follow the camera every frame; never animate their position. */
-  transition:
-    border-color var(--t-fast) var(--ease),
-    background-color var(--t-fast) var(--ease),
-    color var(--t-fast) var(--ease),
-    opacity var(--t-base) var(--ease);
-}
-.factory-overview-factories .uv-wf.factory-node:hover,
-.factory-overview-factories .uv-wf.factory-node.lit {
-  border-color: var(--accent-mute);
-  background-image: linear-gradient(
-    var(--color-bg-hover-raised),
-    var(--color-bg-hover-raised)
-  );
-  color: var(--fg);
-  box-shadow: var(--shadow-1);
-}
-
-.factory-overview-factories .uv-wf.factory-node.dim {
-  opacity: 0.5;
-}
-.uv-factory-face {
-  display: flex;
-  flex: 1;
-  align-items: center;
-  gap: var(--s-2);
-  min-width: 0;
-}
-.factory-overview-name {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  font-size: var(--text-secondary);
-  font-weight: 450;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-.factory-overview-meta {
-  flex: none;
-  font-family: var(--mono);
-  font-size: var(--text-meta);
-  color: var(--fg-mute);
-  font-variant-numeric: tabular-nums;
-}
-.factory-marker-live {
-  flex: none;
-  width: 6px;
-  height: 6px;
-  border-radius: 50%;
-  background: var(--accent);
-}
-.factory-overview-empty {
-  display: grid;
-  min-height: 180px;
-  height: 100%;
-  place-items: center;
-  color: var(--fg-faint);
-  font-family: var(--mono);
-  font-size: var(--text-meta);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
-}
-
 .uv-loading,
 .uv-empty {
   position: absolute;
@@ -556,251 +324,7 @@
   will-change: transform;
 }
 
-.uv-board {
-  position: relative;
-}
-.uv-board::before {
-  content: "";
-  position: absolute;
-  inset: 0;
-  background-image: radial-gradient(circle, var(--line) 0.6px, transparent 1px);
-  background-size: 28px 28px;
-  opacity: 0.4;
-  pointer-events: none;
-}
-
-/* layer wrappers */
-.uv-layer {
-  position: absolute;
-  inset: 0;
-  transition: opacity 0.28s var(--ease);
-}
-
-/* ── Workflow card / factory node ── */
-.uv-wf {
-  position: absolute;
-  z-index: 2;
-  border-radius: var(--r-lg);
-  overflow: hidden;
-  cursor: pointer;
-  box-shadow: var(--shadow-1);
-  /* Raised: above the canvas tone in both themes. */
-  background: var(--surface-page);
-  border: 1px solid var(--line-strong);
-  /* A card glides to its new rect when the Map re-lays out. */
-  transition:
-    left 0.66s cubic-bezier(0.66, 0, 0.16, 1),
-    top 0.66s cubic-bezier(0.66, 0, 0.16, 1),
-    width 0.66s cubic-bezier(0.66, 0, 0.16, 1),
-    height 0.66s cubic-bezier(0.66, 0, 0.16, 1),
-    border-color var(--t-fast) var(--ease),
-    box-shadow var(--t-fast) var(--ease),
-    opacity var(--t-fast) var(--ease);
-}
-.uv-wf:hover {
-  border-color: var(--fg-faint);
-  background-image: linear-gradient(
-    var(--color-bg-hover-raised),
-    var(--color-bg-hover-raised)
-  );
-}
-.uv-wf.lit {
-  border-color: var(--accent);
-  box-shadow:
-    var(--shadow-2),
-    0 0 26px var(--accent-glow);
-}
-.uv-wf.dim {
-  opacity: 0.5;
-}
-
-.uv-face {
-  position: absolute;
-  inset: 0;
-  display: flex;
-  flex-direction: column;
-  transition: opacity 0.28s var(--ease);
-}
-
-.al-name {
-  appearance: none;
-  border: 0;
-  background: transparent;
-  padding: 0;
-  cursor: pointer;
-  text-align: left;
-}
-
-/* ── Map face (condensed card) ── */
-.uv-face-map {
-  padding: var(--s-3) var(--s-3h);
-  gap: var(--s-2h);
-}
-.al-card-hd {
-  display: flex;
-  align-items: flex-start;
-  gap: var(--s-2);
-}
-/* "default workflow" badge on a workflow card (both graph + map faces) — pinned
-   to the right of the name, mirrors the inspector's .wfd-badge. */
-.uv-default {
-  flex-shrink: 0;
-  margin-left: auto;
-  font-family: var(--mono);
-  font-size: var(--text-meta);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 0 var(--s-1);
-  border-radius: var(--r-xs);
-  color: var(--accent);
-  background: var(--accent-wash);
-  border: 1px solid color-mix(in oklch, var(--accent) 30%, transparent);
-}
-.uv-final {
-  flex-shrink: 0;
-  font-family: var(--mono);
-  font-size: var(--text-meta);
-  letter-spacing: 0.08em;
-  text-transform: uppercase;
-  padding: 0 var(--s-1);
-  border-radius: var(--r-xs);
-  color: var(--accent);
-  background: var(--accent-wash);
-  border: 1px solid color-mix(in oklch, var(--accent) 30%, transparent);
-}
-.al-name {
-  flex: 1;
-  min-width: 0;
-  font-family: var(--serif);
-  font-style: italic;
-  font-size: var(--text-content);
-  color: var(--fg);
-  letter-spacing: -0.01em;
-  line-height: 1.2;
-  display: -webkit-box;
-  -webkit-line-clamp: 2;
-  -webkit-box-orient: vertical;
-  overflow: hidden;
-}
-.al-steps {
-  flex: 1;
-  display: flex;
-  align-items: center;
-  min-height: 30px;
-}
-.al-meta {
-  display: flex;
-  align-items: center;
-  gap: var(--s-1h);
-  font-family: var(--mono);
-  font-size: var(--text-meta);
-  color: var(--fg-faint);
-  white-space: nowrap;
-  overflow: hidden;
-}
-.al-meta .sep {
-  color: var(--fg-ghost);
-}
-
-/* ── Task-count chips (shared: workflow boxes + step nodes) ──
-   Always-on neutral total badge + a running pill (pulse) shown only while work
-   is moving. Replaces the old binary "live" ember — on a busy system everything
-   reads as active, so we surface the real magnitudes instead. */
-.uv-tc {
-  flex-shrink: 0;
-  margin-left: auto;
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-1);
-}
-.uv-tasks {
-  font-family: var(--mono);
-  font-size: var(--text-meta);
-  color: var(--fg-mute);
-  background: var(--bg-2);
-  border: 1px solid var(--line-strong);
-  border-radius: var(--r-xs);
-  padding: 0 var(--s-1);
-  white-space: nowrap;
-}
-.uv-running {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--s-1);
-  font-family: var(--mono);
-  font-size: var(--text-meta);
-  color: var(--accent);
-  background: var(--accent-wash);
-  border: 1px solid color-mix(in oklch, var(--accent) 32%, transparent);
-  border-radius: var(--r-xs);
-  padding: 0 var(--s-1);
-  white-space: nowrap;
-}
-.uv-running .pulse {
-  width: 5px;
-  height: 5px;
-  border-radius: 50%;
-  background: var(--accent);
-  box-shadow: 0 0 5px var(--accent-glow);
-  /* Atlas activity counts stay still; motion is reserved for the LLM live dot
-     and a human-input gate that is actually waiting. */
-  animation: none;
-}
-/* compact variant on the smaller step nodes */
-.uv-tc-step .uv-tasks,
-.uv-tc-step .uv-running {
-  font-size: var(--text-meta);
-  padding: 0 2px;
-}
-.uv-tc-step .uv-running .pulse {
-  width: 4px;
-  height: 4px;
-  animation: none;
-}
-
-/* step-strip — ribbon: a flush bar of equal-flex per-step segments */
-.al-ribbon {
-  display: flex;
-  gap: 1px;
-  width: 100%;
-  height: 6px;
-  border-radius: var(--r-xs);
-  overflow: hidden;
-}
-.al-ribbon .seg {
-  flex: 1;
-  background: var(--kc);
-  opacity: 0.72;
-}
-
-/* ── Map chrome: column headers, condensed edges, condition chips ── */
-.al-edges {
-  position: absolute;
-  inset: 0;
-  pointer-events: none;
-  z-index: 1;
-  overflow: visible;
-}
-.al-stagehd {
-  position: absolute;
-  z-index: 1;
-  font-family: var(--mono);
-  font-size: var(--text-meta);
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
-  color: var(--fg-faint);
-  display: flex;
-  align-items: center;
-  gap: var(--s-2);
-}
-.al-stagehd .n {
-  color: var(--fg-ghost);
-}
-.al-stagehd .ln {
-  flex: 1;
-  height: 1px;
-  background: var(--line);
-}
+/* ── Condition chips (EdgeLabel) ── */
 .al-cond {
   position: absolute;
   z-index: 4;
@@ -825,29 +349,6 @@
 }
 .al-cond.dim {
   opacity: 0.2;
-}
-
-/* ── Hover traces (the board carries the mode) ──
-   A workflow hover dims the rest mildly rather than blacking it out;
-   inspector edge-hover keeps the full contrast. A workflow hover is quiet: its
-   handoffs keep their in/out colour at resting width with no glow, and
-   connected workflows only tint their name. */
-
-.uv-board.trace-wf .gedge.lit {
-  stroke-width: var(--edge-w);
-  filter: none;
-}
-.uv-board.trace-wf .uv-wf.lit {
-  box-shadow: var(--shadow-1);
-}
-.uv-board.trace-wf .uv-wf.lit:not(:hover) {
-  border-color: var(--line-strong);
-}
-.uv-board.trace-wf .uv-wf.lit .al-name {
-  color: var(--accent);
-}
-.uv-board.trace-wf .al-cond.lit {
-  box-shadow: none;
 }
 
 /* ── Zoom widget ── */
@@ -896,9 +397,15 @@
   padding: var(--s-2h) var(--s-5);
   border-top: 1px solid var(--line);
   background: var(--bg);
-  font-family: var(--mono);
   font-size: var(--text-meta);
-  color: var(--fg-faint);
+  color: var(--fg-mute);
+}
+.uv-legend.is-inline {
+  flex-wrap: wrap;
+  gap: var(--s-1) var(--s-4);
+  padding: 0;
+  border-top: none;
+  background: none;
 }
 .uv-legend .lg-item {
   display: inline-flex;
@@ -915,14 +422,7 @@
 @media (prefers-reduced-motion: reduce) {
   .uv-wf,
   .uv-face,
-  .uv-layer,
-  .factory-overview-workflows,
-  .factory-overview-workflow-edges,
-  .factory-overview-map-columns,
-  .factory-overview-regions,
-  .factory-overview-factories,
-  .factory-overview-route-labels,
-  .factory-overview-factory-edges {
+  .uv-layer {
     transition: none !important;
   }
 }
@@ -1601,8 +1101,8 @@
 }
 
 /* Internal machine Graph shares the Atlas camera controls and docked console. */
-/* The Graph: the level index (one row per element the level draws) beside
-   the machine scene. The index sits on the page background; the scene keeps
+/* The Graph: the step index (one row per step on the canvas) beside the
+   machine scene. The index sits on the page background; the scene keeps
    the canvas. */
 .uv-machine-graph {
   position: absolute;
@@ -1621,15 +1121,10 @@
   border-radius: var(--r-lg);
   background: var(--bg);
 }
-/* Station cards are raised above the canvas (not sunken in light), with a
-   --shadow-1 lift. Step-type hues stay on the parts themselves. */
+/* Parts are raised above the canvas (not sunken in light). Step-type hues
+   stay on the parts themselves. */
 .uv-machine-scene .md-root {
   --md-fill: var(--surface-page);
-}
-.uv-machine-scene
-  :is([data-part-kind="workflow"], [data-part-kind="factory"])
-  .md-box {
-  filter: var(--drop-1);
 }
 /* Hover labels sit on a raised chip, not a near-black block, and never reach
    past the card they name: one line each, above the frame. */
@@ -1638,12 +1133,6 @@
   stroke: var(--line-strong);
   stroke-width: 1px;
   filter: var(--drop-1);
-}
-/* While a part's hover label is up, group headers step back so the two
-   texts never overprint. */
-.uv-machine-scene:has([data-part-labels]) .md-region-header text,
-.uv-machine-scene:has([data-part-labels]) .md-region-header .md-live-count {
-  opacity: 0.15;
 }
 /* Route labels get a halo in the canvas tone so they stay readable where they
    cross a card title. */
@@ -1660,12 +1149,9 @@
   max-width: none;
 }
 .uv-machine-warning {
-  position: absolute;
-  z-index: 5;
-  top: 12px;
-  left: 12px;
-  padding: 12px;
+  padding: var(--s-3);
   background: var(--bg);
+  border-radius: var(--r-md);
 }
 .uv-machine-scene [data-search-dim] {
   opacity: 0.24;
@@ -1680,6 +1166,11 @@
 .uv-machine-scene [data-handoff] .md-wire[data-emphasis="true"] .gedge {
   stroke-width: 4.5;
   stroke-opacity: 1;
+}
+/* A loop back within a workflow is a retry path, not the way work moves on:
+   faint until it is traced, so return lanes don't box in the region. */
+.uv-machine-scene [data-return]:not([data-traced]) .md-wire .gedge {
+  stroke-opacity: 0.35;
 }
 .uv-machine-scene .md-rail-hit {
   cursor: default;
@@ -1713,39 +1204,23 @@
 .uv-machine-scene [data-rail][data-handoff][data-traced] .md-wire .gedge {
   stroke-width: 4.5;
 }
-/* Route labels show only with their route: when a part it touches (or the
-   route itself) is hovered, focused or selected. The layout still reserves
-   their room, so revealing one moves nothing. */
+/* Route labels stay visible as the trace dims the surrounding graph. */
 .uv-machine-scene [data-rail] .md-wire text {
   transition: opacity var(--t-fast, 150ms) var(--ease, ease);
 }
-.uv-machine-scene [data-rail]:not([data-traced]) .md-wire text {
-  opacity: 0;
-}
-/* A station's port labels name the same routes: shown with the station. */
-.uv-machine-scene
-  :is([data-part-kind="workflow"], [data-part-kind="factory"])
-  [data-port]
-  text {
-  transition: opacity var(--t-fast, 150ms) var(--ease, ease);
-}
-.uv-machine-scene
-  :is([data-part-kind="workflow"], [data-part-kind="factory"]):not(
-    [data-traced]
-  )
-  [data-port]
-  text {
-  opacity: 0;
-}
 
-/* A station's parked/active count shows with its hover label: when the
-   station is hovered, focused, traced or selected. */
+/* A part's parked/active count shows with its hover label: when the part
+   is hovered, focused, traced or selected. */
 .uv-machine-scene [data-scene-part] .md-live-count {
   opacity: 0;
   transition: opacity var(--t-fast, 150ms) var(--ease, ease);
 }
-.uv-machine-scene [data-scene-part]:is([data-traced], [data-selected]) .md-live-count,
-.uv-machine-scene [data-scene-part]:has(.md-part:is(:hover, :focus-visible)) .md-live-count {
+.uv-machine-scene
+  [data-scene-part]:is([data-traced], [data-selected])
+  .md-live-count,
+.uv-machine-scene
+  [data-scene-part]:has(.md-part:is(:hover, :focus-visible))
+  .md-live-count {
   opacity: 1;
 }
 
@@ -1822,4 +1297,49 @@
   fill: var(--color-accent);
   stroke: var(--surface-page);
   stroke-width: 2;
+}
+
+/* Canvas overlays stack top-left: the right side stays clear for the
+   connections list and the Changes view, the bottom-left for zoom. */
+.uv-machine-overlays {
+  position: absolute;
+  z-index: 5;
+  top: var(--s-2);
+  left: var(--s-2);
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--s-2);
+  max-width: min(640px, calc(100% - 2 * var(--s-2)));
+}
+.uv-follow {
+  padding: var(--s-2);
+  background: var(--bg-1);
+  border: 1px solid var(--line);
+  border-radius: var(--r-md);
+}
+.uv-follow-controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+.uv-follow-attempt {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+}
+.uv-follow-status {
+  color: var(--fg-mute);
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .uv-taskrun-motion [data-run-state="working"] {
+    animation: atlas-working-card 1.2s ease-in-out infinite alternate;
+  }
+  @keyframes atlas-working-card {
+    to {
+      opacity: 0.6;
+    }
+  }
 }

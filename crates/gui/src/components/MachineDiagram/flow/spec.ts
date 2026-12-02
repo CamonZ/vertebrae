@@ -142,7 +142,7 @@ export interface RailSpec {
 
 /**
  * A boundary drawn around parts (process, network, trust zone, container):
- * a dashed region named in its corner. Auto-layout keeps its parts together
+ * a faint filled tone named in the lane above it. Auto-layout keeps its parts together
  * as one compound node; with hand-given positions it frames them as placed.
  */
 export interface RegionSpec {

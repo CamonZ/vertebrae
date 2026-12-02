@@ -15,19 +15,24 @@ export function AttachmentPanel({
   const attachmentRenderers = useAttachmentRenderers();
   const navigate = useContext(EvidenceNavigationContext);
   const { sessionId, turnId, assignedRoot } = useContext(ReferenceContext);
-  const openSource: typeof navigate = navigate && ((location) => {
-    if (sessionId && turnId) {
-      navigate(location, {
-        root: assignedRoot,
-        history: { sessionId, turnId },
-      });
-    } else {
-      navigate(location);
-    }
-  });
+  const openSource: typeof navigate =
+    navigate &&
+    ((location) => {
+      if (sessionId && turnId) {
+        navigate(location, {
+          root: assignedRoot,
+          history: { sessionId, turnId },
+        });
+      } else {
+        navigate(location);
+      }
+    });
   if (!attachments.length) return null;
   return (
-    <ul aria-label={label} className="mt-2 flex min-w-0 flex-col gap-2 text-secondary">
+    <ul
+      aria-label={label}
+      className="mt-2 flex min-w-0 flex-col gap-2 text-secondary"
+    >
       {attachments.map((a, i) => (
         <li
           key={a.id ?? `${a.kind}:${i}`}

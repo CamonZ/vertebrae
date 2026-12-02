@@ -1,27 +1,41 @@
 /**
- * Step-strip — the inline reduction of a workflow's step sequence shown on the
- * MAP face of a condensed workflow card. The full `shape` (an ordered list of
- * step `Kind`s) is rendered as a "ribbon": a flush bar of equal-flex coloured
- * segments, one per step — a compact "barcode" of the pipeline's kind mix.
- *
- * Colour is entirely class-driven off the `k-<kind>` token carrier (palette in
- * src/index.css) — this component never inlines a hue.
- *
- * Ported from docs/design/workflow-views.jsx (StepStrip, ribbon mode).
+ * A workflow's steps in order, one small square per step coloured by step
+ * type (never by name). Each square names its step and type on hover, and
+ * the strip's accessible name lists them all, so colour is never the only
+ * signal. Long workflows stop at `STRIP_CAP` squares plus "+N".
  */
-import type { Kind } from "./layout/types";
+import type { PipelineWorkflow } from "../../bindings";
+import { kindFor } from "./adapter/buildAtlasModel";
+import { KIND_LABELS } from "./stepKinds";
+import "./StepStrip.css";
 
-export interface StepStripProps {
-  /** The workflow's step kinds, in order. */
-  shape: Kind[];
-}
+/** Steps drawn before the rest collapse into "+N". */
+export const STRIP_CAP = 14;
 
-export function StepStrip({ shape }: StepStripProps) {
+export function StepStrip({ workflow }: { workflow: PipelineWorkflow }) {
+  const steps = [...workflow.workflow_steps].sort(
+    (a, b) => a.step_order - b.step_order
+  );
+  const named = steps.map(
+    (step, index) =>
+      `${index + 1} · ${step.name} · ${KIND_LABELS[kindFor(step)]}`
+  );
+  const shown = steps.slice(0, STRIP_CAP);
+  const rest = steps.length - shown.length;
   return (
-    <div className="al-ribbon" data-testid="step-strip-ribbon">
-      {shape.map((k, i) => (
-        <span key={i} className={"seg k-" + k} />
+    <span
+      className="uv-step-strip"
+      role="img"
+      aria-label={`${steps.length} ${steps.length === 1 ? "step" : "steps"}: ${named.join(", ")}`}
+    >
+      {shown.map((step, index) => (
+        <span
+          key={step.id}
+          className={"k-" + kindFor(step)}
+          title={named[index]}
+        />
       ))}
-    </div>
+      {rest > 0 && <em title={named.slice(STRIP_CAP).join("\n")}>+{rest}</em>}
+    </span>
   );
 }

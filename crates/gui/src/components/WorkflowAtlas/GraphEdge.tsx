@@ -45,7 +45,7 @@ export interface GraphEdgeProps {
 function defaultMarker(
   kind: GraphEdgeKind,
   state: GraphEdgeState,
-  back: boolean,
+  back: boolean
 ): string {
   if (state === "lit" && back) return "url(#ge-arrow-back)";
   if (kind === "loop") return "url(#ge-loop)";

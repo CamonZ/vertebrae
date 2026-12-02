@@ -74,6 +74,8 @@ async fn gui_on_pipeline_view(world: &mut GuiWorld) {
     navigate_to(world, "/design", "nav-pipeline").await;
 }
 
+/// The factories page is the picker: open the factory's card. Inside a
+/// factory, switch with the header's factory dropdown.
 #[given(expr = "I select factory {string}")]
 #[when(expr = "I select factory {string}")]
 async fn select_factory(world: &mut GuiWorld, factory: String) {
@@ -83,17 +85,51 @@ async fn select_factory(world: &mut GuiWorld, factory: String) {
         .expect("WebDriver session not initialized")
         .clone();
     let client = wd.lock().await;
+    let card = format!("[data-testid=\"factory-card-{factory}\"] .uv-factories-open");
     let value = if factory == "No Factory" {
         "__no_factory__"
     } else {
         factory.as_str()
     };
-    gui_acceptance::select_when_ready(
-        &client,
-        Locator::Css("[data-testid='atlas-factory-filter-select']"),
-        value,
+    // The root page lists factories as cards; inside a factory the header
+    // dropdown picks another. Re-check both each pass: leaving a factory
+    // (for example after its last workflow is renamed out of it) swaps the
+    // dropdown for the cards mid-step.
+    gui_acceptance::wait_until(
+        &format!("factory '{factory}' to open"),
+        std::time::Duration::from_secs(15),
+        || async {
+            let attempt: Result<bool, fantoccini::error::CmdError> = async {
+                if let Some(open) = client
+                    .find_all(Locator::Css(&card))
+                    .await?
+                    .into_iter()
+                    .next()
+                {
+                    open.click().await?;
+                    return Ok(true);
+                }
+                if client
+                    .find_all(Locator::Css("[data-testid='atlas-factory-filter-select']"))
+                    .await?
+                    .is_empty()
+                {
+                    return Ok(false);
+                }
+                gui_acceptance::try_select(
+                    &client,
+                    Locator::Css("[data-testid='atlas-factory-filter-select']"),
+                    value,
+                )
+                .await
+            }
+            .await;
+            // Stale or covered elements are expected while the page swaps.
+            Ok(attempt.unwrap_or(false))
+        },
     )
-    .await;
+    .await
+    .unwrap_or_else(|error| panic!("{error}"));
 
     world
         .screenshot(&client, &format!("after-select-factory-{factory}"))
@@ -1246,14 +1282,19 @@ async fn open_workflow_in_graph(world: &mut GuiWorld, workflow: String) {
         .send_keys("\u{E007}")
         .await
         .unwrap_or_else(|_| panic!("failed to press Enter on workflow station '{workflow}'"));
-    client
-        .wait()
-        .at_most(std::time::Duration::from_secs(10))
-        .for_element(Locator::Css(
-            "[data-testid='atlas-graph'][data-level='steps']",
-        ))
+    // An opened workflow is drawn as a region of its steps, not a station.
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    while client
+        .find_all(Locator::Css(&css))
         .await
-        .unwrap_or_else(|_| panic!("workflow '{workflow}' did not open its steps"));
+        .is_ok_and(|found| !found.is_empty())
+    {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "workflow '{workflow}' did not open its steps"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+    }
     world
         .screenshot(&client, &format!("after-open-workflow-{workflow}"))
         .await;
@@ -1529,15 +1570,18 @@ async fn press_key(world: &mut GuiWorld, key_name: String) {
         other => panic!("unsupported key name '{}'", other),
     };
 
-    let active = client
-        .active_element()
-        .await
-        .unwrap_or_else(|_| panic!("failed to get active element to press key '{}'", key_name));
-
-    active
-        .send_keys(key)
-        .await
-        .unwrap_or_else(|_| panic!("failed to send key '{}' to active element", key_name));
+    // A control that just unmounted (a Save button, say) can still be the
+    // reported focus for a moment; re-read focus until a live element takes it.
+    gui_acceptance::wait_until(
+        &format!("key '{key_name}' sent to the active element"),
+        std::time::Duration::from_secs(5),
+        || async {
+            let active = client.active_element().await.map_err(|e| e.to_string())?;
+            Ok(active.send_keys(key).await.is_ok())
+        },
+    )
+    .await
+    .unwrap_or_else(|error| panic!("failed to send key '{key_name}': {error}"));
 
     world
         .screenshot(&client, &format!("after-key-{key_name}"))

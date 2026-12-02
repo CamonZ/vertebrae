@@ -1,8 +1,8 @@
 /**
  * factory station layout (catalogue v2.2 "factory", Props and layout): the
  * workflow station one level up. `workflows` (the step count of each
- * workflow, in factory order, 1–20), `inbound` and `outbound` (the Atlas
- * factory routes, `factoryOverviewModel.ts` factoryRoutes from/to) derive
+ * workflow, in factory order, 1–20), `inbound` and `outbound` (the
+ * factories it exchanges work with) derive
  * the frame, one workflow mark per workflow, the in and out ports (at most
  * four a side, bundled past that as on the workflow station), the status
  * anchor and one stage per mark. Shared by the gallery part and the flow

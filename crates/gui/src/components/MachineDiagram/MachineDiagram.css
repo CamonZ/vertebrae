@@ -120,11 +120,28 @@
   stroke-dasharray: 4 5;
 }
 
-/* Regions: a dashed frame means a region (VL-01), never a colour. */
-.md-region rect {
-  stroke: var(--md-edge);
-  stroke-width: 2;
-  stroke-dasharray: 8 8;
+/* Regions: a faint filled tone means a region (VL-01), never a line or a
+   hue — dashes are reserved for handoffs (UI-06), and tone comes before line
+   (UI-05). The name sits in the lane above the tone. */
+.md-region-frame {
+  fill: var(--color-bg-hover);
+  stroke: none;
+  transition: fill var(--t-fast, 150ms) var(--ease, ease);
+}
+/* The name labels the tone, so pointing at it answers on the tone: one step
+   up on hover or trace, accent only for the selection (UI-04). No box is
+   drawn around the name itself. */
+.md-region:has(.md-region-header:hover) .md-region-frame,
+.md-region[data-traced] .md-region-frame {
+  fill: var(--color-bg-hover-raised);
+}
+.md-region:has(.md-region-header[data-selected]) .md-region-frame {
+  fill: var(--color-accent-glow);
+}
+@media (prefers-reduced-motion: reduce) {
+  .md-region-frame {
+    transition: none;
+  }
 }
 
 .md-viewport {
@@ -226,15 +243,10 @@
   cursor: pointer;
   outline: none;
 }
+/* An invisible hit target; only keyboard focus draws on it. */
 .md-region .md-header-hit {
-  fill: var(--md-fill);
-  stroke: transparent;
-  stroke-dasharray: none;
-}
-.md-region-header:hover .md-header-hit,
-.md-region-header[data-selected] .md-header-hit,
-.md-region[data-traced] .md-header-hit {
-  stroke: var(--color-accent);
+  fill: transparent;
+  stroke: none;
 }
 .md-region-header:focus-visible .md-header-hit {
   stroke: var(--focus-edge);

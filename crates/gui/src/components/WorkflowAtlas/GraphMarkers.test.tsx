@@ -32,14 +32,14 @@ describe("GraphMarkers", () => {
     // state carries an explicit, visible token fill instead.
     expect(container.querySelector("#ge-arrow path")).toHaveAttribute(
       "fill",
-      "var(--fg-mute)",
+      "var(--fg-mute)"
     );
     expect(container.querySelector("#ge-arrow-lit path")).toHaveAttribute(
       "fill",
-      "var(--edge-color-lit)",
+      "var(--edge-color-lit)"
     );
     expect(
-      container.querySelector("#ge-arrow path")?.getAttribute("fill"),
+      container.querySelector("#ge-arrow path")?.getAttribute("fill")
     ).not.toBe("context-stroke");
   });
 

@@ -1,0 +1,19 @@
+/* A workflow's step strip: hue means step type only. */
+.uv-step-strip {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+}
+.uv-step-strip > span {
+  width: var(--s-2);
+  height: var(--s-2);
+  border-radius: var(--r-xs);
+  background: var(--kc);
+}
+.uv-step-strip > em {
+  margin-left: var(--s-1);
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+  font-style: normal;
+  color: var(--fg-mute);
+}

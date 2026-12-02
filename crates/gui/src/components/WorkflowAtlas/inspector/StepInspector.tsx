@@ -670,7 +670,9 @@ function StepInspectorContent({
                 }
               >
                 {Object.entries(STEP_HARNESS_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
+                  <option key={value} value={value}>
+                    {label}
+                  </option>
                 ))}
               </select>
             </label>
@@ -705,17 +707,22 @@ function StepInspectorContent({
               </label>
               {harness === "acp" ? (
                 <AcpStepProviderFields
-                  provider={acpProvider} model={modelValue}
-                  onProvider={(id) => { setAcpProvider(id); setModelValue(""); }}
-                  onModel={setModelValue} />
-              ) : (
-              <label>
-                Model
-                <input
-                  value={modelValue}
-                  onChange={(e) => setModelValue(e.target.value)}
+                  provider={acpProvider}
+                  model={modelValue}
+                  onProvider={(id) => {
+                    setAcpProvider(id);
+                    setModelValue("");
+                  }}
+                  onModel={setModelValue}
                 />
-              </label>
+              ) : (
+                <label>
+                  Model
+                  <input
+                    value={modelValue}
+                    onChange={(e) => setModelValue(e.target.value)}
+                  />
+                </label>
               )}
             </>
           ) : null}

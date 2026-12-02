@@ -4,7 +4,7 @@ import {
   FlowScene,
   type FlowSceneProps,
 } from "../../MachineDiagram/flow/FlowDiagram";
-import type { AtlasLevelTarget, AtlasMachineFlow } from "./buildMachineFlow";
+import type { AtlasMachineFlow } from "./buildMachineFlow";
 import { ConnectionsPanel } from "./ConnectionsPanel";
 import { useAtlasPresentation } from "./useAtlasPresentation";
 
@@ -18,8 +18,8 @@ export function AtlasMachineScene({
   onTrace,
   ...scene
 }: Omit<FlowSceneProps, "interaction" | "presentation"> & {
-  /** Opens the level a station or stub leads to. */
-  onOpen?: (target: AtlasLevelTarget) => void;
+  /** Expands the outside workflow a handoff stub names. */
+  onOpen?: (workflowId: string) => void;
   model: AtlasMachineFlow;
   query?: string;
   /** Where the connections list of a hovered element goes (outside the camera). */

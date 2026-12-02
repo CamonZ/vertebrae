@@ -180,12 +180,17 @@ export function WorkflowInspector({
             newType === "structured_inference"
               ? structuredConfig
               : acp
-                ? { agent_config: { provider: acpProvider.trim(), model: acpModel.trim() || null } }
+                ? {
+                    agent_config: {
+                      provider: acpProvider.trim(),
+                      model: acpModel.trim() || null,
+                    },
+                  }
                 : newType === "llm_inference" ||
-                  newType === "route" ||
-                  newType === "wait_children"
-                ? {}
-                : null,
+                    newType === "route" ||
+                    newType === "wait_children"
+                  ? {}
+                  : null,
           order: wf.stepIds.length,
           transitions_to: transition ? [transition] : [],
           step_type: newType,
@@ -421,15 +426,22 @@ export function WorkflowInspector({
                 >
                   <option value="">Use Sacrum default</option>
                   {Object.entries(STEP_HARNESS_LABELS).map(([value, label]) => (
-                  <option key={value} value={value}>{label}</option>
-                ))}
+                    <option key={value} value={value}>
+                      {label}
+                    </option>
+                  ))}
                 </select>
               </label>
               {newType === "llm_inference" && newHarness === "acp" && (
                 <AcpStepProviderFields
-                  provider={acpProvider} model={acpModel}
-                  onProvider={(id) => { setAcpProvider(id); setAcpModel(""); }}
-                  onModel={setAcpModel} />
+                  provider={acpProvider}
+                  model={acpModel}
+                  onProvider={(id) => {
+                    setAcpProvider(id);
+                    setAcpModel("");
+                  }}
+                  onModel={setAcpModel}
+                />
               )}
               {newType === "structured_inference" ? (
                 <StructuredInferenceQuestions

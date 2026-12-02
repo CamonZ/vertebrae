@@ -55,7 +55,11 @@ describe("GraphEdge", () => {
     });
 
     it("lit state adds .lit", () => {
-      const path = renderEdge({ d: "M0,0 L1,1", kind: "handoff", state: "lit" });
+      const path = renderEdge({
+        d: "M0,0 L1,1",
+        kind: "handoff",
+        state: "lit",
+      });
       expect(path).toHaveClass("k-handoff");
       expect(path).toHaveClass("lit");
     });
@@ -95,7 +99,12 @@ describe("GraphEdge", () => {
 
     it("a lit back edge uses the white #ge-arrow-back marker (over loop/lit)", () => {
       expect(
-        renderEdge({ d: "M0,0 L1,1", kind: "handoff", state: "lit", back: true })
+        renderEdge({
+          d: "M0,0 L1,1",
+          kind: "handoff",
+          state: "lit",
+          back: true,
+        })
       ).toHaveAttribute("marker-end", "url(#ge-arrow-back)");
       // back wins even for loop edges when lit
       expect(
@@ -108,7 +117,12 @@ describe("GraphEdge", () => {
         renderEdge({ d: "M0,0 L1,1", kind: "loop", back: true })
       ).toHaveAttribute("marker-end", "url(#ge-loop)");
       expect(
-        renderEdge({ d: "M0,0 L1,1", kind: "handoff", state: "dim", back: true })
+        renderEdge({
+          d: "M0,0 L1,1",
+          kind: "handoff",
+          state: "dim",
+          back: true,
+        })
       ).toHaveAttribute("marker-end", "url(#ge-arrow-dim)");
     });
 

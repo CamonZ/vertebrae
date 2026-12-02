@@ -2,8 +2,7 @@ import { act, render } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { PipelineSummary, PipelineWorkflow } from "../../../bindings";
 import type { DiagramTimeline } from "../../MachineDiagram/flow/compile";
-import { buildAtlasLevel, type AtlasGraphLevel } from "./atlasLevels";
-import { machineId } from "./buildMachineFlow";
+import { buildMachineFlow, machineId } from "./buildMachineFlow";
 import { step, workflow } from "./machineFlow.fixture";
 import { TaskRunMotion } from "./TaskRunMotion";
 import {
@@ -45,71 +44,36 @@ const PROJECT: PipelineSummary = {
   ],
 };
 
-const LEVELS: Record<string, AtlasGraphLevel> = {
-  factories: { kind: "factories" },
-  workflows: { kind: "workflows", factory: "Dev" },
-  steps: { kind: "steps", factory: "Dev", workflowId: "build" },
-};
-const model = (level: AtlasGraphLevel) =>
-  buildAtlasLevel(PROJECT, new Map(), level);
+/** The canvas with `ids` drawn; the rest of the project is its context. */
+const canvas = (...ids: string[]) =>
+  buildMachineFlow(
+    { workflows: PROJECT.workflows.filter((w) => ids.includes(w.id)) },
+    new Map(),
+    "",
+    PROJECT
+  );
 
 describe("railForMove", () => {
-  it("finds the rail a move travels at each level", () => {
-    // Between factories: only a move across factories travels.
-    expect(
-      railForMove(
-        PROJECT,
-        LEVELS.factories,
-        model(LEVELS.factories),
-        "done",
-        "pack"
-      )
-    ).toBe(machineId("factory-route", "Dev", "Ops"));
-    expect(
-      railForMove(
-        PROJECT,
-        LEVELS.factories,
-        model(LEVELS.factories),
-        "done",
-        "look"
-      )
-    ).toBeNull();
-    // Inside a factory: the handoff rail, or the stub naming another factory.
-    const inFactory = model(LEVELS.workflows);
-    const toReview = railForMove(
-      PROJECT,
-      LEVELS.workflows,
-      inFactory,
-      "done",
-      "look"
+  it("finds the rail a move travels on the canvas", () => {
+    const build = canvas("build");
+    // A step move travels its step transition.
+    expect(railForMove(PROJECT, build, "plan", "code")).toBe(
+      machineId("transition", "build", "plan", "code")
     );
-    expect(inFactory.transitions.get(toReview!)).toMatchObject({
+    // A move into an outside workflow travels the handoff to its stub.
+    expect(railForMove(PROJECT, build, "done", "pack")).toBe(
+      machineId("handoff", "build->ship")
+    );
+    expect(railForMove(PROJECT, build, null, "code")).toBeNull();
+    // With both workflows drawn, the handoff joins their regions.
+    const both = canvas("build", "review");
+    const toReview = railForMove(PROJECT, both, "done", "look");
+    expect(both.transitions.get(toReview!)).toMatchObject({
       workflowId: "build",
       targetWorkflowId: "review",
     });
-    const toShip = railForMove(
-      PROJECT,
-      LEVELS.workflows,
-      inFactory,
-      "done",
-      "pack"
-    );
-    expect(inFactory.spec.rails?.find((r) => r.id === toShip)?.to).toBe(
-      `${machineId("stub", "out", "build", "Ops")}.in`
-    );
-    // A step move inside a workflow stays inside its station.
-    expect(
-      railForMove(PROJECT, LEVELS.workflows, inFactory, "plan", "code")
-    ).toBeNull();
-    // Inside a workflow: the step transition, or the handoff to the stub.
-    const steps = model(LEVELS.steps);
-    expect(railForMove(PROJECT, LEVELS.steps, steps, "plan", "code")).toBe(
-      machineId("transition", "build", "plan", "code")
-    );
-    expect(railForMove(PROJECT, LEVELS.steps, steps, "done", "pack")).toBe(
-      machineId("handoff", "build->ship")
-    );
-    expect(railForMove(PROJECT, LEVELS.steps, steps, null, "code")).toBeNull();
+    // A move between workflows the canvas does not connect draws nothing.
+    expect(railForMove(PROJECT, both, "look", "pack")).toBeNull();
   });
 
   it("walks a polyline by length", () => {
@@ -126,8 +90,7 @@ describe("railForMove", () => {
 });
 
 describe("TaskRunMotion", () => {
-  const level = LEVELS.steps;
-  const m = model(level);
+  const m = canvas("build");
   const rail = machineId("transition", "build", "plan", "code");
   const diagram = {
     width: 400,
@@ -180,7 +143,6 @@ describe("TaskRunMotion", () => {
     const v = render(
       <TaskRunMotion
         summary={PROJECT}
-        level={level}
         model={m}
         diagram={diagram}
         source={source}
@@ -189,7 +151,7 @@ describe("TaskRunMotion", () => {
     );
     expect(window.requestAnimationFrame).not.toHaveBeenCalled();
     expect(v.container.querySelector("svg")).toBeNull();
-    // A move the level does not draw starts nothing either.
+    // A move the canvas does not draw starts nothing either.
     move("look", "ok");
     expect(window.requestAnimationFrame).not.toHaveBeenCalled();
   });
@@ -198,7 +160,6 @@ describe("TaskRunMotion", () => {
     const v = render(
       <TaskRunMotion
         summary={PROJECT}
-        level={level}
         model={m}
         diagram={diagram}
         source={source}
@@ -221,7 +182,6 @@ describe("TaskRunMotion", () => {
     const v = render(
       <TaskRunMotion
         summary={PROJECT}
-        level={level}
         model={m}
         diagram={diagram}
         source={source}
@@ -238,7 +198,6 @@ describe("TaskRunMotion", () => {
       const v = render(
         <TaskRunMotion
           summary={PROJECT}
-          level={level}
           model={m}
           diagram={diagram}
           source={source}

@@ -12,7 +12,7 @@
 import type { LevelLayout } from "./compile";
 
 /** Bump when layout output changes without a new build (rare: dev servers). */
-export const LAYOUT_ENGINE_VERSION = 2;
+export const LAYOUT_ENGINE_VERSION = 5;
 
 declare const __FLOW_LAYOUT_BUILD__: string | undefined;
 

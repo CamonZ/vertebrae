@@ -63,6 +63,8 @@ export interface UsePanZoomResult {
   zoomIn: () => void;
   /** Zoom out around the container center. */
   zoomOut: () => void;
+  /** Bring an off-screen run marker into view at the current zoom. */
+  reveal: (x: number, y: number) => void;
   /** Reset to identity transform. */
   reset: () => void;
 }
@@ -232,6 +234,27 @@ export function usePanZoom(
         moved.current = false;
         autofit();
       },
+      reveal: (worldX: number, worldY: number) => {
+        const viewport = ref.current;
+        if (!viewport) return;
+        const { s: scale, x, y } = tref.current;
+        const screenX = worldX * scale + x;
+        const screenY = worldY * scale + y;
+        const margin = 24;
+        const visible =
+          screenX >= margin &&
+          screenX <= viewport.clientWidth - margin &&
+          screenY >= margin &&
+          screenY <= viewport.clientHeight - margin;
+        if (visible) return;
+
+        moved.current = true;
+        setT({
+          s: scale,
+          x: viewport.clientWidth / 2 - worldX * scale,
+          y: viewport.clientHeight / 2 - worldY * scale,
+        });
+      },
       zoomIn: () => zoomCenter(ZOOM_STEP),
       zoomOut: () => zoomCenter(1 / ZOOM_STEP),
       reset: () => {
@@ -261,6 +284,7 @@ export function usePanZoom(
     y: t.y,
     userControlled: moved.current,
     fit: api.fit,
+    reveal: api.reveal,
     zoomIn: api.zoomIn,
     zoomOut: api.zoomOut,
     reset: api.reset,

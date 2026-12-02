@@ -15,13 +15,28 @@ export interface ZoomWidgetProps {
 export function ZoomWidget({ onZoomIn, onZoomOut, onFit }: ZoomWidgetProps) {
   return (
     <div className="uv-zoom" data-no-pan>
-      <button type="button" onClick={onZoomIn} title="Zoom in" aria-label="Zoom in">
+      <button
+        type="button"
+        onClick={onZoomIn}
+        title="Zoom in"
+        aria-label="Zoom in"
+      >
         ＋
       </button>
-      <button type="button" onClick={onZoomOut} title="Zoom out" aria-label="Zoom out">
+      <button
+        type="button"
+        onClick={onZoomOut}
+        title="Zoom out"
+        aria-label="Zoom out"
+      >
         −
       </button>
-      <button type="button" onClick={onFit} title="Fit" aria-label="Fit to view">
+      <button
+        type="button"
+        onClick={onFit}
+        title="Fit"
+        aria-label="Fit to view"
+      >
         ⊡
       </button>
     </div>

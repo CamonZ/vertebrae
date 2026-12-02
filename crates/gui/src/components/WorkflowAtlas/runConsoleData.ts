@@ -48,7 +48,6 @@ export function splitRunConsole(
   tasks: Task[],
   activeByTaskId: ReadonlyMap<string, TaskRun>
 ): RunConsoleSplit {
-
   const running: RunConsoleRow[] = [];
   const ready: RunConsoleRow[] = [];
 
@@ -83,7 +82,7 @@ export function splitRunConsole(
 export function miniPipeline(
   task: Task,
   summary: PipelineSummary | null,
-  isRunning = false,
+  isRunning = false
 ): PipelineSegment[] {
   if (!summary || !task.workflow_id) return [];
   const wf = summary.workflows.find((w) => w.id === task.workflow_id);
@@ -123,7 +122,7 @@ export function formatElapsed(ms: number): string {
 /** Elapsed runtime since an ISO start, relative to `now` (ms epoch). Null-safe. */
 export function runtimeSince(
   startedAt: string | null,
-  now: number,
+  now: number
 ): string | null {
   if (!startedAt) return null;
   const start = Date.parse(startedAt);

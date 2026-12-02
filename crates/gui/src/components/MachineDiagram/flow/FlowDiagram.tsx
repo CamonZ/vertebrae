@@ -20,12 +20,22 @@ import { MachinePart } from "../MachinePart";
 import { Wire } from "../Rail";
 import { RailCards } from "../RailCards";
 import { SvgText } from "../SvgText";
-import type { DiagramPart, DiagramRail, DiagramTimeline } from "./compile";
+import type {
+  DiagramPart,
+  DiagramRail,
+  DiagramRegion,
+  DiagramTimeline,
+} from "./compile";
 import { useFlowDrawings } from "./drawings";
 import { useReducedMotion } from "../useReducedMotion";
 import { hoverPreview, usePreviewClock } from "./hoverPreview";
 import { DrillMark } from "./DrillMark";
-import { CROSS_LABEL_SIZE, nameLabelLocal, regionLabelAt } from "./extent";
+import {
+  CROSS_LABEL_SIZE,
+  nameLabelLocal,
+  regionFrame,
+  regionLabelAt,
+} from "./extent";
 import { route, routePath } from "../route";
 import { FlowBand } from "./FlowBand";
 import {
@@ -176,14 +186,7 @@ export const FlowScene = memo(function FlowScene({
               data-search-dim={presentation?.dimmed?.has(g.id) || undefined}
               data-traced={presentation?.traced?.has(g.id) || undefined}
             >
-              <rect
-                x={g.x}
-                y={g.y}
-                width={g.width}
-                height={g.height}
-                rx={18}
-                fill="none"
-              />
+              <RegionFrame region={g} />
               {presentation ? (
                 <RegionHeader region={g} presentation={presentation} />
               ) : (
@@ -324,6 +327,7 @@ function RailWire({
       data-rail={r.id}
       data-search-dim={presentation?.dimmed?.has(r.id) || undefined}
       data-handoff={handoff || undefined}
+      data-return={presentation?.returns?.has(r.id) || undefined}
       data-traced={presentation?.rails?.has(r.id) || undefined}
       data-flow={presentation?.flow?.get(r.id)}
     >
@@ -489,5 +493,20 @@ function PartView({
         </MachinePart>
       </g>
     </PartContext.Provider>
+  );
+}
+
+/** A region's filled tone; its name sits in the lane above it. */
+function RegionFrame({ region }: { region: DiagramRegion }) {
+  const f = regionFrame(region);
+  return (
+    <rect
+      className="md-region-frame"
+      x={f.x0}
+      y={f.y0}
+      width={f.x1 - f.x0}
+      height={f.y1 - f.y0}
+      rx={18}
+    />
   );
 }

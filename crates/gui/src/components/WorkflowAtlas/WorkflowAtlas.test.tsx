@@ -13,23 +13,18 @@ import type {
   PipelineSummary,
   PipelineWorkflow,
 } from "../../bindings";
-import { buildAtlasModel } from "./adapter/buildAtlasModel";
 import { usePanelLayoutStore } from "../../stores/panelLayoutStore";
 import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { useFactoryFilterStore } from "../../stores/factoryFilterStore";
 import { GlobalEntityPanelHost } from "../GlobalEntityPanelHost";
-import { WorkflowAtlas, layoutKey } from "./WorkflowAtlas";
+import { WorkflowAtlas } from "./WorkflowAtlas";
 import { chooseDropdownValue } from "../../test/dropdown";
 
 /* ── mocks ─────────────────────────────────────────────────────────
-   The Graph renders through the real shared machine-flow compiler and layout
+   The canvas renders through the real shared machine-flow compiler and layout
    (jsdom exercises the layout client's documented non-browser fallback).
    `usePipelineSummary` is mocked per-test to drive loading / empty / error /
-   ready states. The background warm-up has its own tests. */
-
-vi.mock("./adapter/useAtlasLayoutWarmup", () => ({
-  useAtlasLayoutWarmup: () => undefined,
-}));
+   ready states. */
 
 // The Run Console owns its own task feed (listReady + realtime events) and is
 // covered by RunConsole.test.tsx. Stub it here so the atlas-canvas tests don't
@@ -246,6 +241,15 @@ const OVERVIEW_FIXTURE: PipelineSummary = {
   ],
 };
 
+/** Open a factory the way the root page offers it: from its card. */
+function openFactoryCard(name: string) {
+  fireEvent.click(
+    within(screen.getByTestId(`factory-card-${name}`)).getByRole("button", {
+      name: new RegExp(`^${name}`),
+    })
+  );
+}
+
 afterEach(() => {
   vi.clearAllMocks();
   useEntityPanelStore.getState().reset();
@@ -261,39 +265,31 @@ function renderAtlasWithEntityHost() {
   );
 }
 
-/** Workflow names drawn as region headers in the shared Graph scene. */
+/** Workflow names drawn as region headers (step level) on the canvas. */
 function regionNames(): string[] {
   return Array.from(document.querySelectorAll("[data-region-header]")).map(
     (header) => (header.getAttribute("aria-label") ?? "").split(". ")[0]
   );
 }
 
-/** The scoped shared Graph (a factory's workflows), once laid out. */
-function findScopedGraph() {
-  return screen.findByLabelText("Factory workflow graph");
+/** Workflow names drawn as stations (collapsed) on the factory canvas. */
+function stationNames(): string[] {
+  return Array.from(
+    document.querySelectorAll<HTMLElement>('[data-testid^="workflow-station-"]')
+  ).map((station) => station.dataset.testid!.slice("workflow-station-".length));
 }
 
-/** The between-factories Graph, once laid out. */
-function findFactoryGraph() {
-  return screen.findByLabelText("Factory graph");
-}
-
-/** The steps Graph of one workflow, once laid out. */
-function findStepGraph() {
+function findStepCanvas() {
   return screen.findByLabelText("Workflow step graph");
 }
 
-/** Names of the stations drawn at the current level, by test id prefix. */
-function stationNames(prefix: "workflow" | "factory" = "workflow"): string[] {
-  return Array.from(
-    document.querySelectorAll(`[data-testid^='${prefix}-station-']`)
-  ).map((el) => el.getAttribute("data-testid")!.slice(prefix.length + 9));
+function findFactoryCanvas() {
+  return screen.findByLabelText("Factory flow");
 }
 
-function breadcrumbText(): string {
-  return (
-    screen.getByRole("navigation", { name: "Breadcrumb" }).textContent ?? ""
-  );
+/** Shows or hides a workflow's steps from the list beside the canvas. */
+function toggleSteps(name: string) {
+  fireEvent.click(screen.getByTestId(`atlas-workflow-row-${name}`));
 }
 
 /** The interactive part inside a station or stub, by test id. */
@@ -303,44 +299,6 @@ function partByTestId(testId: string): Element {
 
 /* ── tests ─────────────────────────────────────────────────────── */
 
-describe("layoutKey", () => {
-  it("is stable across pipeline_counts churn", () => {
-    const a = buildAtlasModel(FIXTURE);
-    const bumped: PipelineSummary = {
-      workflows: FIXTURE.workflows.map((w) => ({
-        ...w,
-        workflow_steps: w.workflow_steps.map((s) => ({
-          ...s,
-          pipeline_counts: {
-            ...s.pipeline_counts,
-            active: s.pipeline_counts.active + 5,
-          },
-        })),
-      })),
-    };
-    const b = buildAtlasModel(bumped);
-    expect(layoutKey(a)).toBe(layoutKey(b));
-  });
-
-  it("changes when a step kind changes", () => {
-    const a = buildAtlasModel(FIXTURE);
-    const retyped: PipelineSummary = {
-      workflows: FIXTURE.workflows.map((w, i) =>
-        i === 0
-          ? {
-              ...w,
-              workflow_steps: w.workflow_steps.map((s) =>
-                s.id === "s2" ? { ...s, step_type: "route" } : s
-              ),
-            }
-          : w
-      ),
-    };
-    const b = buildAtlasModel(retyped);
-    expect(layoutKey(a)).not.toBe(layoutKey(b));
-  });
-});
-
 describe("WorkflowAtlas", () => {
   it("shows the loading state before the summary resolves", () => {
     mockSummary.mockReturnValue({
@@ -349,7 +307,7 @@ describe("WorkflowAtlas", () => {
       error: null,
     });
     renderAtlasWithEntityHost();
-    expect(screen.getByText(/laying out workflow graph/i)).toBeInTheDocument();
+    expect(screen.getByText(/loading workflows/i)).toBeInTheDocument();
   });
 
   it("renders the empty state when there are no workflows", async () => {
@@ -360,7 +318,7 @@ describe("WorkflowAtlas", () => {
     });
     render(<WorkflowAtlas />);
     expect(
-      await screen.findByText(/no factories configured/i)
+      await screen.findByText(/no workflows configured/i)
     ).toBeInTheDocument();
   });
 
@@ -373,14 +331,20 @@ describe("WorkflowAtlas", () => {
     // A clean default launch: no stored experimental setting is consulted.
     window.localStorage.clear();
     render(<WorkflowAtlas />);
-    expect(await findScopedGraph()).toBeInTheDocument();
+    expect(await findFactoryCanvas()).toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: "Graph" })
+    ).not.toBeInTheDocument();
+    expect(
+      screen.queryByRole("radio", { name: "Map" })
+    ).not.toBeInTheDocument();
     expect(document.querySelector(".ag-step")).toBeNull();
     expect(document.querySelector(".ag-wf-name")).toBeNull();
     expect(document.querySelector(".ag-edges")).toBeNull();
     expect(document.querySelector(".morphing")).toBeNull();
   });
 
-  it("shows opaque factory nodes and collapsed routes until a factory is selected", async () => {
+  it("lists factory cards at the root without view toggles or layout work", async () => {
     useFactoryFilterStore.getState().reset();
     mockSummary.mockReturnValue({
       summary: OVERVIEW_FIXTURE,
@@ -390,123 +354,108 @@ describe("WorkflowAtlas", () => {
 
     render(<WorkflowAtlas />);
 
-    // The between-factories Graph draws one factory station per factory.
-    await findFactoryGraph();
-    await waitFor(() =>
-      expect(stationNames("factory").sort()).toEqual([
-        "Factory A",
-        "Factory B",
-        "Factory C",
-        "No Factory",
-      ])
-    );
-
-    fireEvent.click(screen.getByRole("radio", { name: "Map" }));
-    expect(await screen.findByTestId("factory-overview")).toBeInTheDocument();
     expect(
-      screen.queryByText("design · workflow topology · elk")
+      screen.getByRole("heading", { level: 1, name: "Workflow factories" })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("radiogroup")).not.toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(regionNames()).toHaveLength(0);
+    expect(document.querySelector("[data-scene-part]")).toBeNull();
+    expect(document.querySelector(".uv-board")).toBeNull();
+    // The cards are the factory picker, so the header has none.
+    expect(
+      screen.queryByLabelText("Filter by factory")
     ).not.toBeInTheDocument();
     expect(
-      screen.queryByText("Zoom in to inspect the workflows in place")
-    ).not.toBeInTheDocument();
-    expect(screen.getByTestId("factory-node-Factory A")).toBeInTheDocument();
-    expect(screen.getByTestId("factory-node-Factory B")).toBeInTheDocument();
-    expect(screen.getByTestId("factory-node-Factory C")).toBeInTheDocument();
-    expect(screen.getByTestId("factory-node-No Factory")).toBeInTheDocument();
-    expect(screen.getAllByTestId(/factory-node-/)).toHaveLength(4);
-    expect(
-      document.querySelectorAll(".factory-overview-factories .uv-wf")
-    ).toHaveLength(4);
-    expect(document.querySelector(".factory-overview-workflows")).toHaveClass(
-      "is-collapsed"
-    );
-    expect(document.querySelector(".factory-overview-regions")).toHaveClass(
-      "is-hidden"
-    );
-    expect(
-      screen.getByTestId("factory-transition-Factory A>Factory B")
+      screen.getByPlaceholderText("Find a factory or workflow…")
     ).toBeInTheDocument();
+    // The legend names only the step types the strips use, in plain words.
     expect(
-      screen.getByTestId("factory-transition-Factory B>Factory C")
-    ).toBeInTheDocument();
-    expect(screen.getAllByText("2 routes")).toHaveLength(2);
-    expect(document.querySelector(".uv-legend")).not.toBeInTheDocument();
+      Array.from(
+        screen.getByLabelText("Step types").querySelectorAll(".lg-item")
+      ).map((item) => item.textContent)
+    ).toEqual(["AI step", "Finish"]);
+    const texts = (parent: Element | null) =>
+      Array.from(parent!.children).map((child) => child.textContent);
+    expect(texts(document.querySelector(".uv-factories-totals"))).toEqual([
+      "4 factories",
+      "6 workflows",
+      "0 items",
+      "0 active",
+    ]);
     expect(
-      document.querySelectorAll(".factory-overview-factories .uv-wf")
-    ).toHaveLength(4);
-    expect(
-      document.querySelector(".factory-overview-map-columns")
-    ).toBeInTheDocument();
-    expect(
-      screen.getByTestId("workflow-node-Unnamed workflow")
-    ).toBeInTheDocument();
-    const workflowEdges = Array.from(
-      document.querySelectorAll(".factory-overview-workflow-edges")
-    );
-    expect(workflowEdges.length).toBeGreaterThan(0);
-    expect(
-      workflowEdges.every((edge) => edge.classList.contains("is-hidden"))
-    ).toBe(true);
+      screen.getAllByTestId(/factory-card-/).map((card) => card.dataset.testid)
+    ).toEqual([
+      "factory-card-Factory A",
+      "factory-card-Factory B",
+      "factory-card-Factory C",
+      "factory-card-No Factory",
+    ]);
 
-    fireEvent.click(screen.getByRole("radio", { name: "Graph" }));
-    expect(screen.queryByTestId("factory-overview")).not.toBeInTheDocument();
-    expect(await findFactoryGraph()).toBeInTheDocument();
-  });
-
-  it("pans the factory surface and reveals workflow contents after zooming in", async () => {
-    useFactoryFilterStore.getState().reset();
-    mockSummary.mockReturnValue({
-      summary: OVERVIEW_FIXTURE,
-      isLoading: false,
-      error: null,
-    });
-
-    render(<WorkflowAtlas />);
-    fireEvent.click(screen.getByRole("radio", { name: "Map" }));
-
-    const stage = await screen.findByTestId("factory-overview-stage");
-    expect(document.querySelector(".factory-overview-workflows")).toHaveClass(
-      "is-collapsed"
-    );
-
-    fireEvent.pointerDown(stage, {
-      button: 0,
-      clientX: 100,
-      clientY: 100,
-    });
-    fireEvent.pointerMove(window, { clientX: 140, clientY: 130 });
-    fireEvent.pointerUp(window);
-    expect(stage).not.toHaveClass("is-grabbing");
-
-    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-    fireEvent.click(screen.getByRole("button", { name: "Zoom in" }));
-
-    await waitFor(() => {
-      expect(
-        screen.getByTestId("factory-region-Factory A")
-      ).toBeInTheDocument();
-      expect(document.querySelector(".factory-overview-workflows")).toHaveClass(
-        "is-expanded"
-      );
-    });
+    // Each workflow row: its name, a step strip coloured by step type and
+    // named per square, and a count of the workflows it hands work to.
+    const factoryA = screen.getByTestId("factory-card-Factory A");
     expect(
-      document.querySelectorAll(".factory-overview-workflows .uv-wf").length
-    ).toBe(6);
-    expect(
-      document.querySelectorAll(".factory-overview-factories .uv-wf")
-    ).toHaveLength(4);
-    expect(
-      document.querySelectorAll(
-        ".factory-overview-factories .factory-node .uv-wf"
+      texts(
+        within(factoryA)
+          .getByRole("button", { name: /^Factory A/ })
+          .querySelector(".uv-factories-meta")
       )
-    ).toHaveLength(0);
+    ).toEqual(["2 workflows", "0 items", "0 active"]);
+    const build = within(factoryA)
+      .getByRole("button", { name: "Build" })
+      .closest("li")!;
+    const strip = within(build).getByRole("img", { name: /^3 steps: / });
     expect(
-      document.querySelectorAll(".factory-overview-workflow-edges path").length
-    ).toBeGreaterThan(0);
+      Array.from(strip.children).map((square) => square.className)
+    ).toEqual(["k-llm", "k-llm", "k-finish"]);
+    expect(
+      Array.from(strip.children).map((square) => square.getAttribute("title"))
+    ).toEqual([
+      "1 · Plan · AI step",
+      "2 · Execute · AI step",
+      "3 · Ship · Finish",
+    ]);
+    expect(
+      within(build).getByRole("img", { name: "Hands off to Review, Pack" })
+    ).toHaveTextContent("→ 2");
+    expect(
+      within(factoryA).getByRole("button", { name: "Unnamed workflow" })
+    ).toBeInTheDocument();
+
+    // Links that leave a factory are summarised once per card, and each
+    // named factory opens that factory.
+    const links = (name: string) =>
+      screen
+        .getByTestId(`factory-card-${name}`)
+        .querySelector(".uv-factories-links")?.textContent ?? null;
+    expect(links("Factory A")).toBe("Feeds Factory BFed by No Factory");
+    expect(links("Factory B")).toBe("Feeds Factory CFed by Factory A");
+    expect(links("Factory C")).toBe("Fed by Factory B");
+    expect(links("No Factory")).toBe("Feeds Factory A");
   });
 
-  it("links the factory index to the map and remembers the opened factory", async () => {
+  it("caps long step strips with the remaining count", () => {
+    useFactoryFilterStore.getState().reset();
+    const steps = Array.from({ length: 20 }, (_, i) =>
+      makeStep(`l${i}`, "wf-long", i)
+    );
+    mockSummary.mockReturnValue({
+      summary: {
+        workflows: [makeWorkflow("wf-long", steps, { name: "Long" })],
+      },
+      isLoading: false,
+      error: null,
+    });
+
+    render(<WorkflowAtlas />);
+
+    const strip = screen.getByRole("img", { name: /^20 steps: / });
+    expect(strip.querySelectorAll("span")).toHaveLength(14);
+    expect(strip).toHaveTextContent("+6");
+  });
+
+  it("opens a factory or a single workflow from the factories page", async () => {
     useFactoryFilterStore.getState().reset();
     mockSummary.mockReturnValue({
       summary: OVERVIEW_FIXTURE,
@@ -515,52 +464,112 @@ describe("WorkflowAtlas", () => {
     });
 
     render(<WorkflowAtlas />);
-    fireEvent.click(screen.getByRole("radio", { name: "Map" }));
 
+    fireEvent.click(
+      within(screen.getByTestId("factory-card-Factory A")).getByRole("button", {
+        name: /^Factory A/,
+      })
+    );
+    await waitFor(() =>
+      expect(stationNames().sort()).toEqual(["Build", "Unnamed workflow"])
+    );
+    expect(screen.queryByTestId("factories-page")).not.toBeInTheDocument();
+    // The page is titled by the factory; the breadcrumb leads back out.
     expect(
-      await screen.findByRole("heading", { name: "Workflow Factories" })
+      screen.getByRole("heading", { level: 1, name: "Factory A" })
     ).toBeInTheDocument();
-    const index = screen.getByRole("navigation", { name: "Factories" });
-    expect(index).toHaveTextContent("Factory A");
-    expect(screen.getAllByTestId(/factory-index-row-/)).toHaveLength(4);
-
-    // Hovering a row lights its marker, keeps linked factories at rest and
-    // quiets the rest; the routes follow the same rule.
-    fireEvent.mouseEnter(screen.getByTestId("factory-index-row-Factory A"));
-    expect(screen.getByTestId("factory-node-Factory A")).toHaveClass("lit");
-    expect(screen.getByTestId("factory-node-Factory B")).not.toHaveClass("dim");
-    expect(screen.getByTestId("factory-node-Factory C")).toHaveClass("dim");
     expect(
-      screen
-        .getByTestId("factory-transition-Factory A>Factory B")
-        .querySelector(".gedge")
-    ).toHaveClass("lit");
-    expect(
-      screen
-        .getByTestId("factory-transition-Factory B>Factory C")
-        .querySelector(".gedge")
-    ).toHaveClass("dim");
-
-    // Hovering a marker highlights the matching row.
-    fireEvent.mouseEnter(screen.getByTestId("factory-node-Factory C"));
-    expect(screen.getByTestId("factory-index-row-Factory C")).toHaveClass(
-      "is-hot"
-    );
-
-    // A factory search is dropped once the factory opens.
-    fireEvent.change(screen.getByPlaceholderText("Find a factory…"), {
-      target: { value: "factory b" },
-    });
-    expect(screen.getAllByTestId(/factory-index-row-/)).toHaveLength(1);
-    fireEvent.click(screen.getByTestId("factory-index-row-Factory B"));
-    expect(await screen.findByPlaceholderText("Find a workflow…")).toHaveValue(
-      ""
-    );
+      screen.getAllByRole("radio").map((radio) => radio.textContent)
+    ).toEqual(["Flow", "Board"]);
+    // Views belong inside a factory; switching view is kept on the next open.
+    fireEvent.click(screen.getByRole("radio", { name: "Board" }));
 
     fireEvent.click(screen.getByRole("button", { name: "Factories" }));
-    const recent = await screen.findByTestId("factory-index-row-Factory B");
-    expect(recent).toHaveAttribute("aria-current", "location");
-    expect(recent).toHaveTextContent("last opened");
+    const factoryA = await screen.findByTestId("factory-card-Factory A");
+    expect(factoryA).toHaveClass("is-recent");
+    expect(factoryA).toHaveTextContent("last opened");
+    expect(screen.getByTestId("factory-card-Factory B")).not.toHaveTextContent(
+      "last opened"
+    );
+
+    fireEvent.click(
+      within(screen.getByTestId("factory-card-Factory B")).getByRole("button", {
+        name: /^Factory B/,
+      })
+    );
+    expect(screen.getByRole("radio", { name: "Board" })).toHaveAttribute(
+      "aria-checked",
+      "true"
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Factories" }));
+
+    // A workflow name opens that workflow alone, at step level, no toggle.
+    fireEvent.click(
+      within(screen.getByTestId("factory-card-Factory B")).getByRole("button", {
+        name: "Review",
+      })
+    );
+    await waitFor(() => expect(regionNames()).toEqual(["Review"]));
+    expect(await findStepCanvas()).toBeInTheDocument();
+    expect(stationNames()).toEqual([]);
+    expect(
+      screen.getByRole("heading", { level: 1, name: "Review" })
+    ).toBeInTheDocument();
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(
+      screen.getByRole("navigation", { name: "Breadcrumb" })
+    ).toHaveTextContent("Factories/Review");
+
+    fireEvent.click(screen.getByRole("button", { name: "Factories" }));
+    expect(regionNames()).toHaveLength(0);
+    chooseDropdownValue(screen.getByLabelText("Starting workflow"), "wf-pack");
+    await waitFor(() => expect(regionNames()).toEqual(["Pack"]));
+  });
+
+  it("filters factory cards by factory or workflow name", async () => {
+    useFactoryFilterStore.getState().reset();
+    mockSummary.mockReturnValue({
+      summary: OVERVIEW_FIXTURE,
+      isLoading: false,
+      error: null,
+    });
+
+    render(<WorkflowAtlas />);
+    const search = screen.getByPlaceholderText("Find a factory or workflow…");
+    const cards = () =>
+      screen
+        .queryAllByTestId(/factory-card-/)
+        .map((card) => card.dataset.testid);
+
+    // A workflow match keeps only the matching rows of its factory.
+    fireEvent.change(search, { target: { value: "pack" } });
+    expect(cards()).toEqual(["factory-card-Factory B"]);
+    const factoryB = screen.getByTestId("factory-card-Factory B");
+    expect(
+      within(factoryB).queryByRole("button", { name: "Review" })
+    ).toBeNull();
+    expect(
+      within(factoryB).getByRole("button", { name: "Pack" })
+    ).toBeInTheDocument();
+
+    // A factory match keeps the whole card.
+    fireEvent.change(search, { target: { value: "factory a" } });
+    expect(cards()).toEqual(["factory-card-Factory A"]);
+    expect(
+      within(screen.getByTestId("factory-card-Factory A")).getAllByRole(
+        "listitem"
+      )
+    ).toHaveLength(2);
+
+    fireEvent.change(search, { target: { value: "zzz" } });
+    expect(cards()).toEqual([]);
+    expect(screen.getByRole("status")).toHaveTextContent(
+      "No factories or workflows match zzz"
+    );
+    // The summary band still describes the whole project.
+    expect(document.querySelector(".uv-factories-totals")).toHaveTextContent(
+      "4 factories"
+    );
   });
 
   it("selects No Factory as an exact null workflow scope", async () => {
@@ -573,27 +582,14 @@ describe("WorkflowAtlas", () => {
 
     render(<WorkflowAtlas />);
 
-    await findFactoryGraph();
-    await waitFor(() =>
-      expect(stationNames("factory")).toContain("No Factory")
-    );
-    fireEvent.click(partByTestId("factory-station-No Factory"));
-
-    await findScopedGraph();
+    openFactoryCard("No Factory");
     await waitFor(() => expect(stationNames()).toEqual(["Unclassified"]));
-    // Its handoff into Factory A ends at a stub naming that factory.
-    expect(screen.getByTestId("handoff-stub-Factory A")).toBeInTheDocument();
-
-    fireEvent.click(screen.getByRole("radio", { name: "Map" }));
-    await waitFor(() => {
-      expect(document.querySelectorAll(".uv-wf")).toHaveLength(1);
-      expect(document.querySelector(".al-name")).toHaveTextContent(
-        "Unclassified"
-      );
-    });
+    expect(
+      screen.getByRole("heading", { level: 1, name: "No Factory" })
+    ).toBeInTheDocument();
   });
 
-  it("opens an opaque factory node into that factory's graph", async () => {
+  it("reveals an outside workflow without losing the filtered canvas", async () => {
     useFactoryFilterStore.getState().reset();
     mockSummary.mockReturnValue({
       summary: OVERVIEW_FIXTURE,
@@ -603,26 +599,21 @@ describe("WorkflowAtlas", () => {
 
     render(<WorkflowAtlas />);
 
-    await findFactoryGraph();
-    await waitFor(() => expect(stationNames("factory")).toContain("Factory A"));
-    fireEvent.click(partByTestId("factory-station-Factory A"));
-
-    await findScopedGraph();
+    openFactoryCard("Factory A");
     await waitFor(() =>
       expect(stationNames().sort()).toEqual(["Build", "Unnamed workflow"])
     );
-    // Handoffs leaving or entering the factory end at stubs naming the other
-    // factory; none is dropped.
-    expect(screen.getByTestId("handoff-stub-Factory B")).toBeInTheDocument();
-    expect(screen.getByTestId("handoff-stub-No Factory")).toBeInTheDocument();
-    // Opening a stub goes to the factory it names.
-    fireEvent.click(partByTestId("handoff-stub-Factory B"));
-    await waitFor(() =>
-      expect(stationNames().sort()).toEqual(["Pack", "Review"])
-    );
+    const stub = document.querySelector(
+      '[data-part-id][aria-label*="Handoff to Review"]'
+    )!;
+    fireEvent.click(stub);
+    // The outside workflow joins the canvas at step level.
+    await waitFor(() => expect(regionNames()).toEqual(["Review"]));
+    expect(stationNames().sort()).toEqual(["Build", "Unnamed workflow"]);
+    expect(useFactoryFilterStore.getState().factoryName).toBe("Factory A");
   });
 
-  it("renders the shared graph from a fixture summary", async () => {
+  it("draws a factory as workflow stations from where its work starts", async () => {
     mockSummary.mockReturnValue({
       summary: ALL_IN_FACTORY_FIXTURE,
       isLoading: false,
@@ -631,39 +622,93 @@ describe("WorkflowAtlas", () => {
 
     render(<WorkflowAtlas />);
 
-    await findScopedGraph();
+    await findFactoryCanvas();
     // A factory scope replaces the topology crumb with a way back out.
     const breadcrumb = screen.getByRole("navigation", { name: "Breadcrumb" });
     expect(breadcrumb).toHaveTextContent("Factories/Factory A");
-    expect(
-      screen.queryByText("design · workflow topology · elk")
-    ).not.toBeInTheDocument();
     await waitFor(() =>
       expect(stationNames().sort()).toEqual(["Build", "Review"])
     );
-
-    // wf-review has an active TaskRun: its station reports it
+    // No steps until a workflow is opened; each station carries its counts.
+    expect(regionNames()).toEqual([]);
+    expect(screen.queryByTestId("step-node-Plan")).not.toBeInTheDocument();
     expect(partByTestId("workflow-station-Review")).toHaveAttribute(
       "aria-label",
       expect.stringMatching(/2 active/)
     );
+    // Neither workflow is fed by the other, so both start work.
+    expect(
+      document.querySelectorAll('[data-part-id][aria-label^="Starts here"]')
+    ).toHaveLength(2);
+    expect(
+      within(screen.getByTestId("atlas-workflow-row-Build")).getByText(
+        "Starts here"
+      )
+    ).toBeInTheDocument();
 
-    // Opening a station (Enter) draws only that workflow's steps
-    fireEvent.keyDown(partByTestId("workflow-station-Build"), {
-      key: "Enter",
-    });
-    await findStepGraph();
-    expect(breadcrumbText()).toBe("Factories/Factory A/Build");
-    await waitFor(() => expect(regionNames()).toEqual(["Build"]));
-    expect(screen.getByTestId("step-node-Plan")).toBeInTheDocument();
-    expect(screen.getByTestId("step-node-Ship")).toBeInTheDocument();
-    expect(screen.queryByTestId("step-node-Approve")).not.toBeInTheDocument();
-
-    // zoom widget + search (the toolbar carries it in graph view too)
+    // zoom widget + search
     expect(screen.getByLabelText(/fit to view/i)).toBeInTheDocument();
-    expect(screen.getByPlaceholderText(/find a workflow/i)).toBeInTheDocument();
-    // The step-type legend shows on the step graph as it does on the Map.
-    expect(document.querySelector(".uv-legend")).toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText(/find a step or workflow/i)
+    ).toBeInTheDocument();
+    // The step-type legend names every real step type once (no synthetic
+    // entry/final/done kinds).
+    const legend = screen.getByLabelText("Step types");
+    const items = Array.from(legend.querySelectorAll(".lg-item")).map(
+      (item) => item.textContent
+    );
+    expect(items).toHaveLength(8);
+    expect(new Set(items).size).toBe(8);
+    expect(items).not.toContain("entry");
+  });
+
+  it("shows and hides a workflow's steps in place", async () => {
+    mockSummary.mockReturnValue({
+      summary: ALL_IN_FACTORY_FIXTURE,
+      isLoading: false,
+      error: null,
+    });
+
+    render(<WorkflowAtlas />);
+    await waitFor(() =>
+      expect(stationNames().sort()).toEqual(["Build", "Review"])
+    );
+    const row = screen.getByTestId("atlas-workflow-row-Build");
+    expect(row).toHaveAttribute("aria-expanded", "false");
+
+    toggleSteps("Build");
+    await waitFor(() => expect(regionNames()).toEqual(["Build"]));
+    expect(stationNames()).toEqual(["Review"]);
+    expect(screen.getByTestId("step-node-Plan")).toBeInTheDocument();
+    expect(row).toHaveAttribute("aria-expanded", "true");
+
+    toggleSteps("Build");
+    await waitFor(() =>
+      expect(stationNames().sort()).toEqual(["Build", "Review"])
+    );
+    expect(regionNames()).toEqual([]);
+
+    // Clicking a station shows its steps and its details; Enter opens it
+    // without the inspector; choosing a step from the list opens it too.
+    fireEvent.click(partByTestId("workflow-station-Review"));
+    await waitFor(() => expect(regionNames()).toEqual(["Review"]));
+    expect(useEntityPanelStore.getState().selection).toMatchObject({
+      type: "workflow",
+    });
+    useEntityPanelStore.getState().reset();
+    toggleSteps("Review");
+    await waitFor(() => expect(regionNames()).toEqual([]));
+    const station = partByTestId("workflow-station-Review");
+    fireEvent.keyDown(
+      station.querySelector<HTMLElement>("[role='button']") ?? station,
+      { key: "Enter" }
+    );
+    await waitFor(() => expect(regionNames()).toEqual(["Review"]));
+    expect(useEntityPanelStore.getState().selection).toBeNull();
+    fireEvent.click(screen.getByTestId("atlas-step-row-Plan"));
+    await waitFor(() =>
+      expect(regionNames().sort()).toEqual(["Build", "Review"])
+    );
   });
 
   it("keeps workflow and step inspectors to the left of normal chat", async () => {
@@ -679,9 +724,13 @@ describe("WorkflowAtlas", () => {
     });
 
     renderAtlasWithEntityHost();
-    await findScopedGraph();
+    await findFactoryCanvas();
     await waitFor(() => expect(stationNames()).toContain("Build"));
-    const build = partByTestId("workflow-station-Build");
+    toggleSteps("Build");
+    await waitFor(() => expect(regionNames()).toContain("Build"));
+    const build = document.querySelector(
+      '[data-region-header][aria-label^="Build"]'
+    )!;
 
     // A click inspects the workflow; a double-click opens its steps.
     fireEvent.click(build);
@@ -692,8 +741,6 @@ describe("WorkflowAtlas", () => {
       "calc(432px + var(--s-3))"
     );
 
-    fireEvent.doubleClick(build);
-    await findStepGraph();
     fireEvent.click(
       (await screen.findByTestId("step-node-Execute")).querySelector(
         "[data-part-id]"
@@ -704,7 +751,7 @@ describe("WorkflowAtlas", () => {
     expect(screen.getAllByTestId("global-entity-panel")).toHaveLength(1);
   });
 
-  it("scopes Graph and Map to the selected exact factory", async () => {
+  it("scopes the canvas to the selected exact factory", async () => {
     mockSummary.mockReturnValue({
       summary: FIXTURE,
       isLoading: false,
@@ -713,192 +760,15 @@ describe("WorkflowAtlas", () => {
 
     useFactoryFilterStore.getState().reset();
     render(<WorkflowAtlas />);
-    await waitFor(() => expect(stationNames("factory")).toHaveLength(2));
+    expect(stationNames()).toHaveLength(0);
 
-    chooseDropdownValue(screen.getByLabelText("Filter by factory"), "Factory A");
+    openFactoryCard("Factory A");
 
-    await findScopedGraph();
+    await findFactoryCanvas();
     await waitFor(() => expect(stationNames()).toEqual(["Build"]));
-
-    fireEvent.click(screen.getByRole("radio", { name: "Map" }));
-    await waitFor(() => {
-      expect(document.querySelectorAll(".uv-wf")).toHaveLength(1);
-      expect(document.querySelector(".al-name")).toHaveTextContent("Build");
-      expect(document.querySelector(".al-name")).not.toHaveTextContent(
-        "Review"
-      );
-      const headers = Array.from(document.querySelectorAll(".al-stagehd"));
-      expect(
-        headers.some((header) => header.textContent?.includes("Dev"))
-      ).toBe(true);
-      expect(headers.some((header) => header.textContent?.includes("QA"))).toBe(
-        false
-      );
-    });
-  });
-});
-
-describe("WorkflowAtlas — MAP view", () => {
-  /** Render the atlas and switch to the Map view (condensed layout is real). */
-  async function renderMap(summary: PipelineSummary = ALL_IN_FACTORY_FIXTURE) {
-    mockSummary.mockReturnValue({ summary, isLoading: false, error: null });
-    const utils = render(<WorkflowAtlas />);
-    fireEvent.click(screen.getByRole("radio", { name: "Map" }));
-    // condensed cards render synchronously once the map is active
-    await waitFor(() =>
-      expect(document.querySelector(".al-name")).toBeInTheDocument()
-    );
-    return utils;
-  }
-
-  /** The card wrapper for a workflow, found via its map-face name. */
-  function mapCard(name: string): HTMLElement {
-    const names = Array.from(
-      document.querySelectorAll<HTMLElement>(".al-name")
-    );
-    const el = names.find((n) => n.textContent === name);
-    if (!el) throw new Error(`no map card for "${name}"`);
-    return el.closest(".uv-wf") as HTMLElement;
-  }
-
-  /** wf-a → wf-b, where wf-a sits left of wf-b in the condensed map. */
-  const HANDOFF: PipelineSummary = {
-    workflows: [
-      makeWorkflow("wf-a", [makeStep("a1", "wf-a", 0, { name: "Aye" })], {
-        name: "Aye",
-        transitions: [
-          {
-            id: "x1",
-            from_workflow_id: "wf-a",
-            to_workflow_id: "wf-b",
-            target_step_id: "b1",
-            label: "go",
-          },
-        ],
-      }),
-      makeWorkflow("wf-b", [makeStep("b1", "wf-b", 0, { name: "Bee" })], {
-        name: "Bee",
-        display_order: 1,
-      }),
-      makeWorkflow("wf-c", [makeStep("c1", "wf-c", 0, { name: "Sea" })], {
-        name: "Sea",
-        display_order: 2,
-      }),
-    ],
-  };
-
-  it("renders condensed phase columns + workflow cards", async () => {
-    await renderMap();
-    expect(mapCard("Build")).toBeInTheDocument();
-    expect(mapCard("Review")).toBeInTheDocument();
-    // phase-column headers from kanban_column
-    const headers = Array.from(document.querySelectorAll(".al-stagehd")).map(
-      (h) => h.textContent ?? ""
-    );
-    expect(headers.some((t) => t.includes("Dev"))).toBe(true);
-    expect(headers.some((t) => t.includes("QA"))).toBe(true);
-    // Map cards carry no Graph face.
-    expect(document.querySelector(".uv-face-graph")).toBeNull();
-  });
-
-  it("renders step strips as ribbons", async () => {
-    await renderMap();
-    expect(screen.getAllByTestId("step-strip-ribbon").length).toBeGreaterThan(
-      0
-    );
-  });
-
-  it("dims non-matching cards when searching", async () => {
-    await renderMap();
-
-    // no query → nothing dimmed
-    expect(mapCard("Build").className).not.toContain("dim");
-    expect(mapCard("Review").className).not.toContain("dim");
-
-    const search = screen.getByPlaceholderText(/find a workflow/i);
-    fireEvent.change(search, { target: { value: "build" } });
-
-    await waitFor(() => {
-      expect(mapCard("Build").className).toContain("lit");
-      expect(mapCard("Review").className).toContain("dim");
-    });
-  });
-
-  it("shows the real step-type legend (no synthetic entry/final/done)", async () => {
-    await renderMap();
-    const legend = document.querySelector(".uv-legend") as HTMLElement;
-    expect(within(legend).getByText("llm")).toBeInTheDocument();
-    expect(within(legend).queryByText("entry")).not.toBeInTheDocument();
-    expect(within(legend).queryByText("final")).not.toBeInTheDocument();
-    expect(within(legend).queryByText("done")).not.toBeInTheDocument();
-    // Each of the eight backend step types appears exactly once.
-    const items = Array.from(legend.querySelectorAll(".lg-item")).map(
-      (item) => item.textContent
-    );
-    expect(items).toHaveLength(8);
-    expect(new Set(items).size).toBe(8);
-  });
-
-  it("traces a hovered workflow's handoffs and colours them by direction", async () => {
-    await renderMap(HANDOFF);
-    const board = document.querySelector(".uv-board")!;
-    const edge = () =>
-      document
-        .querySelector(".al-edges .gedge.k-handoff")!
-        .getAttribute("class") ?? "";
-    expect(edge()).not.toMatch(/\b(lit|dim)\b/);
-
-    // Hover wf-b → the handoff is an INCOMING route → white (back); the
-    // unconnected workflow recedes.
-    fireEvent.mouseEnter(mapCard("Bee"));
-    expect(board.className).toContain("trace-wf");
-    expect(mapCard("Bee").className).toContain("lit");
-    expect(mapCard("Aye").className).toContain("lit");
-    expect(mapCard("Sea").className).toContain("dim");
-    expect(edge()).toContain("lit");
-    expect(edge()).toContain("back");
-    fireEvent.mouseLeave(mapCard("Bee"));
-    expect(board.className).not.toContain("trace-wf");
-    expect(mapCard("Sea").className).not.toContain("dim");
-
-    // Hover wf-a → the SAME handoff is an OUTGOING route → accent (not back).
-    fireEvent.mouseEnter(mapCard("Aye"));
-    expect(edge()).toContain("lit");
-    expect(edge()).not.toContain("back");
-  });
-
-  it("lights the map handoff for a hovered inspector row, coloured by route direction", async () => {
-    mockSummary.mockReturnValue({
-      summary: HANDOFF,
-      isLoading: false,
-      error: null,
-    });
-    renderAtlasWithEntityHost();
-    fireEvent.click(screen.getByRole("radio", { name: "Map" }));
-    await waitFor(() =>
-      expect(
-        document.querySelector(".al-edges .gedge.k-handoff")
-      ).toBeInTheDocument()
-    );
-    const edge = document.querySelector(".al-edges .gedge.k-handoff")!;
-
-    // open wf-b's inspector → the handoff is a ROUTE IN there
-    fireEvent.click(
-      within(mapCard("Bee")).getByRole("button", { name: "Bee" })
-    );
-    const inRow = await waitFor(() => {
-      const el = document.querySelector(".wfd-tr.in");
-      if (!el) throw new Error("routes-in row not rendered yet");
-      return el as HTMLElement;
-    });
-
-    fireEvent.mouseEnter(inRow);
-    expect(edge.getAttribute("class")).toContain("lit");
-    expect(edge.getAttribute("class")).toContain("back");
-    expect(mapCard("Sea").className).toContain("dim");
-
-    fireEvent.mouseLeave(inRow);
-    expect(edge.getAttribute("class")).not.toContain("lit");
+    expect(
+      screen.getByRole("navigation", { name: "Workflows" })
+    ).not.toHaveTextContent("Review");
   });
 });
 
@@ -915,7 +785,7 @@ describe("WorkflowAtlas — BOARD view", () => {
     useFactoryFilterStore.getState().reset();
     render(<WorkflowAtlas />);
 
-    expect(await findFactoryGraph()).toBeInTheDocument();
+    expect(screen.getByLabelText("Starting workflow")).toBeInTheDocument();
     expect(
       screen.queryByRole("radio", { name: "Board" })
     ).not.toBeInTheDocument();
@@ -934,7 +804,7 @@ describe("WorkflowAtlas — BOARD view", () => {
       "Factory A"
     );
     expect(screen.getByRole("heading", { level: 1 })).toHaveTextContent(
-      "Workflow Board"
+      "Factory A"
     );
     expect(document.querySelector(".uv-scaler")).not.toBeInTheDocument();
     expect(document.querySelector(".uv-legend")).not.toBeInTheDocument();
@@ -954,24 +824,24 @@ describe("WorkflowAtlas — BOARD view", () => {
     );
   });
 
-  it("returns to the factory overview when the factory is cleared", async () => {
+  it("returns to the factories page when the factory is cleared", async () => {
     render(<WorkflowAtlas />);
     fireEvent.click(screen.getByRole("radio", { name: "Board" }));
 
     act(() => useFactoryFilterStore.getState().setFactoryName(null));
 
-    expect(await screen.findByTestId("factory-overview")).toBeInTheDocument();
+    expect(await screen.findByTestId("factories-page")).toBeInTheDocument();
     expect(screen.queryByTestId("kanban-board-stub")).not.toBeInTheDocument();
-    expect(screen.getByRole("radio", { name: "Map" })).toHaveAttribute(
-      "aria-checked",
-      "true"
-    );
+    expect(screen.queryByRole("radio")).not.toBeInTheDocument();
+    expect(
+      screen.getByPlaceholderText("Find a factory or workflow…")
+    ).toBeInTheDocument();
   });
 
-  it("goes back to the topology canvas when leaving Board", async () => {
+  it("goes back to the factory flow when leaving Board", async () => {
     render(<WorkflowAtlas />);
     fireEvent.click(screen.getByRole("radio", { name: "Board" }));
-    fireEvent.click(screen.getByRole("radio", { name: "Map" }));
+    fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
 
     expect(screen.queryByTestId("kanban-board-stub")).not.toBeInTheDocument();
     await waitFor(() =>
@@ -980,32 +850,24 @@ describe("WorkflowAtlas — BOARD view", () => {
   });
 });
 
-it("keeps shared rendering in Graph and returns through Map, Board and the factory overview", async () => {
+it("keeps shared rendering in Flow and returns through Board and the factories page", async () => {
   mockSummary.mockReturnValue({
     summary: FIXTURE,
     isLoading: false,
     error: null,
   });
-  const view = render(<WorkflowAtlas />);
-  expect(await findScopedGraph()).toBeInTheDocument();
-  fireEvent.click(screen.getByRole("radio", { name: "Map" }));
-  expect(
-    screen.queryByLabelText("Factory workflow graph")
-  ).not.toBeInTheDocument();
-  await waitFor(() =>
-    expect(view.container.querySelector(".uv-board")).not.toBeNull()
-  );
+  render(<WorkflowAtlas />);
+  expect(await findFactoryCanvas()).toBeInTheDocument();
   fireEvent.click(screen.getByRole("radio", { name: "Board" }));
+  expect(screen.queryByLabelText("Factory flow")).not.toBeInTheDocument();
   expect(screen.getByTestId("kanban-board-stub")).toHaveTextContent(
     "Factory A"
   );
-  fireEvent.click(screen.getByRole("radio", { name: "Graph" }));
-  expect(await findScopedGraph()).toBeInTheDocument();
+  fireEvent.click(screen.getByRole("radio", { name: "Flow" }));
+  expect(await findFactoryCanvas()).toBeInTheDocument();
   fireEvent.click(screen.getByRole("button", { name: "Factories" }));
-  expect(await findFactoryGraph()).toBeInTheDocument();
-  expect(
-    screen.queryByLabelText("Factory workflow graph")
-  ).not.toBeInTheDocument();
-  fireEvent.click(screen.getByRole("radio", { name: "Map" }));
-  expect(await screen.findByTestId("factory-overview")).toBeInTheDocument();
+  expect(screen.getByTestId("factories-page")).toBeInTheDocument();
+  expect(screen.getByLabelText("Starting workflow")).toBeInTheDocument();
+  expect(regionNames()).toHaveLength(0);
+  expect(stationNames()).toHaveLength(0);
 });

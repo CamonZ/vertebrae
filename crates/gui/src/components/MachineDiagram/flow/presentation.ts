@@ -16,6 +16,8 @@ export interface FlowPresentation {
    * heavier, with labels at `CROSS_LABEL_SIZE`, where the layout reserved room.
    */
   readonly handoffs?: ReadonlySet<string>;
+  /** Rails that loop back within one workflow: faint until traced. */
+  readonly returns?: ReadonlySet<string>;
   /** Pointer over a rail (a wide invisible hit area along its route). */
   readonly onHoverRail?: (id: string | null) => void;
   /** Traced rails relative to the trace: leaving it (`out`) or entering it (`in`). */

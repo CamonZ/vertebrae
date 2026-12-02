@@ -1,8 +1,7 @@
 /**
  * TaskRun motion on the Atlas Graph: when a TaskRun moves from one step to
- * another, one card travels the rail that carries that move at the current
- * level (a factory route, a workflow handoff or a step transition) and is
- * gone when it arrives. Neutral rails, colour only on what moves.
+ * another, one card travels the rail that carries that move (a step
+ * transition or a workflow handoff) and is gone when it arrives. Neutral rails, colour only on what moves.
  *
  * Nothing animates while nothing happens: animation frames run only while a
  * card is travelling. Travel is capped, skipped while the Graph is off-screen
@@ -13,7 +12,6 @@ import { useEffect, useRef, useState, type RefObject } from "react";
 import type { PipelineSummary } from "../../../bindings";
 import type { DiagramTimeline } from "../../MachineDiagram/flow/compile";
 import { useReducedMotion } from "../../MachineDiagram/useReducedMotion";
-import type { AtlasGraphLevel } from "./atlasLevels";
 import type { AtlasMachineFlow } from "./buildMachineFlow";
 import {
   ARRIVE_MS,
@@ -33,7 +31,6 @@ interface Travel {
 
 export function TaskRunMotion({
   summary,
-  level,
   model,
   diagram,
   viewport,
@@ -41,7 +38,6 @@ export function TaskRunMotion({
   reducedMotion,
 }: {
   summary: PipelineSummary;
-  level: AtlasGraphLevel;
   model: Pick<AtlasMachineFlow, "transitions">;
   diagram: DiagramTimeline;
   /** The Graph's viewport: travel pauses while it is off-screen. */
@@ -55,8 +51,8 @@ export function TaskRunMotion({
   const [now, setNow] = useState(0);
   const visible = useRef(true);
   // The latest inputs, read by the long-lived event subscription.
-  const latest = useRef({ summary, level, model, diagram, reduced });
-  latest.current = { summary, level, model, diagram, reduced };
+  const latest = useRef({ summary, model, diagram });
+  latest.current = { summary, model, diagram };
   const seq = useRef(0);
 
   useEffect(() => {
@@ -72,11 +68,10 @@ export function TaskRunMotion({
   useEffect(
     () =>
       source((move) => {
-        const { summary, level, model, diagram } = latest.current;
+        const { summary, model, diagram } = latest.current;
         if (!visible.current || document.hidden) return;
         const rail = railForMove(
           summary,
-          level,
           model,
           move.from_step_id,
           move.to_step_id

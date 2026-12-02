@@ -2,9 +2,8 @@
    Workflow Atlas — shared model + layout types.
 
    `buildAtlasModel(summary)` produces an `AtlasModel` (the pure, geometry-free
-   description of the topology). The Map layout (`layoutCondensed`) consumes an
-   `AtlasModel` and emits positioned geometry (`CondensedLayout`). The Graph
-   uses the shared machine-flow adapter instead (adapter/buildMachineFlow.ts).
+   description of the topology) for the inspectors. The canvas uses the shared
+   machine-flow adapter instead (adapter/buildMachineFlow.ts).
    ────────────────────────────────────────────────────────────────── */
 
 import type { SessionDirective } from "../../../bindings";
@@ -78,7 +77,7 @@ export interface AtlasWorkflow {
   phase: string;
   /** Optional factory name used to group related workflows. */
   factoryName: string | null;
-  /** Backend display order (used for column ordering + intra-column stacking). */
+  /** Backend display order. */
   displayOrder: number;
   isDefault: boolean;
   /** Bare backend step ids belonging to this workflow, in order. */
@@ -130,62 +129,6 @@ export interface AtlasModel {
    * `"<fromRef>-><toRef>"` (loop and branch edges carry theirs on the edge).
    */
   forwardLabels?: Record<string, string>;
-}
-
-/* ── positioned geometry (layout output) ────────────────────────── */
-
-export interface Point {
-  x: number;
-  y: number;
-}
-
-export interface Rect {
-  x: number;
-  y: number;
-  w: number;
-  h: number;
-}
-
-/** A positioned workflow card in the condensed map layout. */
-export interface CondensedNode extends Rect {
-  id: string;
-  workflow: AtlasWorkflow;
-  phase: string;
-  col: number;
-  cx: number;
-  cy: number;
-  left: number;
-  right: number;
-}
-
-/** A positioned, aggregated workflow→workflow edge in the map layout. */
-export interface CondensedEdge {
-  id: string;
-  from: string;
-  to: string;
-  /** Distinct trigger conditions aggregated across the underlying step edges. */
-  labels: string[];
-  points: Point[];
-  labelPos: Point | null;
-}
-
-/** A positioned phase column header in the map layout. */
-export interface CondensedColumn {
-  index: number;
-  x: number;
-  cx: number;
-  phase: string;
-  members: string[];
-  top: number;
-}
-
-/** Result of `layoutCondensed` — deterministic phase columns + orthogonal routing. */
-export interface CondensedLayout {
-  width: number;
-  height: number;
-  nodes: CondensedNode[];
-  edges: CondensedEdge[];
-  columns: CondensedColumn[];
 }
 
 /** Label used when a workflow has no `kanban_column`. */

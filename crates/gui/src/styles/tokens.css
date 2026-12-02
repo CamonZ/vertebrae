@@ -105,6 +105,8 @@
   --color-err-wash: oklch(0.32 0.12 25);
   --color-info: oklch(0.78 0.13 220);
   --color-info-wash: oklch(0.32 0.058 220);
+  /* Lime: an inline-code colour choice (Settings › Code), not a step hue. */
+  --color-lime: oklch(0.82 0.18 135);
   /* Readable text on status washes; distinct from decorative status marks. */
   --color-ok-fg: var(--color-ok);
   --color-warn-fg: var(--color-warn);
@@ -123,9 +125,10 @@
   --color-step-structured-wash: oklch(0.32 0.054 200);
   --color-step-structured-fg: oklch(0.85 0.12 200);
 
-  --color-step-route: oklch(0.82 0.18 135); /* lime — routing decision */
-  --color-step-route-wash: oklch(0.32 0.093 135);
-  --color-step-route-fg: oklch(0.88 0.16 135);
+  /* blue — routing decision; kept well clear of Finish's green */
+  --color-step-route: oklch(0.76 0.13 232);
+  --color-step-route-wash: oklch(0.32 0.07 232);
+  --color-step-route-fg: oklch(0.86 0.09 232);
 
   --color-step-human: oklch(0.8 0.15 70); /* warm amber — human acts */
   --color-step-human-wash: oklch(0.32 0.069 70);
@@ -472,6 +475,7 @@
     --color-err-wash: oklch(0.93 0.035 25);
     --color-info: oklch(0.48 0.087 220);
     --color-info-wash: oklch(0.93 0.04 220);
+    --color-lime: oklch(0.55 0.16 135);
     --color-ok-fg: oklch(0.45 0.13 145);
     --color-warn-fg: oklch(0.48 0.103 70);
 
@@ -483,9 +487,9 @@
     --color-step-structured-wash: oklch(0.93 0.05 200);
     --color-step-structured-fg: oklch(0.4 0.068 200);
 
-    --color-step-route: oklch(0.55 0.16 135);
-    --color-step-route-wash: oklch(0.93 0.07 135);
-    --color-step-route-fg: oklch(0.45 0.131 135);
+    --color-step-route: oklch(0.52 0.13 238);
+    --color-step-route-wash: oklch(0.93 0.035 238);
+    --color-step-route-fg: oklch(0.42 0.12 238);
 
     --color-step-human: oklch(0.55 0.119 70);
     --color-step-human-wash: oklch(0.93 0.057 75);
@@ -812,7 +816,7 @@
       --color-step-llm: oklch(0.72 0.16 285);
       --color-step-llm-fg: oklch(0.82 0.102 285);
       --color-step-structured-wash: oklch(0.32 0.072 200);
-      --color-step-route-wash: oklch(0.32 0.109 135);
+      --color-step-route-wash: oklch(0.32 0.085 232);
       --color-step-human-wash: oklch(0.32 0.079 70);
       --color-step-human-fg: oklch(0.85 0.14 70);
     }
@@ -825,8 +829,6 @@
       --color-step-llm-wash: oklch(0.93 0.038 285);
       --color-step-structured: oklch(0.52 0.118 200);
       --color-step-structured-fg: oklch(0.4 0.091 200);
-      --color-step-route: oklch(0.55 0.18 135);
-      --color-step-route-fg: oklch(0.45 0.154 135);
       --color-step-human: oklch(0.55 0.136 70);
       --color-step-human-wash: oklch(0.93 0.06 75);
       --color-step-human-fg: oklch(0.45 0.111 70);

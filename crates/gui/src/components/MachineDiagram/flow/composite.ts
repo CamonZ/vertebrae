@@ -23,12 +23,10 @@ import type {
 import { crossingJumps } from "./crossings";
 import {
   CROSS_LABEL_SIZE,
-  REGION_HEAD,
   canonicalFrameLocal,
-  REGION_PAD,
-  pad,
   canonicalExtentLocal,
   railLabelText,
+  regionBox,
   regionLabels,
   union,
   type Box,
@@ -51,11 +49,14 @@ import {
   levelKey,
   reservedRuns,
   segments,
+  unspiked,
   verticalRuns,
   type FlowLayout,
   type FlowLayoutOptions,
 } from "./layout";
 import type { Position } from "./spec";
+
+export { unspiked };
 
 /** Bump when the composition below changes its output. */
 const COMPOSITE_VERSION = 5;
@@ -105,8 +106,8 @@ interface Group {
   readonly parts: ReadonlySet<string>;
   readonly inner: readonly DiagramRail[];
   layout: LevelLayout;
-  /** Everything the region draws (frame, header, rails, labels), in its own space. */
-  occupied: Box;
+  /** Everything the region draws (frame, name lane, inner rails), in its own space. */
+  readonly frame: Box;
   offset: Point;
 }
 
@@ -197,13 +198,10 @@ async function layoutComposite(
             laidOut.positions[anchor]
           )
     );
-    const frame = pad(
-      union(region.parts.map((id) => extentAt(id, layout.positions[id]))),
-      REGION_PAD,
-      REGION_HEAD
-    );
-    const drawn = [
-      frame,
+    // The frame holds the region's parts and its inner rails, so a loop
+    // never runs along its edge (the compiler frames it the same way).
+    const frame = regionBox([
+      ...region.parts.map((id) => extentAt(id, layout.positions[id])),
       ...Object.entries(layout.routes ?? {}).flatMap(([id, route]) => {
         const text = labelOf(id);
         return [
@@ -211,13 +209,13 @@ async function layoutComposite(
           ...(route.labelAt && text ? [labelBox(route.labelAt, text)] : []),
         ];
       }),
-    ];
+    ]);
     groups.push({
       id: region.id,
       parts: members,
       inner,
       layout,
-      occupied: union(drawn),
+      frame,
       offset: [0, 0],
     });
   }
@@ -244,8 +242,8 @@ async function layoutComposite(
     },
     children: groups.map((g) => ({
       id: g.id,
-      width: g.occupied.x1 - g.occupied.x0,
-      height: g.occupied.y1 - g.occupied.y0,
+      width: g.frame.x1 - g.frame.x0,
+      height: g.frame.y1 - g.frame.y0,
     })),
     edges: [...links.values()].map((l, i) => ({
       id: `link${i}`,
@@ -257,7 +255,7 @@ async function layoutComposite(
   const placed = new Map((laid.children ?? []).map((c) => [c.id, c]));
   for (const g of groups) {
     const c = placed.get(g.id)!;
-    g.offset = [(c.x ?? 0) - g.occupied.x0, (c.y ?? 0) - g.occupied.y0];
+    g.offset = [(c.x ?? 0) - g.frame.x0, (c.y ?? 0) - g.frame.y0];
   }
 
   /* compose */
@@ -291,12 +289,12 @@ async function layoutComposite(
   };
   const boxOfGroup = (g: Group): Box => {
     const [dx, dy] = g.offset;
-    const o = g.occupied;
+    const o = g.frame;
     return { x0: o.x0 + dx, y0: o.y0 + dy, x1: o.x1 + dx, y1: o.y1 + dy };
   };
   const headerOf = (g: Group): Box[] => {
     const region = first.regions.find((r) => r.id === g.id)!;
-    const b = pad(union(region.parts.map(extentOf)), REGION_PAD, REGION_HEAD);
+    const b = boxOfGroup(g);
     return regionLabels({
       ...region,
       x: b.x0,
@@ -469,29 +467,6 @@ function degraded(
   const out = legToLane(exit, fromSide, lane, parts, [], []);
   const home = legToLane(entry, toSide, lane, parts, [], []);
   return out && home ? [...out, ...[...home].reverse()] : undefined;
-}
-
-/**
- * Drop corners where a route runs along a line and comes back on it (the
- * degraded route's legs meet on one line when both ends share it). The
- * shortened path lies within the run it doubled back on, so it stays clear.
- */
-export function unspiked(points: readonly Point[]): Point[] {
-  const out: Point[] = [];
-  for (const p of points) {
-    out.push(p);
-    while (out.length >= 3) {
-      const [a, b, c] = out.slice(-3);
-      const collinear =
-        (Math.abs(a[0] - b[0]) < 0.5 && Math.abs(b[0] - c[0]) < 0.5) ||
-        (Math.abs(a[1] - b[1]) < 0.5 && Math.abs(b[1] - c[1]) < 0.5);
-      const back =
-        (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]) < 0;
-      if (!collinear || !back) break;
-      out.splice(out.length - 2, 1);
-    }
-  }
-  return out;
 }
 
 function boxOf([a, b]: readonly [Point, Point]): Box {

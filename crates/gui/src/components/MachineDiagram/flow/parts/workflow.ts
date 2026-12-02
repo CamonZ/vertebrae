@@ -49,6 +49,8 @@ export interface WorkflowProps {
   parked: number;
   /** Other TaskRuns already active at the station (ink chips). */
   active: number;
+  /** Port 1 level with the way in, so a line of stations runs straight. */
+  mainLine?: boolean;
 }
 
 /** A chip the verbs recolour and retire as they compile. */
@@ -111,6 +113,7 @@ export const seedChips = (parked: number, active: number): MutableChip[] => [
 const propsOf = (props: Partial<WorkflowProps>) => ({
   steps: Array.isArray(props.steps) ? props.steps : [],
   transitions: Array.isArray(props.transitions) ? props.transitions : [],
+  mainLine: props.mainLine === true,
 });
 
 /** In W on the track; one out per drawn transition port on the E edge. */
@@ -149,10 +152,10 @@ const gatesOf = (L: WorkflowLayout) => [
 
 /** The port a transition target leaves by (the bundle port past the cap). */
 export function workflowPortFor(
-  props: Pick<WorkflowProps, "steps" | "transitions">,
+  props: Pick<WorkflowProps, "steps" | "transitions" | "mainLine">,
   target: string
 ): string | null {
-  const L = workflowLayout(props.steps, props.transitions);
+  const L = workflowLayout(props.steps, props.transitions, props.mainLine);
   const j = outIndex(L, target);
   return j < 0 ? null : L.outs[j].port;
 }
@@ -252,11 +255,17 @@ export const workflowPart: PartKindDef<WorkflowProps, WorkflowState> = {
       default: 0,
       description: "other TaskRuns already active at the station (ink chips)",
     },
+    mainLine: {
+      type: "boolean",
+      default: false,
+      description:
+        "port out1 level with the way in, so a line of stations runs straight; out2… rise above it",
+    },
   },
   ports: DEFAULT_PORTS,
   resolve: (props) => {
-    const { steps, transitions } = propsOf(props);
-    const L = workflowLayout(steps, transitions);
+    const { steps, transitions, mainLine } = propsOf(props);
+    const L = workflowLayout(steps, transitions, mainLine);
     return {
       bb: L.bb,
       status: L.status,
@@ -293,12 +302,12 @@ export const workflowPart: PartKindDef<WorkflowProps, WorkflowState> = {
   },
   gates: () => gatesOf(DEFAULT_LAYOUT),
   stages: (props) => {
-    const { steps, transitions } = propsOf(props);
-    return workflowLayout(steps, transitions).stages;
+    const { steps, transitions, mainLine } = propsOf(props);
+    return workflowLayout(steps, transitions, mainLine).stages;
   },
   init: (props) => {
-    const { steps, transitions } = propsOf(props);
-    const layout = workflowLayout(steps, transitions);
+    const { steps, transitions, mainLine } = propsOf(props);
+    const layout = workflowLayout(steps, transitions, mainLine);
     const chips = seedChips(
       Number(props.parked ?? 0),
       Number(props.active ?? 0)

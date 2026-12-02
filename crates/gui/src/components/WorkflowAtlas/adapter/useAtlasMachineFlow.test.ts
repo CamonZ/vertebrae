@@ -53,12 +53,9 @@ it("keeps structural identity and worker request count stable during count/hover
   const input = initial();
   const hook = renderHook(
     (props: Input) =>
-      useAtlasMachineFlow(
-        props.summary,
-        props.configs,
-        props.scope,
-        props.registry
-      ),
+      useAtlasMachineFlow(props.summary, props.configs, props.scope, {
+        registry: props.registry,
+      }),
     { initialProps: input }
   );
   const originalSpec = hook.result.current.spec;
@@ -96,12 +93,9 @@ it("invalidates compile/layout for names, sessions, decisions, targets, port ord
   let input = initial();
   const hook = renderHook(
     (props: Input) =>
-      useAtlasMachineFlow(
-        props.summary,
-        props.configs,
-        props.scope,
-        props.registry
-      ),
+      useAtlasMachineFlow(props.summary, props.configs, props.scope, {
+        registry: props.registry,
+      }),
     { initialProps: input }
   );
   const settled = () =>

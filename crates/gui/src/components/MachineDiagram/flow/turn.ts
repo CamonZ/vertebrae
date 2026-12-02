@@ -29,14 +29,13 @@ import {
 import { PART_HEIGHT, PART_WIDTH } from "../partGeometry";
 import type { DiagramPart, DiagramTimeline, RailRoute } from "./compile";
 import {
-  REGION_HEAD,
-  REGION_PAD,
-  pad,
   partExtent,
   partFrame,
   partGates,
   partLabels,
   railLabelText,
+  regionBox,
+  regionContents,
   regionLabels,
   union,
   type Box,
@@ -144,12 +143,13 @@ function regionFrames(
   arranged: readonly DiagramTimeline[],
   regions: readonly RegionSpec[]
 ): (Box | LabelBox)[] {
+  const grouped = new Set(regions.flatMap((g) => g.parts));
   return regions.flatMap((g) => {
-    const inside = arranged.flatMap((d) =>
-      d.parts.filter((p) => g.parts.includes(p.id))
+    const contents = arranged.flatMap((d) =>
+      regionContents(d, g.parts, grouped)
     );
-    if (!inside.length) return [];
-    const b = pad(union(inside.map(partExtent)), REGION_PAD, REGION_HEAD);
+    if (!contents.length) return [];
+    const b = regionBox(contents);
     return [
       b,
       ...regionLabels({

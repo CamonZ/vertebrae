@@ -3,7 +3,7 @@ import { useEntityPanelStore } from "../../../stores/entityPanelStore";
 import type { DiagramTimeline } from "../../MachineDiagram/flow/compile";
 import type { FlowPresentation } from "../../MachineDiagram/flow/presentation";
 import type { DiagramInteraction } from "../../MachineDiagram/interaction";
-import type { AtlasLevelTarget, AtlasMachineFlow } from "./buildMachineFlow";
+import type { AtlasMachineFlow } from "./buildMachineFlow";
 
 /** One rail of the current trace, as the connections list names it. */
 export interface AtlasConnection {
@@ -32,9 +32,9 @@ export function useAtlasPresentation(
   model: AtlasMachineFlow,
   diagram?: DiagramTimeline,
   query = "",
-  /** Opens the level a station or stub leads to (double-click or Enter). */
-  onOpen?: (target: AtlasLevelTarget) => void,
-  /** A part pointed at from outside the scene (the level index beside it). */
+  /** Expands the outside workflow a handoff stub names onto the canvas. */
+  onOpen?: (workflowId: string) => void,
+  /** A part pointed at from outside the scene (the step index beside it). */
   pointed: string | null = null
 ) {
   const selection = useEntityPanelStore((s) => s.selection);
@@ -49,7 +49,7 @@ export function useAtlasPresentation(
     if (id) setLatestInput(channel);
   };
   const valid = (id: string | null) =>
-    id && (model.selections.has(id) || model.destinations?.has(id)) ? id : null;
+    id && (model.selections.has(id) || model.destinations.has(id)) ? id : null;
   // Retire removed IDs, so reintroducing an entity cannot resurrect an old trace.
   if (hover && !valid(hover)) setHover(null);
   if (focus && !valid(focus)) setFocus(null);
@@ -98,17 +98,15 @@ export function useAtlasPresentation(
   for (const rail of diagram?.rails ?? []) {
     if (pointedRail) break;
     const metadata = model.transitions.get(rail.id);
-    // Inspector handoff rows use backend transition IDs. Machine rail IDs are
-    // accepted directly, preserving separate identity for parallel decisions.
+    // Inspector handoff rows use backend transition IDs (any of a joined
+    // rail's). Machine rail IDs are accepted directly, preserving separate
+    // identity for parallel decisions.
+    const backendIds =
+      metadata?.transitionIds ??
+      (metadata?.transitionId ? [metadata.transitionId] : []);
     const inspector =
       edge === rail.id ||
-      (!!edge &&
-        (edge === metadata?.transitionId ||
-          edge === `X_${metadata?.transitionId}` ||
-          // Station levels aggregate several handoffs on one rail.
-          !!metadata?.transitionIds?.some(
-            (id) => edge === id || edge === `X_${id}`
-          ))) ||
+      (!!edge && backendIds.some((id) => edge === id || edge === `X_${id}`)) ||
       (!!metadata?.stepId &&
         !!metadata.targetStepId &&
         (edge ===
@@ -147,31 +145,43 @@ export function useAtlasPresentation(
       traced.add(rail.from.part);
       traced.add(rail.to.part);
     }
-  // A region lights when any of its parts does (neighbours at the overview).
+  // A region lights when any of its parts does.
   for (const g of diagram?.regions ?? [])
     if (g.parts.some((id) => traced.has(id))) traced.add(g.id);
   const open = (id: string) => {
-    const target = model.destinations?.get(id);
-    if (target) onOpen?.(target);
+    const workflowId = model.destinations.get(id);
+    if (workflowId) onOpen?.(workflowId);
   };
-  // A click inspects an entity; a part with nothing to inspect (a factory
-  // station, a stub) opens where it leads instead.
+  // A click inspects an entity. A station (a workflow drawn as one box) and a
+  // stub open the workflow's steps instead: that is what the box stands for.
+  /** A collapsed workflow (a station), not an expanded region. */
+  const stationOf = (id: string) =>
+    model.stations.has(id) ? model.destinations.get(id) : undefined;
+  // A click selects: a station expands in place and shows its details.
   const activate = (id: string) => {
     const entity = model.selections.get(id);
     const store = useEntityPanelStore.getState();
-    if (entity?.type === "workflow") store.openWorkflow(entity.workflowId);
+    const station = stationOf(id);
+    if (station) {
+      onOpen?.(station);
+      store.openWorkflow(station);
+    } else if (entity?.type === "workflow")
+      store.openWorkflow(entity.workflowId);
     else if (entity?.type === "step")
       store.openStep(entity.stepId, entity.workflowId);
     else open(id);
   };
+  // Opening (Enter or double-click) expands a station without the inspector
+  // covering the steps it reveals; a stub opens the workflow it names.
+  const openPart = (id: string) => {
+    const station = stationOf(id);
+    if (model.destinations.has(id) && !station) open(id);
+    else if (station && onOpen) onOpen(station);
+    else activate(id);
+  };
   const interaction: DiagramInteraction = {
     onActivatePart: activate,
-    ...(onOpen && model.destinations?.size
-      ? {
-          onOpenPart: (id: string) =>
-            model.destinations?.has(id) ? open(id) : activate(id),
-        }
-      : {}),
+    ...(onOpen ? { onOpenPart: openPart } : {}),
     onHoverPart: (id) => inspect("hover", id),
     onFocusPart: (id) => inspect("focus", id),
     activePart: [...selected][0] ?? null,
@@ -187,12 +197,13 @@ export function useAtlasPresentation(
         for (const id of region.parts) matches.add(id);
       }
     }
-    // Stations and stubs match by their own name.
-    for (const [id, name] of model.names ?? [])
+    // Steps and stubs match by their own name.
+    for (const [id, name] of model.names)
       if (name.toLocaleLowerCase().includes(q)) matches.add(id);
+    // Every other part and region recedes, "Starts here" markers included.
     for (const id of [
       ...model.selections.keys(),
-      ...(model.destinations?.keys() ?? []),
+      ...model.spec.parts.map((p) => p.id),
     ])
       if (!matches.has(id)) dimmed.add(id);
     for (const rail of diagram?.rails ?? [])
@@ -209,19 +220,24 @@ export function useAtlasPresentation(
   const workflowOf = (part: string) => {
     const entity = model.selections.get(part);
     const region = entity ? regionName.get(entity.workflowId) : undefined;
-    return region ?? model.names?.get(part) ?? "";
+    // Parts with no workflow ("Starts here") name themselves.
+    return region ?? model.names.get(part) ?? partName.get(part) ?? "";
   };
   const stepOf = (part: string) =>
     model.selections.get(part)?.type === "step"
       ? partName.get(part)
       : undefined;
+  // An aggregated handoff rail is unlabelled on the canvas; its conditions
+  // are named here instead.
+  const conditionsOf = (rail: string) =>
+    model.transitions.get(rail)?.conditions?.join(" · ") || undefined;
   // The connections list: what the trace is, and each rail into or out of it.
   let traceInfo: AtlasTrace | null = null;
   const railById = new Map((diagram?.rails ?? []).map((r) => [r.id, r]));
   if (pointedRail) {
     const r = railById.get(pointedRail)!;
     traceInfo = {
-      title: r.label ?? "Connection",
+      title: r.label ?? conditionsOf(r.id) ?? "Connection",
       kind: "rail",
       connections: [
         { end: r.from.part, direction: "in" as const },
@@ -245,7 +261,7 @@ export function useAtlasPresentation(
         direction,
         workflow: workflowOf(end),
         step: stepOf(end),
-        label: r.label,
+        label: r.label ?? conditionsOf(id),
         handoff: handoffs.has(id),
       });
     }
@@ -254,7 +270,7 @@ export function useAtlasPresentation(
         entity?.type === "step"
           ? (partName.get(trace) ?? trace)
           : (regionName.get(entity?.workflowId ?? "") ??
-            model.names?.get(trace) ??
+            model.names.get(trace) ??
             trace),
       kind: entity?.type === "step" ? "step" : "workflow",
       connections,
@@ -268,9 +284,9 @@ export function useAtlasPresentation(
     traced,
     rails,
     handoffs,
+    returns: model.returns,
     flow,
-    // The hovered or focused part plays its own mechanism.
-    preview: trace ?? undefined,
+    // No hover preview: on the Atlas, motion means a TaskRun is moving.
     onHoverRail: setHoverRail,
     onActivateRegion: activate,
     onHoverRegion: (id) => inspect("hover", id),
