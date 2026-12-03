@@ -237,6 +237,7 @@ mod tests {
 
     #[tokio::test]
     async fn missing_gh_binary_returns_gh_missing() {
+        let _spawns = SPAWNS.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let err = GhCliAuth::from_env(BTreeMap::new())
             .with_gh_binary(dir.path().join("gh"))
@@ -245,6 +246,12 @@ mod tests {
             .unwrap_err();
         assert_eq!(err, GitHubError::GhMissing);
     }
+
+    /// Tests that spawn `gh` run one at a time. A process forked by a
+    /// concurrent test inherits the write handle of a script still being
+    /// written until it execs, and executing that script meanwhile fails with
+    /// ETXTBSY; publishing the script by rename does not close that window.
+    static SPAWNS: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
     #[cfg(unix)]
     fn fake_gh(dir: &Path, name: &str, body: &str) -> PathBuf {
@@ -265,6 +272,7 @@ mod tests {
     #[cfg(unix)]
     #[tokio::test]
     async fn gh_cli_success_passes_hostname_and_failure_maps_to_auth_expired() {
+        let _spawns = SPAWNS.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let ok_script = fake_gh(
             dir.path(),
@@ -300,6 +308,7 @@ echo gho_synthetic_cli_token"#,
     #[cfg(unix)]
     #[tokio::test]
     async fn gh_cli_timeout_kills_child_and_reports_gh_failed() {
+        let _spawns = SPAWNS.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let slow = fake_gh(dir.path(), "gh-slow", "exec /bin/sleep 30");
         let started = std::time::Instant::now();
@@ -319,6 +328,7 @@ echo gho_synthetic_cli_token"#,
     #[cfg(unix)]
     #[tokio::test]
     async fn gh_cli_non_executable_binary_and_bad_output_report_gh_failed() {
+        let _spawns = SPAWNS.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let not_executable = dir.path().join("gh-plain");
         std::fs::write(&not_executable, "not a program").unwrap();
@@ -344,6 +354,7 @@ echo gho_synthetic_cli_token"#,
     #[cfg(unix)]
     #[tokio::test]
     async fn gh_cli_stderr_is_truncated_in_auth_error() {
+        let _spawns = SPAWNS.lock().await;
         let dir = tempfile::tempdir().unwrap();
         let noisy = fake_gh(
             dir.path(),
