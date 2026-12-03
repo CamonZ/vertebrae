@@ -328,7 +328,8 @@ describe("ChatWindowManager", () => {
       "completed-a",
       "Completed A",
       "/test/project",
-      timestamp
+      timestamp,
+      { harness: "acp" }
     );
     createPersistedHistorySession(
       "cached-b",

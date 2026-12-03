@@ -204,7 +204,8 @@ permission = receive()
 assert permission["id"] == "approval-1"
 assert permission["result"]["outcome"] == {"outcome": "selected", "optionId": "read-once"}
 update("tool_call_update", toolCallId="fixture-tool", status="completed", rawOutput="data")
-update("agent_message_chunk", content={"type": "text", "text": "world"})
+for chunk in ("wor", "ld"):
+    update("agent_message_chunk", content={"type": "text", "text": chunk})
 result(turn, stopReason="end_turn")
 
 turn = prompt("stop")

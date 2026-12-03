@@ -1,8 +1,9 @@
 use super::*;
 use crate::commands::chat_catalog::{
     enqueue, exchange, load, merge,
+    storage::retry_rejections,
     tests::{accept, empty_thread_snapshot, payload},
-    Record, ThreadId,
+    EntityKind, Record, ThreadId,
 };
 use hegel::{generators as gs, TestCase};
 use serde_json::Value;
@@ -1158,6 +1159,193 @@ fn mixed_outbox_model_preserves_terminal_ordering_and_project_isolation(tc: Test
         assert_eq!(
             pending_order(&catalog, "other").as_slice(),
             std::slice::from_ref(&discussion)
+        );
+    }
+}
+
+#[tokio::test]
+async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
+    let completed = std::sync::Arc::new(std::sync::Mutex::new(None));
+    let (server, client) = server(move |body| {
+        let query = body["query"].as_str().unwrap();
+        if query.contains("chatCatalog(") {
+            let entries: Vec<Value> = if query.contains("includeCompleted:true") {
+                completed.lock().unwrap().iter().cloned().collect()
+            } else {
+                assert!(query.contains("includeCompleted:false"));
+                vec![]
+            };
+            return ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"chatCatalog": {"entries": entries, "nextCursor": null}}
+            }));
+        }
+        let vars = &body["variables"];
+        if vars["c"] == "still-invalid" {
+            return ResponseTemplate::new(200).set_body_json(json!({
+                "errors": [{"message": "rejected", "code": "invalid_payload"}]
+            }));
+        }
+        let revision = vars["r"].as_u64().unwrap();
+        if vars["c"] == "retry-update" && revision == 4 {
+            return ResponseTemplate::new(200).set_body_json(json!({"data": {
+                "putChatCatalog": {"status": "conflict", "entry": {
+                    "chatId": "retry-update", "revision": 5, "payload": payload(1)
+                }}
+            }}));
+        }
+        let data = accept(body, revision + 1);
+        if vars["c"] == "retry-update" {
+            assert_eq!(revision, 5);
+            *completed.lock().unwrap() = Some(data["putChatCatalog"]["entry"].clone());
+        }
+        ResponseTemplate::new(200).set_body_json(json!({"data": data}))
+    })
+    .await;
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("catalog.json");
+    let mut catalog = Catalog::default();
+    let mut expected = Vec::new();
+    for (chat, project, harness, revision, rejection, should_send) in [
+        (
+            "still-invalid",
+            "project",
+            "acp",
+            0,
+            Some("invalid_payload"),
+            true,
+        ),
+        ("new", "project", "acp", 0, None, true),
+        (
+            "retry-new",
+            "project",
+            "acp",
+            0,
+            Some("invalid_payload"),
+            true,
+        ),
+        (
+            "retry-update",
+            "project",
+            "acp",
+            4,
+            Some("invalid_payload"),
+            true,
+        ),
+        (
+            "other-harness",
+            "project",
+            "codex",
+            0,
+            Some("invalid_payload"),
+            false,
+        ),
+        ("missing", "project", "acp", 0, Some("not_found"), false),
+        (
+            "other-project",
+            "other",
+            "acp",
+            0,
+            Some("invalid_payload"),
+            false,
+        ),
+    ] {
+        let id = EntityKey::chat(chat);
+        if revision != 0 {
+            merge(
+                &mut catalog,
+                project,
+                Entry {
+                    id: id.clone(),
+                    revision,
+                    payload: payload(1),
+                },
+            );
+        }
+        let ticket = Uuid::new_v4().to_string();
+        let mut desired = payload(2);
+        desired["task_id"] = json!(ticket);
+        desired["metadata"]["harness"] = json!(harness);
+        enqueue(&mut catalog, project, chat, desired);
+        let record = catalog.record_mut(project, &id).unwrap();
+        record.rejection_code = rejection.map(str::to_owned);
+        if should_send {
+            expected.push((id, revision, ticket, record.mutation_id.clone()));
+        }
+    }
+    let mut legacy: Value =
+        serde_json::from_slice(&super::super::storage::encode(&catalog).unwrap()).unwrap();
+    legacy["version"] = json!(2);
+    fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
+    let mut catalog = load(&path).unwrap();
+    super::super::deliver_or_log(&client, "project", "machine", &mut catalog, &path).await;
+    let mut catalog = load(&path).unwrap();
+    assert_eq!(
+        deliver(&client, "project", "machine", &mut catalog, &path)
+            .await
+            .unwrap(),
+        0
+    );
+    let mut observed = writes(&server).await;
+    observed.sort();
+    let mut expected_writes = Vec::new();
+    for (id, revision, ticket, mutation) in expected {
+        let record = catalog.record("project", &id).unwrap();
+        expected_writes.push(("project".into(), id.to_string(), mutation.clone()));
+        if id.to_string() == "still-invalid" {
+            assert_eq!(record.rejection_code.as_deref(), Some("invalid_payload"));
+            assert_eq!(record.visible()["task_id"], ticket);
+            retry_rejections(&mut catalog, "project");
+            assert_eq!(
+                catalog
+                    .record("project", &id)
+                    .unwrap()
+                    .rejection_code
+                    .as_deref(),
+                Some("invalid_payload")
+            );
+            continue;
+        }
+        if id.to_string() == "retry-update" {
+            let rebased = observed
+                .iter()
+                .find(|(_, chat, attempt)| chat == "retry-update" && attempt != &mutation)
+                .unwrap();
+            expected_writes.push(rebased.clone());
+            assert_eq!(record.remote.revision, revision + 2);
+        } else {
+            assert_eq!(record.remote.revision, revision + 1);
+        }
+        assert_eq!(record.remote.payload["task_id"], ticket);
+        assert_eq!(record.remote.payload["metadata"]["harness"], "acp");
+        assert!(record.desired.is_none());
+        assert!(record.rejection_code.is_none());
+    }
+    expected_writes.sort();
+    assert_eq!(observed, expected_writes);
+
+    let project = "project";
+    let known = catalog.records(project).map(|(id, _)| id.clone()).collect();
+    for include_completed in [false, true] {
+        let snapshot = super::super::entity::fetch_pages(
+            &client,
+            project,
+            "machine",
+            EntityKind::Chat,
+            include_completed,
+        )
+        .await
+        .unwrap();
+        let history = super::super::merge_history(&mut catalog, project, "/work", snapshot, &known);
+        assert_eq!(
+            history.excluded_ids.iter().any(|id| id == "retry-update"),
+            !include_completed
+        );
+        assert_eq!(
+            history
+                .sessions
+                .iter()
+                .any(|chat| chat.id == "retry-update" && chat.association.is_some()),
+            include_completed
         );
     }
 }

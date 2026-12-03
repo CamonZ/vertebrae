@@ -20,6 +20,7 @@ Feature: Rhai child-outcome rollup
     Given the documented children-summary step on the parent
     When I start a TaskRun
     And I wait for the execution to reach status "completed"
+    And I wait for its TaskRun to reach status "completed"
     Then the children summary, in ID order, is:
       | child  | outcome                           |
       | PASSED | {"status": "passed", "tests": 12} |
@@ -32,6 +33,7 @@ Feature: Rhai child-outcome rollup
     Given the documented children-summary step twice in a row on the parent
     When I start a TaskRun
     And I wait for the second summary to complete
+    And I wait for its TaskRun to reach status "completed"
     Then both summary runs returned the same summary
     And the children summary, in ID order, is:
       | child  | outcome                           |

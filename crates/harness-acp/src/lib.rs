@@ -166,6 +166,7 @@ impl AcpRuntime {
             .open(directory, Some(id), Some(&mut record), None)
             .await?;
         process.reap().await;
+        updates::strip_instruction_frames(&mut messages);
         Ok(messages)
     }
 
@@ -307,25 +308,45 @@ impl HarnessRuntime for AcpRuntime {
 
     async fn start_session(
         &self,
-        mut request: StartSessionRequest,
+        request: StartSessionRequest,
         events: Arc<dyn EventSink>,
         controls: Arc<dyn ControlSink>,
     ) -> Result<Arc<dyn SessionHandle>, HarnessError> {
-        let resume = match &request.mode {
+        let StartSessionRequest {
+            session_id,
+            stream_id,
+            mode,
+            mut config,
+        } = request;
+        let resume = match &mode {
             SessionMode::New => None,
             SessionMode::Resume(id) => Some(id.as_str()),
             SessionMode::Fork(_) => {
                 return Err(HarnessError::Unsupported("ACP session forking".into()));
             }
         };
-        let directory = request.config.working_directory.take();
-        if request.config != RequestConfig::default() {
+        let directory = config.working_directory.take();
+        let instructions = config
+            .developer_instructions
+            .take()
+            .map(|text| text.trim().to_owned())
+            .filter(|text| !text.is_empty());
+        if config != RequestConfig::default() {
             return Err(HarnessError::Unsupported(
                 "ACP uses the agent's configured session settings".into(),
             ));
         }
         let (process, session) = self.open(directory, resume, None, None).await?;
-        session::start(process, request, session, events, controls).await
+        session::start(
+            process,
+            session_id,
+            stream_id,
+            instructions,
+            session,
+            events,
+            controls,
+        )
+        .await
     }
 
     async fn run_once(

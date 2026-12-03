@@ -88,14 +88,6 @@ pub(super) fn parent_deleted(
         })
 }
 
-pub(super) fn retry_rejections(catalog: &mut Catalog, project: &str) {
-    if let Some(records) = catalog.projects.get_mut(project) {
-        for record in records.values_mut() {
-            record.rejection_code = None;
-        }
-    }
-}
-
 fn priority(id: &EntityKey, desired: &Value) -> u8 {
     match id {
         EntityKey::Chat(_) if !is_discussion(desired) => 0,
