@@ -63,6 +63,8 @@ done
     let mut config = ClaudeProviderConfig {
         executable: Some(executable),
         permission_mode: Some(ClaudePermissionMode::BypassPermissions),
+        // The fixture's first settings change precedes initialization, so it
+        // runs on the startup budget.
         initialization_timeout: if mode == "timeout" {
             Duration::from_millis(100)
         } else {

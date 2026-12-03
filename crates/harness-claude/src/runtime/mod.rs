@@ -16,6 +16,7 @@ use crate::{
 };
 
 mod controls;
+mod deadlines;
 mod events;
 mod handles;
 mod process;
@@ -212,8 +213,11 @@ impl HarnessRuntime for ClaudeRuntime {
             provider_resume_id: resume_id.clone(),
             requested_speed_tier: request.config.speed_tier,
         };
-        let cleanup_timeout = self.config.cleanup_timeout;
-        let initialization_timeout = self.config.initialization_timeout;
+        let timeouts = deadlines::SessionTimeouts {
+            cleanup: self.config.cleanup_timeout,
+            initialization: self.config.initialization_timeout,
+            acknowledgement: self.config.acknowledgement_timeout,
+        };
         let root_locator_resolver = self.config.root_locator_resolver.clone();
         let initial_settings = vertebrae_harness_core::TurnSettings {
             model: request.config.model.clone(),
@@ -232,8 +236,7 @@ impl HarnessRuntime for ClaudeRuntime {
             opens_existing,
             event_sink,
             control_sink,
-            cleanup_timeout,
-            initialization_timeout,
+            timeouts,
             root_locator_resolver,
             initial_settings,
         ));

@@ -2539,7 +2539,7 @@ while IFS= read -r line; do :; done
             let sink = Arc::new(StopProbe { sink: CollectSink::default(), written: tokio::sync::Notify::new() });
             let mut provider = ClaudeProviderConfig {
                 executable: Some(executable),
-                initialization_timeout: Duration::from_secs(1),
+                acknowledgement_timeout: Duration::from_secs(1),
                 ..Default::default()
             };
             provider.environment.insert("FINISH_TURN".into(), if finish_turn { "yes" } else { "no" }.into());

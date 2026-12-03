@@ -16,6 +16,40 @@ const OUTPUT_CHANNEL_CAPACITY: usize = 256;
 const EXECUTABLE_BUSY_RETRIES: usize = 10;
 const EXECUTABLE_BUSY_RETRY_DELAY: Duration = Duration::from_millis(10);
 
+/// Recent stderr lines kept to explain a provider failure.
+const STDERR_TAIL_LINES: usize = 8;
+/// Longest stderr line kept, in characters; longer lines are cut with `…`.
+const STDERR_TAIL_LINE_CHARS: usize = 240;
+
+/// The most recent non-blank provider stderr lines, bounded in count and
+/// length so a chatty process cannot grow it.
+#[derive(Debug, Default)]
+pub(super) struct StderrTail {
+    lines: std::collections::VecDeque<String>,
+}
+
+impl StderrTail {
+    pub(super) fn push(&mut self, line: &str) {
+        let line = line.trim();
+        if line.is_empty() {
+            return;
+        }
+        let mut kept: String = line.chars().take(STDERR_TAIL_LINE_CHARS).collect();
+        if kept.len() < line.len() {
+            kept.push('…');
+        }
+        if self.lines.len() == STDERR_TAIL_LINES {
+            self.lines.pop_front();
+        }
+        self.lines.push_back(kept);
+    }
+
+    /// The kept lines, oldest first, or `None` if Claude wrote nothing.
+    pub(super) fn describe(&self) -> Option<String> {
+        (!self.lines.is_empty()).then(|| Vec::from(self.lines.clone()).join(" | "))
+    }
+}
+
 pub(super) enum ProcessOutput {
     Stdout(String),
     Stderr(String),
@@ -136,6 +170,51 @@ pub(super) async fn reap(
     reap_process_tree(child, cleanup_timeout, ReapMode::SignalFirst)
         .await
         .status
+}
+
+#[cfg(test)]
+mod stderr_tail_tests {
+    use hegel::{
+        TestCase,
+        generators::{self as gs, Generator},
+    };
+
+    use super::*;
+
+    /// For any stream of stderr lines, the tail is exactly the last
+    /// non-blank lines in order, each trimmed and cut to the character bound.
+    #[hegel::test(test_cases = 300)]
+    fn keeps_the_most_recent_bounded_lines(tc: TestCase) {
+        let lines: Vec<String> = tc.draw(
+            gs::vecs(gs::one_of(vec![
+                gs::text().max_size(STDERR_TAIL_LINE_CHARS + 40).boxed(),
+                gs::sampled_from(vec![String::new(), "   ".into(), "ok".into()]).boxed(),
+            ]))
+            .max_size(3 * STDERR_TAIL_LINES),
+        );
+        let mut tail = StderrTail::default();
+        for line in &lines {
+            tail.push(line);
+        }
+
+        let expected: Vec<String> = lines
+            .iter()
+            .map(|line| line.trim())
+            .filter(|line| !line.is_empty())
+            .map(
+                |line| match line.char_indices().nth(STDERR_TAIL_LINE_CHARS) {
+                    Some((cut, _)) => format!("{}…", &line[..cut]),
+                    None => line.to_owned(),
+                },
+            )
+            .collect();
+        let expected = &expected[expected.len().saturating_sub(STDERR_TAIL_LINES)..];
+        assert_eq!(Vec::from(tail.lines.clone()), expected);
+        assert_eq!(
+            tail.describe(),
+            (!expected.is_empty()).then(|| expected.join(" | "))
+        );
+    }
 }
 
 #[cfg(all(test, unix))]

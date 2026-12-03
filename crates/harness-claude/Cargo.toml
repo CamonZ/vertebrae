@@ -18,6 +18,7 @@ uuid = { version = "1", features = ["v4"] }
 vertebrae-harness-core = { path = "../harness-core" }
 
 [dev-dependencies]
+hegeltest = "0.50.3"
 tempfile = "3"
 tokio = { version = "1", features = ["full", "test-util"] }
 

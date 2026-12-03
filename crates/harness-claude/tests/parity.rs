@@ -1043,6 +1043,7 @@ fn runtime(executable: &Path) -> ClaudeRuntime {
         executable: Some(executable.to_path_buf()),
         cleanup_timeout: Duration::from_millis(250),
         initialization_timeout: Duration::from_secs(2),
+        acknowledgement_timeout: Duration::from_secs(2),
         terminal_exit_timeout: Duration::from_millis(100),
         root_locator_resolver: Some(Arc::new(|session_id: &SessionId| {
             Ok(Some(ProviderThreadRef::new(format!(
