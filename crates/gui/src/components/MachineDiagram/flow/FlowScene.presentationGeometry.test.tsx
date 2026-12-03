@@ -176,13 +176,22 @@ it("live-header reservation is opt-in validated compiler data", () => {
   ).toBe(false);
 });
 
-it("selected rings have a solid heavier stroke than traced neighbours in theme-independent CSS", () => {
+it("trace lifts the frame edge and selection glows the frame, with no ring", () => {
   const rule = (selector: string) =>
     css.slice(css.indexOf(selector)).split("}")[0];
-  const traced = rule("[data-scene-part][data-traced] .md-part-ring");
-  const selected = rule("[data-scene-part][data-selected] .md-part-ring");
-  expect(traced).toContain("stroke-dasharray: 8 6");
-  expect(traced).toContain("stroke-width: 3");
-  expect(selected).toContain("stroke-dasharray: none");
-  expect(selected).toContain("stroke-width: 6");
+  const traced = rule("[data-scene-part][data-traced] .md-box-edge");
+  const selected = rule("[data-scene-part][data-selected] .md-box {");
+  // Halfway to ink, at the frame's resting width.
+  expect(traced).toContain(
+    "color-mix(in oklch, var(--md-ink) 50%, var(--md-edge))"
+  );
+  expect(traced).not.toContain("stroke-width");
+  expect(selected).toContain("drop-shadow(");
+  expect(selected).toContain("var(--color-accent)");
+  expect(css).not.toMatch(/data-selected\][^{]*md-box-edge/);
+  // The ring shows for keyboard focus only.
+  expect(css).not.toMatch(
+    /data-(traced|selected|active|pointed)[^{]*md-part-ring/
+  );
+  expect(css).not.toMatch(/:hover \.md-part-ring/);
 });

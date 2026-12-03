@@ -1,18 +1,23 @@
+/* eslint-disable react-refresh/only-export-components -- a part definition with its private mechanism component */
 /**
  * human gate · parks for a person's answer (catalogue "human gate"): a
- * parked slot with a waiting spinner; the answer artifact drops in from the
- * reviewer lane. Ported from the gallery line for line.
+ * parked slot in a shield-shaped airlock with a waiting spinner; the inner
+ * door closes, the answer artifact drops in from the reviewer lane and the
+ * outer door opens.
  */
-import { Hole, PartBox, Spinner } from "../fixtures";
+import { Hole, Spinner } from "../fixtures";
 import { Rail } from "../Rail";
 import { SvgText } from "../SvgText";
 import { card, gateH, gateV, note, seal, story } from "../timeline";
 import type { MachinePartDef, PartScenario } from "./types";
+import type { ReactNode } from "react";
+import { Dot, Plate, clampK } from "./kit";
+import { Mechanisms, PartFrame } from "./frames";
 
 const Y = 210;
 const SLOT = [300, Y] as const;
 
-interface HumanGateExtra {
+export interface HumanGateExtra {
   /** Workflow topology: no example question (a real gate's question is unknown). */
   readonly topology?: boolean;
   /** The spinner turns between these times. */
@@ -136,32 +141,30 @@ function humanGateStory(
   };
 }
 
-export const humanGateMachine: MachinePartDef<HumanGateExtra> = {
-  part: {
-    name: "human gate",
-    job: "parks for a person's answer",
-    aka: "human_input · vtb gate set / submit · Resolve",
-  },
-  family: "vertebrae workflows",
-  footprint: "M",
-  bb: [200, 150, 220, 120],
-  status: { x: 310, y: 302 },
-  scenarios: [
-    humanGateStory("answered"),
-    humanGateStory("answer fails schema"),
-    humanGateStory("stopped while waiting"),
-  ],
-  draw: (t, { wait, topology }) => (
+const X0 = 200;
+const W = 220;
+const H = 120;
+
+type Props = { t: number } & HumanGateExtra;
+
+/** Leads, the reviewer rail and label, the frame, the slot and its spinner. */
+function Scene({
+  t,
+  wait,
+  topology,
+  children,
+}: Props & { children?: ReactNode }) {
+  return (
     <>
       <Rail
         points={[
           [24, Y],
-          [200, Y],
+          [X0, Y],
         ]}
       />
       <Rail
         points={[
-          [420, Y],
+          [X0 + W, Y],
           [616, Y],
         ]}
       />
@@ -179,9 +182,12 @@ export const humanGateMachine: MachinePartDef<HumanGateExtra> = {
         size={18}
         align="right"
       />
-      <PartBox x={200} y={150} w={220} h={120} />
-      <Hole x={SLOT[0]} y={Y} />
-      <Spinner x={SLOT[0]} y={Y} t={t} from={wait[0]} to={wait[1]} />
+      <PartFrame entity="human gate" x={X0} y={150} w={W} h={H} />
+      <Mechanisms entity="human gate" bb={[X0, 150, W, H]}>
+        {children}
+      </Mechanisms>
+      <Hole x={SLOT[0]} y={SLOT[1]} />
+      <Spinner x={SLOT[0]} y={SLOT[1]} t={t} from={wait[0]} to={wait[1]} />
       {!topology && (
         <SvgText
           x={300}
@@ -192,5 +198,52 @@ export const humanGateMachine: MachinePartDef<HumanGateExtra> = {
         />
       )}
     </>
-  ),
+  );
+}
+
+/* ---------- Airlock: inner door closes, outer opens ---------- */
+
+function Airlock(p: Props) {
+  const { t, wait } = p;
+  return (
+    <Scene {...p}>
+      <Plate
+        x={246}
+        y={150 + 36 * clampK(t, wait[0], wait[0] + 0.3)}
+        w={8}
+        h={48}
+      />
+      <Plate
+        x={346}
+        y={186 - 36 * clampK(t, wait[1], wait[1] + 0.3)}
+        w={8}
+        h={48}
+      />
+      <Dot
+        cx={236}
+        cy={160}
+        r={3}
+        role={t >= wait[0] && t < wait[1] ? "amber" : "edge"}
+      />
+      <Dot cx={360} cy={160} r={3} role={t >= wait[1] ? "green" : "edge"} />
+    </Scene>
+  );
+}
+
+export const humanGateMachine: MachinePartDef<HumanGateExtra> = {
+  part: {
+    name: "human gate",
+    job: "parks for a person's answer",
+    aka: "human_input · vtb gate set / submit · Resolve",
+  },
+  family: "vertebrae workflows",
+  footprint: "M",
+  bb: [200, 150, 220, 120],
+  status: { x: 310, y: 302 },
+  scenarios: [
+    humanGateStory("answered"),
+    humanGateStory("answer fails schema"),
+    humanGateStory("stopped while waiting"),
+  ],
+  draw: (t, e) => <Airlock t={t} {...e} />,
 };

@@ -2,7 +2,7 @@
 /**
  * Catalogue parts implemented on the motion core, by catalogue name (the
  * same name as the part's flow-spec kind). Component tickets add their parts
- * here and to the dev gallery page.
+ * here.
  */
 import type { ChangeMark } from "../accessibility";
 import { MachinePart, type PartView } from "../MachinePart";

@@ -14,7 +14,6 @@ import {
   ArtifactsPage,
   SettingsPage,
   DaemonsPage,
-  MachinePartsGalleryPage,
   FlowPlayerDevPage,
   ThinkingLinesGalleryPage,
 } from "./pages";
@@ -22,11 +21,7 @@ import { WorkflowAtlas } from "./components/WorkflowAtlas";
 import { commands } from "./bindings";
 import { SplashScreen } from "./components";
 import { hasAllRequiredBinaries } from "./utils/installation";
-import {
-  DEV_FLOWS_PATH,
-  MACHINE_PARTS_GALLERY_PATH,
-  THINKING_LINES_GALLERY_PATH,
-} from "./devRoutes";
+import { DEV_FLOWS_PATH, THINKING_LINES_GALLERY_PATH } from "./devRoutes";
 import { useRunChatDeepLink } from "./hooks/useRunChatDeepLink";
 
 function RootLayout() {
@@ -221,11 +216,7 @@ export const appRoutes: RouteObject[] = [
           </InstallationGuard>
         ),
       },
-      // Review galleries, in every build (sidebar icons behind ⌃⌥⌘⇧G).
-      {
-        path: MACHINE_PARTS_GALLERY_PATH.slice(1),
-        element: <MachinePartsGalleryPage />,
-      },
+      // Review gallery, in every build (sidebar icon behind ⌃⌥⌘⇧G).
       {
         path: THINKING_LINES_GALLERY_PATH.slice(1),
         element: <ThinkingLinesGalleryPage />,

@@ -187,27 +187,24 @@
   transform: translate(-50%, -50%);
 }
 
-/* Interactive parts and cards (flow player). Focus and selection draw a
-   ring in the diagram rather than a browser outline, which SVG groups do
-   not render reliably. */
+/* Interactive parts and cards (flow player). Hover, trace and selection
+   lift the part's own frame edge; no ring is drawn around it. Keyboard focus
+   alone draws a ring, since SVG groups do not render a browser outline
+   reliably. */
 .md-part[role="button"],
 .md-card[role="button"] {
   cursor: pointer;
   outline: none;
 }
+/* The lift sits halfway from the resting edge to ink, at the resting width. */
+.md-part[role="button"]:hover .md-box-edge,
+.md-part[data-pointed="true"] .md-box-edge {
+  stroke: color-mix(in oklch, var(--md-ink) 50%, var(--md-edge));
+}
 .md-part-ring {
   stroke: var(--color-accent);
   stroke-width: 4;
   opacity: 0;
-}
-.md-part[role="button"]:hover .md-part-ring,
-.md-part[data-pointed="true"] .md-part-ring {
-  opacity: 0.45;
-  stroke-dasharray: 10 8;
-}
-.md-part[data-active="true"] .md-part-ring {
-  opacity: 0.8;
-  stroke-dasharray: none;
 }
 .md-part[tabindex="0"]:focus-visible .md-part-ring {
   opacity: 1;
@@ -229,15 +226,24 @@
 .md-wire .gedge.k-handoff:not(.solid) {
   stroke-dasharray: 6 5;
 }
-[data-scene-part][data-traced] .md-part-ring {
-  opacity: 0.7;
-  stroke-width: 3;
-  stroke-dasharray: 8 6;
+[data-scene-part][data-traced] .md-box-edge {
+  stroke: color-mix(in oklch, var(--md-ink) 50%, var(--md-edge));
 }
-[data-scene-part][data-selected] .md-part-ring {
-  opacity: 1;
-  stroke-width: 6;
-  stroke-dasharray: none;
+/* Hover and selection are a faint accent glow around the frame, not a
+   border: the part's own edge, mechanism and state colours stay as they are.
+   Static, so it never reads as the running pulse. */
+.md-part[role="button"]:hover .md-box,
+.md-part[data-pointed="true"] .md-box,
+.md-part[data-active="true"] .md-box,
+.uv-machine-scene .md-part[role="button"]:hover .md-box,
+.uv-machine-scene [data-scene-part][data-selected] .md-box,
+[data-scene-part][data-selected] .md-box {
+  filter: drop-shadow(
+      0 0 4px color-mix(in oklch, var(--color-accent) 55%, transparent)
+    )
+    drop-shadow(
+      0 0 18px color-mix(in oklch, var(--color-accent) 40%, transparent)
+    );
 }
 .md-region-header[role="button"] {
   cursor: pointer;

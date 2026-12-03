@@ -119,48 +119,37 @@ losing focus without a user action logs a `[FOCUS_TRACE]` warning with the
 preceding `focus()` stack and chat-store change, and shows a badge;
 ⌃⌥⇧F (or clicking the badge) copies the trace as JSON.
 
-### Review galleries
+### Review gallery
 
-Two review galleries are registered in every build. Their sidebar icons stay
-hidden until you press ⌃⌥⌘⇧G, which toggles them for the session:
+The thinking lines gallery is registered in every build. Its sidebar icon
+stays hidden until you press ⌃⌥⌘⇧G, which toggles it for the session:
 
-- **Machine parts gallery**: `/galleries/machine-parts`
-  (`src/pages/MachinePartsGalleryPage.tsx`).
 - **Thinking lines gallery**: `/galleries/thinking-lines`
   (`src/pages/ThinkingLinesGalleryPage.tsx`) shows the chat thinking-line
   shaders (Shimmer, Uplink, Assembler) with the renderer's frame rate.
 
 The flow player (`/dev/flows`) stays dev-build only.
 
-#### Machine parts gallery
-
-The page shows every machine-diagram catalogue part. Each part gets one row
-per change mark (unchanged, added, changed, removed). The columns are the
-part's scenarios, shown at their still frame, followed by the five universal
-states (idle, working, ok, failed, absent). The toolbar can:
-
-- switch the app theme (dark, light or system);
-- hide labels, which shows the silhouette view;
-- filter by part or by change mark;
-- switch between playing the scenario timelines (the default) and showing
-  still frames. With reduced motion on, the page starts on still frames.
-
-Use it to check a part by eye in both themes. The unit tests can't do this,
-because jsdom doesn't apply the theme CSS.
+#### Adding a machine part
 
 A component ticket that adds a catalogue part should:
 
 1. Add the part's drawing and scenarios as a `MachinePartDef` in
    `src/components/MachineDiagram/parts/<name>.tsx`, and list it in
-   `MACHINE_PARTS` in `parts/index.tsx`. The gallery page picks up every part
-   in `MACHINE_PARTS` without further changes.
+   `MACHINE_PARTS` in `parts/index.tsx`.
 2. Register the flow-spec kind with the same name in
    `src/components/MachineDiagram/flow/parts/`, and add it to `STARTER_PARTS`.
 3. Add the part's frames to `__fixtures__/galleryParity.json`. Generate them
-   from the gallery reference, not by hand. `galleryUniversalStates.json`
+   from the catalogue reference, not by hand. `galleryUniversalStates.json`
    already covers every catalogue part. `parts/parts.test.tsx` checks the part
    against these frames, and also checks palette-only colours, text size,
    the labels-off silhouette, and that the registry matches the drawing.
+
+The workflow parts (the Atlas's steps, run end and stations) each draw in a
+fixed frame shape (`PART_FRAME` in `parts/frames.tsx`); `parts/frames.test.tsx`
+keeps every registry port on the drawn outline inside the declared box.
+Check a part by eye in both themes in the flow player or the Atlas; jsdom
+doesn't apply the theme CSS.
 
 The flow registry contains validation and compilation specs only. Keep shared
 geometry and protocol state in plain `.ts` modules (for example,

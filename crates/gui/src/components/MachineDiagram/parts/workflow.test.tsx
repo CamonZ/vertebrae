@@ -69,14 +69,8 @@ const targetsOf = (n: number) =>
 /** Every drawn element the layout places, as boxes in part space. */
 function boxes(L: WorkflowLayout, chipCount: number) {
   const frame = { x0: L.x0, y0: L.y0, x1: L.x1, y1: L.y0 + L.h };
-  // The rim (ring 13, spinner 14 with its 3.5 px stroke) and the type mark 26 px under it.
+  // The rim (ring 13, spinner 14 with its 3.5 px stroke).
   const lamps = L.lamps.map((l) => around(l.x, l.y, 15.75));
-  const marks = L.lamps.map((l) => ({
-    x0: l.x - 9,
-    y0: l.y + 26 - 7,
-    x1: l.x + 9,
-    y1: l.y + 26 + 7,
-  }));
   const chips = Array.from({ length: chipCount }, (_, i) =>
     around(L.chips.x - i * 20, L.chips.y, 7)
   );
@@ -97,7 +91,7 @@ function boxes(L: WorkflowLayout, chipCount: number) {
     20,
     "center"
   );
-  return { frame, lamps, marks, chips, gates, labels, status };
+  return { frame, lamps, chips, gates, labels, status };
 }
 
 describe("prop resolution (catalogue layout rules)", () => {
@@ -131,16 +125,15 @@ describe("prop resolution (catalogue layout rules)", () => {
       expect(L.y0).toBe(112);
       expect(L.ty).toBe(L.y0 + L.h - 40);
       expect(new Set(L.lamps.map((l) => l.y)).size).toBe(Math.ceil(n / per));
-      // Lamps, marks and the track sit inside the frame and clear of each other.
-      for (const box of [...b.lamps, ...b.marks]) {
+      // Lamps sit inside the frame and clear of the track and of each other.
+      for (const box of b.lamps) {
         expect(box.x0).toBeGreaterThanOrEqual(b.frame.x0);
         expect(box.x1).toBeLessThanOrEqual(b.frame.x1);
         expect(box.y0).toBeGreaterThanOrEqual(b.frame.y0);
         expect(box.y1).toBeLessThan(L.ty);
       }
-      const inside = [...b.lamps, ...b.marks];
-      inside.forEach((a, i) =>
-        inside.slice(i + 1).forEach((c) => expect(overlaps(a, c)).toBe(false))
+      b.lamps.forEach((a, i) =>
+        b.lamps.slice(i + 1).forEach((c) => expect(overlaps(a, c)).toBe(false))
       );
       // At most four ports; spread top + 30 … bottom − 30, never closer than 32 px.
       expect(L.outs.length).toBe(Math.min(k, 4));
@@ -536,9 +529,6 @@ function mechanism(root: Element) {
       g.getAttribute("data-rim"),
       g.querySelector(".md-step-core")!.getAttribute("opacity"),
     ]),
-    marks: [...root.querySelectorAll(".md-type-mark")].map((g) =>
-      g.getAttribute("data-step-type")
-    ),
     chips: [...root.querySelectorAll(".md-chip")].map((c) =>
       c.getAttribute("data-role")
     ),
@@ -574,7 +564,8 @@ describe("the workflow flow kind", () => {
     const part = container.querySelector("[data-part-id='wf']")!;
     expect(part).not.toBeNull();
     expect(part.querySelectorAll(".md-step-lamp")).toHaveLength(3);
-    expect(part.querySelectorAll(".md-type-mark")).toHaveLength(3);
+    // Catalogue v2.6: the lamp row draws no type mark.
+    expect(part.querySelector(".md-type-mark")).toBeNull();
     expect(part.querySelector(".md-box")).not.toBeNull();
     // Gallery leads give way to the flow's wires; the mechanism stays.
     expect(drawnLeads(part)).toEqual([]);
@@ -599,7 +590,6 @@ describe("the workflow flow kind", () => {
         ["execute", "run", "1"],
         ["finish", "off", "0.4"],
       ],
-      marks: ["llm_inference", "execute", "finish"],
       chips: ["ink"],
       lit: [],
     });

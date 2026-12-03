@@ -1,19 +1,20 @@
+/* eslint-disable react-refresh/only-export-components -- a part definition with its private mechanism component */
 /**
- * run end · stop pauses, finish completes (catalogue "run end"): a stop bar
- * that drops across the rail, and the finish terminal. Ported from the
- * gallery line for line.
+ * run end · stop pauses, finish completes (catalogue "run end"): a clasp in
+ * a chamfered stop box whose jaws close as the stop bar drops, and a landing
+ * pad at the finish terminal that fills green when the run lands.
  */
-import { PartBox, Ring, Terminal } from "../fixtures";
+import { Burst, Ring } from "../fixtures";
+import { FrameClip, PartFrame } from "./frames";
+import { Circle, Dot, Plate, Post, popK } from "./kit";
 import { RAIL_Y as Y } from "../MachinePart";
 import { clamp, track } from "../motion";
-import { roleColor } from "../palette";
 import { Rail } from "../Rail";
 import { SvgText } from "../SvgText";
 import { card, gateV, note, seal, story } from "../timeline";
-import { PlateLine } from "./draw";
 import type { MachinePartDef, PartScenario } from "./types";
 
-interface RunEndExtra {
+export interface RunEndExtra {
   readonly form?: "combined" | "stop" | "finish";
   /** Stop bar position `[at, 0..1]`: springs to each entry. */
   readonly bar: readonly (readonly [number, number])[];
@@ -174,6 +175,50 @@ function runEndStory(
   };
 }
 
+type Props = { t: number } & RunEndExtra;
+
+/** The bar position 0..1 at `t`. */
+const barK = (bar: RunEndExtra["bar"], t: number) => track(bar, t, clamp);
+
+/** Stop: a clasp in the chamfered stop box; its jaws close as the bar drops. */
+function Clasp({ bar, t }: Props) {
+  const k = barK(bar, t);
+  return (
+    <FrameClip entity="run end/stop" bb={[270, 140, 120, 120]}>
+      <PartFrame entity="run end/stop" x={270} y={140} w={120} h={120} r={12} />
+      <Plate x={296} y={150 + 30 * k} w={68} h={8} />
+      <Plate x={296} y={242 - 30 * k} w={68} h={8} />
+      <Post x={330} y0={146} y1={150} role="edge" />
+      <Post x={330} y0={250} y1={254} role="edge" />
+    </FrameClip>
+  );
+}
+
+/** Finish: a landing pad at the terminal (`tx`); it fills green on landing. */
+function LandingPad({ t, done }: Props, tx: number) {
+  const landed = done != null && t >= done;
+  const k = landed ? Math.min(1, popK(t, done)) : 0;
+  return (
+    <>
+      <Circle cx={tx} cy={Y} r={22} />
+      <Circle cx={tx} cy={Y} r={16} />
+      <Circle cx={tx} cy={Y} r={10} />
+      {k > 0 && <Dot cx={tx} cy={Y} r={7 * k} role="green" />}
+      {done != null && (
+        <Burst
+          x={tx}
+          y={Y}
+          t={t}
+          at={done + 0.1}
+          role="green"
+          r0={14}
+          r1={64}
+        />
+      )}
+    </>
+  );
+}
+
 export const runEndMachine: MachinePartDef<RunEndExtra> = {
   part: {
     name: "run end",
@@ -190,7 +235,8 @@ export const runEndMachine: MachinePartDef<RunEndExtra> = {
     runEndStory("stop step · next run"),
   ],
   draw: (t, { bar, done, ring, ringX = 160, lane, form = "combined" }) => {
-    const k = track(bar, t, clamp);
+    const p: Props = { t, bar, done, ring, ringX, lane, form };
+    const tx = form === "finish" ? 284 : 560;
     const body = (
       <>
         <Rail
@@ -211,7 +257,7 @@ export const runEndMachine: MachinePartDef<RunEndExtra> = {
         )}
         {form !== "finish" && (
           <>
-            <PartBox x={270} y={140} w={120} h={120} r={12} />
+            <Clasp {...p} />
             <SvgText
               x={330}
               y={282}
@@ -219,33 +265,13 @@ export const runEndMachine: MachinePartDef<RunEndExtra> = {
               size={18}
               align="center"
             />
-            <rect
-              x={316}
-              y={150}
-              width={28}
-              height={8}
-              rx={3}
-              fill={roleColor("edge")}
-            />
-            <PlateLine
-              x1={330}
-              y1={158}
-              x2={330}
-              y2={160 + (Y + 18 - 160) * k}
-            />
           </>
         )}
         {form !== "stop" && (
           <>
-            <Terminal
-              x={form === "finish" ? 284 : 560}
-              y={Y}
-              t={t}
-              at={done}
-              role="green"
-            />
+            {LandingPad(p, tx)}
             <SvgText
-              x={form === "finish" ? 284 : 560}
+              x={tx}
               y={236}
               runs={[["finish", 400, "dim"]]}
               size={18}

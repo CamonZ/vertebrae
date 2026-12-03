@@ -58,9 +58,10 @@ export const WORKFLOW_MAX_STEPS = 20;
 export const WORKFLOW_PORT_CAP = 4;
 
 /**
- * Pitch of the second lamp row (11–20 steps). The catalogue says 44 px, but
- * a 14 px rim under a type mark 26 + 6 px below the row above needs 46 px
- * plus stroke; 52 px keeps them apart. No gallery scenario has two rows.
+ * Pitch of the second lamp row (11–20 steps). The catalogue says 44 px; 52 px
+ * was chosen when a type mark sat 26 px under each lamp, and stays so the
+ * station's frame, ports and rails are unchanged now that the marks are gone
+ * (v2.6). No gallery scenario has two rows.
  */
 export const ROW_PITCH = 52;
 

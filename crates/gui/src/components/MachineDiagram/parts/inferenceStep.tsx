@@ -1,23 +1,42 @@
+/* eslint-disable react-refresh/only-export-components -- a part definition with its private mechanism component */
 /**
  * inference step · one agent turn (catalogue "inference step"): the press,
- * plus a tools box the agent calls out to while clamped. Ported from the
- * gallery line for line.
+ * a lens (a focusing ring) in a capsule frame that clamps on the context
+ * card, plus a tools box the agent calls out to while clamped.
  */
 import { PartBox } from "../fixtures";
 import { litAt } from "../geometry";
 import { RAIL_Y as Y } from "../MachinePart";
-import { held } from "../motion";
-import { Press } from "../Press";
+import { held, workWave } from "../motion";
 import { Rail } from "../Rail";
 import { SvgText } from "../SvgText";
 import { card, dot, gateV, note, seal, story } from "../timeline";
 import type { MachinePartDef, PartScenario } from "./types";
+import type { ReactNode } from "react";
+import { Mechanisms, PartFrame } from "./frames";
+import { Circle, Dot, clampK, TAU, workChase } from "./kit";
 
-interface InferenceExtra {
+export interface InferenceExtra {
   /** Clamp engaged / released. */
   readonly cl: readonly [number, number];
   /** When each press light comes on. */
   readonly lights: readonly number[];
+  /** Open-ended work (a task sitting on the step); absent in the stories. */
+  readonly work?: InferenceWork;
+}
+
+/**
+ * A task at work for as long as it takes: the mechanism loops with no end
+ * (nothing fills toward completion), flashes when the agent reports
+ * activity and holds still once the step is quiet or motion is reduced.
+ */
+export interface InferenceWork {
+  /** Real seconds on a clock shared by every step (loops stay in phase). */
+  readonly t: number;
+  /** 0 → 1 → 0 just after the agent reported activity. */
+  readonly pulse: number;
+  /** Quiet or reduced motion: nothing loops. */
+  readonly still: boolean;
 }
 
 function inferenceStory(
@@ -165,32 +184,22 @@ function inferenceStory(
   };
 }
 
-export const inferenceStepMachine: MachinePartDef<InferenceExtra> = {
-  part: {
-    name: "inference step",
-    job: "one agent turn",
-    aka: "llm_inference · claude · codex · ACP",
-  },
-  family: "vertebrae workflows",
-  footprint: "M",
-  bb: [200, 105, 240, 190],
-  status: { x: 320, y: 328 },
-  scenarios: [
-    inferenceStory("done"),
-    inferenceStory("output fails schema"),
-    inferenceStory("tool calls"),
-  ],
-  draw: (t, { cl, lights }) => (
+const X0 = 200;
+const W = 240;
+
+/** The W and E leads and the tools lane with its box. */
+function Scene({ children }: { children?: ReactNode }) {
+  return (
     <>
       <Rail
         points={[
           [24, Y],
-          [200, Y],
+          [X0, Y],
         ]}
       />
       <Rail
         points={[
-          [440, Y],
+          [X0 + W, Y],
           [616, Y],
         ]}
       />
@@ -209,16 +218,72 @@ export const inferenceStepMachine: MachinePartDef<InferenceExtra> = {
         size={18}
         align="center"
       />
-      <PartBox x={200} y={105} w={240} h={190} />
-      <Press
-        cx={320}
-        cy={Y}
-        half={80}
-        closed={held(t, cl[0], cl[1])}
-        lit={litAt(lights, t, cl[1] + 0.5)}
-        clampAt={cl[0]}
-        t={t}
-      />
+      <Mechanisms entity="inference step">{children}</Mechanisms>
     </>
-  ),
+  );
+}
+
+/** Press lights still on at `t` (the catalogue's `litAt`, off after the clamp releases). */
+const lit = (
+  lights: readonly number[],
+  t: number,
+  cl: readonly [number, number]
+) => litAt(lights, t, cl[1] + 0.5);
+
+type Props = { t: number } & InferenceExtra;
+
+/** A light on: in the story the first `count` are; at work the chaser's and every light on a flash. */
+const lampOn = (
+  work: InferenceWork | undefined,
+  i: number,
+  n: number,
+  count: number
+) =>
+  work
+    ? work.pulse > 0.05 || (!work.still && workChase(work, i, n) > 0.5)
+    : i < count;
+
+/* ---------- Lens: a focusing ring ---------- */
+
+function Lens({ t, cl, lights, work }: Props) {
+  const k = work ? 1 - 0.6 * workWave(work) : clampK(t, cl[0], cl[1]);
+  const n = lit(lights, t, cl);
+  return (
+    <Scene>
+      <PartFrame entity="inference step" x={X0} y={105} w={W} h={150} />
+      <Circle cx={320} cy={Y} r={54} />
+      <Circle cx={320} cy={Y} r={36 - 10 * k} role="plate" w={3} />
+      <Circle cx={320} cy={Y} r={10} role="plate" w={2} />
+      {lights.map((_, i) => {
+        const a = -Math.PI / 2 + (i * TAU) / lights.length;
+        return (
+          <Dot
+            key={i}
+            cx={320 + 45 * Math.cos(a)}
+            cy={Y + 45 * Math.sin(a)}
+            r={3}
+            role={lampOn(work, i, lights.length, n) ? "amber" : "edge"}
+          />
+        );
+      })}
+    </Scene>
+  );
+}
+
+export const inferenceStepMachine: MachinePartDef<InferenceExtra> = {
+  part: {
+    name: "inference step",
+    job: "one agent turn",
+    aka: "llm_inference · claude · codex · ACP",
+  },
+  family: "vertebrae workflows",
+  footprint: "M",
+  bb: [200, 105, 240, 190],
+  status: { x: 320, y: 328 },
+  scenarios: [
+    inferenceStory("done"),
+    inferenceStory("output fails schema"),
+    inferenceStory("tool calls"),
+  ],
+  draw: (t, e) => <Lens t={t} {...e} />,
 };

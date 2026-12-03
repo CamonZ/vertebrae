@@ -42,3 +42,18 @@ export const useDiagramInteraction = () =>
 /** Enter or Space, the keys that activate a focused part or card. */
 export const isActivationKey = (key: string) =>
   key === "Enter" || key === " " || key === "Spacebar";
+
+/**
+ * True when focus should read as pointing: keyboard focus, not the focus a
+ * click leaves behind. Otherwise a clicked part keeps its hover preview,
+ * labels and trace until something else is clicked.
+ */
+export function keyboardFocus(el: Element): boolean {
+  // Only a focus the browser holds and reports as not visible is a click's.
+  if (el.ownerDocument.activeElement !== el) return true;
+  try {
+    return el.matches(":focus-visible");
+  } catch {
+    return true;
+  }
+}

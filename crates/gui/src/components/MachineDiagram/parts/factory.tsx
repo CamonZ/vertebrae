@@ -9,14 +9,14 @@
  * sinks into its mark, a failed one stops at it; only a cross-factory
  * hand-off leaves. Prop-driven: each scenario names its workflows and
  * routes, and its frame, gates and status anchor come from `factoryLayout`.
- * Ported from the gallery (fPorts, fLay, fMark, build/draw) line for line;
+ * The station is an arch frame with a honeycomb cell around each mark;
  * chips, port labels, bundling and lamp-state lookup are the workflow
  * station's.
  *
  * Keys on TaskRun state and workflow structure (order, step counts) only,
  * never on factory or workflow names.
  */
-import { Burst, PartBox } from "../fixtures";
+import { Burst } from "../fixtures";
 import { pop, windowed } from "../motion";
 import { roleColor, type CardRole, type StateRole } from "../palette";
 import { usePart } from "../partContext";
@@ -44,6 +44,8 @@ import {
   type WorkflowPortLight,
 } from "./workflow";
 import { EDGE_IN, EDGE_OUT, LABEL_X } from "./workflowSpec";
+import { FrameClip, PartFrame, type FramePorts } from "./frames";
+import { Path, TAU } from "./kit";
 
 /** A workflow mark's state over time: the workflow station's lamp states. */
 export type MarkState = LampState;
@@ -100,6 +102,7 @@ export function markDots(
  * step (up to five). Pending: edge outline. Working: ink outline (pops on
  * change), the dots light amber in order. Parked: amber outline and a still
  * amber ring. Completed: green. Failed: red (the burst is the station's).
+ * The mark is the catalogue's rounded box.
  */
 export function WorkflowMark({
   x,
@@ -176,6 +179,36 @@ export function WorkflowMark({
 
 const OFF: readonly FactoryMarkStep[] = [[0, "off"]];
 
+/** The station frame's anchors: the layout's ports. */
+const stationPorts = (L: FactoryLayout): FramePorts => ({
+  w: L.ins.map((o) => o.y),
+  e: L.outs.map((o) => o.y),
+  top: [],
+  clear: { top: 6, bottom: 6 },
+});
+
+/** A hexagon of radius `r` around `(cx, cy)`. */
+const hex = (cx: number, cy: number, r: number) =>
+  Array.from({ length: 6 }, (_, i) => {
+    const a = (i * TAU) / 6;
+    return `${i ? "L" : "M"}${(cx + r * Math.cos(a)).toFixed(1)} ${(cy + r * Math.sin(a)).toFixed(1)}`;
+  }).join("") + "Z";
+
+/** The honeycomb: a hexagonal cell around each workflow mark, clipped to the arch frame. */
+function Honeycomb({ layout: L }: { layout: FactoryLayout }) {
+  return (
+    <FrameClip
+      entity="factory"
+      bb={[L.x0, L.y0, L.w, L.h]}
+      ports={stationPorts(L)}
+    >
+      {L.marks.map((m, i) => (
+        <Path key={i} d={hex(m.x, m.y, 21)} />
+      ))}
+    </FrameClip>
+  );
+}
+
 /** The whole station at `t`: rails, port labels, frame, tracks, marks, bursts, chips. */
 export function FactoryStation({ t, x }: { t: number; x: FactoryExtra }) {
   const L = x.layout;
@@ -236,7 +269,15 @@ export function FactoryStation({ t, x }: { t: number; x: FactoryExtra }) {
           </g>
         );
       })}
-      <PartBox x={x0} y={y0} w={w} h={h} />
+      <PartFrame
+        entity="factory"
+        x={x0}
+        y={y0}
+        w={w}
+        h={h}
+        ports={stationPorts(L)}
+      />
+      <Honeycomb layout={L} />
       {L.ins.map((o) => (
         <Rail
           key={o.port}

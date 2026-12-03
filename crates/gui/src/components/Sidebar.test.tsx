@@ -105,7 +105,6 @@ describe("Sidebar Traces nav", () => {
       </MemoryRouter>
     );
     const galleries = [
-      ["sidebar-nav-gallery-machine-parts", "/galleries/machine-parts"],
       ["sidebar-nav-gallery-thinking-lines", "/galleries/thinking-lines"],
     ] as const;
     for (const [id] of galleries)

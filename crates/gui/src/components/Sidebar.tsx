@@ -12,10 +12,7 @@ import { Icon } from "./atoms/Icon";
 import { useGuiUpdateStore } from "../stores/guiUpdateStore";
 import { useShellStore } from "../stores/shellStore";
 import { useChatStore } from "../stores/chatStore";
-import {
-  MACHINE_PARTS_GALLERY_PATH,
-  THINKING_LINES_GALLERY_PATH,
-} from "../devRoutes";
+import { THINKING_LINES_GALLERY_PATH } from "../devRoutes";
 
 interface NavItemProps {
   to: string;
@@ -409,21 +406,6 @@ const SETTINGS_NAV_ITEM = {
   ),
 } as const;
 
-/** Review gallery of the machine-diagram parts (shown with ⌃⌥⌘⇧G). */
-const MACHINE_PARTS_GALLERY_NAV_ITEM = {
-  id: "gallery-machine-parts",
-  to: MACHINE_PARTS_GALLERY_PATH,
-  label: "Machine parts gallery",
-  icon: (
-    <Icon size="sm" strokeWidth={2}>
-      <rect x="3" y="3" width="7" height="7" rx="1" />
-      <rect x="14" y="3" width="7" height="7" rx="1" />
-      <rect x="3" y="14" width="7" height="7" rx="1" />
-      <rect x="14" y="14" width="7" height="7" rx="1" />
-    </Icon>
-  ),
-} as const;
-
 /** Review gallery of the thinking-line shaders (shown with ⌃⌥⌘⇧G). */
 const THINKING_LINES_GALLERY_NAV_ITEM = {
   id: "gallery-thinking-lines",
@@ -702,12 +684,7 @@ export function Sidebar() {
         className="flex flex-col items-center gap-1 pb-1"
         data-testid="sidebar-settings-utility"
       >
-        {galleriesVisible && (
-          <>
-            <NavItem {...MACHINE_PARTS_GALLERY_NAV_ITEM} />
-            <NavItem {...THINKING_LINES_GALLERY_NAV_ITEM} />
-          </>
-        )}
+        {galleriesVisible && <NavItem {...THINKING_LINES_GALLERY_NAV_ITEM} />}
         <NavItem
           {...SETTINGS_NAV_ITEM}
           shortcutIndex={RAIL_NAV_ITEMS.length + 1}

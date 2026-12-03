@@ -154,6 +154,24 @@ describe("workflow topology contracts", () => {
     expect(rows[1].y - rows[0].y).toBeGreaterThan(18);
   });
 
+  it.each([1, 2, 3, 4, 7])(
+    "centres %i decision rows on the in port, clear of the corners",
+    (n) => {
+      const { bb, rows, ports } = routeTopology({
+        decisions: Array.from({ length: n - 1 }, (_, i) => `d${i}`),
+        defaultDecision: true,
+      });
+      const inY = ports.in.y;
+      // Symmetric about the in port: the frame's middle is the rail.
+      expect(bb[1] + bb[3] / 2).toBe(inY);
+      expect(rows[0].y + rows[rows.length - 1].y).toBe(2 * inY);
+      for (const y of [inY, ...rows.map((r) => r.y)]) {
+        expect(y - bb[1]).toBeGreaterThanOrEqual(40);
+        expect(bb[1] + bb[3] - y).toBeGreaterThanOrEqual(40);
+      }
+    }
+  );
+
   it("compiles real adjacent workflow types with topology transition tokens", async () => {
     for (const [fromKind, toKind, form] of [
       ["inference step", "route step"],

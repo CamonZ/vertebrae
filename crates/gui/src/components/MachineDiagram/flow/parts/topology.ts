@@ -78,7 +78,19 @@ export interface RouteTopologyProps {
   readonly defaultDecision?: boolean;
 }
 
-/** Ordered rows reserve enough horizontal and vertical room for complete labels. */
+/** The in port's height: the rail the route sits on. */
+const IN_Y = 200;
+/** Pitch between decision rows. */
+const ROW_PITCH = 40;
+/** Room between the outermost port and the frame's top or bottom edge. */
+const PORT_ROOM = 40;
+
+/**
+ * Ordered rows reserve enough horizontal and vertical room for complete
+ * labels. The rows are centred on the in port (the rail's height), so the
+ * frame is symmetric about it and every port sits on a straight side well
+ * clear of the corners, whatever the number of decisions.
+ */
 export function routeTopology(props: RouteTopologyProps) {
   const names = Array.isArray(props.decisions)
     ? props.decisions.filter((name): name is string => typeof name === "string")
@@ -91,18 +103,20 @@ export function routeTopology(props: RouteTopologyProps) {
     200,
     ...labels.map(({ label }) => label.length * 18 + 96)
   );
-  const height = Math.max(120, 40 + labels.length * 40);
-  const bb = [200, 110, width, height] as const;
+  const spread = Math.max(0, labels.length - 1) * ROW_PITCH;
+  const height = Math.max(120, spread + 2 * PORT_ROOM);
+  const top = IN_Y - height / 2;
+  const bb = [200, top, width, height] as const;
   const rows = labels.map((row, i) => ({
     ...row,
     x: 200 + width,
-    y: 150 + i * 40,
+    y: IN_Y + (i - (labels.length - 1) / 2) * ROW_PITCH,
   }));
   const ports: Record<string, PortDef> = {
     in: {
       side: "W",
       x: 200,
-      y: 200,
+      y: IN_Y,
       direction: "in",
       tokens: transitionTokens,
     },
@@ -124,6 +138,6 @@ export function routeTopology(props: RouteTopologyProps) {
     bb,
     rows,
     ports,
-    status: { x: 200 + width / 2, y: 110 + height + 32 },
+    status: { x: 200 + width / 2, y: top + height + 32 },
   };
 }

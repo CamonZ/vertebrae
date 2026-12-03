@@ -137,13 +137,48 @@ invariant. Region `liveHeader: true` reserves both label lines structurally in
 layout cache keys include the option. Omitted options retain embedded geometry.
 
 Workflow totals appear in headers and step totals below the part title, using
-only the adapter's observed parked/active values. There is no execution-state
-projection onto the neutral mechanisms. Headers have their own click/Enter/Space
+only the adapter's observed parked/active values. Headers have their own click/Enter/Space
 activation and visible focus target. Counts and emphasis are static under both
 motion preferences. Dashed conditional rails and arrow direction are opt-in
 presentation; original embedded wires keep their defaults. Emphasis changes only
 CSS on the existing wire path, retaining route points, jumps, corner radii,
 labels and endpoint identity. No second rail or catalogue lead is drawn.
+
+## Live work on steps
+
+`useAtlasWork` (called by `ScopedMachineGraph`) puts each task's active
+TaskRun on its current step part, by the run's published status: `executing`
+and `stopping` work, `queued` waits for a slot, `waiting` waits on a gate or
+children. It joins the step execution's `started_at` (the attempt's entry
+time), harness session-log times (activity) and `task_run_step_changed`
+arrivals; the pure join is `atlasWork.ts`. The scene receives it as
+`presentation.work`, and `FlowDiagram` draws `WorkingPart` in place of the
+still and the title-gap count: the step's mechanism at work with the
+seismograph (inference) or the conveyor (execute, structured), the magazine
+for several runs, and a status line under the part ("working 12m",
+"2 working · 1 queued · oldest 5m", "1 waiting · 47m"). Gates, waits, routes
+and run ends only say how long. It moves only while a run is working or a
+card rides in, and never under reduced motion; a step with work never plays
+its hover preview. Failed runs per step are not reported yet:
+`AtlasWorkInput.failed` is the slot to wire once the pipeline summary carries
+them.
+
+## Part drawings and frames
+
+Each Atlas machine part draws one mechanism in a fixed frame shape
+(`PART_FRAME` in `MachineDiagram/parts/frames.tsx`): the inference step a
+lens in a capsule, the structured step sliders in a tab, the execute step a
+gear train in the box, the route step a turnout in a point frame, the human
+gate an airlock in a shield, wait children docking bays in a notch, the run
+end a clasp in a chamfer (stop) and a landing pad with no frame (finish), the
+workflow station a tally strip in a barrel and the factory station a
+honeycomb in an arch. A frame keeps the port contract: W edge on the in port,
+E edge on the out ports, top edge straight through any N port, the whole
+outline inside the part's declared box. Kind, ports, props, verbs, scenarios
+and the compiled spec are the catalogue part's, so the adapter, the registry
+and every layout are unaffected by the drawing. The workflow station's lamp
+row draws no type mark (catalogue v2.6): a step's type reads from its lamp's
+hue and its label.
 
 ## Layout
 

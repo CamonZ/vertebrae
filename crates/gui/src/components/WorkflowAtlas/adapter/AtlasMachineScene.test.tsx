@@ -181,6 +181,25 @@ it("real scene activates exact entities, traces neighbours and individual parall
   act(() => useEntityPanelStore.getState().close());
   fireEvent.blur(part("choose"));
   expect(emphasized()).toEqual([]);
+  // The focus a click leaves behind is not pointing: once the pointer leaves,
+  // the clicked part stops tracing. Keyboard focus (above) still does.
+  const matches = Element.prototype.matches;
+  const mouseFocus = vi
+    .spyOn(Element.prototype, "matches")
+    .mockImplementation(function (this: Element, selector: string) {
+      return selector === ":focus-visible"
+        ? false
+        : matches.call(this, selector);
+    });
+  const choose = part("choose") as unknown as SVGGElement;
+  act(() => choose.blur());
+  fireEvent.mouseEnter(choose);
+  act(() => choose.focus());
+  expect(document.activeElement).toBe(choose);
+  fireEvent.mouseLeave(choose);
+  expect(emphasized()).toEqual([]);
+  act(() => choose.blur());
+  mouseFocus.mockRestore();
   for (const rail of diagram.rails) {
     act(() => useEntityPanelStore.getState().setHoveredEdge(rail.id));
     expect(emphasized()).toEqual([rail.id]);
@@ -323,4 +342,35 @@ it("hovering a handoff rail lights it and both of its ends", () => {
       .querySelector(`[data-rail-id="${rail.id}"]`)!
       .getAttribute("data-emphasis")
   ).toBeNull();
+});
+
+it("a stopped step previews its motion on hover; a step with live work does not", () => {
+  const input = fixture();
+  const model = buildMachineFlow(input.summary, input.configs);
+  const diagram = compiler.compileFlowOrThrow(model.spec).arrangements[0];
+  const id = machineId("step", "a", "script");
+  const raf = vi.spyOn(window, "requestAnimationFrame");
+  const hover = (work?: Map<string, never>) => {
+    const view = render(
+      <AtlasMachineScene
+        model={model}
+        diagram={diagram}
+        t={0}
+        label="graph"
+        work={work}
+      />
+    );
+    raf.mockClear();
+    fireEvent.mouseEnter(
+      view.container.querySelector(`[data-part-id="${id}"]`)!
+    );
+    const called = raf.mock.calls.length > 0;
+    cleanup();
+    return called;
+  };
+  expect(hover()).toBe(true);
+  const waiting = new Map([
+    [id, { runs: [{ status: "waiting" as const, since: Date.now() }] }],
+  ]);
+  expect(hover(waiting as unknown as Map<string, never>)).toBe(false);
 });

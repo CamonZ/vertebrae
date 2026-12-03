@@ -109,3 +109,20 @@ export const STATUS_SWAP = {
   inDistance: 14,
   inDuration: 0.26,
 } as const;
+
+/** What a working loop reads: a shared real clock and whether it holds still. */
+export interface WorkClock {
+  readonly t: number;
+  readonly still: boolean;
+}
+
+/**
+ * Working loops (a task sitting on a step for as long as it takes) turn at
+ * half the spinner's 4.2 rad/s: one cycle in about 3 s.
+ */
+export const WORK_RATE = 2.1;
+
+/** A 0 → 1 → 0 working wave at `phase` radians; 0 while still. Loops, never fills. */
+export function workWave(w: WorkClock, phase = 0): number {
+  return w.still ? 0 : 0.5 - 0.5 * Math.cos(w.t * WORK_RATE - phase);
+}
