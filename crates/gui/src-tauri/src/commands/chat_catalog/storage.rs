@@ -2,7 +2,7 @@
 
 use super::*;
 
-const VERSION: u64 = 2;
+const VERSION: u64 = 3;
 
 #[derive(Serialize)]
 struct DiskCatalog<'a> {
@@ -19,11 +19,18 @@ pub(super) fn encode(catalog: &Catalog) -> Result<Vec<u8>, CommandError> {
     .map_err(|_| error())
 }
 
+#[cfg(test)]
 pub(super) fn decode(bytes: &[u8]) -> Result<Catalog, CommandError> {
+    decode_versioned(bytes).map(|(catalog, _)| catalog)
+}
+
+pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Catalog, bool), CommandError> {
     let mut value: Value = serde_json::from_slice(bytes).map_err(|_| error())?;
     let fields = value.as_object_mut().ok_or_else(error)?;
-    let catalog = match fields.remove("version") {
-        Some(version) if version.as_u64() == Some(VERSION) => {
+    let version = fields.remove("version");
+    let upgraded = version.as_ref().and_then(Value::as_u64) != Some(VERSION);
+    let mut catalog = match version {
+        Some(version) if matches!(version.as_u64(), Some(2 | VERSION)) => {
             serde_json::from_value(value).map_err(|_| error())?
         }
         None => {
@@ -66,7 +73,35 @@ pub(super) fn decode(bytes: &[u8]) -> Result<Catalog, CommandError> {
     if catalog.migration.version > migration::VERSION {
         return Err(error());
     }
-    Ok(catalog)
+    if upgraded {
+        for records in catalog.projects.values_mut() {
+            for (id, record) in records {
+                if is_legacy_acp_rejection(id, record) && record.remote.payload["deleted"] != true {
+                    record.rejection_code = None;
+                }
+            }
+        }
+    }
+    Ok((catalog, upgraded))
+}
+
+pub(super) fn retry_rejections(catalog: &mut Catalog, project: &str) {
+    if let Some(records) = catalog.projects.get_mut(project) {
+        for (id, record) in records {
+            if !is_legacy_acp_rejection(id, record) {
+                record.rejection_code = None;
+            }
+        }
+    }
+}
+
+fn is_legacy_acp_rejection(id: &EntityKey, record: &Record) -> bool {
+    matches!(id, EntityKey::Chat(_))
+        && record.rejection_code.as_deref() == Some("invalid_payload")
+        && record
+            .desired
+            .as_ref()
+            .is_some_and(|payload| payload["metadata"]["harness"] == "acp")
 }
 
 #[derive(Deserialize)]
@@ -149,7 +184,7 @@ mod tests {
 
         let encoded = encode(&catalog).unwrap();
         let disk: Value = serde_json::from_slice(&encoded).unwrap();
-        assert_eq!(disk["version"], 2);
+        assert_eq!(disk["version"], VERSION);
         assert!(disk.get("records").is_none() && disk.get("threads").is_none());
         assert_eq!(
             disk["projects"]["project"][format!("chat:{uuid}")]["remote"]["revision"],
@@ -165,12 +200,79 @@ mod tests {
     #[test]
     fn loader_rejects_invalid_disk_versions_and_invalid_thread_keys() {
         for bytes in [
-            br#"{"version":3,"unmapped":[]}"#.as_slice(),
+            br#"{"version":4,"unmapped":[]}"#.as_slice(),
             br#"{"version":null,"unmapped":[]}"#.as_slice(),
             br#"{"version":2,"projects":{"p":{"thread:not-a-uuid":{}}},"unmapped":[]}"#.as_slice(),
         ] {
             assert!(decode(bytes).is_err());
         }
         assert!(decode(br#"{"records":{},"unmapped":[]}"#).is_ok());
+    }
+}
+
+#[cfg(test)]
+mod recovery_properties {
+    use super::*;
+    use hegel::{generators as gs, TestCase};
+
+    #[hegel::test]
+    fn legacy_recovery_is_a_single_durable_transition(tc: TestCase) {
+        let mut catalog = Catalog::default();
+        let mut expected = Vec::new();
+        for row in 0..tc.draw(gs::integers::<usize>().max_value(20)) {
+            let code = if tc.draw(gs::booleans()) {
+                "invalid_payload"
+            } else {
+                "not_found"
+            };
+            let acp = tc.draw(gs::booleans());
+            let deleted = tc.draw(gs::booleans());
+            let project = if tc.draw(gs::booleans()) { "a" } else { "b" };
+            let id = EntityKey::chat(&row.to_string());
+            let record = catalog.upsert(project, &id);
+            record.remote.payload = json!({"deleted": deleted});
+            record.remote.revision = tc.draw(gs::integers::<u64>().max_value(10));
+            record.desired = Some(json!({
+                "metadata": {"harness": if acp { "acp" } else { "codex" }},
+                "task_id": format!("ticket-{row}")
+            }));
+            record.rejection_code = Some(code.into());
+            expected.push((
+                project,
+                id,
+                code,
+                !deleted && acp && code == "invalid_payload",
+                record.clone(),
+            ));
+        }
+        let mut legacy: Value = serde_json::from_slice(&encode(&catalog).unwrap()).unwrap();
+        legacy["version"] = json!(2);
+        let (mut upgraded, changed) =
+            decode_versioned(&serde_json::to_vec(&legacy).unwrap()).unwrap();
+        assert!(changed);
+        for (project, id, code, is_recovered, original) in &expected {
+            let record = upgraded.record_mut(project, id).unwrap();
+            assert_eq!(
+                record.rejection_code.as_deref(),
+                if *is_recovered { None } else { Some(*code) }
+            );
+            assert_eq!(record.desired, original.desired);
+            assert_eq!(record.remote.revision, original.remote.revision);
+            assert_eq!(record.mutation_id, original.mutation_id);
+            // The server can reject the recovered mutation again.
+            record.rejection_code = Some((*code).into());
+        }
+        let (reopened, changed) = decode_versioned(&encode(&upgraded).unwrap()).unwrap();
+        assert!(!changed);
+        for (project, id, code, _, _) in expected {
+            assert_eq!(
+                reopened
+                    .record(project, &id)
+                    .unwrap()
+                    .rejection_code
+                    .as_deref(),
+                Some(code)
+            );
+        }
     }
 }

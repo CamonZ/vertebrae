@@ -156,26 +156,52 @@ async fn scripted_agent_streams_approves_interrupts_and_reuses_session() {
                 "session_started",
                 "turn_started",
                 "text",
+                "text",
                 "tool_call",
                 "tool_output",
+                "text",
+                "text",
                 "text",
                 "turn_finished",
                 "turn_started",
                 "turn_finished",
                 "turn_started",
+                "text",
                 "text",
                 "turn_finished",
                 "session_closed",
             ]
         );
-        let mut text = String::new();
+        let mut streaming = None;
+        let mut chunks = String::new();
+        let mut settled = Vec::new();
         for (index, event) in events.iter().enumerate() {
             assert_eq!(event.sequence, index as u64 + 1);
-            if let Event::Text(chunk) = &event.payload {
-                text.push_str(&chunk.text);
+            let item = &event.correlation.item_id;
+            match &event.payload {
+                Event::Text(text) if text.completion_status.is_none() => {
+                    let id = item.as_ref().unwrap();
+                    assert!(settled.iter().all(|(prior, _)| *prior != id));
+                    assert_eq!(*streaming.get_or_insert(id), id);
+                    chunks.push_str(&text.text);
+                }
+                Event::Text(text) => {
+                    assert_eq!(text.completion_status, Some(CompletionStatus::Completed));
+                    assert_eq!(item.as_ref(), streaming.take());
+                    assert_eq!(text.text, std::mem::take(&mut chunks));
+                    settled.push((item.as_ref().unwrap(), text.text.as_str()));
+                }
+                Event::ToolOutput(output) => {
+                    assert_eq!(output.status, vertebrae_harness_core::ToolStatus::Completed);
+                }
+                Event::ToolCall(_) | Event::TurnFinished(_) => assert!(streaming.is_none()),
+                _ => {}
             }
         }
-        assert_eq!(text, "Hello worldSame session");
+        assert_eq!(
+            settled.iter().map(|(_, text)| *text).collect::<Vec<_>>(),
+            ["Hello ", "world", "Same session"],
+        );
     })
     .await
     .expect("ACP fixture timed out");
@@ -197,14 +223,24 @@ async fn authenticated_agent_smoke() {
     );
     let workspace = tempfile::tempdir().unwrap();
     let events = Arc::new(Events::default());
-    let session = start(
-        &runtime,
-        workspace.path().into(),
-        events.clone(),
-        Arc::new(Controls::default()),
-    )
-    .await
-    .unwrap();
+    let session = runtime
+        .start_session(
+            StartSessionRequest {
+                session_id: "smoke".into(),
+                stream_id: "smoke".into(),
+                mode: SessionMode::New,
+                config: RequestConfig {
+                    working_directory: Some(workspace.path().into()),
+                    developer_instructions: Some("Vertebrae ACP replay smoke context.".into()),
+                    ..Default::default()
+                },
+            },
+            events.clone(),
+            Arc::new(Controls::default()),
+        )
+        .await
+        .unwrap();
+    let resume_id = session.provider_resume_id().cloned();
     eprintln!("ACP v1 handshake and session/new succeeded");
     let handle = session
         .send(turn("smoke", "Reply with ACP_OK. Do not use tools."))
@@ -221,6 +257,33 @@ async fn authenticated_agent_smoke() {
         "{:?}",
         outcome.error
     );
+    if let Some(resume_id) = resume_id {
+        match runtime
+            .load_history(Some(workspace.path().into()), resume_id.as_str())
+            .await
+        {
+            Ok(messages) => {
+                assert!(
+                    messages
+                        .iter()
+                        .any(|message| message.user && message.text.contains("Reply with ACP_OK"))
+                );
+                assert!(
+                    messages
+                        .iter()
+                        .filter(|message| message.user)
+                        .all(|message| {
+                            !message.text.contains("Vertebrae ACP replay smoke context.")
+                        })
+                );
+                eprintln!("ACP session/load recovered user text without the instruction frame");
+            }
+            Err(HarnessError::Unsupported(_)) => {
+                eprintln!("Agent does not advertise session/load replay")
+            }
+            Err(error) => panic!("ACP history replay failed: {error}"),
+        }
+    }
     let events = events.0.lock().await;
     assert!(
         events
@@ -566,9 +629,11 @@ async fn load_only_agent_restores_id_exposes_legacy_modes_and_reports_context() 
         .load_history(Some(cwd.path().into()), id.as_str())
         .await
         .unwrap();
-    assert_eq!(history.len(), 1);
-    assert!(!history[0].user);
-    assert_eq!(history[0].text, "history");
+    assert_eq!(history.len(), 2);
+    assert!(history[0].user);
+    assert_eq!(history[0].text, "Recovered question");
+    assert!(!history[1].user);
+    assert_eq!(history[1].text, "history");
 
     let events = Arc::new(Events::default());
     let session = runtime
@@ -860,4 +925,140 @@ async fn workflow_outcome_matches_the_scripted_acp_exchange() {
     })
     .await
     .unwrap();
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn first_prompt_and_steering_match_wire_and_prose_oracles() {
+    const AGENT: &str = r#"
+import json, sys
+
+def read(method):
+    request = json.loads(sys.stdin.readline())
+    assert request['method'] == method, request
+    return request
+
+def send(**fields):
+    print(json.dumps(dict(jsonrpc='2.0', **fields)), flush=True)
+
+def reply(request, **result):
+    send(id=request['id'], result=result)
+
+def text(text):
+    send(method='session/update', params={'sessionId':'fixture', 'update': {
+        'sessionUpdate':'agent_message_chunk', 'content': {'type':'text', 'text':text}
+    }})
+
+mode, instructions, ending = sys.argv[1:]
+capabilities = {'loadSession': True, 'sessionCapabilities': {'resume': {}, 'steer': {}}}
+if mode == 'load':
+    del capabilities['sessionCapabilities']['resume']
+reply(read('initialize'), protocolVersion=1, agentCapabilities=capabilities,
+      agentInfo={'name':'Antigravity ACP Server', 'version':'1.5.0'})
+opened = read('session/' + mode)
+if mode != 'new':
+    assert opened['params']['sessionId'] == 'fixture'
+reply(opened, sessionId='fixture')
+
+first = read('session/prompt')
+expected = ['first']
+if instructions.strip():
+    expected.insert(0, '<vertebrae-session-instructions>\n' + instructions.strip()
+                       + '\n</vertebrae-session-instructions>')
+assert first['params']['prompt'] == [{'type':'text', 'text': value} for value in expected]
+text('')
+text('before')
+steer = read('session/prompt')
+assert steer['params']['prompt'] == [{'type':'text', 'text':'steer'}]
+text('after')
+reply(first, stopReason='end_turn')
+if ending in ('cancelled', 'timeout'):
+    read('session/cancel')
+    if ending == 'timeout':
+        sys.stdin.read()
+        sys.exit(0)
+if ending == 'failed':
+    send(id=steer['id'], error={'code':-32603, 'message':'fixture failure'})
+else:
+    reply(steer, stopReason=ending)
+if ending == 'end_turn':
+    follow = read('session/prompt')
+    assert follow['params']['prompt'] == [{'type':'text', 'text':'follow'}]
+    reply(follow, stopReason='end_turn')
+sys.stdin.read()
+"#;
+
+    for (mode, instructions, ending, expected_status) in [
+        ("new", " \t ", "end_turn", CompletionStatus::Completed),
+        (
+            "load",
+            "  context  ",
+            "cancelled",
+            CompletionStatus::Interrupted,
+        ),
+        ("resume", "context", "failed", CompletionStatus::Failed),
+        ("resume", "context", "timeout", CompletionStatus::Failed),
+    ] {
+        timeout(Duration::from_secs(12), async {
+            let cwd = tempfile::tempdir().unwrap();
+            let runtime = AcpRuntime::new(
+                "/usr/bin/env".into(),
+                ["python3", "-c", AGENT, mode, instructions, ending]
+                    .into_iter().map(Into::into).collect(),
+                Default::default(),
+            );
+            let events = Arc::new(Events::default());
+            let session = runtime.start_session(StartSessionRequest {
+                session_id: "local".into(),
+                stream_id: "stream".into(),
+                mode: if mode == "new" { SessionMode::New } else { SessionMode::Resume("fixture".into()) },
+                config: RequestConfig {
+                    working_directory: Some(cwd.path().into()),
+                    developer_instructions: Some(instructions.into()),
+                    ..Default::default()
+                },
+            }, events.clone(), Arc::new(Controls::default())).await.unwrap();
+
+            let mut invalid = turn("invalid", "invalid");
+            invalid.settings.speed_tier = Some(SpeedTier::Fast);
+            assert_eq!(session.send(invalid).await.unwrap().await_outcome().await.unwrap().status, CompletionStatus::Failed);
+
+            let running = session.send(turn("first", "first")).await.unwrap();
+            for expected in ["before", "after"] {
+                loop {
+                    if events.0.lock().await.iter().any(|event| matches!(&event.payload, Event::Text(text) if text.text == expected)) {
+                        break;
+                    }
+                    events.1.notified().await;
+                }
+                if expected == "before" {
+                    session.steer(running.turn_id(), "steer".into()).await.unwrap();
+                }
+            }
+            if matches!(ending, "cancelled" | "timeout") {
+                running.interrupt().await.unwrap();
+            }
+            assert_eq!(running.await_outcome().await.unwrap().status, expected_status);
+            if ending == "end_turn" {
+                assert_eq!(session.send(turn("follow", "follow")).await.unwrap().await_outcome().await.unwrap().status, CompletionStatus::Completed);
+            }
+            let trace = events.0.lock().await;
+            let turn_events: Vec<_> = trace.iter().filter(|event| event.correlation.turn_id.as_ref() == Some(running.turn_id())).collect();
+            let prose_and_input: Vec<_> = turn_events.iter().filter_map(|event| match &event.payload {
+                Event::Text(text) => Some((text.text.as_str(), text.completion_status, event.correlation.item_id.as_ref())),
+                Event::TurnInput(_) => Some(("steer", None, None)),
+                _ => None,
+            }).collect();
+            assert_eq!(prose_and_input.len(), 5);
+            let before = prose_and_input[0].2;
+            let after = prose_and_input[3].2;
+            assert!(before.is_some() && after.is_some() && before != after);
+            assert_eq!(prose_and_input, [
+                ("before", None, before), ("before", Some(CompletionStatus::Completed), before),
+                ("steer", None, None), ("after", None, after), ("after", Some(expected_status), after),
+            ]);
+            drop(trace);
+            let _ = session.close().await;
+        }).await.unwrap();
+    }
 }

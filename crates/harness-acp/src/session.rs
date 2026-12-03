@@ -13,14 +13,17 @@ use vertebrae_harness_core::{
     CompletionStatus, ControlSink, DiagnosticEvent, EventCorrelation, EventSequencer, EventSink,
     HarnessError, HarnessEventDraftV1, HarnessEventPayloadV1 as Event, ItemId, ProviderResumeId,
     SendTurnRequest, SequencedEventSink, SessionCloseOutcome, SessionCloseStatus, SessionHandle,
-    SessionId, SessionStarted, StartSessionRequest, StreamId, ThreadId, TurnHandle, TurnId,
-    TurnInput, TurnInputProvenance, TurnOutcome, TurnSettings, TurnStarted, UpdateSemantics,
+    SessionId, SessionStarted, StreamId, ThreadId, TurnHandle, TurnId, TurnInput,
+    TurnInputProvenance, TurnOutcome, TurnSettings, TurnStarted, UpdateSemantics,
 };
 
 use crate::{
     AgentSession, SessionConfig,
     protocol::{Process, operation, response},
-    updates::{ToolCalls, cancel_permission, permission, permission_response, update},
+    updates::{
+        TextTracker, ToolCalls, cancel_permission, instruction_block, permission,
+        permission_response, update,
+    },
 };
 
 struct Session {
@@ -194,6 +197,7 @@ struct SessionClient {
 }
 
 struct Actor {
+    initial_instructions: Option<String>,
     client: SessionClient,
     steers: mpsc::Receiver<Steer>,
     correlation: EventCorrelation,
@@ -206,6 +210,7 @@ enum PromptMode<'a> {
 }
 
 struct InteractivePrompt<'a> {
+    initial_instructions: Option<String>,
     closing: &'a mut watch::Receiver<bool>,
     steers: &'a mut mpsc::Receiver<Steer>,
     controls: &'a Arc<dyn ControlSink>,
@@ -213,7 +218,9 @@ struct InteractivePrompt<'a> {
 
 pub(crate) async fn start(
     process: Process,
-    request: StartSessionRequest,
+    session_id: SessionId,
+    stream_id: StreamId,
+    initial_instructions: Option<String>,
     session: AgentSession,
     events: Arc<dyn EventSink>,
     controls: Arc<dyn ControlSink>,
@@ -226,12 +233,13 @@ pub(crate) async fn start(
         .supports_resume
         .then(|| ProviderResumeId::new(session.id.clone()));
     let mut actor = Actor {
+        initial_instructions,
         client: SessionClient {
             process,
             agent_session: session.id,
             config: session.config,
             next_id: 2,
-            stream: request.stream_id,
+            stream: stream_id,
             events: Arc::new(SequencedEventSink::new(
                 Arc::new(EventSequencer::default()),
                 events,
@@ -239,8 +247,8 @@ pub(crate) async fn start(
         },
         steers,
         correlation: EventCorrelation {
-            session_id: Some(request.session_id.clone()),
-            thread_id: Some(ThreadId::new(request.session_id.as_str())),
+            session_id: Some(session_id.clone()),
+            thread_id: Some(ThreadId::new(session_id.as_str())),
             ..Default::default()
         },
         controls,
@@ -274,7 +282,7 @@ pub(crate) async fn start(
     }
     tokio::spawn(actor.run(receiver, close_receiver, closed_sender));
     Ok(Arc::new(Session {
-        id: request.session_id,
+        id: session_id,
         provider_resume_id,
         turns,
         steering: session.supports_steering.then_some(steering),
@@ -420,6 +428,7 @@ impl Actor {
                         &mut turn.interrupt,
                         &correlation,
                         PromptMode::Interactive(InteractivePrompt {
+                            initial_instructions: self.initial_instructions.take(),
                             closing,
                             steers: &mut self.steers,
                             controls: &self.controls,
@@ -526,13 +535,41 @@ impl SessionClient {
         }
     }
 
-    async fn write_prompt(&mut self, content: &str) -> Result<u64, HarnessError> {
+    async fn write_prompt(
+        &mut self,
+        content: &str,
+        instructions: Option<&str>,
+    ) -> Result<u64, HarnessError> {
         self.next_id += 1;
-        self.process.write(json!({
-            "jsonrpc":"2.0", "id": self.next_id, "method":"session/prompt",
-            "params":{"sessionId": self.agent_session, "prompt":[{"type":"text", "text":content}]}
-        })).await?;
+        // ACP has no developer instruction field. Send the shared context as a
+        // separate text block on the first prompt of this attachment, including resume.
+        let mut prompt = Vec::new();
+        if let Some(instructions) = instructions {
+            prompt.push(json!({"type": "text", "text": instruction_block(instructions)}));
+        }
+        prompt.push(json!({"type": "text", "text": content}));
+        self.process
+            .write(json!({
+                "jsonrpc":"2.0", "id": self.next_id, "method":"session/prompt",
+                "params":{"sessionId": self.agent_session, "prompt": prompt}
+            }))
+            .await?;
         Ok(self.next_id)
+    }
+
+    async fn finish_prose(
+        &self,
+        text: &mut TextTracker,
+        correlation: &EventCorrelation,
+        status: CompletionStatus,
+    ) -> Result<(), HarnessError> {
+        if let Some((id, event)) = text.boundary(status) {
+            let mut item = correlation.clone();
+            item.item_id = Some(id);
+            self.emit(Event::Text(event), UpdateSemantics::Snapshot, &item)
+                .await?;
+        }
+        Ok(())
     }
 
     async fn prompt(
@@ -542,28 +579,52 @@ impl SessionClient {
         correlation: &EventCorrelation,
         mode: PromptMode<'_>,
     ) -> Result<(CompletionStatus, String), HarnessError> {
+        let mut mode = mode;
+        let (instructions, mut text) = match &mut mode {
+            PromptMode::Interactive(interactive) => (
+                interactive.initial_instructions.take(),
+                TextTracker::Segmented(None),
+            ),
+            PromptMode::OneShot => (None, TextTracker::default()),
+        };
+        let latest = self.write_prompt(content, instructions.as_deref()).await?;
+        let outcome = self
+            .read_prompt(latest, interrupt, correlation, mode, &mut text)
+            .await;
+        if !matches!(outcome, Err(HarnessError::EventSink(_))) {
+            let status = outcome
+                .as_ref()
+                .copied()
+                .unwrap_or(CompletionStatus::Failed);
+            let settlement = self.finish_prose(&mut text, correlation, status).await;
+            if outcome.is_ok() {
+                settlement?;
+            }
+        }
+        Ok((outcome?, text.result()))
+    }
+
+    async fn read_prompt(
+        &mut self,
+        mut latest: u64,
+        interrupt: &mut watch::Receiver<bool>,
+        correlation: &EventCorrelation,
+        mode: PromptMode<'_>,
+        text: &mut TextTracker,
+    ) -> Result<CompletionStatus, HarnessError> {
         let mut tool_calls = ToolCalls::default();
-        let mut latest = self.write_prompt(content).await?;
-        let (mut closing, mut steers, controls, mut result_text, cancel_status) = match mode {
+        let (mut closing, mut steers, controls, cancel_status) = match mode {
             PromptMode::Interactive(interactive) => (
                 Some(interactive.closing),
                 Some(interactive.steers),
                 Some(interactive.controls),
-                None,
                 CompletionStatus::Interrupted,
             ),
-            PromptMode::OneShot => (
-                None,
-                None,
-                None,
-                Some(String::new()),
-                CompletionStatus::Cancelled,
-            ),
+            PromptMode::OneShot => (None, None, None, CompletionStatus::Cancelled),
         };
         let mut pending = HashSet::from([latest]);
         let mut status = CompletionStatus::Completed;
         let mut approval = None;
-        let mut text_item = None;
         let mut deadline = None;
         loop {
             tokio::select! {
@@ -602,7 +663,8 @@ impl SessionClient {
                     } else if approval.is_some() {
                         let _ = steer.result.send(Err(operation("Answer the agent before steering")));
                     } else {
-                        latest = self.write_prompt(&steer.content).await?;
+                        latest = self.write_prompt(&steer.content, None).await?;
+                        self.finish_prose(text, correlation, CompletionStatus::Completed).await?;
                         pending.insert(latest);
                         let mut item = correlation.clone();
                         item.item_id = Some(ItemId::new(format!("steer:{}", uuid::Uuid::new_v4())));
@@ -631,7 +693,7 @@ impl SessionClient {
                             status = completion;
                         }
                         if pending.is_empty() {
-                            return Ok((status, result_text.unwrap_or_default()));
+                            return Ok(status);
                         }
                         continue;
                     }
@@ -642,36 +704,14 @@ impl SessionClient {
                             let payload = &params["update"];
                             let events = tool_calls.update(payload)
                                 .unwrap_or_else(|| update(payload).into_iter().collect());
-                            for (event, semantics) in events {
-                                let mut item = correlation.clone();
-                                match &event {
-                                    Event::Text(text) => {
-                                        if let Some(result_text) = &mut result_text {
-                                            result_text.push_str(&text.text);
-                                        }
-                                        item.item_id = Some(text_item.get_or_insert_with(|| {
-                                            ItemId::new(uuid::Uuid::new_v4().to_string())
-                                        }).clone());
-                                    }
-                                    Event::ToolCall(call) => {
-                                        text_item = None;
-                                        item.tool_call_id = Some(call.tool_call_id.clone());
-                                    }
-                                    Event::ToolOutput(output) => {
-                                        text_item = None;
-                                        item.tool_call_id = Some(output.tool_call_id.clone());
-                                    }
-                                    _ => {}
-                                }
-                                self.emit(event, semantics, &item).await?;
-                            }
+                            self.emit_updates(events, text, correlation).await?;
                         }
                         // Workflow runs have no interactive approver.
                         (Some("session/request_permission"), Some(rpc_id)) => {
                             if deadline.is_none() && approval.is_none() && params["sessionId"] == self.agent_session
                                 && let Some(controls) = controls
                                 && let Some(request) = permission(params, correlation) {
-                                text_item = None;
+                                self.finish_prose(text, correlation, CompletionStatus::Completed).await?;
                                 let controls = controls.clone();
                                 let control = request.clone();
                                 let (sender, receiver) = oneshot::channel();
@@ -693,6 +733,29 @@ impl SessionClient {
                 }
             }
         }
+    }
+
+    async fn emit_updates(
+        &self,
+        events: Vec<(Event, UpdateSemantics)>,
+        text: &mut TextTracker,
+        correlation: &EventCorrelation,
+    ) -> Result<(), HarnessError> {
+        for (event, semantics) in events {
+            let mut item = correlation.clone();
+            match &event {
+                Event::Text(chunk) => item.item_id = Some(text.push(&chunk.text)),
+                Event::ToolCall(call) => item.tool_call_id = Some(call.tool_call_id.clone()),
+                Event::ToolOutput(output) => item.tool_call_id = Some(output.tool_call_id.clone()),
+                _ => {}
+            }
+            if item.tool_call_id.is_some() {
+                self.finish_prose(text, correlation, CompletionStatus::Completed)
+                    .await?;
+            }
+            self.emit(event, semantics, &item).await?;
+        }
+        Ok(())
     }
 
     async fn close(&mut self) {

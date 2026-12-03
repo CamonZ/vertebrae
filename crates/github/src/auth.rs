@@ -248,11 +248,17 @@ mod tests {
 
     #[cfg(unix)]
     fn fake_gh(dir: &Path, name: &str, body: &str) -> PathBuf {
-        use std::os::unix::fs::PermissionsExt;
+        use std::{io::Write, os::unix::fs::PermissionsExt};
+
+        // Publish the executable after closing its writable handle.
+        let mut temporary = tempfile::NamedTempFile::new_in(dir).unwrap();
+        writeln!(temporary, "#!/bin/sh\n{body}").unwrap();
+        temporary.as_file().sync_all().unwrap();
+        let temporary = temporary.into_temp_path();
 
         let script = dir.join(name);
-        std::fs::write(&script, format!("#!/bin/sh\n{body}\n")).unwrap();
-        std::fs::set_permissions(&script, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&temporary, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::fs::rename(&temporary, &script).unwrap();
         script
     }
 
@@ -295,7 +301,7 @@ echo gho_synthetic_cli_token"#,
     #[tokio::test]
     async fn gh_cli_timeout_kills_child_and_reports_gh_failed() {
         let dir = tempfile::tempdir().unwrap();
-        let slow = fake_gh(dir.path(), "gh-slow", "exec sleep 30");
+        let slow = fake_gh(dir.path(), "gh-slow", "exec /bin/sleep 30");
         let started = std::time::Instant::now();
         let err = GhCliAuth::from_env(BTreeMap::new())
             .with_gh_binary(&slow)
@@ -304,7 +310,8 @@ echo gho_synthetic_cli_token"#,
             .await
             .unwrap_err();
         assert!(
-            matches!(err, GitHubError::GhFailed { ref message } if message.contains("Timed out"))
+            matches!(err, GitHubError::GhFailed { ref message } if message.contains("Timed out")),
+            "{err:?}"
         );
         assert!(started.elapsed() < Duration::from_secs(10));
     }

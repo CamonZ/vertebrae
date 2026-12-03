@@ -330,7 +330,7 @@ async fn review_thread_cdc_and_recovery(world: &mut GuiWorld) {
     let (_driver, address) = peer_driver(home.path(), &relay.endpoint).await;
     let peer = peer_client(&address, home.path(), slug).await;
     ipc(&peer, "recover_local_chat_session_index", json!({})).await;
-    assert_eq!(read_catalog(home.path(), false)["version"], 2);
+    assert_eq!(read_catalog(home.path(), false)["version"], 3);
     assert_eq!(threads(&peer, project).await, json!([]));
     listen_to_threads(&peer).await;
 

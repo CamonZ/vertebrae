@@ -31,6 +31,12 @@ for line in sys.stdin:
         result = {"sessionId": "saved-session", "modes": modes}
     elif method == "session/load":
         assert request["params"]["sessionId"] == "saved-session"
+        for message_id, chunk in enumerate((
+            "<vertebrae-session-", "instructions>\nprivate context",
+            "\n</vertebrae-session-instructions>", "Recovered question",
+        )):
+            update("user_message_chunk", messageId=str(message_id),
+                   content={"type": "text", "text": chunk})
         update("agent_message_chunk", content={"type": "text", "text": "history"})
         update("usage_update", used=31, size=200)
         result = {"modes": modes}

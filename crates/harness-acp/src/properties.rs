@@ -180,3 +180,51 @@ fn rpc_errors_redact_agent_supplied_strings() {
     .settings(Settings::new().test_cases(60))
     .run();
 }
+
+#[test]
+fn prose_tracker_matches_segment_oracle() {
+    use crate::updates::{TextTracker, update};
+    use vertebrae_harness_core::{CompletionStatus, HarnessEventPayloadV1 as Event};
+
+    Hegel::new(|tc: TestCase| {
+        let mut tracker = TextTracker::Segmented(None);
+        let mut expected = String::new();
+        let mut used = HashSet::new();
+        let mut item = None;
+        for _ in 0..tc.draw(gs::integers::<usize>().max_value(40)) {
+            let action = tc.draw(gs::integers::<u8>().max_value(7));
+            if action < 3 {
+                let chunk = ["", "alpha", "é"][usize::from(action)];
+                let wire = json!({"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":chunk}});
+                match update(&wire) {
+                    None => assert!(chunk.is_empty()),
+                    Some((Event::Text(event), _)) => {
+                        assert!(!chunk.is_empty());
+                        let id = tracker.push(&event.text);
+                        if let Some(current) = &item {
+                            assert_eq!(&id, current);
+                        } else {
+                            assert!(used.insert(id.clone()));
+                            item = Some(id);
+                        }
+                        expected.push_str(chunk);
+                    }
+                    other => panic!("unexpected text update: {other:?}"),
+                }
+            } else {
+                let status = [
+                    CompletionStatus::Completed,
+                    CompletionStatus::Interrupted,
+                    CompletionStatus::Cancelled,
+                    CompletionStatus::Failed,
+                    CompletionStatus::Completed,
+                ][usize::from(action - 3)];
+                assert_eq!(
+                    tracker.boundary(status).map(|(id, event)| (id, event.text, event.completion_status)),
+                    item.take().map(|id| (id, std::mem::take(&mut expected), Some(status))),
+                );
+                assert!(tracker.boundary(status).is_none());
+            }
+        }
+    }).run();
+}

@@ -1,6 +1,9 @@
 import { flushNextQueuedMessage } from "./localChatTurnDelivery";
 import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import { createElement, Fragment } from "react";
+import { EventRow } from "../components/thread/EventRow";
+import { createLocalChatTextBatch } from "../utils/localChatTextBatch";
+import { act, render, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   commands,
@@ -119,7 +122,7 @@ function resetChatStore(sessions: Record<string, ChatSession>) {
 function startTurn(
   backendSessionId: string,
   turnId: string,
-  harness: "claude" | "codex" = "claude"
+  harness: ChatSession["harness"] = "claude"
 ) {
   const sessionId = Object.values(useChatStore.getState().sessions).find(
     (session) => session.backendSessionId === backendSessionId
@@ -1667,6 +1670,120 @@ describe("useLocalChatEventRouter route functions", () => {
     ).toEqual([1, 2, 3, 4, 5].map((n) => `Reconnecting... ${n}/5`));
     expect(local.messages.filter((m) => m.kind === "error")).toHaveLength(1);
   });
+
+  it.each([false, true])(
+    "settles ACP prose around a tool independently of the active turn (tool error: %s)",
+    (isError) => {
+      resetChatStore({
+        local: makeSession({
+          id: "local",
+          backendSessionId: "backend-local",
+          harness: "acp",
+          lifecycle: "streaming",
+        }),
+      });
+      startTurn("backend-local", "turn-acp", "acp");
+      const source = {
+        backend_session_id: "backend-local",
+        harness: "acp" as const,
+        turn_id: "turn-acp",
+        thread_id: "backend-local-thread",
+        is_root: true,
+        parent_tool_use_id: null,
+      };
+      const batch = createLocalChatTextBatch(routeLocalChatTextEvent);
+      const prose = (itemId: string, text: string, partial: boolean) => {
+        batch.push({
+          ...source,
+          item_id: itemId,
+          text,
+          is_partial: partial,
+          completion_status: partial ? null : "completed",
+        });
+      };
+      const session = () => useChatStore.getState().sessions.local;
+      const transcript = () =>
+        createElement(
+          Fragment,
+          null,
+          ...session().messages.flatMap((message) =>
+            message.kind === "assistant"
+              ? [
+                  createElement(EventRow, {
+                    key: message.itemId,
+                    type: "agent",
+                    evt: message.itemId ?? "",
+                    at: "",
+                    rel: "",
+                    prose: message.text,
+                    lifecycle: message.lifecycle,
+                  }),
+                ]
+              : []
+          )
+        );
+
+      try {
+        prose("a", "Before", true);
+        batch.flush();
+        const { container, rerender } = render(transcript());
+        expect(container.querySelector(".ev-cursor")).not.toBeNull();
+        prose("a", "Before", false);
+        rerender(transcript());
+        expect(container.querySelector(".ev-cursor")).toBeNull();
+        expect(
+          routeLocalChatToolCallEvent({
+            ...source,
+            tool_id: "tool",
+            tool_name: "Tool",
+            input: "{}",
+          })
+        ).toBe(true);
+        expect(
+          routeLocalChatToolResultEvent({
+            ...source,
+            tool_id: "tool",
+            result: "Result",
+            is_error: isError,
+          })
+        ).toBe(true);
+        prose("b", "After", true);
+        batch.flush();
+        rerender(transcript());
+        expect(container.querySelectorAll(".ev-cursor")).toHaveLength(1);
+        expect(
+          container.querySelector(".ev-cursor")?.closest(".evprose")
+        ).toHaveTextContent("After");
+        expect(session().activeTurn?.turnId).toBe("turn-acp");
+        expect(session().messages).toEqual([
+          expect.objectContaining({
+            kind: "assistant",
+            text: "Before",
+            isPartial: false,
+          }),
+          expect.objectContaining({ kind: "tool_call", toolId: "tool" }),
+          expect.objectContaining({
+            kind: "tool_result",
+            toolId: "tool",
+            isError,
+          }),
+          expect.objectContaining({
+            kind: "assistant",
+            text: "After",
+            isPartial: true,
+          }),
+        ]);
+        prose("b", "After", false);
+        rerender(transcript());
+        expect(session().messages.at(-1)).toMatchObject({
+          lifecycle: "completed",
+        });
+        expect(container.querySelector(".ev-cursor")).toBeNull();
+      } finally {
+        batch.dispose();
+      }
+    }
+  );
 
   it("continues normal streaming after a retry warning", () => {
     resetChatStore({

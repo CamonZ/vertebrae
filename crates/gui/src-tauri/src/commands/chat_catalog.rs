@@ -208,7 +208,14 @@ fn save(path: &Path, state: &Catalog) -> Result<(), CommandError> {
 
 fn load(path: &Path) -> Result<Catalog, CommandError> {
     match fs::read(path) {
-        Ok(bytes) => storage::decode(&bytes),
+        Ok(bytes) => {
+            let (catalog, upgraded) = storage::decode_versioned(&bytes)?;
+            if upgraded {
+                // Checkpoint the migration before a caller can attempt network delivery.
+                durable_write(path, &storage::encode(&catalog)?)?;
+            }
+            Ok(catalog)
+        }
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Catalog::default()),
         Err(_) => Err(error()),
     }
@@ -425,7 +432,7 @@ async fn exchange(
     for entry in snapshot.values() {
         merge(catalog, project, entry.clone());
     }
-    delivery::retry_rejections(catalog, project);
+    storage::retry_rejections(catalog, project);
     save(path, catalog)?;
     let delivered = deliver(client, project, machine, catalog, path).await?;
     Ok(Recovery {

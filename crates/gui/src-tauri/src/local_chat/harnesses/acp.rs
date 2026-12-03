@@ -347,6 +347,9 @@ impl LocalChatHarness for AcpLocalChatHarness {
                         .map_or(SessionMode::New, |id| SessionMode::Resume(id.into())),
                     config: RequestConfig {
                         working_directory: input.working_dir.map(PathBuf::from),
+                        developer_instructions: Some(
+                            crate::local_chat::session_developer_instructions(input.gate.as_ref()),
+                        ),
                         ..Default::default()
                     },
                 },
@@ -592,14 +595,23 @@ import json, sys
 def send(**fields):
     print(json.dumps(dict(jsonrpc='2.0', **fields)), flush=True)
 
+first_prompt = True
 for line in sys.stdin:
     req = json.loads(line)
     method = req['method']
     if method == 'initialize':
-        send(id=req['id'], result={'protocolVersion': 1})
+        send(id=req['id'], result={'protocolVersion': 1, 'agentCapabilities': {'loadSession': True}})
     elif method == 'session/new':
         send(id=req['id'], result={'sessionId': 'test'})
+    elif method == 'session/load':
+        assert req['params']['sessionId'] == 'test'
+        send(id=req['id'], result={})
     elif method == 'session/prompt':
+        expected = [{'type': 'text', 'text': 'Hello'}]
+        if first_prompt:
+            expected.insert(0, {'type': 'text', 'text': '<vertebrae-session-instructions>\n' + sys.argv[2].strip() + '\n</vertebrae-session-instructions>'})
+        assert req['params']['prompt'] == expected
+        first_prompt = False
         send(method='session/update', params={
             'sessionId': 'test',
             'update': {'sessionUpdate': 'agent_message_chunk',
@@ -622,6 +634,7 @@ for line in sys.stdin:
                                 "python3".into(),
                                 fixture.to_str().unwrap().into(),
                                 format!("{name} connection"),
+                                crate::local_chat::chat_developer_instructions(),
                             ],
                             ..ProviderProfile::new(StepHarness::Acp)
                         },
@@ -648,7 +661,7 @@ for line in sys.stdin:
                         backend_session_id: name.into(),
                         working_dir: Some(directory.path().to_str().unwrap().into()),
                         initial_prompt: None,
-                        provider_resume_id: None,
+                        provider_resume_id: (name == "second").then(|| "test".into()),
                         model_id: None,
                         reasoning_effort: None,
                         speed_tier: None,
@@ -662,22 +675,45 @@ for line in sys.stdin:
                 )
                 .await
                 .unwrap();
-            harness
-                .send_message(name, "Hello", Default::default())
+            for expected_turns in 1..=2 {
+                harness
+                    .send_message(name, "Hello", Default::default())
+                    .await
+                    .unwrap();
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    loop {
+                        let completed_turns = events
+                            .lock()
+                            .unwrap()
+                            .iter()
+                            .filter(|event| {
+                                matches!(
+                                    event, crate::local_chat::LocalChatEvent::End(end)
+                                        if end.completion_status.as_deref() == Some("completed")
+                                )
+                            })
+                            .count();
+                        if completed_turns == expected_turns {
+                            break;
+                        }
+                        tokio::task::yield_now().await;
+                    }
+                })
                 .await
                 .unwrap();
-            let session = harness.session(name).await.unwrap();
-            let turn = session.active_turn.lock().await.clone();
-            if let Some(turn) = turn {
-                tokio::time::timeout(std::time::Duration::from_secs(5), turn.await_outcome())
-                    .await
-                    .unwrap()
-                    .unwrap();
             }
-            assert!(events.lock().unwrap().iter().any(|event| matches!(
-                event, crate::local_chat::LocalChatEvent::Text(text)
-                    if text.text == format!("{name} connection")
-            )));
+            assert_eq!(
+                events
+                    .lock()
+                    .unwrap()
+                    .iter()
+                    .filter(|event| matches!(
+                        event, crate::local_chat::LocalChatEvent::Text(text)
+                            if !text.is_partial && text.text == format!("{name} connection")
+                    ))
+                    .count(),
+                2
+            );
             harness.close_session(name).await.unwrap();
         }
     }

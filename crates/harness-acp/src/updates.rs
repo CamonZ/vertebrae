@@ -3,17 +3,128 @@ use std::collections::{HashMap, HashSet};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use vertebrae_harness_core::{
-    ControlDecision, ControlPresentation, ControlRequest, ControlRequestEnvelope, ControlRequestId,
-    ControlResolution, EventCorrelation, HarnessEventPayloadV1 as Event, QuestionOption,
-    SessionUsage, TextEvent, ToolCallEvent, ToolCallId, ToolOutputEvent, ToolStatus,
-    UpdateSemantics, UsageEvent, UserQuestion,
+    CompletionStatus, ControlDecision, ControlPresentation, ControlRequest, ControlRequestEnvelope,
+    ControlRequestId, ControlResolution, EventCorrelation, HarnessEventPayloadV1 as Event, ItemId,
+    QuestionOption, SessionUsage, TextEvent, ToolCallEvent, ToolCallId, ToolOutputEvent,
+    ToolStatus, UpdateSemantics, UsageEvent, UserQuestion,
 };
+
+const INSTRUCTIONS_START: &str = "<vertebrae-session-instructions>\n";
+const INSTRUCTIONS_END: &str = "\n</vertebrae-session-instructions>";
+
+pub(crate) fn instruction_block(instructions: &str) -> String {
+    format!("{INSTRUCTIONS_START}{instructions}{INSTRUCTIONS_END}")
+}
+
+/// ACP agents may replay prompt blocks as user text. Match across chunks and
+/// message IDs while preserving the original boundaries of real user messages.
+pub(crate) fn strip_instruction_frames(messages: &mut Vec<crate::HistoryMessage>) {
+    for group in messages.chunk_by_mut(|left, right| left.user && right.user) {
+        if !group[0].user {
+            continue;
+        }
+        let joined: String = group.iter().map(|message| message.text.as_str()).collect();
+        let mut frames = Vec::new();
+        let mut cursor = 0;
+        while let Some(start) = joined[cursor..].find(INSTRUCTIONS_START) {
+            let start = cursor + start;
+            let body = start + INSTRUCTIONS_START.len();
+            cursor = joined[body..]
+                .find(INSTRUCTIONS_END)
+                .map_or(joined.len(), |end| body + end + INSTRUCTIONS_END.len());
+            frames.push(start..cursor);
+        }
+        if frames.is_empty() {
+            continue;
+        }
+        let mut frames = frames.iter().peekable();
+        let mut start = 0;
+        for message in group {
+            let end = start + message.text.len();
+            let mut cursor = start;
+            let mut visible = String::new();
+            while let Some(frame) = frames.peek().filter(|frame| frame.start < end) {
+                if cursor < frame.start {
+                    visible.push_str(&joined[cursor..frame.start]);
+                }
+                cursor = frame.end.min(end);
+                if frame.end > end {
+                    break;
+                }
+                frames.next();
+            }
+            visible.push_str(&joined[cursor..end]);
+            message.text = visible;
+            start = end;
+        }
+    }
+    messages.retain(|message| !message.text.is_empty());
+}
+
+pub(crate) enum TextTracker {
+    Segmented(Option<(ItemId, String)>),
+    Accumulated { item: Option<ItemId>, total: String },
+}
+
+impl Default for TextTracker {
+    fn default() -> Self {
+        Self::Accumulated {
+            item: None,
+            total: String::new(),
+        }
+    }
+}
+
+impl TextTracker {
+    pub(crate) fn push(&mut self, text: &str) -> ItemId {
+        let new_id = || ItemId::new(uuid::Uuid::new_v4().to_string());
+        match self {
+            Self::Segmented(active) => {
+                let (id, accumulated) = active.get_or_insert_with(|| (new_id(), String::new()));
+                accumulated.push_str(text);
+                id.clone()
+            }
+            Self::Accumulated { item, total } => {
+                total.push_str(text);
+                item.get_or_insert_with(new_id).clone()
+            }
+        }
+    }
+
+    pub(crate) fn boundary(&mut self, status: CompletionStatus) -> Option<(ItemId, TextEvent)> {
+        match self {
+            Self::Segmented(active) => active.take().map(|(id, text)| {
+                (
+                    id,
+                    TextEvent {
+                        text,
+                        completion_status: Some(status),
+                    },
+                )
+            }),
+            Self::Accumulated { item, .. } => {
+                *item = None;
+                None
+            }
+        }
+    }
+
+    pub(crate) fn result(self) -> String {
+        match self {
+            Self::Segmented(_) => String::new(),
+            Self::Accumulated { total, .. } => total,
+        }
+    }
+}
 
 pub(crate) fn update(value: &Value) -> Option<(Event, UpdateSemantics)> {
     match value["sessionUpdate"].as_str()? {
         "agent_message_chunk" if value["content"]["type"] == "text" => Some((
             Event::Text(TextEvent {
-                text: value["content"]["text"].as_str()?.to_owned(),
+                text: value["content"]["text"]
+                    .as_str()
+                    .filter(|text| !text.is_empty())?
+                    .to_owned(),
                 completion_status: None,
             }),
             UpdateSemantics::Delta,
