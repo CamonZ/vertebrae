@@ -6,6 +6,8 @@ use vertebrae_harness_core::{
     SessionId,
 };
 
+use vertebrae_core::StepHarness;
+
 use super::*;
 use crate::local_chat::{
     HarnessCreateSessionInput, LocalChatHarnessInfo, LocalChatModelOption, RunStop,

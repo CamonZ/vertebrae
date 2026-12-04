@@ -413,6 +413,13 @@ impl LocalChatRuntime {
         }
     }
 
+    /// This runtime, keeping its session's events back until the session
+    /// is given a chat and they are released.
+    pub(crate) fn holding_events(mut self) -> Self {
+        self.event_sink = self.event_sink.holding();
+        self
+    }
+
     #[cfg(test)]
     pub(crate) fn inert_for_tests() -> Self {
         Self {
@@ -476,6 +483,16 @@ pub(crate) trait LocalChatHarness: Send + Sync {
     fn kind(&self) -> LocalChatHarnessKind;
 
     async fn info(&self) -> LocalChatHarnessInfo;
+
+    /// Gets ready whatever this harness can have ready before the first
+    /// session asks for it. The caller owns the task this runs on.
+    async fn prewarm(&self) {}
+
+    /// Whether starting a session before its first turn spares that turn a
+    /// slow start, and leaves nothing behind when the turn never comes.
+    fn starts_sessions_ahead(&self) -> bool {
+        false
+    }
 
     async fn catalog_entries(
         &self,

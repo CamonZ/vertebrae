@@ -1,7 +1,7 @@
 use serde::{Deserialize, Serialize};
 use specta::Type;
-#[cfg(test)]
-use std::sync::{Arc, Mutex};
+use std::collections::VecDeque;
+use std::sync::{Arc, Mutex, PoisonError};
 use tauri_specta::Event;
 
 use crate::local_chat::annotations::LocalChatAnnotationEvent;
@@ -362,9 +362,15 @@ impl LocalChatEvent {
     }
 }
 
+/// Most events a sink keeps back for a session standing by.
+const HELD_EVENTS: usize = 256;
+
 #[derive(Clone)]
 pub(crate) struct LocalChatEventSink {
     app_handle: Option<tauri::AppHandle>,
+    /// Events kept back while their session stands by; `None` inside once
+    /// released, and absent for a sink that never held any.
+    held: Option<Arc<Mutex<Option<VecDeque<LocalChatEvent>>>>>,
     #[cfg(test)]
     captured_events: Option<Arc<Mutex<Vec<LocalChatEvent>>>>,
     #[cfg(test)]
@@ -375,6 +381,7 @@ impl LocalChatEventSink {
     pub(crate) fn tauri(app_handle: tauri::AppHandle) -> Self {
         Self {
             app_handle: Some(app_handle),
+            held: None,
             #[cfg(test)]
             captured_events: None,
             #[cfg(test)]
@@ -386,6 +393,7 @@ impl LocalChatEventSink {
     pub(crate) fn inert_for_tests() -> Self {
         Self {
             app_handle: None,
+            held: None,
             captured_events: None,
             delivery_error: None,
         }
@@ -397,6 +405,7 @@ impl LocalChatEventSink {
         (
             Self {
                 app_handle: None,
+                held: None,
                 captured_events: Some(captured_events.clone()),
                 delivery_error: None,
             },
@@ -408,8 +417,31 @@ impl LocalChatEventSink {
     pub(crate) fn failing_for_tests(error: &str) -> Self {
         Self {
             app_handle: None,
+            held: None,
             captured_events: None,
             delivery_error: Some(error.to_string()),
+        }
+    }
+
+    /// This sink, keeping its events back until [`Self::release`]. A session
+    /// standing by has no chat to show them in yet.
+    pub(crate) fn holding(mut self) -> Self {
+        self.held = Some(Arc::new(Mutex::new(Some(VecDeque::new()))));
+        self
+    }
+
+    /// Delivers the events kept back, in the order they were emitted, and
+    /// every later one as it is emitted. Does nothing on a sink that holds
+    /// none.
+    pub(crate) fn release(&self) {
+        let Some(held) = &self.held else {
+            return;
+        };
+        // Locked while delivering, so an event emitted meanwhile follows
+        // the ones kept back.
+        let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+        for event in held.take().into_iter().flatten() {
+            let _ = self.deliver(event);
         }
     }
 
@@ -418,6 +450,32 @@ impl LocalChatEventSink {
     }
 
     pub(crate) fn try_emit(&self, event: LocalChatEvent) -> Result<(), String> {
+        match self.keep(event) {
+            Some(event) => self.deliver(event),
+            None => Ok(()),
+        }
+    }
+
+    /// Keeps `event` back while events are held, else hands it back for
+    /// delivery, which happens with nothing locked.
+    fn keep(&self, event: LocalChatEvent) -> Option<LocalChatEvent> {
+        let Some(held) = &self.held else {
+            return Some(event);
+        };
+        let mut held = held.lock().unwrap_or_else(PoisonError::into_inner);
+        let Some(kept) = held.as_mut() else {
+            return Some(event);
+        };
+        // A session standing by has had no turn; this many events means
+        // something is wrong with it, and the oldest go.
+        if kept.len() == HELD_EVENTS {
+            kept.pop_front();
+        }
+        kept.push_back(event);
+        None
+    }
+
+    fn deliver(&self, event: LocalChatEvent) -> Result<(), String> {
         #[cfg(test)]
         if let Some(captured_events) = &self.captured_events {
             captured_events

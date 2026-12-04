@@ -41,9 +41,13 @@ impl ClaudeLocalChatHarness {
 
     pub(crate) fn with_startup_capabilities(
         startup_capabilities: ClaudeStartupCapabilities,
+        binaries: std::sync::Arc<crate::local_chat::binaries::ProviderBinaries>,
     ) -> Self {
         Self {
-            runtime: ClaudeSessionRuntime::with_startup_capabilities(startup_capabilities),
+            runtime: ClaudeSessionRuntime::with_startup_capabilities(
+                startup_capabilities,
+                binaries,
+            ),
         }
     }
 }
@@ -151,6 +155,12 @@ fn claude_local_chat_harness_info_from_resolution(
 impl LocalChatHarness for ClaudeLocalChatHarness {
     fn kind(&self) -> LocalChatHarnessKind {
         LocalChatHarnessKind::Claude
+    }
+
+    /// The CLI loads its plugins and connects its MCP servers as soon as it
+    /// is spawned, and writes no transcript until its first turn.
+    fn starts_sessions_ahead(&self) -> bool {
+        true
     }
 
     async fn info(&self) -> LocalChatHarnessInfo {

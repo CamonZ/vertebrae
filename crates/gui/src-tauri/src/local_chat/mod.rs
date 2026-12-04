@@ -1,5 +1,6 @@
 pub(crate) mod acp_transcript;
 pub(crate) mod annotations;
+pub(crate) mod binaries;
 pub(crate) mod change_sides;
 pub(crate) mod changes;
 pub(crate) mod code_intelligence;
@@ -10,6 +11,7 @@ pub(crate) mod harness;
 pub(crate) mod harnesses;
 pub(crate) mod manager;
 pub(crate) mod permissions;
+pub(crate) mod standby;
 pub(crate) mod title_inference;
 pub(crate) mod worktree_delta;
 pub(crate) mod worktree_files;

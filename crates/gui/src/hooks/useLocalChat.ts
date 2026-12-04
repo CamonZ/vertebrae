@@ -38,12 +38,14 @@ import {
   DEFAULT_LOCAL_CHAT_HARNESS,
   isAutomaticLocalChatLabel,
 } from "../utils/localChatPersistence";
+import { forgetRecordingTarget, noteRecordingTarget } from "./useChatAssociation";
 import {
-  associationRecordingTarget,
-  forgetRecordingTarget,
-  noteRecordingTarget,
-} from "./useChatAssociation";
-import { gateChatAcceptsSubmission } from "../utils/gateChat";
+  currentProjectPath,
+  knownWorkingDir,
+  newBackendSessionId,
+  sessionLaunchInput,
+  takeStandbyId,
+} from "./localChatLaunch";
 import { resolveContextWindow } from "../utils/modelContextWindow";
 
 const MAX_TITLE_USER_MESSAGES = 3;
@@ -792,7 +794,7 @@ export async function doStartSession(
     ? (deps.beginActiveTurn?.(sessionId) ?? null)
     : null;
 
-  const backendSessionId = `local-${sessionId}-${Date.now()}`;
+  const backendSessionId = takeStandbyId(sessionId) ?? newBackendSessionId(sessionId);
   const initialPrompt = userMessage || undefined;
   deps.setBackendSessionId(sessionId, backendSessionId);
   deps.setBackendSessionIdRef?.(backendSessionId);
@@ -812,60 +814,20 @@ export async function doStartSession(
       });
     }
 
-    let workingDir = session.discussion?.worktreePath ?? session.projectPath ?? null;
-    if (workingDir === null) {
-      const pathResult = await commands.getCurrentProjectPath();
-      if (pathResult.status === "ok" && pathResult.data) {
-        workingDir = pathResult.data;
-      }
-    }
-
-    // A resumed conversation switches to the selected model and effort in
-    // place; no selection keeps the conversation's own.
-    const modelId = session.selectedModelId ?? null;
-    const reasoningEffort = session.selectedReasoningEffort ?? null;
-    const speedTier = session.selectedSpeedTier ?? null;
-    const permissionMode = session.permissionMode ?? "default";
-    const personality = session.selectedPersonality ?? null;
-
     const titleUserMessages = earlyTitleUserMessages(
       session.messages,
       options.addUserMessage === false ? null : initialPrompt
     );
-    if (titleUserMessages.length > 0) {
-      inferSessionTitleInBackground(
-        session,
-        sessionId,
-        titleUserMessages,
-        workingDir,
-        deps.setSessionTitleCandidate
-      );
-    }
-
-    const { worktreePath: recordingWorktree, branch: recordingBranch } =
-      associationRecordingTarget(session.association);
-    noteRecordingTarget(backendSessionId, recordingWorktree, recordingBranch);
+    const workingDir = knownWorkingDir(session) ?? (await currentProjectPath());
+    const launch = sessionLaunchInput(session, backendSessionId, workingDir);
+    noteRecordingTarget(
+      backendSessionId,
+      launch.recording_worktree ?? null,
+      launch.recording_branch ?? null
+    );
     const result = await commands.createLocalChatSession({
-      harness: session.harness ?? DEFAULT_LOCAL_CHAT_HARNESS,
-      backend_session_id: backendSessionId,
-      chat_session_id: session.id,
-      recording_worktree: recordingWorktree,
-      recording_branch: recordingBranch,
-      working_dir: workingDir,
+      ...launch,
       initial_prompt: initialPrompt ?? null,
-      provider_resume_id: resumeId,
-      model_id: modelId,
-      reasoning_effort: reasoningEffort,
-      ...(speedTier ? { speed_tier: speedTier } : {}),
-      permission_mode: permissionMode,
-      personality,
-      ...(session.providerId ? { provider_id: session.providerId } : {}),
-      ...(session.discussion ? { read_only: true } : {}),
-      // A gate that no longer waits would fail validation; the chat resumes
-      // unbound and re-entry rebinds it live.
-      ...(session.gate && gateChatAcceptsSubmission(session.gateStatus)
-        ? { gate: session.gate }
-        : {}),
     });
     if (result.status === "error") {
       throw new Error(commandErrorMessage(result.error));
@@ -875,6 +837,17 @@ export async function doStartSession(
     // strands the session busy with nothing running and no way to recover.
     if (completionIsStale()) return true;
     deps.setSessionLifecycle(sessionId, userMessage ? "streaming" : "idle");
+    // Title inference spawns its own CLI process. It starts only once the
+    // session it names is up, so the two never contend for a cold start.
+    if (titleUserMessages.length > 0) {
+      inferSessionTitleInBackground(
+        session,
+        sessionId,
+        titleUserMessages,
+        workingDir,
+        deps.setSessionTitleCandidate
+      );
+    }
     return true;
   } catch (error) {
     if (completionIsStale()) return false;
@@ -1255,13 +1228,16 @@ export function useLocalChat(sessionId: string | null) {
         lifecycle === "streaming" ||
         pendingLocalChatSteering.has(session.backendSessionId)
       ) {
-        inferSessionTitleInBackground(
-          session,
-          sessionId,
-          earlyTitleUserMessages(session.messages, content),
-          session.projectPath ?? null,
-          setSessionTitleCandidate
-        );
+        // A session still starting infers its title once it is up.
+        if (lifecycle !== "starting" && lifecycle !== "resuming") {
+          inferSessionTitleInBackground(
+            session,
+            sessionId,
+            earlyTitleUserMessages(session.messages, content),
+            session.projectPath ?? null,
+            setSessionTitleCandidate
+          );
+        }
         enqueueQueuedMessage(sessionId, content);
         addMessage(sessionId, {
           kind: "user",

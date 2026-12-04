@@ -1,7 +1,9 @@
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type LocalChatHarnessInfo } from "../bindings";
+import { useChatStandbyStore } from "../stores/chatStandbyStore";
 import { useChatStore } from "../stores/chatStore";
+import { useComposerDraftStore } from "../stores/composerDraftStore";
 import { initialProviderReplayState } from "../stores/providerReplay";
 import { useLocalChatDefaultsStore } from "../utils/localChatDefaults";
 import { clearPersistedLocalChatSessions } from "../utils/localChatPersistence";
@@ -116,5 +118,113 @@ describe("composer conversation speed", () => {
     act(() => useChatStore.setState({ sessions: { [id]: { ...session } } }));
     expect(result.current.selectedSpeedTier).toBeUndefined();
     expect(result.current.shouldStartOrResume).toBe(true);
+  });
+});
+
+describe("a session standing by for a draft", () => {
+  const SETTLE_MS = 250;
+  let prewarm: ReturnType<typeof vi.spyOn>;
+  let release: ReturnType<typeof vi.spyOn>;
+
+  function draft() {
+    const id = useChatStore.getState().openSession("Draft", "/repo/draft");
+    useChatStore.getState().setSessionHarness(id, "codex");
+    useChatStore.getState().setSessionSelectedModel(id, "gpt-test");
+    return id;
+  }
+
+  const launches = () =>
+    prewarm.mock.calls.map(([input]: [Record<string, unknown>]) => input);
+
+  beforeEach(() => {
+    useChatStandbyStore.getState().reset();
+    useComposerDraftStore.setState({ bySession: {} });
+    prewarm = vi
+      .spyOn(commands, "prewarmLocalChatSession")
+      .mockResolvedValue({ status: "ok", data: true });
+    release = vi
+      .spyOn(commands, "releaseLocalChatStandby")
+      .mockResolvedValue({ status: "ok", data: null });
+  });
+
+  async function mounted(id: string) {
+    const hook = renderHook(() => useChatSession(id), {
+      reactStrictMode: true,
+    });
+    await waitFor(() => expect(hook.result.current.speedTiers).toHaveLength(2));
+    vi.useFakeTimers();
+    return hook;
+  }
+  afterEach(() => vi.useRealTimers());
+
+  it("is asked for once a draft is written, not before", async () => {
+    const id = draft();
+    const { result } = await mounted(id);
+
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS * 2));
+    expect(prewarm).not.toHaveBeenCalled();
+
+    act(() => result.current.setInputValue("hel"));
+    act(() => result.current.setInputValue("hello"));
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS - 1));
+    expect(prewarm).not.toHaveBeenCalled();
+    await act(() => vi.advanceTimersByTimeAsync(1));
+
+    expect(launches()).toEqual([
+      expect.objectContaining({
+        chat_session_id: id,
+        model_id: "gpt-test",
+        initial_prompt: null,
+      }),
+    ]);
+  });
+
+  it("follows launch settings changed under the draft, once they settle", async () => {
+    const id = draft();
+    const { result } = await mounted(id);
+    act(() => result.current.setInputValue("hello"));
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS));
+
+    act(() => useChatStore.getState().setSessionSpeedTier(id, "fast"));
+    act(() => useChatStore.getState().setSessionPermissionMode(id, "plan"));
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS));
+
+    const [first, second, ...rest] = launches();
+    expect(rest).toEqual([]);
+    // The changed launch stands by under an id of its own.
+    expect(second.backend_session_id).not.toBe(first.backend_session_id);
+    expect(second).toEqual({
+      ...first,
+      backend_session_id: second.backend_session_id,
+      speed_tier: "fast",
+      permission_mode: "plan",
+    });
+  });
+
+  it("is given up when its chat is left, and not while the draft is emptied", async () => {
+    const id = draft();
+    const { result, unmount } = await mounted(id);
+    act(() => result.current.setInputValue("hello"));
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS));
+
+    // A send empties the draft before it takes the standby.
+    act(() => result.current.setInputValue(""));
+    await act(() => vi.advanceTimersByTimeAsync(SETTLE_MS));
+    expect(release).not.toHaveBeenCalled();
+
+    unmount();
+    expect(release.mock.calls).toEqual([[id]]);
+  });
+
+  it("is not asked for by a draft left before its settings settle", async () => {
+    const id = draft();
+    const { result, unmount } = await mounted(id);
+    act(() => result.current.setInputValue("hello"));
+
+    unmount();
+    await vi.advanceTimersByTimeAsync(SETTLE_MS * 2);
+
+    expect(prewarm).not.toHaveBeenCalled();
+    expect(release).not.toHaveBeenCalled();
   });
 });

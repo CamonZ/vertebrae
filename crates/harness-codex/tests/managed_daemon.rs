@@ -341,6 +341,79 @@ async fn retries_requests_rejected_by_a_draining_daemon_after_reconnecting() {
     session.close().await.unwrap();
 }
 
+/// A launcher that, like the managed one, keeps offering the endpoint it
+/// remembers until told it failed. It starts out remembering `stale`.
+struct RememberingLauncher {
+    stale: Mutex<Option<CodexAppServerEndpoint>>,
+    live: CodexAppServerEndpoint,
+    launched: Mutex<Vec<CodexAppServerEndpoint>>,
+    failed: Mutex<Vec<CodexAppServerEndpoint>>,
+}
+
+#[async_trait]
+impl CodexAppServerLauncher for RememberingLauncher {
+    async fn launch(&self) -> Result<LaunchedCodexAppServer, HarnessError> {
+        let endpoint = self
+            .stale
+            .lock()
+            .unwrap()
+            .clone()
+            .unwrap_or_else(|| self.live.clone());
+        self.launched.lock().unwrap().push(endpoint.clone());
+        Ok(LaunchedCodexAppServer { endpoint })
+    }
+
+    async fn endpoint_failed(&self, endpoint: &CodexAppServerEndpoint) {
+        self.failed.lock().unwrap().push(endpoint.clone());
+        let mut stale = self.stale.lock().unwrap();
+        if stale.as_ref() == Some(endpoint) {
+            *stale = None;
+        }
+    }
+}
+
+/// Attach tells the launcher about exactly the endpoints it could not use:
+/// one nothing listens on, and one whose daemon refused work as draining.
+/// An endpoint that served the session is never reported.
+#[tokio::test]
+async fn reports_unreachable_and_draining_endpoints_to_the_launcher_and_no_others() {
+    let (url, _captured) = scripted_daemon(|connection, method, _| match (connection, method) {
+        (0, "thread/start") => Some(Reply::Error(
+            -32600,
+            "Server is draining; retry after reconnecting",
+        )),
+        _ => None,
+    })
+    .await;
+    // A port nothing listens on: bound, then released.
+    let dead = {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        format!("ws://{}", listener.local_addr().unwrap())
+    };
+    let stale = CodexAppServerEndpoint::WebSocketUrl(dead);
+    let live = CodexAppServerEndpoint::WebSocketUrl(url);
+    let launcher = Arc::new(RememberingLauncher {
+        stale: Mutex::new(Some(stale.clone())),
+        live: live.clone(),
+        launched: Mutex::default(),
+        failed: Mutex::default(),
+    });
+    let runtime = CodexRuntime::new(CodexProviderConfig {
+        launcher: Some(launcher.clone()),
+        request_timeout: Duration::from_secs(2),
+        ..Default::default()
+    });
+
+    let session = start(&runtime, Arc::new(CapturingSink::default())).await;
+
+    assert_eq!(
+        *launcher.launched.lock().unwrap(),
+        [stale.clone(), live.clone(), live.clone()]
+    );
+    assert_eq!(*launcher.failed.lock().unwrap(), [stale, live]);
+    session.close().await.unwrap();
+}
+
 #[tokio::test]
 async fn ignores_broadcasts_for_threads_the_session_does_not_own() {
     let (url, _) = scripted_daemon(|_, method, _| match method {

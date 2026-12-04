@@ -1,4 +1,5 @@
 import { create } from "zustand";
+import { useChatStandbyStore } from "./chatStandbyStore";
 import { useChatStore } from "./chatStore";
 import { useEntityPanelStore } from "./entityPanelStore";
 import { useFactoryFilterStore } from "./factoryFilterStore";
@@ -52,6 +53,7 @@ export function resetProjectScopedStores() {
   useFactoryFilterStore.getState().reset();
   useSessionLogStore.getState().reset();
   useChatStore.getState().reset();
+  useChatStandbyStore.getState().reset();
   useWorktreePrStore.getState().reset();
   useNotificationStore.getState().resetDurableNotifications();
 }

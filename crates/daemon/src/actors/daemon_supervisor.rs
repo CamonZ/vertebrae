@@ -22,7 +22,7 @@ use crate::actors::project_supervisor::{
     ProjectConfig, ProjectMessage, ProjectSupervisor, parse_cancel_step_payload,
     parse_run_step_payload,
 };
-use crate::capabilities::SharedDaemonCapabilities;
+use crate::capabilities::{DaemonCapabilities, SharedDaemonCapabilities};
 use crate::connection::{INITIAL_RECONNECT_DELAY, MAX_RECONNECT_DELAY, next_backoff, reconnect};
 use crate::phoenix::{PhoenixMessage, PhoenixSocket, is_terminal_daemon_reason};
 use crate::renewal::{
@@ -300,6 +300,8 @@ impl std::fmt::Debug for DaemonMessage {
 /// Runtime state held by the DaemonSupervisor actor.
 pub struct DaemonState {
     script_worker: Arc<crate::script_worker::ScriptWorker>,
+    /// Shared by every project so cold starts are bounded daemon-wide.
+    harness_startups: Arc<crate::startup_gate::HarnessStartups>,
     /// The Phoenix WebSocket connection.
     socket: PhoenixSocket,
     /// Saved config (needed for reconnection).
@@ -324,6 +326,8 @@ pub struct DaemonState {
     /// The single in-flight renewal, if any.
     renewal_handle: Option<tokio::task::JoinHandle<()>>,
     credential_check_handle: Option<tokio::task::JoinHandle<()>>,
+    /// Starts the Codex App Server ahead of the first Codex step.
+    codex_prewarm_handle: Option<tokio::task::JoinHandle<()>>,
 }
 
 /// Serializes all refresh causes. The saved pair is the commit point; no
@@ -507,8 +511,11 @@ impl Actor for DaemonSupervisor {
             signal: args.reenrollment.clone(),
             actor: myself,
         });
+        let harness_startups = Arc::<crate::startup_gate::HarnessStartups>::default();
+        let codex_prewarm_handle = prewarm_codex_app_server(&args.capabilities, &harness_startups);
         Ok(DaemonState {
             script_worker: Arc::new(crate::script_worker::ScriptWorker::default()),
+            harness_startups,
             socket,
             config: args,
             projects: HashMap::new(),
@@ -523,6 +530,7 @@ impl Actor for DaemonSupervisor {
             coordinator,
             renewal_handle: None,
             credential_check_handle,
+            codex_prewarm_handle,
         })
     }
 
@@ -688,6 +696,9 @@ impl Actor for DaemonSupervisor {
 
         stop_telemetry(state);
         stop_credential_tasks(state);
+        if let Some(handle) = state.codex_prewarm_handle.take() {
+            handle.abort();
+        }
 
         stop_projects(
             std::mem::take(&mut state.projects),
@@ -813,6 +824,7 @@ impl DaemonSupervisor {
                 .with_file_name("execution-receipts")
                 .join(project),
             script_worker: Arc::clone(&state.script_worker),
+            harness_startups: Arc::clone(&state.harness_startups),
             project_id: project_id.to_string(),
             services,
             project_root: project_root.to_path_buf(),
@@ -1046,6 +1058,25 @@ impl DaemonSupervisor {
 
         Ok(())
     }
+}
+
+/// Starts the managed Codex App Server daemon so the first Codex step only
+/// attaches to it. Nothing to do when Codex is not installed.
+fn prewarm_codex_app_server(
+    capabilities: &DaemonCapabilities,
+    startups: &crate::startup_gate::HarnessStartups,
+) -> Option<tokio::task::JoinHandle<()>> {
+    let codex = capabilities.provider_binaries.openai.clone()?;
+    let factory =
+        vertebrae_harness::HarnessRuntimeFactory::new(vertebrae_harness::HarnessFactoryConfig {
+            openai_executable: Some(codex),
+            search_path: Some(capabilities.shell_path.clone().into()),
+            codex_endpoints: Arc::clone(&startups.codex_endpoints),
+            ..Default::default()
+        });
+    Some(tokio::spawn(async move {
+        factory.prewarm_codex_app_server().await;
+    }))
 }
 
 fn stop_telemetry(state: &mut DaemonState) {

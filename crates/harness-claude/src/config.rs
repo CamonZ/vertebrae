@@ -166,6 +166,45 @@ pub struct ClaudeProviderPrelude {
     pub args: Vec<String>,
 }
 
+/// Which MCP servers a Claude process connects to at startup.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub enum ClaudeMcpPolicy {
+    /// The servers declared for the process plus whatever the user's and
+    /// project's own Claude configuration lists.
+    #[default]
+    Ambient,
+    /// Only the servers declared for the process. Servers nobody asked for
+    /// are not connected to, so they cannot delay startup.
+    DeclaredOnly,
+    /// No MCP servers at all.
+    Disabled,
+}
+
+impl ClaudeMcpPolicy {
+    /// The Claude CLI arguments that apply this policy to a process whose
+    /// own inline MCP configuration is `declared`. `declared_before` says
+    /// that earlier arguments already carry a `--mcp-config`, which Claude
+    /// merges with this one.
+    pub fn cli_args(self, declared: Option<&Value>, declared_before: bool) -> Vec<String> {
+        let no_servers = || json!({"mcpServers": {}});
+        let config = match self {
+            Self::Ambient => declared.cloned(),
+            // An empty configuration would add nothing to an earlier one.
+            Self::DeclaredOnly if declared_before => declared.cloned(),
+            Self::DeclaredOnly => Some(declared.cloned().unwrap_or_else(no_servers)),
+            Self::Disabled => Some(no_servers()),
+        };
+        let mut args = Vec::new();
+        if self != Self::Ambient {
+            args.push("--strict-mcp-config".to_string());
+        }
+        if let Some(config) = config {
+            args.extend(["--mcp-config".to_string(), config.to_string()]);
+        }
+        args
+    }
+}
+
 #[derive(Clone)]
 pub struct ClaudeProviderConfig {
     /// An explicit executable takes precedence over environment/PATH lookup.
@@ -186,6 +225,7 @@ pub struct ClaudeProviderConfig {
     pub permission_mode: Option<ClaudePermissionMode>,
     pub permission_prompt_tool: Option<String>,
     pub mcp_config: Option<Value>,
+    pub mcp_policy: ClaudeMcpPolicy,
     pub cleanup_timeout: Duration,
     /// Startup watchdog: maximum time a persistent session waits for Claude's
     /// canonical init record after a turn is written to an uninitialized
@@ -224,6 +264,7 @@ impl fmt::Debug for ClaudeProviderConfig {
             .field("permission_mode", &self.permission_mode)
             .field("permission_prompt_tool", &self.permission_prompt_tool)
             .field("mcp_config", &self.mcp_config)
+            .field("mcp_policy", &self.mcp_policy)
             .field("cleanup_timeout", &self.cleanup_timeout)
             .field("initialization_timeout", &self.initialization_timeout)
             .field("acknowledgement_timeout", &self.acknowledgement_timeout)
@@ -252,6 +293,7 @@ impl Default for ClaudeProviderConfig {
             permission_mode: None,
             permission_prompt_tool: None,
             mcp_config: None,
+            mcp_policy: ClaudeMcpPolicy::default(),
             cleanup_timeout: Duration::from_secs(3),
             initialization_timeout: Duration::from_secs(60),
             acknowledgement_timeout: Duration::from_secs(10),
@@ -345,7 +387,6 @@ impl ClaudeProviderConfig {
         let arguments = [
             "--tools".into(),
             CLAUDE_READ_ONLY_TOOLS.join(","),
-            "--strict-mcp-config".into(),
             "--safe-mode".into(),
             "--setting-sources".into(),
             "".into(),
@@ -355,7 +396,7 @@ impl ClaudeProviderConfig {
 
         self.prelude.args.extend(arguments);
         self.prelude.settings_path = None;
-        self.mcp_config = Some(json!({"mcpServers": {}}));
+        self.mcp_policy = ClaudeMcpPolicy::Disabled;
         self.permission_prompt_tool = None;
         self.permission_mode = Some(ClaudePermissionMode::Default);
         self.plugin_roots.clear();
@@ -441,6 +482,12 @@ impl ClaudeProviderConfig {
                 continue;
             }
 
+            // A process allowed no MCP servers takes none from its prelude.
+            if self.mcp_policy == ClaudeMcpPolicy::Disabled && argument == "--mcp-config" {
+                prelude.next();
+                continue;
+            }
+
             prelude_args.push(argument.clone());
         }
 
@@ -451,6 +498,7 @@ impl ClaudeProviderConfig {
             args.push(encoded_settings);
         }
 
+        let declares_mcp_servers = prelude_args.iter().any(|arg| arg == "--mcp-config");
         args.extend(prelude_args);
         match mode {
             ClaudeLaunchMode::Persistent { .. }
@@ -475,10 +523,10 @@ impl ClaudeProviderConfig {
             }
             ClaudeLaunchMode::OneShot { .. } => {}
         }
-        if let Some(mcp_config) = &self.mcp_config {
-            args.push("--mcp-config".into());
-            args.push(mcp_config.to_string());
-        }
+        args.extend(
+            self.mcp_policy
+                .cli_args(self.mcp_config.as_ref(), declares_mcp_servers),
+        );
         if let Some(tool) = &self.permission_prompt_tool {
             args.push("--permission-prompt-tool".into());
             args.push(tool.clone());

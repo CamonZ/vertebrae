@@ -1063,6 +1063,30 @@ async createLocalChatSession(input: CreateLocalChatSessionInput) : Promise<Resul
 }
 },
 /**
+ * Start a local chat session ahead of its first turn. Returns whether one
+ * now stands by for `create_local_chat_session` to adopt under the same
+ * backend session id.
+ */
+async prewarmLocalChatSession(input: CreateLocalChatSessionInput) : Promise<Result<boolean, LocalChatSessionError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("prewarm_local_chat_session", { input }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Give up the session standing by for a chat whose draft went away.
+ */
+async releaseLocalChatStandby(chatSessionId: string) : Promise<Result<null, LocalChatSessionError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("release_local_chat_standby", { chatSessionId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Rebind a live gate chat to the currently waiting execution and send the
  * updated hidden protocol as a turn. Returns whether a turn was sent; the
  * chat already bound to that execution receives nothing.

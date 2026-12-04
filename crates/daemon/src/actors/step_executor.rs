@@ -19,7 +19,10 @@ use ractor::{Actor, ActorProcessingErr, ActorRef};
 use vertebrae_core::StepHarness;
 use vertebrae_core::execution_service::ExecutionService;
 use vertebrae_core::models::{AgentConfig, ExecuteConfig, PermissionMode};
-use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeOptions};
+use vertebrae_harness::{
+    ClaudeMcpPolicy, HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeInstance,
+    HarnessRuntimeOptions,
+};
 use vertebrae_harness_core::{
     CompletionStatus, ControlDecision, ControlRequest, ControlRequestEnvelope, ControlResolution,
     ControlSink, EventSink, GrantScope, HarnessError, HarnessEventPayloadV1, HarnessEventV1,
@@ -34,6 +37,7 @@ use crate::output_validator::{CompiledSchema, SchemaError, SchemaValidationError
 use crate::script_worker::{ScriptAttempt, ScriptCompletion, ScriptScope, ScriptWorker};
 use crate::session_log_event_sink::SessionLogEventSink;
 use crate::settings_synthesis::SyntheticSettings;
+use crate::startup_gate::{HarnessStartups, StartupSlot};
 
 /// Default model used when agent_config does not specify one.
 pub const DEFAULT_MODEL: &str = "claude-sonnet-4-20250514";
@@ -189,6 +193,9 @@ pub struct StepExecutorConfig {
     pub capabilities: SharedDaemonCapabilities,
     pub execution_service: Arc<dyn ExecutionService>,
     pub script_worker: Arc<ScriptWorker>,
+    /// Daemon-wide provider startup state: the cold-start bound and the
+    /// remembered Codex App Server endpoint.
+    pub harness_startups: Arc<HarnessStartups>,
     /// Project and services every Rhai host call is scoped to.
     pub script_scope: ScriptScope,
     pub script_completion: Option<Arc<ScriptCompletion>>,
@@ -218,8 +225,25 @@ impl std::fmt::Debug for StepExecutorConfig {
 pub enum StepExecutorMessage {
     Execute,
     Cancel,
+    /// The startup gate let this step's provider process start.
+    StartupAdmitted(StartupSlot),
     HarnessSettled(Box<Result<RunOutcome, String>>),
     ScriptSettled(StepResult),
+}
+
+/// A provider harness built and ready to start.
+struct HarnessLaunch {
+    instance: HarnessRuntimeInstance,
+    resolved_harness: StepHarness,
+    agent_config: AgentConfig,
+    settings_guard: Option<SyntheticSettings>,
+}
+
+/// A launch queued at the startup gate. Aborting `admission` gives up its
+/// place; a slot already granted is freed when its message is dropped.
+struct AwaitingStartup {
+    launch: HarnessLaunch,
+    admission: tokio::task::JoinHandle<()>,
 }
 
 impl std::fmt::Debug for StepExecutorMessage {
@@ -227,6 +251,7 @@ impl std::fmt::Debug for StepExecutorMessage {
         match self {
             Self::Execute => write!(f, "Execute"),
             Self::Cancel => write!(f, "Cancel"),
+            Self::StartupAdmitted(_) => write!(f, "StartupAdmitted"),
             Self::HarnessSettled(result) => f.debug_tuple("HarnessSettled").field(result).finish(),
             Self::ScriptSettled(result) => f.debug_tuple("ScriptSettled").field(result).finish(),
         }
@@ -250,6 +275,9 @@ struct DaemonHarnessEventSink {
     execution_id: String,
     task_id: String,
     verbose: bool,
+    /// Held while the provider process cold-starts. Dropping the sink frees
+    /// it when the process never initializes.
+    startup: Option<StartupSlot>,
 }
 
 #[async_trait]
@@ -282,6 +310,14 @@ impl EventSink for DaemonHarnessEventSink {
                 }
                 _ => {}
             }
+        }
+        // The provider is up once its session starts; a terminal event ends
+        // a startup that never got that far.
+        if let Some(startup) = &self.startup
+            && (matches!(event.payload, HarnessEventPayloadV1::SessionStarted(_))
+                || event.payload.is_lifecycle_terminal())
+        {
+            startup.release();
         }
         // Only durable normalized events contribute to the daemon's compact
         // StepResult metrics. Terminal RunOutcome.usage is informational and
@@ -423,6 +459,7 @@ pub struct StepExecutorState {
     harness_session: Option<Arc<dyn SessionHandle>>,
     harness_turn: Option<Arc<dyn TurnHandle>>,
     harness_outcome_handle: Option<tokio::task::JoinHandle<()>>,
+    awaiting_startup: Option<AwaitingStartup>,
     harness_usage: Arc<std::sync::Mutex<HarnessUsageMetrics>>,
     harness_cancel_tx: tokio::sync::watch::Sender<bool>,
     compiled_schema: Option<Result<CompiledSchema, SchemaError>>,
@@ -482,6 +519,7 @@ impl Actor for StepExecutor {
             harness_session: None,
             harness_turn: None,
             harness_outcome_handle: None,
+            awaiting_startup: None,
             harness_usage: Arc::new(std::sync::Mutex::new(HarnessUsageMetrics::default())),
             harness_cancel_tx,
             compiled_schema,
@@ -503,6 +541,12 @@ impl Actor for StepExecutor {
             }
             StepExecutorMessage::Cancel => {
                 self.handle_cancel(myself, state).await;
+            }
+            StepExecutorMessage::StartupAdmitted(slot) => {
+                if let Some(awaiting) = state.awaiting_startup.take() {
+                    self.launch_harness(myself, state, awaiting.launch, Some(slot))
+                        .await?;
+                }
             }
             StepExecutorMessage::HarnessSettled(result) => {
                 self.handle_harness_settled(*result, myself, state).await;
@@ -549,6 +593,9 @@ impl Actor for StepExecutor {
         }
 
         let _ = state.harness_cancel_tx.send(true);
+        if let Some(awaiting) = state.awaiting_startup.take() {
+            awaiting.admission.abort();
+        }
         let turn = state.harness_turn.take();
         let session = state.harness_session.take();
         let shutdown = interrupt_close_and_await(turn, session).await;
@@ -686,7 +733,10 @@ impl StepExecutor {
             }
             return Ok(());
         }
-        if state.harness_run.is_some() || state.harness_session.is_some() {
+        if state.harness_run.is_some()
+            || state.harness_session.is_some()
+            || state.awaiting_startup.is_some()
+        {
             tracing::warn!(
                 "Execute received but harness already running for execution {}",
                 state.execution_id
@@ -823,6 +873,8 @@ impl StepExecutor {
                 .get(&StepHarness::Codex)
                 .and_then(|capability| capability.discovery_diagnostic.clone()),
             provider_resolution_cached: true,
+            claude_mcp_policy: ClaudeMcpPolicy::DeclaredOnly,
+            codex_endpoints: Arc::clone(&state.config.harness_startups.codex_endpoints),
             search_path: Some(state.config.capabilities.shell_path.clone().into()),
             installed_skills_roots: state.config.capabilities.installed_skills_roots.clone(),
             claude_managed_plugin_root: state
@@ -894,6 +946,43 @@ impl StepExecutor {
                 return Ok(());
             }
         };
+        let launch = HarnessLaunch {
+            instance,
+            resolved_harness,
+            agent_config,
+            settings_guard,
+        };
+        // Only Claude cold-starts a process per step; Codex steps attach to
+        // the shared App Server. The wait runs off the mailbox so a queued
+        // step still hears Cancel.
+        if resolved_harness == StepHarness::Claude {
+            let startups = Arc::clone(&state.config.harness_startups);
+            let actor_ref = myself.clone();
+            state.awaiting_startup = Some(AwaitingStartup {
+                launch,
+                admission: tokio::spawn(async move {
+                    let slot = startups.gate.admit().await;
+                    let _ = actor_ref.cast(StepExecutorMessage::StartupAdmitted(slot));
+                }),
+            });
+            return Ok(());
+        }
+        self.launch_harness(myself, state, launch, None).await
+    }
+
+    async fn launch_harness(
+        &self,
+        myself: ActorRef<StepExecutorMessage>,
+        state: &mut StepExecutorState,
+        launch: HarnessLaunch,
+        startup: Option<StartupSlot>,
+    ) -> Result<(), ActorProcessingErr> {
+        let HarnessLaunch {
+            instance,
+            resolved_harness,
+            agent_config,
+            settings_guard,
+        } = launch;
         let stream_id = vertebrae_harness_core::StreamId::new(state.execution_id.clone());
         let request_config = instance.request_config;
         if state.config.step_config.verbose_daemon_logging {
@@ -918,6 +1007,7 @@ impl StepExecutor {
             execution_id: state.execution_id.clone(),
             task_id: state.task_id.clone(),
             verbose: state.config.step_config.verbose_daemon_logging,
+            startup,
         });
         let control_sink: Arc<dyn ControlSink> =
             Arc::new(DaemonControlSink::from_agent_config(&agent_config));
@@ -1166,6 +1256,11 @@ impl StepExecutor {
                 self.report_script_result(StepResult::failed(None, "Cancelled"), &myself, state);
             }
             return;
+        }
+
+        // Nothing was spawned yet: leave the queue and report below.
+        if let Some(awaiting) = state.awaiting_startup.take() {
+            awaiting.admission.abort();
         }
 
         if let Some(turn) = state.harness_turn.as_ref() {

@@ -26,6 +26,7 @@ import {
   useChatStore,
   type ChatSession,
 } from "../stores/chatStore";
+import { standBy } from "./localChatLaunch";
 import { commands } from "../bindings";
 
 const DEFAULT_TURN_SETTINGS = {
@@ -42,6 +43,9 @@ vi.mock("../bindings", () => ({
       data: "/test/project",
     }),
     createLocalChatSession: vi.fn().mockResolvedValue({ status: "ok" }),
+    prewarmLocalChatSession: vi
+      .fn()
+      .mockResolvedValue({ status: "ok", data: true }),
     inferLocalChatSessionTitle: vi.fn().mockResolvedValue({
       status: "ok",
       data: {
@@ -1265,6 +1269,36 @@ describe("doStartSession", () => {
     expect(mockedCommands.inferLocalChatSessionTitle).not.toHaveBeenCalled();
   });
 
+  it("creates the session under its standby's backend id, with the same launch plus the prompt", async () => {
+    const deps = {
+      setBackendSessionId: vi.fn(),
+      addMessage: vi.fn(),
+      setSessionLifecycle: vi.fn(),
+    };
+    const session = makeSession({ selectedModelId: "model-a" });
+    useChatStore.setState({ sessions: { [SESSION_ID]: session } });
+    await standBy(SESSION_ID);
+    const [startedAhead] = mockedCommands.prewarmLocalChatSession.mock.calls[0];
+
+    await doStartSession(session, SESSION_ID, deps, "hello");
+    // Ids are minted from the clock.
+    await new Promise((resolve) => setTimeout(resolve, 2));
+    await doStartSession(session, SESSION_ID, deps, "again");
+
+    const created = mockedCommands.createLocalChatSession.mock.calls.map(
+      ([input]) => input
+    );
+    expect(created[0]).toEqual({ ...startedAhead, initial_prompt: "hello" });
+    expect(deps.setBackendSessionId).toHaveBeenCalledWith(
+      SESSION_ID,
+      startedAhead.backend_session_id
+    );
+    // Taken once: a later start is its own session.
+    expect(created[1].backend_session_id).not.toBe(
+      startedAhead.backend_session_id
+    );
+  });
+
   it("calls createLocalChatSession with working directory", async () => {
     const deps = {
       setBackendSessionId: vi.fn(),
@@ -1740,6 +1774,61 @@ describe("doStartSession", () => {
       working_dir: "/test/project",
     });
   });
+
+  // Title inference spawns a second CLI process: it must never be in flight
+  // while the session it names is still starting, and only a session that
+  // came up (and was not stopped meanwhile) gets a title.
+  it.each([
+    { outcome: "ok", stopped: false, infers: true },
+    { outcome: "ok", stopped: true, infers: false },
+    { outcome: "error", stopped: false, infers: false },
+    { outcome: "error", stopped: true, infers: false },
+  ] as const)(
+    "starts title inference only after the session is created ($outcome, stopped: $stopped)",
+    async ({ outcome, stopped, infers }) => {
+      let settle!: (
+        value: Awaited<ReturnType<typeof commands.createLocalChatSession>>
+      ) => void;
+      mockedCommands.createLocalChatSession.mockReturnValueOnce(
+        new Promise((res) => {
+          settle = res;
+        })
+      );
+      let backendSessionId: string | null = null;
+      const deps = {
+        setBackendSessionId: vi.fn((_id: string, backendId: string | null) => {
+          backendSessionId = backendId;
+        }),
+        getBackendSessionId: vi.fn(() => backendSessionId),
+        addMessage: vi.fn(),
+        setSessionTitleCandidate: vi.fn(),
+        setSessionLifecycle: vi.fn(),
+      };
+
+      const started = doStartSession(
+        makeSession({ label: "New Chat", harness: "claude" }),
+        SESSION_ID,
+        deps,
+        "Implement title inference"
+      );
+      await vi.waitFor(() =>
+        expect(mockedCommands.createLocalChatSession).toHaveBeenCalled()
+      );
+      expect(mockedCommands.inferLocalChatSessionTitle).not.toHaveBeenCalled();
+
+      if (stopped) backendSessionId = null;
+      settle(
+        outcome === "ok"
+          ? ({ status: "ok", data: null } as never)
+          : ({ status: "error", error: "spawn failed" } as never)
+      );
+      await started;
+
+      expect(mockedCommands.inferLocalChatSessionTitle).toHaveBeenCalledTimes(
+        infers ? 1 : 0
+      );
+    }
+  );
 
   it.each(["generated", "manual"] as const)(
     "preserves a %s Claude title received while inference is pending",

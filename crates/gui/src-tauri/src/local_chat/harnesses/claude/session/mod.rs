@@ -22,11 +22,12 @@ use vertebrae_harness_core::{
     StreamId, TurnId, TurnInputProvenance, TurnSettings, UpdateSemantics,
 };
 
-use crate::commands::AppState;
-use crate::helpers::{
-    build_augmented_path_from, find_claude_binary_with_shell_environment,
-    find_vtb_gate_binary_with_shell_environment,
+use self::output_styles::{
+    discover_claude_output_styles, resolve_requested_claude_output_style, OutputStyleCache,
 };
+use crate::commands::AppState;
+use crate::helpers::{build_augmented_path_from, find_claude_binary_with_shell_environment};
+use crate::local_chat::binaries::ProviderBinaries;
 use crate::local_chat::harnesses::claude::args::builtin_claude_output_styles;
 use crate::local_chat::harnesses::claude::args::{
     resolve_requested_claude_model, ResolvedClaudeModel,
@@ -645,6 +646,9 @@ pub(crate) struct ClaudeSessionRuntime {
     sessions: Arc<RwLock<SessionRegistry>>,
     runtime_factory: Arc<RuntimeFactory>,
     pub(crate) startup_capabilities: Arc<ClaudeStartupCapabilities>,
+    /// Lookups repeated by every session start, kept between starts.
+    binaries: Arc<ProviderBinaries>,
+    output_styles: Arc<OutputStyleCache>,
     #[cfg(test)]
     registry_insert_hook: Option<RegistryInsertHook>,
 }
@@ -666,10 +670,15 @@ impl ClaudeSessionRuntime {
 
     pub(crate) fn with_startup_capabilities(
         startup_capabilities: ClaudeStartupCapabilities,
+        binaries: Arc<ProviderBinaries>,
     ) -> Self {
-        Self::with_startup_capabilities_and_factory(startup_capabilities, |config, options| {
-            HarnessRuntimeFactory::new(config).create(options)
-        })
+        Self {
+            binaries,
+            ..Self::with_startup_capabilities_and_factory(
+                startup_capabilities,
+                |config, options| HarnessRuntimeFactory::new(config).create(options),
+            )
+        }
     }
 
     pub(crate) fn startup_binary_resolution(&self) -> Result<(), String> {
@@ -712,6 +721,10 @@ impl ClaudeSessionRuntime {
         Self {
             sessions: Arc::new(RwLock::new(SessionRegistry::default())),
             runtime_factory: Arc::new(runtime_factory),
+            binaries: Arc::new(ProviderBinaries::new(
+                startup_capabilities.shell_environment.clone(),
+            )),
+            output_styles: Arc::default(),
             startup_capabilities: Arc::new(startup_capabilities),
             #[cfg(test)]
             registry_insert_hook: None,
@@ -782,7 +795,15 @@ impl ClaudeSessionRuntime {
         let backend_session_id = input.backend_session_id.clone();
         let reservation = self.reserve_session(&backend_session_id).await?;
 
-        let prepared = match PreparedSession::new(&input, &runtime, &self.startup_capabilities) {
+        let prepared = PreparedSession::new(
+            &input,
+            &runtime,
+            &self.startup_capabilities,
+            &self.binaries,
+            &self.output_styles,
+        )
+        .await;
+        let prepared = match prepared {
             Ok(prepared) => prepared,
             Err(error) => {
                 reservation.release().await;
@@ -1211,10 +1232,12 @@ struct PreparedSession {
 }
 
 impl PreparedSession {
-    fn new(
+    async fn new(
         input: &HarnessCreateSessionInput,
         runtime: &LocalChatRuntime,
         startup_capabilities: &ClaudeStartupCapabilities,
+        binaries: &ProviderBinaries,
+        output_styles: &Arc<OutputStyleCache>,
     ) -> Result<Self, LocalChatSessionError> {
         let app_handle = runtime.app_handle().ok_or_else(|| {
             LocalChatSessionError::SpawnFailed(
@@ -1246,7 +1269,9 @@ impl PreparedSession {
         let augmented_path = startup_capabilities.augmented_path.clone();
         let shell_environment = startup_capabilities.shell_environment.clone();
         let plugin_resolution = startup_capabilities.plugin_resolution.clone();
-        let gate = find_vtb_gate_binary_with_shell_environment(&shell_environment)
+        let gate = binaries
+            .gate()
+            .await
             .map_err(LocalChatSessionError::StartFailed)?;
         #[cfg(unix)]
         let permission_socket = runtime
@@ -1269,8 +1294,9 @@ impl PreparedSession {
                 input.provider_resume_id.is_some(),
             ),
         };
-        let output_styles =
-            discover_claude_output_styles(&working_dir, plugin_resolution.plugin_root.as_deref());
+        let output_styles = output_styles
+            .styles(working_dir.clone(), plugin_resolution.plugin_root.clone())
+            .await;
         let (style, style_warning) = resolve_requested_claude_output_style(
             input.personality.as_deref(),
             &output_styles,
@@ -1352,126 +1378,6 @@ fn build_factory_config(
         })),
         ..HarnessFactoryConfig::default()
     }
-}
-
-fn resolve_requested_claude_output_style(
-    requested: Option<&str>,
-    available: &[LocalChatPersonalityOption],
-    is_resume: bool,
-) -> (Option<String>, Option<String>) {
-    let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
-        return (None, None);
-    };
-    if is_resume {
-        return (
-            None,
-            Some(format!(
-                "Claude output style '{}' is session-scoped; the resumed conversation keeps its existing style.",
-                safe_style_id(requested)
-            )),
-        );
-    }
-    if available.iter().any(|style| style.id == requested) {
-        return (Some(requested.to_string()), None);
-    }
-    (
-        None,
-        Some(format!(
-            "Claude output style '{}' is unavailable in the installed Claude Code configuration; using the provider default.",
-            safe_style_id(requested)
-        )),
-    )
-}
-
-fn safe_style_id(value: &str) -> String {
-    value
-        .chars()
-        .flat_map(|character| character.escape_default())
-        .collect()
-}
-
-fn discover_claude_output_styles(
-    working_dir: &Path,
-    managed_root: Option<&Path>,
-) -> Vec<LocalChatPersonalityOption> {
-    let mut styles = builtin_claude_output_styles()
-        .into_iter()
-        .map(|style| (style.id.clone(), style))
-        .collect::<BTreeMap<_, _>>();
-
-    if let Some(home) = dirs::home_dir() {
-        read_output_style_directory(&home.join(".claude/output-styles"), &mut styles);
-    }
-
-    let mut ancestors = working_dir
-        .ancestors()
-        .map(|path| path.join(".claude/output-styles"))
-        .collect::<Vec<_>>();
-    ancestors.reverse();
-    for directory in ancestors {
-        read_output_style_directory(&directory, &mut styles);
-    }
-    if let Some(managed_root) = managed_root {
-        read_output_style_directory(&managed_root.join("output-styles"), &mut styles);
-    }
-
-    styles.into_values().collect()
-}
-
-fn read_output_style_directory(
-    directory: &Path,
-    styles: &mut BTreeMap<String, LocalChatPersonalityOption>,
-) {
-    let Ok(entries) = std::fs::read_dir(directory) else {
-        return;
-    };
-    let mut entries = entries.filter_map(Result::ok).collect::<Vec<_>>();
-    entries.sort_by_key(|entry| entry.file_name());
-    for entry in entries {
-        let path = entry.path();
-        if path.extension().and_then(|extension| extension.to_str()) != Some("md") {
-            continue;
-        }
-        let Ok(contents) = std::fs::read_to_string(&path) else {
-            continue;
-        };
-        let Some(name) = output_style_name(&contents).or_else(|| {
-            path.file_stem()
-                .and_then(|stem| stem.to_str())
-                .map(str::to_string)
-        }) else {
-            continue;
-        };
-        let name = name.trim().to_string();
-        if name.is_empty() {
-            continue;
-        }
-        styles.insert(
-            name.clone(),
-            LocalChatPersonalityOption {
-                id: name.clone(),
-                label: name,
-                is_default: false,
-            },
-        );
-    }
-}
-
-fn output_style_name(contents: &str) -> Option<String> {
-    let mut lines = contents.lines();
-    if lines.next()?.trim() != "---" {
-        return None;
-    }
-    for line in lines {
-        let line = line.trim();
-        if line == "---" {
-            break;
-        }
-        if let Some(value) = line.strip_prefix("name:") {
-            return Some(value.trim().trim_matches(['\"', '\'']).to_string());
-        }
-    }
-    None
 }
 
 /// Resolves the composer's selection for a Claude turn. A model outside the
@@ -1761,5 +1667,6 @@ fn emit_warning(event_sink: &LocalChatEventSink, session_id: &str, warning: Stri
     }));
 }
 
+mod output_styles;
 #[cfg(test)]
 mod tests;

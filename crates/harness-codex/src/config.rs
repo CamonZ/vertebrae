@@ -11,7 +11,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use vertebrae_harness_core::{HarnessCapabilities, HarnessError, PermissionMode, RequestConfig};
 
-use crate::CodexAppServerLauncher;
+use crate::{CodexAppServerLauncher, EndpointCache};
 
 /// Codex-only permission and sandbox parameters. The provider adapter owns
 /// their wire representation; surfaces choose the policy without adding it to
@@ -208,6 +208,10 @@ pub struct CodexProviderConfig {
     pub terminal_exit_timeout: Duration,
     pub launch_attempts: usize,
     pub launcher: Option<Arc<dyn CodexAppServerLauncher>>,
+    /// Where the managed daemon was last found. Runtimes built with the same
+    /// cache ask the Codex CLI once between them; a config built on its own
+    /// starts with nothing remembered.
+    pub endpoints: Arc<EndpointCache>,
 }
 
 impl std::fmt::Debug for CodexProviderConfig {
@@ -258,6 +262,7 @@ impl Default for CodexProviderConfig {
             terminal_exit_timeout: Duration::from_millis(250),
             launch_attempts: 8,
             launcher: None,
+            endpoints: Arc::default(),
         }
     }
 }

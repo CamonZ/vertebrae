@@ -1857,3 +1857,70 @@ async fn steering_uses_the_active_provider_turn_and_projects_each_consumed_input
     }).await.unwrap();
     }
 }
+
+/// Oracle: the server records the roots of every registration it receives.
+/// However many installed skill roots a session has, the usable ones arrive
+/// in a single request and the unusable ones are reported, not sent.
+#[tokio::test]
+async fn installed_skill_roots_are_registered_in_one_request() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let registrations = Arc::new(Mutex::new(Vec::<Value>::new()));
+    let server = tokio::spawn({
+        let registrations = Arc::clone(&registrations);
+        async move {
+            let (stream, _) = listener.accept().await.unwrap();
+            let mut socket = accept_async(stream).await.unwrap();
+            while let Some(Ok(Message::Text(text))) = socket.next().await {
+                let request: Value = serde_json::from_str(&text).unwrap();
+                if request["method"] == "skills/extraRoots/set" {
+                    registrations
+                        .lock()
+                        .unwrap()
+                        .push(request["params"]["extraRoots"].clone());
+                }
+                let Some(id) = request.get("id") else {
+                    continue;
+                };
+                let result = match request["method"].as_str() {
+                    Some("thread/start") => json!({"thread": {"id": "root-thread"}}),
+                    _ => json!({}),
+                };
+                socket
+                    .send(Message::Text(
+                        json!({"id": id, "result": result}).to_string(),
+                    ))
+                    .await
+                    .unwrap();
+            }
+        }
+    });
+    let directory = tempfile::tempdir().unwrap();
+    let usable: Vec<_> = ["first", "second", "third"]
+        .iter()
+        .map(|name| directory.path().join(name))
+        .collect();
+    for root in &usable {
+        std::fs::create_dir(root).unwrap();
+    }
+    let missing = directory.path().join("missing");
+    let runtime = CodexRuntime::new(CodexProviderConfig {
+        launcher: Some(Arc::new(TestLauncher { url })),
+        installed_skills_roots: vec![
+            usable[0].clone(),
+            missing,
+            usable[1].clone(),
+            usable[2].clone(),
+        ],
+        ..Default::default()
+    });
+
+    let session = start_test_session(&runtime, Arc::new(CapturingSink::default())).await;
+
+    assert_eq!(registrations.lock().unwrap().as_slice(), [json!(usable)]);
+    session.close().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .unwrap()
+        .unwrap();
+}

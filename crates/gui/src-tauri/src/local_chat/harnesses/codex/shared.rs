@@ -3,13 +3,16 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use async_trait::async_trait;
 use tokio::sync::{Mutex, OnceCell, RwLock};
 use vertebrae_core::{AgentConfig, ProviderId};
-use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeOptions};
+use vertebrae_harness::{
+    CodexEndpointCache, HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeOptions,
+};
 use vertebrae_harness_core::{
     interrupt_close_and_await, EventSink, HarnessError, SendTurnRequest, SessionHandle, SessionId,
     SessionMode, SpeedTier, StartSessionRequest, StreamId, TurnHandle, TurnId, TurnSettings,
 };
 
-use crate::helpers::{build_augmented_path_from, find_codex_binary_with_shell_environment};
+use crate::helpers::build_augmented_path_from;
+use crate::local_chat::binaries::ProviderBinaries;
 use crate::local_chat::{
     discussion_developer_instructions, session_developer_instructions, HarnessCreateSessionInput,
     LocalChatEvent, LocalChatGateBinding, LocalChatHarness, LocalChatHarnessInfo,
@@ -31,21 +34,40 @@ use super::models::{
 pub(crate) struct CodexLocalChatHarness {
     sessions: Arc<RwLock<HashMap<String, Arc<CodexLocalChatSession>>>>,
     installed_skills_root_override: Option<PathBuf>,
-    shell_environment: ShellEnvironment,
     catalog: Arc<OnceCell<LocalChatHarnessInfo>>,
+    binaries: Arc<ProviderBinaries>,
+    /// Where the managed App Server daemon was last found, shared by every
+    /// runtime this harness builds.
+    endpoints: Arc<CodexEndpointCache>,
 }
 
 impl CodexLocalChatHarness {
     pub(crate) fn new() -> Self {
-        Self::with_shell_environment(user_shell_environment())
+        Self::with_binaries(Arc::new(ProviderBinaries::new(user_shell_environment())))
     }
 
-    pub(crate) fn with_shell_environment(shell_environment: ShellEnvironment) -> Self {
+    pub(crate) fn with_binaries(binaries: Arc<ProviderBinaries>) -> Self {
         Self {
             sessions: Arc::new(RwLock::new(HashMap::new())),
             installed_skills_root_override: None,
-            shell_environment,
             catalog: Arc::new(OnceCell::new()),
+            binaries,
+            endpoints: Arc::default(),
+        }
+    }
+
+    fn factory_config(
+        &self,
+        binary: PathBuf,
+        installed_skills_roots: Vec<PathBuf>,
+    ) -> HarnessFactoryConfig {
+        HarnessFactoryConfig {
+            codex_endpoints: Arc::clone(&self.endpoints),
+            ..codex_factory_config(
+                binary,
+                installed_skills_roots,
+                self.binaries.shell_environment(),
+            )
         }
     }
 
@@ -67,15 +89,11 @@ impl CodexLocalChatHarness {
     }
 
     async fn discover_info(&self) -> LocalChatHarnessInfo {
-        let binary = match find_codex_binary_with_shell_environment(&self.shell_environment) {
+        let binary = match self.binaries.codex().await {
             Ok(binary) => binary,
             Err(error) => return unavailable_codex_info(error),
         };
-        let factory = HarnessRuntimeFactory::new(codex_factory_config(
-            binary,
-            Vec::new(),
-            &self.shell_environment,
-        ));
+        let factory = HarnessRuntimeFactory::new(self.factory_config(binary, Vec::new()));
         let instance = match factory
             .create_async(HarnessRuntimeOptions {
                 agent_config: AgentConfig::new().with_provider(ProviderId::openai()),
@@ -105,11 +123,31 @@ impl LocalChatHarness for CodexLocalChatHarness {
         LocalChatHarnessKind::Codex
     }
 
+    /// Starts the managed App Server daemon, so the first session only has
+    /// to attach. Nothing is concluded from a failure here: the catalog is
+    /// still discovered by the first caller that asks for it.
+    async fn prewarm(&self) {
+        if let Ok(binary) = self.binaries.codex().await {
+            HarnessRuntimeFactory::new(self.factory_config(binary, Vec::new()))
+                .prewarm_codex_app_server()
+                .await;
+        }
+    }
+
+    /// The catalog, kept once Codex has answered. A failed discovery is
+    /// reported but not kept, so the next caller tries again.
     async fn info(&self) -> LocalChatHarnessInfo {
         self.catalog
-            .get_or_init(|| self.discover_info())
+            .get_or_try_init(|| async {
+                let info = self.discover_info().await;
+                if info.available {
+                    Ok(info)
+                } else {
+                    Err(info)
+                }
+            })
             .await
-            .clone()
+            .map_or_else(|unavailable| unavailable, Clone::clone)
     }
 
     async fn create_session(
@@ -186,13 +224,11 @@ impl LocalChatHarness for CodexLocalChatHarness {
         let control_sink: Arc<dyn vertebrae_harness_core::ControlSink> = Arc::new(
             LocalChatControlSink::new(backend_session_id.clone(), runtime.clone()),
         );
-        let binary =
-            find_codex_binary_with_shell_environment(&self.shell_environment).map_err(|error| {
-                emit_error(&runtime, &backend_session_id, error.clone());
-                LocalChatSessionError::StartFailed(error)
-            })?;
-        let mut factory_config =
-            codex_factory_config(binary, vec![skills_root], &self.shell_environment);
+        let binary = self.binaries.codex().await.map_err(|error| {
+            emit_error(&runtime, &backend_session_id, error.clone());
+            LocalChatSessionError::StartFailed(error)
+        })?;
+        let mut factory_config = self.factory_config(binary, vec![skills_root]);
         if let Some(provider) = &input.provider {
             provider.apply(&mut factory_config, &mut agent_config);
         }
@@ -361,9 +397,12 @@ impl LocalChatHarness for CodexLocalChatHarness {
         &self,
         input: crate::local_chat::StructuredRunInput,
     ) -> Result<serde_json::Value, LocalChatSessionError> {
-        let binary = find_codex_binary_with_shell_environment(&self.shell_environment)
+        let binary = self
+            .binaries
+            .codex()
+            .await
             .map_err(LocalChatSessionError::StartFailed)?;
-        let mut factory_config = codex_factory_config(binary, Vec::new(), &self.shell_environment);
+        let mut factory_config = self.factory_config(binary, Vec::new());
         let model = match &input.provider {
             Some(provider) => Some(provider.resolve_model(input.model_id.as_deref()).0),
             None => requested_model_override(input.model_id.as_deref()).map(str::to_owned),

@@ -14,7 +14,7 @@ use tokio::{
 };
 use vertebrae_harness_core::HarnessError;
 
-use crate::CodexProviderConfig;
+use crate::{CodexProviderConfig, EndpointCache};
 
 /// Where a Codex App Server accepts WebSocket JSON-RPC connections.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -32,6 +32,11 @@ pub struct LaunchedCodexAppServer {
 #[async_trait]
 pub trait CodexAppServerLauncher: Send + Sync {
     async fn launch(&self) -> Result<LaunchedCodexAppServer, HarnessError>;
+
+    /// Told when a launched endpoint could not be connected to, failed to
+    /// initialize, or refused work as draining, so a launcher that remembers
+    /// endpoints can stop offering this one.
+    async fn endpoint_failed(&self, _endpoint: &CodexAppServerEndpoint) {}
 }
 
 /// Attaches to Codex's machine-wide managed App Server daemon
@@ -40,13 +45,52 @@ pub trait CodexAppServerLauncher: Send + Sync {
 /// or updated here. Its environment is the inherited process environment
 /// plus `CODEX_HOME` and `PATH`; request environment and provider secrets
 /// travel per thread instead.
+///
+/// The daemon's endpoint is remembered in the config's
+/// [`EndpointCache`]: the CLI is asked again only after the socket
+/// disappears or a connection to it fails.
 pub struct ManagedCodexAppServerLauncher {
     config: Arc<CodexProviderConfig>,
+    endpoints: Arc<EndpointCache>,
 }
 
 impl ManagedCodexAppServerLauncher {
     pub fn new(config: Arc<CodexProviderConfig>) -> Self {
-        Self { config }
+        let endpoints = Arc::clone(&config.endpoints);
+        Self { config, endpoints }
+    }
+
+    /// Starts the managed daemon when it is absent, so the first session
+    /// does not wait for it. Sessions launch it themselves if this fails.
+    pub async fn prewarm(config: CodexProviderConfig) {
+        if let Err(error) = Self::new(Arc::new(config)).launch().await {
+            log::info!("[Codex] managed App Server daemon was not pre-warmed: {error}");
+        }
+    }
+
+    /// Asks the Codex CLI where the daemon listens, starting it when absent.
+    async fn probe(&self) -> Result<CodexAppServerEndpoint, HarnessError> {
+        // With no daemon (for example on first use) `version` exits nonzero
+        // with a plain-text error instead of status JSON, so any `version`
+        // failure falls through to `start`, which reports its own errors.
+        let status = match self.daemon_command("version").await {
+            Ok(status) if status.is_running() => status,
+            outcome => {
+                let state = outcome.map_or_else(|error| error.to_string(), |status| status.status);
+                log::info!(
+                    "[Codex] managed App Server daemon is not running ({state}); starting it"
+                );
+                self.daemon_command("start").await?
+            }
+        };
+        let socket_path = status.socket_path.filter(|_| status.status != "notRunning");
+        let Some(socket_path) = socket_path else {
+            return Err(HarnessError::Unavailable(format!(
+                "Codex App Server daemon did not report a control socket (status {})",
+                status.status
+            )));
+        };
+        Ok(CodexAppServerEndpoint::UnixSocket(socket_path))
     }
 
     async fn daemon_command(&self, subcommand: &str) -> Result<DaemonStatus, HarnessError> {
@@ -106,33 +150,16 @@ impl ManagedCodexAppServerLauncher {
 #[async_trait]
 impl CodexAppServerLauncher for ManagedCodexAppServerLauncher {
     async fn launch(&self) -> Result<LaunchedCodexAppServer, HarnessError> {
-        // With no daemon (for example on first use) `version` exits nonzero
-        // with a plain-text error instead of status JSON, so any `version`
-        // failure falls through to `start`, which reports its own errors.
-        let status = match self.daemon_command("version").await {
-            Ok(status) if status.is_running() => status,
-            outcome => {
-                let state = outcome.map_or_else(|error| error.to_string(), |status| status.status);
-                log::info!(
-                    "[Codex] managed App Server daemon is not running ({state}); starting it"
-                );
-                self.daemon_command("start").await?
-            }
-        };
-        let socket_path = status.socket_path.filter(|_| status.status != "notRunning");
-        let Some(socket_path) = socket_path else {
-            return Err(HarnessError::Unavailable(format!(
-                "Codex App Server daemon did not report a control socket (status {})",
-                status.status
-            )));
-        };
-        Ok(LaunchedCodexAppServer {
-            endpoint: CodexAppServerEndpoint::UnixSocket(socket_path),
-        })
+        let endpoint = self.endpoints.endpoint(|| self.probe()).await?;
+        Ok(LaunchedCodexAppServer { endpoint })
+    }
+
+    async fn endpoint_failed(&self, endpoint: &CodexAppServerEndpoint) {
+        self.endpoints.forget(endpoint).await;
     }
 }
 
-const CODEX_HOME_ENV: &str = "CODEX_HOME";
+pub(crate) const CODEX_HOME_ENV: &str = "CODEX_HOME";
 
 const CAPTURE_LIMIT: usize = 64 * 1024;
 
@@ -338,5 +365,58 @@ mod tests {
                 calls
             );
         }
+    }
+
+    /// Oracle: the fake CLI logs every daemon subcommand it is asked to run,
+    /// so the log is exactly the set of probes. Attaches reuse the reported
+    /// socket until it is reported failed or disappears.
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn asks_the_cli_again_only_after_the_endpoint_fails_or_its_socket_disappears() {
+        use std::os::unix::fs::PermissionsExt;
+        let directory = tempfile::tempdir().unwrap();
+        let executable = directory.path().join("codex");
+        let socket = directory.path().join("control.sock");
+        let log = directory.path().join("calls.log");
+        std::fs::write(
+            &executable,
+            format!(
+                "#!/bin/sh\necho \"$3\" >> {log}\n: > {socket}\necho '{{\"status\":\"running\",\"socketPath\":\"{socket}\"}}'\n",
+                log = log.display(),
+                socket = socket.display()
+            ),
+        )
+        .unwrap();
+        std::fs::set_permissions(&executable, std::fs::Permissions::from_mode(0o755)).unwrap();
+        let config = Arc::new(CodexProviderConfig {
+            executable: Some(executable),
+            ..Default::default()
+        });
+        let probes = || std::fs::read_to_string(&log).unwrap().lines().count();
+        // Each attach builds its own launcher, as the runtime does.
+        let launch = || async {
+            ManagedCodexAppServerLauncher::new(Arc::clone(&config))
+                .launch()
+                .await
+                .unwrap()
+                .endpoint
+        };
+        let endpoint = CodexAppServerEndpoint::UnixSocket(socket.clone());
+
+        for _ in 0..3 {
+            assert_eq!(launch().await, endpoint);
+        }
+        assert_eq!(probes(), 1);
+
+        ManagedCodexAppServerLauncher::new(Arc::clone(&config))
+            .endpoint_failed(&endpoint)
+            .await;
+        assert_eq!(launch().await, endpoint);
+        assert_eq!(launch().await, endpoint);
+        assert_eq!(probes(), 2);
+
+        std::fs::remove_file(&socket).unwrap();
+        assert_eq!(launch().await, endpoint);
+        assert_eq!(probes(), 3);
     }
 }
