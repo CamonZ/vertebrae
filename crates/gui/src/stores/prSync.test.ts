@@ -33,6 +33,7 @@ import {
   linkWorktreePr,
   pollWatchedPrsNow,
   refreshWorktreePr,
+  resetPrSync,
   retainPrSync,
 } from "./prSync";
 import {
@@ -346,6 +347,56 @@ describe("applying answers", () => {
   });
 });
 
+describe("a linked PR that merges", () => {
+  // The reported sequence: the ticket finishes moments after the merge,
+  // before a tick reads it, and the worktree and branch are then removed.
+  it("shows merged when its ticket finishes while shown, and after its worktree is removed", async () => {
+    addPr(world, pullRequest(482));
+    cacheTask("ticket", false);
+    seedChats(
+      chatSession("chat", WT, BRANCH, {
+        ticketId: "ticket",
+        link: prLink(WT, BRANCH, linkedPr(pullRequest(482))),
+      })
+    );
+    await run();
+    const hide = acquireWorktreePr(WT, BRANCH);
+    await settle(20);
+
+    addPr(world, pullRequest(482, { state: "merged" }));
+    cacheTask("ticket", true);
+    await settle(20);
+    expect(chatLink("chat")?.pr?.state).toBe("merged");
+    hide();
+
+    // Saved open again (a read lost before the fix), then the app restarts
+    // with the worktree gone: shown, it is read by the PR's identity.
+    seedChats(
+      chatSession("chat", WT, BRANCH, {
+        ticketId: "ticket",
+        link: prLink(WT, BRANCH, linkedPr(pullRequest(482))),
+      })
+    );
+    world.worktrees.set(WT, {
+      status: "not_applicable",
+      branch: null,
+      reason: "Worktree is not a Git Repository",
+    });
+    resetPrSync();
+    await run();
+    const again = acquireWorktreePr(WT, BRANCH);
+    await settle(20);
+    expect(chatLink("chat")?.pr?.state).toBe("merged");
+    expect(asked().at(-1)).toEqual({
+      host: "github.com",
+      repo: REPO,
+      branches: [],
+      numbers: [482],
+    });
+    again();
+  });
+});
+
 describe("linking by hand", () => {
   it("reads a merged PR's checks once when it is linked on a finished ticket", async () => {
     addPr(world, pullRequest(482, { state: "merged" }));
@@ -382,9 +433,7 @@ describe("switching projects", () => {
         new Promise((done) => (finish = () => done(real(path, branch))))
     );
     const refreshed = refreshWorktreePr(WT, BRANCH);
-    expect(prEntryOf(worktreePrKey(WT, BRANCH)).read.status).toBe(
-      "refreshing"
-    );
+    expect(prEntryOf(worktreePrKey(WT, BRANCH)).read.status).toBe("refreshing");
 
     resetProjectScopedStores();
     finish();

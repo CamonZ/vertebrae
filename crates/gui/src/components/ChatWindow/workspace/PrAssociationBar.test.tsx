@@ -623,12 +623,13 @@ describe("PrAssociationBar", () => {
     );
   });
 
-  it("shows a chat's PR read-only when its worktree is not on this machine", async () => {
+  it("shows a chat's PR read-only, as GitHub reports it, when its worktree is not on this machine", async () => {
     world.worktrees.set("/elsewhere/wt", {
       status: "not_applicable",
       branch: null,
       reason: "Not a git repository",
     });
+    addPr(world, { ...PR_482, state: "merged" });
     seedChats(
       chatSession("synced", "/elsewhere/wt", BRANCH, {
         link: prLink(
@@ -645,10 +646,15 @@ describe("PrAssociationBar", () => {
     expect(
       await screen.findByText("Worktree not on this machine")
     ).toBeInTheDocument();
+    // The PR is read by its identity: no worktree is needed for that.
+    expect(await screen.findByText("Merged")).toBeInTheDocument();
+    expect(screen.getByText(PR_482.title)).toBeInTheDocument();
     fireEvent.click(screen.getByTestId("pr-actions-menu"));
     expect(screen.queryByTestId("pr-unlink-action")).not.toBeInTheDocument();
     await tick();
-    expect(poll).not.toHaveBeenCalled();
+    expect(poll.mock.calls.flatMap(([requests]) => requests)).toEqual([
+      { host: "github.com", repo: REPO, branches: [], numbers: [482] },
+    ]);
   });
 
   it.each(FAILURE_TEXT)(

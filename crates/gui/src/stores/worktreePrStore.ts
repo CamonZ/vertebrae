@@ -179,7 +179,10 @@ export type WorktreePrAssociation =
       branch: string;
       repo: string;
       pr: LinkedPr;
-      /** The worktree is not on this machine: shown as last saved, not read. */
+      /**
+       * The worktree is not on this machine: the PR is still read, but it
+       * cannot be refreshed or unlinked here.
+       */
       readOnly: boolean;
     }
   | { status: "none"; branch: string; repo: string; createPrUrl: string }
