@@ -27,6 +27,7 @@ use crate::capabilities::{DaemonCapabilities, SharedDaemonCapabilities};
 use crate::output_validator::SchemaValidationError;
 use crate::phoenix::PhoenixMessage;
 use crate::script_worker::{ScriptCompletion, ScriptScope, ScriptWorker, validate_context};
+use crate::startup_gate::HarnessStartups;
 
 const STEP_EXECUTOR_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
@@ -60,6 +61,8 @@ pub struct ProjectConfig {
     /// Immutable daemon-startup discovery shared with every step executor.
     pub capabilities: SharedDaemonCapabilities,
     pub script_worker: Arc<ScriptWorker>,
+    /// Daemon-wide bound on provider processes cold-starting at once.
+    pub harness_startups: Arc<HarnessStartups>,
 }
 
 impl std::fmt::Debug for ProjectConfig {
@@ -607,6 +610,7 @@ pub struct ProjectState {
     /// Immutable daemon-startup discovery shared with every step executor.
     capabilities: SharedDaemonCapabilities,
     script_worker: Arc<ScriptWorker>,
+    harness_startups: Arc<HarnessStartups>,
     /// Map from execution_id to the running StepExecutor actor ref.
     /// Used to route cancel_step events to the correct executor.
     running_executors: HashMap<String, ActorRef<StepExecutorMessage>>,
@@ -653,6 +657,7 @@ impl Actor for ProjectSupervisor {
             project_root: args.project_root,
             capabilities: args.capabilities,
             script_worker: args.script_worker,
+            harness_startups: args.harness_startups,
             running_executors: HashMap::new(),
             pending_metadata: HashMap::new(),
             script_completions: HashMap::new(),
@@ -1140,6 +1145,7 @@ impl ProjectSupervisor {
             capabilities: request_capabilities,
             execution_service: state.services.executions_arc(),
             script_worker: Arc::clone(&state.script_worker),
+            harness_startups: Arc::clone(&state.harness_startups),
             script_scope: ScriptScope {
                 project_id: state.project_id.clone(),
                 execution_id: execution_id.to_string(),
@@ -1536,6 +1542,7 @@ mod tests {
             project_root: PathBuf::from("/nonexistent/provider/root"),
             capabilities,
             script_worker: worker,
+            harness_startups: Arc::default(),
         }
     }
 
@@ -2053,6 +2060,8 @@ done
 
     #[cfg(unix)]
     mod acp;
+    #[cfg(unix)]
+    mod startup;
 
     async fn wait_for_file(path: &std::path::Path) {
         tokio::time::timeout(Duration::from_secs(10), async {
@@ -2497,6 +2506,7 @@ done
         let config = ProjectConfig {
             receipt_dir: PathBuf::new(),
             script_worker: Arc::new(ScriptWorker::default()),
+            harness_startups: Arc::default(),
             project_id: "proj-123".to_string(),
             services: test_services(),
             project_root: PathBuf::from("/home/user/project"),

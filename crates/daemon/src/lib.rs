@@ -12,6 +12,7 @@ mod script_host;
 pub mod script_worker;
 pub mod session_log_event_sink;
 pub mod settings_synthesis;
+pub mod startup_gate;
 pub mod telemetry;
 
 pub use actors::project_supervisor::{

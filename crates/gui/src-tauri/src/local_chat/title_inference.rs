@@ -7,13 +7,10 @@ use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
 
-use crate::helpers::{
-    build_augmented_path_from, find_claude_binary_with_shell_environment,
-    find_codex_binary_with_shell_environment,
-};
+use crate::helpers::build_augmented_path_from;
+use crate::local_chat::binaries::ProviderBinaries;
 use crate::local_chat::LocalChatHarnessKind;
-use crate::shell_environment::user_shell_environment;
-use vertebrae_harness::CustomProviderProcessLaunch;
+use vertebrae_harness::{ClaudeMcpPolicy, CustomProviderProcessLaunch};
 
 const CLAUDE_TITLE_MODEL: &str = "haiku";
 const CODEX_TITLE_MODEL: &str = "gpt-5.6-luna";
@@ -43,6 +40,7 @@ pub struct InferLocalChatSessionTitleOutput {
 pub async fn infer_session_title(
     input: InferLocalChatSessionTitleInput,
     custom_provider: Option<CustomProviderProcessLaunch>,
+    binaries: &ProviderBinaries,
 ) -> Result<InferLocalChatSessionTitleOutput, String> {
     let prompts = input
         .initial_prompts
@@ -57,10 +55,10 @@ pub async fn infer_session_title(
 
     match input.harness {
         LocalChatHarnessKind::Claude => {
-            infer_with_claude(&prompts, input.working_dir, custom_provider).await
+            infer_with_claude(&prompts, input.working_dir, custom_provider, binaries).await
         }
         LocalChatHarnessKind::Codex => {
-            infer_with_codex(&prompts, input.working_dir, custom_provider).await
+            infer_with_codex(&prompts, input.working_dir, custom_provider, binaries).await
         }
         LocalChatHarnessKind::Acp => Err("ACP title inference is unavailable.".into()),
     }
@@ -113,6 +111,24 @@ Conversation transcript:\n{messages}"
     )
 }
 
+/// Every argument of a Claude title run: a custom provider's own first,
+/// then the ones that make it a single isolated completion, which therefore
+/// have the last word.
+fn claude_title_command_args(
+    schema: &str,
+    custom_provider: Option<&CustomProviderProcessLaunch>,
+) -> Vec<String> {
+    let (provider_args, model) = match custom_provider {
+        Some(launch) => (launch.args.as_slice(), launch.model.as_str()),
+        None => (&[][..], CLAUDE_TITLE_MODEL),
+    };
+    provider_args
+        .iter()
+        .cloned()
+        .chain(claude_title_args(schema, model))
+        .collect()
+}
+
 fn claude_title_args(schema: &str, model: &str) -> Vec<String> {
     vec![
         "--print".to_string(),
@@ -124,30 +140,54 @@ fn claude_title_args(schema: &str, model: &str) -> Vec<String> {
         schema.to_string(),
         "--no-session-persistence".to_string(),
     ]
+    .into_iter()
+    .chain(claude_title_isolation_args())
+    .collect()
 }
+
+/// Title inference is a single structured completion: it needs no MCP
+/// servers, hooks, plugins, settings or tools. Loading them is what makes a
+/// second cold Claude process contend with the chat session it names.
+fn claude_title_isolation_args() -> Vec<String> {
+    let no_settings_hooks_or_tools = [
+        "--setting-sources",
+        "",
+        "--tools",
+        "",
+        "--settings",
+        r#"{"disableAllHooks":true}"#,
+    ]
+    .map(str::to_string);
+    ClaudeMcpPolicy::Disabled
+        .cli_args(None, false)
+        .into_iter()
+        .chain(no_settings_hooks_or_tools)
+        .collect()
+}
+
+/// Overrides the user's configured MCP servers with none. Passed after any
+/// provider overrides so it is the last word on `mcp_servers`.
+const CODEX_TITLE_ISOLATION_ARGS: [&str; 2] = ["-c", "mcp_servers={}"];
 
 async fn infer_with_claude(
     initial_prompts: &[String],
     working_dir: Option<String>,
     custom_provider: Option<CustomProviderProcessLaunch>,
+    binaries: &ProviderBinaries,
 ) -> Result<InferLocalChatSessionTitleOutput, String> {
-    let shell_environment = user_shell_environment();
-    let binary = find_claude_binary_with_shell_environment(&shell_environment)?;
+    let shell_environment = binaries.shell_environment();
+    let binary = binaries.claude().await?;
     let schema = title_schema().to_string();
     let prompt = title_prompt(initial_prompts);
     let mut command = Command::new(binary);
     command
         .envs(&shell_environment.variables)
         .env("PATH", build_augmented_path_from(&shell_environment.path));
-    let model = match &custom_provider {
-        Some(launch) => {
-            command.envs(&launch.environment).args(&launch.args);
-            launch.model.as_str()
-        }
-        None => CLAUDE_TITLE_MODEL,
-    };
+    if let Some(launch) = &custom_provider {
+        command.envs(&launch.environment);
+    }
     command
-        .args(claude_title_args(&schema, model))
+        .args(claude_title_command_args(&schema, custom_provider.as_ref()))
         .stdin(Stdio::piped())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
@@ -181,9 +221,10 @@ async fn infer_with_codex(
     initial_prompts: &[String],
     working_dir: Option<String>,
     custom_provider: Option<CustomProviderProcessLaunch>,
+    binaries: &ProviderBinaries,
 ) -> Result<InferLocalChatSessionTitleOutput, String> {
-    let shell_environment = user_shell_environment();
-    let binary = find_codex_binary_with_shell_environment(&shell_environment)?;
+    let shell_environment = binaries.shell_environment();
+    let binary = binaries.codex().await?;
     let schema_path = temp_json_path("vertebrae-local-chat-title-schema");
     let output_path = temp_json_path("vertebrae-local-chat-title-output");
     tokio::fs::write(&schema_path, title_schema().to_string())
@@ -251,6 +292,18 @@ fn codex_title_args(schema_path: &Path, output_path: &Path) -> Vec<String> {
         // gpt-5.6-luna model.
         "-c".to_string(),
         "model_reasoning_effort=\"none\"".to_string(),
+    ]
+    .into_iter()
+    .chain(codex_title_output_args(schema_path, output_path))
+    .collect()
+}
+
+/// The flags every Codex title run ends with, built-in or custom provider.
+fn codex_title_output_args(schema_path: &Path, output_path: &Path) -> Vec<String> {
+    let [config_flag, no_mcp_servers] = CODEX_TITLE_ISOLATION_ARGS;
+    vec![
+        config_flag.to_string(),
+        no_mcp_servers.to_string(),
         "--output-schema".to_string(),
         schema_path.to_string_lossy().into_owned(),
         "--output-last-message".to_string(),
@@ -277,17 +330,7 @@ fn custom_codex_title_args(
         launch.model.clone(),
     ];
     args.extend(launch.args.iter().cloned());
-    args.extend([
-        "--output-schema".to_string(),
-        schema_path.to_string_lossy().into_owned(),
-        "--output-last-message".to_string(),
-        output_path.to_string_lossy().into_owned(),
-        "--ephemeral".to_string(),
-        "--sandbox".to_string(),
-        "read-only".to_string(),
-        "--skip-git-repo-check".to_string(),
-        "-".to_string(),
-    ]);
+    args.extend(codex_title_output_args(schema_path, output_path));
     args
 }
 
@@ -509,51 +552,156 @@ fn sanitize_title(raw: &str) -> Option<String> {
 mod tests {
     use super::*;
 
-    #[test]
-    fn builds_claude_title_command_with_stdin_prompt_and_no_tool_flags() {
-        let schema = title_schema().to_string();
-        let args = claude_title_args(&schema, CLAUDE_TITLE_MODEL);
-
-        assert_eq!(args[0], "--print");
-        assert!(args.contains(&"--model".to_string()));
-        assert!(args.contains(&CLAUDE_TITLE_MODEL.to_string()));
-        assert!(args.contains(&"--output-format".to_string()));
-        assert!(args.contains(&"json".to_string()));
-        assert!(args.contains(&"--json-schema".to_string()));
-        assert!(args.contains(&schema));
-        assert!(args.contains(&"--no-session-persistence".to_string()));
-        assert!(!args.contains(&"--allowedTools".to_string()));
-        assert!(!args.contains(&"--allowed-tools".to_string()));
-        assert!(!args.contains(&"--tools".to_string()));
+    /// The value following `flag`, as the CLI resolves it: the last one wins.
+    fn flag_value<'a>(args: &'a [String], flag: &str) -> Option<&'a str> {
+        args.iter()
+            .rposition(|arg| arg == flag)
+            .and_then(|index| args.get(index + 1))
+            .map(String::as_str)
     }
 
-    #[test]
-    fn builds_codex_title_command_with_stdin_prompt_and_output_file() {
+    /// Oracle for `codex exec`: `-c key=value` overrides apply in order, a
+    /// table assignment replaces the table and a dotted key adds to it.
+    /// Returns the names of the MCP servers left configured.
+    fn codex_mcp_servers(args: &[String]) -> std::collections::BTreeSet<String> {
+        let mut servers = std::collections::BTreeSet::new();
+        for pair in args.windows(2) {
+            let (flag, value) = (&pair[0], &pair[1]);
+            if flag != "-c" {
+                continue;
+            }
+            if value == "mcp_servers={}" {
+                servers.clear();
+            } else if let Some(rest) = value.strip_prefix("mcp_servers.") {
+                let name = rest.split(['.', '=']).next().unwrap_or_default();
+                servers.insert(name.to_string());
+            }
+        }
+        servers
+    }
+
+    /**
+     * Claude title inference is isolated whatever it is asked to name: for
+     * any model and schema, and after any custom provider's own arguments,
+     * the command the CLI resolves has
+     * - no MCP servers, and ignores the user's and project's;
+     * - no setting sources, so no plugins or project hooks;
+     * - hooks disabled and no tools;
+     * - the model and schema it was given, printed without persistence.
+     */
+    #[hegel::test(test_cases = 100)]
+    fn claude_title_command_loads_no_mcp_hooks_settings_or_tools(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+
+        let schema = format!("{{{}", tc.draw(gs::text().max_size(20)));
+        // A custom provider's arguments come first and may set anything.
+        let provider_flags = ["--tools", "--mcp-config", "--settings", "--setting-sources"];
+        let custom = tc.draw(gs::booleans()).then(|| {
+            let mut args = Vec::new();
+            for _ in 0..tc.draw(gs::integers::<usize>().max_value(4)) {
+                let flag = provider_flags[tc.draw(gs::integers::<usize>().max_value(3))];
+                args.extend([
+                    flag.to_string(),
+                    format!("v{}", tc.draw(gs::text().max_size(8))),
+                ]);
+            }
+            CustomProviderProcessLaunch {
+                environment: Default::default(),
+                args,
+                // Prefixed so a generated value is never itself a flag.
+                model: format!("model-{}", tc.draw(gs::text().max_size(12))),
+            }
+        });
+        let model = custom
+            .as_ref()
+            .map_or(CLAUDE_TITLE_MODEL, |launch| launch.model.as_str());
+        // The arguments the title process is run with.
+        let args = claude_title_command_args(&schema, custom.as_ref());
+        if let Some(launch) = &custom {
+            assert_eq!(args[..launch.args.len()], launch.args);
+        }
+
+        assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
+        assert_eq!(
+            flag_value(&args, "--mcp-config").and_then(|value| serde_json::from_str(value).ok()),
+            Some(json!({"mcpServers": {}}))
+        );
+        assert_eq!(flag_value(&args, "--setting-sources"), Some(""));
+        assert_eq!(flag_value(&args, "--tools"), Some(""));
+        assert_eq!(
+            flag_value(&args, "--settings").and_then(|value| serde_json::from_str(value).ok()),
+            Some(json!({"disableAllHooks": true}))
+        );
+        for enabling in ["--allowedTools", "--allowed-tools", "--plugin-dir"] {
+            assert!(!args.iter().any(|arg| arg == enabling), "{enabling}");
+        }
+        assert_eq!(flag_value(&args, "--model"), Some(model));
+        assert_eq!(flag_value(&args, "--json-schema"), Some(schema.as_str()));
+        assert_eq!(flag_value(&args, "--output-format"), Some("json"));
+        assert!(args.iter().any(|arg| arg == "--print"));
+        assert!(args.iter().any(|arg| arg == "--no-session-persistence"));
+    }
+
+    /**
+     * Codex title inference runs with no MCP servers, built-in or custom
+     * provider: whatever `-c` overrides a provider passes, including its
+     * own MCP servers, the resolved configuration has none, and
+     * - the provider's arguments all survive, in order;
+     * - the run is ephemeral, read-only and reads its prompt from stdin;
+     * - the schema and output paths are the ones given.
+     */
+    #[hegel::test(test_cases = 100)]
+    fn codex_title_command_configures_no_mcp_servers(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+
         let schema_path = PathBuf::from("/tmp/title-schema.json");
         let output_path = PathBuf::from("/tmp/title-output.json");
-        let args = codex_title_args(&schema_path, &output_path);
+        let custom = tc.draw(gs::booleans()).then(|| {
+            let mut args = Vec::new();
+            for n in 0..tc.draw(gs::integers::<usize>().max_value(5)) {
+                let value = match tc.draw(gs::integers::<u8>().max_value(2)) {
+                    0 => format!("mcp_servers.server{n}.command=\"run\""),
+                    1 => format!("model_providers.custom.base_url=\"http://host/{n}\""),
+                    _ => "model_provider=\"custom\"".to_string(),
+                };
+                args.extend(["-c".to_string(), value]);
+            }
+            CustomProviderProcessLaunch {
+                environment: Default::default(),
+                args,
+                model: format!("model-{}", tc.draw(gs::text().max_size(12))),
+            }
+        });
+        let args = match &custom {
+            Some(launch) => custom_codex_title_args(&schema_path, &output_path, launch),
+            None => codex_title_args(&schema_path, &output_path),
+        };
 
+        assert!(codex_mcp_servers(&args).is_empty());
         assert_eq!(args[0], "exec");
-        assert_eq!(args.last(), Some(&"-".to_string()));
+        assert_eq!(args.last().map(String::as_str), Some("-"));
+        assert_eq!(flag_value(&args, "--sandbox"), Some("read-only"));
+        assert!(args.iter().any(|arg| arg == "--ephemeral"));
         assert_eq!(
-            args[args
-                .iter()
-                .position(|arg| arg == "--output-schema")
-                .unwrap()
-                + 1],
-            schema_path.to_string_lossy()
+            flag_value(&args, "--output-schema"),
+            Some(schema_path.to_str().unwrap())
         );
         assert_eq!(
-            args[args
-                .iter()
-                .position(|arg| arg == "--output-last-message")
-                .unwrap()
-                + 1],
-            output_path.to_string_lossy()
+            flag_value(&args, "--output-last-message"),
+            Some(output_path.to_str().unwrap())
         );
-        assert!(args
-            .iter()
-            .any(|arg| arg == "model_reasoning_effort=\"none\""));
+        match &custom {
+            Some(launch) => {
+                assert_eq!(flag_value(&args, "--model"), Some(launch.model.as_str()));
+                assert_eq!(args[3..3 + launch.args.len()], launch.args[..]);
+            }
+            None => {
+                assert_eq!(flag_value(&args, "--model"), Some(CODEX_TITLE_MODEL));
+                assert!(args
+                    .iter()
+                    .any(|arg| arg == "model_reasoning_effort=\"none\""));
+            }
+        }
     }
 
     #[test]

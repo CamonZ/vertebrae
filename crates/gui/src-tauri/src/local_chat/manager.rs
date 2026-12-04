@@ -7,21 +7,22 @@ use std::sync::{
 use std::time::Duration;
 
 use tokio::sync::RwLock;
-use vertebrae_core::{BuiltinProvider, ProviderId, ProviderProfile, StepHarness};
+use vertebrae_core::{BuiltinProvider, ProviderId, ProviderProfile};
 
 use crate::local_chat::annotations::validate_session_id;
+use crate::local_chat::binaries::ProviderBinaries;
 use crate::local_chat::harnesses::claude::{ClaudeLocalChatHarness, ClaudeStartupCapabilities};
 use crate::local_chat::harnesses::codex::CodexLocalChatHarness;
 use crate::local_chat::permissions::{
     LocalPermissionDecision, PermissionBridge, PermissionBridgeError,
 };
-use crate::local_chat::worktree_delta::{resolve_recording_worktree, RecorderConfig, RecordingTap};
+use crate::local_chat::standby::{Standby, StandbyPool};
 use crate::local_chat::{
     CreateLocalChatSessionInput, LocalChatAnnotationStore, LocalChatHarness,
-    LocalChatHarnessCatalog, LocalChatHarnessInfo, LocalChatHarnessKind, LocalChatModelOption,
-    LocalChatProviderInfo, LocalChatProviderSelection, LocalChatRuntime, LocalChatSessionError,
-    LocalChatTurnSettings, RunStop, StructuredRunInput,
+    LocalChatHarnessCatalog, LocalChatHarnessKind, LocalChatProviderSelection, LocalChatRuntime,
+    LocalChatSessionError, LocalChatTurnSettings, RunStop, StructuredRunInput,
 };
+use crate::shell_environment::user_shell_environment;
 
 pub struct LocalChatSessionManager {
     harnesses: HashMap<LocalChatHarnessKind, Arc<dyn LocalChatHarness>>,
@@ -31,19 +32,16 @@ pub struct LocalChatSessionManager {
     shutdown_started: AtomicBool,
     provider_profiles: BTreeMap<ProviderId, ProviderProfile>,
     provider_config_path: Option<std::path::PathBuf>,
-    annotation_store: Option<LocalChatAnnotationStore>,
-    recorder_config: RecorderConfig,
-    recordings: std::sync::Mutex<HashMap<String, RuntimeRecording>>,
+    /// What each live runtime records, by backend session id.
+    recordings: Recordings,
     /// Structured runs in flight, by their caller's request id.
     structured_runs: std::sync::Mutex<HashMap<String, RunStop>>,
-}
-
-/// What the manager knows about a live runtime beyond its harness: the
-/// persistent chat session it serves and its worktree recorder.
-struct RuntimeRecording {
-    chat_session_id: String,
-    project_root: Option<String>,
-    tap: RecordingTap,
+    /// Sessions started ahead of their first turn, not yet any chat's.
+    standbys: Arc<StandbyPool>,
+    /// Executables found once for session startup and title inference.
+    binaries: Arc<ProviderBinaries>,
+    /// The task getting harnesses ready for their first session.
+    prewarming: std::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
 /// A structured run known by its request id while it runs: it is forgotten
@@ -70,6 +68,16 @@ impl<'a> RegisteredRun<'a> {
             stop: stop.clone(),
         }
     }
+}
+
+/// What became of a standby its chat came for.
+enum Adoption {
+    /// It is the chat's live session and has the first turn.
+    Taken,
+    /// Its process had already gone, so it took nothing.
+    Died(LocalChatSessionError),
+    /// It was alive and refused; whether it took the turn is unknown.
+    Failed(LocalChatSessionError),
 }
 
 impl Drop for RegisteredRun<'_> {
@@ -109,23 +117,50 @@ impl LocalChatSessionManager {
         startup_capabilities: ClaudeStartupCapabilities,
         provider_profiles: BTreeMap<ProviderId, ProviderProfile>,
     ) -> Self {
-        let mut manager = Self::with_harnesses_and_permission_bridge(
+        let binaries = Arc::new(ProviderBinaries::new(
+            startup_capabilities.shell_environment.clone(),
+        ));
+        let mut manager = Self::with_parts(
             vec![
                 Arc::new(ClaudeLocalChatHarness::with_startup_capabilities(
-                    startup_capabilities.clone(),
+                    startup_capabilities,
+                    Arc::clone(&binaries),
                 )),
-                Arc::new(CodexLocalChatHarness::with_shell_environment(
-                    startup_capabilities.shell_environment.clone(),
-                )),
+                Arc::new(CodexLocalChatHarness::with_binaries(Arc::clone(&binaries))),
                 Arc::new(AcpLocalChatHarness::new(
                     vertebrae_sacrum_client::config_path(),
                 )),
             ],
             PermissionBridge::new(),
+            binaries,
         );
         manager.provider_profiles = provider_profiles;
         manager.provider_config_path = vertebrae_sacrum_client::config_path();
         manager
+    }
+
+    /// Lets every harness get ready for its first session in the
+    /// background. Shutting down stops whatever of that is still running.
+    pub(crate) fn prewarm(&self) {
+        let harnesses: Vec<_> = self.harnesses.values().cloned().collect();
+        let prewarming = tauri::async_runtime::spawn(async move {
+            futures::future::join_all(harnesses.iter().map(|harness| harness.prewarm())).await;
+        });
+        if let Some(earlier) = self.lock_prewarming().replace(prewarming) {
+            earlier.abort();
+        }
+    }
+
+    fn lock_prewarming(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Option<tauri::async_runtime::JoinHandle<()>>> {
+        self.prewarming
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    pub(crate) fn binaries(&self) -> Arc<ProviderBinaries> {
+        Arc::clone(&self.binaries)
     }
 
     #[cfg(test)]
@@ -189,6 +224,17 @@ impl LocalChatSessionManager {
     }
 
     #[cfg(test)]
+    pub(crate) fn with_standbys_for_tests(mut self, standbys: StandbyPool) -> Self {
+        self.standbys = Arc::new(standbys);
+        self
+    }
+
+    #[cfg(test)]
+    pub(crate) fn standbys_for_tests(&self) -> &StandbyPool {
+        &self.standbys
+    }
+
+    #[cfg(test)]
     pub(crate) fn with_harnesses_for_tests(harnesses: Vec<Arc<dyn LocalChatHarness>>) -> Self {
         Self::with_harnesses_and_permission_bridge(harnesses, PermissionBridge::new())
     }
@@ -202,6 +248,15 @@ impl LocalChatSessionManager {
         harnesses: Vec<Arc<dyn LocalChatHarness>>,
         permission_bridge: PermissionBridge,
     ) -> Self {
+        let binaries = Arc::new(ProviderBinaries::new(user_shell_environment()));
+        Self::with_parts(harnesses, permission_bridge, binaries)
+    }
+
+    fn with_parts(
+        harnesses: Vec<Arc<dyn LocalChatHarness>>,
+        permission_bridge: PermissionBridge,
+        binaries: Arc<ProviderBinaries>,
+    ) -> Self {
         let harnesses = harnesses
             .into_iter()
             .map(|harness| (harness.kind(), harness))
@@ -214,23 +269,27 @@ impl LocalChatSessionManager {
             shutdown_started: AtomicBool::new(false),
             provider_profiles: BTreeMap::new(),
             provider_config_path: None,
-            annotation_store: None,
-            recorder_config: RecorderConfig::default(),
-            recordings: std::sync::Mutex::new(HashMap::new()),
+            recordings: Recordings::default(),
             structured_runs: std::sync::Mutex::new(HashMap::new()),
+            standbys: Arc::default(),
+            binaries,
+            prewarming: std::sync::Mutex::new(None),
         }
     }
 
     /// Store that worktree recorders append their annotations to; without
     /// one, recording stays off.
     pub(crate) fn with_annotation_store(mut self, store: LocalChatAnnotationStore) -> Self {
-        self.annotation_store = Some(store);
+        self.recordings.store = Some(store);
         self
     }
 
     #[cfg(test)]
-    pub(crate) fn with_recorder_config_for_tests(mut self, config: RecorderConfig) -> Self {
-        self.recorder_config = config;
+    pub(crate) fn with_recorder_config_for_tests(
+        mut self,
+        config: crate::local_chat::worktree_delta::RecorderConfig,
+    ) -> Self {
+        self.recordings.config = config;
         self
     }
 
@@ -289,62 +348,9 @@ impl LocalChatSessionManager {
         }
         let provider_id = provider_id.map(str::to_owned);
         self.with_provider_profiles(move |profiles| {
-            Self::provider_selection_from_profiles(profiles, harness, provider_id.as_deref())
+            provider_selection_from_profiles(profiles, harness, provider_id.as_deref())
         })
         .await
-    }
-
-    fn provider_selection_from_profiles(
-        profiles: &BTreeMap<ProviderId, ProviderProfile>,
-        harness: LocalChatHarnessKind,
-        provider_id: Option<&str>,
-    ) -> Result<Option<LocalChatProviderSelection>, LocalChatSessionError> {
-        let Some(provider_id) = provider_id.map(str::trim).filter(|id| !id.is_empty()) else {
-            return Ok(None);
-        };
-        let id = ProviderId::new(provider_id).map_err(LocalChatSessionError::StartFailed)?;
-        let expected =
-            step_harness(harness).ok_or(LocalChatSessionError::UnsupportedHarness(harness))?;
-        if let Some(builtin) = id.builtin() {
-            if builtin.harness() != expected {
-                return Err(LocalChatSessionError::StartFailed(format!(
-                    "provider '{id}' does not run on the {expected} harness"
-                )));
-            }
-            return Ok(None);
-        }
-        let profile = profiles.get(&id).ok_or_else(|| {
-            LocalChatSessionError::StartFailed(format!(
-                "provider '{id}' is not configured; add [providers.{id}] to config.toml"
-            ))
-        })?;
-        profile
-            .validate(&id)
-            .map_err(LocalChatSessionError::StartFailed)?;
-        if profile.harness != expected {
-            return Err(LocalChatSessionError::StartFailed(format!(
-                "provider '{id}' is configured for the {} harness, not {expected}",
-                profile.harness
-            )));
-        }
-        let mut profile = profile.clone();
-        if profile.api_key_secret.is_some() {
-            let agent = vertebrae_core::AgentConfig::new().with_provider(id.clone());
-            let mut factory = vertebrae_harness::HarnessFactoryConfig {
-                environment: crate::shell_environment::user_shell_environment().variables,
-                provider_profiles: BTreeMap::from([(id.clone(), profile)]),
-                ..Default::default()
-            };
-            factory
-                .resolve_request_credentials(Some(expected), &agent)
-                .map_err(|error| LocalChatSessionError::StartFailed(error.to_string()))?;
-            profile = factory.provider_profiles.remove(&id).ok_or_else(|| {
-                LocalChatSessionError::StartFailed(
-                    "Provider settings changed during selection.".into(),
-                )
-            })?;
-        }
-        Ok(Some(LocalChatProviderSelection { id, profile }))
     }
 
     pub async fn create_session(
@@ -367,23 +373,12 @@ impl LocalChatSessionManager {
                 "cannot create a local chat session while the application is shutting down".into(),
             ));
         }
+        let (harness, provider) = self.resolve_launch(&input).await?;
         let harness_kind = input.harness;
         let backend_session_id = input.backend_session_id.clone();
-        validate_session_id(&input.chat_session_id).map_err(|_| {
-            LocalChatSessionError::InvalidChatSessionId(input.chat_session_id.clone())
-        })?;
-        let provider = self
-            .provider_selection(harness_kind, input.provider_id.as_deref())
-            .await?;
-        let harness = self.harness(harness_kind)?;
-        let info = harness.info().await;
-        if !info.available {
-            return Err(LocalChatSessionError::UnavailableHarness {
-                harness: harness_kind,
-                reason: info.unavailable_reason,
-            });
-        }
-
+        // Claimed before looking for a standby: an early start for this id
+        // either began first, and is waited for and taken, or sees the
+        // claim and starts nothing.
         {
             let mut registry = self.session_registry.write().await;
             if registry.contains_key(&backend_session_id) {
@@ -391,29 +386,174 @@ impl LocalChatSessionManager {
             }
             registry.insert(backend_session_id.clone(), harness_kind);
         }
+        let started = match self.standbys.take(&input).await {
+            Some(standby) => match self.adopt(&input, standby).await {
+                Adoption::Taken => Ok(()),
+                Adoption::Died(error) => {
+                    log::warn!(
+                        "[LOCAL_CHAT] standby {backend_session_id} was gone when its chat came; starting anew: {error}"
+                    );
+                    self.start_session(input, harness, provider, runtime).await
+                }
+                // Its process may have the first turn: starting another
+                // could run that turn twice.
+                Adoption::Failed(error) => Err(error),
+            },
+            None => self.start_session(input, harness, provider, runtime).await,
+        };
+        if started.is_err() {
+            self.remove_registry_entry(&backend_session_id, harness_kind)
+                .await;
+        }
+        started
+    }
 
-        // Bound before the harness starts: the initial turn may already
-        // submit the gate's resolution, or run tools worth recording.
+    pub async fn prewarm_session(
+        &self,
+        input: CreateLocalChatSessionInput,
+        app_handle: tauri::AppHandle,
+    ) -> Result<bool, LocalChatSessionError> {
+        let runtime = LocalChatRuntime::new(app_handle, self.permission_bridge.clone());
+        self.prewarm_session_with_runtime(input, runtime).await
+    }
+
+    /// Starts the session `input` describes, without its first turn, to
+    /// stand by for `input`'s chat until that chat is created with the same
+    /// launch. Returns whether one now stands by: harnesses that gain
+    /// nothing from an early start get none, and neither do gate chats,
+    /// whose binding is validated against the waiting execution only when
+    /// the chat starts.
+    pub(crate) async fn prewarm_session_with_runtime(
+        &self,
+        input: CreateLocalChatSessionInput,
+        runtime: LocalChatRuntime,
+    ) -> Result<bool, LocalChatSessionError> {
+        let _lifecycle = self.lifecycle_gate.read().await;
+        if self.shutdown_started.load(Ordering::Acquire)
+            || input.gate.is_some()
+            || !self.harness(input.harness)?.starts_sessions_ahead()
+        {
+            return Ok(false);
+        }
+        let (harness, provider) = self.resolve_launch(&input).await?;
+        let backend_session_id = input.backend_session_id.clone();
+        let is_live = self.is_registered(&backend_session_id);
+        self.standbys
+            .stand_by(input, provider, harness, runtime, is_live)
+            .await
+    }
+
+    /// Gives up the session standing by for a chat whose draft went away.
+    pub async fn release_standby(&self, chat_session_id: &str) {
+        self.standbys.release(chat_session_id).await;
+    }
+
+    /// Makes `standby` the live session `input` asks for and gives it the
+    /// first turn. Only then are the events it kept back shown: a standby
+    /// that cannot take the turn is closed, and nothing of it was seen.
+    async fn adopt(&self, input: &CreateLocalChatSessionInput, standby: Standby) -> Adoption {
+        let backend_session_id = &input.backend_session_id;
+        self.bind_session(input, &standby.runtime).await;
+        let first_turn = input
+            .initial_prompt
+            .as_deref()
+            .filter(|prompt| !prompt.trim().is_empty());
+        let taken = match first_turn {
+            Some(prompt) => {
+                standby
+                    .harness
+                    .send_message(backend_session_id, prompt, LocalChatTurnSettings::default())
+                    .await
+            }
+            None if standby.harness.has_session(backend_session_id).await => Ok(()),
+            None => Err(LocalChatSessionError::SessionNotFound(
+                backend_session_id.clone(),
+            )),
+        };
+        let error = match taken {
+            Ok(()) => {
+                standby.runtime.event_sink().release();
+                return Adoption::Taken;
+            }
+            Err(error) => error,
+        };
+        let died = matches!(error, LocalChatSessionError::SessionNotFound(_))
+            || !standby.harness.has_session(backend_session_id).await;
+        self.recordings.end(backend_session_id);
+        standby.close().await;
+        if died {
+            Adoption::Died(error)
+        } else {
+            Adoption::Failed(error)
+        }
+    }
+
+    /// Starts the session `input` asks for on a provider process of its own.
+    async fn start_session(
+        &self,
+        input: CreateLocalChatSessionInput,
+        harness: Arc<dyn LocalChatHarness>,
+        provider: Option<LocalChatProviderSelection>,
+        runtime: LocalChatRuntime,
+    ) -> Result<(), LocalChatSessionError> {
+        self.bind_session(&input, &runtime).await;
+        harness
+            .create_session(input.into_harness_input(provider), runtime)
+            .await
+    }
+
+    /// The harness and provider `input` would start on, once both are known
+    /// to be usable.
+    async fn resolve_launch(
+        &self,
+        input: &CreateLocalChatSessionInput,
+    ) -> Result<
+        (
+            Arc<dyn LocalChatHarness>,
+            Option<LocalChatProviderSelection>,
+        ),
+        LocalChatSessionError,
+    > {
+        validate_session_id(&input.chat_session_id).map_err(|_| {
+            LocalChatSessionError::InvalidChatSessionId(input.chat_session_id.clone())
+        })?;
+        let provider = self
+            .provider_selection(input.harness, input.provider_id.as_deref())
+            .await?;
+        let harness = self.harness(input.harness)?;
+        let info = harness.info().await;
+        if !info.available {
+            return Err(LocalChatSessionError::UnavailableHarness {
+                harness: input.harness,
+                reason: info.unavailable_reason,
+            });
+        }
+        Ok((harness, provider))
+    }
+
+    /// Binds the permissions of `input`'s claimed session and has
+    /// `runtime` record for it. Done before the first turn, which may
+    /// already submit the gate's resolution or run tools worth recording.
+    async fn bind_session(&self, input: &CreateLocalChatSessionInput, runtime: &LocalChatRuntime) {
+        let backend_session_id = &input.backend_session_id;
         let permission_bridge = runtime.permission_bridge();
         if input.read_only {
-            permission_bridge.bind_read_only(&backend_session_id);
+            permission_bridge.bind_read_only(backend_session_id);
         }
         if let Some(gate) = &input.gate {
-            permission_bridge.bind_gate(&backend_session_id, gate.clone());
+            permission_bridge.bind_gate(backend_session_id, gate.clone());
         }
-        let tap = runtime.recording();
-        self.lock_recordings().insert(
-            backend_session_id.clone(),
-            RuntimeRecording {
-                chat_session_id: input.chat_session_id.clone(),
-                project_root: input.working_dir.clone(),
-                tap: tap.clone(),
-            },
+        self.recordings.begin(
+            backend_session_id,
+            &input.chat_session_id,
+            input.working_dir.clone(),
+            runtime.recording(),
         );
         if let Some(worktree) = input.recording_worktree.clone() {
             if let Err(error) = self
-                .apply_recording_worktree(
-                    &backend_session_id,
+                .recordings
+                .retarget(
+                    backend_session_id,
                     Some(worktree),
                     input.recording_branch.clone(),
                 )
@@ -424,25 +564,13 @@ impl LocalChatSessionManager {
                 );
             }
         }
-        match harness
-            .create_session(input.into_harness_input(provider), runtime)
-            .await
-        {
-            Ok(()) => Ok(()),
-            Err(err) => {
-                permission_bridge.unbind_gate(&backend_session_id);
-                permission_bridge.unbind_read_only(&backend_session_id);
-                self.remove_registry_entry(&backend_session_id, harness_kind)
-                    .await;
-                Err(err)
-            }
-        }
     }
 
-    fn lock_recordings(&self) -> std::sync::MutexGuard<'_, HashMap<String, RuntimeRecording>> {
-        self.recordings
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    async fn is_registered(&self, backend_session_id: &str) -> bool {
+        self.session_registry
+            .read()
+            .await
+            .contains_key(backend_session_id)
     }
 
     /// Set, replace or clear the worktree a live runtime records into. A
@@ -456,86 +584,14 @@ impl LocalChatSessionManager {
     ) -> Result<(), LocalChatSessionError> {
         let _lifecycle = self.lifecycle_gate.read().await;
         self.registry_harness(backend_session_id).await?;
-        self.apply_recording_worktree(backend_session_id, worktree_path, intended_branch)
+        self.recordings
+            .retarget(backend_session_id, worktree_path, intended_branch)
             .await
             .inspect_err(|error| {
                 log::warn!(
                     "[LOCAL_CHAT] recording stopped for session {backend_session_id}: {error}"
                 );
             })
-    }
-
-    async fn apply_recording_worktree(
-        &self,
-        backend_session_id: &str,
-        worktree_path: Option<String>,
-        intended_branch: Option<String>,
-    ) -> Result<(), LocalChatSessionError> {
-        let (chat_session_id, project_root, tap) = {
-            let recordings = self.lock_recordings();
-            let recording = recordings.get(backend_session_id).ok_or_else(|| {
-                LocalChatSessionError::SessionNotFound(backend_session_id.to_string())
-            })?;
-            (
-                recording.chat_session_id.clone(),
-                recording.project_root.clone(),
-                recording.tap.clone(),
-            )
-        };
-        let Some(worktree_path) = worktree_path else {
-            log::info!("[LOCAL_CHAT] recording cleared for session {backend_session_id}");
-            tap.stop();
-            return Ok(());
-        };
-        let resolved = tokio::task::spawn_blocking(move || {
-            resolve_recording_worktree(project_root.as_deref(), &worktree_path)
-        })
-        .await
-        .unwrap_or_else(|error| Err(error.to_string()));
-        let worktree = match resolved {
-            Ok(worktree) => worktree,
-            Err(error) => {
-                log::warn!(
-                    "[LOCAL_CHAT] recording target rejected for session {backend_session_id}: {error}"
-                );
-                tap.stop();
-                return Err(LocalChatSessionError::InvalidRecordingWorktree(error));
-            }
-        };
-        if tap.targets(&worktree, intended_branch.as_deref()) {
-            log::info!(
-                "[LOCAL_CHAT] recording already targets {} for session {backend_session_id}",
-                worktree.display()
-            );
-            return Ok(());
-        }
-        let Some(store) = self.annotation_store.clone() else {
-            log::warn!("[LOCAL_CHAT] no annotation store; worktree recording is off");
-            return Ok(());
-        };
-        // A runtime closed while the target was resolving stays stopped.
-        if !self.lock_recordings().contains_key(backend_session_id) {
-            log::info!("[LOCAL_CHAT] runtime {backend_session_id} closed before recording started");
-            return Ok(());
-        }
-        log::info!(
-            "[LOCAL_CHAT] recording started for session {backend_session_id} (chat {chat_session_id}) in {}",
-            worktree.display()
-        );
-        tap.start(
-            chat_session_id,
-            worktree,
-            intended_branch,
-            store,
-            self.recorder_config,
-        );
-        Ok(())
-    }
-
-    fn stop_recording(&self, backend_session_id: &str) {
-        if let Some(recording) = self.lock_recordings().remove(backend_session_id) {
-            recording.tap.stop();
-        }
     }
 
     pub async fn send_message(
@@ -706,10 +762,11 @@ impl LocalChatSessionManager {
     /// Persistent chat session ids that currently own a registered runtime.
     pub(crate) async fn live_chat_session_ids(&self) -> std::collections::HashSet<String> {
         let registry = self.session_registry.read().await;
-        self.lock_recordings()
-            .iter()
-            .filter(|(backend_session_id, _)| registry.contains_key(*backend_session_id))
-            .map(|(_, recording)| recording.chat_session_id.clone())
+        self.recordings
+            .chat_session_ids()
+            .into_iter()
+            .filter(|(backend_session_id, _)| registry.contains_key(backend_session_id))
+            .map(|(_, chat_session_id)| chat_session_id)
             .collect()
     }
 
@@ -745,6 +802,7 @@ impl LocalChatSessionManager {
         {
             stop.stop();
         }
+        self.standbys.drain().await;
         let session_entries = self
             .session_registry
             .read()
@@ -765,9 +823,7 @@ impl LocalChatSessionManager {
             self.permission_bridge.unbind_gate(session_id);
             self.permission_bridge.unbind_read_only(session_id);
         }
-        for (_, recording) in self.lock_recordings().drain() {
-            recording.tap.stop();
-        }
+        self.recordings.end_all();
 
         let results = futures::future::join_all(session_entries.into_iter().map(
             |(session_id, harness_kind)| async move {
@@ -823,6 +879,9 @@ impl LocalChatSessionManager {
         if self.shutdown_started.swap(true, Ordering::AcqRel) {
             return;
         }
+        if let Some(prewarming) = self.lock_prewarming().take() {
+            prewarming.abort();
+        }
         self.close_all_sessions_with_reason(
             "Local chat session ended because the application is shutting down",
         )
@@ -874,7 +933,7 @@ impl LocalChatSessionManager {
             registry.remove(backend_session_id);
             self.permission_bridge.unbind_gate(backend_session_id);
             self.permission_bridge.unbind_read_only(backend_session_id);
-            self.stop_recording(backend_session_id);
+            self.recordings.end(backend_session_id);
         }
     }
 }
@@ -885,99 +944,10 @@ impl Default for LocalChatSessionManager {
     }
 }
 
+mod providers;
+mod recordings;
 #[cfg(test)]
 mod tests;
 
-fn step_harness(harness: LocalChatHarnessKind) -> Option<StepHarness> {
-    match harness {
-        LocalChatHarnessKind::Claude => Some(StepHarness::Claude),
-        LocalChatHarnessKind::Codex => Some(StepHarness::Codex),
-        LocalChatHarnessKind::Acp => None,
-    }
-}
-
-fn local_chat_harness(harness: StepHarness) -> Option<LocalChatHarnessKind> {
-    match harness {
-        StepHarness::Claude => Some(LocalChatHarnessKind::Claude),
-        StepHarness::Codex => Some(LocalChatHarnessKind::Codex),
-        StepHarness::Typesafe | StepHarness::Acp => None,
-    }
-}
-
-/// Built-in Anthropic/OpenAI choices followed by custom Claude/Codex
-/// providers. TypeSafe providers are step-only and never listed.
-fn provider_catalog(
-    harnesses: &[LocalChatHarnessInfo],
-    profiles: &BTreeMap<ProviderId, ProviderProfile>,
-) -> Vec<LocalChatProviderInfo> {
-    let harness_info = |kind| harnesses.iter().find(|info| info.harness == kind);
-    let mut providers = Vec::new();
-    for (builtin, label) in [
-        (BuiltinProvider::Anthropic, "Anthropic"),
-        (BuiltinProvider::Openai, "OpenAI"),
-    ] {
-        let Some(kind) = local_chat_harness(builtin.harness()) else {
-            continue;
-        };
-        let Some(info) = harness_info(kind) else {
-            continue;
-        };
-        providers.push(LocalChatProviderInfo {
-            id: builtin.as_str().to_string(),
-            label: label.to_string(),
-            harness: kind,
-            custom: false,
-            available: info.available,
-            unavailable_reason: info.unavailable_reason.clone(),
-            models: None,
-            default_model_id: info.default_model_id.clone(),
-            discovered: None,
-            supports_steering: None,
-        });
-    }
-    for (id, profile) in profiles {
-        let Some(kind) = local_chat_harness(profile.harness) else {
-            continue;
-        };
-        let harness = harness_info(kind);
-        let (available, unavailable_reason) = match (profile.validate(id), harness) {
-            (Err(error), _) => (false, Some(error)),
-            (Ok(()), Some(info)) if !info.available => (false, info.unavailable_reason.clone()),
-            (Ok(()), Some(_)) => (true, None),
-            (Ok(()), None) => (
-                false,
-                Some(format!("{} harness is unavailable", profile.harness)),
-            ),
-        };
-        let harness_speed_tiers = |model: &str| {
-            harness
-                .and_then(|info| info.models.iter().find(|option| option.id == model))
-                .and_then(|option| option.supported_speed_tier_ids.clone())
-        };
-        providers.push(LocalChatProviderInfo {
-            id: id.to_string(),
-            label: id.to_string(),
-            harness: kind,
-            custom: true,
-            available,
-            unavailable_reason,
-            models: Some(
-                profile
-                    .models
-                    .iter()
-                    .map(|model| LocalChatModelOption {
-                        id: model.clone(),
-                        label: model.clone(),
-                        supported_reasoning_effort_ids: None,
-                        supported_speed_tier_ids: harness_speed_tiers(model),
-                        supports_personality: None,
-                    })
-                    .collect(),
-            ),
-            default_model_id: profile.resolve_model(id, None).ok(),
-            discovered: None,
-            supports_steering: None,
-        });
-    }
-    providers
-}
+use providers::{provider_catalog, provider_selection_from_profiles};
+use recordings::Recordings;

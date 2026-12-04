@@ -304,6 +304,30 @@ pub async fn get_supported_local_chat_harnesses(
         })
 }
 
+/// Start a local chat session ahead of its first turn. Returns whether one
+/// now stands by for `create_local_chat_session` to adopt under the same
+/// backend session id.
+#[tauri::command]
+#[specta::specta]
+pub async fn prewarm_local_chat_session(
+    local_chat_manager: State<'_, LocalChatSessionManager>,
+    app_handle: tauri::AppHandle,
+    input: CreateLocalChatSessionInput,
+) -> Result<bool, LocalChatSessionError> {
+    local_chat_manager.prewarm_session(input, app_handle).await
+}
+
+/// Give up the session standing by for a chat whose draft went away.
+#[tauri::command]
+#[specta::specta]
+pub async fn release_local_chat_standby(
+    local_chat_manager: State<'_, LocalChatSessionManager>,
+    chat_session_id: String,
+) -> Result<(), LocalChatSessionError> {
+    local_chat_manager.release_standby(&chat_session_id).await;
+    Ok(())
+}
+
 /// Create a provider-neutral local chat session.
 #[tauri::command]
 #[specta::specta]
@@ -619,7 +643,7 @@ pub async fn infer_local_chat_session_title(
             message: error.to_string(),
         })?;
 
-    match infer_session_title(input, custom_provider).await {
+    match infer_session_title(input, custom_provider, &local_chat_manager.binaries()).await {
         Ok(output) => {
             log::info!(
                 "infer_local_chat_session_title succeeded: harness={:?}, title_present={}, confidence={:.2}, sufficient_signal={}",

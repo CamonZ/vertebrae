@@ -7,7 +7,7 @@
 
 mod model_picker;
 pub use model_picker::curate_local_chat_models;
-pub use vertebrae_harness_claude::builtin_claude_model_capabilities;
+pub use vertebrae_harness_claude::{ClaudeMcpPolicy, builtin_claude_model_capabilities};
 
 use std::{
     collections::BTreeMap,
@@ -26,9 +26,10 @@ use vertebrae_harness_claude::{
     ClaudePermissionMode, ClaudeProviderConfig, ClaudeProviderEndpoint, ClaudeProviderPrelude,
     ClaudeRootLocatorResolver, ClaudeRuntime, ClaudeTranscriptReplay,
 };
+pub use vertebrae_harness_codex::EndpointCache as CodexEndpointCache;
 use vertebrae_harness_codex::{
     CodexCustomModelProvider, CodexPermissionConfig, CodexProviderConfig, CodexRuntime,
-    CodexTranscriptReplay,
+    CodexTranscriptReplay, ManagedCodexAppServerLauncher,
 };
 use vertebrae_harness_core::{
     HarnessError, HarnessRuntime, ProviderThreadRef, RequestConfig, SessionId,
@@ -55,10 +56,17 @@ pub struct HarnessFactoryConfig {
     pub search_path: Option<OsString>,
     pub environment: BTreeMap<String, String>,
     pub installed_skills_roots: Vec<PathBuf>,
+    /// Where the managed Codex App Server daemon was last found. Share one
+    /// across the factories of a process so only the first attach asks the
+    /// Codex CLI.
+    pub codex_endpoints: Arc<CodexEndpointCache>,
     pub claude_settings_path: Option<PathBuf>,
     pub claude_agent_paths: Vec<PathBuf>,
     pub claude_permission_prompt_tool: Option<String>,
     pub claude_mcp_config: Option<Value>,
+    /// Which MCP servers Claude connects to besides the ones declared here
+    /// and by the agent config.
+    pub claude_mcp_policy: ClaudeMcpPolicy,
     pub claude_root_locator_resolver: Option<Arc<dyn ClaudeRootLocatorResolver>>,
     pub claude_plugin_roots: Vec<PathBuf>,
     /// Cached daemon compatibility root to merge into AgentConfig exactly
@@ -108,6 +116,7 @@ impl fmt::Debug for HarnessFactoryConfig {
                 &self.claude_permission_prompt_tool,
             )
             .field("claude_mcp_config", &self.claude_mcp_config)
+            .field("claude_mcp_policy", &self.claude_mcp_policy)
             .field(
                 "claude_root_locator_resolver",
                 &self
@@ -754,6 +763,7 @@ impl HarnessRuntimeFactory {
             permission_mode,
             permission_prompt_tool: self.config.claude_permission_prompt_tool.clone(),
             mcp_config: self.config.claude_mcp_config.clone(),
+            mcp_policy: self.config.claude_mcp_policy,
             root_locator_resolver: self.config.claude_root_locator_resolver.clone(),
             ..ClaudeProviderConfig::default()
         };
@@ -807,6 +817,32 @@ impl HarnessRuntimeFactory {
         Ok(provider)
     }
 
+    /// The settings that select and reach the managed Codex App Server
+    /// daemon, shared by every Codex runtime this factory builds.
+    fn codex_daemon_config(&self) -> CodexProviderConfig {
+        CodexProviderConfig {
+            executable: self.config.openai_executable.clone(),
+            search_path: self
+                .config
+                .search_path
+                .clone()
+                .or_else(|| env::var_os("PATH")),
+            environment: self.config.environment.clone(),
+            endpoints: Arc::clone(&self.config.codex_endpoints),
+            ..CodexProviderConfig::default()
+        }
+    }
+
+    /// Starts the managed Codex App Server daemon ahead of the first Codex
+    /// session, which then attaches to it without waiting for it to start.
+    /// Does nothing when Codex is not installed.
+    pub async fn prewarm_codex_app_server(&self) {
+        let config = self.codex_daemon_config();
+        if config.resolve_executable().is_ok() {
+            ManagedCodexAppServerLauncher::prewarm(config).await;
+        }
+    }
+
     fn build_codex(
         &self,
         resolved: &ResolvedProvider,
@@ -838,18 +874,11 @@ impl HarnessRuntimeFactory {
             .as_ref()
             .or(self.config.default_permission_mode.as_ref());
         let mut provider = CodexProviderConfig {
-            executable: self.config.openai_executable.clone(),
-            search_path: self
-                .config
-                .search_path
-                .clone()
-                .or_else(|| env::var_os("PATH")),
-            environment: self.config.environment.clone(),
             model_provider: agent_config.codex_model_provider.clone(),
             custom_model_provider,
             permission: codex_permission_config(permission_mode, &agent_config.disallowed_tools),
             installed_skills_roots: self.config.installed_skills_roots.clone(),
-            ..CodexProviderConfig::default()
+            ..self.codex_daemon_config()
         };
         if request_config.read_only {
             provider.permission.restrict_to_read_only();
@@ -1464,6 +1493,90 @@ mod tests {
             assert!(!args.iter().any(|arg| arg == absent), "{absent}: {args:?}");
         }
         assert!(args.iter().any(|arg| arg == "--strict-mcp-config"));
+    }
+
+    /// Every combination of MCP policy, declaring party, launch mode and
+    /// read-only request, against the rule stated independently of the
+    /// adapter: which servers Claude may connect to, and whether it may also
+    /// read the user's and project's own MCP configuration.
+    #[test]
+    fn claude_connects_only_to_the_mcp_servers_its_policy_allows() {
+        let directory = tempfile::tempdir().unwrap();
+        let policies = [
+            ClaudeMcpPolicy::Ambient,
+            ClaudeMcpPolicy::DeclaredOnly,
+            ClaudeMcpPolicy::Disabled,
+        ];
+        let cases = policies.into_iter().flat_map(|policy| {
+            (0..16u8).map(move |bits| (policy, [0, 1, 2, 3].map(|bit| bits >> bit & 1 == 1)))
+        });
+        for (policy, [agent_declares, factory_declares, read_only, one_shot]) in cases {
+            let agent = AgentConfig {
+                mcp_config: Vec::from_iter(agent_declares.then(|| "/declared-mcp.json".into())),
+                ..Default::default()
+            };
+            let factory = HarnessRuntimeFactory::new(HarnessFactoryConfig {
+                anthropic_executable: Some(executable()),
+                claude_mcp_policy: policy,
+                claude_mcp_config: factory_declares
+                    .then(|| json!({"mcpServers": {"gate": {"command": "gate"}}})),
+                ..Default::default()
+            });
+            let resolved = factory
+                .resolve_provider(Some(StepHarness::Claude), &agent)
+                .unwrap();
+            let request = RequestConfig {
+                working_directory: Some(directory.path().to_path_buf()),
+                read_only,
+                ..Default::default()
+            };
+            let mode = if one_shot {
+                vertebrae_harness_claude::ClaudeLaunchMode::OneShot { prompt: "run" }
+            } else {
+                vertebrae_harness_claude::ClaudeLaunchMode::Persistent { resume_id: None }
+            };
+
+            let args = factory
+                .claude_provider_config(&resolved, &agent, &request)
+                .unwrap()
+                .command_spec(mode, &request)
+                .unwrap()
+                .args;
+
+            let case = format!(
+                "{policy:?} agent={agent_declares} factory={factory_declares} read_only={read_only} one_shot={one_shot}"
+            );
+            let servers_allowed = !read_only && policy != ClaudeMcpPolicy::Disabled;
+            let ambient_allowed = !read_only && policy == ClaudeMcpPolicy::Ambient;
+            let configs = flag_values(&args, "--mcp-config");
+            assert_eq!(
+                args.iter().any(|arg| arg == "--strict-mcp-config"),
+                !ambient_allowed,
+                "{case}"
+            );
+            assert_eq!(
+                configs.contains(&"/declared-mcp.json"),
+                servers_allowed && agent_declares,
+                "{case}"
+            );
+            assert_eq!(
+                configs.iter().any(|config| config.contains("\"gate\"")),
+                servers_allowed && factory_declares,
+                "{case}"
+            );
+            // Without ambient servers, Claude is always handed an explicit
+            // configuration, even when it names no server.
+            assert!(ambient_allowed || !configs.is_empty(), "{case}");
+            if !servers_allowed {
+                assert_eq!(configs, [r#"{"mcpServers":{}}"#], "{case}");
+            }
+            // The empty configuration stands in for a missing one only.
+            assert_eq!(
+                configs.contains(&r#"{"mcpServers":{}}"#),
+                !ambient_allowed && !(servers_allowed && (agent_declares || factory_declares)),
+                "{case}"
+            );
+        }
     }
 
     #[test]

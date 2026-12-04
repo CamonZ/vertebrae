@@ -416,6 +416,8 @@ pub(crate) async fn attach(
                     }
                 }
             };
+        // Whatever the launcher remembered about this endpoint is now suspect.
+        launcher.endpoint_failed(&launched.endpoint).await;
         if attempt >= attempts {
             return Err(error);
         }
@@ -457,34 +459,41 @@ async fn connect_and_initialize(
     }
 }
 
+/// Registers every usable installed skill root in one request.
 async fn register_skill_roots(
     config: &CodexProviderConfig,
     connection: &CodexConnection,
 ) -> Vec<DiagnosticEvent> {
-    let mut warnings = Vec::new();
-    for root in &config.installed_skills_roots {
-        if root.is_absolute() && root.is_dir() {
-            if let Err(error) = connection
-                .request("skills/extraRoots/set", json!({"extraRoots":[root]}))
-                .await
-            {
-                warnings.push(DiagnosticEvent {
-                    message: format!(
-                        "Codex installed skill root registration failed for {}: {error}",
-                        root.display()
-                    ),
-                    code: Some("codex_skill_root_registration".into()),
-                });
-            }
-        } else {
-            warnings.push(DiagnosticEvent {
-                message: format!(
-                    "Codex installed skill root was not registered: {}",
-                    root.display()
-                ),
-                code: Some("codex_invalid_skill_root".into()),
-            });
-        }
+    let (roots, invalid): (Vec<_>, Vec<_>) = config
+        .installed_skills_roots
+        .iter()
+        .partition(|root| root.is_absolute() && root.is_dir());
+    let mut warnings: Vec<DiagnosticEvent> = invalid
+        .into_iter()
+        .map(|root| DiagnosticEvent {
+            message: format!(
+                "Codex installed skill root was not registered: {}",
+                root.display()
+            ),
+            code: Some("codex_invalid_skill_root".into()),
+        })
+        .collect();
+    if !roots.is_empty()
+        && let Err(error) = connection
+            .request("skills/extraRoots/set", json!({"extraRoots": roots}))
+            .await
+    {
+        let roots: Vec<String> = roots
+            .iter()
+            .map(|root| root.display().to_string())
+            .collect();
+        warnings.push(DiagnosticEvent {
+            message: format!(
+                "Codex installed skill root registration failed for {}: {error}",
+                roots.join(", ")
+            ),
+            code: Some("codex_skill_root_registration".into()),
+        });
     }
     warnings
 }

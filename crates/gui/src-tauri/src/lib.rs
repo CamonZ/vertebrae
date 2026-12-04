@@ -169,6 +169,8 @@ fn create_builder() -> Builder {
             commands::classify_chat_turn_attention,
             commands::open_local_file,
             commands::create_local_chat_session,
+            commands::prewarm_local_chat_session,
+            commands::release_local_chat_standby,
             commands::refresh_local_chat_session_gate,
             commands::send_local_chat_message,
             commands::compact_local_chat_session,
@@ -470,6 +472,7 @@ pub fn run() {
                     provider_profiles,
                 )
                 .with_annotation_store(annotation_store.clone());
+            local_chat_manager.prewarm();
             app.manage(local_chat_manager);
             app.manage(annotation_store);
             log::info!("[STARTUP] Local chat session manager initialized");

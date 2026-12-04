@@ -1,5 +1,6 @@
 import { useProviderSettingsStore } from "../stores/providerSettingsStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { releaseStandby, sessionLaunchKey, standBy } from "./localChatLaunch";
 import {
   isCurrentProjectScopeGeneration,
   useProjectScopeGeneration,
@@ -43,6 +44,9 @@ import {
   isSessionHarnessLocked,
 } from "../components/ChatWindow/chatHelpers";
 import { useComposerDraftStore } from "../stores/composerDraftStore";
+
+/** How long a draft's launch settings hold still before a session stands by. */
+const STANDBY_SETTLE_MS = 250;
 
 // ---------------------------------------------------------------------------
 // useChatSession
@@ -282,6 +286,26 @@ export function useChatSession(sessionId: string) {
   const canSendMessage = (isActive || canQueueMessage) && canUseComposer;
   const shouldStartOrResume = !isActive && canUseComposer;
   const hasSession = !!session;
+  // Writing a first message is the cue that a send is coming.
+  const startsAhead = shouldStartOrResume && hasSession && inputValue.trim() !== "";
+  // Changes with whatever the session would be started with, so a standby
+  // follows the model, effort, permissions and worktree being picked.
+  const standbyLaunch = useMemo(
+    () => (startsAhead && session ? sessionLaunchKey(session) : null),
+    [startsAhead, session]
+  );
+  useEffect(() => {
+    if (standbyLaunch === null) return;
+    // Settings are often changed in quick succession; only the last counts.
+    const settled = setTimeout(
+      () => void standBy(sessionId),
+      STANDBY_SETTLE_MS
+    );
+    return () => clearTimeout(settled);
+  }, [standbyLaunch, sessionId]);
+  // Not on an emptied draft: a send empties it before taking the standby.
+  // One left by a cleared draft is given up by the backend once it idles.
+  useEffect(() => () => releaseStandby(sessionId), [sessionId]);
   const hasConversation = !!session?.providerResumeId;
   const messageCount = session?.messages.length ?? 0;
   const hasAvailableHarness = !harnessCatalog || fallbackProvider !== null;
