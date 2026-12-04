@@ -70,11 +70,13 @@ import {
  *   is how a newer PR for the branch shows up;
  * - an unlinked branch asks for nothing.
  *
- * A branch is read in full once each time it comes on screen and whenever
- * its link changes, unless the watch already reads it. Answers are matched
- * to branches by what they are about (the repository and PR number, or the
- * repository and branch), so a late answer for a PR the branch no longer
- * links changes nothing.
+ * A branch is read in full once each time it comes on screen, whenever its
+ * link changes, and when it leaves the watch while on screen, unless the
+ * watch already reads it. A linked PR is read by its identity alone, even
+ * after its worktree is removed; listing open PRs needs the branch's
+ * remotes. Answers are matched to branches by what they are about (the
+ * repository and PR number, or the repository and branch), so a late answer
+ * for a PR the branch no longer links changes nothing.
  */
 
 /** Local-only probe of a shown branch's remote-tracking ref, to see a push. */
@@ -192,14 +194,19 @@ function listRequests(
 
 /**
  * Everything about the branch: its linked PR in any state, and its open PRs
- * unless it was unlinked. Nothing until its GitHub remotes are known.
+ * unless it was unlinked. Nothing until the worktree is resolved, which may
+ * move the chats to another checkout. The linked PR is then read by its
+ * identity, even when the worktree is gone; open PRs need GitHub remotes.
  */
 function readRequests(state: BranchState): GithubPrPollRequest[] {
   const github = prEntryOf(state.key).github;
-  if (github?.status !== "github") return [];
+  if (!github) return [];
   const pr = state.link?.pr;
-  if (state.link && !pr) return [];
-  return [...(pr ? [prRequest(pr)] : []), ...listRequests(github)];
+  const listed =
+    github.status === "github" && (!state.link || pr)
+      ? listRequests(github)
+      : [];
+  return [...(pr ? [prRequest(pr)] : []), ...listed];
 }
 
 /** A watched branch's reads: polled, or listed only beside other reads. */
@@ -381,6 +388,10 @@ function sync() {
       state.watched &&
       polled.length > 0 &&
       watchedRequests.get(state.key) !== asked;
+    // Leaving the watch on screen (its ticket finished, usually by the
+    // merge), the branch is read once more: a tick may not have seen it.
+    if (!state.watched && onScreen && watchedRequests.has(state.key))
+      readOnce.add(state.key);
     if (state.watched) watchedRequests.set(state.key, asked);
     else watchedRequests.delete(state.key);
     if (state.watched) {
