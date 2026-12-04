@@ -8298,6 +8298,7 @@ version = "0.1.0"
 dependencies = [
  "async-trait",
  "chrono",
+ "hegeltest",
  "log",
  "serde",
  "serde_json",

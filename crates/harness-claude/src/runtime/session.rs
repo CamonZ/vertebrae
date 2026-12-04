@@ -20,11 +20,12 @@ use super::{
         ControlCompletion, dispatch_provider_draft, emit_control_resolution,
         provider_control_input, settle_pending_controls,
     },
+    deadlines::{Expired, Handshake, SessionDeadlines, SessionTimeouts},
     events::{
         canonical_diagnostic_correlation, correlation, emit_diagnostic, emit_runtime_event,
         encode_user_message, trace, write_line,
     },
-    process::{ProcessOutput, reap, spawn_output_readers, wait_then_reap},
+    process::{ProcessOutput, StderrTail, reap, spawn_output_readers, wait_then_reap},
     settings::{PendingSettings, TurnSubmission},
 };
 
@@ -40,8 +41,7 @@ pub(super) async fn run_persistent_process_v2(
     resuming: bool,
     event_sink: Arc<dyn EventSink>,
     control_sink: Arc<dyn ControlSink>,
-    cleanup_timeout: std::time::Duration,
-    initialization_timeout: std::time::Duration,
+    timeouts: SessionTimeouts,
     root_locator_resolver: Option<Arc<dyn ClaudeRootLocatorResolver>>,
     mut confirmed_settings: TurnSettings,
 ) {
@@ -55,15 +55,11 @@ pub(super) async fn run_persistent_process_v2(
     let mut steering: Option<PendingSteering> = None;
     let mut pending_turn: Option<PendingTurn> = None;
     let mut interrupt: Option<PendingInterrupt> = None;
-    let mut interrupt_timer = Box::pin(tokio::time::sleep(initialization_timeout));
     let mut deferred_result = None;
     let mut pending_settings: Option<PendingSettings> = None;
     let mut ready_turn: Option<TurnSubmission> = None;
-    let mut steering_timer = Box::pin(tokio::time::sleep(initialization_timeout));
-    let mut settings_timer = Box::pin(tokio::time::sleep(initialization_timeout));
-    let mut initialization_timer = Box::pin(tokio::time::sleep(initialization_timeout));
-    let mut initialization_timer_armed = false;
-    let mut initialized = false;
+    let mut deadlines = SessionDeadlines::new(timeouts);
+    let mut stderr_tail = StderrTail::default();
     let (control_tx, mut control_rx) = mpsc::unbounded_channel::<ControlCompletion>();
     let mut controls = HashMap::new();
     let mut close_response = None;
@@ -94,28 +90,28 @@ pub(super) async fn run_persistent_process_v2(
 
     'process: loop {
         tokio::select! {
-            _ = &mut initialization_timer, if initialization_timer_armed && !initialized => {
+            expired = deadlines.expired() => {
                 close_status = SessionCloseStatus::Failed;
-                close_error = Some(format!(
-                    "Claude session initialization timed out after {} ms",
-                    initialization_timeout.as_millis()
-                ));
-                break 'process;
-            }
-            _ = &mut steering_timer, if steering.is_some() && pending_turn.is_none() => {
-                close_status = SessionCloseStatus::Failed;
-                close_error = Some("Claude ended the turn without confirming steering delivery".into());
-                break 'process;
-            }
-            _ = &mut interrupt_timer, if interrupt.is_some() => {
-                close_status = SessionCloseStatus::Failed;
-                close_error = Some("Claude did not finish the interrupt handshake".into());
-                requested_stop = true;
-                break 'process;
-            }
-            _ = &mut settings_timer, if pending_settings.is_some() => {
-                close_status = SessionCloseStatus::Failed;
-                close_error = Some("Claude settings acknowledgement timed out; message was not sent. Session closed because applied settings are unknown.".into());
+                match expired {
+                    Expired::Startup => {
+                        close_error = Some(startup_timeout_error(
+                            deadlines.timeouts().initialization,
+                            &stderr_tail,
+                        ));
+                    }
+                    // close_error already says why the process stopped reading.
+                    Expired::Exit => {}
+                    Expired::Handshake(Handshake::Steering) => {
+                        close_error = Some("Claude ended the turn without confirming steering delivery".into());
+                    }
+                    Expired::Handshake(Handshake::Interrupt) => {
+                        close_error = Some("Claude did not finish the interrupt handshake".into());
+                        requested_stop = true;
+                    }
+                    Expired::Handshake(Handshake::Settings) => {
+                        close_error = Some("Claude settings acknowledgement timed out; message was not sent. Session closed because applied settings are unknown.".into());
+                    }
+                }
                 break 'process;
             }
             _ = std::future::ready(()), if ready_turn.is_some() => {
@@ -123,6 +119,9 @@ pub(super) async fn run_persistent_process_v2(
                 let request_turn_id = request.turn_id.to_string();
                 let request_content = request.content.clone();
                 request.settings = TurnSettings::default();
+                // Armed before the write, so the budget covers every moment
+                // the process could have read the turn.
+                deadlines.turn_written();
                 match begin_persistent_turn(
                     &mut stdin,
                     request,
@@ -134,10 +133,6 @@ pub(super) async fn run_persistent_process_v2(
                 .await
                 {
                     Ok(turn) => {
-                        if !initialized {
-                            initialization_timer.as_mut().reset(tokio::time::Instant::now() + initialization_timeout);
-                            initialization_timer_armed = true;
-                        }
                         let initialized_before_send = turn.input_emitted;
                         pending_turn = Some(turn);
                         trace(
@@ -156,7 +151,7 @@ pub(super) async fn run_persistent_process_v2(
                             let _ = response.send(Ok(()));
                         }
                     }
-                    Err(BeginTurnError::StdinClosed(turn, error)) if !initialized => {
+                    Err(BeginTurnError::StdinClosed(turn, error)) if !deadlines.is_initialized() => {
                         // The process stopped reading before it started a
                         // conversation, so it is exiting. Keep reading its
                         // output: its startup failure (for example an
@@ -164,8 +159,7 @@ pub(super) async fn run_persistent_process_v2(
                         close_status = SessionCloseStatus::Failed;
                         close_error = Some(error);
                         pending_turn = Some(turn);
-                        initialization_timer.as_mut().reset(tokio::time::Instant::now() + initialization_timeout);
-                        initialization_timer_armed = true;
+                        deadlines.stdin_closed();
                     }
                     Err(BeginTurnError::StdinClosed(turn, error)) => {
                         let _ = turn.outcome_tx.send(OutcomeState::Failed(error.clone()));
@@ -209,6 +203,7 @@ pub(super) async fn run_persistent_process_v2(
                         ready_turn = Some(pending.submission);
                         continue;
                     }
+                    deadlines.arm(Handshake::Settings);
                     for request in &pending.requests {
                         let line = request.to_string();
                         trace(decoder.context().root_thread_id.as_str(), "settings.request", "harness_to_provider",
@@ -221,7 +216,6 @@ pub(super) async fn run_persistent_process_v2(
                             break 'process;
                         }
                     }
-                    settings_timer.as_mut().reset(tokio::time::Instant::now() + initialization_timeout);
                     pending_settings = Some(pending);
                 }
                 Some(SessionCommand::Steer { turn_id, content, response }) => {
@@ -260,6 +254,7 @@ pub(super) async fn run_persistent_process_v2(
                         continue;
                     }
                     let request_id = uuid::Uuid::new_v4().to_string();
+                    deadlines.arm(Handshake::Interrupt);
                     let frame = serde_json::json!({
                         "type": "control_request",
                         "request_id": request_id,
@@ -272,7 +267,6 @@ pub(super) async fn run_persistent_process_v2(
                         close_error = Some(error);
                         break 'process;
                     }
-                    interrupt_timer.as_mut().reset(tokio::time::Instant::now() + initialization_timeout);
                     interrupt = Some(PendingInterrupt { request_id, response: Some(response) });
                 }
                 Some(SessionCommand::Close { response }) => {
@@ -387,6 +381,7 @@ pub(super) async fn run_persistent_process_v2(
                                     let reason = reply["error"].as_str().unwrap_or("no reason given");
                                     let _ = response.send(Err(format!("Claude rejected interrupt: {reason}")));
                                     interrupt = None;
+                                    deadlines.disarm(Handshake::Interrupt);
                                 }
                             }
                             continue;
@@ -407,6 +402,7 @@ pub(super) async fn run_persistent_process_v2(
                             decoder.context_mut().requested_speed_tier = confirmed_settings.speed_tier;
                             if pending.is_complete() {
                                 ready_turn = pending_settings.take().expect("settings response has an owner").finish();
+                                deadlines.disarm(Handshake::Settings);
                             }
                             continue;
                         }
@@ -415,6 +411,7 @@ pub(super) async fn run_persistent_process_v2(
                         record.as_ref().is_some_and(|record|
                             record["type"] == "user" && record["uuid"].as_str() == Some(&steer.id))
                     }) && let Some(steer) = steering.take() {
+                        deadlines.disarm(Handshake::Steering);
                         let turn_id = match accept_steering(&steer, &mut pending_turn, &mut decoder, &sequenced).await {
                             Ok(turn_id) => turn_id,
                             Err(error) => {
@@ -432,9 +429,14 @@ pub(super) async fn run_persistent_process_v2(
                         let mut saw_root_declaration = false;
                         for mut draft in drafts {
                             saw_root_declaration |= matches!(&draft.payload, HarnessEventPayloadV1::ThreadDeclared(declaration) if declaration.kind == ThreadKind::Root);
-                            if draft.stream_id == stream_id
+                            let interrupted = draft.stream_id == stream_id
+                                && matches!(draft.payload, HarnessEventPayloadV1::TurnFinished(_))
+                                && interrupt.take().is_some();
+                            if interrupted {
+                                deadlines.disarm(Handshake::Interrupt);
+                            }
+                            if interrupted
                                 && let HarnessEventPayloadV1::TurnFinished(outcome) = &mut draft.payload
-                                && interrupt.take().is_some()
                                 && outcome.status == CompletionStatus::Failed
                             {
                                 outcome.status = CompletionStatus::Interrupted;
@@ -482,7 +484,7 @@ pub(super) async fn run_persistent_process_v2(
                                 close_error = Some(error.to_string());
                                 break 'process;
                             }
-                            if !initialized
+                            if !deadlines.is_initialized()
                                 && let Some((_, outcome)) = &terminal
                                 && outcome.status == CompletionStatus::Failed
                             {
@@ -494,8 +496,7 @@ pub(super) async fn run_persistent_process_v2(
                                 startup_error = Some(error);
                             }
                             if saw_root_declaration {
-                                initialized = true;
-                                initialization_timer_armed = false;
+                                deadlines.initialized();
                                 if let Some(turn) = pending_turn.as_mut()
                                     && !turn.input_emitted
                                     && let Err(error) = emit_pending_turn_input(turn, &decoder, &sequenced).await
@@ -528,6 +529,12 @@ pub(super) async fn run_persistent_process_v2(
                                 if let Some(response) = turn.response.take() {
                                     let _ = response.send(Ok(()));
                                 }
+                                // Unechoed steering must now arrive as a
+                                // follow-up. Armed before the turn settles, so
+                                // the budget covers every moment after it ends.
+                                if steering.is_some() {
+                                    deadlines.arm(Handshake::Steering);
+                                }
                                 let _ = settle_turn(
                                     &sequenced,
                                     turn,
@@ -536,9 +543,6 @@ pub(super) async fn run_persistent_process_v2(
                                 )
                                 .await;
                                 decoder.context_mut().turn_id = None;
-                                if steering.is_some() {
-                                    steering_timer.as_mut().reset(tokio::time::Instant::now() + initialization_timeout);
-                                }
                                 trace(
                                     decoder.context().root_thread_id.as_str(),
                                     "turn.settled",
@@ -618,6 +622,7 @@ pub(super) async fn run_persistent_process_v2(
                     }
                 },
                 Some(ProcessOutput::Stderr(line)) => {
+                    stderr_tail.push(&line);
                     trace(
                         decoder.context().root_thread_id.as_str(),
                         "stderr",
@@ -729,7 +734,7 @@ pub(super) async fn run_persistent_process_v2(
         ));
     }
     if let Some(mut turn) = pending_turn.take() {
-        let was_initialized = initialized;
+        let was_initialized = deadlines.is_initialized();
         if was_initialized
             && !turn.input_emitted
             && let Err(error) = emit_pending_turn_input(&mut turn, &decoder, &sequenced).await
@@ -778,9 +783,9 @@ pub(super) async fn run_persistent_process_v2(
         }
     }
     let (status, forced) = if requested_stop {
-        (reap(&mut child, cleanup_timeout).await, true)
+        (reap(&mut child, timeouts.cleanup).await, true)
     } else {
-        wait_then_reap(&mut child, cleanup_timeout).await
+        wait_then_reap(&mut child, timeouts.cleanup).await
     };
     if !forced
         && let Some(status) = status
@@ -822,6 +827,17 @@ pub(super) async fn run_persistent_process_v2(
     }
     if let Some(response) = close_response {
         let _ = response.send(Ok(outcome));
+    }
+}
+
+fn startup_timeout_error(budget: std::time::Duration, stderr: &StderrTail) -> String {
+    let waited = format!(
+        "Claude session initialization timed out after {} ms waiting for system/init",
+        budget.as_millis()
+    );
+    match stderr.describe() {
+        Some(recent) => format!("{waited}; recent stderr: {recent}"),
+        None => format!("{waited}; Claude wrote nothing to stderr"),
     }
 }
 

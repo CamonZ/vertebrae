@@ -187,9 +187,15 @@ pub struct ClaudeProviderConfig {
     pub permission_prompt_tool: Option<String>,
     pub mcp_config: Option<Value>,
     pub cleanup_timeout: Duration,
-    /// Maximum time a persistent session waits for Claude's canonical init
-    /// record after its first turn is written.
+    /// Startup watchdog: maximum time a persistent session waits for Claude's
+    /// canonical init record after a turn is written to an uninitialized
+    /// process. Startup can be slow under concurrent load, so this budget is
+    /// independent of `acknowledgement_timeout`.
     pub initialization_timeout: Duration,
+    /// Maximum time Claude has to acknowledge a settings change, confirm
+    /// steering delivery after its turn ends, or finish an interrupt
+    /// handshake on an initialized session.
+    pub acknowledgement_timeout: Duration,
     /// Grace allowed for a one-shot process to exit after its terminal result.
     pub terminal_exit_timeout: Duration,
     /// Surface-owned canonical locator discovery used when real init records
@@ -220,6 +226,7 @@ impl fmt::Debug for ClaudeProviderConfig {
             .field("mcp_config", &self.mcp_config)
             .field("cleanup_timeout", &self.cleanup_timeout)
             .field("initialization_timeout", &self.initialization_timeout)
+            .field("acknowledgement_timeout", &self.acknowledgement_timeout)
             .field("terminal_exit_timeout", &self.terminal_exit_timeout)
             .field(
                 "root_locator_resolver",
@@ -246,7 +253,8 @@ impl Default for ClaudeProviderConfig {
             permission_prompt_tool: None,
             mcp_config: None,
             cleanup_timeout: Duration::from_secs(3),
-            initialization_timeout: Duration::from_secs(10),
+            initialization_timeout: Duration::from_secs(60),
+            acknowledgement_timeout: Duration::from_secs(10),
             terminal_exit_timeout: Duration::from_millis(250),
             root_locator_resolver: None,
         }
