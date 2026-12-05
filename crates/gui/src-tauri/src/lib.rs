@@ -1,6 +1,7 @@
 #![allow(deprecated)]
 
 pub mod commands;
+mod disk;
 pub mod events;
 pub mod helpers;
 pub mod install;
@@ -14,6 +15,7 @@ pub(crate) mod shell_environment;
 pub(crate) mod telemetry;
 pub mod types;
 pub mod update;
+pub mod vertebrae_model;
 pub mod websocket_client;
 pub mod worktree_watch;
 
@@ -259,6 +261,12 @@ fn create_builder() -> Builder {
             install::install_components,
             update::apply_approved_component_update,
             update::relaunch_application,
+            // Vertebrae model download (Settings)
+            vertebrae_model::get_vertebrae_model,
+            vertebrae_model::download_vertebrae_model,
+            vertebrae_model::cancel_vertebrae_model_download,
+            vertebrae_model::delete_vertebrae_model,
+            vertebrae_model::set_vertebrae_model_path,
         ])
         .events(collect_events![
             commands::chat_catalog::ReviewThreadChanged,
@@ -301,6 +309,7 @@ fn create_builder() -> Builder {
             LocalChatBackgroundWorkEvent,
             LocalChatBackgroundRosterEvent,
             LocalChatAnnotationEvent,
+            vertebrae_model::VertebraeModelSnapshot,
         ])
 }
 
@@ -476,6 +485,13 @@ pub fn run() {
             app.manage(local_chat_manager);
             app.manage(annotation_store);
             log::info!("[STARTUP] Local chat session manager initialized");
+
+            match vertebrae_model::VertebraeModel::for_app(app.handle().clone()) {
+                Ok(model) => {
+                    app.manage(model);
+                }
+                Err(error) => log::warn!("[STARTUP] Vertebrae model unavailable: {error}"),
+            }
 
             // Start WebSocket connection to Sacrum for real-time updates
             let socket = if let Some(config) = sacrum_config {

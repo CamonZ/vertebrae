@@ -1993,6 +1993,53 @@ async relaunchApplication() : Promise<Result<null, CommandError>> {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
 }
+},
+async getVertebraeModel() : Promise<Result<VertebraeModelSnapshot, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_vertebrae_model") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Starts only from an explicit click in Settings.
+ */
+async downloadVertebraeModel() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("download_vertebrae_model") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async cancelVertebraeModelDownload() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("cancel_vertebrae_model_download") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async deleteVertebraeModel() : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_vertebrae_model") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Use the model files in `path`, or the download when `path` is empty.
+ * Choosing the same folder again checks it again.
+ */
+async setVertebraeModelPath(path: string | null) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("set_vertebrae_model_path", { path }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
 }
 }
 
@@ -2036,6 +2083,7 @@ taskChangedEvent: TaskChangedEvent,
 taskRunChangedEvent: TaskRunChangedEvent,
 taskRunStepChangedEvent: TaskRunStepChangedEvent,
 taskStepChangedEvent: TaskStepChangedEvent,
+vertebraeModelSnapshot: VertebraeModelSnapshot,
 workflowChangedEvent: WorkflowChangedEvent,
 workflowTransitionChangedEvent: WorkflowTransitionChangedEvent,
 worktreeChangedEvent: WorktreeChangedEvent
@@ -2076,6 +2124,7 @@ taskChangedEvent: "task-changed-event",
 taskRunChangedEvent: "task-run-changed-event",
 taskRunStepChangedEvent: "task-run-step-changed-event",
 taskStepChangedEvent: "task-step-changed-event",
+vertebraeModelSnapshot: "vertebrae-model-snapshot",
 workflowChangedEvent: "workflow-changed-event",
 workflowTransitionChangedEvent: "workflow-transition-changed-event",
 worktreeChangedEvent: "worktree-changed-event"
@@ -4448,6 +4497,23 @@ export type UpdateTransactionState = "preflight" | "downloading" | "verifying" |
 export type UpdateWorkflowOptions = { workflow_id: string; name: string | null; description: string | null; order: number | null; is_default: boolean | null; kanban_column: string | null; factory_name: string | null; clear_factory_name: boolean }
 export type UserQuestion = { question: string; header: string; options: UserQuestionOption[]; multi_select: boolean }
 export type UserQuestionOption = { label: string; description: string }
+/**
+ * What the user can do now.
+ */
+export type VertebraeModelAction = "download" | "cancel" | "delete" | "choose_path"
+/**
+ * The model section's state, emitted whenever it changes.
+ */
+export type VertebraeModelSnapshot = { status: VertebraeModelStatus; local_path: string | null; actions: VertebraeModelAction[]; size_bytes: number }
+/**
+ * Where a ready model's files are.
+ */
+export type VertebraeModelSource = "download" | "local_path"
+export type VertebraeModelStatus = { state: "not_downloaded" } | { state: "downloading"; downloaded_bytes: number; total_bytes: number } |
+/**
+ * Checking the files on disk against their checksums.
+ */
+{ state: "checking" } | { state: "ready"; directory: string; source: VertebraeModelSource } | { state: "failed"; reason: string }
 /**
  * Config of a `wait_children` step.
  */

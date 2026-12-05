@@ -10,9 +10,7 @@ use std::time::Duration;
 
 use base64::Engine;
 use ed25519_dalek::{Signature, Verifier, VerifyingKey};
-use fs2::available_space;
 use serde::{Deserialize, Serialize};
-use sha2::{Digest, Sha256};
 use tauri::{AppHandle, Emitter};
 use tauri_plugin_updater::UpdaterExt;
 use url::Url;
@@ -22,6 +20,7 @@ use vertebrae_installer::{
 };
 
 use crate::commands::CommandError;
+use crate::disk::sha256_hex;
 
 const COMPONENT_MANIFEST_BASE: &str =
     "https://github.com/CamonZ/vertebrae/releases/download/channel-";
@@ -546,7 +545,7 @@ fn validate_preflight(
         + gui.size;
     let root = data_dir().map_err(|error| update_error(error.to_string()))?;
     fs::create_dir_all(&root).map_err(|error| update_error(error.to_string()))?;
-    if available_space(&root).map_err(|error| update_error(error.to_string()))?
+    if crate::disk::available_space(&root).map_err(|error| update_error(error.to_string()))?
         < total_size + MIN_FREE_SPACE
     {
         return Err(update_error(
@@ -579,7 +578,7 @@ fn verify_artifact(
             "Artifact '{component}' size does not match the signed manifest"
         )));
     }
-    let digest = hex_digest(bytes);
+    let digest = sha256_hex(bytes);
     if digest != artifact.sha256.to_ascii_lowercase() {
         return Err(update_error(format!(
             "Artifact '{component}' SHA-256 verification failed"
@@ -640,13 +639,6 @@ fn decode_public_key(value: &str) -> Result<[u8; 32], CommandError> {
     };
     key.try_into()
         .map_err(|_| update_error("Component public key must contain 32 Ed25519 bytes"))
-}
-
-fn hex_digest(bytes: &[u8]) -> String {
-    Sha256::digest(bytes)
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
 }
 
 fn is_managed_or_absent(component: &str) -> Result<bool, CommandError> {
@@ -1005,7 +997,7 @@ mod tests {
                 build: "build-7".to_string(),
                 target: TARGET_TRIPLE.to_string(),
                 url: format!("https://example.test/{}", spec.manifest_key),
-                sha256: hex_digest(bytes),
+                sha256: sha256_hex(bytes),
                 size: bytes.len() as u64,
                 signature: String::new(),
                 public_key: public_key.clone(),
