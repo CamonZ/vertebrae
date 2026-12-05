@@ -77,6 +77,12 @@
   }
 }
 
+/* Full-size thinking line: tall enough for the secondary text size (it
+   follows --text-scale) plus room for the shader's glow. */
+.thinking-indicator__line {
+  height: calc(var(--text-secondary) * 1.75);
+}
+
 /* Futuristic waiting-state matrix: a soft accent-color wave through radial rings. */
 /* min 18px to sit in icon slots; grows to the 40px compact thinking line */
 .thinking-indicator--compact {

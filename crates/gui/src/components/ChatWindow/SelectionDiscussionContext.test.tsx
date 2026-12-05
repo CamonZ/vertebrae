@@ -456,7 +456,7 @@ it("cancels during creation and interrupts only the first turn of a runtime that
   fireEvent.click(screen.getByText("Cancel response"));
 
   // Nothing to interrupt until the process exists.
-  expect(screen.getByText("Stopping...")).toBeInTheDocument();
+  expect(screen.getByText("Stopping…")).toBeInTheDocument();
   expect(commands.interruptLocalChatTurn).not.toHaveBeenCalled();
 
   await act(async () => complete({ status: "ok", data: null }));
@@ -506,7 +506,7 @@ it("cancel interrupts the in-flight turn of a live session without closing it", 
     turnIds.get(id)
   );
   expect(commands.closeLocalChatSession).not.toHaveBeenCalled();
-  expect(screen.getByText("Stopping...")).toBeInTheDocument();
+  expect(screen.getByText("Stopping…")).toBeInTheDocument();
 
   // Output the provider produced before it stopped stays, as in the main chat.
   text("interrupted tail");

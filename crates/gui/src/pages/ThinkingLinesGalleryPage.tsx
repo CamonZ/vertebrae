@@ -242,7 +242,8 @@ function VariantRow({
               speed={speed}
               paused={paused}
               text={phrase}
-              style={{ height: 10 }}
+              fit={false}
+              style={{ width: 40, height: 10 }}
             />
           </span>
         </div>

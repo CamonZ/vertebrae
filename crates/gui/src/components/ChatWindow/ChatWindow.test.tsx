@@ -2516,7 +2516,7 @@ describe("ChatWindow", () => {
       phase: "stopping",
     });
     expect(stop).toBeDisabled();
-    expect(screen.getByText("Stopping...")).toBeInTheDocument();
+    expect(screen.getByText("Stopping…")).toBeInTheDocument();
 
     await act(async () => resolveClose({ status: "ok", data: null }));
     await waitFor(() => {
@@ -2895,7 +2895,7 @@ describe("ChatWindow", () => {
       const stop = screen.getByTestId("local-chat-stop-generation");
       const expectTurnActive = () => {
         expect(stop).toBeEnabled();
-        expect(screen.getByText("Thinking...")).toBeInTheDocument();
+        expect(screen.getByText("Thinking…")).toBeInTheDocument();
       };
       if (harness === "claude") expect(stop).toBeDisabled();
       else expectTurnActive();
@@ -3017,7 +3017,7 @@ describe("ChatWindow", () => {
       });
 
       expect(stop).not.toBeInTheDocument();
-      expect(screen.queryByText("Thinking...")).not.toBeInTheDocument();
+      expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
       expect(useChatStore.getState().sessions["test-session"]).toMatchObject({
         backendSessionId,
         activeTurn: null,
@@ -3054,7 +3054,7 @@ describe("ChatWindow", () => {
     });
     render(<ChatWindow sessionId="test-session" />);
 
-    expect(screen.getByText("Thinking...")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
     act(() => {
       routeLocalChatSessionEndEvent({
         backend_session_id: backendSessionId,
@@ -3072,7 +3072,7 @@ describe("ChatWindow", () => {
       });
     });
 
-    expect(screen.queryByText("Thinking...")).not.toBeInTheDocument();
+    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("local-chat-stop-generation")
     ).not.toBeInTheDocument();
@@ -3117,7 +3117,7 @@ describe("ChatWindow", () => {
       ).toBe(true);
     });
 
-    expect(screen.queryByText("Thinking...")).not.toBeInTheDocument();
+    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
     expect(
       screen.queryByTestId("local-chat-stop-generation")
     ).not.toBeInTheDocument();
@@ -3641,7 +3641,7 @@ describe("ChatWindow", () => {
 
     render(<ChatWindow sessionId="test-session" />);
 
-    expect(screen.getByText("Thinking...")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 
   it("keeps showing thinking while streaming before the first text delta", () => {
@@ -3669,7 +3669,7 @@ describe("ChatWindow", () => {
 
     render(<ChatWindow sessionId="test-session" />);
 
-    expect(screen.getByText("Thinking...")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 
   it("keeps showing activity after an assistant snapshot", () => {
@@ -3702,7 +3702,7 @@ describe("ChatWindow", () => {
 
     render(<ChatWindow sessionId="test-session" />);
 
-    expect(screen.getByText("Thinking...")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 
   it("does not show thinking indicator when session is not active", () => {
@@ -3724,7 +3724,7 @@ describe("ChatWindow", () => {
 
     render(<ChatWindow sessionId="test-session" />);
 
-    expect(screen.queryByText("Thinking...")).not.toBeInTheDocument();
+    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
   });
 
   it("shows the running dot only while the chat is working", () => {
@@ -3947,7 +3947,7 @@ describe("ChatWindow", () => {
       screen.getByPlaceholderText("Type a message to queue...")
     ).toBeEnabled();
     expect(screen.getByTitle("Queue message")).toBeDisabled();
-    expect(screen.getByText("Thinking...")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 
   it("keeps composer available for queued input while streaming", () => {
@@ -3979,7 +3979,7 @@ describe("ChatWindow", () => {
       screen.getByPlaceholderText("Type a message to queue...")
     ).toBeEnabled();
     expect(screen.getByText("Streaming now")).toBeInTheDocument();
-    expect(screen.getByText("Thinking...")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 
   it.each(["Control+click", "Control+Enter"])(
