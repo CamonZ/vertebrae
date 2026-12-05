@@ -93,6 +93,7 @@ import {
 } from "../utils/localChatDefaults";
 import { useShellHeader } from "../hooks/useShellHeader";
 import { SettingsNavTree } from "../components/settings/SettingsNavTree";
+import { VertebraeModelSettings } from "../components/settings/vertebraeModel/VertebraeModelSettings";
 
 function modelLabel(
   info: LocalChatHarnessInfo,
@@ -2571,6 +2572,7 @@ export function SettingsPage({
               onBusy={setConfigBusy}
             />
           )}
+          {activeSection === "providers" && <VertebraeModelSettings />}
           <Modal
             open={pendingSection !== null}
             onClose={() => setPendingSection(null)}
