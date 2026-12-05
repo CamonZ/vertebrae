@@ -438,3 +438,81 @@ test("a launch asked for again keeps its id; a changed one gets another", async 
   expect(ids[2]).not.toBe(ids[0]);
   expect(takeStandbyId("chat-here")).toBe(ids[2]);
 });
+
+test.each(["accepted", "declined", "rejected"] as const)(
+  "a replacement that is %s retires the previous standby",
+  async (outcome) => {
+    openChats();
+    useChatStandbyStore.getState().reset();
+    vi.clearAllMocks();
+    let standing: string | undefined;
+    const answers: Array<() => void> = [];
+    mocked.prewarmLocalChatSession.mockImplementation(
+      ({ backend_session_id: id, model_id: model }) =>
+        new Promise((resolve, reject) => {
+          answers.push(() => {
+            if (model === "model-a" || outcome === "accepted") {
+              standing = id;
+              resolve({ status: "ok", data: true });
+            } else if (outcome === "declined") {
+              resolve({ status: "ok", data: false });
+            } else {
+              reject(new Error("Prewarm failed"));
+            }
+          });
+        })
+    );
+    mocked.releaseLocalChatStandby.mockImplementation(async () => {
+      standing = undefined;
+      return { status: "ok", data: null };
+    });
+
+    const first = standBy("chat-here");
+    answers[0]();
+    await first;
+    const previous = standing;
+    expect(previous).toBeDefined();
+
+    patch("chat-here", { selectedModelId: "model-b" });
+    later();
+    const replacement = standBy("chat-here");
+    answers[1]();
+    await replacement;
+
+    const [launch] = mocked.prewarmLocalChatSession.mock.calls[1];
+    expect(launch.model_id).toBe("model-b");
+    expect(launch.backend_session_id).not.toBe(previous);
+    expect(standing).toBe(
+      outcome === "accepted" ? launch.backend_session_id : undefined
+    );
+    expect(takeStandbyId("chat-here")).toBe(standing);
+  }
+);
+
+test("a stale prewarm decline leaves the newer standby reserved", async () => {
+  openChats();
+  useChatStandbyStore.getState().reset();
+  vi.clearAllMocks();
+  let decline: () => void = () => {
+    throw new Error("The first prewarm was not requested");
+  };
+  mocked.prewarmLocalChatSession
+    .mockImplementationOnce(
+      () =>
+        new Promise((resolve) => {
+          decline = () => resolve({ status: "ok", data: false });
+        })
+    )
+    .mockResolvedValueOnce({ status: "ok", data: true });
+
+  const first = standBy("chat-here");
+  patch("chat-here", { selectedModelId: "model-b" });
+  later();
+  await standBy("chat-here");
+  decline();
+  await first;
+
+  const [latest] = mocked.prewarmLocalChatSession.mock.calls[1];
+  expect(mocked.releaseLocalChatStandby).not.toHaveBeenCalled();
+  expect(takeStandbyId("chat-here")).toBe(latest.backend_session_id);
+});

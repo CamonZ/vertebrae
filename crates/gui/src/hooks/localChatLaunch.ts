@@ -80,7 +80,7 @@ export function sessionLaunchKey(session: ChatSession): string {
 export async function standBy(sessionId: string): Promise<void> {
   const session = useChatStore.getState().sessions[sessionId];
   // A gate chat binds its waiting execution when it starts.
-  if (!session || session.gate) return;
+  if (!session || session.gate || session.backendSessionId) return;
   const standbys = useChatStandbyStore.getState();
   const launch = sessionLaunchKey(session);
   const held = standbys.reserved[sessionId];
@@ -90,42 +90,42 @@ export async function standBy(sessionId: string): Promise<void> {
     held?.launch === launch
       ? held.backendSessionId
       : newBackendSessionId(sessionId);
-  standbys.reserve(sessionId, { backendSessionId, launch });
+  const reservation = { backendSessionId, launch };
+  standbys.reserve(sessionId, reservation);
   const reserved = () =>
-    useChatStandbyStore.getState().reserved[sessionId]?.backendSessionId;
+    useChatStandbyStore.getState().reserved[sessionId];
 
-  const projectPath =
-    knownWorkingDir(session) === null ? await currentProjectPath() : null;
-  // Sent, released, or its project left while the path was looked up. The
-  // launch is read again: lookups of two requests may answer out of order.
-  const current = useChatStore.getState().sessions[sessionId];
-  if (!current || reserved() !== backendSessionId) return;
-  standbys.reserve(sessionId, {
-    backendSessionId,
-    launch: sessionLaunchKey(current),
-  });
+  const workingDir = knownWorkingDir(session);
+  let projectPath: string | null = null;
+  try {
+    if (workingDir === null) projectPath = await currentProjectPath();
+  } catch {
+    if (reserved() === reservation) releaseStandby(sessionId);
+    return;
+  }
+
+  // A send, release, or newer request can retire this lookup.
+  if (reserved() !== reservation) return;
   const stands = await commands
     .prewarmLocalChatSession(
-      sessionLaunchInput(
-        current,
-        backendSessionId,
-        knownWorkingDir(current) ?? projectPath
-      )
+      sessionLaunchInput(session, backendSessionId, workingDir ?? projectPath)
     )
     .then(
       (result) => result.status === "ok" && result.data,
       () => false
     );
-  // Released, or its project left, while it started: nothing will take it.
-  // A send that took it made it the chat's session; a newer reservation
-  // replaces it in the backend.
-  if (
+  // A decline can happen before the pool sees the new launch, leaving the
+  // previous standby in place. Only the current request may give it up.
+  if (!stands && reserved() === reservation) {
+    releaseStandby(sessionId);
+  } else if (
     stands &&
     reserved() === undefined &&
     useChatStore.getState().sessions[sessionId]?.backendSessionId !==
       backendSessionId
   ) {
-    void commands.releaseLocalChatStandby(sessionId);
+    // Released, or its project left, while it started.
+    await releaseBackendStandby(sessionId);
   }
 }
 
@@ -141,6 +141,17 @@ export function takeStandbyId(sessionId: string): string | undefined {
 /** Gives up `sessionId`'s standby when no send will take it. */
 export function releaseStandby(sessionId: string): void {
   if (takeStandbyId(sessionId) !== undefined) {
-    void commands.releaseLocalChatStandby(sessionId);
+    void releaseBackendStandby(sessionId);
+  }
+}
+
+async function releaseBackendStandby(sessionId: string): Promise<void> {
+  try {
+    const result = await commands.releaseLocalChatStandby(sessionId);
+    if (result.status === "error") {
+      console.warn("Could not release chat standby", result.error);
+    }
+  } catch (error) {
+    console.warn("Could not release chat standby", error);
   }
 }
