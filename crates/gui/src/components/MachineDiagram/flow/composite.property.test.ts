@@ -284,17 +284,89 @@ async function writesLanded(count: () => number, expected: number) {
 function picture(d: DiagramTimeline, region: string) {
   const g = d.regions.find((r) => r.id === region)!;
   const own = new Set(g.parts);
-  const rel = ([x, y]: readonly number[]) =>
-    [+(x - g.x).toFixed(2), +(y - g.y).toFixed(2)] as const;
-  return JSON.stringify({
-    parts: d.parts
+  const rel = ([x, y]: readonly number[]) => [x - g.x, y - g.y] as const;
+  return [
+    ...d.parts
       .filter((p) => own.has(p.id))
-      .map((p) => [p.id, rel([p.position.x, p.position.y])]),
-    rails: d.rails
+      .map((p) => ({ id: p.id, points: [rel([p.position.x, p.position.y])] })),
+    ...d.rails
       .filter((r) => own.has(r.from.part) && own.has(r.to.part))
-      .map((r) => [r.id, r.points.map(rel)]),
-  });
+      .map((r) => ({ id: r.id, points: r.points.map(rel) })),
+  ];
 }
+
+function samePicture(
+  before: DiagramTimeline,
+  after: DiagramTimeline,
+  region: string
+): boolean {
+  const original = picture(before, region);
+  const edited = picture(after, region);
+  // Translating the whole region can perturb the low bits of a coordinate.
+  // Decimal rounding splits equal geometry on either side of a rounding tie.
+  const tolerance = 1e-8;
+  return (
+    original.length === edited.length &&
+    original.every(({ id, points }, i) => {
+      const next = edited[i];
+      return (
+        id === next.id &&
+        points.length === next.points.length &&
+        points.every(
+          ([x, y], j) =>
+            Math.abs(x - next.points[j][0]) <= tolerance &&
+            Math.abs(y - next.points[j][1]) <= tolerance
+        )
+      );
+    })
+  );
+}
+
+/** Add a step before the edited workflow's finish. */
+function withAddedStep(summary: PipelineSummary, edited: number): PipelineSummary {
+  const wf = summary.workflows[edited];
+  const added = step(`${wf.id}x`, "execute", wf.workflow_steps.length);
+  return {
+    workflows: summary.workflows.map((w, i) =>
+      i === edited
+        ? {
+            ...w,
+            workflow_steps: [
+              ...w.workflow_steps.map((s, k) =>
+                k === w.workflow_steps.length - 2
+                  ? { ...s, transitions_to: [...s.transitions_to, added.id] }
+                  : s
+              ),
+              { ...added, workflow_id: w.id },
+            ],
+          }
+        : w
+    ),
+  };
+}
+
+test("a sibling translation preserves an inner rail at a rounding tie", async () => {
+  // The saved Hegel example placed a w1 bend at relative y ≈ 360.575.
+  const targets = [[1, 3], [2, 4], [3, 1], [4], [5, 0], [6, 0], []];
+  const middle = workflow(
+    "w1",
+    targets.map((destinations, i) => ({
+      ...step(`w1${i}`, i === 1 || i === 6 ? "finish" : "llm_inference", i),
+      transitions_to: destinations.map((target) => `w1${target}`),
+    }))
+  );
+  const summary = {
+    workflows: [
+      workflow("w0", [step("w00", "finish", 0)]),
+      middle,
+      workflow("w2", [step("w20", "finish", 0)]),
+    ],
+  };
+  const before = await laidOut(specOf(summary), false);
+  const after = await laidOut(specOf(withAddedStep(summary, 0)), false);
+  const region = before.d.regions.find((g) => g.label === "w1")!;
+  check(samePicture(before.d, after.d, region.id), "w1 changed inside");
+});
 
 test(
   "composed factories keep every layout promise",
@@ -334,29 +406,8 @@ test(
         // Every workflow and the composition.
         await writesLanded(() => writes, summary.workflows.length + 1);
 
-        // Add a step before the edited workflow's finish.
         const wf = summary.workflows[edited];
-        const added = step(`${wf.id}x`, "execute", wf.workflow_steps.length);
-        const next: PipelineSummary = {
-          workflows: summary.workflows.map((w, i) =>
-            i === edited
-              ? {
-                  ...w,
-                  workflow_steps: [
-                    ...w.workflow_steps.map((s, k) =>
-                      k === w.workflow_steps.length - 2
-                        ? {
-                            ...s,
-                            transitions_to: [...s.transitions_to, added.id],
-                          }
-                        : s
-                    ),
-                    { ...added, workflow_id: w.id },
-                  ],
-                }
-              : w
-          ),
-        };
+        const next = withAddedStep(summary, edited);
         resetLayoutCache();
         writes = 0;
         const after = await laidOut(specOf(next));
@@ -368,7 +419,7 @@ test(
         for (const g of before.d.regions) {
           if (g.label === wf.name) continue;
           check(
-            picture(before.d, g.id) === picture(after.d, g.id),
+            samePicture(before.d, after.d, g.id),
             `workflow ${g.label} changed inside when ${wf.name} was edited`
           );
         }
