@@ -54,6 +54,10 @@ jobs:
             rust-checks-v2-${{ runner.arch }}-ef33ca07-${{ hashFiles('rust-toolchain.toml', '.cargo/config*') }}-${{ hashFiles('Cargo.lock') }}-
             ${{ github.event_name == 'pull_request' && format('rust-checks-v2-{0}-ef33ca07-{1}-', runner.arch, hashFiles('rust-toolchain.toml', '.cargo/config*')) || '' }}
 
+      # The pinned GUI runner predates the in-process llama.cpp dependency.
+      - name: Install native scoring build dependencies
+        run: apt-get update -qq && apt-get install -y --no-install-recommends build-essential cmake libclang-dev
+
       - name: Allow the unprivileged build user to write build outputs
         run: chown -R podmantest:podmantest "$GITHUB_WORKSPACE" "$CARGO_HOME"
 
