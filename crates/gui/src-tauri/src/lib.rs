@@ -317,6 +317,7 @@ fn create_builder() -> Builder {
 pub fn run() {
     let builder = create_builder();
     let tauri_app_builder = tauri::Builder::default()
+        .manage(vertebrae_code_scoring::Scorer::default())
         .manage(worktree_watch::WorktreeWatches::default())
         .manage(commands::chat_catalog::ReviewThreadObservations::default())
         .manage(commands::ReviewThreadsCache::default())

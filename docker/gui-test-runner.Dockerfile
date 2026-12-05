@@ -22,6 +22,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     librsvg2-dev \
     libssl-dev \
     pkg-config \
+    build-essential cmake libclang-dev \
     # Headless display
     xvfb \
     xauth \
