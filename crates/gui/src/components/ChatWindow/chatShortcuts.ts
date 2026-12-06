@@ -300,6 +300,7 @@ export function shortcutTooltip(
 
 /** Changes actions that live in the ⌘K palette rather than on single keys. */
 export const CHANGES_COMMANDS = {
+  blockLabels: "Toggle block labels",
   showPrChanges: "Show PR changes",
   showWorktreeChanges: "Show worktree changes",
   base: "Choose base",
@@ -381,6 +382,7 @@ export const DIFF_COMMENT_KEYS = ["c", "Enter"] as const;
 export const DISCUSSION_OPEN_KEY = "o";
 
 /** Changes: open or close the Review rail of the linked PR's threads. */
+export const CHANGES_LABELS_KEY = "m";
 export const CHANGES_REVIEW_KEY = "r";
 
 /** Changes: previous and next GitHub thread, by physical key ([ and ]). */

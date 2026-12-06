@@ -9,6 +9,8 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
+import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
+import { CHANGES_COMMANDS } from "./chatShortcuts";
 import { WorktreeChanges } from "./WorktreeChanges";
 import {
   commands,
@@ -596,6 +598,7 @@ test.each(["diff", "hunk"] as const)(
           path,
           kind,
           line,
+          end_line: line,
           scores: {
             gguf_sha256: "model",
             ui_hidden_probes: ["hidden"],
@@ -656,3 +659,58 @@ test.each(["diff", "hunk"] as const)(
     }
   }
 );
+
+test("the labels shortcut follows score availability and remembers its choice without rescoring", async () => {
+  model.ready = true;
+  const start = vi.mocked(commands.startComparisonScoring);
+  start.mockClear();
+  localStorage.removeItem("changes-block-labels");
+  try {
+    const view = render(
+      <WorktreeChanges sessionId="chat" worktreePath="/worktree" />
+    );
+    await waitFor(() => expect(start).toHaveBeenCalled());
+    expect(screen.queryByRole("button", { name: /Block labels/ })).toBeNull();
+    const paletteToggle = () =>
+      focusedPaletteScopes(
+        screen.getByRole("radiogroup", { name: "Read changes as" })
+      )
+        .contexts.find((scope) => scope.id === "changes")
+        ?.items.find((item) => item.label === CHANGES_COMMANDS.blockLabels);
+    expect(paletteToggle()).toBeUndefined();
+    const calls = start.mock.calls.length;
+    const score: ComparisonScore = {
+      kind: "block",
+      line: 1,
+      end_line: 2,
+      path: "src/a.ts",
+      scores: {
+        gguf_sha256: "model",
+        heads: { block_form: { loop: 1 } },
+        ui_hidden_probes: [],
+      },
+    };
+    act(() => start.mock.lastCall![4].onmessage(score));
+    const button = screen.getByRole("button", { name: /Block labels/ });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    fireEvent.keyDown(button, { key: "m" });
+    expect(button).toHaveAttribute("aria-pressed", "false");
+    const toggle = paletteToggle();
+    expect(toggle).toBeDefined();
+    await act(async () => {
+      await toggle!.run();
+    });
+    expect(button).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(button);
+    expect(start.mock.calls).toHaveLength(calls);
+    view.unmount();
+    render(<WorktreeChanges sessionId="chat" worktreePath="/worktree" />);
+    await waitFor(() => expect(start.mock.calls.length).toBeGreaterThan(calls));
+    act(() => start.mock.lastCall![4].onmessage(score));
+    expect(
+      screen.getByRole("button", { name: /Block labels/ })
+    ).toHaveAttribute("aria-pressed", "false");
+  } finally {
+    localStorage.removeItem("changes-block-labels");
+  }
+});

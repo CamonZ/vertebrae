@@ -1,14 +1,10 @@
 import { useContext } from "react";
-import type { Scores } from "../../../../bindings";
-import { ComparisonScores } from "../comparisonScores";
+import {
+  ComparisonScores,
+  rankedPredictions,
+  visibleSignals,
+} from "../comparisonScores";
 import { stepLines, type WalkStep } from "./walkSteps";
-
-function ranked(head: Scores["heads"][string]) {
-  return Object.entries(head ?? {})
-    .filter((entry): entry is [string, number] => entry[1] !== undefined)
-    .sort((a, b) => b[1] - a[1])
-    .map(([label]) => label);
-}
 
 export function HunkRead({ step }: { step: WalkStep }) {
   const scores = useContext(ComparisonScores);
@@ -21,15 +17,16 @@ export function HunkRead({ step }: { step: WalkStep }) {
   const diff = scores.find(
     (s) => s.kind === "diff" && s.path === step.path
   )?.scores;
-  const [doing, runnerUp] = ranked(hunk?.hunk_doing);
-  const [importance] = ranked(hunk?.hunk_importance);
+  const [doing, runnerUp] = rankedPredictions(hunk?.hunk_doing).map(
+    ([name]) => name
+  );
+  const [importance] = rankedPredictions(hunk?.hunk_importance).map(
+    ([name]) => name
+  );
   const filled = ["low", "medium", "high"].indexOf(importance) + 1;
-  const signals = Object.entries(diff?.heads.aposd_diff ?? {})
-    .filter(
-      ([name, p]) =>
-        p !== undefined && p >= 0.5 && !diff?.ui_hidden_probes.includes(name)
-    )
-    .map(([name]) => name.replace(/^s\d+_\d+_diff_/, "").replace(/_/g, " "));
+  const signals = visibleSignals(diff, "aposd_diff").map((name) =>
+    name.replace(/^s\d+_\d+_diff_/, "").replace(/_/g, " ")
+  );
 
   if (!doing && !filled && !signals.length) return null;
   return (

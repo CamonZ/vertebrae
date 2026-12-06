@@ -78,12 +78,14 @@ pub struct ComparisonScore {
     path: String,
     kind: ComparisonScoreKind,
     line: u32,
+    end_line: u32,
     scores: Scores,
 }
 
 struct Candidate {
     kind: ComparisonScoreKind,
     line: u32,
+    end_line: u32,
     unit: Unit,
 }
 
@@ -124,7 +126,14 @@ fn units_for_sides(
         _ => &[],
     };
     let mut units = Vec::new();
-    let mut push = |kind, line, unit| units.push(Candidate { kind, line, unit });
+    let mut push = |kind, line, end_line, unit| {
+        units.push(Candidate {
+            kind,
+            line,
+            end_line,
+            unit,
+        })
+    };
     let patches = if file.pieces.is_empty() {
         std::slice::from_ref(&file.patch)
     } else {
@@ -147,6 +156,7 @@ fn units_for_sides(
                 push(
                     ComparisonScoreKind::Hunk,
                     if new.is_some() { new_line } else { old_line },
+                    new.or(old).map_or(old_line, |span| span.end),
                     Unit::hunk(
                         title.into(),
                         path,
@@ -167,6 +177,7 @@ fn units_for_sides(
     push(
         ComparisonScoreKind::Diff,
         1,
+        after.lines().count().max(1) as u32,
         Unit::Diff {
             after: after.clone(),
             diff: file.patch.clone(),
@@ -181,7 +192,12 @@ fn units_for_sides(
         };
         for span in code_blocks(path, &after).unwrap_or_default() {
             if let Some(code) = slice(span) {
-                push(ComparisonScoreKind::Block, span.start, Unit::Block(code));
+                push(
+                    ComparisonScoreKind::Block,
+                    span.start,
+                    span.end,
+                    Unit::Block(code),
+                );
             }
         }
         let snapshot: MemorySnapshot = [(path.clone(), after.clone())].into_iter().collect();
@@ -196,13 +212,19 @@ fn units_for_sides(
                         push(
                             ComparisonScoreKind::Function,
                             symbol.span.start,
+                            symbol.span.end,
                             Unit::Function(code),
                         );
                     }
                 }
             }
         }
-        push(ComparisonScoreKind::File, 1, Unit::File(after));
+        push(
+            ComparisonScoreKind::File,
+            1,
+            after.lines().count().max(1) as u32,
+            Unit::File(after),
+        );
     }
     units
 }
@@ -331,6 +353,7 @@ impl ComparisonJob {
                             path: path.clone(),
                             kind,
                             line,
+                            end_line: candidate.end_line,
                             scores,
                         })
                         .map_err(|e| e.to_string())?;
@@ -382,6 +405,7 @@ fn send(
             path: path.into(),
             kind: candidate.kind,
             line: candidate.line,
+            end_line: candidate.end_line,
             scores,
         })
         .map_err(|e| e.to_string())
@@ -535,7 +559,12 @@ mod tests {
         let units = units_for_sides(&file, "Counter", sides);
         let mut actual = Vec::new();
         let mut blocks = 0;
+        let lines: Vec<_> = source.split_inclusive('\n').collect();
         for candidate in units {
+            if let Unit::Block(code) | Unit::Function(code) = &candidate.unit {
+                let displayed = &lines[candidate.line as usize - 1..candidate.end_line as usize];
+                assert_eq!(&displayed.concat(), code);
+            }
             match candidate.unit {
                 Unit::Function(code) => actual.push(code),
                 Unit::Block(_) => blocks += 1,

@@ -29,15 +29,13 @@ export interface SemanticMode {
   annotate(
     path: string,
     review: ReviewDiffAnnotation[],
-    expanded: SemanticLabel | undefined
+    expanded: SemanticLabel | undefined,
+    blocks?: readonly { anchor: number }[]
   ): ReviewDiffAnnotation[];
 }
 
 /** Semantic mode's view of the loaded files in Changes. */
-export function useSemanticMode(
-  files: ChangeFiles,
-  on: boolean
-): SemanticMode {
+export function useSemanticMode(files: ChangeFiles, on: boolean): SemanticMode {
   const { fileFor: loadedFor } = files;
   const fileFor = useCallback(
     (path: string) => (on ? (loadedFor(path)?.semantic ?? null) : null),
@@ -62,12 +60,30 @@ export function useSemanticMode(
     [viewFor]
   );
   const annotate = useCallback(
-    (path: string, review: ReviewDiffAnnotation[], expanded: SemanticLabel | undefined) => {
-      if (!expanded || !viewFor(path)?.labels.includes(expanded)) return review;
-      const { side, lineNumber } = expanded;
-      return review.some((annotation) => annotation.side === side && annotation.lineNumber === lineNumber)
-        ? review
-        : [...review, { side, lineNumber, metadata: LABEL_ONLY }];
+    (
+      path: string,
+      review: ReviewDiffAnnotation[],
+      expanded: SemanticLabel | undefined,
+      blocks: readonly { anchor: number }[] = []
+    ) => {
+      const active =
+        expanded && viewFor(path)?.labels.includes(expanded)
+          ? expanded
+          : undefined;
+      if (!active && !blocks.length) return review;
+      // One slot per side and line keeps review threads anchored and tells
+      // Pierre to measure the taller code rows carrying block headings.
+      const slots = new Set(review.map((a) => a.side + ":" + a.lineNumber));
+      const annotations = [...review];
+      const add = (side: DiffSide, lineNumber: number) => {
+        const key = side + ":" + lineNumber;
+        if (slots.has(key)) return;
+        slots.add(key);
+        annotations.push({ side, lineNumber, metadata: LABEL_ONLY });
+      };
+      if (active) add(active.side, active.lineNumber);
+      for (const block of blocks) add("additions", block.anchor);
+      return annotations;
     },
     [viewFor]
   );

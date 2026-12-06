@@ -1,6 +1,9 @@
 import { useVertebraeModel } from "../settings/vertebraeModel/useVertebraeModel";
 import { useWalkSteps } from "./workspace/hunkWalk/useHunkWalk";
-import { ComparisonScoreProvider } from "./workspace/comparisonScores";
+import {
+  ComparisonScores,
+  useComparisonScores,
+} from "./workspace/comparisonScores";
 import {
   TurnDocument,
   type TurnDocumentTarget,
@@ -652,6 +655,27 @@ export function WorktreeChanges({
     open(selectedFile.path, view);
   };
 
+  const scores = useComparisonScores({
+    root: worktreePath,
+    steps,
+    directory,
+    comparison: showingChanges ? comparison : null,
+    files,
+    activePath,
+    title:
+      (shownPr !== null ? linkedPr?.title : null) || storyTicket?.title || "",
+  });
+  const [labelsOn, setLabelsOn] = useState(
+    () => localStorage.getItem("changes-block-labels") !== "off"
+  );
+  const toggleLabels =
+    scores.length && !walk && showingChanges
+      ? () => {
+          localStorage.setItem("changes-block-labels", labelsOn ? "off" : "on");
+          setLabelsOn(!labelsOn);
+        }
+      : null;
+
   usePaletteScope(sectionRef, () => [
     contextScope(
       "changes",
@@ -660,6 +684,7 @@ export function WorktreeChanges({
           files,
           selectedPath: selectedFile?.path ?? null,
           viewedPaths,
+          toggleLabels,
           filesOpen,
           diffStyle,
           walk,
@@ -708,6 +733,7 @@ export function WorktreeChanges({
         ? () =>
             setViewed(selectedFile.path, !viewedPaths.has(selectedFile.path))
         : null,
+      toggleLabels,
       toggleReview: review.review?.onToggle ?? null,
       stepThread: review.review
         ? (origin, direction) => {
@@ -791,6 +817,7 @@ export function WorktreeChanges({
           ) : (
             <AllChangesView
               {...diffProps}
+              blockLabelsOn={labelsOn}
               key={queryKey}
               files={state.data.files}
               parsedPatches={state.parsed}
@@ -862,7 +889,7 @@ export function WorktreeChanges({
         choicesError={comparisonChoices.error}
         watchError={watchError}
         viewedCount={viewedPaths.size}
-        reading={{ walk, onWalkChange: setWalk }}
+        reading={{ walk, onWalkChange: setWalk, labelsOn, toggleLabels }}
       />
       <div
         ref={resize.containerRef}
@@ -1037,18 +1064,8 @@ export function WorktreeChanges({
     </section>
   );
   return (
-    <ComparisonScoreProvider
-      root={worktreePath}
-      steps={steps}
-      directory={directory}
-      comparison={showingChanges ? comparison : null}
-      files={files}
-      activePath={activePath}
-      title={
-        (shownPr !== null ? linkedPr?.title : null) || storyTicket?.title || ""
-      }
-    >
+    <ComparisonScores.Provider value={scores}>
       {workspace}
-    </ComparisonScoreProvider>
+    </ComparisonScores.Provider>
   );
 }
