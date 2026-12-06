@@ -662,8 +662,12 @@ export function ChatWindow({
       : null;
   const projectPath = chat.session?.projectPath ?? null;
   const storyTicket = useMemo(
-    () => ({ ticketId: storyTicketId ?? null, projectPath }),
-    [storyTicketId, projectPath]
+    () => ({
+      ticketId: storyTicketId ?? null,
+      projectPath,
+      title: storyTicketId ? association.record.ticketTitle : null,
+    }),
+    [storyTicketId, projectPath, association.record.ticketTitle]
   );
   const threadWrites = useThreadWritesStore(discussionKey);
   const githubWrites = useGithubWritesValue(

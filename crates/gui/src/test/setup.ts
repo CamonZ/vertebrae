@@ -87,6 +87,10 @@ afterEach(() => {
   useChatSideColumnStore.getState().forget();
 });
 
+vi.mock("../components/settings/vertebraeModel/useVertebraeModel", () => ({
+  useVertebraeModel: () => ({ snapshot: null }),
+}));
+
 // Mock Tauri APIs
 vi.mock("@tauri-apps/api/core", () => ({
   invoke: vi.fn(),

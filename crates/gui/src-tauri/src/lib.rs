@@ -1,6 +1,7 @@
 #![allow(deprecated)]
 
 pub mod commands;
+mod comparison_scoring;
 mod disk;
 pub mod events;
 pub mod helpers;
@@ -228,6 +229,8 @@ fn create_builder() -> Builder {
             commands::forget_local_review_stories,
             commands::stop_review_story,
             commands::compare_changed_symbols,
+            comparison_scoring::start_comparison_scoring,
+            comparison_scoring::stop_comparison_scoring,
             commands::split_code_blocks,
             commands::list_comparison_choices,
             commands::list_worktree_directory,
@@ -317,6 +320,7 @@ fn create_builder() -> Builder {
 pub fn run() {
     let builder = create_builder();
     let tauri_app_builder = tauri::Builder::default()
+        .manage(comparison_scoring::Jobs::default())
         .manage(vertebrae_code_scoring::Scorer::default())
         .manage(worktree_watch::WorktreeWatches::default())
         .manage(commands::chat_catalog::ReviewThreadObservations::default())

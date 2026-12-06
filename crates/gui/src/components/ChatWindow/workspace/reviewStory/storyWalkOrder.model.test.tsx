@@ -151,8 +151,7 @@ test("orders keep the step and its marks; moves follow the order's groups", () =
       const { result, unmount } = renderHook(() => {
         const [place, setPlace] = useState<WalkPlace | null>(null);
         return useStoryWalk({
-          files,
-          parsed,
+          steps,
           pr: PR,
           title: null,
           ticket: null,
