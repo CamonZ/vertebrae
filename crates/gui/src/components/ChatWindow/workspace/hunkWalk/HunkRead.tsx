@@ -24,9 +24,7 @@ export function HunkRead({ step }: { step: WalkStep }) {
     ([name]) => name
   );
   const filled = ["low", "medium", "high"].indexOf(importance) + 1;
-  const signals = visibleSignals(diff, "aposd_diff").map((name) =>
-    name.replace(/^s\d+_\d+_diff_/, "").replace(/_/g, " ")
-  );
+  const signals = visibleSignals(diff, "aposd_diff").map(({ name }) => name);
 
   if (!doing && !filled && !signals.length) return null;
   return (

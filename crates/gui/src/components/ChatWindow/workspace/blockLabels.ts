@@ -45,8 +45,7 @@ export function blockLabels(
       const signals = new Set<string>();
       for (const fn of functions) {
         if (fn.line > block.end_line || fn.end_line < block.line) continue;
-        for (const name of visibleSignals(fn.scores, "aposd_fn"))
-          signals.add(name);
+        for (const { name } of visibleSignals(fn.scores)) signals.add(name);
       }
       const flags = rankedPredictions(heads.block_flags).filter(
         ([, p]) => p >= 0.5
@@ -66,11 +65,7 @@ export function blockLabels(
           `Form ${percent(form[1])}`,
           subject && `Subject ${percent(subject[1])}`,
           flags.length && "Flags: " + flags.map(([n]) => nameOf(n)).join(", "),
-          signals.size &&
-            "APOSD: " +
-              [...signals]
-                .map((n) => nameOf(n.replace(/^s\d+_\d+_fn_/, "")))
-                .join(", "),
+          signals.size && "APOSD: " + [...signals].join(", "),
         ]
           .filter(Boolean)
           .join(" · "),
