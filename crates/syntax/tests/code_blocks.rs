@@ -90,14 +90,14 @@ const settle = (rule: Rule) => {
 }
 
 #[test]
-fn a_long_function_opens_with_its_header_on_the_first_statements() {
+fn a_long_exported_function_stays_whole() {
     let mut source = String::from("/** Sum it all. */\nexport function total(): number {\n");
     for index in 0..2 * LONG_LINES {
         source.push_str(&format!("  const value{index} = {index};\n"));
     }
     source.push_str("  return 0;\n}\n");
     let blocks = cut("total.ts", &source);
-    assert!(blocks.len() > 1, "{blocks:?}");
+    assert_eq!(blocks.len(), 1, "{blocks:?}");
     assert_eq!(blocks[0][0], 1, "{blocks:?}");
     let lines = source.lines().count() as u32;
     assert_eq!(blocks.last().unwrap()[1], lines, "{blocks:?}");
@@ -171,7 +171,7 @@ fn rust_file(tc: &TestCase) -> (String, Vec<Item>) {
 
 /// Every non-blank line is in exactly one block and blocks run in order
 /// without overlap or trailing blank lines. A top-level declaration no
-/// longer than [`LONG_LINES`] is never cut inside, one far longer always
+/// longer than [`LONG_LINES`] is never cut inside, a much longer impl always
 /// is. Within a block, declarations after the first long one are of its
 /// family, except short ones at the end of the file.
 #[hegel::test]
@@ -204,14 +204,14 @@ fn blocks_partition_the_code_and_group_like_with_like(tc: TestCase) {
     };
     for item in &items {
         let size = (item.end - item.declaration + 1) as usize;
-        if size <= LONG_LINES {
+        if size <= LONG_LINES || item.family == "function" {
             assert!(
                 !cut_inside(item),
                 "{:?} cut: {blocks:?}",
                 (item.start, item.end)
             );
         }
-        if size > 2 * LONG_LINES {
+        if size > 2 * LONG_LINES && item.family == "impl" {
             assert!(
                 cut_inside(item),
                 "{:?} whole: {blocks:?}",

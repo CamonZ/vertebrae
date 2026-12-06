@@ -1,0 +1,605 @@
+//! Score the snapshot already displayed by Changes. Each caller owns its job and channel.
+use crate::local_chat::{change_sides, changes::ComparisonSnapshot, worktree_files::FileBody};
+use crate::vertebrae_model::VertebraeModel;
+use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
+use tauri::{ipc::Channel, AppHandle, Manager};
+use tokio_util::sync::CancellationToken;
+use vertebrae_code_scoring::{HunkLines, Outcome, Scorer, Scores, Unit};
+use vertebrae_syntax::{
+    code_blocks::code_blocks,
+    intelligence::{Budget, CodeIntelligence, EmbeddedProvider, MemorySnapshot},
+    semantic::{DeclarationKind, LineSpan, SemanticOutcome},
+    Grammar,
+};
+
+#[derive(Default)]
+pub struct Jobs(Mutex<HashMap<String, CancellationToken>>);
+
+impl Jobs {
+    fn entries(&self) -> std::sync::MutexGuard<'_, HashMap<String, CancellationToken>> {
+        self.0.lock().unwrap_or_else(|error| error.into_inner())
+    }
+
+    fn register(&self, id: &str) -> CancellationToken {
+        let token = CancellationToken::new();
+        self.entries().insert(id.to_owned(), token.clone());
+        token
+    }
+
+    fn cancel(&self, id: &str) {
+        if let Some(token) = self.entries().get(id) {
+            token.cancel();
+        }
+    }
+
+    async fn run(
+        &self,
+        id: &str,
+        token: CancellationToken,
+        work: impl std::future::Future<Output = Result<(), String>>,
+    ) {
+        tokio::select! {
+            biased;
+            _ = token.cancelled() => {},
+            result = work => {
+                if let Err(error) = result { tracing::warn!(%error, "comparison scoring stopped"); }
+            }
+        }
+        self.entries().remove(id);
+    }
+}
+
+#[derive(Clone, Copy, Serialize, specta::Type)]
+#[serde(rename_all = "snake_case")]
+pub enum ComparisonScoreKind {
+    Hunk,
+    Diff,
+    Block,
+    Function,
+    File,
+}
+
+#[derive(Deserialize, specta::Type)]
+pub struct ScoreFile {
+    path: String,
+    old_path: Option<String>,
+    patch: String,
+    pieces: Vec<String>,
+}
+
+#[derive(Serialize, specta::Type)]
+pub struct ComparisonScore {
+    path: String,
+    kind: ComparisonScoreKind,
+    line: u32,
+    scores: Scores,
+}
+
+struct Candidate {
+    kind: ComparisonScoreKind,
+    line: u32,
+    unit: Unit,
+}
+
+fn range(token: &str) -> Option<(u32, Option<LineSpan>)> {
+    let range = token.get(1..)?;
+    let (start, count) = range.split_once(',').unwrap_or((range, "1"));
+    let start: u32 = start.parse().ok()?;
+    let count: u32 = count.parse().ok()?;
+    Some((
+        start,
+        count.checked_sub(1).map(|offset| LineSpan {
+            start,
+            end: start.saturating_add(offset),
+        }),
+    ))
+}
+
+fn candidates(
+    root: &Path,
+    comparison: &ComparisonSnapshot,
+    file: &ScoreFile,
+    title: &str,
+) -> Result<Vec<Candidate>, String> {
+    let path = &file.path;
+    let sides = change_sides::load(root, comparison, path, file.old_path.as_deref(), true)
+        .map_err(|e| e.to_string())?;
+    Ok(units_for_sides(file, title, sides))
+}
+
+fn units_for_sides(
+    file: &ScoreFile,
+    title: &str,
+    sides: change_sides::ChangeSides,
+) -> Vec<Candidate> {
+    let path = &file.path;
+    let declarations = match &sides.semantic {
+        Some(SemanticOutcome::Semantic { declarations, .. }) => declarations.as_slice(),
+        _ => &[],
+    };
+    let mut units = Vec::new();
+    let mut push = |kind, line, unit| units.push(Candidate { kind, line, unit });
+    let patches = if file.pieces.is_empty() {
+        std::slice::from_ref(&file.patch)
+    } else {
+        &file.pieces
+    };
+    for patch in patches {
+        let starts: Vec<_> = patch
+            .match_indices("@@ -")
+            .filter(|(i, _)| *i == 0 || patch.as_bytes()[i - 1] == b'\n')
+            .map(|(i, _)| i)
+            .collect();
+        for (index, start) in starts.iter().enumerate() {
+            let raw = &patch[*start..starts.get(index + 1).copied().unwrap_or(patch.len())];
+            let mut fields = raw.split_whitespace().skip(1);
+            if let Some(((old_line, old), (new_line, new))) = fields
+                .next()
+                .and_then(range)
+                .zip(fields.next().and_then(range))
+            {
+                push(
+                    ComparisonScoreKind::Hunk,
+                    if new.is_some() { new_line } else { old_line },
+                    Unit::hunk(
+                        title.into(),
+                        path,
+                        declarations,
+                        HunkLines { old, new },
+                        raw,
+                    ),
+                );
+            }
+        }
+    }
+    let present = matches!(&sides.new, FileBody::Text { .. });
+    let after = match sides.new {
+        FileBody::Text { contents, .. } => contents,
+        FileBody::Missing => String::new(),
+        _ => return units,
+    };
+    push(
+        ComparisonScoreKind::Diff,
+        1,
+        Unit::Diff {
+            after: after.clone(),
+            diff: file.patch.clone(),
+        },
+    );
+    if present {
+        let lines: Vec<_> = after.split_inclusive('\n').collect();
+        let slice = |span: LineSpan| {
+            lines
+                .get((span.start as usize).checked_sub(1)?..span.end as usize)
+                .map(|s| s.concat())
+        };
+        for span in code_blocks(path, &after).unwrap_or_default() {
+            if let Some(code) = slice(span) {
+                push(ComparisonScoreKind::Block, span.start, Unit::Block(code));
+            }
+        }
+        let snapshot: MemorySnapshot = [(path.clone(), after.clone())].into_iter().collect();
+        if let Ok(answer) = EmbeddedProvider::new().definitions(&snapshot, path, &Budget::default())
+        {
+            for symbol in answer.items {
+                if matches!(
+                    symbol.kind,
+                    DeclarationKind::Function | DeclarationKind::Method
+                ) {
+                    if let Some(code) = slice(symbol.span) {
+                        push(
+                            ComparisonScoreKind::Function,
+                            symbol.span.start,
+                            Unit::Function(code),
+                        );
+                    }
+                }
+            }
+        }
+        push(ComparisonScoreKind::File, 1, Unit::File(after));
+    }
+    units
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn start_comparison_scoring(
+    app: AppHandle,
+    worktree_path: String,
+    comparison: ComparisonSnapshot,
+    files: Vec<ScoreFile>,
+    title: String,
+    results: Channel<ComparisonScore>,
+) -> Result<Option<String>, String> {
+    let Some(directory) = app.state::<VertebraeModel>().ready_directory().await else {
+        return Ok(None);
+    };
+    let cache = vertebrae_installer::data_dir()
+        .map_err(|e| e.to_string())?
+        .join("comparison-scores")
+        .join(crate::vertebrae_model::scoring_sha());
+    let id = uuid::Uuid::new_v4().to_string();
+    let token = app.state::<Jobs>().register(&id);
+    let job = id.clone();
+    tauri::async_runtime::spawn(async move {
+        let job_input = ComparisonJob {
+            directory,
+            cache,
+            worktree_path,
+            comparison,
+            files,
+            title,
+            results,
+        };
+        let scorer = app.state::<Scorer>();
+        app.state::<Jobs>()
+            .run(&job, token, job_input.run(&scorer))
+            .await;
+    });
+    Ok(Some(id))
+}
+
+struct ComparisonJob {
+    directory: PathBuf,
+    cache: PathBuf,
+    worktree_path: String,
+    comparison: ComparisonSnapshot,
+    files: Vec<ScoreFile>,
+    title: String,
+    results: Channel<ComparisonScore>,
+}
+
+impl ComparisonJob {
+    async fn run(self, scorer: &Scorer) -> Result<(), String> {
+        let Self {
+            directory,
+            cache,
+            worktree_path,
+            comparison,
+            files,
+            title,
+            results,
+        } = self;
+        let comparison = std::sync::Arc::new(comparison);
+        tokio::fs::create_dir_all(&cache)
+            .await
+            .map_err(|e| e.to_string())?;
+        // One file of misses may wait while the scorer works on the previous file.
+        // Hits stream straight to the view, even while inference is running.
+        let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+        let prepare = async {
+            for file in files {
+                let snapshot = comparison.clone();
+                let root = PathBuf::from(&worktree_path);
+                let title = title.clone();
+                let path = file.path.clone();
+                let lang = Grammar::for_path(&path)
+                    .map_or("text", |g| g.name())
+                    .to_lowercase();
+                let units = tokio::task::spawn_blocking(move || {
+                    candidates(&root, &snapshot, &file, &title)
+                })
+                .await
+                .map_err(|e| e.to_string())?;
+                let units = match units {
+                    Ok(u) => u,
+                    Err(e) => {
+                        tracing::warn!(%path,%e,"could not prepare comparison scores");
+                        continue;
+                    }
+                };
+                let mut misses = Vec::new();
+                for candidate in units {
+                    let entry = cache_entry(&cache, &lang, &candidate.unit);
+                    if let Some(scores) = read(&entry).await {
+                        send(&results, &path, &candidate, scores)?;
+                    } else {
+                        misses.push((entry, candidate));
+                    }
+                }
+                if !misses.is_empty() {
+                    sender
+                        .send((path, lang, misses))
+                        .await
+                        .map_err(|_| "scorer stopped".to_string())?;
+                }
+            }
+            drop(sender);
+            Ok::<(), String>(())
+        };
+        let infer = async {
+            while let Some((path, lang, misses)) = receiver.recv().await {
+                for (entry, candidate) in misses {
+                    let kind = candidate.kind;
+                    let line = candidate.line;
+                    let Some(scores) = cached_score(
+                        entry,
+                        scorer.score(Some(directory.clone()), lang.clone(), candidate.unit),
+                    )
+                    .await?
+                    else {
+                        continue;
+                    };
+                    results
+                        .send(ComparisonScore {
+                            path: path.clone(),
+                            kind,
+                            line,
+                            scores,
+                        })
+                        .map_err(|e| e.to_string())?;
+                }
+            }
+            Ok::<(), String>(())
+        };
+        tokio::try_join!(prepare, infer)?;
+        Ok(())
+    }
+}
+
+fn cache_entry(cache: &Path, lang: &str, unit: &Unit) -> PathBuf {
+    cache.join(format!("{:x}", Sha256::digest(unit.prompt(lang))))
+}
+
+/// Poll inference only on a miss, including when another unit populated
+/// this entry after this comparison's initial cache pass.
+async fn cached_score(
+    entry: PathBuf,
+    inference: impl std::future::Future<Output = Outcome>,
+) -> Result<Option<Scores>, String> {
+    if let Some(hit) = read(&entry).await {
+        return Ok(Some(hit));
+    }
+    let Outcome::Scored(scores) = inference.await else {
+        return Ok(None);
+    };
+    let bytes = serde_json::to_vec(&scores).map_err(|e| e.to_string())?;
+    tokio::task::spawn_blocking(move || crate::private_file::replace(&entry, &bytes))
+        .await
+        .map_err(|e| e.to_string())?
+        .map_err(|e| e.to_string())?;
+    Ok(Some(scores))
+}
+
+async fn read(path: &Path) -> Option<Scores> {
+    serde_json::from_slice(&tokio::fs::read(path).await.ok()?).ok()
+}
+
+fn send(
+    channel: &Channel<ComparisonScore>,
+    path: &str,
+    candidate: &Candidate,
+    scores: Scores,
+) -> Result<(), String> {
+    channel
+        .send(ComparisonScore {
+            path: path.into(),
+            kind: candidate.kind,
+            line: candidate.line,
+            scores,
+        })
+        .map_err(|e| e.to_string())
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn stop_comparison_scoring(app: AppHandle, id: String) {
+    app.state::<Jobs>().cancel(&id);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use hegel::{generators as gs, TestCase};
+    use std::collections::BTreeSet;
+
+    #[tokio::test]
+    async fn cancelling_a_registered_job_drops_pending_units_and_retires_only_that_job() {
+        let jobs = Jobs::default();
+        let token = jobs.register("current");
+        let other = jobs.register("other");
+        let (started, running) = tokio::sync::oneshot::channel();
+        let (release, barrier) = tokio::sync::oneshot::channel::<()>();
+        let mut completed = Vec::new();
+        let work = async {
+            completed.push(1);
+            started.send(()).unwrap();
+            barrier.await.unwrap();
+            completed.push(2);
+            Ok(())
+        };
+        let cancel = async {
+            running.await.unwrap();
+            jobs.cancel("current");
+        };
+        tokio::join!(jobs.run("current", token, work), cancel);
+        assert!(release.send(()).is_err());
+        assert_eq!(completed, [1]);
+        assert!(!jobs.entries().contains_key("current"));
+        assert!(jobs.entries().contains_key("other"));
+        assert!(!other.is_cancelled());
+    }
+
+    #[tokio::test]
+    #[ignore = "requires VERTEBRAE_CODE_SCORING_MODEL_DIR"]
+    async fn comparison_reopens_from_disk_with_the_backbone_removed() {
+        use crate::local_chat::changes::{load_comparison, ComparisonEndpoint, ComparisonRequest};
+        use tauri::ipc::InvokeResponseBody;
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join("repo");
+        let repo = git2::Repository::init(&root).unwrap();
+        let tree = repo
+            .find_tree(repo.index().unwrap().write_tree().unwrap())
+            .unwrap();
+        let author = git2::Signature::now("Test", "test@example.org").unwrap();
+        let head = repo
+            .commit(Some("HEAD"), &author, &author, "base", &tree, &[])
+            .unwrap();
+        std::fs::write(root.join("counter.rs"), "fn count() -> usize { 42 }\n").unwrap();
+        let model = PathBuf::from(std::env::var("VERTEBRAE_CODE_SCORING_MODEL_DIR").unwrap());
+        let mut first = Vec::new();
+        for directory in [model, temp.path().join("missing")] {
+            let comparison = load_comparison(
+                &root,
+                ComparisonRequest {
+                    base: Some(ComparisonEndpoint::Ref(head.to_string())),
+                    target: ComparisonEndpoint::WorkingTree,
+                    merge_base: false,
+                },
+            )
+            .unwrap();
+            let files = comparison
+                .files
+                .into_iter()
+                .map(|f| ScoreFile {
+                    path: f.path,
+                    old_path: f.old_path,
+                    patch: f.patch,
+                    pieces: vec![],
+                })
+                .collect();
+            let (send, receive) = std::sync::mpsc::channel();
+            let results = Channel::new(move |body| {
+                let InvokeResponseBody::Json(json) = body else {
+                    panic!("expected a JSON score")
+                };
+                send.send(serde_json::from_str::<serde_json::Value>(&json).unwrap())
+                    .unwrap();
+                Ok(())
+            });
+            ComparisonJob {
+                directory,
+                cache: temp.path().join("scores"),
+                worktree_path: root.display().to_string(),
+                comparison: comparison.comparison,
+                files,
+                title: "Count".into(),
+                results,
+            }
+            .run(&Scorer::default())
+            .await
+            .unwrap();
+            let mut observed: Vec<_> = receive.try_iter().collect();
+            observed.sort_by(|a, b| a["kind"].as_str().cmp(&b["kind"].as_str()));
+            assert_eq!(
+                observed
+                    .iter()
+                    .map(|s| s["kind"].as_str().unwrap())
+                    .collect::<Vec<_>>(),
+                ["block", "diff", "file", "function", "hunk"]
+            );
+            if first.is_empty() {
+                first = observed;
+            } else {
+                assert_eq!(observed, first);
+            }
+        }
+    }
+
+    #[hegel::test]
+    fn nested_methods_and_raw_hunks_follow_the_displayed_source(tc: TestCase) {
+        let count = tc.draw(gs::integers::<usize>().min_value(4).max_value(15));
+        let body = tc.draw(gs::integers::<usize>().min_value(10).max_value(80));
+        let mut source = String::from("impl Counter {\n");
+        let mut functions = Vec::new();
+        for index in 0..count {
+            let code = format!(
+                "    fn method_{index}(&self) {{\n{}    }}\n",
+                "        let _ = self;\n".repeat(body)
+            );
+            source.push_str(&code);
+            functions.push(code);
+        }
+        source.push_str("}\n");
+        let raw = "@@ -1 +1,2 @@ section\n impl Counter {\n+    // updated\n";
+        let file = ScoreFile {
+            path: "counter.rs".into(),
+            old_path: None,
+            patch: format!("--- a/counter.rs\n+++ b/counter.rs\n{raw}"),
+            pieces: vec![],
+        };
+        let sides = change_sides::ChangeSides {
+            old: FileBody::Missing,
+            new: FileBody::Text {
+                contents: source.clone(),
+                revision: "new".into(),
+            },
+            semantic: None,
+        };
+        let units = units_for_sides(&file, "Counter", sides);
+        let mut actual = Vec::new();
+        let mut blocks = 0;
+        for candidate in units {
+            match candidate.unit {
+                Unit::Function(code) => actual.push(code),
+                Unit::Block(_) => blocks += 1,
+                Unit::File(code) => assert_eq!(code, source),
+                Unit::Diff { after, diff } => {
+                    assert_eq!(after, source);
+                    assert_eq!(diff, file.patch);
+                }
+                Unit::Hunk { title, text, .. } => {
+                    assert_eq!(title, "Counter");
+                    assert_eq!(text, raw);
+                }
+                Unit::TestPair { .. } => panic!("unexpected test pair"),
+            }
+        }
+        assert_eq!(actual, functions);
+        if count * (body + 2) > 2 * vertebrae_syntax::code_blocks::LONG_LINES {
+            assert!(blocks > 1);
+        }
+    }
+
+    // An independent oracle counts distinct (model, language, kind, text)
+    // tuples. A fresh reader must recover the full first result for each.
+    #[hegel::test]
+    fn disk_hits_match_distinct_inputs(tc: TestCase) {
+        let dir = tempfile::tempdir().unwrap();
+        let runtime = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+        let mut seen = BTreeSet::new();
+        for _ in 0..tc.draw(gs::integers::<usize>().min_value(2).max_value(18)) {
+            let model = if tc.draw(gs::booleans()) { "a" } else { "b" };
+            let lang = if tc.draw(gs::booleans()) {
+                "rust"
+            } else {
+                "go"
+            };
+            let file = tc.draw(gs::booleans());
+            let text = tc.draw(gs::integers::<u8>().max_value(2)).to_string();
+            let fresh = seen.insert((model, lang, file, text.clone()));
+            let unit = if file {
+                Unit::File(text)
+            } else {
+                Unit::Block(text)
+            };
+            let cache = dir.path().join(model);
+            std::fs::create_dir_all(&cache).unwrap();
+            let entry = cache_entry(&cache, lang, &unit);
+            let mut polled = false;
+            let scores = runtime
+                .block_on(cached_score(entry, async {
+                    polled = true;
+                    Outcome::Scored(Scores {
+                        gguf_sha256: model.into(),
+                        heads: Default::default(),
+                        ui_hidden_probes: vec!["private".into()],
+                    })
+                }))
+                .unwrap()
+                .unwrap();
+            assert_eq!(polled, fresh);
+            assert_eq!(scores.gguf_sha256, model);
+            assert_eq!(scores.ui_hidden_probes, ["private"]);
+        }
+    }
+}

@@ -83,6 +83,14 @@ impl From<ModelError> for CommandError {
     }
 }
 
+pub(crate) fn scoring_sha() -> &'static str {
+    pinned::FILES
+        .iter()
+        .find(|f| f.name.ends_with(".gguf"))
+        .expect("pinned scoring backbone")
+        .sha256
+}
+
 fn gigabytes(bytes: u64) -> String {
     format!("{:.1} GB", bytes as f64 / 1e9)
 }

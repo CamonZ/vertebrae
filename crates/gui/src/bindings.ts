@@ -1690,6 +1690,17 @@ async compareChangedSymbols(worktreePath: string, comparison: ComparisonSnapshot
     else return { status: "error", error: e  as any };
 }
 },
+async startComparisonScoring(worktreePath: string, comparison: ComparisonSnapshot, files: ScoreFile[], title: string, results: TAURI_CHANNEL<ComparisonScore>) : Promise<Result<string | null, string>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("start_comparison_scoring", { worktreePath, comparison, files, title, results }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async stopComparisonScoring(id: string) : Promise<void> {
+    await TAURI_INVOKE("stop_comparison_scoring", { id });
+},
 /**
  * Each source's code blocks, the steps a hunk walk reads a new file in;
  * `None` for a file it does not cut (another language, or too slow to
@@ -2408,6 +2419,8 @@ export type ComparisonChoice = { label: string; endpoint: ComparisonEndpoint }
  */
 export type ComparisonEndpoint = { kind: "working_tree" } | { kind: "head" } | { kind: "ref"; value: string } | { kind: "worktree"; value: string }
 export type ComparisonRequest = { base: ComparisonEndpoint | null; target: ComparisonEndpoint; merge_base: boolean }
+export type ComparisonScore = { path: string; kind: ComparisonScoreKind; line: number; scores: Scores }
+export type ComparisonScoreKind = "hunk" | "diff" | "block" | "function" | "file"
 export type ComparisonSnapshot = { base_commit: string; selected_base_commit: string; target_commit: string; working_tree: boolean; merge_base: boolean }
 /**
  * State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`) on this machine.
@@ -3694,6 +3707,8 @@ export type ScopeSegment = { kind: DeclarationKind;
  * a word for the kind where there is none.
  */
 keyword: string; name: string; old_line: number | null; new_line: number | null }
+export type ScoreFile = { path: string; old_path: string | null; patch: string; pieces: string[] }
+export type Scores = { gguf_sha256: string; heads: Partial<{ [key in string]: Partial<{ [key in string]: number }> }>; ui_hidden_probes: string[] }
 export type SecretEdit = { action: "keep" } | { action: "replace"; value: string } | { action: "clear" } | { action: "migrate" }
 /**
  * Section content within a task

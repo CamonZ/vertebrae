@@ -3,7 +3,7 @@
 //!
 //! One block per declaration, with its doc comments and attributes. A
 //! declaration longer than [`LONG_LINES`] opens into its members (a
-//! module's or class's items, a function's statements), its header going
+//! module's or class's items, an impl's methods), its header going
 //! with the first and its closing lines with the last. Neighbours of one
 //! family (imports, types, values, calls, functions) merge while either is
 //! short, imports whatever their size, within [`MAX_LINES`]; a short block
@@ -201,6 +201,23 @@ impl<'s> Cutter<'s> {
         let rows = |node: Node<'_>| node.end_position().row - node.start_position().row + 1;
         let mut node = node;
         for _ in 0..12 {
+            if matches!(
+                node.kind(),
+                "function_declaration"
+                    | "function_definition"
+                    | "function_item"
+                    | "method_definition"
+                    | "arrow_function"
+                    | "function_expression"
+                    | "generator_function"
+                    | "generator_function_declaration"
+                    | "anonymous_function"
+                    | "closure_expression"
+                    | "lambda"
+            ) || (node.kind() == "call" && ELIXIR_FUNCTION.is_match(self.text(node)))
+            {
+                return None;
+            }
             let mut cursor = node.walk();
             let named: Vec<_> = node.named_children(&mut cursor).collect();
             if LISTS.contains(&node.kind()) {

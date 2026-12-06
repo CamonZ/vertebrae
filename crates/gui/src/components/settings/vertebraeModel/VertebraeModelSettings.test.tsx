@@ -15,6 +15,8 @@ const listeners = new Set<
   (event: { payload: VertebraeModelSnapshot }) => void
 >();
 
+vi.unmock("./useVertebraeModel");
+
 vi.mock("../../../bindings", () => ({
   commands: {
     getVertebraeModel: vi.fn(),

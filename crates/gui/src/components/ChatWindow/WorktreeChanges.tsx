@@ -1,3 +1,6 @@
+import { useVertebraeModel } from "../settings/vertebraeModel/useVertebraeModel";
+import { useWalkSteps } from "./workspace/hunkWalk/useHunkWalk";
+import { ComparisonScoreProvider } from "./workspace/comparisonScores";
 import {
   TurnDocument,
   type TurnDocumentTarget,
@@ -434,6 +437,15 @@ export function WorktreeChanges({
     [files]
   );
   const parsedPatches = state.status === "ready" ? state.parsed : null;
+  const { snapshot: scoringModel } = useVertebraeModel();
+  const directory =
+    scoringModel?.status.state === "ready"
+      ? scoringModel.status.directory
+      : null;
+  const steps = useWalkSteps(
+    files,
+    walk || (directory && showingChanges) ? parsedPatches : null
+  );
   const hunksByFile = useMemo(
     () =>
       files.map((_, index) =>
@@ -548,9 +560,12 @@ export function WorktreeChanges({
   // A walk follows the jump target, so jumps from anywhere move it. A move
   // puts the line cursor on the step's first change; a move made from the
   // cursor keeps the keys there, in the step's new diff.
-  const { walk: hunkWalk, story, queue } = useStoryWalk({
-    files,
-    parsed: walk ? parsedPatches : null,
+  const {
+    walk: hunkWalk,
+    story,
+    queue,
+  } = useStoryWalk({
+    steps: walk ? steps : null,
     pr: walk && shown.query?.kind === "pr" ? shown.query.pr : null,
     title: linkedPr?.title || null,
     ticket: storyTicket,
@@ -790,7 +805,7 @@ export function WorktreeChanges({
       </div>
     );
 
-  return (
+  const workspace = (
     <section
       ref={(node) => {
         sectionRef.current = node;
@@ -1020,5 +1035,20 @@ export function WorktreeChanges({
         }}
       />
     </section>
+  );
+  return (
+    <ComparisonScoreProvider
+      root={worktreePath}
+      steps={steps}
+      directory={directory}
+      comparison={showingChanges ? comparison : null}
+      files={files}
+      activePath={activePath}
+      title={
+        (shownPr !== null ? linkedPr?.title : null) || storyTicket?.title || ""
+      }
+    >
+      {workspace}
+    </ComparisonScoreProvider>
   );
 }

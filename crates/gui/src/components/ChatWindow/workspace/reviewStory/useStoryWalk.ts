@@ -1,21 +1,13 @@
-import type {
-  ChangedSymbols,
-  PublishedPr,
-  WorktreeChange,
-} from "../../../../bindings";
-import type { BackgroundOutputs } from "../../../../background/types";
+import type { ChangedSymbols, PublishedPr } from "../../../../bindings";
 import type { ReviewScope } from "../hunkWalk/reviewedSteps";
-import {
-  useHunkWalk,
-  useWalkSteps,
-  type HunkWalk,
-} from "../hunkWalk/useHunkWalk";
-import type { WalkPlace } from "../hunkWalk/walkSteps";
+import { useHunkWalk, type HunkWalk } from "../hunkWalk/useHunkWalk";
+import type { WalkPlace, WalkStep } from "../hunkWalk/walkSteps";
 import type { StoryWalkQueue } from "../ChangesQueue";
 import { useReviewStory, type ReviewStoryState } from "./useReviewStory";
 
 /** Where a PR's story is kept and read for: the chat's ticket and project. */
 export interface StoryTicket {
+  title?: string | null;
   ticketId: string | null;
   projectPath: string | null;
 }
@@ -27,8 +19,7 @@ export interface StoryTicket {
  * chapters, or the files with their steps).
  */
 export function useStoryWalk({
-  files,
-  parsed,
+  steps,
   pr,
   title,
   ticket,
@@ -38,9 +29,7 @@ export function useStoryWalk({
   goTo,
   scope,
 }: {
-  files: readonly WorktreeChange[];
-  /** Null while Changes is not walked. */
-  parsed: BackgroundOutputs["patch"] | null;
+  steps: readonly WalkStep[] | null;
   /** The PR whose comparison is walked; null otherwise. */
   pr: PublishedPr | null;
   title: string | null;
@@ -55,7 +44,6 @@ export function useStoryWalk({
   story: ReviewStoryState | null;
   queue: StoryWalkQueue;
 } {
-  const steps = useWalkSteps(files, parsed);
   const story = useReviewStory({
     pr,
     title,
