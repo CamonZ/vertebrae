@@ -16,6 +16,7 @@ import {
   type ThinkingLineVariant,
 } from "./shaders";
 import { drawMachineGlyph, MACHINE_GLYPH_COUNT } from "./machineGlyphs";
+import { normalizeStatusText } from "./textFit";
 
 export type ThinkingLineMode = "thinking" | "compacting";
 
@@ -28,6 +29,12 @@ const MAX_DPR = 2;
 const TEXT_CAPACITY = 96;
 /** Atlas cell height in px; mipmaps cover the smaller on-screen sizes. */
 const ATLAS_CELL_H = 64;
+/** Font size as a fraction of the atlas cell height. */
+const ATLAS_FONT_EM = 0.68;
+/** Glyph inset from the cell's left edge, for negative left bearings. */
+const ATLAS_CELL_PAD = 4;
+/** Status text size used when a caller gives none (the old 16px cell). */
+const DEFAULT_FONT_PX = 16 * ATLAS_FONT_EM;
 const ATLAS_COLS = 16;
 const ATLAS_ROWS = 8;
 /** Atlas slot of "…" (slots 0–94 are ASCII 32–126). */
@@ -52,7 +59,12 @@ interface ProgramEntry {
   glyphAspect: WebGLUniformLocation | null;
   atlasCellH: WebGLUniformLocation | null;
   text: WebGLUniformLocation | null;
+  textX: WebGLUniformLocation | null;
   textLen: WebGLUniformLocation | null;
+  glyphH: WebGLUniformLocation | null;
+  cellPad: WebGLUniformLocation | null;
+  machineAspect: WebGLUniformLocation | null;
+  digitAspect: WebGLUniformLocation | null;
 }
 
 interface Instance {
@@ -71,8 +83,15 @@ interface Instance {
   k: number;
   cycle: number;
   flow: number;
+  /** Normalised status text; laid out against the current atlas. */
+  text: string;
   textCodes: Float32Array;
+  /** Glyph start offsets in em (atlas cell heights); [len] is the end. */
+  textX: Float32Array;
   textLen: number;
+  /** Atlas generation `textX` was laid out for; -1 forces a layout. */
+  layoutGen: number;
+  fontPx: number;
 }
 
 export interface ThinkingLineOptions {
@@ -82,6 +101,8 @@ export interface ThinkingLineOptions {
   animate: boolean;
   /** Status phrase drawn in the line. */
   text?: string;
+  /** CSS-pixel font size of the status text (defaults to the old 10.9px). */
+  fontPx?: number;
 }
 
 export interface ThinkingLineHandle {
@@ -106,7 +127,17 @@ class ThinkingLineRenderer {
   private vao: WebGLVertexArrayObject | null = null;
   private atlas: WebGLTexture | null = null;
   private atlasAspect = 0.6;
-  private atlasFontsHooked = false;
+  /** Bumped on every atlas build; instances re-layout their text against it. */
+  private atlasGen = 0;
+  /** Font the atlas was built for, and the measuring context in that font. */
+  private atlasFont = "";
+  private atlasCtx: CanvasRenderingContext2D | null = null;
+  private machineAspect = 0.5;
+  private digitAspect = 0.5;
+  /** Web fonts whose load already schedules an atlas rebuild. */
+  private hookedFonts = new Set<string>();
+  /** Interface font and text scale the atlas follows (see syncTheme). */
+  private typeKey = "";
   private lost = false;
   private light = false;
   private themeKey = "";
@@ -135,14 +166,19 @@ class ThinkingLineRenderer {
     target: HTMLCanvasElement,
     options: ThinkingLineOptions
   ): ThinkingLineHandle {
-    const { text, ...rest } = options;
+    const { text, fontPx, ...rest } = options;
     const textCodes = new Float32Array(TEXT_CAPACITY);
+    const normalized = normalizeStatusText(text ?? "");
     const inst: Instance = {
       target,
       ctx: target.getContext("2d"),
       ...rest,
+      text: normalized,
       textCodes,
-      textLen: encodeText(text, textCodes),
+      textX: new Float32Array(TEXT_CAPACITY + 1),
+      textLen: encodeText(normalized, textCodes),
+      layoutGen: -1,
+      fontPx: fontPx ?? DEFAULT_FONT_PX,
       visible: true,
       dirty: true,
       width: 0,
@@ -159,8 +195,16 @@ class ThinkingLineRenderer {
     this.schedule();
 
     return {
-      update: ({ text, ...next }) => {
-        if (text !== undefined) inst.textLen = encodeText(text, inst.textCodes);
+      update: ({ text, fontPx, ...next }) => {
+        if (text !== undefined) {
+          const normalized = normalizeStatusText(text);
+          if (normalized !== inst.text) {
+            inst.text = normalized;
+            inst.textLen = encodeText(normalized, inst.textCodes);
+            inst.layoutGen = -1;
+          }
+        }
+        if (fontPx !== undefined) inst.fontPx = fontPx;
         if (next.mode && next.mode !== inst.mode) {
           if (next.mode === "compacting") inst.cycle = 0;
           if (!inst.animate) inst.k = next.mode === "compacting" ? 1 : 0;
@@ -240,6 +284,17 @@ class ThinkingLineRenderer {
    */
   private syncTheme(): boolean {
     const root = document.documentElement;
+    // Typeface pairing (data-type), custom faces and text size (inline
+    // custom properties) decide the atlas; a change rebuilds it.
+    const typeKey = [
+      root.dataset.type ?? "",
+      root.style.getPropertyValue("--font-sans"),
+      root.style.getPropertyValue("--text-scale"),
+    ].join("|");
+    if (typeKey !== this.typeKey) {
+      this.typeKey = typeKey;
+      this.dropAtlas();
+    }
     const key = `${root.className}|${root.dataset.accent ?? ""}`;
     if (key !== this.themeKey) {
       this.themeKey = key;
@@ -262,7 +317,7 @@ class ThinkingLineRenderer {
     });
     this.themeObserver.observe(document.documentElement, {
       attributes: true,
-      attributeFilter: ["class", "data-accent"],
+      attributeFilter: ["class", "data-accent", "data-type", "style"],
     });
   }
 
@@ -322,11 +377,20 @@ class ThinkingLineRenderer {
         if (entry.glyphs) {
           gl.activeTexture(gl.TEXTURE0);
           gl.bindTexture(gl.TEXTURE_2D, this.ensureAtlas(gl));
+          if (inst.layoutGen !== this.atlasGen) this.layoutText(inst);
           gl.uniform1i(entry.glyphs, 0);
           gl.uniform1f(entry.glyphAspect, this.atlasAspect);
           gl.uniform1f(entry.atlasCellH, ATLAS_CELL_H);
           gl.uniform1fv(entry.text, inst.textCodes);
+          gl.uniform1fv(entry.textX, inst.textX);
           gl.uniform1f(entry.textLen, inst.textLen);
+          // glyph cell height in line units: the font size over its share
+          // of the cell, capped so tiny badges keep a margin
+          const cellPx = (inst.fontPx / ATLAS_FONT_EM) * inst.dpr;
+          gl.uniform1f(entry.glyphH, Math.min(cellPx / inst.height, 0.95));
+          gl.uniform1f(entry.cellPad, ATLAS_CELL_PAD / ATLAS_CELL_H);
+          gl.uniform1f(entry.machineAspect, this.machineAspect);
+          gl.uniform1f(entry.digitAspect, this.digitAspect);
         }
         gl.drawArrays(gl.TRIANGLES, 0, 3);
         inst.ctx.clearRect(0, 0, inst.width, inst.height);
@@ -372,6 +436,7 @@ class ThinkingLineRenderer {
         this.lost = false;
         this.vao = null;
         this.atlas = null;
+        this.atlasGen += 1;
         this.programs.clear();
         for (const inst of this.instances) inst.dirty = true;
         this.notify();
@@ -395,45 +460,60 @@ class ThinkingLineRenderer {
     return true;
   }
 
+  /** Forgets the atlas; the next frame rebuilds it and re-lays out text. */
+  private dropAtlas() {
+    if (this.atlas && this.gl) this.gl.deleteTexture(this.atlas);
+    this.atlas = null;
+    for (const inst of this.instances) inst.dirty = true;
+  }
+
   /**
-   * Monospace glyph atlas (ASCII 32–126 plus "…") in the app's mono font,
-   * white on transparent; shaders sample its alpha. Rebuilt once the web
-   * font has loaded, since the first build may fall back to a system face.
+   * Glyph atlas (ASCII 32–126 plus "…") in the interface face (--font-sans),
+   * white on transparent; shaders sample its alpha. Cells are as wide as the
+   * widest glyph and each glyph sits at the cell's left inset, so text is laid
+   * out proportionally from measured advances (layoutText). Rebuilt when the
+   * interface font or text size changes and once a web font has loaded,
+   * since the first build may fall back to a system face.
    */
   private ensureAtlas(gl: WebGL2RenderingContext): WebGLTexture | null {
     if (this.atlas) return this.atlas;
     const family =
       getComputedStyle(document.documentElement)
-        .getPropertyValue("--font-mono")
-        .trim() || "monospace";
-    const font = `400 ${Math.round(ATLAS_CELL_H * 0.68)}px ${family}`;
+        .getPropertyValue("--font-sans")
+        .trim() || "sans-serif";
+    const font = `400 ${Math.round(ATLAS_CELL_H * ATLAS_FONT_EM)}px ${family}`;
     const atlasCanvas = document.createElement("canvas");
     const ctx = atlasCanvas.getContext("2d");
     if (!ctx) return null;
     ctx.font = font;
-    const cellW = Math.ceil(ctx.measureText("M").width);
+    let widest = 0;
+    for (let i = 0; i <= ELLIPSIS_CODE; i++)
+      widest = Math.max(widest, ctx.measureText(atlasChar(i)).width);
+    const cellW = Math.ceil(widest) + 2 * ATLAS_CELL_PAD;
+    // machine script reads best at a typical lowercase advance
+    const machineW = Math.max(ctx.measureText("n").width, cellW * 0.4);
+    const digitW = ctx.measureText("0").width;
     atlasCanvas.width = cellW * ATLAS_COLS;
     atlasCanvas.height = ATLAS_CELL_H * ATLAS_ROWS;
     ctx.font = font;
     ctx.fillStyle = "#fff";
-    ctx.textAlign = "center";
+    ctx.textAlign = "left";
     ctx.textBaseline = "alphabetic";
     for (let i = 0; i <= ELLIPSIS_CODE; i++) {
-      const ch = i === ELLIPSIS_CODE ? "\u2026" : String.fromCharCode(32 + i);
-      const x = (i % ATLAS_COLS) * cellW + cellW / 2;
+      const x = (i % ATLAS_COLS) * cellW + ATLAS_CELL_PAD;
       const y = Math.floor(i / ATLAS_COLS) * ATLAS_CELL_H + ATLAS_CELL_H * 0.74;
-      ctx.fillText(ch, x, y);
+      ctx.fillText(atlasChar(i), x, y);
     }
     // Cap-height box of the font, which the machine glyphs share.
     const metrics = ctx.measureText("H");
     const baseline = ATLAS_CELL_H * 0.74;
     const top = baseline - metrics.actualBoundingBoxAscent;
-    const stroke = Math.max(2, ATLAS_CELL_H * 0.068);
+    const stroke = Math.max(2, ATLAS_CELL_H * 0.06);
     for (let i = 0; i < MACHINE_GLYPH_COUNT; i++) {
       const slot = MACHINE_GLYPH_BASE + i;
-      const x = (slot % ATLAS_COLS) * cellW;
+      const x = (slot % ATLAS_COLS) * cellW + ATLAS_CELL_PAD;
       const y = Math.floor(slot / ATLAS_COLS) * ATLAS_CELL_H;
-      drawMachineGlyph(ctx, i, x, y, cellW, top, baseline, stroke);
+      drawMachineGlyph(ctx, i, x, y, machineW, top, baseline, stroke);
     }
     const tex = gl.createTexture();
     gl.bindTexture(gl.TEXTURE_2D, tex);
@@ -456,22 +536,47 @@ class ThinkingLineRenderer {
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
     gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
     this.atlas = tex;
+    this.atlasGen += 1;
+    this.atlasFont = font;
+    this.atlasCtx = ctx;
     this.atlasAspect = cellW / ATLAS_CELL_H;
+    this.machineAspect = machineW / ATLAS_CELL_H;
+    this.digitAspect = digitW / ATLAS_CELL_H;
 
-    if (!this.atlasFontsHooked && document.fonts) {
-      this.atlasFontsHooked = true;
-      void document.fonts
+    if (!this.hookedFonts.has(font) && document.fonts) {
+      this.hookedFonts.add(font);
+      document.fonts
         .load(font)
         .then(() => document.fonts.ready)
         .then(() => {
           if (this.gl !== gl || this.atlas !== tex) return;
-          gl.deleteTexture(tex);
-          this.atlas = null;
-          for (const inst of this.instances) inst.dirty = true;
+          this.dropAtlas();
           this.schedule();
+        })
+        .catch(() => {
+          // the system fallback face stays in use
         });
     }
     return tex;
+  }
+
+  /**
+   * Glyph start offsets for the instance's text, measured in the atlas font
+   * (prefix widths, so kerning is kept) and stored in em units.
+   */
+  private layoutText(inst: Instance) {
+    const ctx = this.atlasCtx;
+    inst.textX.fill(0);
+    inst.layoutGen = this.atlasGen;
+    if (!ctx) return;
+    ctx.font = this.atlasFont;
+    const chars = [...inst.text].slice(0, inst.textLen);
+    let prefix = "";
+    chars.forEach((ch, i) => {
+      inst.textX[i] = ctx.measureText(prefix).width / ATLAS_CELL_H;
+      prefix += ch;
+    });
+    inst.textX[chars.length] = ctx.measureText(prefix).width / ATLAS_CELL_H;
   }
 
   private program(variant: ThinkingLineVariant): ProgramEntry | null {
@@ -543,8 +648,17 @@ function compileProgram(
     glyphAspect: u("u_glyphAspect"),
     atlasCellH: u("u_atlasCellH"),
     text: u("u_text"),
+    textX: u("u_textX"),
     textLen: u("u_textLen"),
+    glyphH: u("u_glyphH"),
+    cellPad: u("u_cellPad"),
+    machineAspect: u("u_machineAspect"),
+    digitAspect: u("u_digitAspect"),
   };
+}
+
+function atlasChar(slot: number): string {
+  return slot === ELLIPSIS_CODE ? "\u2026" : String.fromCharCode(32 + slot);
 }
 
 /** Writes atlas slots for `text` into `out`; returns the glyph count. */

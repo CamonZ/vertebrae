@@ -6,7 +6,7 @@ import {
   selectFuturisticThinkingPhrase,
 } from "./thinkingPhrases";
 
-const THINKING_LABEL = "Thinking...";
+const THINKING_LABEL = "Thinking…";
 const COMPACTING_LABEL = "Compacting conversation…";
 
 /**
@@ -56,12 +56,10 @@ export function ThinkingIndicator({
         // compact badges are too small for text: shimmer shows only its
         // hairline there, the expressive lines keep their texture
         text={compact && style === "shimmer" ? "" : statusLabel}
+        fit={!compact}
         fallback={compact ? "hairline" : "text"}
-        style={
-          compact
-            ? { width: 40, height: 10 }
-            : { height: 20, width: "min(100%, 240px)" }
-        }
+        className={compact ? undefined : "thinking-indicator__line"}
+        style={compact ? { width: 40, height: 10 } : undefined}
       />
     </div>
   );

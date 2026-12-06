@@ -759,7 +759,7 @@ describe("ChatMessages", () => {
         {...defaultProps({ messages, isEmpty: false, isWaiting: true })}
       />
     );
-    expect(screen.getByText("Thinking...")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 
   it("does not show ThinkingIndicator when isWaiting is false", () => {
@@ -771,7 +771,7 @@ describe("ChatMessages", () => {
         {...defaultProps({ messages, isEmpty: false, isWaiting: false })}
       />
     );
-    expect(screen.queryByText("Thinking...")).not.toBeInTheDocument();
+    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
   });
 
   it("renders the configured indicator style only during the waiting turn", () => {
@@ -799,11 +799,11 @@ describe("ChatMessages", () => {
         {...defaultProps({
           isEmpty: false,
           isWaiting: true,
-          activityLabel: "Stopping...",
+          activityLabel: "Stopping…",
         })}
       />
     );
-    expect(screen.getByText("Stopping...")).toBeInTheDocument();
+    expect(screen.getByText("Stopping…")).toBeInTheDocument();
   });
 
   it("renders an accessible indeterminate compaction label in the activity area", () => {
@@ -855,7 +855,7 @@ describe("ChatMessages", () => {
     expect(screen.getByTestId("chat-compaction-summary")).toHaveTextContent(
       "Conversation compacted (auto) · 4,096 tokens before compaction"
     );
-    expect(screen.queryByText("Thinking...")).not.toBeInTheDocument();
+    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
   });
 
   // --- Scroll-to-spawn event ---

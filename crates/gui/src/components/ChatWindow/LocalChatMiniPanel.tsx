@@ -1132,8 +1132,8 @@ function SessionActivityBadge({
     activity === "compacting"
       ? "Compacting conversation…"
       : activity === "stopping"
-        ? "Stopping..."
-        : "Thinking...";
+        ? "Stopping…"
+        : "Thinking…";
 
   return (
     <span

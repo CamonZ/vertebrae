@@ -494,8 +494,8 @@ export function useChatSession(sessionId: string) {
   const activityLabel = session?.compactionActive
     ? "Compacting conversation…"
     : activeTurn?.phase === "stopping"
-      ? "Stopping..."
-      : "Thinking...";
+      ? "Stopping…"
+      : "Thinking…";
 
   const assistantLabel =
     (capabilities.nativeSettings && selectedHarnessInfo?.available

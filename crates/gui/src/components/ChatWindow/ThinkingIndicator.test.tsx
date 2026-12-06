@@ -1,5 +1,6 @@
 import { afterEach, describe, it, expect, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
+import { normalizeStatusText } from "../ThinkingLine/textFit";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import {
   FUTURISTIC_COMPACTING_ACTIONS,
@@ -37,7 +38,9 @@ describe("ThinkingIndicator", () => {
       const statusLabel = screen.getByRole("status").getAttribute("aria-label");
       expect(screen.queryByTestId("thinking-line")).not.toBeInTheDocument();
       const fallback = screen.getByTestId("thinking-line-fallback");
-      expect(fallback).toHaveTextContent(statusLabel!);
+      // the fallback draws the same normalised phrase as the line
+      expect(fallback).toHaveTextContent(normalizeStatusText(statusLabel!));
+      expect(fallback.querySelector(".text-secondary")).not.toBeNull();
       expect(fallback).toBeVisible();
       vi.mocked(Math.random).mockRestore();
     }
@@ -55,9 +58,9 @@ describe("ThinkingIndicator", () => {
     }
   );
 
-  it("renders the 'Thinking...' text", () => {
+  it("renders the 'Thinking…' text", () => {
     render(<ThinkingIndicator />);
-    expect(screen.getByText("Thinking...")).toBeInTheDocument();
+    expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 
   it("draws the default as a shimmer line labelled with the status", () => {
@@ -65,7 +68,7 @@ describe("ThinkingIndicator", () => {
     const line = screen.getByTestId("thinking-line");
     expect(line).toHaveAttribute("data-variant", "shimmer");
     expect(line).toHaveAttribute("data-mode", "thinking");
-    expect(screen.getByRole("status")).toHaveAccessibleName("Thinking...");
+    expect(screen.getByRole("status")).toHaveAccessibleName("Thinking…");
     expect(screen.queryByTestId("thinking-dots")).not.toBeInTheDocument();
   });
 
@@ -146,14 +149,12 @@ describe("ThinkingIndicator", () => {
   it("preserves semantic activity labels for stopping and shimmer compaction", () => {
     render(
       <>
-        <ThinkingIndicator style="uplink" label="Stopping..." />
+        <ThinkingIndicator style="uplink" label="Stopping…" />
         <ThinkingIndicator label="Compacting conversation…" />
       </>
     );
 
-    expect(screen.getAllByRole("status")[0]).toHaveAccessibleName(
-      "Stopping..."
-    );
+    expect(screen.getAllByRole("status")[0]).toHaveAccessibleName("Stopping…");
     expect(screen.getAllByRole("status")[1]).toHaveAccessibleName(
       "Compacting conversation…"
     );
@@ -164,10 +165,12 @@ describe("ThinkingIndicator", () => {
 
     const indicator = screen.getByTestId("thinking-indicator");
     expect(indicator).toHaveAttribute("data-compact", "true");
-    expect(screen.getByRole("status")).toHaveAccessibleName("Thinking...");
-    expect(screen.queryByText("Thinking...")).not.toBeInTheDocument();
-    const line = screen.getByTestId("thinking-line");
-    expect(line).toHaveStyle({ width: "40px", height: "10px" });
+    expect(screen.getByRole("status")).toHaveAccessibleName("Thinking…");
+    expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
+    expect(screen.getByTestId("thinking-line-box")).toHaveStyle({
+      width: "40px",
+      height: "10px",
+    });
   });
 
   it("keeps compaction mode and accessibility in a compact expressive badge", () => {
@@ -190,10 +193,11 @@ describe("ThinkingIndicator", () => {
     );
   });
 
-  it("caps the full-size line so it never reads as a full-width rule", () => {
+  it("sets the status in the interface face at the secondary text size", () => {
     render(<ThinkingIndicator />);
-    expect(screen.getByTestId("thinking-line")).toHaveStyle({
-      width: "min(100%, 240px)",
-    });
+    const box = screen.getByTestId("thinking-line-box");
+    // text-secondary maps to --text-secondary (Geist via --font-sans)
+    expect(box).toHaveClass("text-secondary", "thinking-indicator__line");
+    expect(box).not.toHaveClass("font-mono");
   });
 });

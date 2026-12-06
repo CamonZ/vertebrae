@@ -320,7 +320,7 @@ export function MiniThread({
       {activeTurn && (
         <div className="selection-mini-thinking">
           <ThinkingIndicator
-            label={activeTurn.phase === "stopping" ? "Stopping..." : undefined}
+            label={activeTurn.phase === "stopping" ? "Stopping…" : undefined}
             style={thinkingStyle}
           />
         </div>
