@@ -1,5 +1,6 @@
 import { blockLabels, hasBlockLabel, paintBlockLabels } from "./blockLabels";
-import { ComparisonScores } from "./comparisonScores";
+import { Tooltip } from "../../atoms/Tooltip";
+import { ComparisonScores, visibleSignals } from "./comparisonScores";
 import { CHANGES_COMMANDS } from "../chatShortcuts";
 import type { SourceLocation } from "../../shared/EvidenceNavigationContext";
 import type { DiffPreferences } from "../../../utils/codeAppearance";
@@ -402,6 +403,15 @@ export default function AllChangesView({
   const { annotationsFor, openComposer, onSelectionChange, selectedLinesFor } =
     review;
   const scores = useContext(ComparisonScores);
+  const signalsByPath = useMemo(
+    () =>
+      new Map(
+        scores
+          .filter((score) => score.kind === "file")
+          .map((score) => [score.path, visibleSignals(score.scores)] as const)
+      ),
+    [scores]
+  );
   const blocks = useMemo(
     () => blockLabels(blockLabelsOn ? scores : [], patchesByPath, gaps.context),
     [scores, blockLabelsOn, patchesByPath, gaps.context]
@@ -938,6 +948,7 @@ export default function AllChangesView({
               const viewed = viewedPaths.has(path);
               const fileDiff = item.type === "diff" ? item.fileDiff : undefined;
               const semanticView = semantic.viewFor(path);
+              const signals = signalsByPath.get(path);
               return (
                 <div
                   className="changes-diff-heading"
@@ -975,6 +986,25 @@ export default function AllChangesView({
                       {fileDiff?.name ?? path}
                     </span>
                   </button>
+                  {signals && signals.length > 0 && (
+                    <Tooltip
+                      portal
+                      label={
+                        <span className="block whitespace-normal">
+                          {signals.map(({ name, probability }, index) => (
+                            <span className="block" key={index}>
+                              {name} ({Math.round(probability * 100)}%)
+                            </span>
+                          ))}
+                        </span>
+                      }
+                    >
+                      <span tabIndex={0} className="changes-diff-mode">
+                        {signals.length} design{" "}
+                        {signals.length === 1 ? "signal" : "signals"}
+                      </span>
+                    </Tooltip>
+                  )}
                   <FormattingBadge file={semantic.fileFor(path)} />
                   {github && path === item.id && (
                     <GithubOutdatedPill

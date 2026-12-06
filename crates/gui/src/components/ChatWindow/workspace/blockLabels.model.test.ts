@@ -32,7 +32,10 @@ it("matches the first visible line and confidence boundaries regardless of score
           line: 3,
           scores: {
             ...score.scores,
-            heads: { aposd_fn: { hidden: 1, visible: 0.5 } },
+            heads: {
+              aposd_fn: { hidden: 1, s1_2_fn_visible: 0.5 },
+              test_case_quality: { tc_missing_assertion: 0.7 },
+            },
             ui_hidden_probes: ["hidden"],
           },
         };
@@ -51,7 +54,9 @@ it("matches the first visible line and confidence boundaries regardless of score
               (subject >= 0.35 ? " · input" : "")
           );
           expect(labels[0].detail.includes("nested")).toBe(flag >= 0.5);
-          expect(labels[0].detail).toContain("APOSD: visible");
+          expect(labels[0].detail).toContain(
+            "APOSD: visible, missing assertion"
+          );
           expect(labels[0].detail).not.toContain("hidden");
           const root = document
             .createElement("div")
