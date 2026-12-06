@@ -11,7 +11,7 @@ import {
 } from "../../test/test-utils";
 import { KanbanCard } from "./KanbanCard";
 import { queryClient, queryKeys } from "../../query";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../../stores/projectSelection";
 
 describe("KanbanCard", () => {
   describe("basic rendering", () => {
@@ -170,7 +170,7 @@ describe("KanbanCard", () => {
         run_controls: createMockTaskRunControls(activeRun),
       });
       queryClient.setQueryData(
-        queryKeys.taskRuns.byTask(getProjectScopeGeneration(), task.id),
+        queryKeys.taskRuns.byTask(getSelectedProjectScope(), task.id),
         [activeRun]
       );
       render(<KanbanCard task={task} />);
@@ -188,11 +188,11 @@ describe("KanbanCard", () => {
         step_type: "llm_inference",
       });
       queryClient.setQueryData(
-        queryKeys.steps.byId(getProjectScopeGeneration(), "step-typed"),
+        queryKeys.steps.byId(getSelectedProjectScope(), "step-typed"),
         createMockStep({ id: "step-typed", step_type: "llm_inference" })
       );
       queryClient.setQueryData(
-        queryKeys.workflows.list(getProjectScopeGeneration()),
+        queryKeys.workflows.list(getSelectedProjectScope()),
         [createMockWorkflow({ id: "workflow-1" })]
       );
       render(<KanbanCard task={task} />);

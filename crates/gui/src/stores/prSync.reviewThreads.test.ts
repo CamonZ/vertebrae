@@ -70,7 +70,7 @@ const setThreads = (...list: ReturnType<typeof reviewThread>[]) =>
 
 async function show() {
   const hide = acquireWorktreePr(WT, BRANCH);
-  await settle(20);
+  await settle();
   return hide;
 }
 
@@ -138,17 +138,17 @@ describe("checkout PR model", () => {
             github(branch, { headRef: ref, headRepo: repo })
           );
           await vi.advanceTimersByTimeAsync(10_000);
-          await settle(20);
+          await settle();
           hide();
           hide = acquireWorktreePr(WT, branch);
-          await settle(20);
+          await settle();
           const ownsPr = ref === owner.ref && repo === owner.repo;
           expectProjection(branch, ownsPr && linked);
           if ("unlink" in checkout) {
             expect(await unlinkWorktreePr(WT, branch)).toBe(true);
             linked = false;
             world.prs.delete(prId(REPO, 8));
-            await settle(20);
+            await settle();
             expectProjection(branch, false);
           }
         }
@@ -183,7 +183,7 @@ describe("review thread reads", () => {
   it("reads again with each fresh PR read while shown", async () => {
     const hide = await show();
     await pollWatchedPrsNow();
-    await settle(20);
+    await settle();
     expect(read).toHaveBeenCalledTimes(2);
     hide();
     await settle();
@@ -193,7 +193,7 @@ describe("review thread reads", () => {
     const hide = await show();
     read.mockClear();
     await refreshWorktreePr(WT, BRANCH);
-    await settle(20);
+    await settle();
     expect(read).toHaveBeenCalledExactlyOnceWith(WT, BRANCH, REPO, 7, true);
     hide();
   });
@@ -222,7 +222,7 @@ describe("review thread reads", () => {
     const hide = await show();
     expect(threads().loading).toBe(true);
     await pollWatchedPrsNow();
-    await settle(20);
+    await settle();
     expect(read).toHaveBeenCalledTimes(1);
     answer();
     await settle();
@@ -254,7 +254,7 @@ describe("review thread reads", () => {
     setThreads(reviewThread("fresh"));
     const hide = await show();
     await refreshWorktreePr(WT, BRANCH);
-    await settle(20);
+    await settle();
     answer();
     await settle();
     expect(threads().data?.threads.map((t) => t.id)).toEqual(["fresh"]);
@@ -266,7 +266,7 @@ describe("review thread reads", () => {
     const hide = await show();
     world.failThreads = failure("rate_limited");
     await refreshWorktreePr(WT, BRANCH);
-    await settle(20);
+    await settle();
     expect(threads().data?.threads.map((t) => t.id)).toEqual(["t1"]);
     expect(threads().error).toMatchObject({ kind: "rate_limited" });
     expect(threads().loading).toBe(false);
@@ -334,14 +334,14 @@ describe("after a push", () => {
     // Pushed: the local probe sees the new head before GitHub does.
     world.publishedHead = NEW_HEAD;
     await vi.advanceTimersByTimeAsync(10_000);
-    await settle(20);
+    await settle();
     expect(prEntryOf(KEY).awaitingHead).toBe(NEW_HEAD);
     expect(threads().data?.headOid).toBe(OLD_HEAD);
 
     githubSeesPush();
     read.mockClear();
     await pollWatchedPrsNow();
-    await settle(20);
+    await settle();
     expect(prEntryOf(KEY).awaitingHead).toBeNull();
     expect(read).toHaveBeenLastCalledWith(WT, BRANCH, REPO, 7, true);
     const data = threads().data!;
@@ -356,7 +356,7 @@ describe("after a push", () => {
     // Same head again: the cache may answer.
     read.mockClear();
     await pollWatchedPrsNow();
-    await settle(20);
+    await settle();
     expect(read).toHaveBeenLastCalledWith(WT, BRANCH, REPO, 7, false);
     hide();
     vi.useRealTimers();
@@ -389,7 +389,7 @@ describe("review thread writes", () => {
         })
     );
     void refreshWorktreePr(WT, BRANCH);
-    await settle(5);
+    await settle();
     read.mockClear();
 
     const outcome = await writeWorktreeReviewThread(WT, BRANCH, 7, {
@@ -412,7 +412,7 @@ describe("review thread writes", () => {
     expect(read).toHaveBeenCalledExactlyOnceWith(WT, BRANCH, REPO, 7, true);
     expect(threads().data?.threads[0].resolved).toBe(true);
     answerStale();
-    await settle(5);
+    await settle();
     expect(threads().data?.threads[0].resolved).toBe(true);
     hide();
   });
@@ -471,7 +471,7 @@ describe("new GitHub review thread notifications", () => {
 
     const refresh = async () => {
       await refreshWorktreePr(WT, BRANCH);
-      await settle(20);
+      await settle();
     };
     setThreads(reviewThread("t1"), reviewThread("t2", { author: "bob" }));
     await refresh();

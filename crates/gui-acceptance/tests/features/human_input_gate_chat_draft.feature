@@ -85,6 +85,7 @@ Feature: Draft and submit human input gate answers
     When I click on the element with test id "gate-steering-keep-going"
     Then the GUI should not show an element with test id "gate-steering" within 5 seconds
     And the local chat should show 5 user messages, none of them from Vertebrae
+    And the gate chat should receive 2 steering turns naming "reason (Why?)"
 
   Scenario: Resolve continues an ended draftable gate chat in a new chat from the draft
     Given the daemon is running for the project

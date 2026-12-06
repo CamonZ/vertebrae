@@ -80,8 +80,8 @@ export const RunPaneWindow = memo(function RunPaneWindow({
   registerFind,
 }: RunPaneWindowProps) {
   const { taskId, runId, focusThreadId, scrollRequest } = pane;
-  const { task } = useTask(taskId);
-  const { runs, error: runsError } = useTaskRuns(taskId);
+  const { task } = useTask(taskId, pane.scope);
+  const { runs, error: runsError } = useTaskRuns(taskId, pane.scope);
   const run = useMemo(
     () => runs.find((candidate) => candidate.id === runId) ?? null,
     [runs, runId]
@@ -92,7 +92,7 @@ export const RunPaneWindow = memo(function RunPaneWindow({
     logBucketsByExecutionId,
     isLoading,
     error: traceError,
-  } = useRunTrace(taskId, runId);
+  } = useRunTrace(taskId, runId, { scope: pane.scope });
 
   const threads = useMemo<ThreadModel[]>(
     () =>
@@ -146,11 +146,11 @@ export const RunPaneWindow = memo(function RunPaneWindow({
       useChatStore
         .getState()
         .openRunPane(
-          { taskId, runId, focusThreadId: thread.id },
+          { taskId, runId, scope: pane.scope, focusThreadId: thread.id },
           { beside: true }
         );
     },
-    [taskId, runId]
+    [taskId, runId, pane.scope]
   );
 
   const [showTimestamps, setShowTimestamps] = useState(false);

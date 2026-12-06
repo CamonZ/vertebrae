@@ -1,3 +1,8 @@
+import { listen } from "@tauri-apps/api/event";
+import { projectLogs, setProjectLogs } from "../stores/sessionLogStore";
+import { selectProjectScope } from "../stores/projectScopedStores";
+import { queryClient, queryKeys } from "../query";
+import { createMockTaskRun, testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -10,13 +15,16 @@ import { resetProjectScopedStores } from "../stores/projectScopedStores";
 
 const mockListProjectNotifications = vi.fn();
 const mockMarkNotificationsRead = vi.fn();
+const mockGetExecutionLogs = vi.fn();
+const mockGetTaskRuns = vi.fn();
 let changeHandler:
   | ((event: { payload: NotificationChangedEvent }) => void)
   | null = null;
-let connectionHandler: ((event: { payload: string }) => void) | null = null;
-
 vi.mock("../bindings", () => ({
   commands: {
+    getWebsocketStatus: async () => ({ status: "ok", data: "disconnected" }),
+    getExecutionLogs: (...args: unknown[]) => mockGetExecutionLogs(...args),
+    getTaskRuns: (...args: unknown[]) => mockGetTaskRuns(...args),
     listProjectNotifications: (...args: unknown[]) =>
       mockListProjectNotifications(...args),
     markNotificationsRead: (...args: unknown[]) =>
@@ -34,13 +42,10 @@ vi.mock("../bindings", () => ({
   },
 }));
 
-vi.mock("@tauri-apps/api/event", () => ({
-  listen: (_event: string, handler: (event: { payload: string }) => void) => {
-    connectionHandler = handler;
-    return Promise.resolve(() => {});
-  },
-}));
-
+import {
+  recoverAccountConnection,
+  useAccountReconnect,
+} from "./useAccountReconnect";
 import {
   NOTIFICATION_BATCH_SIZE,
   markDurableNotificationsRead,
@@ -89,7 +94,6 @@ describe("useNotificationChangeListener", () => {
     vi.clearAllMocks();
     vi.spyOn(console, "warn").mockImplementation(() => {});
     changeHandler = null;
-    connectionHandler = null;
     resetProjectScopedStores();
     useNotificationStore.setState({ notifications: [] });
   });
@@ -135,7 +139,7 @@ describe("useNotificationChangeListener", () => {
     mockListProjectNotifications.mockResolvedValueOnce(
       page([notification(10), notification(11)])
     );
-    act(() => connectionHandler!({ payload: "connected" }));
+    act(recoverAccountConnection);
 
     await waitFor(() => expect(durableIds()).toHaveLength(2));
     expect(mockListProjectNotifications).toHaveBeenLastCalledWith(
@@ -147,22 +151,113 @@ describe("useNotificationChangeListener", () => {
     expect(durableIds()).toEqual([notification(10).id, notification(11).id]);
   });
 
+  it("recovers both projects on rejoin and preserves another connection's cache", async () => {
+    const background = { ...testProjectScope, project_id: "background" };
+    const other = { ...testProjectScope, connection_id: "retired" };
+    for (const scope of [testProjectScope, background, other]) {
+      queryClient.setQueryData(queryKeys.tasks.list(scope, null), []);
+    }
+    selectProjectScope({ scope: background, same_connection: true });
+    const dismissed = notification(1);
+    const stale = notification(2);
+    useNotificationStore
+      .getState()
+      .upsertDurableNotifications([dismissed, stale]);
+    useNotificationStore.getState().removeNotification(dismissed.id);
+    selectProjectScope({ scope: testProjectScope, same_connection: true });
+    const run = createMockTaskRun({ project_id: background.project_id });
+    const runsKey = queryKeys.taskRuns.byTask(background, run.task_id);
+    queryClient.setQueryData(runsKey, [run]);
+    const completed = { ...run, status: "completed" as const };
+    mockGetTaskRuns.mockResolvedValue({ status: "ok", data: [completed] });
+    mockListProjectNotifications.mockResolvedValue(page([]));
+    act(recoverAccountConnection);
+    for (const scope of [testProjectScope, background]) {
+      expect(
+        queryClient.getQueryState(queryKeys.tasks.list(scope, null))
+          ?.isInvalidated
+      ).toBe(true);
+    }
+    expect(
+      queryClient.getQueryState(queryKeys.tasks.list(other, null))
+        ?.isInvalidated
+    ).toBe(false);
+    expect(mockListProjectNotifications).toHaveBeenCalledOnce();
+    expect(mockGetTaskRuns).toHaveBeenCalledWith(run.task_id, background);
+    await waitFor(() =>
+      expect(queryClient.getQueryData(runsKey)).toEqual([completed])
+    );
+    selectProjectScope({ scope: background, same_connection: true });
+    expect(durableIds()).toEqual([]);
+    useNotificationStore
+      .getState()
+      .upsertDurableNotifications([dismissed, stale]);
+    expect(durableIds()).toEqual([stale.id]);
+  });
+
+  it("recovers execution logs once per reconnect and ignores a retired socket", async () => {
+    const background = { ...testProjectScope, project_id: "background" };
+    const row = {
+      id: "missed",
+      step_execution_id: "run",
+      content: "finished",
+      created_at: "2026-01-01T00:00:00Z",
+    };
+    mockGetExecutionLogs.mockResolvedValue({ status: "ok", data: [row] });
+    mockListProjectNotifications.mockResolvedValue(page([]));
+    setProjectLogs(testProjectScope, "run", []);
+    selectProjectScope({ scope: background, same_connection: true });
+    setProjectLogs(background, "run", []);
+    const { unmount } = renderHook(() => useAccountReconnect());
+    const socket = vi.mocked(listen).mock.calls.at(-1)![1];
+    const emitStatus = (payload: string) =>
+      act(async () => {
+        socket({ event: "websocket-state-changed", id: 1, payload });
+      });
+    await emitStatus("connected");
+    expect(projectLogs(background).logsByExecutionId.run.logs).toEqual([row]);
+    expect(projectLogs(testProjectScope).logsByExecutionId.run.logs).toEqual([
+      row,
+    ]);
+    await emitStatus("connected");
+    expect(mockGetExecutionLogs).toHaveBeenCalledTimes(2);
+    await emitStatus("reconnecting");
+    await emitStatus("connected");
+    expect(mockGetExecutionLogs).toHaveBeenCalledTimes(4);
+    act(() =>
+      resetProjectScopedStores(false, { ...background, connection_id: "new" })
+    );
+    await emitStatus("connected");
+    expect(mockListProjectNotifications).toHaveBeenCalledTimes(2);
+    unmount();
+  });
+
   it("applies realtime creates, reads and deletes by notification ID", async () => {
     mockListProjectNotifications.mockResolvedValue(page([]));
     renderHook(() => useNotificationChangeListener());
     await waitFor(() => expect(changeHandler).not.toBeNull());
 
-    emit({ change_type: "Created", notification: notification(1) });
-    emit({ change_type: "Created", notification: notification(1) });
+    emit({
+      scope: { ...testProjectScope },
+      change_type: "Created",
+      notification: notification(1),
+    });
+    emit({
+      scope: { ...testProjectScope },
+      change_type: "Created",
+      notification: notification(1),
+    });
     expect(durableIds()).toEqual([notification(1).id]);
 
     const readAt = "2026-10-14T21:00:00.000000Z";
     emit({
+      scope: { ...testProjectScope },
       change_type: "Updated",
       notification: notification(1, { read_at: readAt }),
     });
     // An update for a notification that is not held does not insert it.
     emit({
+      scope: { ...testProjectScope },
       change_type: "Updated",
       notification: notification(2, { read_at: readAt }),
     });
@@ -174,7 +269,11 @@ describe("useNotificationChangeListener", () => {
       }),
     ]);
 
-    emit({ change_type: "Deleted", notification: notification(1) });
+    emit({
+      scope: { ...testProjectScope },
+      change_type: "Deleted",
+      notification: notification(1),
+    });
     expect(durableIds()).toEqual([]);
   });
 
@@ -191,7 +290,7 @@ describe("useNotificationChangeListener", () => {
     mockListProjectNotifications.mockResolvedValueOnce(
       page([notification(1), notification(2)])
     );
-    act(() => connectionHandler!({ payload: "connected" }));
+    act(recoverAccountConnection);
 
     await waitFor(() =>
       expect(mockListProjectNotifications).toHaveBeenCalledTimes(2)
@@ -216,7 +315,11 @@ describe("useNotificationChangeListener", () => {
     await act(async () => resolveHistory(page([notification(1)])));
     act(() =>
       staleHandler({
-        payload: { change_type: "Created", notification: notification(2) },
+        payload: {
+          scope: { ...testProjectScope },
+          change_type: "Created",
+          notification: notification(2),
+        },
       })
     );
 

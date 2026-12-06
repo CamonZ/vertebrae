@@ -1,12 +1,13 @@
-import { createMockAgentConfig } from "../../test/test-utils";
+import { createMockAgentConfig, testProjectScope } from "../../test/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FilteredTasksPanel } from "./FilteredTasksPanel";
 import type { Task, Step } from "../../bindings";
 import { commands } from "../../bindings";
 import { queryClient, queryKeys } from "../../query";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { selectProjectScope } from "../../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../../stores/projectSelection";
 
 // Mock the commands module
 vi.mock("../../bindings", async () => {
@@ -154,7 +155,7 @@ describe("FilteredTasksPanel", () => {
         createTask({ id: "task-3", step_name: "todo" }),
       ];
       queryClient.setQueryData(
-        queryKeys.taskRuns.byTask(getProjectScopeGeneration(), "task-2"),
+        queryKeys.taskRuns.byTask(getSelectedProjectScope(), "task-2"),
         [{ ...activeRun, task_id: "task-2" }]
       );
       render(
@@ -377,6 +378,7 @@ describe("FilteredTasksPanel", () => {
 
       await waitFor(() => {
         expect(commands.createTask).toHaveBeenCalledWith(
+          testProjectScope,
           "My New Task",
           "Task description",
           "task",
@@ -386,6 +388,7 @@ describe("FilteredTasksPanel", () => {
 
       await waitFor(() => {
         expect(commands.assignWorkflow).toHaveBeenCalledWith(
+          testProjectScope,
           "new-task-id",
           "workflow-1"
         );
@@ -399,6 +402,22 @@ describe("FilteredTasksPanel", () => {
       expect(
         screen.queryByPlaceholderText("Task title...")
       ).not.toBeInTheDocument();
+    });
+
+    it("assigns the original workflow after switching projects during creation", async () => {
+      const user = userEvent.setup();
+      let finish!: (value: Awaited<ReturnType<typeof commands.createTask>>) => void;
+      vi.mocked(commands.createTask).mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+      vi.mocked(commands.assignWorkflow).mockResolvedValueOnce({ status: "ok", data: null });
+      const select = vi.fn();
+      render(<FilteredTasksPanel step={createStep()} tasks={[]} workflowId="workflow-a" onTaskSelect={select} />);
+      await user.click(screen.getByLabelText("Create task"));
+      await user.type(screen.getByPlaceholderText("Task title..."), "Created in A");
+      await user.click(screen.getByRole("button", { name: "Create" }));
+      act(() => selectProjectScope({ same_connection: true, scope: { ...testProjectScope, project_id: "b" } }));
+      await act(async () => finish({ status: "ok", data: "task-a" }));
+      expect(commands.assignWorkflow).toHaveBeenCalledWith(testProjectScope, "task-a", "workflow-a");
+      expect(select).not.toHaveBeenCalled();
     });
 
     it("creates task with selected level", async () => {
@@ -425,6 +444,7 @@ describe("FilteredTasksPanel", () => {
 
       await waitFor(() => {
         expect(commands.createTask).toHaveBeenCalledWith(
+          testProjectScope,
           "New Epic",
           null,
           "epic",
@@ -577,6 +597,7 @@ describe("FilteredTasksPanel", () => {
 
       await waitFor(() => {
         expect(commands.createTask).toHaveBeenCalledWith(
+          testProjectScope,
           "Trimmed Title",
           null,
           "task",
@@ -611,6 +632,7 @@ describe("FilteredTasksPanel", () => {
 
       await waitFor(() => {
         expect(commands.createTask).toHaveBeenCalledWith(
+          testProjectScope,
           "Task without description",
           null,
           "task",

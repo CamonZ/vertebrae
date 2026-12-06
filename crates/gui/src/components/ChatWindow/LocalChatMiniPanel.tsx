@@ -159,7 +159,8 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   );
 
   const historyRuns = useHistoryRuns({
-    enabled: !!onSelectRun && selectedProject?.isCurrentProject === true,
+    enabled: !!onSelectRun && !!(selectedProject?.isCurrentProject || selectedProject?.projectId),
+    backgroundProjectId: selectedProject?.isCurrentProject ? null : selectedProject?.projectId,
     showCompleted,
     searchQuery,
   });

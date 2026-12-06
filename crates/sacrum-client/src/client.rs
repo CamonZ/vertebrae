@@ -170,6 +170,14 @@ impl GraphqlClient {
         &self.project_id
     }
 
+    /// Reuse this authenticated transport for an explicitly addressed project.
+    pub fn for_project(&self, project_id: String) -> Self {
+        Self {
+            project_id,
+            ..self.clone()
+        }
+    }
+
     /// Stable backend namespace, independent of bearer-token rotation.
     pub fn backend_identity(&self) -> String {
         use sha2::{Digest, Sha256};
@@ -357,7 +365,7 @@ pub fn with_fragments(query: &str, fragments: &[&str]) -> String {
 
 /// First 8 bytes of `SHA-256(url || 0x00 || token)` in hex; a cache key,
 /// not a security boundary — hashing keeps the token unrecoverable.
-fn connection_identity(base_url: &str, api_token: &str) -> String {
+pub fn connection_identity(base_url: &str, api_token: &str) -> String {
     use sha2::{Digest, Sha256};
     let mut hasher = Sha256::new();
     hasher.update(base_url.as_bytes());

@@ -1,4 +1,4 @@
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import { findDiscussionSession } from "./restoreSelectionDiscussions";
 import { useSelectionDiscussionCatalog } from "./useSelectionDiscussionCatalog";
 import { useGithubDiscussionActions } from "./useGithubDiscussionActions";

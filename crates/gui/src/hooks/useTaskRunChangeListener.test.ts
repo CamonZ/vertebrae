@@ -1,3 +1,4 @@
+import { testProjectScope } from "../test/test-utils";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
@@ -22,7 +23,7 @@ const { mockEvents, emitTaskRunChanged, resetListeners } = vi.hoisted(() => {
       },
     },
     emitTaskRunChanged: (payload: Record<string, unknown>) =>
-      listener?.({ payload }),
+      listener?.({ payload: { scope: { ...testProjectScope }, ...payload } }),
     resetListeners: () => {
       listener = null;
     },
@@ -35,18 +36,18 @@ vi.mock("../bindings", () => ({
 
 import { useTaskRunChangeListener } from "./useTaskRunChangeListener";
 import { queryClient, queryKeys, upsertTaskInQueryCache } from "../query";
-import { getProjectScopeGeneration } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import type { Task, TaskRun } from "../bindings";
 
 function cachedTask(taskId: string): Task | undefined {
   return queryClient.getQueryData(
-    queryKeys.tasks.detail(getProjectScopeGeneration(), taskId)
+    queryKeys.tasks.detail(getSelectedProjectScope(), taskId)
   );
 }
 
 function cachedRuns(taskId: string): TaskRun[] | undefined {
   return queryClient.getQueryData(
-    queryKeys.taskRuns.byTask(getProjectScopeGeneration(), taskId)
+    queryKeys.taskRuns.byTask(getSelectedProjectScope(), taskId)
   );
 }
 
@@ -128,7 +129,7 @@ describe("useTaskRunChangeListener", () => {
     const taskRun = createMockTaskRun({ id: "run-deleted", task_id: task.id });
     upsertTaskInQueryCache(task);
     queryClient.setQueryData(
-      queryKeys.taskRuns.byTask(getProjectScopeGeneration(), task.id),
+      queryKeys.taskRuns.byTask(getSelectedProjectScope(), task.id),
       [taskRun]
     );
     await mountListener();

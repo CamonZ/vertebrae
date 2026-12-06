@@ -11,7 +11,7 @@ import { useChatStore } from "../../stores/chatStore";
 import {
   getProjectScopeGeneration,
   useProjectScopeGeneration,
-} from "../../stores/projectScopedStores";
+} from "../../stores/projectSelection";
 import {
   findDiscussionSession,
   matchesDiscussion,

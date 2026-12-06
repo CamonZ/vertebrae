@@ -1,8 +1,11 @@
+import { partialMatchKey } from "@tanstack/react-query";
+import { taskListOptions } from "../query/taskListOptions";
 import { useEffect, useMemo, useState } from "react";
-import { useInfiniteQuery } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
 import type { Task, TaskRun, TaskRunHistoryTask } from "../bindings";
 import {
   queryClient,
+  queryKeys,
   taskRunHistoryQueryOptions,
   type TaskRunHistoryData,
 } from "../query";
@@ -10,10 +13,11 @@ import {
   historyRunMatchesQuery,
   isCompletedRun,
 } from "../query/taskRunHistoryQueries";
-import { useProjectScopeGeneration } from "../stores/projectScopedStores";
+import { useSelectedProjectScope } from "../stores/projectSelection";
 import { normalizeLocalChatSessionQuery } from "../utils/localChatSessionGroups";
 import { isActiveRunStatus } from "../utils/runState";
 import type { LocalChatRunRow } from "../utils/localChatSessionGroups";
+import { sacrumConnectionQuery } from "./useSacrumConnection";
 import { useTasks } from "./useTasks";
 
 export { isCompletedRun };
@@ -41,8 +45,8 @@ export function runMatchesQuery(
 }
 
 interface UseHistoryRunsOptions {
-  /** Runs live in the backend's current project only. */
   enabled: boolean;
+  backgroundProjectId?: string | null;
   showCompleted: boolean;
   searchQuery: string;
 }
@@ -105,11 +109,33 @@ function taskFromHistory(task: TaskRunHistoryTask): Task {
  */
 export function useHistoryRuns({
   enabled,
+  backgroundProjectId,
   showCompleted,
   searchQuery,
 }: UseHistoryRunsOptions): HistoryRuns {
-  const generation = useProjectScopeGeneration();
-  const { tasks } = useTasks(undefined, { enabled });
+  const selected = useSelectedProjectScope();
+  const selectedTasks = useTasks(undefined, {
+    enabled: enabled && !backgroundProjectId,
+  });
+  const { data: account } = useQuery(
+    { ...sacrumConnectionQuery, enabled: !!backgroundProjectId && !selected },
+    queryClient
+  );
+  const identity = selected?.connection_id ?? account;
+  const generation = useMemo(
+    () =>
+      backgroundProjectId
+        ? identity
+          ? { connection_id: identity, project_id: backgroundProjectId }
+          : null
+        : selected,
+    [backgroundProjectId, identity, selected]
+  );
+  const background = useQuery(
+    { ...taskListOptions(generation), enabled: !!backgroundProjectId && !!generation },
+    queryClient
+  );
+  const tasks = backgroundProjectId ? background.data : selectedTasks.tasks;
   const search = useDebouncedValue(
     normalizeLocalChatSessionQuery(searchQuery),
     HISTORY_SEARCH_DEBOUNCE_MS
@@ -127,19 +153,22 @@ export function useHistoryRuns({
   } = useInfiniteQuery(
     {
       ...taskRunHistoryQueryOptions(generation, showCompleted, search),
-      enabled,
+      enabled: enabled && !!generation,
       // Keep the previous filter's rows while the next one loads, within one
       // project only.
       placeholderData: (
         previous: TaskRunHistoryData | undefined,
         previousQuery
-      ) => (previousQuery?.queryKey[1] === generation ? previous : undefined),
+      ) =>
+        previousQuery && partialMatchKey(previousQuery.queryKey, queryKeys.project(generation))
+          ? previous
+          : undefined,
     },
     queryClient
   );
 
   const liveTasksById = useMemo(
-    () => new Map(tasks.map((task) => [task.id, task])),
+    () => new Map(tasks?.map((task) => [task.id, task])),
     [tasks]
   );
 
@@ -191,6 +220,7 @@ export function useHistoryRuns({
       if (completed && !showCompleted) continue;
 
       rows.push({
+        scope: generation,
         id: run.id,
         taskId: task.id,
         run,
@@ -217,6 +247,7 @@ export function useHistoryRuns({
       },
     };
   }, [
+    generation,
     enabled,
     fetchNextPage,
     hasNextPage,

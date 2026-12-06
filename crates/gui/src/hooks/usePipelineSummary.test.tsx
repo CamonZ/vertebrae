@@ -1,6 +1,19 @@
+import { recoverAccountConnection } from "./useAccountReconnect";
+import { commands, type Task } from "../bindings";
+import { FilteredTasksPanel } from "../components/FilteredTasks/FilteredTasksPanel";
+import { useTaskChangeListener } from "./useTaskChangeListener";
+import { useDeleteTask } from "./useDeleteTask";
+import { testProjectScope } from "../test/test-utils";
 import { createElement, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { act, renderHook, waitFor } from "@testing-library/react";
+import {
+  act,
+  fireEvent,
+  render,
+  renderHook,
+  screen,
+  waitFor,
+} from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
   PipelineSummary,
@@ -9,11 +22,9 @@ import type {
   TaskStepChangedEvent,
 } from "../bindings";
 import { queryClient, queryKeys } from "../query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
-import { createMockTask } from "../test/test-utils";
+import { resetProjectScopedStores, selectProjectScope } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
+import { createMockStep, createMockTask } from "../test/test-utils";
 
 const {
   taskHandlers,
@@ -34,7 +45,13 @@ const {
 }));
 
 vi.mock("../bindings", () => ({
-  commands: { getPipelineSummary },
+  commands: {
+    getPipelineSummary,
+    listProjectNotifications: vi.fn(async () => ({ status: "ok", data: { notifications: [], has_more: false } })),
+    createTask: vi.fn(),
+    assignWorkflow: vi.fn(),
+    deleteTask: vi.fn(),
+  },
   events: {
     taskChangedEvent: {
       listen: vi.fn(
@@ -162,11 +179,11 @@ describe("usePipelineSummary", () => {
     const { result } = renderHook(() => useSyncedSummary(), { wrapper });
     await waitFor(() => expect(result.current.summary).not.toBeNull());
     const staleHandler = taskHandlers[0];
-    const oldGeneration = getProjectScopeGeneration();
+    const oldGeneration = getSelectedProjectScope();
 
     act(() => resetProjectScopedStores());
     await waitFor(() => expect(taskHandlers).toHaveLength(2));
-    const newGeneration = getProjectScopeGeneration();
+    const newGeneration = getSelectedProjectScope();
     await waitFor(() =>
       expect(
         queryClient.getQueryData(queryKeys.pipelineSummary(newGeneration))
@@ -180,6 +197,7 @@ describe("usePipelineSummary", () => {
     act(() => {
       staleHandler({
         payload: {
+          scope: { ...testProjectScope },
           task_id: "old-task",
           change_type: "Created",
           task: createMockTask({
@@ -206,6 +224,187 @@ describe("usePipelineSummary", () => {
     ).toBe(0);
   });
 
+  it("recovers the server counts when a background task arrives after reconnect", async () => {
+    const other = { ...testProjectScope, project_id: "other" };
+    queryClient.setQueryData(queryKeys.pipelineSummary(other), summary(2));
+    renderHook(() => usePipelineSummarySync(), { wrapper });
+    act(() => recoverAccountConnection());
+    act(() => taskHandlers[0]({ payload: {
+      scope: other, change_type: "Created", task_id: "after-outage",
+      current_step_id: "step-1", workflow_id: "workflow-1", level: "ticket",
+      archived: false, task: createMockTask({ id: "after-outage", current_step_id: "step-1", level: "ticket" })
+    } }));
+    getPipelineSummary.mockResolvedValue({ status: "ok", data: summary(9) });
+    act(() => selectProjectScope({ same_connection: true, scope: other }));
+    const { result } = renderHook(() => usePipelineSummary(), { wrapper });
+    await waitFor(() => expect(result.current.summary).toEqual(summary(9)));
+  });
+
+  it("applies a background create exactly once to its retained pipeline", async () => {
+    const other = { ...testProjectScope, project_id: "other" };
+    queryClient.setQueryData(queryKeys.pipelineSummary(other), summary());
+    const { result } = renderHook(() => useSyncedSummary(), { wrapper });
+    await waitFor(() => expect(result.current.summary).not.toBeNull());
+    act(() =>
+      taskHandlers[0]({
+        payload: {
+          scope: { ...other },
+          change_type: "Created",
+          task_id: "shared",
+          current_step_id: "step-1",
+          workflow_id: "workflow-1",
+          level: "ticket",
+          archived: false,
+          task: createMockTask({
+            id: "shared",
+            level: "ticket",
+            current_step_id: "step-1",
+          }),
+        },
+      })
+    );
+    const background = queryClient.getQueryData<PipelineSummary>(
+      queryKeys.pipelineSummary(other)
+    );
+    expect(background?.workflows[0].workflow_steps[0].task_counts.ticket).toBe(
+      1
+    );
+    expect(
+      result.current.summary?.workflows[0].workflow_steps[0].task_counts.ticket
+    ).toBe(0);
+  });
+
+  it.each(["event first", "response first"])(
+    "keeps create and delete in A across project selection (%s)",
+    async (order) => {
+      const a = testProjectScope;
+      const b = { ...a, project_id: "other" };
+      const task = createMockTask({
+        id: "shared",
+        level: "ticket",
+        workflow_id: "workflow-1",
+        current_step_id: "step-1",
+      });
+      const bTask = { ...task, title: "B" };
+      for (const [scope, tasks] of [
+        [a, []],
+        [b, [bTask]],
+      ] as const) {
+        queryClient.setQueryData(queryKeys.tasks.list(scope, null), [...tasks]);
+        queryClient.setQueryData(
+          queryKeys.pipelineSummary(scope),
+          summary(tasks.length)
+        );
+      }
+      const { result } = renderHook(
+        () => {
+          useTaskChangeListener();
+          usePipelineSummarySync();
+          return useDeleteTask(task.id);
+        },
+        { wrapper }
+      );
+      const rows = (scope: typeof a) =>
+        queryClient.getQueryData<Task[]>(queryKeys.tasks.list(scope, null));
+      const count = (scope: typeof a) =>
+        queryClient.getQueryData<PipelineSummary>(
+          queryKeys.pipelineSummary(scope)
+        )?.workflows[0].workflow_steps[0].task_counts.ticket;
+      const switchTo = (scope: typeof a) =>
+        act(() => selectProjectScope({ same_connection: true, scope }));
+      const deliver = (change_type: "Created" | "Deleted") =>
+        act(() => {
+          for (const handler of taskHandlers)
+            handler({
+              payload: {
+                scope: { ...a },
+                change_type,
+                task_id: task.id,
+                task: change_type === "Created" ? task : null,
+                archived: false,
+                level: "ticket",
+                current_step_id: "step-1",
+                workflow_id: "workflow-1",
+              },
+            });
+        });
+
+      let created!: (
+        value: Awaited<ReturnType<typeof commands.createTask>>
+      ) => void;
+      vi.mocked(commands.createTask).mockReturnValueOnce(
+        new Promise((resolve) => {
+          created = resolve;
+        })
+      );
+      vi.mocked(commands.assignWorkflow).mockResolvedValueOnce({
+        status: "ok",
+        data: null,
+      });
+      render(
+        <FilteredTasksPanel
+          step={createMockStep()}
+          tasks={[]}
+          workflowId="workflow-1"
+        />,
+        { wrapper }
+      );
+      fireEvent.click(screen.getByLabelText("Create task"));
+      fireEvent.change(screen.getByPlaceholderText("Task title..."), {
+        target: { value: "A" },
+      });
+      fireEvent.click(screen.getByRole("button", { name: "Create" }));
+      expect(commands.createTask).toHaveBeenCalledWith(
+        a,
+        "A",
+        null,
+        "task",
+        null
+      );
+      act(() => {
+        selectProjectScope({ same_connection: true, scope: b });
+        if (order === "event first") deliver("Created");
+      });
+      expect(taskHandlers).toHaveLength(2);
+      await act(async () => created({ status: "ok", data: task.id }));
+      if (order === "response first") deliver("Created");
+      expect(commands.assignWorkflow).toHaveBeenCalledWith(
+        a,
+        task.id,
+        "workflow-1"
+      );
+      expect(rows(a)?.map((row) => row.id)).toEqual([task.id]);
+      expect(count(a)).toBe(1);
+      expect(rows(b)).toEqual([bTask]);
+      expect(count(b)).toBe(1);
+
+      switchTo(a);
+      let deleted!: (
+        value: Awaited<ReturnType<typeof commands.deleteTask>>
+      ) => void;
+      vi.mocked(commands.deleteTask).mockReturnValueOnce(
+        new Promise((resolve) => {
+          deleted = resolve;
+        })
+      );
+      let deleting!: Promise<void>;
+      act(() => {
+        deleting = result.current.confirmDelete();
+      });
+      switchTo(b);
+      if (order === "event first") deliver("Deleted");
+      await act(async () => {
+        deleted({ status: "ok", data: null });
+        await deleting;
+      });
+      if (order === "response first") deliver("Deleted");
+      expect(rows(a)).toEqual([]);
+      expect(count(a)).toBe(0);
+      expect(rows(b)).toEqual([bTask]);
+      expect(count(b)).toBe(1);
+    }
+  );
+
   it("reduces archive updates without refetching", async () => {
     getPipelineSummary.mockResolvedValue({ status: "ok", data: summary(1) });
     const { result } = renderHook(() => useSyncedSummary(), { wrapper });
@@ -221,6 +420,7 @@ describe("usePipelineSummary", () => {
     act(() => {
       taskHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           task_id: "task-1",
           change_type: "Updated",
           task: createMockTask({
@@ -265,6 +465,7 @@ describe("usePipelineSummary", () => {
     act(() => {
       taskHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           task_id: "task-1",
           change_type: "Updated",
           task: createMockTask({ id: "task-1", archived: true }),
@@ -295,6 +496,7 @@ describe("usePipelineSummary", () => {
     act(() => {
       taskHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           task_id: "task-1",
           change_type: "Updated",
           task: createMockTask({
@@ -313,6 +515,7 @@ describe("usePipelineSummary", () => {
       });
       taskStepHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           task_id: "task-1",
           from_step_id: "step-1",
           to_step_id: "step-2",
@@ -342,6 +545,7 @@ describe("usePipelineSummary", () => {
     act(() => {
       taskHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           task_id: "task-1",
           change_type: "Updated",
           task: createMockTask({
@@ -363,6 +567,7 @@ describe("usePipelineSummary", () => {
       });
       taskStepHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           task_id: "task-1",
           from_step_id: "step-1",
           to_step_id: "step-2",
@@ -395,6 +600,7 @@ describe("usePipelineSummary", () => {
     act(() => {
       taskHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           task_id: "task-1",
           change_type: "Updated",
           task: createMockTask({
@@ -416,6 +622,7 @@ describe("usePipelineSummary", () => {
       });
       taskStepHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           task_id: "task-1",
           from_step_id: "step-1",
           to_step_id: "step-2",
@@ -446,6 +653,7 @@ describe("usePipelineSummary", () => {
     act(() => {
       transitionHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           transition_id: "transition-1",
           from_step_id: "step-1",
           to_step_id: "step-2",
@@ -470,6 +678,7 @@ describe("usePipelineSummary", () => {
     act(() => {
       transitionHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           transition_id: "transition-1",
           from_step_id: "step-1",
           to_step_id: "step-2",
@@ -498,6 +707,7 @@ describe("usePipelineSummary", () => {
     act(() => {
       transitionHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           transition_id: "transition-1",
           from_step_id: "step-1",
           to_step_id: "step-2",
@@ -523,6 +733,7 @@ describe("usePipelineSummary", () => {
     getPipelineSummary.mockImplementation(async () => {
       taskHandlers[0]({
         payload: {
+          scope: { ...testProjectScope },
           task_id: "task-1",
           change_type: "Created",
           task: createMockTask({

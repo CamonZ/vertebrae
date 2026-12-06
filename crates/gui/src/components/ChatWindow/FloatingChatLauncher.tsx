@@ -3,7 +3,7 @@ import {
   useChatsNeedingYou,
 } from "../../hooks/useChatAttention";
 import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import { useCallback, useEffect, useRef } from "react";
 import { commands } from "../../bindings";
 import { useChatStore } from "../../stores/chatStore";

@@ -1,11 +1,10 @@
+import { testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact, ArtifactChangedEvent } from "../bindings";
 import { queryClient, queryKeys } from "../query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 
 const { listen } = vi.hoisted(() => ({ listen: vi.fn() }));
 let handler: ((event: { payload: ArtifactChangedEvent }) => void) | null = null;
@@ -49,7 +48,7 @@ describe("useArtifactChangeListener", () => {
   });
 
   it("refreshes raw artifact updates without discarding attachment metadata", async () => {
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     const queryKey = queryKeys.artifacts.project(generation);
     const initial = artifact();
     queryClient.setQueryData(queryKey, [initial]);
@@ -65,6 +64,7 @@ describe("useArtifactChangeListener", () => {
     act(() => {
       handler?.({
         payload: {
+          scope: { ...testProjectScope },
           artifact_id: "artifact-1",
           task_id: null,
           change_type: "Updated",
@@ -88,6 +88,7 @@ describe("useArtifactChangeListener", () => {
     act(() => {
       handler?.({
         payload: {
+          scope: { ...testProjectScope },
           artifact_id: "artifact-1",
           task_id: null,
           change_type: "Deleted",
@@ -113,6 +114,7 @@ describe("useArtifactChangeListener", () => {
     act(() => {
       staleHandler({
         payload: {
+          scope: { ...testProjectScope },
           artifact_id: "stale-artifact",
           task_id: null,
           change_type: "Created",
@@ -122,7 +124,7 @@ describe("useArtifactChangeListener", () => {
     });
     expect(
       queryClient.getQueryData(
-        queryKeys.artifacts.project(getProjectScopeGeneration())
+        queryKeys.artifacts.project(getSelectedProjectScope())
       )
     ).toBeUndefined();
   });

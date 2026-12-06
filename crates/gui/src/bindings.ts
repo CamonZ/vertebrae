@@ -143,6 +143,17 @@ async getCurrentProject() : Promise<Result<string | null, CommandError>> {
 }
 },
 /**
+ * Read the authenticated selection atomically from the configured client.
+ */
+async getCurrentProjectScope() : Promise<Result<ProjectScope | null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("get_current_project_scope") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Get the currently selected project's git root path
  */
 async getCurrentProjectPath() : Promise<Result<string | null, CommandError>> {
@@ -154,9 +165,9 @@ async getCurrentProjectPath() : Promise<Result<string | null, CommandError>> {
 }
 },
 /**
- * Set the current project by slug and connect to its backend
+ * Select a project and report whether it shares the previous authenticated connection.
  */
-async setCurrentProject(slug: string | null) : Promise<Result<null, CommandError>> {
+async setCurrentProject(slug: string | null) : Promise<Result<ProjectSelection, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("set_current_project", { slug }) };
 } catch (e) {
@@ -180,9 +191,9 @@ async hasProjectSelected() : Promise<Result<boolean, CommandError>> {
  *
  * Returns a list of task summaries matching the filter criteria.
  */
-async listTasks(filter: TaskFilterOptions | null) : Promise<Result<Task[], CommandError>> {
+async listTasks(filter: TaskFilterOptions | null, scope: ProjectScope | null) : Promise<Result<Task[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("list_tasks", { filter }) };
+    return { status: "ok", data: await TAURI_INVOKE("list_tasks", { filter, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -208,9 +219,9 @@ async listReady() : Promise<Result<Task[], CommandError>> {
  *
  * Returns the full task details.
  */
-async getTask(id: string) : Promise<Result<Task, CommandError>> {
+async getTask(id: string, scope: ProjectScope | null) : Promise<Result<Task, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task", { id }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_task", { id, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -219,9 +230,9 @@ async getTask(id: string) : Promise<Result<Task, CommandError>> {
 /**
  * List artifact files in the active project.
  */
-async listProjectArtifacts() : Promise<Result<Artifact[], CommandError>> {
+async listProjectArtifacts(scope: ProjectScope | null) : Promise<Result<Artifact[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("list_project_artifacts") };
+    return { status: "ok", data: await TAURI_INVOKE("list_project_artifacts", { scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -230,9 +241,9 @@ async listProjectArtifacts() : Promise<Result<Artifact[], CommandError>> {
 /**
  * Promote a chat statechart fence to an artifact attached to its ticket.
  */
-async saveStatechartArtifact(body: string, ticketId: string) : Promise<Result<Artifact, CommandError>> {
+async saveStatechartArtifact(body: string, ticketId: string, scope: ProjectScope) : Promise<Result<Artifact, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("save_statechart_artifact", { body, ticketId }) };
+    return { status: "ok", data: await TAURI_INVOKE("save_statechart_artifact", { body, ticketId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -242,9 +253,9 @@ async saveStatechartArtifact(body: string, ticketId: string) : Promise<Result<Ar
  * Promote a chat flow fence (JSON or YAML spec) to an artifact attached to
  * its ticket.
  */
-async saveFlowArtifact(body: string, ticketId: string) : Promise<Result<Artifact, CommandError>> {
+async saveFlowArtifact(body: string, ticketId: string, scope: ProjectScope) : Promise<Result<Artifact, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("save_flow_artifact", { body, ticketId }) };
+    return { status: "ok", data: await TAURI_INVOKE("save_flow_artifact", { body, ticketId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -254,9 +265,9 @@ async saveFlowArtifact(body: string, ticketId: string) : Promise<Result<Artifact
  * Read-only presentation projections for artifact entity links. Root artifact
  * reads have no attachment metadata, and Project.artifacts omits task links.
  */
-async listArtifactPresentations() : Promise<Result<Artifact[], CommandError>> {
+async listArtifactPresentations(scope: ProjectScope | null) : Promise<Result<Artifact[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("list_artifact_presentations") };
+    return { status: "ok", data: await TAURI_INVOKE("list_artifact_presentations", { scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -266,9 +277,9 @@ async listArtifactPresentations() : Promise<Result<Artifact[], CommandError>> {
  * Resolve a project or task attachment by ID in the active project.
  * Returns no artifact when the ID is missing from both associations.
  */
-async findArtifactPresentation(artifactId: string) : Promise<Result<Artifact | null, CommandError>> {
+async findArtifactPresentation(artifactId: string, scope: ProjectScope | null) : Promise<Result<Artifact | null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("find_artifact_presentation", { artifactId }) };
+    return { status: "ok", data: await TAURI_INVOKE("find_artifact_presentation", { artifactId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -277,9 +288,9 @@ async findArtifactPresentation(artifactId: string) : Promise<Result<Artifact | n
 /**
  * List artifact files attached to one task.
  */
-async listTaskArtifacts(taskId: string) : Promise<Result<Artifact[], CommandError>> {
+async listTaskArtifacts(taskId: string, scope: ProjectScope | null) : Promise<Result<Artifact[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("list_task_artifacts", { taskId }) };
+    return { status: "ok", data: await TAURI_INVOKE("list_task_artifacts", { taskId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -314,9 +325,9 @@ async markNotificationsRead(ids: string[]) : Promise<Result<Notification[], Comm
  * Sets the parent of the given task. If the task already has a parent, it will be replaced.
  * Validates that both tasks exist.
  */
-async setParent(taskId: string, parentId: string) : Promise<Result<null, CommandError>> {
+async setParent(scope: ProjectScope, taskId: string, parentId: string) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("set_parent", { taskId, parentId }) };
+    return { status: "ok", data: await TAURI_INVOKE("set_parent", { scope, taskId, parentId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -327,9 +338,9 @@ async setParent(taskId: string, parentId: string) : Promise<Result<null, Command
  *
  * Removes the parent relationship from the given task, making it a root task.
  */
-async removeParent(taskId: string) : Promise<Result<null, CommandError>> {
+async removeParent(scope: ProjectScope, taskId: string) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_parent", { taskId }) };
+    return { status: "ok", data: await TAURI_INVOKE("remove_parent", { scope, taskId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -341,9 +352,9 @@ async removeParent(taskId: string) : Promise<Result<null, CommandError>> {
  * Makes the given task depend on another task (the task is blocked by the dependency).
  * Validates that both tasks exist and that adding the dependency won't create a cycle.
  */
-async addDependency(taskId: string, dependsOnId: string) : Promise<Result<null, CommandError>> {
+async addDependency(scope: ProjectScope, taskId: string, dependsOnId: string) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("add_dependency", { taskId, dependsOnId }) };
+    return { status: "ok", data: await TAURI_INVOKE("add_dependency", { scope, taskId, dependsOnId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -354,9 +365,9 @@ async addDependency(taskId: string, dependsOnId: string) : Promise<Result<null, 
  *
  * Removes a dependency from the given task (the task is no longer blocked by this dependency).
  */
-async removeDependency(taskId: string, dependsOnId: string) : Promise<Result<null, CommandError>> {
+async removeDependency(scope: ProjectScope, taskId: string, dependsOnId: string) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_dependency", { taskId, dependsOnId }) };
+    return { status: "ok", data: await TAURI_INVOKE("remove_dependency", { scope, taskId, dependsOnId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -367,9 +378,9 @@ async removeDependency(taskId: string, dependsOnId: string) : Promise<Result<nul
  *
  * Saves picker changes atomically instead of issuing one mutation per add/remove.
  */
-async syncDependencies(taskId: string, dependsOnIds: string[]) : Promise<Result<null, CommandError>> {
+async syncDependencies(scope: ProjectScope, taskId: string, dependsOnIds: string[]) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("sync_dependencies", { taskId, dependsOnIds }) };
+    return { status: "ok", data: await TAURI_INVOKE("sync_dependencies", { scope, taskId, dependsOnIds }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -381,9 +392,9 @@ async syncDependencies(taskId: string, dependsOnIds: string[]) : Promise<Result<
  * Returns the ID of the newly created task.
  * Validates that parent task exists if specified.
  */
-async createTask(title: string, description: string | null, level: string | null, parentId: string | null) : Promise<Result<string, CommandError>> {
+async createTask(scope: ProjectScope, title: string, description: string | null, level: string | null, parentId: string | null) : Promise<Result<string, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("create_task", { title, description, level, parentId }) };
+    return { status: "ok", data: await TAURI_INVOKE("create_task", { scope, title, description, level, parentId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -394,9 +405,9 @@ async createTask(title: string, description: string | null, level: string | null
  *
  * Specify only the fields you want to update. Omitted fields remain unchanged.
  */
-async updateTask(taskId: string, options: UpdateTaskOptions) : Promise<Result<null, CommandError>> {
+async updateTask(scope: ProjectScope, taskId: string, options: UpdateTaskOptions) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("update_task", { taskId, options }) };
+    return { status: "ok", data: await TAURI_INVOKE("update_task", { scope, taskId, options }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -407,9 +418,9 @@ async updateTask(taskId: string, options: UpdateTaskOptions) : Promise<Result<nu
  *
  * Associates the given workflow with the task for workflow state management.
  */
-async assignWorkflow(taskId: string, workflowId: string) : Promise<Result<null, CommandError>> {
+async assignWorkflow(scope: ProjectScope, taskId: string, workflowId: string) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("assign_workflow", { taskId, workflowId }) };
+    return { status: "ok", data: await TAURI_INVOKE("assign_workflow", { scope, taskId, workflowId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -423,9 +434,9 @@ async assignWorkflow(taskId: string, workflowId: string) : Promise<Result<null, 
  *
  * This operation is atomic - either fully succeeds or fully fails.
  */
-async deleteTask(taskId: string, cascade: boolean) : Promise<Result<null, CommandError>> {
+async deleteTask(scope: ProjectScope, taskId: string, cascade: boolean) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_task", { taskId, cascade }) };
+    return { status: "ok", data: await TAURI_INVOKE("delete_task", { scope, taskId, cascade }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -438,9 +449,9 @@ async deleteTask(taskId: string, cascade: boolean) : Promise<Result<null, Comman
  * For step and testing_criterion types, content can be optional.
  * The order is assigned by Sacrum.
  */
-async addSection(taskId: string, sectionType: string, content: string | null) : Promise<Result<Section, CommandError>> {
+async addSection(scope: ProjectScope, taskId: string, sectionType: string, content: string | null) : Promise<Result<Section, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("add_section", { taskId, sectionType, content }) };
+    return { status: "ok", data: await TAURI_INVOKE("add_section", { scope, taskId, sectionType, content }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -451,9 +462,9 @@ async addSection(taskId: string, sectionType: string, content: string | null) : 
  *
  * Updates the content of an existing section identified by its type and ordinal.
  */
-async editSection(taskId: string, sectionType: string, ordinal: number, newContent: string) : Promise<Result<Section, CommandError>> {
+async editSection(scope: ProjectScope, taskId: string, sectionType: string, ordinal: number, newContent: string) : Promise<Result<Section, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("edit_section", { taskId, sectionType, ordinal, newContent }) };
+    return { status: "ok", data: await TAURI_INVOKE("edit_section", { scope, taskId, sectionType, ordinal, newContent }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -465,9 +476,9 @@ async editSection(taskId: string, sectionType: string, ordinal: number, newConte
  * Marks a checklist item as done or not done by toggling its done flag.
  * For checklist item sections only (other types will return an error).
  */
-async toggleChecklistItemDone(taskId: string, ordinal: number) : Promise<Result<Section, CommandError>> {
+async toggleChecklistItemDone(scope: ProjectScope, taskId: string, ordinal: number) : Promise<Result<Section, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("toggle_checklist_item_done", { taskId, ordinal }) };
+    return { status: "ok", data: await TAURI_INVOKE("toggle_checklist_item_done", { scope, taskId, ordinal }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -479,9 +490,9 @@ async toggleChecklistItemDone(taskId: string, ordinal: number) : Promise<Result<
  * Deletes a section identified by its type and ordinal.
  * Remaining sections of the same type are renumbered.
  */
-async removeSection(taskId: string, sectionType: string, ordinal: number) : Promise<Result<Section, CommandError>> {
+async removeSection(scope: ProjectScope, taskId: string, sectionType: string, ordinal: number) : Promise<Result<Section, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_section", { taskId, sectionType, ordinal }) };
+    return { status: "ok", data: await TAURI_INVOKE("remove_section", { scope, taskId, sectionType, ordinal }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -492,9 +503,9 @@ async removeSection(taskId: string, sectionType: string, ordinal: number) : Prom
  *
  * Appends a code reference to an existing testing criterion section.
  */
-async addCriterionRef(taskId: string, sectionOrdinal: number, filePath: string, lineNumber: number | null, name: string | null) : Promise<Result<null, CommandError>> {
+async addCriterionRef(scope: ProjectScope, taskId: string, sectionOrdinal: number, filePath: string, lineNumber: number | null, name: string | null) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("add_criterion_ref", { taskId, sectionOrdinal, filePath, lineNumber, name }) };
+    return { status: "ok", data: await TAURI_INVOKE("add_criterion_ref", { scope, taskId, sectionOrdinal, filePath, lineNumber, name }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -505,9 +516,9 @@ async addCriterionRef(taskId: string, sectionOrdinal: number, filePath: string, 
  *
  * Appends a code reference with optional line numbers and description.
  */
-async addCodeRef(taskId: string, path: string, lineStart: number | null, lineEnd: number | null, name: string | null, description: string | null) : Promise<Result<null, CommandError>> {
+async addCodeRef(scope: ProjectScope, taskId: string, reference: CodeRef) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("add_code_ref", { taskId, path, lineStart, lineEnd, name, description }) };
+    return { status: "ok", data: await TAURI_INVOKE("add_code_ref", { scope, taskId, reference }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -520,9 +531,9 @@ async addCodeRef(taskId: string, path: string, lineStart: number | null, lineEnd
  *
  * * `indices` - If provided, only these 0-based indices will be removed. Otherwise all are removed.
  */
-async removeCodeRefs(taskId: string, indices: number[] | null) : Promise<Result<null, CommandError>> {
+async removeCodeRefs(scope: ProjectScope, taskId: string, indices: number[] | null) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("remove_code_refs", { taskId, indices }) };
+    return { status: "ok", data: await TAURI_INVOKE("remove_code_refs", { scope, taskId, indices }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -533,9 +544,9 @@ async removeCodeRefs(taskId: string, indices: number[] | null) : Promise<Result<
  *
  * Removes all existing code references and adds the provided ones.
  */
-async replaceCodeRefs(taskId: string, refs: CodeRef[]) : Promise<Result<null, CommandError>> {
+async replaceCodeRefs(scope: ProjectScope, taskId: string, refs: CodeRef[]) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("replace_code_refs", { taskId, refs }) };
+    return { status: "ok", data: await TAURI_INVOKE("replace_code_refs", { scope, taskId, refs }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -546,9 +557,9 @@ async replaceCodeRefs(taskId: string, refs: CodeRef[]) : Promise<Result<null, Co
  *
  * Returns a list of all workflows in the database.
  */
-async listWorkflows() : Promise<Result<Workflow[], CommandError>> {
+async listWorkflows(scope: ProjectScope | null) : Promise<Result<Workflow[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("list_workflows") };
+    return { status: "ok", data: await TAURI_INVOKE("list_workflows", { scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -572,9 +583,9 @@ async getWorkflow(id: string) : Promise<Result<Workflow, CommandError>> {
  *
  * Returns the workflow along with all tasks that reference this workflow.
  */
-async getWorkflowWithTasks(id: string) : Promise<Result<WorkflowWithTasks, CommandError>> {
+async getWorkflowWithTasks(id: string, scope: ProjectScope | null) : Promise<Result<WorkflowWithTasks, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_workflow_with_tasks", { id }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_workflow_with_tasks", { id, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -607,9 +618,9 @@ async getWorkflowWithTaskDetails(id: string) : Promise<Result<WorkflowWithTaskDe
  * summary after Sacrum websocket events that can change pipeline counts. It
  * does NOT issue a per-task execution query on mount.
  */
-async getPipelineSummary() : Promise<Result<PipelineSummary, CommandError>> {
+async getPipelineSummary(scope: ProjectScope) : Promise<Result<PipelineSummary, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_pipeline_summary") };
+    return { status: "ok", data: await TAURI_INVOKE("get_pipeline_summary", { scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -621,9 +632,9 @@ async getPipelineSummary() : Promise<Result<PipelineSummary, CommandError>> {
  * Returns all defined transitions between workflows, including workflow names
  * from the same workflow fetch.
  */
-async listWorkflowTransitions() : Promise<Result<WorkflowTransition[], CommandError>> {
+async listWorkflowTransitions(scope: ProjectScope | null) : Promise<Result<WorkflowTransition[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("list_workflow_transitions") };
+    return { status: "ok", data: await TAURI_INVOKE("list_workflow_transitions", { scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -633,9 +644,9 @@ async listWorkflowTransitions() : Promise<Result<WorkflowTransition[], CommandEr
  * Create a workflow-to-workflow transition. Sacrum broadcasts the change over the
  * project channel; clients refresh from the broadcast rather than this command.
  */
-async createWorkflowTransition(fromWorkflowId: string, toWorkflowId: string, label: string | null, targetStepId: string | null) : Promise<Result<null, CommandError>> {
+async createWorkflowTransition(scope: ProjectScope, fromWorkflowId: string, toWorkflowId: string, label: string | null, targetStepId: string | null) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("create_workflow_transition", { fromWorkflowId, toWorkflowId, label, targetStepId }) };
+    return { status: "ok", data: await TAURI_INVOKE("create_workflow_transition", { scope, fromWorkflowId, toWorkflowId, label, targetStepId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -644,9 +655,9 @@ async createWorkflowTransition(fromWorkflowId: string, toWorkflowId: string, lab
 /**
  * Delete a workflow-to-workflow transition. Sacrum broadcasts the change.
  */
-async deleteWorkflowTransition(fromWorkflowId: string, toWorkflowId: string) : Promise<Result<null, CommandError>> {
+async deleteWorkflowTransition(scope: ProjectScope, fromWorkflowId: string, toWorkflowId: string) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_workflow_transition", { fromWorkflowId, toWorkflowId }) };
+    return { status: "ok", data: await TAURI_INVOKE("delete_workflow_transition", { scope, fromWorkflowId, toWorkflowId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -655,9 +666,9 @@ async deleteWorkflowTransition(fromWorkflowId: string, toWorkflowId: string) : P
 /**
  * Update an existing workflow. Only fields that are Some will be updated.
  */
-async updateWorkflow(options: UpdateWorkflowOptions) : Promise<Result<null, CommandError>> {
+async updateWorkflow(scope: ProjectScope, options: UpdateWorkflowOptions) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("update_workflow", { options }) };
+    return { status: "ok", data: await TAURI_INVOKE("update_workflow", { scope, options }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -669,9 +680,9 @@ async updateWorkflow(options: UpdateWorkflowOptions) : Promise<Result<null, Comm
  * Returns a chronological list of all step executions for the given task.
  * This shows how the task has progressed through workflow steps over time.
  */
-async getTaskExecutions(taskId: string) : Promise<Result<StepExecution[], CommandError>> {
+async getTaskExecutions(taskId: string, scope: ProjectScope | null) : Promise<Result<StepExecution[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task_executions", { taskId }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_task_executions", { taskId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -698,9 +709,9 @@ async getExecution(executionId: string) : Promise<Result<StepExecution | null, C
  * Returns a chronological list of all session logs for the given execution.
  * This shows the content recorded during the step execution.
  */
-async getExecutionLogs(executionId: string) : Promise<Result<SessionLog[], CommandError>> {
+async getExecutionLogs(executionId: string, scope: ProjectScope | null) : Promise<Result<SessionLog[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_execution_logs", { executionId }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_execution_logs", { executionId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -720,9 +731,9 @@ async getActiveRun(taskId: string) : Promise<Result<TaskRun | null, CommandError
 /**
  * List durable TaskRuns for a task.
  */
-async getTaskRuns(taskId: string) : Promise<Result<TaskRun[], CommandError>> {
+async getTaskRuns(taskId: string, scope: ProjectScope | null) : Promise<Result<TaskRun[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task_runs", { taskId }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_task_runs", { taskId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -735,9 +746,9 @@ async getTaskRuns(taskId: string) : Promise<Result<TaskRun[], CommandError>> {
  * of completed tasks and runs that finished completed or stopped are left
  * out; `hidden_completed_count` counts only the finished runs of open tasks.
  */
-async getTaskRunHistory(includeCompleted: boolean, search: string | null, after: TaskRunHistoryCursor | null, limit: number | null) : Promise<Result<TaskRunHistoryPage, CommandError>> {
+async getTaskRunHistory(includeCompleted: boolean, search: string | null, after: TaskRunHistoryCursor | null, limit: number | null, scope: ProjectScope) : Promise<Result<TaskRunHistoryPage, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task_run_history", { includeCompleted, search, after, limit }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_task_run_history", { includeCompleted, search, after, limit, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -749,9 +760,9 @@ async getTaskRunHistory(includeCompleted: boolean, search: string | null, after:
  * `root_task_run_id` is a legacy parameter name; Sacrum accepts any TaskRun
  * id and returns that run's scoped trace.
  */
-async getTaskRunTrace(rootTaskRunId: string) : Promise<Result<TaskRunTrace, CommandError>> {
+async getTaskRunTrace(rootTaskRunId: string, scope: ProjectScope | null) : Promise<Result<TaskRunTrace, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_task_run_trace", { rootTaskRunId }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_task_run_trace", { rootTaskRunId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -809,9 +820,9 @@ async listStepsForWorkflow(workflowId: string) : Promise<Result<Step[], CommandE
  *
  * Returns the Step entity with the given ID.
  */
-async getStep(stepId: string) : Promise<Result<Step | null, CommandError>> {
+async getStep(stepId: string, scope: ProjectScope | null) : Promise<Result<Step | null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("get_step", { stepId }) };
+    return { status: "ok", data: await TAURI_INVOKE("get_step", { stepId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -822,9 +833,9 @@ async getStep(stepId: string) : Promise<Result<Step | null, CommandError>> {
  *
  * Creates a new first-class Step entity with the given properties.
  */
-async createStep(options: CreateStepOptions) : Promise<Result<Step, CommandError>> {
+async createStep(options: CreateStepOptions, scope: ProjectScope) : Promise<Result<Step, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("create_step", { options }) };
+    return { status: "ok", data: await TAURI_INVOKE("create_step", { options, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -835,9 +846,9 @@ async createStep(options: CreateStepOptions) : Promise<Result<Step, CommandError
  *
  * Updates the step with the given ID. Only fields that are Some will be updated.
  */
-async updateStep(options: UpdateStepOptions) : Promise<Result<null, CommandError>> {
+async updateStep(options: UpdateStepOptions, scope: ProjectScope) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("update_step", { options }) };
+    return { status: "ok", data: await TAURI_INVOKE("update_step", { options, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -848,9 +859,9 @@ async updateStep(options: UpdateStepOptions) : Promise<Result<null, CommandError
  *
  * Deletes the step with the given ID.
  */
-async deleteStep(stepId: string) : Promise<Result<null, CommandError>> {
+async deleteStep(stepId: string, scope: ProjectScope) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("delete_step", { stepId }) };
+    return { status: "ok", data: await TAURI_INVOKE("delete_step", { stepId, scope }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2091,6 +2102,7 @@ stepChangedEvent: StepChangedEvent,
 stepExecutionChangedEvent: StepExecutionChangedEvent,
 stepTransitionChangedEvent: StepTransitionChangedEvent,
 taskChangedEvent: TaskChangedEvent,
+taskRelationsChangedEvent: TaskRelationsChangedEvent,
 taskRunChangedEvent: TaskRunChangedEvent,
 taskRunStepChangedEvent: TaskRunStepChangedEvent,
 taskStepChangedEvent: TaskStepChangedEvent,
@@ -2132,6 +2144,7 @@ stepChangedEvent: "step-changed-event",
 stepExecutionChangedEvent: "step-execution-changed-event",
 stepTransitionChangedEvent: "step-transition-changed-event",
 taskChangedEvent: "task-changed-event",
+taskRelationsChangedEvent: "task-relations-changed-event",
 taskRunChangedEvent: "task-run-changed-event",
 taskRunStepChangedEvent: "task-run-step-changed-event",
 taskStepChangedEvent: "task-step-changed-event",
@@ -2251,7 +2264,7 @@ export type ArtifactChangeType = "Created" | "Updated" | "Deleted"
 /**
  * Complete artifact projection changed on the active Sacrum project.
  */
-export type ArtifactChangedEvent = { artifact_id: string; task_id: string | null; change_type: ArtifactChangeType; artifact: Artifact | null }
+export type ArtifactChangedEvent = { scope: ProjectScope; artifact_id: string; task_id: string | null; change_type: ArtifactChangeType; artifact: Artifact | null }
 /**
  * Versioned provenance carried by an artifact attachment projection.
  */
@@ -3378,7 +3391,7 @@ export type NotificationChangeType = "Created" | "Updated" | "Deleted"
  * marked read, or deleted with its project or account. Every variant carries
  * the complete notification.
  */
-export type NotificationChangedEvent = { change_type: NotificationChangeType; notification: Notification }
+export type NotificationChangedEvent = { scope: ProjectScope; change_type: NotificationChangeType; notification: Notification }
 /**
  * One page of a project's notification history, oldest first.
  */
@@ -3414,7 +3427,7 @@ export type PermissionDecisionBehavior = "allow" | "deny"
  * Permission mode for agent sessions - mirrors db::PermissionMode
  */
 export type PermissionMode = "accept_edits" | "auto" | "bypass_permissions" | "default" | "dont_ask" | "plan"
-export type PermissionRequestEvent = { question_presentation?: QuestionPresentation | null; request_id: string; session_id: string | null; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; tool_name: string; tool_use_id: string; input: JsonValue; message: string | null; questions?: UserQuestion[] | null; input_error?: string | null }
+export type PermissionRequestEvent = { scope?: ProjectScope | null; question_presentation?: QuestionPresentation | null; request_id: string; session_id: string | null; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; tool_name: string; tool_use_id: string; input: JsonValue; message: string | null; questions?: UserQuestion[] | null; input_error?: string | null }
 /**
  * Workflow step entry in the pipeline summary payload, including the
  * resolver-computed `pipeline_counts`/`active_count` aggregates and the
@@ -3474,6 +3487,11 @@ export type PrChanges = { changes: WorktreeChanges; localWork: LocalWork;
  * Per file, the shown lines that are local only (not on the PR head).
  */
 localLines: LocalLines[] }
+/**
+ * Authenticated connection and project that own this projection.
+ */
+export type ProjectScope = { connection_id: string; project_id: string }
+export type ProjectSelection = { scope: ProjectScope | null; same_connection: boolean }
 /**
  * Which provider produced an answer, such as `embedded`.
  */
@@ -3748,7 +3766,7 @@ export type SectionChangeType = "Created" | "Updated" | "Deleted"
  * Emitted when a section is created, updated, or deleted.
  * For create/update events, `section` carries the full deserialized entity.
  */
-export type SectionChangedEvent = { section_id: string; task_id: string; change_type: SectionChangeType; section: Section | null }
+export type SectionChangedEvent = { scope: ProjectScope; section_id: string; task_id: string; change_type: SectionChangeType; section: Section | null }
 /**
  * Section type - mirrors db::SectionType
  */
@@ -3810,13 +3828,13 @@ created_at?: string }
  * Emitted when a new session log is created during step execution.
  * `session_log` carries the full deserialized entity when available.
  */
-export type SessionLogCreatedEvent = { log_id: string; step_execution_id: string; session_log: SessionLog | null }
+export type SessionLogCreatedEvent = { scope: ProjectScope; log_id: string; step_execution_id: string; session_log: SessionLog | null }
 /**
  * Event payload for session log updates.
  * Emitted when an existing ephemeral session log snapshot is replaced.
  * `session_log` carries the full deserialized entity when available.
  */
-export type SessionLogUpdatedEvent = { log_id: string; step_execution_id: string; session_log: SessionLog | null }
+export type SessionLogUpdatedEvent = { scope: ProjectScope; log_id: string; step_execution_id: string; session_log: SessionLog | null }
 /**
  * How an llm_inference destination enters its provider conversation.
  */
@@ -3899,7 +3917,7 @@ export type StepChangeType = "Created" | "Updated" | "Deleted"
  * Edges change only through `StepTransitionChangedEvent`. Events emitted
  * from a full step read set it to true.
  */
-export type StepChangedEvent = { step_id: string; workflow_id: string; change_type: StepChangeType; step: Step | null; includes_transitions: boolean }
+export type StepChangedEvent = { scope: ProjectScope; step_id: string; workflow_id: string; change_type: StepChangeType; step: Step | null; includes_transitions: boolean }
 /**
  * A step's `step_type`-specific configuration, serialized as the bare
  * config object. Narrow it with the owning step's `step_type`.
@@ -4024,7 +4042,7 @@ export type StepExecutionChangeType = "Created" | "StatusChanged"
  * Emitted when a step execution is created or its status changes.
  * For create/update events, `execution` carries the full deserialized entity.
  */
-export type StepExecutionChangedEvent = { execution_id: string; task_id: string; task_run_id: string; workflow_id: string; step_name: string; status: StepExecutionStatus; change_type: StepExecutionChangeType; execution: StepExecution | null }
+export type StepExecutionChangedEvent = { scope: ProjectScope; execution_id: string; task_id: string; task_run_id: string; workflow_id: string; step_name: string; status: StepExecutionStatus; change_type: StepExecutionChangeType; execution: StepExecution | null }
 /**
  * Status of a step execution (mirrors db::ExecutionStatus for frontend)
  */
@@ -4050,7 +4068,7 @@ export type StepTransitionChangeType = "Created" | "Updated" | "Deleted"
  * always populated under the v1 CDC contract. `session` is null when the
  * edge enters a new conversation.
  */
-export type StepTransitionChangedEvent = { transition_id: string; from_step_id: string | null; to_step_id: string | null; label: string | null; session: SessionDirective | null; change_type: StepTransitionChangeType }
+export type StepTransitionChangedEvent = { scope: ProjectScope; transition_id: string; from_step_id: string | null; to_step_id: string | null; label: string | null; session: SessionDirective | null; change_type: StepTransitionChangeType }
 /**
  * Step type - mirrors core::StepType
  */
@@ -4099,7 +4117,7 @@ export type SymbolKey = { path: string; name: string; line: number }
 /**
  * Full task details - mirrors core::Task with string IDs and dates
  */
-export type Task = {
+export type Task = { project_id?: string | null;
 /**
  * Task ID (string form)
  */
@@ -4215,7 +4233,7 @@ export type TaskChangeType = "Created" | "Updated" | "Deleted" | "StatusChanged"
  * task-position cache. `previous` carries the sparse before-image bucket
  * identity published for `Updated` events.
  */
-export type TaskChangedEvent = { task_id: string; change_type: TaskChangeType; task: Task | null; current_step_id: string | null; workflow_id: string | null; level: TaskLevel | null; archived: boolean | null; previous?: TaskPreviousBucketIdentity | null }
+export type TaskChangedEvent = { scope: ProjectScope; task_id: string; change_type: TaskChangeType; task: Task | null; current_step_id: string | null; workflow_id: string | null; level: TaskLevel | null; archived: boolean | null; previous?: TaskPreviousBucketIdentity | null }
 /**
  * Filter options for listing tasks
  */
@@ -4264,6 +4282,10 @@ export type TaskPreviousBucketIdentity = { archived?: boolean | null; level?: Ta
  * Task priority - mirrors db::Priority
  */
 export type TaskPriority = "low" | "medium" | "high" | "critical"
+/**
+ * A task-owned relation changed and its detail projection needs a fresh read.
+ */
+export type TaskRelationsChangedEvent = { scope: ProjectScope; task_id: string }
 /**
  * Durable workflow run for a task.
  */
@@ -4344,7 +4366,7 @@ export type TaskRunChangeType = "Created" | "Updated"
  * Event payload for TaskRun changes.
  * Emitted when a TaskRun is created or updated.
  */
-export type TaskRunChangedEvent = { task_run_id: string; task_id: string; status: TaskRunStatus; change_type: TaskRunChangeType; task_run: TaskRun | null; run_controls: TaskRunControlsPayload }
+export type TaskRunChangedEvent = { scope: ProjectScope; task_run_id: string; task_id: string; status: TaskRunStatus; change_type: TaskRunChangeType; task_run: TaskRun | null; run_controls: TaskRunControlsPayload }
 /**
  * Server-derived controls for Run/Stop task actions.
  */
@@ -4400,7 +4422,7 @@ export type TaskRunStatus = "queued" | "executing" | "waiting" | "stopping" | "s
  * orchestrator is active, so clients never receive both for the same
  * transition.
  */
-export type TaskRunStepChangedEvent = { task_run_id: string; task_id: string; from_step_id: string | null; to_step_id: string | null; status: TaskRunStatus; level: TaskLevel }
+export type TaskRunStepChangedEvent = { scope: ProjectScope; task_run_id: string; task_id: string; from_step_id: string | null; to_step_id: string | null; status: TaskRunStatus; level: TaskLevel }
 /**
  * Trace data scoped to a single TaskRun.
  */
@@ -4416,7 +4438,7 @@ export type TaskRunTrace = { root_task_run_id: string; task_runs?: TaskRun[]; st
  * is always present on this event — run-end paths are reported through
  * `TaskRunStepChangedEvent` instead.
  */
-export type TaskStepChangedEvent = { task_id: string; from_step_id: string | null; to_step_id: string | null; workflow_id: string; level: TaskLevel }
+export type TaskStepChangedEvent = { scope: ProjectScope; task_id: string; from_step_id: string | null; to_step_id: string | null; workflow_id: string; level: TaskLevel }
 /**
  * Why an answer is incomplete.
  */
@@ -4609,7 +4631,7 @@ export type WorkflowChangeType = "Created" | "Updated" | "Deleted" |
  * Emitted when a workflow is created, updated, or deleted.
  * For create/update events, `workflow` carries the full deserialized entity.
  */
-export type WorkflowChangedEvent = { workflow_id: string; change_type: WorkflowChangeType; workflow: Workflow | null }
+export type WorkflowChangedEvent = { scope: ProjectScope; workflow_id: string; change_type: WorkflowChangeType; workflow: Workflow | null }
 /**
  * Workflow transition - defines allowed transitions between workflows
  */
@@ -4654,7 +4676,7 @@ export type WorkflowTransitionChangeType = "Created" | "Deleted"
  * pipeline reducer can construct a complete `PipelineWorkflowTransition`
  * on `Created` without a refetch.
  */
-export type WorkflowTransitionChangedEvent = { transition_id: string; from_workflow_id: string | null; to_workflow_id: string | null; target_step_id: string | null; label: string | null; change_type: WorkflowTransitionChangeType }
+export type WorkflowTransitionChangedEvent = { scope: ProjectScope; transition_id: string; from_workflow_id: string | null; to_workflow_id: string | null; target_step_id: string | null; label: string | null; change_type: WorkflowTransitionChangeType }
 /**
  * Workflow with its associated tasks including full details
  */

@@ -90,10 +90,13 @@ export function useChatAttentionDriver(sessionId: string) {
     sawWorking.current = false;
 
     const { turn } = plan;
-    const record = (decision: TurnDecision) =>
-      useChatAttentionStore
-        .getState()
-        .setTurnDecision(sessionId, turn.key, decision);
+    const record = (decision: TurnDecision) => {
+      const current = useChatAttentionStore.getState();
+      if (current.connectionId === attention.connectionId &&
+          useChatStore.getState().sessions[sessionId]?.projectPath === session.projectPath) {
+        current.setTurnDecision(sessionId, turn.key, decision);
+      }
+    };
     record(plan.kind === "ask" ? "asking" : "undecided");
 
     void commands

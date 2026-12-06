@@ -1,6 +1,9 @@
+import { testProjectScope } from "./projectScope";
+import { useChatAttentionStore } from "../stores/chatAttentionStore";
+import { useProjectScopeStore } from "../stores/projectSelection";
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
-import { afterEach, vi } from "vitest";
+import { afterEach, beforeEach, vi } from "vitest";
 import { queryClient } from "../query/queryClient";
 import { usePendingCommentsStore } from "../stores/pendingCommentsStore";
 import { useComposerDraftStore } from "../stores/composerDraftStore";
@@ -76,6 +79,14 @@ if (globalThis !== window) {
     get: () => window.localStorage,
   });
 }
+
+beforeEach(() => {
+  useProjectScopeStore.setState({
+    ...useProjectScopeStore.getInitialState(),
+    scope: { ...testProjectScope },
+  });
+  useChatAttentionStore.setState(useChatAttentionStore.getInitialState());
+});
 
 // Cleanup after each test
 afterEach(() => {

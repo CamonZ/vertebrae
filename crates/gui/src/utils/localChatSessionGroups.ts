@@ -1,3 +1,4 @@
+import type { ProjectScope } from "../bindings";
 import type { SavedProject, Task, TaskRun } from "../bindings";
 import type { LocalChatSessionSummary } from "./localChatPersistence";
 import {
@@ -292,6 +293,7 @@ export function localChatSessionTaskId(
 
 /** A durable TaskRun listed in history under its task's group. */
 export interface LocalChatRunRow {
+  scope?: ProjectScope | null;
   /** TaskRun id. */
   id: string;
   taskId: string;

@@ -3,7 +3,7 @@ import { useQueries } from "@tanstack/react-query";
 import { events, type StepExecution } from "../../../bindings";
 import { useScopedSessionLogs } from "../../../hooks/useScopedSessionLogs";
 import { queryClient, taskExecutionsQueryOptions } from "../../../query";
-import { useProjectScopeGeneration } from "../../../stores/projectScopedStores";
+import { useSelectedProjectScope } from "../../../stores/projectSelection";
 import { isActiveRunStatus } from "../../../utils/runState";
 import type { PartWork } from "../../MachineDiagram/flow/partWork";
 import { useRunConsoleTasks } from "../hooks/useRunConsoleTasks";
@@ -29,7 +29,7 @@ export function useAtlasWork(
   model: Pick<AtlasMachineFlow, "selections">
 ): ReadonlyMap<string, PartWork> {
   const { tasks } = useRunConsoleTasks();
-  const generation = useProjectScopeGeneration();
+  const generation = useSelectedProjectScope();
   const active = useMemo(
     () =>
       tasks.filter((t) =>

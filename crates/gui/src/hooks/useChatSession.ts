@@ -4,7 +4,7 @@ import { releaseStandby, sessionLaunchKey, standBy } from "./localChatLaunch";
 import {
   isCurrentProjectScopeGeneration,
   useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+} from "../stores/projectSelection";
 import { steerLocalChatTurn } from "./useLocalChatEventRouter";
 import { useLocalChat } from "./useLocalChat";
 import { commands } from "../bindings";

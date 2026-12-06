@@ -1,3 +1,5 @@
+import { testProjectScope } from "../test/test-utils";
+import { queryKeys } from "../query/queryKeys";
 import { renderHook, waitFor } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { createElement, type ReactNode } from "react";
@@ -7,10 +9,8 @@ import {
   createMockTaskRunControls,
 } from "../test/test-utils";
 import { queryClient } from "../query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 
 const mockGetTaskRuns = vi.hoisted(() => vi.fn());
 
@@ -100,7 +100,7 @@ describe("useTaskRuns", () => {
     });
 
     await waitFor(() => expect(result.current.activeRun).toEqual(taskRun));
-    expect(mockGetTaskRuns).toHaveBeenCalledWith("task-live");
+    expect(mockGetTaskRuns).toHaveBeenCalledWith("task-live", testProjectScope);
   });
 
   it("reads bulk-hydrated active runs without fetching task history", () => {
@@ -110,13 +110,7 @@ describe("useTaskRuns", () => {
       status: "executing",
     });
     queryClient.setQueryData(
-      [
-        "project",
-        getProjectScopeGeneration(),
-        "taskRuns",
-        "byTask",
-        "task-bulk",
-      ],
+      queryKeys.taskRuns.byTask(getSelectedProjectScope(), "task-bulk"),
       [taskRun]
     );
 
@@ -141,13 +135,7 @@ describe("useTaskRuns", () => {
       status: "completed",
     });
     queryClient.setQueryData(
-      [
-        "project",
-        getProjectScopeGeneration(),
-        "taskRuns",
-        "byTask",
-        "task-trace",
-      ],
+      queryKeys.taskRuns.byTask(getSelectedProjectScope(), "task-trace"),
       [activeRun]
     );
     mockGetTaskRuns.mockResolvedValue({
@@ -160,6 +148,6 @@ describe("useTaskRuns", () => {
     });
 
     await waitFor(() => expect(result.current.runs).toHaveLength(2));
-    expect(mockGetTaskRuns).toHaveBeenCalledWith("task-trace");
+    expect(mockGetTaskRuns).toHaveBeenCalledWith("task-trace", testProjectScope);
   });
 });

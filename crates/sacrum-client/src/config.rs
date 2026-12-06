@@ -280,6 +280,25 @@ impl SacrumConfig {
         config: VertebraeConfigFile,
         name: &str,
     ) -> SacrumClientResult<Self> {
+        let section = config.projects.get(name).ok_or_else(|| {
+            SacrumClientError::ConfigError(format!(
+                "Project '{}' not found in ~/.config/vertebrae/config.toml",
+                name
+            ))
+        })?;
+
+        let project_id = section.id.clone();
+        let mut connection = Self::account_from_config(&config)?;
+        connection.project_id = project_id;
+        Ok(connection)
+    }
+
+    /// Credentials for account-wide GUI subscriptions before a project is selected.
+    pub fn load_account() -> SacrumClientResult<Self> {
+        Self::account_from_config(&load_config_file()?)
+    }
+
+    fn account_from_config(config: &VertebraeConfigFile) -> SacrumClientResult<Self> {
         let base_url = resolve_base_url(&config.sacrum.url);
 
         let api_token = config.sacrum.token.clone().ok_or_else(|| {
@@ -289,18 +308,7 @@ impl SacrumConfig {
             )
         })?;
 
-        let section = config.projects.get(name).ok_or_else(|| {
-            SacrumClientError::ConfigError(format!(
-                "Project '{}' not found in ~/.config/vertebrae/config.toml",
-                name
-            ))
-        })?;
-
-        Ok(SacrumConfig {
-            base_url,
-            api_token,
-            project_id: section.id.clone(),
-        })
+        Ok(Self::new(base_url, api_token, String::new()))
     }
 
     /// Create a new SacrumConfig with explicit values (useful for testing)

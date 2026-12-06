@@ -69,6 +69,13 @@ export function mergeTask(existing: Task, task: Task): Task {
   };
 }
 
+/** Undated or equally recent updates use delivery order. */
+export function mergeLatestTask(existing: Task, incoming: Task): Task {
+  return Date.parse(existing.updated_at ?? "") > Date.parse(incoming.updated_at ?? "")
+    ? mergeTask(incoming, existing)
+    : mergeTask(existing, incoming);
+}
+
 export function taskRunControlsEqual(
   a: TaskRunControls | null | undefined,
   b: TaskRunControls | null | undefined

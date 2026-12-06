@@ -1,5 +1,9 @@
+import { hashKey, type QueryKey } from "@tanstack/react-query";
+import { isSelectedProject } from "./projectSelection";
 import { create } from "zustand";
-import type { SessionLog } from "../bindings";
+import { queryKeys } from "../query/queryKeys";
+import { queryClient } from "../query/queryClient";
+import type { ProjectScope, SessionLog } from "../bindings";
 import {
   costFromSessionLog,
   costFromSessionLogs,
@@ -13,7 +17,7 @@ export interface ExecutionLogBucket {
   fallbackCost: number;
 }
 
-interface SessionLogState {
+export interface SessionLogState {
   logsByExecutionId: Record<string, ExecutionLogBucket>;
 }
 
@@ -53,7 +57,11 @@ const initialState: SessionLogState = {
   logsByExecutionId: {},
 };
 
-let pendingEntries: SessionLogBatchEntry[] = [];
+type QueuedEntry = {
+  entry: SessionLogBatchEntry;
+  retainedKey?: QueryKey;
+};
+let pendingEntries: QueuedEntry[] = [];
 let frameHandle: number | null = null;
 let timerHandle: ReturnType<typeof setTimeout> | null = null;
 // Fetched rows also replace object references. Track actual event rows so a
@@ -106,16 +114,31 @@ function scheduleFlush(): void {
   }, SESSION_LOG_MAX_FLUSH_INTERVAL_MS);
 }
 
-function queueLog(entry: SessionLogBatchEntry): void {
-  pendingEntries.push(entry);
+function queueLog(entry: SessionLogBatchEntry, retainedKey?: QueryKey): void {
+  pendingEntries.push({ entry, retainedKey });
   scheduleFlush();
 }
 
-function flushOneBatch(): void {
+function flushOneBatch(
+  applyActive = useSessionLogStore.getState().applyLogBatch
+): void {
   if (pendingEntries.length === 0) return;
   const batch = pendingEntries.splice(0, SESSION_LOG_MAX_BATCH_SIZE);
   try {
-    useSessionLogStore.getState().applyLogBatch(batch);
+    const groups = new Map<QueryKey | undefined, SessionLogBatchEntry[]>();
+    for (const { entry, retainedKey } of batch) {
+      const group = groups.get(retainedKey);
+      if (group) group.push(entry);
+      else groups.set(retainedKey, [entry]);
+    }
+    for (const [key, entries] of groups) {
+      if (key)
+        queryClient.setQueryData<SessionLogState>(
+          key,
+          (held) => held && applyLogBatch(held, entries)
+        );
+      else applyActive(entries);
+    }
   } catch (error) {
     pendingEntries.unshift(...batch);
     scheduleFlush();
@@ -253,15 +276,7 @@ export const useSessionLogStore = create<SessionLogStore>((set) => ({
   ...initialState,
 
   setLogs: (executionId, logs) =>
-    set((state) => ({
-      logsByExecutionId: {
-        ...state.logsByExecutionId,
-        [executionId]: {
-          logs,
-          fallbackCost: costFromSessionLogs(logs),
-        },
-      },
-    })),
+    set((state) => replaceLogs(state, executionId, logs)),
 
   appendLog: (executionId, log) =>
     queueLog({ executionId, log, operation: "append" }),
@@ -287,3 +302,69 @@ export const useSessionLogStore = create<SessionLogStore>((set) => ({
     set(initialState);
   },
 }));
+
+export const logPartitionKey = (scope: ProjectScope | null) =>
+  [...queryKeys.project(scope), "sessionLogs"] as const;
+
+export function switchLogPartition(
+  previous: ProjectScope | null,
+  next: ProjectScope | null
+) {
+  cancelScheduledFlush();
+  let outgoing: SessionLogState = useSessionLogStore.getState();
+  while (pendingEntries.length)
+    flushOneBatch((entries) => {
+      outgoing = applyLogBatch(outgoing, entries);
+    });
+  if (previous)
+    queryClient.setQueryData<SessionLogState>(logPartitionKey(previous), {
+      logsByExecutionId: outgoing.logsByExecutionId,
+    });
+  const held =
+    next && queryClient.getQueryData<SessionLogState>(logPartitionKey(next));
+  useSessionLogStore.setState(held || initialState);
+}
+
+export function updateRetainedLogs(
+  scope: ProjectScope,
+  entry: SessionLogBatchEntry
+) {
+  // Use the partition's stable cache key to group all of its events in a batch.
+  const partition = queryClient
+    .getQueryCache()
+    .get(hashKey(logPartitionKey(scope)));
+  if (partition) queueLog(entry, partition.queryKey);
+}
+
+function replaceLogs(
+  state: SessionLogState,
+  id: string,
+  logs: SessionLog[]
+): SessionLogState {
+  return {
+    logsByExecutionId: {
+      ...state.logsByExecutionId,
+      [id]: { logs, fallbackCost: costFromSessionLogs(logs) },
+    },
+  };
+}
+
+export function projectLogs(scope: ProjectScope | null) {
+  return !scope || isSelectedProject(scope)
+    ? useSessionLogStore.getState()
+    : (queryClient.getQueryData<SessionLogState>(logPartitionKey(scope)) ??
+        initialState);
+}
+
+export function setProjectLogs(
+  scope: ProjectScope | null,
+  id: string,
+  logs: SessionLog[]
+) {
+  if (!scope || isSelectedProject(scope))
+    useSessionLogStore.getState().setLogs(id, logs);
+  else
+    queryClient.setQueryData<SessionLogState>(logPartitionKey(scope), (state) =>
+      replaceLogs(state ?? initialState, id, logs)
+    );
+}

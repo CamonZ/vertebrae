@@ -777,15 +777,23 @@ impl LocalChatSessionManager {
         .await;
     }
 
-    pub(crate) async fn begin_project_switch(&self) -> ProjectSwitchGuard<'_> {
-        let lifecycle = self.lifecycle_gate.write().await;
+    pub(crate) async fn lock_project_selection(&self) -> ProjectSwitchGuard<'_> {
+        ProjectSwitchGuard {
+            _lifecycle: self.lifecycle_gate.write().await,
+        }
+    }
+
+    pub(crate) async fn retire_project_sessions(&self, _selection: &ProjectSwitchGuard<'_>) {
         self.close_all_sessions_locked(
             "Local chat session ended because its project is being changed",
         )
         .await;
-        ProjectSwitchGuard {
-            _lifecycle: lifecycle,
-        }
+    }
+
+    pub(crate) async fn begin_project_switch(&self) -> ProjectSwitchGuard<'_> {
+        let selection = self.lock_project_selection().await;
+        self.retire_project_sessions(&selection).await;
+        selection
     }
 
     async fn close_all_sessions_with_reason(&self, permission_message: &str) {

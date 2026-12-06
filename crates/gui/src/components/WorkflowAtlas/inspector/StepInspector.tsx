@@ -1,3 +1,8 @@
+import {
+  requireProjectScope,
+  useSelectedProjectScope,
+  useProjectScopeGeneration,
+} from "../../../stores/projectSelection";
 import { AcpStepProviderFields } from "./AcpStepProviderFields";
 import { STEP_HARNESS_LABELS } from "./stepHarnessOptions";
 /* ──────────────────────────────────────────────────────────────────
@@ -20,7 +25,6 @@ import { STEP_HARNESS_LABELS } from "./stepHarnessOptions";
 
    Ported from docs/design/wf-detail.jsx (WfInspector, step branch).
    ────────────────────────────────────────────────────────────────── */
-import { useProjectScopeGeneration } from "../../../stores/projectScopedStores";
 import { useEffect, useMemo, useState } from "react";
 import { CloseIcon, IconButton } from "../../panels";
 import { OverflowMenu } from "../../molecules/OverflowMenu";
@@ -134,6 +138,7 @@ function StepInspectorContent({
   onClose,
   onDeleted,
 }: StepInspectorProps) {
+  const scope = useSelectedProjectScope();
   const wfById = useMemo(() => {
     const m = new Map<string, AtlasWorkflow>();
     model.workflows.forEach((w) => m.set(w.id, w));
@@ -567,17 +572,20 @@ function StepInspectorContent({
               ? { route_config: parsedRouteConfig }
               : structuredPatch;
       await unwrapCommand(
-        commands.updateStep({
-          step_id: stepId,
-          name,
-          goal,
-          harness: isExecute ? null : harness,
-          config,
-          persistence_options: parsedPersistence,
-          clear_persistence_options: clearPersistenceOptions,
-          order: step.order,
-          transitions_to: transitionsChanged ? nextTransitions : null,
-        })
+        commands.updateStep(
+          {
+            step_id: stepId,
+            name,
+            goal,
+            harness: isExecute ? null : harness,
+            config,
+            persistence_options: parsedPersistence,
+            clear_persistence_options: clearPersistenceOptions,
+            order: step.order,
+            transitions_to: transitionsChanged ? nextTransitions : null,
+          },
+          requireProjectScope(scope)
+        )
       );
       setEditing(false);
     } catch (cause) {
@@ -592,7 +600,9 @@ function StepInspectorContent({
     setSaving(true);
     setError(null);
     try {
-      await unwrapCommand(commands.deleteStep(stepId));
+      await unwrapCommand(
+        commands.deleteStep(stepId, requireProjectScope(scope))
+      );
       onDeleted?.();
     } catch (cause) {
       setError(cause instanceof Error ? cause.message : String(cause));

@@ -4,7 +4,7 @@ import type { TaskRun } from "../../bindings";
 import { queryClient, queryKeys } from "../../query";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
 import type { ChatPane } from "../../stores/chatWorkspace";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../../stores/projectSelection";
 import { chatsNeedingYou, useChatTabs } from "./useChatTabs";
 
 const session = (id: string, overrides: Partial<ChatSession> = {}) =>
@@ -39,7 +39,7 @@ describe("useChatTabs", () => {
   it("counts a failed run as needing the user", () => {
     useChatStore.setState({ sessions: { a: session("a") } });
     queryClient.setQueryData(
-      queryKeys.taskRuns.byTask(getProjectScopeGeneration(), "task-1"),
+      queryKeys.taskRuns.byTask(getSelectedProjectScope(), "task-1"),
       [run("run-1", "failed")]
     );
     const order: ChatPane[] = [

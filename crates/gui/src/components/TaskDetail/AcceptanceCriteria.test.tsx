@@ -1,3 +1,4 @@
+import { testProjectScope } from "../../test/test-utils";
 import { describe, it, expect, vi } from "vitest";
 import { screen, fireEvent, waitFor } from "@testing-library/react";
 import { render } from "../../test/test-utils";
@@ -44,7 +45,7 @@ describe("AcceptanceCriteria", () => {
   describe("empty state", () => {
     it("shows empty message when no criteria", () => {
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={[]}
           taskId="task-1"
         />
@@ -80,7 +81,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -107,7 +108,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -134,7 +135,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -157,7 +158,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -179,7 +180,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -201,7 +202,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -222,7 +223,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -247,7 +248,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -270,7 +271,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -299,7 +300,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -326,7 +327,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -350,7 +351,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />
@@ -363,6 +364,7 @@ describe("AcceptanceCriteria", () => {
 
       await waitFor(() => {
         expect(commands.toggleChecklistItemDone).toHaveBeenCalledWith(
+          testProjectScope,
           "task-1",
           2
         );
@@ -370,7 +372,8 @@ describe("AcceptanceCriteria", () => {
       expect(query.updateTaskSectionsInQueryCache).toHaveBeenCalledWith(
         "task-1",
         expect.objectContaining({ done: true }),
-        "upsert"
+        "upsert",
+        testProjectScope
       );
     });
   });
@@ -384,7 +387,7 @@ describe("AcceptanceCriteria", () => {
       ];
 
       render(
-        <AcceptanceCriteria
+        <AcceptanceCriteria scope={testProjectScope}
           criteria={criteria}
           taskId="task-1"
         />

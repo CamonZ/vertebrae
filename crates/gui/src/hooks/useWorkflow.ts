@@ -1,6 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { commands } from "../bindings";
-import { useProjectScopeGeneration } from "../stores/projectScopedStores";
+import { useSelectedProjectScope } from "../stores/projectSelection";
 import { errorMessage, queryKeys, unwrapCommand } from "../query";
 
 /**
@@ -9,11 +9,11 @@ import { errorMessage, queryKeys, unwrapCommand } from "../query";
  * TanStack Query owns the server-state cache for workflow detail data.
  */
 export function useWorkflow(id: string | null | undefined) {
-  const projectScopeGeneration = useProjectScopeGeneration();
+  const viewScope = useSelectedProjectScope();
 
   const query = useQuery({
-    queryKey: queryKeys.workflows.detail(projectScopeGeneration, id ?? ""),
-    queryFn: () => unwrapCommand(commands.getWorkflowWithTasks(id!)),
+    queryKey: queryKeys.workflows.detail(viewScope, id ?? ""),
+    queryFn: () => unwrapCommand(commands.getWorkflowWithTasks(id!, viewScope)),
     enabled: Boolean(id),
   });
 

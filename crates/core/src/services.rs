@@ -48,6 +48,7 @@ use crate::workflow_service::WorkflowService;
 /// let artifacts = services.artifacts();
 /// let notifications = services.notifications();
 /// ```
+#[derive(Clone)]
 pub struct VertebraeServices {
     /// Task service implementation
     tasks: Arc<dyn TaskService>,

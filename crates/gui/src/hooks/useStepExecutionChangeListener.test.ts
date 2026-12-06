@@ -1,11 +1,10 @@
+import { testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepExecutionChangedEvent, TaskRunTrace } from "../bindings";
 import { queryClient, queryKeys } from "../query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores";
 import { createMockStepExecution } from "../test/test-utils";
 
@@ -52,7 +51,7 @@ describe("useStepExecutionChangeListener", () => {
   });
 
   it("upserts execution payloads directly", async () => {
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     const execution = createMockStepExecution({
       id: "exec-1",
       task_id: "task-1",
@@ -79,6 +78,7 @@ describe("useStepExecutionChangeListener", () => {
     });
 
     emitStepExecutionChanged({
+      scope: { ...testProjectScope },
       execution_id: "exec-1",
       task_id: "task-1",
       task_run_id: "run-1",
@@ -102,7 +102,7 @@ describe("useStepExecutionChangeListener", () => {
   });
 
   it("refetches task executions when the websocket payload omits execution", async () => {
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     const execution = createMockStepExecution({
       id: "exec-fetched",
       task_id: "task-1",
@@ -133,6 +133,7 @@ describe("useStepExecutionChangeListener", () => {
     });
 
     emitStepExecutionChanged({
+      scope: { ...testProjectScope },
       execution_id: "exec-fetched",
       task_id: "task-1",
       task_run_id: "run-1",
@@ -144,7 +145,7 @@ describe("useStepExecutionChangeListener", () => {
     });
 
     await waitFor(() => {
-      expect(mockGetTaskExecutions).toHaveBeenCalledWith("task-1");
+      expect(mockGetTaskExecutions).toHaveBeenCalledWith("task-1", testProjectScope);
     });
     await waitFor(() => {
       expect(
@@ -161,7 +162,7 @@ describe("useStepExecutionChangeListener", () => {
   });
 
   it("falls back to execution.task_run_id when the event task_run_id is missing", async () => {
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     const execution = createMockStepExecution({
       id: "exec-1",
       task_id: "task-1",
@@ -188,6 +189,7 @@ describe("useStepExecutionChangeListener", () => {
     });
 
     emitStepExecutionChanged({
+      scope: { ...testProjectScope },
       execution_id: "exec-1",
       task_id: "task-1",
       task_run_id: "",
@@ -205,8 +207,8 @@ describe("useStepExecutionChangeListener", () => {
     ).toEqual([execution]);
   });
 
-  it("does not route run-less fetched executions into the event run", async () => {
-    const generation = getProjectScopeGeneration();
+  it("finishes a sparse execution read in its original project after switching", async () => {
+    const generation = getSelectedProjectScope();
     const execution = createMockStepExecution({
       id: "exec-runless",
       task_id: "task-1",
@@ -226,10 +228,13 @@ describe("useStepExecutionChangeListener", () => {
         session_logs: [],
       }
     );
-    mockGetTaskExecutions.mockResolvedValue({
-      status: "ok",
-      data: [execution],
-    });
+    let release!: () => void;
+    mockGetTaskExecutions.mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          release = () => resolve({ status: "ok", data: [execution] });
+        })
+    );
 
     renderHook(() => useStepExecutionChangeListener());
     await waitFor(() => {
@@ -237,6 +242,7 @@ describe("useStepExecutionChangeListener", () => {
     });
 
     emitStepExecutionChanged({
+      scope: { ...testProjectScope },
       execution_id: "exec-runless",
       task_id: "task-1",
       task_run_id: "run-event",
@@ -247,6 +253,14 @@ describe("useStepExecutionChangeListener", () => {
       execution: null,
     });
 
+    act(() =>
+      resetProjectScopedStores(true, {
+        ...testProjectScope,
+        project_id: "second",
+      })
+    );
+    release();
+    expect(stepExecutionChangedListen).toHaveBeenCalledTimes(1);
     await waitFor(() => {
       expect(
         queryClient.getQueryData(

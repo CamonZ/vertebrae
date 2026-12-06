@@ -2,10 +2,8 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import {
   queryClient,
   queryKeys,
@@ -119,7 +117,7 @@ describe("useWorkflows", () => {
     await waitFor(() =>
       expect(
         queryClient.getQueryState(
-          queryKeys.workflows.list(getProjectScopeGeneration())
+          queryKeys.workflows.list(getSelectedProjectScope())
         )?.fetchStatus
       ).toBe("idle")
     );
@@ -153,7 +151,7 @@ describe("useWorkflows", () => {
       await waitFor(() =>
         expect(
           queryClient.getQueryState(
-            queryKeys.workflows.list(getProjectScopeGeneration())
+            queryKeys.workflows.list(getSelectedProjectScope())
           )?.fetchStatus
         ).toBe("idle")
       );
@@ -179,9 +177,9 @@ describe("useWorkflows", () => {
 
   it("replaces stale query data with fresh fetch results", async () => {
     const stale = createMockWorkflow({ id: "wf-stale", name: "Stale" });
-    upsertWorkflowInQueryCache(stale);
+    queryClient.setQueryData(queryKeys.workflows.list(getSelectedProjectScope()), [stale]);
     await queryClient.invalidateQueries({
-      queryKey: queryKeys.workflows.list(getProjectScopeGeneration()),
+      queryKey: queryKeys.workflows.list(getSelectedProjectScope()),
     });
 
     const fresh = createMockWorkflow({ id: "wf-fresh", name: "Fresh" });

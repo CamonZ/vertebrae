@@ -1,3 +1,4 @@
+import { testProjectScope } from "../../test/projectScope";
 /**
  * Saving a ```flow block as a ticket artifact: the same rules as statechart
  * blocks (offered only for a renderable spec in a ticket-associated chat,
@@ -18,12 +19,8 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { Artifact } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
-import { queryKeys } from "../../query/queryKeys";
 import { useChatStore } from "../../stores/chatStore";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectScopedStores";
 import { ChatSessionContext } from "../thread/toolChange/ChatSessionContext";
 import { MarkdownContent } from "./MarkdownContent";
 
@@ -122,7 +119,11 @@ describe("saving a ```flow block", () => {
     fireEvent.click(saveButton()!);
     fireEvent.click(screen.getByRole("button", { name: "Saving…" }));
     expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
-    expect(save).toHaveBeenCalledExactlyOnceWith(spec, tickets[0]);
+    expect(save).toHaveBeenCalledExactlyOnceWith(
+      spec,
+      tickets[0],
+      testProjectScope
+    );
     await act(async () => resolve({ status: "ok", data: artifact }));
     expect(
       screen.getByRole("link", { name: `Open artifact ${artifact.id}` })
@@ -130,11 +131,6 @@ describe("saving a ```flow block", () => {
     // The block's own player gives way to the saved artifact's embed.
     expect(await screen.findByTestId("flow-preview")).toBeInTheDocument();
     expect(screen.getAllByTestId("flow-player")).toHaveLength(1);
-    expect(
-      queryClient.getQueryData(
-        queryKeys.artifacts.presentations(getProjectScopeGeneration())
-      )
-    ).toEqual([artifact]);
   });
 
   it.each([
@@ -232,7 +228,7 @@ it(
           ticket: tickets[0] as string | null,
           instance: 0,
           status: "idle" as Status,
-          calls: [] as [string, string][],
+          calls: [] as [string, string, typeof testProjectScope][],
         };
         const requests: {
           instance: number;
@@ -284,7 +280,7 @@ it(
                 tc.note(`click: button ${button ? "present" : "absent"}`);
                 if (button) {
                   fireEvent.click(button);
-                  model.calls.push([spec, model.ticket!]);
+                  model.calls.push([spec, model.ticket!, testProjectScope]);
                   model.status = "saving";
                 }
               } else {

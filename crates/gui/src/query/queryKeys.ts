@@ -1,3 +1,4 @@
+import type { ProjectScope } from "../bindings";
 import type { TaskFilterOptions } from "../bindings";
 
 /** Collapse equivalent unfiltered filters to one project-scoped cache key. */
@@ -10,7 +11,13 @@ export function normalizeTaskFilter(
 
 export const queryKeys = {
   projectRoot: () => ["project"] as const,
-  project: (generation: number) => ["project", generation] as const,
+  connection: (id: string | null) => [...queryKeys.projectRoot(), id] as const,
+  project: (scope: ProjectScope | null) =>
+    [...queryKeys.connection(scope?.connection_id ?? null), scope?.project_id ?? null] as const,
+  savedProjects: (connectionId: string | null) =>
+    ["sacrum", connectionId, "savedProjects"] as const,
+  currentProject: (scope: ProjectScope | null) =>
+    [...queryKeys.project(scope), "currentProject"] as const,
   sacrumConnection: () => ["sacrumConnection"] as const,
   daemons: {
     unresolved: "unresolved",
@@ -25,118 +32,126 @@ export const queryKeys = {
       [...queryKeys.daemons.all(connectionId), "enrollment", daemonId] as const,
   },
   tasks: {
-    all: (generation: number) =>
-      [...queryKeys.project(generation), "tasks"] as const,
-    lists: (generation: number) =>
-      [...queryKeys.tasks.all(generation), "list"] as const,
-    list: (generation: number, filter: TaskFilterOptions | null | undefined) =>
-      [
-        ...queryKeys.tasks.lists(generation),
-        normalizeTaskFilter(filter),
-      ] as const,
-    ready: (generation: number) =>
-      [...queryKeys.tasks.all(generation), "ready"] as const,
-    details: (generation: number) =>
-      [...queryKeys.tasks.all(generation), "detail"] as const,
-    detail: (generation: number, id: string) =>
-      [...queryKeys.tasks.details(generation), id] as const,
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "tasks"] as const,
+    lists: (scope: ProjectScope | null) =>
+      [...queryKeys.tasks.all(scope), "list"] as const,
+    list: (
+      scope: ProjectScope | null,
+      filter: TaskFilterOptions | null | undefined
+    ) =>
+      [...queryKeys.tasks.lists(scope), normalizeTaskFilter(filter)] as const,
+    ready: (scope: ProjectScope | null) =>
+      [...queryKeys.tasks.all(scope), "ready"] as const,
+    details: (scope: ProjectScope | null) =>
+      [...queryKeys.tasks.all(scope), "detail"] as const,
+    detail: (scope: ProjectScope | null, id: string) =>
+      [...queryKeys.tasks.details(scope), id] as const,
   },
   localChatProjectHistory: {
-    all: (generation: number) =>
-      [...queryKeys.project(generation), "localChatProjectHistory"] as const,
-    cachedExclusions: (generation: number, projectId: string) =>
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "localChatProjectHistory"] as const,
+    cachedExclusions: (scope: ProjectScope | null, projectId: string) =>
       [
-        ...queryKeys.localChatProjectHistory.all(generation),
+        ...queryKeys.localChatProjectHistory.all(scope),
         "cachedExclusions",
         projectId,
       ] as const,
-    reads: (generation: number, projectId: string) =>
+    reads: (scope: ProjectScope | null, projectId: string) =>
       [
-        ...queryKeys.localChatProjectHistory.all(generation),
+        ...queryKeys.localChatProjectHistory.all(scope),
         "read",
         projectId,
       ] as const,
-    read: (generation: number, projectId: string, includeCompleted: boolean) =>
+    read: (
+      scope: ProjectScope | null,
+      projectId: string,
+      includeCompleted: boolean
+    ) =>
       [
-        ...queryKeys.localChatProjectHistory.reads(generation, projectId),
+        ...queryKeys.localChatProjectHistory.reads(scope, projectId),
         includeCompleted,
       ] as const,
   },
   artifacts: {
-    all: (generation: number) =>
-      [...queryKeys.project(generation), "artifacts"] as const,
-    project: (generation: number) =>
-      [...queryKeys.artifacts.all(generation), "project"] as const,
-    presentations: (generation: number) =>
-      [...queryKeys.artifacts.all(generation), "presentations"] as const,
-    inspector: (generation: number, artifactId: string) =>
-      [...queryKeys.artifacts.all(generation), "inspector", artifactId] as const,
-    tasks: (generation: number) =>
-      [...queryKeys.artifacts.all(generation), "task"] as const,
-    task: (generation: number, taskId: string) =>
-      [...queryKeys.artifacts.tasks(generation), taskId] as const,
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "artifacts"] as const,
+    project: (scope: ProjectScope | null) =>
+      [...queryKeys.artifacts.all(scope), "project"] as const,
+    presentations: (scope: ProjectScope | null) =>
+      [...queryKeys.artifacts.all(scope), "presentations"] as const,
+    inspector: (scope: ProjectScope | null, artifactId: string) =>
+      [...queryKeys.artifacts.all(scope), "inspector", artifactId] as const,
+    tasks: (scope: ProjectScope | null) =>
+      [...queryKeys.artifacts.all(scope), "task"] as const,
+    task: (scope: ProjectScope | null, taskId: string) =>
+      [...queryKeys.artifacts.tasks(scope), taskId] as const,
   },
   workflows: {
-    all: (generation: number) =>
-      [...queryKeys.project(generation), "workflows"] as const,
-    list: (generation: number) =>
-      [...queryKeys.workflows.all(generation), "list"] as const,
-    details: (generation: number) =>
-      [...queryKeys.workflows.all(generation), "detail"] as const,
-    detail: (generation: number, id: string) =>
-      [...queryKeys.workflows.details(generation), id] as const,
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "workflows"] as const,
+    list: (scope: ProjectScope | null) =>
+      [...queryKeys.workflows.all(scope), "list"] as const,
+    details: (scope: ProjectScope | null) =>
+      [...queryKeys.workflows.all(scope), "detail"] as const,
+    detail: (scope: ProjectScope | null, id: string) =>
+      [...queryKeys.workflows.details(scope), id] as const,
   },
   steps: {
-    all: (generation: number) =>
-      [...queryKeys.project(generation), "steps"] as const,
-    byId: (generation: number, stepId: string) =>
-      [...queryKeys.steps.all(generation), "byId", stepId] as const,
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "steps"] as const,
+    byId: (scope: ProjectScope | null, stepId: string) =>
+      [...queryKeys.steps.all(scope), "byId", stepId] as const,
   },
   workflowTransitions: {
-    all: (generation: number) =>
-      [...queryKeys.project(generation), "workflowTransitions"] as const,
-    list: (generation: number) =>
-      [...queryKeys.workflowTransitions.all(generation), "list"] as const,
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "workflowTransitions"] as const,
+    list: (scope: ProjectScope | null) =>
+      [...queryKeys.workflowTransitions.all(scope), "list"] as const,
   },
-  pipelineSummary: (generation: number) =>
-    [...queryKeys.project(generation), "pipelineSummary"] as const,
+  pipelineSummary: (scope: ProjectScope | null) =>
+    [...queryKeys.project(scope), "pipelineSummary"] as const,
   executions: {
-    all: (generation: number) =>
-      [...queryKeys.project(generation), "executions"] as const,
-    byTask: (generation: number, taskId: string) =>
-      [...queryKeys.executions.all(generation), "byTask", taskId] as const,
-    byRun: (generation: number, runId: string) =>
-      [...queryKeys.executions.all(generation), "byRun", runId] as const,
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "executions"] as const,
+    byTask: (scope: ProjectScope | null, taskId: string) =>
+      [...queryKeys.executions.all(scope), "byTask", taskId] as const,
+    byRun: (scope: ProjectScope | null, runId: string) =>
+      [...queryKeys.executions.all(scope), "byRun", runId] as const,
   },
   humanInputDrafts: {
-    all: (generation: number) =>
-      [...queryKeys.project(generation), "humanInputDrafts"] as const,
-    byExecution: (generation: number, executionId: string) =>
-      [...queryKeys.humanInputDrafts.all(generation), executionId] as const,
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "humanInputDrafts"] as const,
+    byExecution: (scope: ProjectScope | null, executionId: string) =>
+      [...queryKeys.humanInputDrafts.all(scope), executionId] as const,
     /** Keyed by the draft's last change, so a change reads it again. */
     detail: (
-      generation: number,
+      scope: ProjectScope | null,
       executionId: string,
       updatedAt: string | null
     ) =>
       [
-        ...queryKeys.humanInputDrafts.byExecution(generation, executionId),
+        ...queryKeys.humanInputDrafts.byExecution(scope, executionId),
         updatedAt,
       ] as const,
   },
   taskRuns: {
-    all: (generation: number) =>
-      [...queryKeys.project(generation), "taskRuns"] as const,
-    byTask: (generation: number, taskId: string) =>
-      [...queryKeys.taskRuns.all(generation), "byTask", taskId] as const,
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "taskRuns"] as const,
+    byTask: (scope: ProjectScope | null, taskId: string) =>
+      [...queryKeys.taskRuns.all(scope), "byTask", taskId] as const,
   },
   /** Project-scoped, paginated run history; separate from per-task caches. */
   taskRunHistory: {
-    all: (generation: number) =>
-      [...queryKeys.project(generation), "taskRunHistory"] as const,
-    list: (generation: number, includeCompleted: boolean, search: string) =>
+    all: (scope: ProjectScope | null) =>
+      [...queryKeys.project(scope), "taskRunHistory"] as const,
+    list: (
+      scope: ProjectScope | null,
+      includeCompleted: boolean,
+      search: string
+    ) =>
       [
-        ...queryKeys.taskRunHistory.all(generation),
+        ...queryKeys.taskRunHistory.all(scope),
         { includeCompleted, search },
       ] as const,
   },

@@ -19,7 +19,7 @@ use crate::types::{
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
-use tauri::{Emitter, State};
+use tauri::State;
 use tokio::sync::RwLock;
 use vertebrae_core::{StopRunTarget, VertebraeServices};
 
@@ -32,6 +32,71 @@ pub struct AppState {
     pub sacrum_client: RwLock<Option<std::sync::Arc<vertebrae_sacrum_client::GraphqlClient>>>,
     /// Project configuration manager
     pub project_config: ProjectConfig,
+}
+
+impl AppState {
+    async fn read_services(
+        &self,
+        scope: Option<&crate::events::ProjectScope>,
+    ) -> Result<VertebraeServices, CommandError> {
+        if let Some(scope) = scope {
+            // Project selection replaces both handles under these locks in this order.
+            let services = self.services.read().await;
+            let active = self.active_client().await?;
+            let client = Self::scoped_client(active.clone(), Some(scope))?;
+            if std::sync::Arc::ptr_eq(&active, &client) {
+                return services
+                    .clone()
+                    .ok_or_else(CommandError::no_project_selected);
+            }
+            return Ok(vertebrae_sacrum_client::from_sacrum(client));
+        }
+        self.services
+            .read()
+            .await
+            .clone()
+            .ok_or_else(CommandError::no_project_selected)
+    }
+
+    async fn read_client(
+        &self,
+        scope: Option<&crate::events::ProjectScope>,
+    ) -> Result<std::sync::Arc<vertebrae_sacrum_client::GraphqlClient>, CommandError> {
+        Self::scoped_client(self.active_client().await?, scope)
+    }
+
+    async fn active_client(
+        &self,
+    ) -> Result<std::sync::Arc<vertebrae_sacrum_client::GraphqlClient>, CommandError> {
+        self.sacrum_client
+            .read()
+            .await
+            .clone()
+            .ok_or_else(CommandError::no_project_selected)
+    }
+
+    fn scoped_client(
+        client: std::sync::Arc<vertebrae_sacrum_client::GraphqlClient>,
+        scope: Option<&crate::events::ProjectScope>,
+    ) -> Result<std::sync::Arc<vertebrae_sacrum_client::GraphqlClient>, CommandError> {
+        match scope {
+            Some(scope) if scope.project_id.trim().is_empty() => {
+                Err(CommandError::no_project_selected())
+            }
+            Some(scope) if client.connection_identity() != scope.connection_id => {
+                Err(CommandError {
+                    message: "Project belongs to a retired connection".into(),
+                })
+            }
+            Some(scope) if client.project_id() != scope.project_id => Ok(std::sync::Arc::new(
+                client.for_project(scope.project_id.clone()),
+            )),
+            None if client.project_id().trim().is_empty() => {
+                Err(CommandError::no_project_selected())
+            }
+            _ => Ok(client),
+        }
+    }
 }
 
 /// Error response type for commands - simple string wrapper with specta support
@@ -118,6 +183,21 @@ pub(crate) mod test_support {
     use tauri::Manager;
     use tokio::sync::RwLock;
 
+    fn test_client() -> vertebrae_sacrum_client::GraphqlClient {
+        vertebrae_sacrum_client::GraphqlClient::new(vertebrae_sacrum_client::SacrumConfig::new(
+            "http://localhost:4000".into(),
+            "test-token".into(),
+            "mock-project".into(),
+        ))
+    }
+
+    pub(crate) fn test_scope() -> crate::events::ProjectScope {
+        crate::events::ProjectScope {
+            project_id: "mock-project".into(),
+            connection_id: test_client().connection_identity().into(),
+        }
+    }
+
     /// Helper: build a mock Tauri app with services loaded.
     pub(crate) fn build_app_with_services() -> tauri::App<tauri::test::MockRuntime> {
         let services = mock_services();
@@ -127,7 +207,7 @@ pub(crate) mod test_support {
         tauri::test::mock_builder()
             .manage(AppState {
                 services: RwLock::new(Some(services)),
-                sacrum_client: RwLock::new(None),
+                sacrum_client: RwLock::new(Some(std::sync::Arc::new(test_client()))),
                 project_config,
             })
             .manage(LocalChatSessionManager::with_harnesses_for_tests(Vec::new()))
@@ -202,6 +282,39 @@ mod tests {
     // CommandError tests
     // ========================================================================
 
+    #[tokio::test]
+    async fn project_reads_require_a_project_on_the_current_connection() {
+        use tauri::Manager;
+        let app = test_support::build_app_without_services();
+        let state = app.state::<AppState>();
+        let client = vertebrae_sacrum_client::GraphqlClient::new(
+            vertebrae_sacrum_client::SacrumConfig::new(
+                "http://localhost".into(),
+                "token".into(),
+                String::new(),
+            ),
+        );
+        let mut scope = crate::events::ProjectScope {
+            connection_id: client.connection_identity().to_owned(),
+            project_id: "  ".into(),
+        };
+        *state.sacrum_client.write().await = Some(std::sync::Arc::new(client));
+        assert!(state.read_client(None).await.is_err());
+        assert!(state.read_client(Some(&scope)).await.is_err());
+        scope.project_id = "background".into();
+        assert_eq!(
+            state.read_client(Some(&scope)).await.unwrap().project_id(),
+            "background"
+        );
+        scope.connection_id = "retired".into();
+        assert!(state
+            .read_client(Some(&scope))
+            .await
+            .err()
+            .unwrap()
+            .message
+            .contains("retired"));
+    }
     #[test]
     fn command_error_from_service_error() {
         let err = vertebrae_core::ServiceError::task_not_found("abc");

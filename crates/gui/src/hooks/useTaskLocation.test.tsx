@@ -5,6 +5,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type Task } from "../bindings";
 import {
   queryClient,
+  queryKeys,
   upsertStepInQueryCache,
   upsertWorkflowInQueryCache,
 } from "../query";
@@ -13,10 +14,8 @@ import {
   createMockTask,
   createMockWorkflow,
 } from "../test/test-utils";
-import {
-  resetProjectScopedStores,
-  getProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useTaskLocation } from "./useTaskLocation";
 
 vi.mock("../bindings", async () => {
@@ -44,7 +43,8 @@ describe("useTaskLocation", () => {
   });
 
   it("reflects Step and Workflow renames without refetching the Task", async () => {
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
+    queryClient.setQueryData(queryKeys.workflows.list(generation), []);
     const task = createMockTask({
       workflow_id: null,
       current_step_id: "step-1",
@@ -98,7 +98,8 @@ describe("useTaskLocation", () => {
       workflow_id: null,
       current_step_id: "step-1",
     });
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
+    queryClient.setQueryData(queryKeys.workflows.list(generation), []);
     upsertStepInQueryCache(
       createMockStep({ id: "step-1", workflow_id: "workflow-1", name: "Step" }),
       generation

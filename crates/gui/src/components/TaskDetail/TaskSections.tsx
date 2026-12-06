@@ -1,5 +1,5 @@
 import { useState, useCallback, useEffect } from 'react';
-import type { Section, SectionType } from '../../bindings';
+import type { ProjectScope, Section, SectionType } from '../../bindings';
 import { commands } from '../../bindings';
 import { EditableList } from '../EditableList';
 import { InlineEditField } from './InlineEditField';
@@ -9,6 +9,7 @@ import { Button } from '../atoms/Button';
 import { updateTaskSectionsInQueryCache } from '../../query';
 
 interface TaskSectionsProps {
+  scope: ProjectScope;
   sections: Section[];
   taskId: string;
 }
@@ -111,6 +112,7 @@ function getSectionIcon(type: SectionType): string {
 }
 
 interface SectionGroupProps {
+  scope: ProjectScope;
   type: SectionType;
   sections: Section[];
   defaultOpen?: boolean;
@@ -123,6 +125,7 @@ interface SectionGroupProps {
  * Collapsible section group component with inline editing
  */
 function SectionGroup({
+  scope,
   type,
   sections,
   defaultOpen = false,
@@ -139,59 +142,86 @@ function SectionGroup({
     }
   }, [isAddingNew]);
 
-  const handleToggleDone = useCallback(async (index: number) => {
-    const section = sections[index];
-    if (!section) return;
-    try {
-      const result = await commands.toggleChecklistItemDone(taskId, section.order ?? 0);
-      if (result.status === 'error') {
-        console.error('Failed to toggle done:', result.error.message);
-      } else {
-        updateTaskSectionsInQueryCache(taskId, result.data, "upsert");
+  const handleToggleDone = useCallback(
+    async (index: number) => {
+      const section = sections[index];
+      if (!section) return;
+      try {
+        const result = await commands.toggleChecklistItemDone(
+          scope,
+          taskId,
+          section.order ?? 0
+        );
+        if (result.status === "error") {
+          console.error("Failed to toggle done:", result.error.message);
+        } else {
+          updateTaskSectionsInQueryCache(taskId, result.data, "upsert", scope);
+        }
+      } catch (err) {
+        console.error("Failed to toggle done:", err);
       }
-    } catch (err) {
-      console.error('Failed to toggle done:', err);
-    }
-  }, [taskId, sections]);
+    },
+    [scope, taskId, sections]
+  );
 
-  const handleDeleteSection = useCallback(async (index: number) => {
-    const section = sections[index];
-    if (!section) return;
-    try {
-      const result = await commands.removeSection(taskId, type, section.order ?? 0);
-      if (result.status === 'error') {
-        console.error('Failed to delete section:', result.error.message);
-      } else {
-        updateTaskSectionsInQueryCache(taskId, result.data, "remove");
+  const handleDeleteSection = useCallback(
+    async (index: number) => {
+      const section = sections[index];
+      if (!section) return;
+      try {
+        const result = await commands.removeSection(
+          scope,
+          taskId,
+          type,
+          section.order ?? 0
+        );
+        if (result.status === "error") {
+          console.error("Failed to delete section:", result.error.message);
+        } else {
+          updateTaskSectionsInQueryCache(taskId, result.data, "remove", scope);
+        }
+      } catch (err) {
+        console.error("Failed to delete section:", err);
       }
-    } catch (err) {
-      console.error('Failed to delete section:', err);
-    }
-  }, [taskId, type, sections]);
+    },
+    [scope, taskId, type, sections]
+  );
 
-  const handleAddSection = useCallback(async (content: string) => {
-    const result = await commands.addSection(taskId, type, content);
-    if (result.status === 'error') {
-      throw new Error(result.error.message);
-    }
-    updateTaskSectionsInQueryCache(taskId, result.data, "upsert");
-    onAddComplete();
-  }, [taskId, type, onAddComplete]);
+  const handleAddSection = useCallback(
+    async (content: string) => {
+      const result = await commands.addSection(
+        scope,
+        taskId,
+        type,
+        content
+      );
+      if (result.status === "error") {
+        throw new Error(result.error.message);
+      }
+      updateTaskSectionsInQueryCache(taskId, result.data, "upsert", scope);
+      onAddComplete();
+    },
+    [scope, taskId, type, onAddComplete]
+  );
 
-  const handleEditSection = useCallback(async (index: number, content: string) => {
-    const section = sections[index];
-    if (!section) return;
-    const result = await commands.editSection(
-      taskId,
-      section.type,
-      section.order ?? 0,
-      content
-    );
-    if (result.status === 'error') {
-      throw new Error(result.error.message);
-    }
-    updateTaskSectionsInQueryCache(taskId, result.data, "upsert");
-  }, [taskId, sections]);
+  const handleEditSection = useCallback(
+    async (index: number, content: string) => {
+      const section = sections[index];
+      if (!section) return;
+      const result = await commands.editSection(
+        scope,
+        taskId,
+        section.type,
+        section.order ?? 0,
+        content
+      );
+      if (result.status === "error") {
+        throw new Error(result.error.message);
+      }
+      updateTaskSectionsInQueryCache(taskId, result.data, "upsert", scope);
+    },
+    [scope, taskId, sections]
+  );
 
   // Prepare data for EditableList
   const items = sections.map(s => s.content);
@@ -282,7 +312,7 @@ const TYPE_ORDER: SectionType[] = [
  * TaskSections displays task sections grouped by type in collapsible accordions.
  * Uses InlineEditField for consistent inline editing UX.
  */
-export function TaskSections({ sections, taskId }: TaskSectionsProps) {
+export function TaskSections({ scope, sections, taskId }: TaskSectionsProps) {
   const [showTypeSelector, setShowTypeSelector] = useState(false);
   const [addingToType, setAddingToType] = useState<SectionType | null>(null);
 
@@ -381,6 +411,7 @@ export function TaskSections({ sections, taskId }: TaskSectionsProps) {
           <div>
             {displayTypes.map((type) => (
               <SectionGroup
+                scope={scope}
                 key={type}
                 type={type}
                 sections={groupedSections.get(type) ?? []}

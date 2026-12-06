@@ -1,8 +1,9 @@
+import { testProjectScope } from "../test/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, waitFor } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores, selectProjectScope } from "../stores/projectScopedStores";
 import { queryClient } from "../query";
 
 const mockListTaskArtifacts = vi.fn();
@@ -14,7 +15,7 @@ vi.mock("../bindings", () => ({
 }));
 
 import { useTaskArtifacts } from "./useTaskArtifacts";
-import type { Artifact } from "../bindings";
+import type { Artifact, ProjectScope } from "../bindings";
 
 const wrapper = ({ children }: { children: ReactNode }) =>
   createElement(QueryClientProvider, { client: queryClient }, children);
@@ -37,12 +38,31 @@ describe("useTaskArtifacts", () => {
   });
 
   it("reads only the selected task's artifact projections", async () => {
-    mockListTaskArtifacts.mockResolvedValue({ status: "ok", data: [artifact] });
-    const { result } = renderHook(() => useTaskArtifacts("task-1"), { wrapper });
+    const other = { ...testProjectScope, project_id: "project-b" };
+    mockListTaskArtifacts.mockImplementation(
+      async (taskId: string, scope: ProjectScope) => ({
+        status: "ok",
+        data:
+          taskId === "task-1"
+            ? [{ ...artifact, project_id: scope.project_id }]
+            : [],
+      })
+    );
+    const { result } = renderHook(() => useTaskArtifacts("task-1"), {
+      wrapper,
+    });
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
-    expect(mockListTaskArtifacts).toHaveBeenCalledWith("task-1");
-    expect(result.current.artifacts).toEqual([artifact]);
+    await waitFor(() =>
+      expect(result.current.artifacts).toEqual([
+        { ...artifact, project_id: testProjectScope.project_id },
+      ])
+    );
+    act(() => selectProjectScope({ same_connection: true, scope: other }));
+    await waitFor(() =>
+      expect(result.current.artifacts).toEqual([
+        { ...artifact, project_id: other.project_id },
+      ])
+    );
   });
 
   it("does not fetch without a task", async () => {

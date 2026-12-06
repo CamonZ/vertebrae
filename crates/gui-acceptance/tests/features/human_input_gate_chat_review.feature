@@ -38,6 +38,7 @@ Feature: Revise rejected human input gate answers
     And the local chat should show no user messages
     When I resolve the waiting gate's "approval" artifact with '{"approved": true, "reason": "The rollback plan is attached."}' via the CLI
     Then the GUI should show "Gate closed" within 20 seconds
+    And the harness should have recorded exactly 1 evaluation turn
 
   Scenario: A rejected draft returns with its answers kept for revision
     Given the daemon is running for the project
@@ -61,3 +62,5 @@ Feature: Revise rejected human input gate answers
     And the gate chat should receive 1 evaluation turn for attempt 2 with reasons "The rollback plan is missing."
     And the evaluation turn should present 'reason: "The rollback plan is missing."' as a previous answer
     And the gate draft progress should show "reason" as "answered" within 10 seconds
+    And the local chat should be ready for a message within 10 seconds
+    And the harness should have recorded exactly 1 evaluation turn

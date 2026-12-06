@@ -9,11 +9,13 @@ interface SacrumConnection {
   isLoading: boolean;
 }
 
+export const sacrumConnectionQuery = {
+  queryKey: queryKeys.sacrumConnection(),
+  queryFn: () => unwrapCommand(commands.getSacrumConnectionIdentity()),
+};
+
 export function useSacrumConnection(): SacrumConnection {
-  const query = useQuery({
-    queryKey: queryKeys.sacrumConnection(),
-    queryFn: () => unwrapCommand(commands.getSacrumConnectionIdentity()),
-  });
+  const query = useQuery(sacrumConnectionQuery);
 
   useEffect(() => {
     if (query.data === undefined) {

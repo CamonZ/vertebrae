@@ -1,3 +1,4 @@
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
 import { flushNextQueuedMessage } from "./localChatTurnDelivery";
 import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
 import { createElement, Fragment } from "react";
@@ -827,6 +828,23 @@ describe("useLocalChatEventRouter route functions", () => {
     expect(local.lifecycle).toBe("streaming");
   });
 
+  it("routes an account permission request to the original streaming chat while viewing another project", () => {
+    const scope = { connection_id: "test-connection", project_id: "project-a" };
+    resetChatStore({
+      primary: makeSession({ id: "primary", backendSessionId: "runtime-a", lifecycle: "streaming" }),
+      other: makeSession({ id: "other", backendSessionId: "runtime-b" }),
+    });
+    resetProjectScopedStores(true, { ...scope, project_id: "project-b" });
+    const request = {
+      scope, request_id: "approval", session_id: "runtime-a", tool_name: "Bash",
+      tool_use_id: "tool", input: {}, message: "Proceed?",
+    };
+    expect(routePermissionRequestEvent({ ...request, scope: { ...scope, connection_id: "retired" } })).toBe(false);
+    expect(routePermissionRequestEvent(request)).toBe(true);
+    expect(useChatStore.getState().sessions.primary.messages).toHaveLength(1);
+    expect(useChatStore.getState().sessions.other.messages).toEqual([]);
+  });
+
   it.each(["approval", "fixed_choice"] as const)("routes a permission question as %s", (presentation) => {
     resetChatStore({
       local: makeSession({
@@ -1409,7 +1427,7 @@ describe("useLocalChatEventRouter route functions", () => {
     ).toBe(true);
   });
 
-  it("holds the queue through a provider-owned steering follow-up", async () => {
+  it("holds the queue through a same-account project switch and provider-owned steering follow-up", async () => {
     resetChatStore({
       local: makeSession({
         id: "local",
@@ -1449,6 +1467,7 @@ describe("useLocalChatEventRouter route functions", () => {
     );
     expect(routeLocalChatSessionEndEvent(end("original"))).toBe(true);
     expect(mockedCommands.sendLocalChatMessage).not.toHaveBeenCalled();
+    resetProjectScopedStores(true);
     // The reply may arrive before the independent TurnStarted listener.
     resolveReply({ status: "ok", data: "follow-up" });
     expect(await steering).toBe("follow-up");

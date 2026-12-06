@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
-import type { Task, TaskRun } from "../bindings";
-import { useProjectScopeGeneration } from "../stores/projectScopedStores";
+import type { ProjectScope, Task, TaskRun } from "../bindings";
+import { useSelectedProjectScope } from "../stores/projectSelection";
 import { errorMessage, queryClient, taskRunsQueryOptions } from "../query";
 import { isActiveRunStatus } from "../utils/runState";
 
@@ -56,9 +56,10 @@ export function activeRunsFromTasks(
 }
 
 export function useTaskRuns(
-  taskId: string | null | undefined
+  taskId: string | null | undefined, owner?: ProjectScope | null
 ): UseTaskRunsResult {
-  const generation = useProjectScopeGeneration();
+  const selected = useSelectedProjectScope();
+  const generation = owner ?? selected;
   const query = useQuery(
     {
       ...taskRunsQueryOptions(
@@ -110,7 +111,7 @@ export function useTaskRuns(
 export function useActiveTaskRunsForTasks(
   taskIds: readonly string[]
 ): UseTaskRunsForTasksResult {
-  const generation = useProjectScopeGeneration();
+  const generation = useSelectedProjectScope();
   const taskIdsKey = [...new Set(taskIds)].sort().join("|");
   const stableTaskIds = useMemo(
     () => (taskIdsKey ? taskIdsKey.split("|") : []),

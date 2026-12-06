@@ -2,7 +2,7 @@ import { useQueries, useQuery } from "@tanstack/react-query";
 import { commands } from "../bindings";
 import type { Step } from "../bindings";
 import { errorMessage, queryClient, queryKeys, unwrapCommand } from "../query";
-import { useProjectScopeGeneration } from "../stores/projectScopedStores";
+import { useSelectedProjectScope } from "../stores/projectSelection";
 
 /**
  * Hook for fetching a single step with its configuration.
@@ -13,11 +13,11 @@ import { useProjectScopeGeneration } from "../stores/projectScopedStores";
  * @returns Object containing step data, loading state, error state, and refetch function
  */
 export function useStep(stepId: string | null | undefined) {
-  const generation = useProjectScopeGeneration();
+  const generation = useSelectedProjectScope();
   const queryKey = queryKeys.steps.byId(generation, stepId ?? "");
   const query = useQuery({
     queryKey,
-    queryFn: () => unwrapCommand(commands.getStep(stepId!)),
+    queryFn: () => unwrapCommand(commands.getStep(stepId!, generation)),
     enabled: Boolean(stepId),
   });
 
@@ -44,11 +44,11 @@ export function useStep(stepId: string | null | undefined) {
  * until loaded (or when `enabled` is false).
  */
 export function useSteps(stepIds: string[], enabled = true): (Step | null)[] {
-  const generation = useProjectScopeGeneration();
+  const generation = useSelectedProjectScope();
   const queries = useQueries({
     queries: stepIds.map((stepId) => ({
       queryKey: queryKeys.steps.byId(generation, stepId),
-      queryFn: () => unwrapCommand(commands.getStep(stepId)),
+      queryFn: () => unwrapCommand(commands.getStep(stepId, generation)),
       enabled: enabled && Boolean(stepId),
     })),
   });

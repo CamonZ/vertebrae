@@ -1,3 +1,4 @@
+import { testProjectScope } from "../test/test-utils";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { Task, TaskRun } from "../bindings";
 import {
@@ -16,11 +17,9 @@ import { deriveRunStateChip } from "../utils/runState";
 import { TasksPage } from "./TasksPage";
 import { useTaskChangeListener } from "../hooks/useTaskChangeListener";
 import { useTaskRunChangeListener } from "../hooks/useTaskRunChangeListener";
-import { useTaskRunHistoryReconciliation } from "../hooks/useTaskRunHistoryReconciliation";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { useAccountReconnect } from "../hooks/useAccountReconnect";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { queryClient, queryKeys } from "../query";
 
 const runtime = vi.hoisted(() => ({
@@ -32,6 +31,10 @@ const runtime = vi.hoisted(() => ({
 }));
 vi.mock("../bindings", () => ({
   commands: {
+    listProjectNotifications: async () => ({
+      status: "ok",
+      data: { notifications: [], has_more: false },
+    }),
     getTaskRuns: () => Promise.resolve({ status: "ok", data: runtime.runs }),
     listTasks: () => {
       runtime.list();
@@ -73,7 +76,7 @@ function CachedRunBadge({ taskId }: { taskId: string }) {
 function RealtimeTasks({ timedTaskId }: { timedTaskId?: string }) {
   useTaskChangeListener();
   useTaskRunChangeListener();
-  useTaskRunHistoryReconciliation();
+  useAccountReconnect();
   return (
     <>
       <TasksPage />
@@ -81,10 +84,10 @@ function RealtimeTasks({ timedTaskId }: { timedTaskId?: string }) {
     </>
   );
 }
-function emit(name: string, payload: unknown) {
+function emit(name: string, payload: object) {
   const handler = runtime.handlers.get(name);
   if (!handler) throw new Error(`Listener not mounted: ${name}`);
-  handler({ payload });
+  handler({ payload: { scope: testProjectScope, ...payload } });
 }
 
 describe("TasksPage interleaved multi-task realtime updates", () => {
@@ -136,7 +139,7 @@ describe("TasksPage interleaved multi-task realtime updates", () => {
         disabled_reason: runnable ? null : "Blocked by a dependency",
       },
     };
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     const tasksKey = queryKeys.tasks.list(generation, null);
     const runsKey = queryKeys.taskRuns.byTask(generation, running.task_id);
 
@@ -255,6 +258,7 @@ describe("TasksPage interleaved multi-task realtime updates", () => {
       for (let i = 0; i < expected.length; i++) {
         const task = expected[i];
         emit("taskChangedEvent", {
+          scope: testProjectScope,
           task_id: task.id,
           change_type: "Updated",
           archived: false,
@@ -283,6 +287,7 @@ describe("TasksPage interleaved multi-task realtime updates", () => {
     act(() => {
       for (const task of [...expected].reverse())
         emit("taskChangedEvent", {
+          scope: testProjectScope,
           task_id: task.id,
           change_type: "Updated",
           archived: false,
@@ -306,7 +311,7 @@ describe("TasksPage interleaved multi-task realtime updates", () => {
     }
     expect(
       queryClient.getQueryData(
-        queryKeys.tasks.list(getProjectScopeGeneration(), null)
+        queryKeys.tasks.list(getSelectedProjectScope(), null)
       )
     ).toEqual(expected);
     expect(runtime.list).toHaveBeenCalledTimes(1);

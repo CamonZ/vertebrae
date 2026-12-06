@@ -1,3 +1,5 @@
+import { markListChanged } from "./listSnapshot";
+import type { ProjectScope } from "../bindings";
 import type {
   Section,
   Step,
@@ -21,41 +23,44 @@ import {
   taskRunControlsEqual,
 } from "../utils/taskMerge";
 import { resolveTaskLocation } from "../utils/taskLocation";
-import { getProjectScopeGeneration } from "../stores/projectScopedStores";
+import {
+  belongsToCurrentConnection,
+  getSelectedProjectScope,
+} from "../stores/projectSelection";
 import { queryClient } from "./queryClient";
 import { queryKeys } from "./queryKeys";
 import { removeTaskFromHistoryCache } from "./taskRunHistoryQueries";
 
 type TaskListKey = ReturnType<typeof queryKeys.tasks.list>;
 type WorkflowDetailKey = ReturnType<typeof queryKeys.workflows.detail>;
-const TASK_LIST_KEY_LENGTH = queryKeys.tasks.list(0, null).length;
+const TASK_LIST_KEY_LENGTH = queryKeys.tasks.list(null, null).length;
 
 interface UpsertStepExecutionOptions {
   taskId?: string | null;
   taskRunId?: string | null;
-  generation?: number;
+  scope?: ProjectScope | null;
 }
 
 function taskListFilterFromKey(
   key: readonly unknown[]
 ): TaskFilterOptions | null {
-  if (key.length !== TASK_LIST_KEY_LENGTH || key[3] !== "list") {
+  if (key.length !== TASK_LIST_KEY_LENGTH || key.at(-2) !== "list") {
     throw new Error(`Unexpected task list query key: ${JSON.stringify(key)}`);
   }
-  return (key as TaskListKey)[4] ?? null;
+  return (key as TaskListKey)[5] ?? null;
 }
 
-function reconcileTaskList(
-  tasks: Task[] | undefined,
+export function reconcileTaskList(
+  current: Task[],
   task: Task,
   filter: TaskFilterOptions | null,
-  generation: number
-): Task[] | undefined {
-  const current = tasks ?? [];
+  scope: ProjectScope | null,
+  merge = mergeTask
+): Task[] {
   const index = current.findIndex((item) => item.id === task.id);
-  const mergedTask = index >= 0 ? mergeTask(current[index], task) : task;
+  const mergedTask = index >= 0 ? merge(current[index], task) : task;
 
-  const location = cachedTaskLocation(mergedTask, generation);
+  const location = cachedTaskLocation(mergedTask, scope);
 
   if (!taskMatchesFilter(mergedTask, filter, location)) {
     return index === -1
@@ -70,16 +75,16 @@ function reconcileTaskList(
   return next;
 }
 
-function cachedTaskLocation(task: Task, generation: number) {
+export function cachedTaskLocation(task: Task, scope: ProjectScope | null) {
   const step = task.current_step_id
     ? queryClient.getQueryData<Step>(
-        queryKeys.steps.byId(generation, task.current_step_id)
+        queryKeys.steps.byId(scope, task.current_step_id)
       )
     : undefined;
   const workflowId = task.workflow_id ?? step?.workflow_id;
   const workflow = workflowId
     ? queryClient
-        .getQueryData<Workflow[]>(queryKeys.workflows.list(generation))
+        .getQueryData<Workflow[]>(queryKeys.workflows.list(scope))
         ?.find((candidate) => candidate.id === workflowId)
     : undefined;
 
@@ -94,9 +99,9 @@ function shouldAppendToReadyFeed(task: Task): boolean {
   return !isRetiredFromReadyFeed(task) && task.run_controls?.runnable === true;
 }
 
-function upsertReadyTask(task: Task, generation: number): void {
+function upsertReadyTask(task: Task, scope: ProjectScope | null): void {
   queryClient.setQueryData<Task[] | undefined>(
-    queryKeys.tasks.ready(generation),
+    queryKeys.tasks.ready(scope),
     (tasks) => {
       if (!tasks) return tasks;
       const index = tasks.findIndex((item) => item.id === task.id);
@@ -115,11 +120,11 @@ function upsertReadyTask(task: Task, generation: number): void {
 }
 
 function mapReadyTasks(
-  generation: number,
+  scope: ProjectScope | null,
   mapTask: (task: Task) => Task
 ): void {
   queryClient.setQueryData<Task[] | undefined>(
-    queryKeys.tasks.ready(generation),
+    queryKeys.tasks.ready(scope),
     (tasks) => tasks?.map(mapTask)
   );
 }
@@ -139,11 +144,12 @@ function setExistingQueryData<T>(
 export function upsertArtifactInQueryCache(
   artifact: Artifact,
   taskId: string | null,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   const key = taskId
-    ? queryKeys.artifacts.task(generation, taskId)
-    : queryKeys.artifacts.project(generation);
+    ? queryKeys.artifacts.task(scope, taskId)
+    : queryKeys.artifacts.project(scope);
   setExistingQueryData<Artifact[]>(key, (items) => {
     const current = items ?? [];
     const index = current.findIndex((item) => item.id === artifact.id);
@@ -157,22 +163,23 @@ export function upsertArtifactInQueryCache(
 export function removeArtifactFromQueryCache(
   artifactId: string,
   taskId: string | null,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   if (taskId) {
     setExistingQueryData<Artifact[]>(
-      queryKeys.artifacts.task(generation, taskId),
+      queryKeys.artifacts.task(scope, taskId),
       (items) => items?.filter((item) => item.id !== artifactId)
     );
     return;
   }
   for (const key of [
-    queryKeys.artifacts.project(generation),
-    queryKeys.artifacts.presentations(generation),
+    queryKeys.artifacts.project(scope),
+    queryKeys.artifacts.presentations(scope),
     ...queryClient
       .getQueriesData<
         Artifact[]
-      >({ queryKey: queryKeys.artifacts.tasks(generation) })
+      >({ queryKey: queryKeys.artifacts.tasks(scope) })
       .map(([key]) => key),
   ]) {
     setExistingQueryData<Artifact[]>(key, (items) =>
@@ -185,16 +192,16 @@ export function removeArtifactFromQueryCache(
 export function invalidateArtifactQuery(
   artifactId: string,
   taskId: string | null,
-  generation: number
+  scope: ProjectScope | null
 ) {
   const keys = queryKeys.artifacts;
-  const key = taskId ? keys.task(generation, taskId) : keys.project(generation);
+  const key = taskId ? keys.task(scope, taskId) : keys.project(scope);
   void queryClient.invalidateQueries({ queryKey: key, exact: true });
 
   if (taskId) return;
   // A file update can affect every cached attachment of that file.
   for (const [taskKey, artifacts] of queryClient.getQueriesData<Artifact[]>({
-    queryKey: keys.tasks(generation),
+    queryKey: keys.tasks(scope),
   })) {
     if (artifacts?.some((artifact) => artifact.id === artifactId)) {
       void queryClient.invalidateQueries({ queryKey: taskKey, exact: true });
@@ -391,9 +398,10 @@ export function mergeFetchedTaskRuns(
 
 export function upsertTaskRunInQueryCache(
   taskRun: TaskRun,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
-  const key = queryKeys.taskRuns.byTask(generation, taskRun.task_id);
+  if (!belongsToCurrentConnection(scope)) return;
+  const key = queryKeys.taskRuns.byTask(scope, taskRun.task_id);
   queryClient.setQueryData<TaskRun[]>(key, (runs = []) => {
     const index = runs.findIndex((run) => run.id === taskRun.id);
     if (index === -1) return [...runs, taskRun];
@@ -405,10 +413,11 @@ export function upsertTaskRunInQueryCache(
 
 export function removeTaskRunsFromQueryCache(
   taskId: string,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   queryClient.removeQueries({
-    queryKey: queryKeys.taskRuns.byTask(generation, taskId),
+    queryKey: queryKeys.taskRuns.byTask(scope, taskId),
   });
 }
 
@@ -431,20 +440,20 @@ export function upsertStepExecutionInQueryCache(
   execution: StepExecution,
   options: UpsertStepExecutionOptions = {}
 ) {
-  const generation = options.generation ?? getProjectScopeGeneration();
+  const scope = options.scope ?? getSelectedProjectScope();
   const taskId = options.taskId ?? execution.task_id ?? null;
   const taskRunId = options.taskRunId ?? execution.task_run_id ?? null;
 
   if (taskId) {
     setExistingQueryData<StepExecution[]>(
-      queryKeys.executions.byTask(generation, taskId),
+      queryKeys.executions.byTask(scope, taskId),
       (executions) => upsertStepExecutionInList(executions ?? [], execution)
     );
   }
 
   if (taskRunId) {
     setExistingQueryData<TaskRunTrace>(
-      queryKeys.executions.byRun(generation, taskRunId),
+      queryKeys.executions.byRun(scope, taskRunId),
       (trace) => ({
         root_task_run_id: trace?.root_task_run_id ?? taskRunId,
         task_runs: trace?.task_runs ?? [],
@@ -460,16 +469,18 @@ export function upsertStepExecutionInQueryCache(
 
 export function upsertTaskInQueryCache(
   task: Task,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope(),
+  merge = mergeTask
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   queryClient.setQueryData<Task | undefined>(
-    queryKeys.tasks.detail(generation, task.id),
-    (existing) => (existing ? mergeTask(existing, task) : task)
+    queryKeys.tasks.detail(scope, task.id),
+    (existing) => (existing ? merge(existing, task) : task)
   );
-  upsertReadyTask(task, generation);
+  upsertReadyTask(task, scope);
 
   const lists = queryClient.getQueriesData<Task[]>({
-    queryKey: queryKeys.tasks.lists(generation),
+    queryKey: queryKeys.tasks.lists(scope),
   });
   for (const [key, currentTasks] of lists) {
     if (!currentTasks) continue;
@@ -477,7 +488,8 @@ export function upsertTaskInQueryCache(
       currentTasks,
       task,
       taskListFilterFromKey(key),
-      generation
+      scope,
+      merge
     );
     if (next !== currentTasks) queryClient.setQueryData(key, next);
   }
@@ -488,8 +500,9 @@ export function updateTaskLocationInQueryCache(
   taskId: string,
   currentStepId: string | null,
   workflowId: string | null | undefined,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   const update = (task: Task): Task => ({
     ...task,
     current_step_id: currentStepId,
@@ -497,36 +510,38 @@ export function updateTaskLocationInQueryCache(
   });
 
   queryClient.setQueryData<Task | undefined>(
-    queryKeys.tasks.detail(generation, taskId),
+    queryKeys.tasks.detail(scope, taskId),
     (task) => (task ? update(task) : task)
   );
   for (const [key] of queryClient.getQueriesData<Task[]>({
-    queryKey: queryKeys.tasks.lists(generation),
+    queryKey: queryKeys.tasks.lists(scope),
   })) {
     const filter = taskListFilterFromKey(key);
     queryClient.setQueryData<Task[] | undefined>(key, (tasks) => {
-      const existing = tasks?.find((task) => task.id === taskId);
+      if (!tasks) return tasks;
+      const existing = tasks.find((task) => task.id === taskId);
       return existing
-        ? reconcileTaskList(tasks, update(existing), filter, generation)
+        ? reconcileTaskList(tasks, update(existing), filter, scope)
         : tasks;
     });
   }
   queryClient.setQueryData<Task[] | undefined>(
-    queryKeys.tasks.ready(generation),
+    queryKeys.tasks.ready(scope),
     (tasks) => tasks?.map((task) => (task.id === taskId ? update(task) : task))
   );
 }
 
 export function removeTaskFromQueryCache(
   taskId: string,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   queryClient.removeQueries({
-    queryKey: queryKeys.tasks.detail(generation, taskId),
+    queryKey: queryKeys.tasks.detail(scope, taskId),
   });
 
   const lists = queryClient.getQueriesData<Task[]>({
-    queryKey: queryKeys.tasks.lists(generation),
+    queryKey: queryKeys.tasks.lists(scope),
   });
   for (const [key] of lists) {
     queryClient.setQueryData<Task[] | undefined>(key, (currentTasks) =>
@@ -535,19 +550,20 @@ export function removeTaskFromQueryCache(
   }
 
   queryClient.setQueryData<Task[] | undefined>(
-    queryKeys.tasks.ready(generation),
+    queryKeys.tasks.ready(scope),
     (tasks) => tasks?.filter((task) => task.id !== taskId)
   );
 
-  removeTaskFromHistoryCache(taskId, generation);
+  removeTaskFromHistoryCache(taskId, scope);
 }
 
 export function replaceTaskRunControlsInQueryCache(
   taskId: string,
   runControls: TaskRunControls | null,
-  generation = getProjectScopeGeneration(),
+  scope = getSelectedProjectScope(),
   endedRunId?: string
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   const replaceControls = (task: Task): Task => {
     if (endedRunId && task.run_controls?.active_run?.id !== endedRunId) {
       return task;
@@ -558,12 +574,12 @@ export function replaceTaskRunControlsInQueryCache(
   };
 
   queryClient.setQueryData<Task | undefined>(
-    queryKeys.tasks.detail(generation, taskId),
+    queryKeys.tasks.detail(scope, taskId),
     (task) => (task ? replaceControls(task) : task)
   );
 
   const lists = queryClient.getQueriesData<Task[]>({
-    queryKey: queryKeys.tasks.lists(generation),
+    queryKey: queryKeys.tasks.lists(scope),
   });
   for (const [key] of lists) {
     queryClient.setQueryData<Task[] | undefined>(key, (currentTasks) =>
@@ -573,21 +589,21 @@ export function replaceTaskRunControlsInQueryCache(
     );
   }
 
-  mapReadyTasks(generation, (task) =>
+  mapReadyTasks(scope, (task) =>
     task.id === taskId ? replaceControls(task) : task
   );
 }
 
 export function hasTaskInQueryCache(
   taskId: string,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
-  if (queryClient.getQueryData(queryKeys.tasks.detail(generation, taskId))) {
+  if (queryClient.getQueryData(queryKeys.tasks.detail(scope, taskId))) {
     return true;
   }
 
   const lists = queryClient.getQueriesData<Task[]>({
-    queryKey: queryKeys.tasks.lists(generation),
+    queryKey: queryKeys.tasks.lists(scope),
   });
 
   if (
@@ -597,7 +613,7 @@ export function hasTaskInQueryCache(
   }
 
   const readyTasks = queryClient.getQueryData<Task[]>(
-    queryKeys.tasks.ready(generation)
+    queryKeys.tasks.ready(scope)
   );
 
   return (readyTasks ?? []).some((task) => task.id === taskId);
@@ -607,8 +623,9 @@ export function updateTaskSectionsInQueryCache(
   taskId: string,
   section: Section,
   action: "upsert" | "remove",
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   const updateSections = (task: Task): Task => {
     const sections = task.sections ?? [];
     const index = sections.findIndex(
@@ -633,12 +650,12 @@ export function updateTaskSectionsInQueryCache(
   };
 
   queryClient.setQueryData<Task | undefined>(
-    queryKeys.tasks.detail(generation, taskId),
+    queryKeys.tasks.detail(scope, taskId),
     (task) => (task ? updateSections(task) : task)
   );
 
   const lists = queryClient.getQueriesData<Task[]>({
-    queryKey: queryKeys.tasks.lists(generation),
+    queryKey: queryKeys.tasks.lists(scope),
   });
   for (const [key] of lists) {
     queryClient.setQueryData<Task[] | undefined>(key, (currentTasks) =>
@@ -648,19 +665,22 @@ export function updateTaskSectionsInQueryCache(
     );
   }
 
-  mapReadyTasks(generation, (task) =>
+  mapReadyTasks(scope, (task) =>
     task.id === taskId ? updateSections(task) : task
   );
 }
 
 export function upsertWorkflowInQueryCache(
   workflow: Workflow,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
+  markListChanged(queryKeys.workflows.list(scope));
   queryClient.setQueryData<Workflow[] | undefined>(
-    queryKeys.workflows.list(generation),
+    queryKeys.workflows.list(scope),
     (workflows) => {
-      const current = workflows ?? [];
+      if (!workflows) return workflows;
+      const current = workflows;
       const index = current.findIndex((item) => item.id === workflow.id);
       if (index === -1) return [...current, workflow];
       const next = current.slice();
@@ -670,11 +690,11 @@ export function upsertWorkflowInQueryCache(
   );
 
   const details = queryClient.getQueriesData<WorkflowWithTasks>({
-    queryKey: queryKeys.workflows.details(generation),
+    queryKey: queryKeys.workflows.details(scope),
   });
   for (const [key, value] of details) {
     const detailKey = key as WorkflowDetailKey;
-    if (detailKey[4] !== workflow.id || !value) continue;
+    if (detailKey.at(-1) !== workflow.id || !value) continue;
     queryClient.setQueryData(key, { ...value, workflow });
   }
 }
@@ -689,11 +709,11 @@ export function upsertWorkflowInQueryCache(
  */
 export function upsertStepInQueryCache(
   step: Step,
-  generation = getProjectScopeGeneration(),
+  scope = getSelectedProjectScope(),
   { includesTransitions = true }: { includesTransitions?: boolean } = {}
 ) {
   if (!step.id) return;
-  const key = queryKeys.steps.byId(generation, step.id);
+  const key = queryKeys.steps.byId(scope, step.id);
   if (includesTransitions) {
     queryClient.setQueryData<Step | null>(key, step);
     return;
@@ -714,12 +734,13 @@ export function upsertStepInQueryCache(
 /** Apply an outgoing-edge change to the source step's `steps.byId` entry. */
 export function applyStepTransitionToQueryCache(
   event: StepTransitionChangedEvent,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   const { from_step_id: fromStepId, to_step_id: toStepId } = event;
   if (!fromStepId || !toStepId) return;
   queryClient.setQueryData<Step | null>(
-    queryKeys.steps.byId(generation, fromStepId),
+    queryKeys.steps.byId(scope, fromStepId),
     (step) => {
       if (!step) return step;
       const sessions = { ...step.transition_sessions };
@@ -745,21 +766,25 @@ export function applyStepTransitionToQueryCache(
 
 export function removeStepFromQueryCache(
   stepId: string,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   queryClient.removeQueries({
-    queryKey: queryKeys.steps.byId(generation, stepId),
+    queryKey: queryKeys.steps.byId(scope, stepId),
     exact: true,
   });
 }
 
 export function upsertWorkflowTransitionInQueryCache(
   transition: WorkflowTransition,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
+  markListChanged(queryKeys.workflowTransitions.list(scope));
   queryClient.setQueryData<WorkflowTransition[]>(
-    queryKeys.workflowTransitions.list(generation),
-    (transitions = []) => {
+    queryKeys.workflowTransitions.list(scope),
+    (transitions) => {
+      if (!transitions) return transitions;
       const index = transitions.findIndex((item) => item.id === transition.id);
       if (index < 0) return [...transitions, transition];
       const next = transitions.slice();
@@ -771,10 +796,12 @@ export function upsertWorkflowTransitionInQueryCache(
 
 export function removeWorkflowTransitionFromQueryCache(
   transitionId: string,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
+  markListChanged(queryKeys.workflowTransitions.list(scope));
   queryClient.setQueryData<WorkflowTransition[]>(
-    queryKeys.workflowTransitions.list(generation),
+    queryKeys.workflowTransitions.list(scope),
     (transitions) =>
       transitions?.filter((transition) => transition.id !== transitionId)
   );
@@ -782,15 +809,17 @@ export function removeWorkflowTransitionFromQueryCache(
 
 export function removeWorkflowFromQueryCache(
   workflowId: string,
-  generation = getProjectScopeGeneration()
+  scope = getSelectedProjectScope()
 ) {
+  if (!belongsToCurrentConnection(scope)) return;
   queryClient.removeQueries({
-    queryKey: queryKeys.workflows.detail(generation, workflowId),
+    queryKey: queryKeys.workflows.detail(scope, workflowId),
   });
 
+  markListChanged(queryKeys.workflows.list(scope));
   queryClient.setQueryData<Workflow[] | undefined>(
-    queryKeys.workflows.list(generation),
+    queryKeys.workflows.list(scope),
     (workflows) =>
-      (workflows ?? []).filter((workflow) => workflow.id !== workflowId)
+      workflows?.filter((workflow) => workflow.id !== workflowId)
   );
 }

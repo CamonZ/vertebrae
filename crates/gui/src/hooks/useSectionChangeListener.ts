@@ -1,13 +1,10 @@
-import { useEffect, useCallback } from "react";
+import { useRetainedEventListener } from "./useRetainedEventListener";
 import {
-  events,
-  type SectionChangedEvent,
-} from "../bindings";
-import { updateTaskSectionsInQueryCache } from "../query";
-import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+  queryClient,
+  queryKeys,
+  updateTaskSectionsInQueryCache,
+} from "../query";
+
 import { useRefreshTaskForRealtimeChange } from "./useRefreshTaskForRealtimeChange";
 
 /** Options for the section change listener hook */
@@ -29,15 +26,15 @@ export function useSectionChangeListener(
   options: UseSectionChangeListenerOptions = {}
 ) {
   const { enabled = true } = options;
-  const projectScopeGeneration = useProjectScopeGeneration();
-  const fetchAndReconcileTask =
-    useRefreshTaskForRealtimeChange("SectionChangeListener");
+  const fetchAndReconcileTask = useRefreshTaskForRealtimeChange(
+    "SectionChangeListener"
+  );
 
-  const handleSectionChanged = useCallback(
-    (event: { payload: SectionChangedEvent }) => {
-      if (projectScopeGeneration !== getProjectScopeGeneration()) return;
-
-      const { task_id, change_type, section } = event.payload;
+  useRetainedEventListener(
+    "sectionChangedEvent",
+    (payload) => {
+      const { scope } = payload;
+      const { task_id, change_type, section } = payload;
 
       console.debug(
         `[SectionChangeListener] Received ${change_type} event for task ${task_id.slice(0, 6)}`
@@ -48,25 +45,25 @@ export function useSectionChangeListener(
           task_id,
           section,
           change_type === "Deleted" ? "remove" : "upsert",
-          projectScopeGeneration
+          scope
         );
       }
 
-      void fetchAndReconcileTask(task_id);
+      void fetchAndReconcileTask(task_id, scope);
     },
-    [fetchAndReconcileTask, projectScopeGeneration]
+    enabled
   );
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    const unlistenPromise =
-      events.sectionChangedEvent.listen(handleSectionChanged);
-
-    return () => {
-      unlistenPromise.then((unlisten) => unlisten());
-    };
-  }, [enabled, handleSectionChanged]);
+  useRetainedEventListener(
+    "taskRelationsChangedEvent",
+    (payload) => {
+      if (
+        queryClient.getQueryState(
+          queryKeys.tasks.detail(payload.scope, payload.task_id)
+        )
+      ) {
+        void fetchAndReconcileTask(payload.task_id, payload.scope);
+      }
+    },
+    enabled
+  );
 }

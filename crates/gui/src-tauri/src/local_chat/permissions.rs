@@ -687,6 +687,7 @@ impl PermissionBridge {
             (None, None)
         };
         let event = PermissionRequestEvent {
+            scope: None,
             question_presentation: None,
             request_id: request.request_id.clone(),
             session_id: Some(session_id),
@@ -989,6 +990,7 @@ fn harness_permission_event(
     };
     let presentation = request.presentation.as_ref();
     Ok(crate::events::PermissionRequestEvent {
+        scope: None,
         question_presentation: presentation
             .and_then(|value| value.question_presentation)
             .map(|kind| match kind {

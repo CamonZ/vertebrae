@@ -1,3 +1,4 @@
+import { testProjectScope } from "../../test/test-utils";
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import { render, screen, fireEvent, waitFor } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
@@ -15,6 +16,7 @@ vi.mock('../../bindings', () => ({
 
 describe('TaskCodeRefs', () => {
   const defaultProps = {
+    scope: testProjectScope,
     codeRefs: [],
     taskId: 'task-123',
     onCodeRefsChanged: vi.fn(),
@@ -102,12 +104,15 @@ describe('TaskCodeRefs', () => {
 
       await waitFor(() => {
         expect(bindingsModule.commands.addCodeRef).toHaveBeenCalledWith(
-          'task-123',
-          'src/new-file.rs',
-          null,
-          null,
-          null,
-          null
+          testProjectScope,
+          "task-123",
+          {
+            path: "src/new-file.rs",
+            line_start: null,
+            line_end: null,
+            name: null,
+            description: null,
+          }
         );
       });
     });
@@ -124,12 +129,15 @@ describe('TaskCodeRefs', () => {
 
       await waitFor(() => {
         expect(bindingsModule.commands.addCodeRef).toHaveBeenCalledWith(
-          'task-123',
-          'src/file.rs',
-          42,
-          null,
-          null,
-          null
+          testProjectScope,
+          "task-123",
+          {
+            path: "src/file.rs",
+            line_start: 42,
+            line_end: null,
+            name: null,
+            description: null,
+          }
         );
       });
     });
@@ -146,12 +154,15 @@ describe('TaskCodeRefs', () => {
 
       await waitFor(() => {
         expect(bindingsModule.commands.addCodeRef).toHaveBeenCalledWith(
-          'task-123',
-          'src/file.rs',
-          10,
-          20,
-          null,
-          null
+          testProjectScope,
+          "task-123",
+          {
+            path: "src/file.rs",
+            line_start: 10,
+            line_end: 20,
+            name: null,
+            description: null,
+          }
         );
       });
     });
@@ -241,9 +252,16 @@ describe('TaskCodeRefs', () => {
 
       await waitFor(() => {
         expect(bindingsModule.commands.replaceCodeRefs).toHaveBeenCalledWith(
-          'task-123',
+          testProjectScope,
+          "task-123",
           [
-            { path: 'src/updated.rs', line_start: 42, line_end: null, name: 'main', description: 'Entry point' },
+            {
+              path: "src/updated.rs",
+              line_start: 42,
+              line_end: null,
+              name: "main",
+              description: "Entry point",
+            },
           ]
         );
       });
@@ -285,7 +303,11 @@ describe('TaskCodeRefs', () => {
       await userEvent.click(screen.getByRole('button', { name: /delete/i }));
 
       await waitFor(() => {
-        expect(bindingsModule.commands.removeCodeRefs).toHaveBeenCalledWith('task-123', [0]);
+        expect(bindingsModule.commands.removeCodeRefs).toHaveBeenCalledWith(
+          testProjectScope,
+          "task-123",
+          [0]
+        );
       });
     });
 

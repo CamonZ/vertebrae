@@ -149,7 +149,13 @@ pub async fn save(
     let client = clients
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
-    require_active_ticket(service, client, &target.ticket_id, "Comparison scores").await?;
+    require_active_ticket(
+        service,
+        client.project_id(),
+        &target.ticket_id,
+        "Comparison scores",
+    )
+    .await?;
     let key = address(&target.ticket_id, &target.pr);
     let doc = Document {
         version: 2,

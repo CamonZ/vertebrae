@@ -21,7 +21,7 @@ export type {
 export { useChatStore } from "./chatStore";
 export type { ChatStore, ChatSession, ChatMessage } from "./chatStore";
 
-export { resetProjectScopedStores } from "./projectScopedStores";
+export { selectProjectScope, resetProjectScopedStores } from "./projectScopedStores";
 
 export { useShellStore } from "./shellStore";
 

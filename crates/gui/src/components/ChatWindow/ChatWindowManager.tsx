@@ -1,6 +1,6 @@
 import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
 import { moveChatArea } from "./chatAreas";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import { commands } from "../../bindings";
 import {
   useCallback,
@@ -850,11 +850,11 @@ export function ChatWindowManager({
                 void selectAgentThreadForActivePane(sessionId, agent);
               }}
               onSelectRun={(row) => {
-                openRunPane({ taskId: row.taskId, runId: row.id });
+                openRunPane({ taskId: row.taskId, runId: row.id, scope: row.scope });
               }}
               onSelectRunStep={(row, executionId) => {
                 openRunPane(
-                  { taskId: row.taskId, runId: row.id },
+                  { taskId: row.taskId, runId: row.id, scope: row.scope },
                   { scrollToThreadId: executionId }
                 );
               }}

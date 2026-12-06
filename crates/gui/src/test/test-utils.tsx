@@ -1,3 +1,4 @@
+export { testProjectScope } from "./projectScope";
 import { render, type RenderOptions } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { BrowserRouter } from "react-router-dom";

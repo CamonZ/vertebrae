@@ -1,7 +1,7 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { queryClient } from "../../query/queryClient";
 import { queryKeys } from "../../query/queryKeys";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { getSelectedProjectScope, getProjectScopeGeneration } from "../../stores/projectSelection";
 import { createMockTask, createMockStep } from "../../test/test-utils";
 import { cachedAssociationCandidates } from "./candidates";
 
@@ -15,11 +15,11 @@ describe("association candidates from existing server cache", () => {
       title: "Cached ticket",
       level: "ticket",
     });
-    queryClient.setQueryDefaults(queryKeys.tasks.lists(generation), {
+    queryClient.setQueryDefaults(queryKeys.tasks.lists(getSelectedProjectScope()), {
       queryFn: fetch,
     });
-    queryClient.setQueryData(queryKeys.tasks.list(generation, null), [task]);
-    queryClient.setQueryData(queryKeys.tasks.detail(generation, task.id), {
+    queryClient.setQueryData(queryKeys.tasks.list(getSelectedProjectScope(), null), [task]);
+    queryClient.setQueryData(queryKeys.tasks.detail(getSelectedProjectScope(), task.id), {
       ...task,
       title: "Updated title",
     });
@@ -34,7 +34,7 @@ describe("association candidates from existing server cache", () => {
     const generation = getProjectScopeGeneration();
 
     expect(cachedAssociationCandidates(generation)).toEqual([]);
-    queryClient.setQueryData(queryKeys.tasks.list(generation + 1, null), [
+    queryClient.setQueryData(queryKeys.tasks.list({ connection_id: "account", project_id: "second" }, null), [
       createMockTask(),
     ]);
 
@@ -59,9 +59,9 @@ describe("association candidates from existing server cache", () => {
         step_type: "execute",
       }),
     ];
-    queryClient.setQueryData(queryKeys.tasks.list(generation, null), tasks);
+    queryClient.setQueryData(queryKeys.tasks.list(getSelectedProjectScope(), null), tasks);
     queryClient.setQueryData(
-      queryKeys.steps.byId(generation, "finished-step"),
+      queryKeys.steps.byId(getSelectedProjectScope(), "finished-step"),
       createMockStep({ id: "finished-step", step_type: "finish" })
     );
 
@@ -73,7 +73,7 @@ describe("association candidates from existing server cache", () => {
     "uses the same eligibility rules for %s",
     (level) => {
       const generation = getProjectScopeGeneration();
-      queryClient.setQueryData(queryKeys.tasks.list(generation, null), [
+      queryClient.setQueryData(queryKeys.tasks.list(getSelectedProjectScope(), null), [
         createMockTask({ id: "eligible", level }),
         createMockTask({ id: "archived", level, archived: true }),
         createMockTask({

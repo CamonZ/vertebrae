@@ -1,3 +1,4 @@
+import { getSelectedProjectScope } from "./projectSelection";
 import {
   chatBranchOf,
   keepPrLinks,
@@ -2443,6 +2444,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
     openRunPane: (target, options = {}) => {
       const runTarget: RunPaneTarget = {
+        scope: target.scope ?? getSelectedProjectScope(),
         kind: "run",
         taskId: target.taskId,
         runId: target.runId,

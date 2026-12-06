@@ -1,3 +1,4 @@
+import { testProjectScope } from "../test/test-utils";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { renderHook, waitFor, act } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
@@ -14,10 +15,8 @@ import {
   queryKeys,
   upsertStepExecutionInQueryCache,
 } from "../query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useSessionLogStore } from "../stores/sessionLogStore";
 import { parseSessionLogs } from "../types/conversation";
 import { useRunTrace } from "./useRunTrace";
@@ -113,7 +112,7 @@ describe("useRunTrace", () => {
       upsertStepExecutionInQueryCache(execution({ status: "completed" }), {
         taskId: "task-1",
         taskRunId: "run-1",
-        generation: getProjectScopeGeneration(),
+        scope: getSelectedProjectScope(),
       })
     );
     await waitFor(() =>
@@ -122,7 +121,7 @@ describe("useRunTrace", () => {
     expect(mockGetExecutionLogs).not.toHaveBeenCalled();
     rerender({ includeExecutionLogs: true });
     await waitFor(() =>
-      expect(mockGetExecutionLogs).toHaveBeenCalledWith("exec-1")
+      expect(mockGetExecutionLogs).toHaveBeenCalledWith("exec-1", testProjectScope)
     );
   });
 
@@ -143,11 +142,11 @@ describe("useRunTrace", () => {
 
     await waitFor(() => expect(result.current.isLoading).toBe(false));
 
-    expect(mockGetTaskRunTrace).toHaveBeenCalledWith("run-1");
+    expect(mockGetTaskRunTrace).toHaveBeenCalledWith("run-1", testProjectScope);
     expect(result.current.stepExecutions).toEqual([exec]);
     expect(
       queryClient.getQueryData<TaskRunTrace>(
-        queryKeys.executions.byRun(getProjectScopeGeneration(), "run-1")
+        queryKeys.executions.byRun(getSelectedProjectScope(), "run-1")
       )?.session_logs
     ).toEqual([]);
     await waitFor(() => {
@@ -185,7 +184,7 @@ describe("useRunTrace", () => {
         {
           taskId: "task-1",
           taskRunId: "run-1",
-          generation: getProjectScopeGeneration(),
+          scope: getSelectedProjectScope(),
         }
       );
     });
@@ -234,6 +233,7 @@ describe("useRunTrace", () => {
     act(() => {
       listeners.updated({
         payload: {
+          scope: testProjectScope,
           log_id: updated.id!,
           step_execution_id: "exec-1",
           session_log: updated,
@@ -241,6 +241,7 @@ describe("useRunTrace", () => {
       });
       listeners.created({
         payload: {
+          scope: testProjectScope,
           log_id: appended.id!,
           step_execution_id: "exec-1",
           session_log: appended,

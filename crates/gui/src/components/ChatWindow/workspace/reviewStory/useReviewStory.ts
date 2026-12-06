@@ -10,10 +10,7 @@ import {
 import { errorMessage, unwrapCommand } from "../../../../query";
 import { queryClient } from "../../../../query/queryClient";
 import { queryKeys } from "../../../../query/queryKeys";
-import {
-  isCurrentProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../../../../stores/projectScopedStores";
+import { isCurrentProjectScopeGeneration, useProjectScopeGeneration, useSelectedProjectScope } from "../../../../stores/projectSelection";
 import { SelectionDiscussionModelContext } from "../../selectionDiscussionState";
 import type { WalkOrder } from "../hunkWalk/useHunkWalk";
 import type { WalkStep } from "../hunkWalk/walkSteps";
@@ -163,7 +160,8 @@ export function useReviewStory({
   symbols: (() => Promise<ChangedSymbols>) | undefined;
 }): ReviewStoryState {
   const model = useContext(SelectionDiscussionModelContext);
-  const generation = useProjectScopeGeneration();
+  const projectScope = useSelectedProjectScope();
+  const viewGeneration = useProjectScopeGeneration();
   const repo = published?.repo;
   const number = published?.number;
   const pr = useMemo(
@@ -310,9 +308,9 @@ export function useReviewStory({
   /** Once a ticket keeps the story, this app forgets its copies. */
   const onTicket = (ticket: string, next: ReviewStory) => {
     void forgetLocalStories(next.pr).catch(() => undefined);
-    if (isCurrentProjectScopeGeneration(generation))
+    if (isCurrentProjectScopeGeneration(viewGeneration))
       void queryClient.invalidateQueries({
-        queryKey: queryKeys.artifacts.task(generation, ticket),
+        queryKey: queryKeys.artifacts.task(projectScope, ticket),
       });
   };
 

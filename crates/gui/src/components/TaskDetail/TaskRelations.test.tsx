@@ -1,5 +1,6 @@
+import { testProjectScope } from "../../test/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { render, screen, fireEvent, waitFor } from "../../test/test-utils";
+import { act, render, screen, fireEvent, waitFor } from "../../test/test-utils";
 import userEvent from "@testing-library/user-event";
 import { TaskRelations } from "./TaskRelations";
 import * as bindingsModule from "../../bindings";
@@ -51,6 +52,7 @@ vi.mock("../../bindings", () => ({
 
 describe("TaskRelations", () => {
   const defaultProps = {
+    scope: testProjectScope,
     taskId: "current-task",
     parentId: null,
     childrenIds: [],
@@ -224,7 +226,10 @@ describe("TaskRelations", () => {
       await userEvent.click(screen.getByText("No parent (root task)"));
 
       await waitFor(() => {
-        expect(bindingsModule.commands.listTasks).toHaveBeenCalledWith(null);
+        expect(bindingsModule.commands.listTasks).toHaveBeenCalledWith(
+          null,
+          testProjectScope
+        );
       });
 
       // Should show filtered tasks (excluding current task)
@@ -250,23 +255,16 @@ describe("TaskRelations", () => {
       expect(screen.getByText("Task Two")).toBeInTheDocument();
     });
 
-    it("calls setParent when a task is selected", async () => {
-      render(<TaskRelations {...defaultProps} />);
-
+    it("lists and assigns parents in the displayed task's project", async () => {
+      const owner = { ...testProjectScope, project_id: "background" };
+      vi.mocked(bindingsModule.commands.listTasks).mockImplementation(async (_, scope) => ({
+        status: "ok",
+        data: [createMockTask("task-1", scope?.project_id === owner.project_id ? "Background parent" : "Selected project parent")],
+      }));
+      render(<TaskRelations {...defaultProps} scope={owner} />);
       await userEvent.click(screen.getByText("No parent (root task)"));
-
-      await waitFor(() => {
-        expect(screen.getByText("Task One")).toBeInTheDocument();
-      });
-
-      await userEvent.click(screen.getByText("Task One"));
-
-      await waitFor(() => {
-        expect(bindingsModule.commands.setParent).toHaveBeenCalledWith(
-          "current-task",
-          "task-1"
-        );
-      });
+      await userEvent.click(await screen.findByText("Background parent"));
+      expect(bindingsModule.commands.setParent).toHaveBeenCalledWith(owner, "current-task", "task-1");
     });
 
     it("calls onRelationshipChange after successful parent change", async () => {
@@ -311,6 +309,7 @@ describe("TaskRelations", () => {
 
       await waitFor(() => {
         expect(bindingsModule.commands.removeParent).toHaveBeenCalledWith(
+          testProjectScope,
           "current-task"
         );
       });
@@ -432,6 +431,7 @@ describe("TaskRelations", () => {
 
       await waitFor(() => {
         expect(bindingsModule.commands.syncDependencies).toHaveBeenCalledWith(
+          testProjectScope,
           "current-task",
           ["task-1"]
         );
@@ -461,6 +461,7 @@ describe("TaskRelations", () => {
 
       await waitFor(() => {
         expect(bindingsModule.commands.syncDependencies).toHaveBeenCalledWith(
+          testProjectScope,
           "current-task",
           []
         );
@@ -487,68 +488,49 @@ describe("TaskRelations", () => {
     });
   });
 
-  describe("parent editing - additional behaviors", () => {
-    it("shows loading state while fetching tasks", async () => {
-      // Create a delayed mock
-      vi.mocked(bindingsModule.commands.listTasks).mockImplementationOnce(
-        () =>
-          new Promise((resolve) =>
-            setTimeout(
-              () =>
+  describe.each(["No parent (root task)", "No blockers"])(
+    "%s picker",
+    (trigger) => {
+      it("lists eligible tasks when the pending request completes", async () => {
+        let finish!: () => void;
+        vi.mocked(bindingsModule.commands.listTasks).mockImplementationOnce(
+          () =>
+            new Promise((resolve) => {
+              finish = () =>
                 resolve({
                   status: "ok",
-                  data: [createMockTask("task-1", "Task One")],
-                }),
-              100
-            )
-          )
-      );
+                  data: [
+                    createMockTask("current-task", "Current Task"),
+                    createMockTask("task-1", "Task One"),
+                  ],
+                });
+            })
+        );
 
-      render(<TaskRelations {...defaultProps} />);
-      await userEvent.click(screen.getByText("No parent (root task)"));
-
-      expect(screen.getByText("Loading tasks...")).toBeInTheDocument();
-
-      await waitFor(() => {
-        expect(screen.getByText("Task One")).toBeInTheDocument();
-      });
-    });
-
-    it("excludes current task from available tasks", async () => {
-      vi.mocked(bindingsModule.commands.listTasks).mockResolvedValueOnce({
-        status: "ok",
-        data: [
-          createMockTask("current-task", "Current Task"),
-          createMockTask("task-1", "Task One"),
-        ],
+        render(<TaskRelations {...defaultProps} />);
+        await userEvent.click(screen.getByText(trigger));
+        expect(screen.getByText("Loading tasks...")).toBeVisible();
+        await act(async () => finish());
+        expect(await screen.findByText("Task One")).toBeVisible();
+        expect(screen.queryByText("Current Task")).not.toBeInTheDocument();
+        expect(screen.queryByText("Loading tasks...")).not.toBeInTheDocument();
       });
 
-      render(<TaskRelations {...defaultProps} />);
-      await userEvent.click(screen.getByText("No parent (root task)"));
-
-      await waitFor(() => {
-        expect(screen.getByText("Task One")).toBeInTheDocument();
+      it("filters by task ID", async () => {
+        render(<TaskRelations {...defaultProps} />);
+        await userEvent.click(screen.getByText(trigger));
+        expect(await screen.findByText("Task One")).toBeVisible();
+        await userEvent.type(
+          screen.getByPlaceholderText("Search tasks..."),
+          "task-2"
+        );
+        expect(screen.queryByText("Task One")).not.toBeInTheDocument();
+        expect(screen.getByText("Task Two")).toBeVisible();
       });
+    }
+  );
 
-      // Current task should not be shown
-      expect(screen.queryByText("Current Task")).not.toBeInTheDocument();
-    });
-
-    it("filters tasks by task ID", async () => {
-      render(<TaskRelations {...defaultProps} />);
-      await userEvent.click(screen.getByText("No parent (root task)"));
-
-      await waitFor(() => {
-        expect(screen.getByText("Task One")).toBeInTheDocument();
-      });
-
-      const searchInput = screen.getByPlaceholderText("Search tasks...");
-      await userEvent.type(searchInput, "task-2");
-
-      expect(screen.queryByText("Task One")).not.toBeInTheDocument();
-      expect(screen.getByText("Task Two")).toBeInTheDocument();
-    });
-
+  describe("parent editing - additional behaviors", () => {
     it("does not show remove button when no parent exists", async () => {
       render(<TaskRelations {...defaultProps} parentId={null} />);
       await userEvent.click(screen.getByText("No parent (root task)"));
@@ -596,50 +578,6 @@ describe("TaskRelations", () => {
   });
 
   describe("dependency editing - additional behaviors", () => {
-    it("shows loading state while fetching tasks", async () => {
-      vi.mocked(bindingsModule.commands.listTasks).mockImplementationOnce(
-        () =>
-          new Promise((resolve) =>
-            setTimeout(
-              () =>
-                resolve({
-                  status: "ok",
-                  data: [createMockTask("task-1", "Task One")],
-                }),
-              100
-            )
-          )
-      );
-
-      render(<TaskRelations {...defaultProps} />);
-      await userEvent.click(screen.getByText("No blockers"));
-
-      expect(screen.getByText("Loading tasks...")).toBeInTheDocument();
-
-      await waitFor(() => {
-        expect(screen.getByText("Task One")).toBeInTheDocument();
-      });
-    });
-
-    it("excludes current task from available tasks", async () => {
-      vi.mocked(bindingsModule.commands.listTasks).mockResolvedValueOnce({
-        status: "ok",
-        data: [
-          createMockTask("current-task", "Current Task"),
-          createMockTask("task-1", "Task One"),
-        ],
-      });
-
-      render(<TaskRelations {...defaultProps} />);
-      await userEvent.click(screen.getByText("No blockers"));
-
-      await waitFor(() => {
-        expect(screen.getByText("Task One")).toBeInTheDocument();
-      });
-
-      expect(screen.queryByText("Current Task")).not.toBeInTheDocument();
-    });
-
     it("handles adding and removing dependencies in the same save", async () => {
       render(<TaskRelations {...defaultProps} dependsOnIds={["task-1"]} />);
 
@@ -669,6 +607,7 @@ describe("TaskRelations", () => {
 
       await waitFor(() => {
         expect(bindingsModule.commands.syncDependencies).toHaveBeenCalledWith(
+          testProjectScope,
           "current-task",
           ["task-2"]
         );
@@ -693,6 +632,7 @@ describe("TaskRelations", () => {
 
       await waitFor(() => {
         expect(bindingsModule.commands.syncDependencies).toHaveBeenCalledWith(
+          testProjectScope,
           "current-task",
           ["task-1", "task-2"]
         );
@@ -749,21 +689,6 @@ describe("TaskRelations", () => {
           screen.queryByPlaceholderText("Search tasks...")
         ).not.toBeInTheDocument();
       });
-    });
-
-    it("filters tasks by task ID", async () => {
-      render(<TaskRelations {...defaultProps} />);
-      await userEvent.click(screen.getByText("No blockers"));
-
-      await waitFor(() => {
-        expect(screen.getByText("Task One")).toBeInTheDocument();
-      });
-
-      const searchInput = screen.getByPlaceholderText("Search tasks...");
-      await userEvent.type(searchInput, "task-3");
-
-      expect(screen.queryByText("Task One")).not.toBeInTheDocument();
-      expect(screen.getByText("Task Three")).toBeInTheDocument();
     });
   });
 

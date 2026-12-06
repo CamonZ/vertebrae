@@ -13,7 +13,7 @@ vi.mock("../bindings", () => ({
     setLocalChatRecordingWorktree: vi.fn(),
   },
 }));
-vi.mock("../stores/projectScopedStores", () => ({
+vi.mock("../stores/projectSelection", () => ({
   getProjectScopeGeneration: vi.fn(() => 0),
 }));
 vi.mock("../utils/chatAssociation/candidates", () => ({

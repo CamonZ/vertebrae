@@ -8,12 +8,13 @@ import {
 } from "../../../query";
 import { resetProjectScopedStores } from "../../../stores/projectScopedStores";
 import {
+  testProjectScope,
   createMockTask,
   createMockTaskRun,
   createMockTaskRunControls,
 } from "../../../test/test-utils";
 
-type EventCallback = () => void;
+type EventCallback = (event: { payload: { scope: typeof testProjectScope } }) => void;
 
 const { mockListReady, eventListeners, mockEvents, emitEvent } = vi.hoisted(
   () => {
@@ -42,8 +43,8 @@ const { mockListReady, eventListeners, mockEvents, emitEvent } = vi.hoisted(
         taskRunStepChangedEvent: createEventListener("taskRunStepChanged"),
         taskStepChangedEvent: createEventListener("taskStepChanged"),
       },
-      emitEvent: (eventName: string) => {
-        (listeners[eventName] ?? []).forEach((callback) => callback());
+      emitEvent: (eventName: string, scope = testProjectScope) => {
+        (listeners[eventName] ?? []).forEach((callback) => callback({ payload: { scope: { ...scope } } }));
       },
     };
   }
@@ -125,13 +126,27 @@ describe("useRunConsoleTasks", () => {
       expect(result.current.tasks[0]?.title).toBe("Before");
     });
 
+    vi.useFakeTimers();
+    act(() => {
+      emitEvent("taskRunChanged", {
+        ...testProjectScope,
+        project_id: "project-b",
+      });
+      emitEvent("taskChanged", {
+        ...testProjectScope,
+        connection_id: "retired",
+      });
+    });
+    await act(() => vi.runOnlyPendingTimersAsync());
+    expect(result.current.tasks).toEqual([before]);
+    expect(mockListReady).toHaveBeenCalledTimes(1);
+
     act(() => {
       emitEvent("taskRunChanged");
+      emitEvent("taskChanged");
     });
-
-    await waitFor(() => {
-      expect(result.current.tasks[0]?.title).toBe("After");
-    });
+    await act(() => vi.advanceTimersByTimeAsync(1000));
+    expect(result.current.tasks).toEqual([after]);
     expect(mockListReady).toHaveBeenCalledTimes(2);
   });
 });

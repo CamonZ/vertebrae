@@ -1,8 +1,8 @@
-import { flushNextQueuedMessage } from "./localChatTurnDelivery";
 import {
-  getProjectScopeGeneration,
-  isCurrentProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+  getSelectedProjectScope,
+  getConnectionGeneration,
+} from "../stores/projectSelection";
+import { flushNextQueuedMessage } from "./localChatTurnDelivery";
 import { localChatCapabilities } from "../components/ChatWindow/chatHelpers";
 import { recoveredSpeedTier } from "../utils/localChatSpeedTier";
 import { createLocalChatTextBatch } from "../utils/localChatTextBatch";
@@ -180,11 +180,11 @@ export async function steerLocalChatTurn(
   if (pendingLocalChatSteering.has(backendSessionId)) {
     throw new Error("Waiting for the previous steering message");
   }
-  const projectGeneration = getProjectScopeGeneration();
+  const connectionGeneration = getConnectionGeneration();
   const projectPath = useChatStore.getState().sessions[sessionId]?.projectPath;
   const ownsSession = () => {
     const session = useChatStore.getState().sessions[sessionId];
-    return isCurrentProjectScopeGeneration(projectGeneration) &&
+    return connectionGeneration === getConnectionGeneration() &&
       session?.backendSessionId === backendSessionId && session.projectPath === projectPath;
   };
   pendingLocalChatSteering.add(backendSessionId);
@@ -474,6 +474,8 @@ export function routeLocalChatFileChangeEvent(
 export function routePermissionRequestEvent(
   payload: PermissionRequestEvent
 ): boolean {
+  const scope = payload.scope;
+  if (scope && scope.connection_id !== getSelectedProjectScope()?.connection_id) return false;
   const ownerId = resolveSessionId(payload.session_id);
   const childScoped = payload.is_root === false && !!payload.thread_id;
   const sessionId =

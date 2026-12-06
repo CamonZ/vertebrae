@@ -1,7 +1,7 @@
 import { useCallback, useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 import type { StepExecution } from "../bindings";
-import { useProjectScopeGeneration } from "../stores/projectScopedStores";
+import { useSelectedProjectScope } from "../stores/projectSelection";
 import { useTasks } from "./useTasks";
 import { useScopedSessionLogs } from "./useScopedSessionLogs";
 import {
@@ -27,7 +27,7 @@ export function useSubtreeExecutions(
   rootTaskId: string | null | undefined
 ): UseSubtreeExecutionsResult {
   const { tasks } = useTasks();
-  const projectScopeGeneration = useProjectScopeGeneration();
+  const viewScope = useSelectedProjectScope();
 
   const subtreeTaskIds = useMemo(() => {
     if (!rootTaskId) return [];
@@ -44,7 +44,7 @@ export function useSubtreeExecutions(
 
   const executionQueries = useQueries({
     queries: subtreeTaskIds.map((taskId) =>
-      taskExecutionsQueryOptions(projectScopeGeneration, taskId)
+      taskExecutionsQueryOptions(viewScope, taskId)
     ),
     combine: (results) => ({
       executions: results.flatMap((query) => query.data ?? []),

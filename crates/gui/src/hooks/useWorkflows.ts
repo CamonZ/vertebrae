@@ -1,8 +1,9 @@
+import { readListSnapshot } from "../query/listSnapshot";
 import { useQuery } from "@tanstack/react-query";
 import { commands } from "../bindings";
-import { useProjectScopeGeneration } from "../stores/projectScopedStores";
+import { useSelectedProjectScope } from "../stores/projectSelection";
 import type { Workflow } from "../bindings";
-import { errorMessage, queryClient, queryKeys, unwrapCommand } from "../query";
+import { errorMessage, queryKeys, unwrapCommand } from "../query";
 
 // Stable fallback for no-data renders; see NO_TASKS in useTasks.ts.
 const NO_WORKFLOWS: Workflow[] = [];
@@ -13,26 +14,15 @@ const NO_WORKFLOWS: Workflow[] = [];
  * TanStack Query owns the server-state cache for workflow list data.
  */
 export function useWorkflows() {
-  const projectScopeGeneration = useProjectScopeGeneration();
-  const queryKey = queryKeys.workflows.list(projectScopeGeneration);
+  const viewScope = useSelectedProjectScope();
+  const queryKey = queryKeys.workflows.list(viewScope);
 
   const query = useQuery({
     queryKey,
-    queryFn: async ({ signal }) => {
-      // A list response can predate a live creation, update, or deletion.
-      // Fetch again if the cache changed while waiting, so the old baseline
-      // cannot overwrite those events. Cancellation retires the whole loop.
-      while (true) {
-        const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount;
-        const workflows = await unwrapCommand(commands.listWorkflows());
-        if (
-          signal.aborted ||
-          updates === queryClient.getQueryState(queryKey)?.dataUpdateCount
-        ) {
-          return workflows;
-        }
-      }
-    },
+    queryFn: ({ signal }) =>
+      readListSnapshot(queryKey, signal, () =>
+        unwrapCommand(commands.listWorkflows(viewScope))
+      ),
   });
 
   return {

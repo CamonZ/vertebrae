@@ -1,3 +1,13 @@
+import {
+  resetProjectScopedStores,
+  selectProjectScope,
+} from "./projectScopedStores";
+import { testProjectScope } from "../test/projectScope";
+import {
+  switchLogPartition,
+  projectLogs,
+  updateRetainedLogs,
+} from "./sessionLogStore";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { useSessionLogStore } from "./sessionLogStore";
 import type { SessionLog } from "../bindings";
@@ -509,4 +519,50 @@ describe("sessionLogStore", () => {
 
     expect(useSessionLogStore.getState().logsByExecutionId).toEqual({});
   });
+});
+
+it("installs the next log partition once while draining a burst", () => {
+  const a = { connection_id: "account", project_id: "a" };
+  const b = { ...a, project_id: "b" };
+  for (let i = 0; i < 600; i++)
+    useSessionLogStore
+      .getState()
+      .appendLog("run", createMockSessionLog({ id: String(i) }));
+  const notified = vi.fn();
+  const off = useSessionLogStore.subscribe(notified);
+  try {
+    switchLogPartition(a, b);
+    expect(notified).toHaveBeenCalledTimes(1);
+    switchLogPartition(b, a);
+    expect(logsFor("run")).toHaveLength(600);
+  } finally {
+    off();
+    useSessionLogStore.getState().reset();
+  }
+});
+
+it("discards queued active and background logs when the account changes", () => {
+  const background = testProjectScope;
+  const active = { ...background, project_id: "b" };
+  selectProjectScope({ scope: active, same_connection: true });
+  const entry = {
+    executionId: "e",
+    log: createMockSessionLog(),
+    operation: "append" as const,
+  };
+  // A normal flush delivers only to the project that owns the event.
+  updateRetainedLogs(background, { ...entry, executionId: "before" });
+  useSessionLogStore.getState().flushPending();
+  expect(projectLogs(background).logsByExecutionId.before.logs).toEqual([
+    entry.log,
+  ]);
+  expect(logsFor("before")).toEqual([]);
+  updateRetainedLogs(background, entry);
+  useSessionLogStore.getState().appendLog("e", entry.log);
+  expect(projectLogs(background).logsByExecutionId.e).toBeUndefined();
+  resetProjectScopedStores(false, { ...active, connection_id: "replacement" });
+  useSessionLogStore.getState().flushPending();
+  expect(logsFor("e")).toEqual([]);
+  expect(projectLogs(background).logsByExecutionId.e).toBeUndefined();
+  expect(projectLogs(active).logsByExecutionId.e).toBeUndefined();
 });

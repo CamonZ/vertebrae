@@ -440,10 +440,8 @@ export function chatLink(id: string): ChatPrLink | undefined {
 }
 
 /** Lets queued reads, answers and store updates settle. */
-export async function settle(rounds = 6) {
-  await act(async () => {
-    for (let i = 0; i < rounds; i += 1) await Promise.resolve();
-  });
+export async function settle() {
+  await act(async () => {});
 }
 
 export function resetFakeGithub() {

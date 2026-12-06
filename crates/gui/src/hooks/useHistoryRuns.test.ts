@@ -9,10 +9,8 @@ import {
   upsertTaskRunInHistoryCache,
 } from "../query";
 import { removeTaskFromQueryCache } from "../query/serverCache";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { selectProjectScope } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import type {
   Task,
   TaskRun,
@@ -34,6 +32,7 @@ const mocks = vi.hoisted(() => ({
   },
   getTaskRunHistory: vi.fn(),
   getTaskRuns: vi.fn(),
+  listTasks: vi.fn(),
 }));
 
 vi.mock("./useTasks", () => ({
@@ -46,6 +45,7 @@ vi.mock("../bindings", async (importOriginal) => {
     ...actual,
     commands: {
       ...actual.commands,
+      listTasks: mocks.listTasks,
       getTaskRuns: mocks.getTaskRuns,
       getTaskRunHistory: mocks.getTaskRunHistory,
     },
@@ -144,7 +144,7 @@ function serverRun(
   return run;
 }
 
-const historyCalls = () => mocks.getTaskRunHistory.mock.calls;
+const historyCalls = () => mocks.getTaskRunHistory.mock.calls.map(args => args.slice(0, 4));
 
 function renderHistory(
   props: {
@@ -177,6 +177,7 @@ describe("useHistoryRuns", () => {
     mocks.getTaskRunHistory.mockReset();
     mocks.getTaskRunHistory.mockImplementation(serveHistory);
     mocks.getTaskRuns.mockReset();
+    mocks.listTasks.mockReset();
 
     const parser = serverTask({ id: "task-a", title: "Build parser" });
     const done = serverTask({
@@ -193,6 +194,21 @@ describe("useHistoryRuns", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it("cold-loads titles from the displayed chat project when the selected project reuses a task ID", async () => {
+    queryClient.setQueryData(queryKeys.sacrumConnection(), "old-account");
+    mocks.tasks = [createMockTask({ id: "shared", title: "Selected project" })];
+    mocks.listTasks.mockResolvedValueOnce({
+      status: "ok", data: [createMockTask({ id: "shared", title: "Chat project" })],
+    });
+    const { result } = renderHook(() => useHistoryRuns({
+      enabled: false, backgroundProjectId: "chat-project", searchQuery: "", showCompleted: false,
+    }));
+    expect(result.current.tasksById.get("shared")).toBeUndefined();
+    await waitFor(() => expect(result.current.tasksById.get("shared")?.title).toBe("Chat project"));
+    expect(mocks.listTasks).toHaveBeenCalledWith(null, { connection_id: "test-connection", project_id: "chat-project" });
+    expect(historyCalls()).toHaveLength(0);
   });
 
   it("loads one page however many workflow tasks the project has", async () => {
@@ -219,7 +235,7 @@ describe("useHistoryRuns", () => {
       "run-active",
       "run-failed",
     ]);
-    await new Promise((resolve) => setTimeout(resolve, 0));
+    expect(second.result.current.isFetching).toBe(false);
     expect(historyCalls()).toHaveLength(1);
   });
 
@@ -268,7 +284,7 @@ describe("useHistoryRuns", () => {
     const activeRun = mocks.server.runs[0];
     hydrateActiveTaskRunsFromTasks(
       [{ run_controls: { active_run: activeRun } as Task["run_controls"] }],
-      getProjectScopeGeneration()
+      getSelectedProjectScope()
     );
 
     const { result } = renderHistory();
@@ -299,7 +315,7 @@ describe("useHistoryRuns", () => {
     act(() =>
       upsertTaskRunInHistoryCache(
         { ...lastEntry, updated_at: at(30) },
-        getProjectScopeGeneration()
+        getSelectedProjectScope()
       )
     );
 
@@ -354,7 +370,7 @@ describe("useHistoryRuns", () => {
     act(() =>
       upsertTaskRunInHistoryCache(
         { ...active, status: "completed", updated_at: at(40) },
-        getProjectScopeGeneration()
+        getSelectedProjectScope()
       )
     );
     await waitFor(() =>
@@ -396,7 +412,7 @@ describe("useHistoryRuns", () => {
   it("applies realtime runs and status changes without refetching", async () => {
     const { result } = renderHistory();
     await settled(result);
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     queryClient.setQueryData(
       queryKeys.tasks.list(generation, null),
       mocks.tasks
@@ -445,7 +461,7 @@ describe("useHistoryRuns", () => {
   it("counts a run as hidden once, however many events follow", async () => {
     const { result } = renderHistory();
     await settled(result);
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     const key = queryKeys.taskRunHistory.list(generation, false, "");
     const finishedRun = {
       ...mocks.server.runs[0],
@@ -478,7 +494,7 @@ describe("useHistoryRuns", () => {
   it("leaves the cache untouched for a stale run event", async () => {
     const { result } = renderHistory();
     await settled(result);
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     const key = queryKeys.taskRunHistory.list(generation, false, "");
     const before = queryClient.getQueryData(key);
 
@@ -492,7 +508,7 @@ describe("useHistoryRuns", () => {
     const stranger = serverTask({ id: "task-new", title: "Brand new" });
     const run = serverRun(stranger.id, "run-stranger", 20);
 
-    act(() => upsertTaskRunInHistoryCache(run, getProjectScopeGeneration()));
+    act(() => upsertTaskRunInHistoryCache(run, getSelectedProjectScope()));
 
     await waitFor(() =>
       expect(result.current.rows.map((row) => row.id)).toContain("run-stranger")
@@ -506,7 +522,7 @@ describe("useHistoryRuns", () => {
     await settled(result);
     serverRun("task-a", "run-missed", 30, "failed");
 
-    act(() => reconcileTaskRunHistory(getProjectScopeGeneration()));
+    act(() => reconcileTaskRunHistory(getSelectedProjectScope()));
 
     await waitFor(() =>
       expect(result.current.rows.map((row) => row.id)).toContain("run-missed")
@@ -537,7 +553,7 @@ describe("useHistoryRuns", () => {
     const { result } = renderHistory();
     await settled(result);
 
-    act(() => removeTaskFromQueryCache("task-a", getProjectScopeGeneration()));
+    act(() => removeTaskFromQueryCache("task-a", getSelectedProjectScope()));
 
     await waitFor(() => expect(result.current.rows).toEqual([]));
   });
@@ -569,7 +585,7 @@ describe("useHistoryRuns", () => {
     mocks.getTaskRunHistory.mockImplementationOnce(
       () => new Promise((resolve) => (resolveNext = resolve))
     );
-    act(() => resetProjectScopedStores());
+    act(() => selectProjectScope({ same_connection: true, scope: { connection_id: "test-connection", project_id: "project-b" } }));
     rerender({});
 
     expect(result.current.rows).toEqual([]);

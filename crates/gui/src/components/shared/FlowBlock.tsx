@@ -3,8 +3,7 @@ import { ChatDiagramBlock } from "./ChatDiagramBlock";
 import { FlowSpecBody } from "./FlowSpecView";
 import { useFlowSpec } from "./useFlowSpec";
 
-const saveFlow = (body: string, ticketId: string) =>
-  commands.saveFlowArtifact(body, ticketId);
+
 
 /**
  * A ```flow block: play the spec or list its errors, and offer Save as
@@ -22,7 +21,7 @@ export function FlowBlock({
     <ChatDiagramBlock
       source={source}
       valid={state.status === "ready"}
-      save={saveFlow}
+      save={commands.saveFlowArtifact}
       testId="flow-block"
     >
       <FlowSpecBody state={state} onActivatePart={onActivatePart} />

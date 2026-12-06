@@ -2,10 +2,11 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
 import { commands } from "../bindings";
 import {
+  cacheCurrentProject,
   useCurrentProject,
   projectAvatarBucket,
 } from "../hooks/useCurrentProject";
-import { resetProjectScopedStores } from "../stores";
+import { selectProjectScope } from "../stores";
 import { open } from "@tauri-apps/plugin-dialog";
 import { Tooltip } from "./atoms/Tooltip";
 import { Icon } from "./atoms/Icon";
@@ -210,6 +211,7 @@ function ProjectPopover({
     void loadProjects();
   }, [loadProjects]);
 
+  const [switchError, setSwitchError] = useState<string | null>(null);
   const handleSelect = useCallback(
     async (entry: ProjectListEntry) => {
       // Selecting the active project is a no-op — just close.
@@ -218,13 +220,15 @@ function ProjectPopover({
         return;
       }
       try {
+        setSwitchError(null);
         const result = await commands.setCurrentProject(entry.slug);
         if (result.status === "ok") {
-          resetProjectScopedStores();
+          selectProjectScope(result.data);
+          if (result.data.scope) cacheCurrentProject(result.data.scope, entry);
           onSwitched();
-        }
-      } catch {
-        // Swallow — leave the popover open so the user can retry.
+        } else setSwitchError(result.error.message);
+      } catch (error) {
+        setSwitchError(String(error));
       }
     },
     [current, onClose, onSwitched]
@@ -264,6 +268,11 @@ function ProjectPopover({
         "bg-[var(--color-bg-3)] shadow-[var(--shadow-2)] py-1",
       ].join(" ")}
     >
+      {switchError && (
+        <p role="alert" className="px-3 py-2">
+          {switchError}
+        </p>
+      )}
       {projects.length === 0 ? (
         <div className="px-3 py-2 text-secondary text-[var(--color-fg-mute)]">
           No recent projects
@@ -519,14 +528,7 @@ export function Sidebar() {
 
   function handleSwitched() {
     setSwitcherOpen(false);
-    // Switching projects must re-initialize every project-scoped surface — the
-    // sidebar avatar (useCurrentProject polls only once on mount), websocket
-    // subscriptions, and page data. The old flow got that remount for free by
-    // routing through the top-level /setup page; an in-place switch from the
-    // already-mounted shell does not remount anything, so a client-side
-    // navigate("/") would leave the avatar stuck on the previous project.
-    // Force a full reload to the root instead.
-    window.location.assign("/");
+    navigate("/");
   }
 
   async function addProject(path: string) {
@@ -557,7 +559,12 @@ export function Sidebar() {
         return;
       }
 
-      resetProjectScopedStores();
+      selectProjectScope(selectResult.data);
+      if (selectResult.data.scope)
+        cacheCurrentProject(selectResult.data.scope, {
+          slug: initializeResult.data.slug,
+          path,
+        });
       setAddProjectState({ status: "idle" });
       handleSwitched();
     } catch (error) {
@@ -584,6 +591,7 @@ export function Sidebar() {
       className={[
         // Uniform 4px gap (`gap-1`) mirrors the design rail's `.app-rail { gap: 4px }`.
         "relative flex w-12 shrink-0 flex-col items-center gap-1 py-1.5",
+        switcherOpen ? "z-(--layer-project-switcher)" : "",
         "bg-[var(--color-canvas)]",
       ].join(" ")}
     >

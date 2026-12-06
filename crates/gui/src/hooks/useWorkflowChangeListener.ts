@@ -1,12 +1,5 @@
-import { useEffect, useCallback } from "react";
-import {
-  events,
-  type WorkflowChangedEvent,
-} from "../bindings";
-import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+import { useRetainedEventListener } from "./useRetainedEventListener";
+
 import {
   removeWorkflowFromQueryCache,
   upsertWorkflowInQueryCache,
@@ -29,38 +22,24 @@ export function useWorkflowChangeListener(
   options: UseWorkflowChangeListenerOptions = {}
 ) {
   const { enabled = true } = options;
-  const projectScopeGeneration = useProjectScopeGeneration();
 
-  const handleWorkflowChanged = useCallback(
-    (event: { payload: WorkflowChangedEvent }) => {
-      if (projectScopeGeneration !== getProjectScopeGeneration()) return;
+  useRetainedEventListener(
+    "workflowChangedEvent",
+    (payload) => {
+      const { scope } = payload;
 
-      const { workflow_id, change_type, workflow } = event.payload;
+      const { workflow_id, change_type, workflow } = payload;
 
       console.debug(
         `[WorkflowChangeListener] Received ${change_type} event for workflow ${workflow_id.slice(0, 6)}`
       );
 
       if (change_type === "Deleted") {
-        removeWorkflowFromQueryCache(workflow_id, projectScopeGeneration);
+        removeWorkflowFromQueryCache(workflow_id, scope);
       } else if (workflow) {
-        upsertWorkflowInQueryCache(workflow, projectScopeGeneration);
+        upsertWorkflowInQueryCache(workflow, scope);
       }
     },
-    [projectScopeGeneration]
+    enabled
   );
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    const unlistenPromise = events.workflowChangedEvent.listen(
-      handleWorkflowChanged
-    );
-
-    return () => {
-      unlistenPromise.then((unlisten) => unlisten());
-    };
-  }, [enabled, handleWorkflowChanged]);
 }

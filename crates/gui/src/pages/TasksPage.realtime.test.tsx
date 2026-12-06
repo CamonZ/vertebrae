@@ -1,3 +1,4 @@
+import { testProjectScope } from "../test/test-utils";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, waitFor, screen, render } from "../test/test-utils";
 import type {
@@ -6,10 +7,8 @@ import type {
   TaskStepChangedEvent,
 } from "../bindings";
 import { createMockTask } from "../test/test-utils";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useTaskChangeListener } from "../hooks/useTaskChangeListener";
 import { queryClient, queryKeys } from "../query";
 import { TasksPage } from "./TasksPage";
@@ -91,6 +90,7 @@ describe("TasksPage realtime task membership", () => {
     act(() => {
       taskStepChangedHandler!({
         payload: {
+          scope: testProjectScope,
           task_id: "task-realtime-step",
           from_step_id: "step-todo",
           to_step_id: "step-review",
@@ -107,7 +107,7 @@ describe("TasksPage realtime task membership", () => {
         queryClient
           .getQueryData<
             Task[]
-          >(queryKeys.tasks.list(getProjectScopeGeneration(), INITIAL_FILTERS))
+          >(queryKeys.tasks.list(getSelectedProjectScope(), INITIAL_FILTERS))
           ?.find((t) => t.id === "task-realtime-step")?.current_step_id
       ).toBe("step-review");
     });

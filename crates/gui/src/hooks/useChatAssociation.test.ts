@@ -2,7 +2,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type JsonValue } from "../bindings";
 import { useChatStore, type ChatMessage } from "../stores/chatStore";
-import { getProjectScopeGeneration } from "../stores/projectScopedStores";
+import { getProjectScopeGeneration } from "../stores/projectSelection";
 import {
   noteRecordingTarget,
   readRecord,
@@ -22,7 +22,7 @@ vi.mock("../bindings", () => ({
     setLocalChatRecordingWorktree: vi.fn(),
   },
 }));
-vi.mock("../stores/projectScopedStores", () => ({
+vi.mock("../stores/projectSelection", () => ({
   getProjectScopeGeneration: vi.fn(() => 0),
 }));
 const TICKET = {

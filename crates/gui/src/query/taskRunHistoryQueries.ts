@@ -1,3 +1,4 @@
+import type { ProjectScope } from "../bindings";
 import type { InfiniteData } from "@tanstack/react-query";
 import {
   commands,
@@ -63,12 +64,12 @@ function cachedRunsById(data: TaskRunHistoryData | undefined) {
 }
 
 export function taskRunHistoryQueryOptions(
-  generation: number,
+  scope: ProjectScope | null,
   includeCompleted: boolean,
   search: string
 ) {
   const queryKey = queryKeys.taskRunHistory.list(
-    generation,
+    scope,
     includeCompleted,
     search
   );
@@ -81,12 +82,14 @@ export function taskRunHistoryQueryOptions(
     }: {
       pageParam: TaskRunHistoryCursor | null;
     }): Promise<CachedTaskRunHistoryPage> => {
+      if (!scope) throw new Error("No project selected");
       const page = await unwrapCommand(
         commands.getTaskRunHistory(
           includeCompleted,
           search || null,
           pageParam,
-          TASK_RUN_HISTORY_PAGE_SIZE
+          TASK_RUN_HISTORY_PAGE_SIZE,
+          scope
         )
       );
       const last = page.entries.at(-1)?.task_run;
@@ -147,13 +150,13 @@ function historyTaskFromTask(task: Task): TaskRunHistoryTask {
 }
 
 /** The freshest known task for a run that is not in a history page yet. */
-function cachedTask(generation: number, taskId: string): Task | undefined {
+function cachedTask(scope: ProjectScope | null, taskId: string): Task | undefined {
   const detail = queryClient.getQueryData<Task>(
-    queryKeys.tasks.detail(generation, taskId)
+    queryKeys.tasks.detail(scope, taskId)
   );
   if (detail) return detail;
   for (const [, tasks] of queryClient.getQueriesData<Task[]>({
-    queryKey: queryKeys.tasks.lists(generation),
+    queryKey: queryKeys.tasks.lists(scope),
   })) {
     const task = tasks?.find((candidate) => candidate.id === taskId);
     if (task) return task;
@@ -163,10 +166,10 @@ function cachedTask(generation: number, taskId: string): Task | undefined {
 
 function historyTaskFor(
   data: TaskRunHistoryData,
-  generation: number,
+  scope: ProjectScope | null,
   taskId: string
 ): { task: TaskRunHistoryTask; archived: boolean } | undefined {
-  const task = cachedTask(generation, taskId);
+  const task = cachedTask(scope, taskId);
   if (task)
     return { task: historyTaskFromTask(task), archived: !!task.archived };
   for (const page of data.pages)
@@ -196,7 +199,7 @@ function applyRunToHistory(
   data: TaskRunHistoryData,
   key: HistoryKey,
   run: TaskRun,
-  generation: number
+  scope: ProjectScope | null
 ): TaskRunHistoryData | "unknown_task" {
   const { includeCompleted, search } = historyKeyParams(key);
   let found = false;
@@ -228,7 +231,7 @@ function applyRunToHistory(
     // A hidden run outside the list is either counted by the server already
     // or was counted when it left the list; counting it again would drift.
     if (!includeCompleted && isCompletedRun(run)) return data;
-    const known = historyTaskFor(data, generation, run.task_id);
+    const known = historyTaskFor(data, scope, run.task_id);
     if (!known) return "unknown_task";
     if (
       known.archived ||
@@ -258,12 +261,12 @@ function applyRunToHistory(
  * new run to the first page. A run whose task no cache knows cannot be
  * labelled, so that list is reconciled with the server instead.
  */
-export function upsertTaskRunInHistoryCache(run: TaskRun, generation: number) {
+export function upsertTaskRunInHistoryCache(run: TaskRun, scope: ProjectScope | null) {
   for (const [key, data] of queryClient.getQueriesData<TaskRunHistoryData>({
-    queryKey: queryKeys.taskRunHistory.all(generation),
+    queryKey: queryKeys.taskRunHistory.all(scope),
   })) {
     if (!data) continue;
-    const next = applyRunToHistory(data, key as HistoryKey, run, generation);
+    const next = applyRunToHistory(data, key as HistoryKey, run, scope);
     if (next === "unknown_task") {
       void queryClient.invalidateQueries({ queryKey: key, exact: true });
     } else if (next !== data) {
@@ -273,9 +276,9 @@ export function upsertTaskRunInHistoryCache(run: TaskRun, generation: number) {
 }
 
 /** Drop a deleted task's runs from every cached history list. */
-export function removeTaskFromHistoryCache(taskId: string, generation: number) {
+export function removeTaskFromHistoryCache(taskId: string, scope: ProjectScope | null) {
   queryClient.setQueriesData<TaskRunHistoryData>(
-    { queryKey: queryKeys.taskRunHistory.all(generation) },
+    { queryKey: queryKeys.taskRunHistory.all(scope) },
     (data) =>
       data && {
         ...data,
@@ -291,8 +294,8 @@ export function removeTaskFromHistoryCache(taskId: string, generation: number) {
  * Recover changes a disconnected websocket may have dropped. Mounted lists
  * reload their loaded pages; unmounted ones reload when next shown.
  */
-export function reconcileTaskRunHistory(generation: number) {
+export function reconcileTaskRunHistory(scope: ProjectScope | null) {
   void queryClient.invalidateQueries({
-    queryKey: queryKeys.taskRunHistory.all(generation),
+    queryKey: queryKeys.taskRunHistory.all(scope),
   });
 }

@@ -1,3 +1,4 @@
+import { testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -7,10 +8,8 @@ import type {
   TaskRunStepChangedEvent,
   TaskStepChangedEvent,
 } from "../bindings";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores";
 import { queryClient, queryKeys } from "../query";
 import { createMockTask } from "../test/test-utils";
@@ -105,7 +104,7 @@ function taskFilter(
 
 function seedTaskList(tasks: Task[], filter = taskFilter()) {
   queryClient.setQueryData(
-    queryKeys.tasks.list(getProjectScopeGeneration(), filter),
+    queryKeys.tasks.list(getSelectedProjectScope(), filter),
     tasks
   );
 }
@@ -113,7 +112,7 @@ function seedTaskList(tasks: Task[], filter = taskFilter()) {
 function cachedTasks(filter = taskFilter()): Task[] {
   return (
     queryClient.getQueryData<Task[]>(
-      queryKeys.tasks.list(getProjectScopeGeneration(), filter)
+      queryKeys.tasks.list(getSelectedProjectScope(), filter)
     ) ?? []
   );
 }
@@ -150,6 +149,7 @@ describe("useTaskChangeListener realtime list membership", () => {
     });
 
     emitTaskChanged({
+      scope: testProjectScope,
       task_id: task.id,
       change_type: "Created",
       task,
@@ -180,6 +180,7 @@ describe("useTaskChangeListener realtime list membership", () => {
     });
 
     emitTaskStepChanged({
+      scope: testProjectScope,
       task_id: "task-step",
       from_step_id: "step-todo",
       to_step_id: "step-review",
@@ -223,6 +224,7 @@ describe("useTaskChangeListener realtime list membership", () => {
     });
 
     emitTaskRunStepChanged({
+      scope: testProjectScope,
       task_run_id: "run-1",
       task_id: "child",
       from_step_id: "step-todo",
@@ -278,6 +280,7 @@ describe("useTaskChangeListener realtime list membership", () => {
       step_type: "llm_inference",
     });
     emitTaskChanged({
+      scope: testProjectScope,
       task_id: "wrong-search",
       change_type: "Created",
       task: wrongSearch,
@@ -296,6 +299,7 @@ describe("useTaskChangeListener realtime list membership", () => {
       step_type: "llm_inference" as const,
     };
     emitTaskChanged({
+      scope: testProjectScope,
       task_id: "visible",
       change_type: "Updated",
       task: movedToDone,
@@ -309,6 +313,7 @@ describe("useTaskChangeListener realtime list membership", () => {
     const archived = { ...visible, archived: true };
     seedTaskList([visible], filter);
     emitTaskChanged({
+      scope: testProjectScope,
       task_id: "visible",
       change_type: "Updated",
       task: archived,
@@ -321,6 +326,7 @@ describe("useTaskChangeListener realtime list membership", () => {
 
     seedTaskList([visible], filter);
     emitTaskChanged({
+      scope: testProjectScope,
       task_id: "visible",
       change_type: "Deleted",
       task: null,
@@ -357,6 +363,7 @@ describe("useTaskChangeListener realtime list membership", () => {
       step_type: "llm_inference" as const,
     };
     emitTaskChanged({
+      scope: testProjectScope,
       task_id: "visible-done",
       change_type: "Updated",
       task: doneTask,
@@ -391,6 +398,7 @@ describe("useTaskChangeListener realtime list membership", () => {
     });
 
     emitTaskChanged({
+      scope: testProjectScope,
       task_id: "needs-hydration",
       change_type: "Updated",
       task: partial,
@@ -426,6 +434,7 @@ describe("useTaskChangeListener realtime list membership", () => {
     });
 
     emitTaskChanged({
+      scope: testProjectScope,
       task_id: "needs-step-type-hydration",
       change_type: "Updated",
       task: partial,
@@ -462,6 +471,7 @@ describe("useTaskChangeListener realtime list membership", () => {
     });
 
     emitTaskChanged({
+      scope: testProjectScope,
       task_id: "cached-step-type",
       change_type: "Updated",
       task: {
@@ -507,6 +517,7 @@ describe("useTaskChangeListener realtime list membership", () => {
     });
 
     emitTaskChanged({
+      scope: testProjectScope,
       task_id: task.id,
       change_type: "Created",
       task,

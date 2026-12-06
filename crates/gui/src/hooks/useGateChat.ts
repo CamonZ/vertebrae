@@ -12,9 +12,9 @@ import {
   hiddenTurn,
 } from "../utils/gateChat";
 import {
-  getProjectScopeGeneration,
-  isCurrentProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+  getConnectionGeneration,
+  getSelectedProjectScope,
+} from "../stores/projectSelection";
 import { readGateDraft } from "./useHumanInputDraft";
 import type { HumanInputGateContext } from "../utils/humanInputGate";
 import {
@@ -167,8 +167,12 @@ export async function sendGateHiddenTurn(
   return true;
 }
 
-async function currentProjectPath(): Promise<string | null> {
+async function gateProjectPath(projectId: string | null): Promise<string | null> {
   try {
+    if (projectId && projectId !== getSelectedProjectScope()?.project_id) {
+      const result = await commands.getProjects();
+      return result.status === "ok" ? result.data.find(project => project.project_id === projectId)?.path ?? null : null;
+    }
     const result = await commands.getCurrentProjectPath();
     return result.status === "ok" && result.data ? result.data : null;
   } catch {
@@ -189,11 +193,12 @@ export async function resolveGateInChat(
   if (!binding) return null;
   // Sacrum decides whether the gate is draftable; its draft carries the
   // answers a new chat starts from.
-  const generation = getProjectScopeGeneration();
-  const projectPath = await currentProjectPath();
-  if (!isCurrentProjectScopeGeneration(generation)) return null;
+  const generation = getConnectionGeneration();
+  const projectPath = await gateProjectPath(context.run.project_id);
+  if (generation !== getConnectionGeneration()) return null;
+  if (context.run.project_id && !projectPath) return null;
   const draft = await readGateDraft(binding.execution_id);
-  if (!isCurrentProjectScopeGeneration(generation)) return null;
+  if (generation !== getConnectionGeneration()) return null;
   const gate = { ...binding, draftable: draft !== null, draft };
   let { sessionId, gateChanged } = useChatStore
     .getState()
@@ -253,7 +258,7 @@ export async function resolveGateInChat(
     recovering ? GATE_CHAT_RECOVERY_KICKOFF : GATE_CHAT_KICKOFF,
     { addUserMessage: false }
   );
-  if (!isCurrentProjectScopeGeneration(generation)) return null;
+  if (generation !== getConnectionGeneration()) return null;
   const settledSession = useChatStore.getState().sessions[sessionId];
   if (
     settledSession?.backendSessionId &&

@@ -9,10 +9,8 @@ import {
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import * as eventsModule from "../../bindings";
 import type { Task } from "../../bindings";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../../stores/projectSelection";
 import { queryClient, queryKeys } from "../../query";
 
 const FULL_TASK_ID = "860cde1b-9093-42ff-a19d-7453f3b7891b";
@@ -169,7 +167,7 @@ vi.mock("../../bindings", () => ({
 
 function seedTaskList(tasks: Task[]) {
   queryClient.setQueryData(
-    queryKeys.tasks.list(getProjectScopeGeneration(), null),
+    queryKeys.tasks.list(getSelectedProjectScope(), null),
     tasks
   );
 }

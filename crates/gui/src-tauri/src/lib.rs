@@ -87,6 +87,7 @@ fn create_builder() -> Builder {
             commands::add_project,
             commands::remove_project,
             commands::get_current_project,
+            commands::get_current_project_scope,
             commands::get_current_project_path,
             commands::set_current_project,
             commands::has_project_selected,
@@ -293,6 +294,7 @@ fn create_builder() -> Builder {
             WorkflowTransitionChangedEvent,
             SessionLogCreatedEvent,
             SessionLogUpdatedEvent,
+            crate::events::TaskRelationsChangedEvent,
             SectionChangedEvent,
             PermissionRequestEvent,
             // Provider-neutral local chat events
@@ -440,6 +442,8 @@ pub fn run() {
 
             let sacrum_config = if local_backend_startup.is_err() {
                 None
+            } else if current_slug.is_none() {
+                SacrumConfig::load_account().ok()
             } else {
                 current_slug.as_deref().and_then(|slug| {
                     match SacrumConfig::load_for_project(slug) {
@@ -464,7 +468,7 @@ pub fn run() {
                     let client = GraphqlClient::new(config.clone());
                     let client_arc = std::sync::Arc::new(client);
                     let services = vertebrae_sacrum_client::from_sacrum(client_arc.clone());
-                    (Some(services), Some(client_arc))
+                    (current_slug.as_ref().map(|_| services), Some(client_arc))
                 }
                 None => (None, None),
             };
@@ -504,7 +508,6 @@ pub fn run() {
                 let mut socket = websocket_client::SacrumSocket::new(
                     config.base_url,
                     config.api_token,
-                    config.project_id,
                 );
                 socket.connect(app.handle());
                 socket

@@ -145,6 +145,18 @@ impl From<vertebrae_core::CodeRef> for CodeRef {
     }
 }
 
+impl From<CodeRef> for vertebrae_core::CodeRef {
+    fn from(reference: CodeRef) -> Self {
+        Self {
+            path: reference.path,
+            line_start: reference.line_start,
+            line_end: reference.line_end,
+            name: reference.name,
+            description: reference.description,
+        }
+    }
+}
+
 /// Versioned provenance carried by an artifact attachment projection.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize, specta::Type)]
 pub struct ArtifactLinkMetadata {
@@ -289,6 +301,8 @@ impl From<vertebrae_core::Section> for Section {
 /// Full task details - mirrors core::Task with string IDs and dates
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct Task {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub project_id: Option<String>,
     /// Task ID (string form)
     pub id: String,
     /// Task title
@@ -356,6 +370,7 @@ impl From<vertebrae_core::Task> for Task {
         let child_ids = task.children.iter().map(|task| task.id.clone()).collect();
 
         Task {
+            project_id: task.project_id,
             id: task.id,
             title: task.title,
             description: task.description,

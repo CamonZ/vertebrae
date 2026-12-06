@@ -1,3 +1,4 @@
+import { testProjectScope } from "../test/test-utils";
 import { EMPTY_WORKSPACE } from "./chatWorkspace";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { isRunPane, useChatStore } from "./chatStore";
@@ -42,6 +43,7 @@ describe("chatStore run panes", () => {
     expect(state.paneLayout.order).toEqual([
       {
         id: paneId,
+        scope: testProjectScope,
         kind: "run",
         taskId: "task-1",
         runId: "run-1",

@@ -17,7 +17,7 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { FactoriesPage } from "./FactoriesPage";
 import { ScopedMachineGraph } from "./ScopedMachineGraph";
 import type { PanZoomTransform } from "./hooks/usePanZoom";
-import { useProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { useProjectScopeGeneration } from "../../stores/projectSelection";
 import { Dropdown } from "../molecules/Dropdown";
 import { SearchInput } from "../molecules/SearchInput";
 import {

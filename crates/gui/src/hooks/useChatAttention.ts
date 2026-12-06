@@ -111,8 +111,9 @@ export function useMarkChatTurnViewed(sessionId: string, shown: boolean) {
       : null;
   });
   const attended = useWindowAttended();
+  const connectionId = useChatAttentionStore((state) => state.connectionId);
   useEffect(() => {
-    if (!turnKey || !shown || !panelOpen || !attended) return;
+    if (!connectionId || !turnKey || !shown || !panelOpen || !attended) return;
     useChatAttentionStore.getState().markTurnViewed(sessionId, turnKey);
-  }, [attended, panelOpen, sessionId, shown, turnKey]);
+  }, [attended, connectionId, panelOpen, sessionId, shown, turnKey]);
 }

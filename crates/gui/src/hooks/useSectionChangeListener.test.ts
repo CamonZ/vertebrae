@@ -1,11 +1,10 @@
+import { testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Section, SectionChangedEvent } from "../bindings";
 import { queryClient, queryKeys } from "../query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores";
 import { createMockTask } from "../test/test-utils";
 
@@ -21,6 +20,7 @@ vi.mock("../bindings", () => ({
     getTask: (...args: unknown[]) => mockGetTask(...args),
   },
   events: {
+    taskRelationsChangedEvent: { listen: async () => () => {} },
     sectionChangedEvent: {
       listen: (handler: (event: { payload: SectionChangedEvent }) => void) => {
         sectionChangedHandler = handler;
@@ -45,7 +45,7 @@ function emitSectionChanged(payload: SectionChangedEvent) {
 function detailTaskSections(taskId: string): Section[] {
   return (
     queryClient.getQueryData<ReturnType<typeof createMockTask>>(
-      queryKeys.tasks.detail(getProjectScopeGeneration(), taskId)
+      queryKeys.tasks.detail(getSelectedProjectScope(), taskId)
     )?.sections ?? []
   );
 }
@@ -81,7 +81,7 @@ describe("useSectionChangeListener", () => {
       updated_at: "2026-06-11T10:00:00Z",
     });
     queryClient.setQueryData(
-      queryKeys.tasks.detail(getProjectScopeGeneration(), taskId),
+      queryKeys.tasks.detail(getSelectedProjectScope(), taskId),
       originalTask
     );
     mockGetTask.mockResolvedValue({ status: "ok", data: hydratedTask });
@@ -92,6 +92,7 @@ describe("useSectionChangeListener", () => {
     });
 
     emitSectionChanged({
+      scope: { ...testProjectScope },
       section_id: "section-1",
       task_id: taskId,
       change_type: "Created",
@@ -100,12 +101,12 @@ describe("useSectionChangeListener", () => {
 
     expect(detailTaskSections(taskId)).toEqual([section]);
     await waitFor(() => {
-      expect(mockGetTask).toHaveBeenCalledWith(taskId);
+      expect(mockGetTask).toHaveBeenCalledWith(taskId, testProjectScope);
     });
     await waitFor(() => {
       expect(
         queryClient.getQueryData(
-          queryKeys.tasks.detail(getProjectScopeGeneration(), taskId)
+          queryKeys.tasks.detail(getSelectedProjectScope(), taskId)
         )
       ).toEqual(hydratedTask);
     });
@@ -128,7 +129,7 @@ describe("useSectionChangeListener", () => {
       updated_at: "2026-06-11T10:05:00Z",
     });
     queryClient.setQueryData(
-      queryKeys.tasks.detail(getProjectScopeGeneration(), taskId),
+      queryKeys.tasks.detail(getSelectedProjectScope(), taskId),
       originalTask
     );
     mockGetTask.mockResolvedValue({ status: "ok", data: hydratedTask });
@@ -139,6 +140,7 @@ describe("useSectionChangeListener", () => {
     });
 
     emitSectionChanged({
+      scope: { ...testProjectScope },
       section_id: "section-1",
       task_id: taskId,
       change_type: "Deleted",

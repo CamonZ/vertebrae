@@ -1,3 +1,4 @@
+import type { ProjectScope } from "../bindings";
 /**
  * The chat workspace: one ordered list of open chats (local chats and run
  * panes) shown as tabs, with the active chat at full width. Decision record
@@ -27,6 +28,7 @@ interface RunPaneScrollRequest {
  * no ChatSession and start no harness process; only their target persists.
  */
 export interface RunPaneTarget {
+  scope?: ProjectScope | null;
   kind: "run";
   taskId: string;
   runId: string;
@@ -88,6 +90,7 @@ export function paneTarget(pane: ChatPane): ChatPaneTarget {
   return isRunPane(pane)
     ? {
         kind: "run",
+        ...(pane.scope ? {scope: pane.scope} : {}),
         taskId: pane.taskId,
         runId: pane.runId,
         focusThreadId: pane.focusThreadId ?? null,

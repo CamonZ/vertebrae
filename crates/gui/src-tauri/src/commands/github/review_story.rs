@@ -437,7 +437,7 @@ pub async fn save_review_story(
     let client = client
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
-    require_active_ticket(service, client, &ticket_id, "Review stories").await?;
+    require_active_ticket(service, client.project_id(), &ticket_id, "Review stories").await?;
     service
         .artifacts()
         .put_artifact_by_logical_name(

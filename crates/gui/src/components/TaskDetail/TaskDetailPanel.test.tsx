@@ -1,3 +1,4 @@
+import { testProjectScope } from "../../test/test-utils";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { act, screen, fireEvent, waitFor, within } from "@testing-library/react";
 import {
@@ -22,10 +23,8 @@ import type {
   TaskRunControls,
   TaskRunTrace,
 } from "../../bindings";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../../stores/projectSelection";
 import {
   queryClient,
   queryKeys,
@@ -223,7 +222,7 @@ function renderWithTaskOverrides(
 }
 
 function seedTaskLocation(task: Task) {
-  const generation = getProjectScopeGeneration();
+  const generation = getSelectedProjectScope();
   const workflowId = task.workflow_id ?? "wf-1";
   const stepId = task.current_step_id ?? "step-1";
   queryClient.setQueryData(
@@ -245,14 +244,14 @@ function seedTaskLocation(task: Task) {
 
 function seedTaskList(tasks: Task[]) {
   queryClient.setQueryData(
-    queryKeys.tasks.list(getProjectScopeGeneration(), null),
+    queryKeys.tasks.list(getSelectedProjectScope(), null),
     tasks
   );
 }
 
 function seedRunTrace(runId: string, executions: StepExecution[]) {
   queryClient.setQueryData<TaskRunTrace>(
-    queryKeys.executions.byRun(getProjectScopeGeneration(), runId),
+    queryKeys.executions.byRun(getSelectedProjectScope(), runId),
     {
       root_task_run_id: runId,
       task_runs: [],
@@ -264,7 +263,7 @@ function seedRunTrace(runId: string, executions: StepExecution[]) {
 
 function seedTaskRuns(taskId: string, runs: TaskRun[]) {
   queryClient.setQueryData(
-    queryKeys.taskRuns.byTask(getProjectScopeGeneration(), taskId),
+    queryKeys.taskRuns.byTask(getSelectedProjectScope(), taskId),
     runs
   );
 }
@@ -303,6 +302,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
       .calls;
     const listener = calls[calls.length - 1][0];
     const payload = {
+      scope: testProjectScope,
       task_id: mockTaskData.id,
       change_type: "Updated" as const,
       task: mockTaskData,
@@ -566,7 +566,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
         60
       );
       expect(mockTaskOverrides.listTaskArtifacts).toHaveBeenCalledWith(
-        mockTaskData.id
+        mockTaskData.id, testProjectScope
       );
     });
   });
@@ -770,13 +770,14 @@ describe("TaskDetailPanel - Restructured Layout", () => {
 
       await waitFor(() => {
         expect(eventsModule.commands.deleteTask).toHaveBeenCalledWith(
+          testProjectScope,
           mockTaskData.id,
           false
         );
       });
       expect(
         queryClient.getQueryData(
-          queryKeys.tasks.list(getProjectScopeGeneration(), null)
+          queryKeys.tasks.list(getSelectedProjectScope(), null)
         )
       ).toEqual([]);
       await waitFor(() => expect(onClose).toHaveBeenCalledTimes(1));
@@ -828,6 +829,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
 
       await waitFor(() => {
         expect(eventsModule.commands.deleteTask).toHaveBeenCalledWith(
+          testProjectScope,
           mockTaskData.id,
           true
         );
@@ -918,7 +920,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
       expect(
         queryClient.getQueryData(
           queryKeys.taskRuns.byTask(
-            getProjectScopeGeneration(),
+            getSelectedProjectScope(),
             mockTaskData.id
           )
         )
@@ -963,7 +965,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
       expect(
         queryClient.getQueryData(
           queryKeys.taskRuns.byTask(
-            getProjectScopeGeneration(),
+            getSelectedProjectScope(),
             mockTaskData.id
           )
         )
@@ -1465,7 +1467,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
           {
             taskId: mockTaskData.id,
             taskRunId: "run-wait-1",
-            generation: getProjectScopeGeneration(),
+            scope: getSelectedProjectScope(),
           }
         );
       });

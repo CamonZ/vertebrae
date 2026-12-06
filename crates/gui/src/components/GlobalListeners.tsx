@@ -16,7 +16,7 @@ import {
   usePipelineSummarySync,
 } from "../hooks";
 import { useGateChatSync } from "../hooks/useGateChatSync";
-import { useTaskRunHistoryReconciliation } from "../hooks/useTaskRunHistoryReconciliation";
+import { useAccountReconnect } from "../hooks/useAccountReconnect";
 import { useLocalChatEventRouter } from "../hooks/useLocalChatEventRouter";
 import { ChatAssociationDrivers } from "./ChatAssociationDrivers";
 import { useChatCatalogSync } from "../hooks/useChatCatalogSync";
@@ -36,7 +36,7 @@ export function GlobalListeners() {
   useDaemonChangeListener();
   useTaskChangeListener();
   useTaskRunChangeListener();
-  useTaskRunHistoryReconciliation();
+  useAccountReconnect();
   useWorkflowChangeListener();
   useStepChangeListener();
   useStepExecutionChangeListener();

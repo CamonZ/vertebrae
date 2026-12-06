@@ -13,12 +13,10 @@ use super::*;
 pub async fn get_task_executions(
     state: State<'_, AppState>,
     task_id: String,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<Vec<StepExecution>, CommandError> {
     log::info!("get_task_executions called for task: {}", task_id);
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     match service
         .executions()
@@ -80,12 +78,10 @@ pub async fn get_execution(
 pub async fn get_execution_logs(
     state: State<'_, AppState>,
     execution_id: String,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<Vec<SessionLog>, CommandError> {
     log::info!("get_execution_logs called for execution: {}", execution_id);
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     match service
         .executions()
@@ -126,12 +122,10 @@ pub async fn get_active_run(
 pub async fn get_task_runs(
     state: State<'_, AppState>,
     task_id: String,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<Vec<TaskRun>, CommandError> {
     log::info!("get_task_runs called for task: {}", task_id);
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     let runs = service.executions().task_runs(&task_id).await?;
     Ok(runs.into_iter().map(Into::into).collect())
@@ -150,6 +144,7 @@ pub async fn get_task_run_history(
     search: Option<String>,
     after: Option<TaskRunHistoryCursor>,
     limit: Option<u32>,
+    scope: crate::events::ProjectScope,
 ) -> Result<TaskRunHistoryPage, CommandError> {
     let after = after
         .map(|cursor| {
@@ -163,11 +158,7 @@ pub async fn get_task_run_history(
                 })
         })
         .transpose()?;
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
-
+    let service = state.read_services(Some(&scope)).await?;
     let page = service
         .executions()
         .task_run_history(vertebrae_core::TaskRunHistoryQuery {
@@ -189,15 +180,13 @@ pub async fn get_task_run_history(
 pub async fn get_task_run_trace(
     state: State<'_, AppState>,
     root_task_run_id: String,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<TaskRunTrace, CommandError> {
     log::info!(
         "get_task_run_trace called for task run: {}",
         root_task_run_id
     );
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     let trace = service
         .executions()
@@ -285,7 +274,7 @@ mod tests {
     async fn get_task_executions_empty() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let executions = get_task_executions(state, "some-task".to_string())
+        let executions = get_task_executions(state, "some-task".to_string(), None)
             .await
             .unwrap();
         assert!(executions.is_empty());
@@ -295,7 +284,7 @@ mod tests {
     async fn get_execution_logs_empty() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let logs = get_execution_logs(state, "some-exec".to_string())
+        let logs = get_execution_logs(state, "some-exec".to_string(), None)
             .await
             .unwrap();
         assert!(logs.is_empty());
@@ -305,7 +294,7 @@ mod tests {
     async fn get_task_executions_no_project() {
         let app = build_app_without_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let result = get_task_executions(state, "task".to_string()).await;
+        let result = get_task_executions(state, "task".to_string(), None).await;
         assert!(result.is_err());
     }
 
@@ -313,7 +302,7 @@ mod tests {
     async fn get_execution_logs_no_project() {
         let app = build_app_without_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let result = get_execution_logs(state, "exec".to_string()).await;
+        let result = get_execution_logs(state, "exec".to_string(), None).await;
         assert!(result.is_err());
     }
 
@@ -392,7 +381,7 @@ mod tests {
             .await
             .expect("active run command succeeds")
             .expect("active run exists");
-        let history = get_task_runs(state, task_id.clone())
+        let history = get_task_runs(state, task_id.clone(), None)
             .await
             .expect("task run history command succeeds");
 
@@ -411,7 +400,7 @@ mod tests {
         let run = run_workflow(state.clone(), task_id, None)
             .await
             .expect("run workflow succeeds");
-        let trace = get_task_run_trace(state, run.id.clone())
+        let trace = get_task_run_trace(state, run.id.clone(), None)
             .await
             .expect("trace command succeeds");
 

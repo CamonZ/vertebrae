@@ -1,22 +1,22 @@
 import { useQuery } from "@tanstack/react-query";
 import { commands, type Task } from "../bindings";
 import { queryKeys, unwrapCommand } from "../query";
-import { useProjectScopeGeneration } from "../stores/projectScopedStores";
+import { useSelectedProjectScope } from "../stores/projectSelection";
 import { resolveTaskLocation, type TaskLocation } from "../utils/taskLocation";
 
 /** Resolve a task's render-time location from the active project's caches. */
 export function useTaskLocation(task: Task | null | undefined): TaskLocation {
-  const generation = useProjectScopeGeneration();
+  const generation = useSelectedProjectScope();
   const stepId = task?.current_step_id ?? "";
   const workflowId = task?.workflow_id ?? "";
   const stepQuery = useQuery({
     queryKey: queryKeys.steps.byId(generation, stepId),
-    queryFn: () => unwrapCommand(commands.getStep(stepId)),
+    queryFn: () => unwrapCommand(commands.getStep(stepId, generation)),
     enabled: Boolean(stepId),
   });
   const workflowsQuery = useQuery({
     queryKey: queryKeys.workflows.list(generation),
-    queryFn: () => unwrapCommand(commands.listWorkflows()),
+    queryFn: () => unwrapCommand(commands.listWorkflows(generation)),
     enabled: Boolean(stepId || workflowId),
   });
 

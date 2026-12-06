@@ -24,10 +24,8 @@ import {
   settle,
   type FakeGithub,
 } from "../test/fakeGithub";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "./projectScopedStores";
+import { resetProjectScopedStores } from "./projectScopedStores";
+import { getSelectedProjectScope } from "./projectSelection";
 import {
   acquireWorktreePr,
   linkWorktreePr,
@@ -65,7 +63,7 @@ const asked = (): GithubPrPollRequest[] => poll.mock.calls.flatMap(([r]) => r);
 
 function cacheTask(id: string, done: boolean) {
   queryClient.setQueryData(
-    queryKeys.tasks.detail(getProjectScopeGeneration(), id),
+    queryKeys.tasks.detail(getSelectedProjectScope(), id),
     createMockTask({
       id,
       completed_at: done ? "2026-11-20T10:00:00Z" : null,
@@ -75,7 +73,7 @@ function cacheTask(id: string, done: boolean) {
 
 async function run() {
   const release = retainPrSync();
-  await settle(20);
+  await settle();
   return release;
 }
 
@@ -91,6 +89,26 @@ afterEach(() => {
 });
 
 describe("watching", () => {
+  it("keeps a finished background ticket off the watch when the selected project has an open ticket with its ID", async () => {
+    const foreground = getSelectedProjectScope()!;
+    const background = { ...foreground, project_id: "background" };
+    queryClient.setQueryData(
+      [...queryKeys.project(background), "currentProject"],
+      { path: "/background" }
+    );
+    queryClient.setQueryData(
+      queryKeys.tasks.detail(background, "shared"),
+      createMockTask({ id: "shared", archived: true })
+    );
+    cacheTask("shared", false);
+    seedChats({
+      ...chatSession("chat", WT, BRANCH, { ticketId: "shared" }),
+      projectPath: "/background",
+    });
+    await run();
+    expect(poll).not.toHaveBeenCalled();
+  });
+
   it("watches the branch of an unfinished or uncached ticket without any UI", async () => {
     addPr(world, pullRequest(482));
     cacheTask("open-ticket", false);
@@ -112,7 +130,7 @@ describe("watching", () => {
     addPr(world, pullRequest(482));
     cacheTask("done", true);
     queryClient.setQueryData(
-      queryKeys.tasks.detail(getProjectScopeGeneration(), "archived"),
+      queryKeys.tasks.detail(getSelectedProjectScope(), "archived"),
       createMockTask({ id: "archived", archived: true })
     );
     seedChats(
@@ -126,7 +144,7 @@ describe("watching", () => {
     expect(poll).not.toHaveBeenCalled();
 
     const hide = acquireWorktreePr(WT, BRANCH);
-    await settle(20);
+    await settle();
     expect(asked()).toEqual([
       { host: "github.com", repo: REPO, branches: [BRANCH], numbers: [482] },
     ]);
@@ -140,7 +158,7 @@ describe("watching", () => {
 
     // Shown again, it is read again.
     const again = acquireWorktreePr(WT, BRANCH);
-    await settle(20);
+    await settle();
     expect(poll).toHaveBeenCalledTimes(2);
     again();
   });
@@ -152,7 +170,7 @@ describe("watching", () => {
     expect(poll).not.toHaveBeenCalled();
 
     const hide = acquireWorktreePr(WT, BRANCH);
-    await settle(20);
+    await settle();
     expect(chatLink("loose")?.pr?.number).toBe(482);
     hide();
   });
@@ -190,7 +208,7 @@ describe("linking automatically", () => {
       chatSession("a", WT, BRANCH, { link: chatLink("a") }),
       chatSession("b", WT, BRANCH, { link: newer })
     );
-    await settle(20);
+    await settle();
     expect(chatLink("a")).toEqual(newer);
   });
 
@@ -261,7 +279,7 @@ describe("linking automatically", () => {
       }),
       chatSession("sibling", "/wt/b", "feature/b")
     );
-    await settle(20);
+    await settle();
     expect(asked()).toContainEqual({
       host: "github.com",
       repo: REPO,
@@ -289,7 +307,7 @@ describe("linking automatically", () => {
 
     // Shown, the merged PR is read once with its branch's open PRs.
     const hide = acquireWorktreePr(WT, BRANCH);
-    await settle(20);
+    await settle();
     expect(chatLink("chat")?.pr?.number).toBe(470);
     const entry = prEntryOf(worktreePrKey(WT, BRANCH));
     expect(entry.newer?.number).toBe(482);
@@ -339,7 +357,7 @@ describe("applying answers", () => {
 
     await linkWorktreePr(WT, BRANCH, 490, null);
     answer();
-    await settle(20);
+    await settle();
     const entry = prEntryOf(worktreePrKey(WT, BRANCH));
     expect(chatLink("chat")?.pr?.number).toBe(490);
     expect(entry.link?.pr?.number).toBe(490);
@@ -361,11 +379,11 @@ describe("a linked PR that merges", () => {
     );
     await run();
     const hide = acquireWorktreePr(WT, BRANCH);
-    await settle(20);
+    await settle();
 
     addPr(world, pullRequest(482, { state: "merged" }));
     cacheTask("ticket", true);
-    await settle(20);
+    await settle();
     expect(chatLink("chat")?.pr?.state).toBe("merged");
     hide();
 
@@ -385,7 +403,7 @@ describe("a linked PR that merges", () => {
     resetPrSync();
     await run();
     const again = acquireWorktreePr(WT, BRANCH);
-    await settle(20);
+    await settle();
     expect(chatLink("chat")?.pr?.state).toBe("merged");
     expect(asked().at(-1)).toEqual({
       host: "github.com",
@@ -407,7 +425,7 @@ describe("linking by hand", () => {
     const before = poll.mock.calls.length;
 
     await linkWorktreePr(WT, BRANCH, 482, null);
-    await settle(20);
+    await settle();
     const entry = prEntryOf(worktreePrKey(WT, BRANCH));
     expect(entry.link?.pr?.state).toBe("merged");
     expect(entry.snapshot?.prNumber).toBe(482);

@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import type { Notification } from "../bindings";
+import type {
+  ProjectScope,
+  NotificationChangedEvent,
+  Notification,
+} from "../bindings";
 import type {
   NotificationEntity,
   NotificationInput,
@@ -117,6 +121,56 @@ function capped(notifications: NotificationMessage[]): NotificationMessage[] {
   ].sort(compareNotifications);
 }
 
+type DurableState = Pick<
+  NotificationState,
+  "notifications" | "dismissedDurableIds"
+>;
+
+const partitions = new Map<string, DurableState>();
+const partitionKey = (scope: ProjectScope) =>
+  JSON.stringify([scope.connection_id, scope.project_id]);
+
+function mergeDurable(
+  state: DurableState,
+  incoming: Notification[],
+  includeNew: boolean
+): DurableState {
+  const held = new Map(state.notifications.map((item) => [item.id, item]));
+  let changed = false;
+  for (const notification of incoming) {
+    if (state.dismissedDurableIds.has(notification.id)) continue;
+    const existing = held.get(notification.id);
+    if (!includeNew && !existing?.durable) continue;
+    const next = existing
+      ? withReadState(existing, notification)
+      : durableMessage(notification);
+    if (next !== existing) {
+      held.set(notification.id, next);
+      changed = true;
+    }
+  }
+  return changed
+    ? { ...state, notifications: capped([...held.values()]) }
+    : state;
+}
+
+function removeDurable(state: DurableState, id: string): DurableState {
+  return {
+    ...state,
+    notifications: state.notifications.filter(
+      (item) => !(item.durable && item.id === id)
+    ),
+  };
+}
+
+function applyDurableChange(
+  state: DurableState,
+  { change_type, notification }: NotificationChangedEvent
+): DurableState {
+  if (change_type === "Deleted") return removeDurable(state, notification.id);
+  return mergeDurable(state, [notification], change_type === "Created");
+}
+
 export const useNotificationStore = create<NotificationStore>()((set) => ({
   notifications: [],
   dismissedDurableIds: NO_DISMISSALS,
@@ -141,56 +195,14 @@ export const useNotificationStore = create<NotificationStore>()((set) => ({
     return id;
   },
 
-  upsertDurableNotifications: (incoming) => {
-    set((state) => {
-      const held = new Map(
-        state.notifications.map((notification) => [
-          notification.id,
-          notification,
-        ])
-      );
-      let changed = false;
-      for (const notification of incoming) {
-        if (state.dismissedDurableIds.has(notification.id)) continue;
-        const existing = held.get(notification.id);
-        const next = existing
-          ? withReadState(existing, notification)
-          : durableMessage(notification);
-        if (next !== existing) {
-          held.set(notification.id, next);
-          changed = true;
-        }
-      }
-      return changed ? { notifications: capped([...held.values()]) } : state;
-    });
-  },
-
-  updateDurableNotifications: (incoming) => {
-    const byId = new Map(
-      incoming.map((notification) => [notification.id, notification])
-    );
-    set((state) => {
-      let changed = false;
-      const notifications = state.notifications.map((held) => {
-        const notification = held.durable ? byId.get(held.id) : undefined;
-        if (!notification) return held;
-        const next = withReadState(held, notification);
-        changed ||= next !== held;
-        return next;
-      });
-      return changed ? { notifications } : state;
-    });
-  },
-
-  deleteDurableNotification: (id) => {
-    set((state) => ({
-      notifications: state.notifications.filter(
-        (notification) => !(notification.durable && notification.id === id)
-      ),
-    }));
-  },
+  upsertDurableNotifications: (incoming) =>
+    set((state) => mergeDurable(state, incoming, true)),
+  updateDurableNotifications: (incoming) =>
+    set((state) => mergeDurable(state, incoming, false)),
+  deleteDurableNotification: (id) => set((state) => removeDurable(state, id)),
 
   resetDurableNotifications: () => {
+    partitions.clear();
     set((state) => ({
       notifications: state.notifications.filter(
         (notification) => !notification.durable
@@ -256,7 +268,49 @@ export const useNotificationStore = create<NotificationStore>()((set) => ({
   },
 }));
 
-/** Return the number of unread notifications in a snapshot. */
+export function switchNotificationPartition(
+  previous: ProjectScope | null,
+  next: ProjectScope | null
+) {
+  const { notifications, dismissedDurableIds } =
+    useNotificationStore.getState();
+  if (previous)
+    partitions.set(partitionKey(previous), {
+      notifications: notifications.filter((item) => item.durable),
+      dismissedDurableIds,
+    });
+  const held = next && partitions.get(partitionKey(next));
+  useNotificationStore.setState({
+    notifications: capped([
+      ...notifications.filter((item) => !item.durable),
+      ...(held?.notifications ?? []),
+    ]),
+    dismissedDurableIds: held?.dismissedDurableIds ?? NO_DISMISSALS,
+  });
+}
+
+/** Forget missed server changes but keep this session's local dismissals. */
+export function discardRetainedNotificationHistory(selected: ProjectScope) {
+  // A connection switch clears the entire map. Only this account can be retained.
+  for (const [key, state] of partitions) {
+    if (key === partitionKey(selected)) continue;
+    partitions.set(key, { ...state, notifications: [] });
+  }
+}
+
+export function applySelectedNotification(event: NotificationChangedEvent) {
+  useNotificationStore.setState((state) => applyDurableChange(state, event));
+}
+
+export function updateRetainedNotifications(
+  scope: ProjectScope,
+  event: NotificationChangedEvent
+) {
+  const key = partitionKey(scope);
+  const held = partitions.get(key);
+  if (held) partitions.set(key, applyDurableChange(held, event));
+}
+
 export function getUnreadNotificationCount(
   notifications: NotificationMessage[]
 ): number {

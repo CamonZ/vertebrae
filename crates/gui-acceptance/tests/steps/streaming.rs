@@ -12,11 +12,8 @@ use std::time::{Duration, Instant};
 
 use crate::GuiWorld;
 
-/// Pause before the first delta, long enough to open the run in the chat so
-/// the GUI is subscribed before anything streams.
-const PAUSE_BEFORE_FIRST_DELTA_MS: u64 = 10_000;
-/// Pause after the first delta, while the scenario checks the partial text.
-const PAUSE_AFTER_FIRST_DELTA_MS: u64 = 12_000;
+const FIRST_DELTA: &str = r#"{"mock_wait_for_release":"first"}"#;
+const REMAINING_DELTAS: &str = r#"{"mock_wait_for_release":"rest"}"#;
 
 const ITEM_ID: &str = "msg-gui-stream";
 
@@ -128,6 +125,20 @@ pub async fn set_streaming_prompt(
         other => panic!("unknown harness {other:?}"),
     };
     let envelope = builder.build().expect("MockResponse envelope builds");
+    let envelope_json: Value = serde_json::from_str(&envelope).expect("mock envelope");
+    let fixture = world.mock_output_dir.join(
+        envelope_json["stdout_file"]
+            .as_str()
+            .expect("stream stdout file"),
+    );
+    world.stream_fixture = Some(fixture.clone());
+    for checkpoint in [FIRST_DELTA, REMAINING_DELTAS] {
+        let marker =
+            daemon_acceptance::mock_response::stdout_release_path(&fixture, checkpoint).unwrap();
+        if marker.exists() {
+            std::fs::remove_file(marker).expect("clear previous stream checkpoint");
+        }
+    }
     let step_id = world.step_id.as_ref().expect("no step ID stored").clone();
     world
         .run_vtb(&["step", "update", &step_id, "--prompt", &envelope])
@@ -137,6 +148,21 @@ pub async fn set_streaming_prompt(
         "vtb step update --prompt failed:\nstdout: {}\nstderr: {}",
         world.last_stdout, world.last_stderr
     );
+}
+
+#[when(expr = "I release the {word} text from the streaming mock")]
+async fn release_stream(world: &mut GuiWorld, phase: String) {
+    let directive = match phase.as_str() {
+        "first" => FIRST_DELTA,
+        "remaining" => REMAINING_DELTAS,
+        _ => panic!("unknown stream checkpoint {phase}"),
+    };
+    let fixture = world
+        .stream_fixture
+        .as_ref()
+        .expect("configured streaming mock");
+    let marker = daemon_acceptance::mock_response::stdout_release_path(fixture, directive).unwrap();
+    std::fs::write(marker, "").expect("release stream checkpoint");
 }
 
 /// Claude `stream-json` output with partial messages: the deltas of one text
@@ -169,7 +195,7 @@ fn claude_stream(
         .with_stdout_line(line(
             json!({"type": "system", "subtype": "init", "session_id": session}),
         ))
-        .with_stdout_pause(PAUSE_BEFORE_FIRST_DELTA_MS)
+        .with_stdout_line(FIRST_DELTA)
         .with_stdout_line(stream_event(
             json!({"type": "message_start", "message": {"id": ITEM_ID}}),
         ))
@@ -179,7 +205,7 @@ fn claude_stream(
             "content_block": {"type": "text", "text": ""}
         })))
         .with_stdout_line(text_delta(&fragments[0]))
-        .with_stdout_pause(PAUSE_AFTER_FIRST_DELTA_MS)
+        .with_stdout_line(REMAINING_DELTAS)
         .with_stdout_line(text_delta(&fragments[1]))
         .with_stdout_line(text_delta(&fragments[2]))
         .with_stdout_line(line(json!({
@@ -236,13 +262,13 @@ fn codex_stream(
     });
 
     builder
-        .with_stdout_pause(PAUSE_BEFORE_FIRST_DELTA_MS)
+        .with_stdout_line(FIRST_DELTA)
         .with_stdout_line(notification(
             "item/started",
             json!({"item": {"id": ITEM_ID, "type": "agentMessage", "text": ""}}),
         ))
         .with_stdout_line(text_delta(&fragments[0]))
-        .with_stdout_pause(PAUSE_AFTER_FIRST_DELTA_MS)
+        .with_stdout_line(REMAINING_DELTAS)
         .with_stdout_line(text_delta(&fragments[1]))
         .with_stdout_line(text_delta(&fragments[2]))
         .with_stdout_line(notification(
@@ -322,6 +348,20 @@ pub async fn only_assistant_message_reads(world: &mut GuiWorld, expected: String
 /// in either place. Either way it must appear exactly once.
 #[then(expr = "the conversation should show {string} exactly once within {int} seconds")]
 pub async fn conversation_shows_once(world: &mut GuiWorld, expected: String, timeout: u64) {
+    assert_message_once(world, expected, timeout, "run-pane-scroll").await;
+}
+
+#[then(expr = "the local conversation should show {string} exactly once within {int} seconds")]
+async fn local_conversation_shows_once(world: &mut GuiWorld, expected: String, timeout: u64) {
+    assert_message_once(world, expected, timeout, "chat-messages-scroll").await;
+}
+
+async fn assert_message_once(
+    world: &mut GuiWorld,
+    expected: String,
+    timeout: u64,
+    scroll_id: &str,
+) {
     let wd = world
         .webdriver
         .as_ref()
@@ -333,7 +373,7 @@ pub async fn conversation_shows_once(world: &mut GuiWorld, expected: String, tim
 
     while Instant::now() < deadline {
         let text = match client
-            .find(Locator::Css("[data-testid=\"run-pane-scroll\"]"))
+            .find(Locator::Css(&format!("[data-testid=\"{scroll_id}\"]")))
             .await
         {
             Ok(view) => view.prop("textContent").await.ok().flatten(),

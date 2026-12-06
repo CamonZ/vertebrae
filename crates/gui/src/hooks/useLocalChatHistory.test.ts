@@ -12,7 +12,8 @@ vi.mock("../bindings", () => ({
   },
 }));
 
-vi.mock("../stores/projectScopedStores", () => ({
+vi.mock("../stores/projectSelection", async (importOriginal) => ({
+  ...(await importOriginal<typeof import("../stores/projectSelection")>()),
   useProjectScopeGeneration: () => 0,
 }));
 
@@ -232,32 +233,23 @@ describe("useLocalChatHistory", () => {
         updatedAt: "2026-01-01T00:00:00Z",
       }),
     ];
-    useChatStore.getState().listLocalSessions = vi.fn(() => summaries);
+    const listSessions = vi.fn(() => summaries);
+    useChatStore.getState().listLocalSessions = listSessions;
 
     const { result } = renderHook(() =>
       useLocalChatHistory({ sessionChangeToken: "token" })
     );
-    await waitFor(() =>
-      expect(result.current.localSessionGroups).toHaveLength(1)
-    );
+    await waitFor(() => expect(result.current.projectsReady).toBe(true));
 
     expect(result.current.sessionQuery).toBe("");
-    const callsBeforeQuery = (
-      useChatStore.getState().listLocalSessions as ReturnType<typeof vi.fn>
-    ).mock.calls.length;
+    expect(result.current.localSessionGroups).toHaveLength(1);
+    listSessions.mockClear();
     act(() => result.current.setSessionQuery("  NEEDLE  "));
 
-    await waitFor(() => {
-      expect(
-        result.current.localSessionGroups[0]?.sessions.map(
-          (session) => session.id
-        )
-      ).toEqual(["older"]);
-    });
     expect(
-      (useChatStore.getState().listLocalSessions as ReturnType<typeof vi.fn>)
-        .mock.calls
-    ).toHaveLength(callsBeforeQuery);
+      result.current.localSessionGroups[0]?.sessions.map((session) => session.id)
+    ).toEqual(["older"]);
+    expect(listSessions).not.toHaveBeenCalled();
     expect(summaries.map((summary) => summary.id)).toEqual(["newer", "older"]);
   });
 

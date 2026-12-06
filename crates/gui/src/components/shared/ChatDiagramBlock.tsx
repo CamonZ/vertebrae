@@ -1,12 +1,19 @@
+import { scopeForProjectPath } from "../../query/savedProjects";
 import { useContext, useRef, useState, type ReactNode } from "react";
-import type { Artifact, CommandError, Result } from "../../bindings";
+import type {
+  Artifact,
+  CommandError,
+  ProjectScope,
+  Result,
+} from "../../bindings";
 import { errorMessage, unwrapCommand } from "../../query";
 import { queryClient } from "../../query/queryClient";
 import { queryKeys } from "../../query/queryKeys";
 import {
   isCurrentProjectScopeGeneration,
   useProjectScopeGeneration,
-} from "../../stores/projectScopedStores";
+  useSelectedProjectScope,
+} from "../../stores/projectSelection";
 import { useChatStore } from "../../stores/chatStore";
 import { readRecord } from "../../hooks/useChatAssociation";
 import { ChatSessionContext } from "../thread/toolChange/ChatSessionContext";
@@ -16,7 +23,8 @@ import { diagramFillClass, useDiagramBox } from "./diagramBox";
 
 export type SaveDiagram = (
   body: string,
-  ticketId: string
+  ticketId: string,
+  scope: ProjectScope
 ) => Promise<Result<Artifact, CommandError>>;
 
 interface ChatDiagramBlockProps {
@@ -41,19 +49,25 @@ type SaveState =
  * resets when the conversation's ticket changes.
  */
 export function ChatDiagramBlock(props: ChatDiagramBlockProps) {
-  const generation = useProjectScopeGeneration();
+  const scope = useSelectedProjectScope();
+  const viewGeneration = useProjectScopeGeneration();
   const sessionId = useContext(ChatSessionContext);
   const association = useChatStore((state) =>
     sessionId ? state.sessions[sessionId]?.association : null
+  );
+  const projectPath = useChatStore((state) =>
+    sessionId ? state.sessions[sessionId]?.projectPath : null
   );
   const record = readRecord(association);
   const ticketId =
     (record.entityLevel ?? "ticket") === "ticket" ? record.ticketId : null;
   return (
     <ScopedDiagramBlock
-      key={`${generation}:${ticketId}`}
+      key={JSON.stringify([viewGeneration, projectPath, ticketId])}
       {...props}
-      generation={generation}
+      scope={scope}
+      projectPath={projectPath}
+      viewGeneration={viewGeneration}
       ticketId={ticketId}
     />
   );
@@ -65,34 +79,47 @@ function ScopedDiagramBlock({
   save: saveCommand,
   testId,
   children,
-  generation,
+  scope,
+  viewGeneration,
+  projectPath,
   ticketId,
-}: ChatDiagramBlockProps & { generation: number; ticketId: string | null }) {
+}: ChatDiagramBlockProps & {
+  viewGeneration: number;
+  scope: ProjectScope | null;
+  projectPath?: string | null;
+  ticketId: string | null;
+}) {
   const [save, setSave] = useState<SaveState>({ status: "idle" });
   const saving = useRef(false);
   const box = useDiagramBox();
 
   async function saveArtifact() {
-    if (!ticketId || saving.current) return;
+    if (!ticketId || !scope || saving.current) return;
     saving.current = true;
     setSave({ status: "saving" });
     try {
-      const artifact = await unwrapCommand(saveCommand(source, ticketId));
-      if (!isCurrentProjectScopeGeneration(generation)) return;
+      const owner = projectPath
+        ? await scopeForProjectPath(scope, projectPath)
+        : scope;
+      if (!isCurrentProjectScopeGeneration(viewGeneration)) return;
+      const artifact = await unwrapCommand(
+        saveCommand(source, ticketId, owner)
+      );
+      if (!isCurrentProjectScopeGeneration(viewGeneration)) return;
       // Seed links with the returned attachment before realtime delivery.
       queryClient.setQueryData<Artifact[]>(
-        queryKeys.artifacts.presentations(generation),
+        queryKeys.artifacts.presentations(owner),
         (items = []) => [
           ...items.filter((item) => item.id !== artifact.id),
           artifact,
         ]
       );
       void queryClient.invalidateQueries({
-        queryKey: queryKeys.artifacts.task(generation, ticketId),
+        queryKey: queryKeys.artifacts.task(owner, ticketId),
       });
       setSave({ status: "saved", artifact });
     } catch (error) {
-      if (isCurrentProjectScopeGeneration(generation))
+      if (isCurrentProjectScopeGeneration(viewGeneration))
         setSave({ status: "error", message: errorMessage(error) });
     } finally {
       saving.current = false;
@@ -111,6 +138,7 @@ function ScopedDiagramBlock({
     >
       {!target && children}
       {valid &&
+        scope &&
         ticketId &&
         (target ? (
           <VtbEntityMarkdownLink target={target}>

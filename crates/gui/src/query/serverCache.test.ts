@@ -1,3 +1,4 @@
+import { initializeProjectScope } from "../stores/projectSelection";
 import { beforeEach, describe, expect, it } from "vitest";
 import type {
   Daemon,
@@ -42,10 +43,11 @@ import {
 describe("server cache helpers", () => {
   beforeEach(() => {
     queryClient.clear();
+    initializeProjectScope({ connection_id: "account", project_id: "first" });
   });
 
   it("updates initialized project and task artifact projections without refetching", () => {
-    const generation = 4;
+    const generation = { connection_id: "account", project_id: "first" };
     const artifact = {
       id: "artifact-1",
       project_id: "project-1",
@@ -198,7 +200,7 @@ describe("server cache helpers", () => {
   };
 
   it("upserts step executions into existing by-task and by-run entries", () => {
-    const generation = 22;
+    const generation = { connection_id: "account", project_id: "first" };
     const original = createMockStepExecution({
       id: "exec-1",
       task_id: "task-1",
@@ -231,14 +233,14 @@ describe("server cache helpers", () => {
       trace
     );
     queryClient.setQueryData(
-      queryKeys.executions.byTask(generation + 1, "task-1"),
+      queryKeys.executions.byTask({ connection_id: "account", project_id: "second" }, "task-1"),
       [otherGenerationExecution]
     );
 
     upsertStepExecutionInQueryCache(updated, {
       taskId: "task-1",
       taskRunId: "run-1",
-      generation,
+      scope: generation,
     });
 
     expect(
@@ -253,13 +255,13 @@ describe("server cache helpers", () => {
     ).toEqual({ ...trace, step_executions: [updated] });
     expect(
       queryClient.getQueryData(
-        queryKeys.executions.byTask(generation + 1, "task-1")
+        queryKeys.executions.byTask({ connection_id: "account", project_id: "second" }, "task-1")
       )
     ).toEqual([otherGenerationExecution]);
   });
 
   it("does not create absent execution query entries from live upserts", () => {
-    const generation = 23;
+    const generation = { connection_id: "account", project_id: "first" };
     const execution = createMockStepExecution({
       id: "exec-1",
       task_id: "task-1",
@@ -269,7 +271,7 @@ describe("server cache helpers", () => {
     upsertStepExecutionInQueryCache(execution, {
       taskId: "task-1",
       taskRunId: "run-1",
-      generation,
+      scope: generation,
     });
 
     expect(
@@ -283,7 +285,7 @@ describe("server cache helpers", () => {
   });
 
   it("upserts tasks into matching lists and detail cache", () => {
-    const generation = 12;
+    const generation = { connection_id: "account", project_id: "first" };
     const task = createMockTask({
       id: "task-1",
       title: "Query task",
@@ -328,7 +330,7 @@ describe("server cache helpers", () => {
   });
 
   it("merges existing tasks without duplicating the first list entry", () => {
-    const generation = 12;
+    const generation = { connection_id: "account", project_id: "first" };
     const existingTask = createMockTask({
       id: "task-1",
       title: "Before",
@@ -358,7 +360,7 @@ describe("server cache helpers", () => {
   });
 
   it("merges detail cache entries without wiping omitted hydrated fields", () => {
-    const generation = 12;
+    const generation = { connection_id: "account", project_id: "first" };
     const existingTask = createMockTask({
       id: "task-1",
       title: "Before",
@@ -410,7 +412,7 @@ describe("server cache helpers", () => {
   });
 
   it("inserts runnable tasks into an existing ready feed", () => {
-    const generation = 12;
+    const generation = { connection_id: "account", project_id: "first" };
     const task = createMockTask({
       id: "task-ready",
       run_controls: {
@@ -432,7 +434,7 @@ describe("server cache helpers", () => {
   });
 
   it("leaves loading list queries undefined during cache patches", () => {
-    const generation = 12;
+    const generation = { connection_id: "account", project_id: "first" };
     const key = queryKeys.tasks.list(generation, ticketFilter);
     const task = createMockTask({ id: "task-1", level: "ticket" });
     queryClient.setQueryData(key, undefined);
@@ -443,7 +445,7 @@ describe("server cache helpers", () => {
   });
 
   it("removes existing tasks from filtered lists when updates no longer match", () => {
-    const generation = 12;
+    const generation = { connection_id: "account", project_id: "first" };
     const task = createMockTask({
       id: "task-1",
       title: "Moved task",
@@ -469,7 +471,7 @@ describe("server cache helpers", () => {
   });
 
   it("removes tasks from detail and list caches", () => {
-    const generation = 4;
+    const generation = { connection_id: "account", project_id: "first" };
     const task = createMockTask({ id: "task-1" });
     const otherTask = createMockTask({ id: "task-2" });
 
@@ -497,7 +499,7 @@ describe("server cache helpers", () => {
   });
 
   it("replaces task run controls in detail and list caches", () => {
-    const generation = 9;
+    const generation = { connection_id: "account", project_id: "first" };
     const task = createMockTask({ id: "task-1", run_controls: null });
     const otherTask = createMockTask({ id: "task-2", run_controls: null });
     const runControls = createMockTaskRunControls(
@@ -528,7 +530,7 @@ describe("server cache helpers", () => {
   });
 
   it("updates task sections in detail and list caches", () => {
-    const generation = 10;
+    const generation = { connection_id: "account", project_id: "first" };
     const originalSection: Section = {
       type: "checklist_item",
       content: "Original",
@@ -593,7 +595,7 @@ describe("server cache helpers", () => {
   });
 
   it("upserts workflows into list cache and existing matching detail caches", () => {
-    const generation = 15;
+    const generation = { connection_id: "account", project_id: "first" };
     const workflowId = "workflow-1";
     const workflow = createMockWorkflow({
       id: workflowId,
@@ -628,7 +630,7 @@ describe("server cache helpers", () => {
       otherWorkflowDetail
     );
     queryClient.setQueryData(
-      queryKeys.workflows.detail(generation + 1, workflowId),
+      queryKeys.workflows.detail({ connection_id: "account", project_id: "second" }, workflowId),
       otherGenerationWorkflowDetail
     );
 
@@ -653,13 +655,13 @@ describe("server cache helpers", () => {
     ).toEqual(otherWorkflowDetail);
     expect(
       queryClient.getQueryData(
-        queryKeys.workflows.detail(generation + 1, workflowId)
+        queryKeys.workflows.detail({ connection_id: "account", project_id: "second" }, workflowId)
       )
     ).toEqual(otherGenerationWorkflowDetail);
   });
 
   it("removes workflows from detail and list caches", () => {
-    const generation = 2;
+    const generation = { connection_id: "account", project_id: "first" };
     const workflowId = "workflow-1";
     const workflow = createMockWorkflow({ id: workflowId });
     const otherWorkflow = createMockWorkflow({ id: "workflow-2" });
@@ -689,7 +691,7 @@ describe("server cache helpers", () => {
   });
 
   it("scopes Step and WorkflowTransition cache writes by generation", () => {
-    const generation = 31;
+    const generation = { connection_id: "account", project_id: "first" };
     const step = {
       ...createMockStep({ id: "step-1", workflow_id: "workflow-1" }),
       name: "Canonical step",
@@ -705,20 +707,21 @@ describe("server cache helpers", () => {
     };
 
     upsertStepInQueryCache(step, generation);
+    queryClient.setQueryData(queryKeys.workflowTransitions.list(generation), []);
     upsertWorkflowTransitionInQueryCache(transition, generation);
 
     expect(
       queryClient.getQueryData(queryKeys.steps.byId(generation, step.id!))
     ).toEqual(step);
     expect(
-      queryClient.getQueryData(queryKeys.steps.byId(generation + 1, step.id!))
+      queryClient.getQueryData(queryKeys.steps.byId({ connection_id: "account", project_id: "second" }, step.id!))
     ).toBeUndefined();
     expect(
       queryClient.getQueryData(queryKeys.workflowTransitions.list(generation))
     ).toEqual([transition]);
     expect(
       queryClient.getQueryData(
-        queryKeys.workflowTransitions.list(generation + 1)
+        queryKeys.workflowTransitions.list({ connection_id: "account", project_id: "second" })
       )
     ).toBeUndefined();
 
@@ -733,7 +736,7 @@ describe("server cache helpers", () => {
   });
 
   it("preserves persistence options in realtime step projections", () => {
-    const generation = 32;
+    const generation = { connection_id: "account", project_id: "first" };
     const step = createMockStep({
       id: "step-persist",
       persistence_options: { artifact: { logical_name: "result" } },
@@ -752,7 +755,7 @@ describe("server cache helpers", () => {
   });
 
   it("reconciles filtered task lists after a canonical location update", () => {
-    const generation = 6;
+    const generation = { connection_id: "account", project_id: "first" };
     const filter: TaskFilterOptions = {
       step_names: ["review"],
       levels: null,
@@ -821,7 +824,8 @@ describe("server cache helpers", () => {
 describe("unaffected filtered task queries", () => {
   it("does not publish an update when a task is absent and does not match", () => {
     queryClient.clear();
-    const key = queryKeys.tasks.list(0, {
+    const scope = { connection_id: "account", project_id: "first" };
+    const key = queryKeys.tasks.list(scope, {
       step_names: null,
       levels: ["epic"],
       tags: null,
@@ -844,7 +848,7 @@ describe("unaffected filtered task queries", () => {
     });
     upsertTaskInQueryCache(
       createMockTask({ id: "unrelated", level: "task" }),
-      0
+      scope
     );
     expect(updates).toBe(0);
     expect(queryClient.getQueryData(key)).toEqual([]);

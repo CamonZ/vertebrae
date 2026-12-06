@@ -5,7 +5,7 @@ import {
   type AssociationEntity,
 } from "../bindings";
 import { useChatStore, type ChatMessage } from "../stores/chatStore";
-import { getProjectScopeGeneration } from "../stores/projectScopedStores";
+import { getProjectScopeGeneration } from "../stores/projectSelection";
 import { cachedAssociationCandidates } from "../utils/chatAssociation/candidates";
 
 import { emptyChatAssociation } from "../utils/chatAssociation/defaultWorktree";

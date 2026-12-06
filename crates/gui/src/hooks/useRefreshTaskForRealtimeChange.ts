@@ -1,37 +1,49 @@
 import { useCallback } from "react";
-import { commands } from "../bindings";
-import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+import { commands, type ProjectScope } from "../bindings";
 import { upsertTaskInQueryCache } from "../query";
+import { retainedProject } from "../query/retainedProject";
+import { getConnectionGeneration } from "../stores/projectSelection";
 
-const taskRefreshesInFlight = new Set<string>();
+const pendingRefreshes = new Map<string, { dirty: boolean }>();
 
 export function useRefreshTaskForRealtimeChange(logPrefix: string) {
-  const projectScopeGeneration = useProjectScopeGeneration();
-
   return useCallback(
-    async (taskId: string) => {
-      const requestGeneration = projectScopeGeneration;
-      const refreshKey = `${requestGeneration}:${taskId}`;
-      if (taskRefreshesInFlight.has(refreshKey)) return;
-      taskRefreshesInFlight.add(refreshKey);
-
+    async (taskId: string, scope: ProjectScope) => {
+      const generation = getConnectionGeneration();
+      const key = JSON.stringify([
+        generation,
+        scope.connection_id,
+        scope.project_id,
+        taskId,
+      ]);
+      const pending = pendingRefreshes.get(key);
+      if (pending) {
+        pending.dirty = true;
+        return;
+      }
+      const request = { dirty: false };
+      pendingRefreshes.set(key, request);
       try {
-        const result = await commands.getTask(taskId);
-        if (requestGeneration !== getProjectScopeGeneration()) return;
-        if (result.status === "ok") {
-          upsertTaskInQueryCache(result.data, requestGeneration);
-        } else {
-          console.warn(
-            `[${logPrefix}] Failed to refresh task ${taskId.slice(0, 6)} after realtime change: ${result.error.message}`
-          );
-        }
+        do {
+          request.dirty = false;
+          const result = await commands.getTask(taskId, scope);
+          if (
+            generation !== getConnectionGeneration() ||
+            !retainedProject({ scope })
+          )
+            return;
+          if (result.status === "ok") {
+            if (!request.dirty) upsertTaskInQueryCache(result.data, scope);
+          } else {
+            console.warn(
+              `[${logPrefix}] Failed to refresh task ${taskId.slice(0, 6)} after realtime change: ${result.error.message}`
+            );
+          }
+        } while (request.dirty);
       } finally {
-        taskRefreshesInFlight.delete(refreshKey);
+        pendingRefreshes.delete(key);
       }
     },
-    [logPrefix, projectScopeGeneration]
+    [logPrefix]
   );
 }

@@ -1,5 +1,8 @@
-import { useEffect, useState } from "react";
-import { commands } from "../bindings";
+import { useQuery } from "@tanstack/react-query";
+import { queryClient } from "../query/queryClient";
+import { queryKeys } from "../query/queryKeys";
+import { useSelectedProjectScope } from "../stores/projectSelection";
+import { commands, type ProjectScope } from "../bindings";
 
 interface CurrentProject {
   /** Last segment of the project path — used for breadcrumb + avatar monogram. */
@@ -10,7 +13,15 @@ interface CurrentProject {
 
 const EMPTY: CurrentProject = { name: null, path: null };
 
-let currentProjectRequest: Promise<CurrentProject> | null = null;
+export function cacheCurrentProject(
+  scope: ProjectScope,
+  project: { slug: string; path: string }
+) {
+  queryClient.setQueryData(queryKeys.currentProject(scope), {
+    path: project.path,
+    name: project.slug,
+  });
+}
 
 async function loadCurrentProject(): Promise<CurrentProject> {
   try {
@@ -33,23 +44,16 @@ async function loadCurrentProject(): Promise<CurrentProject> {
  * one command request, while later remounts can observe project changes.
  */
 export function useCurrentProject(): CurrentProject {
-  const [state, setState] = useState<CurrentProject>(EMPTY);
-
-  useEffect(() => {
-    let cancelled = false;
-    const request = (currentProjectRequest ??= loadCurrentProject());
-    request.then((project) => {
-      if (!cancelled) setState(project);
-    });
-    request.finally(() => {
-      if (currentProjectRequest === request) currentProjectRequest = null;
-    });
-    return () => {
-      cancelled = true;
-    };
-  }, []);
-
-  return state;
+  const generation = useSelectedProjectScope();
+  const project = useQuery(
+    {
+      queryKey: queryKeys.currentProject(generation),
+      queryFn: loadCurrentProject,
+      staleTime: Infinity,
+    },
+    queryClient
+  );
+  return project.data ?? EMPTY;
 }
 
 /**
