@@ -26,6 +26,8 @@ profiles.
 
 ## Rust Tests
 
+Building the GUI or the code-scoring crate requires CMake, a C++ compiler, and libclang for bindgen. On macOS, install CMake alongside the Xcode command line tools. Debian and Ubuntu builders use `cmake` and `libclang-dev` alongside the existing build toolchain.
+
 ### Guideline enforcement
 
 The workspace's focused Clippy policy and its limits are documented in
