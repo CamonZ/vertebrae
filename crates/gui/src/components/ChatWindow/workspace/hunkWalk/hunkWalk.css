@@ -55,3 +55,10 @@
   font: 400 var(--text-meta) / 1rem var(--font-mono);
   opacity: 0.8;
 }
+
+.hunk-walk-read {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  overflow-wrap: anywhere;
+}

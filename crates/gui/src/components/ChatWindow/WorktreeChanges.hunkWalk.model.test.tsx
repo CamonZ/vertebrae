@@ -12,6 +12,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { WorktreeChanges } from "./WorktreeChanges";
 import {
   commands,
+  type ComparisonScore,
   type WorktreeChange,
   type WorktreeChanges as Changes,
 } from "../../bindings";
@@ -34,11 +35,23 @@ import { useReviewedStore } from "./workspace/hunkWalk/reviewedSteps";
  * and the keys with that cursor whenever they were with it before.
  */
 
+vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
+const model = vi.hoisted(() => ({ ready: false }));
+vi.mock("../settings/vertebraeModel/useVertebraeModel", () => ({
+  useVertebraeModel: () => ({
+    snapshot: model.ready
+      ? { status: { state: "ready", directory: "/model" } }
+      : null,
+  }),
+}));
 vi.mock("./workspace/useWorktreeWatch", () => ({
   useWorktreeWatch: vi.fn(() => null),
 }));
 vi.mock("../../bindings", () => ({
   commands: {
+    startComparisonScoring: vi
+      .fn()
+      .mockResolvedValue({ status: "ok", data: null }),
     loadWorktreeChanges: vi.fn(),
     splitCodeBlocks: vi.fn(),
     listComparisonChoices: vi
@@ -444,6 +457,7 @@ beforeEach(() => {
   }));
 });
 afterEach(() => {
+  model.ready = false;
   useChatSideColumnStore.getState().forget();
   useDocumentStore.setState({ workspaces: {} });
   useReviewedStore.setState({ marks: {}, saved: new Set() });
@@ -556,3 +570,89 @@ test("a failed cut keeps a new file as one step", async () => {
   expect(error).toHaveBeenCalled();
   error.mockRestore();
 });
+
+test.each(["diff", "hunk"] as const)(
+  "walk header tracks the score stream with %s first",
+  async (first) => {
+    model.ready = true;
+    render(<WorktreeChanges sessionId="chat" worktreePath="/worktree" />);
+    const reading = await screen.findByRole("radiogroup", {
+      name: "Read changes as",
+    });
+    fireEvent.click(within(reading).getByRole("radio", { name: "Hunk walk" }));
+    const walk = await screen.findByRole("region", { name: "Hunk walk" });
+    const button = within(walk).getByRole("button", { name: /Mark reviewed/ });
+    button.focus();
+    const channel = vi.mocked(commands.startComparisonScoring).mock
+      .lastCall![4];
+    const emit = (
+      kind: ComparisonScore["kind"],
+      line = 1,
+      path = "src/a.ts",
+      importance = "medium"
+    ) => {
+      act(() =>
+        channel.onmessage({
+          path,
+          kind,
+          line,
+          scores: {
+            gguf_sha256: "model",
+            ui_hidden_probes: ["hidden"],
+            heads:
+              kind === "diff"
+                ? {
+                    aposd_diff: {
+                      hidden: 1,
+                      s2_4_diff_adds_special_case: 0.5,
+                      weak: 0.499,
+                    },
+                  }
+                : {
+                    hunk_doing: { third: 0.1, second: 0.3, first: 0.6 },
+                    hunk_importance: {
+                      low: 0.05,
+                      medium: 0.05,
+                      high: 0.05,
+                      [importance]: 0.9,
+                    },
+                  },
+          },
+        })
+      );
+    };
+    emit("hunk", 10);
+    emit("diff", 1, "other");
+    expect(within(walk).queryByLabelText("Model’s hunk read")).toBeNull();
+    for (const kind of [first, first === "diff" ? "hunk" : "diff"] as const) {
+      emit(kind);
+      const read = within(walk).getByLabelText("Model’s hunk read");
+      if (kind === "diff" || first === "diff") {
+        expect(read).toHaveTextContent("Diff signals: adds special case");
+        expect(read).not.toHaveTextContent(/hidden|weak/);
+      } else expect(read).not.toHaveTextContent("Diff signals");
+      if (kind === "hunk" || first === "hunk") {
+        expect(read).toHaveTextContent("first (runner-up: second)");
+        expect(
+          within(read).getByLabelText("Importance: medium")
+        ).toHaveTextContent("●●○");
+      } else expect(read).not.toHaveTextContent("runner-up");
+      expect(button).toHaveFocus();
+      expect(walk).toHaveTextContent("Hunk 1 of 7");
+    }
+
+    emit("hunk", 7, "src/new.ts", "low");
+    emit("hunk", 1, "gone.txt", "high");
+    // In source order the last three steps are the two new-file pieces
+    // and a deletion. Only the second piece and the deletion were scored.
+    const expectedPips = ["●●○", null, null, null, "●○○", "●●●"];
+    for (const pips of expectedPips) {
+      fireEvent.click(within(walk).getByRole("button", { name: /Next/ }));
+      const importance = within(walk).queryByRole("img", {
+        name: /^Importance:/,
+      });
+      if (pips) expect(importance).toHaveTextContent(pips);
+      else expect(importance).toBeNull();
+    }
+  }
+);

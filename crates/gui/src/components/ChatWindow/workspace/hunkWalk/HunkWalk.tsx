@@ -7,6 +7,7 @@ import AllChangesView, {
 } from "../AllChangesView";
 import type { HunkWalk as Walk } from "./useHunkWalk";
 import type { WalkStep } from "./walkSteps";
+import { HunkRead } from "./HunkRead";
 import "./hunkWalk.css";
 
 /** The Changes diff props a step's diff shares with the line diff. */
@@ -107,6 +108,7 @@ export default function HunkWalk({
         {controls}
         {renderStepLead?.(step, index)}
         {renderStepNote?.(step)}
+        <HunkRead step={step} />
       </header>
       <div className="hunk-walk-diff changes-viewport">
         <StepDiff
