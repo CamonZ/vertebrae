@@ -12,7 +12,8 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { CodeViewDiffItem } from "@pierre/diffs/react";
 import AllChangesRenderer from "./AllChangesView";
 import { preparePatches } from "../../thread/toolChange/preparePatches";
-import type { WorktreeChange } from "../../../bindings";
+import { ComparisonScores } from "./comparisonScores";
+import type { ComparisonScore, WorktreeChange } from "../../../bindings";
 import { useChatSideColumnStore } from "../../../stores/chatSideColumnStore";
 import { buildReviewModel, type GithubReviewModel } from "./githubReview/model";
 import { anchored, at, outdated, reviewThread } from "./githubReview/fixture";
@@ -193,6 +194,7 @@ function View({
   return (
     <div ref={pane} tabIndex={-1} role="group" aria-label={label}>
       <AllChangesRenderer
+        blockLabelsOn
         files={files}
         parsedPatches={parsedPatches}
         jumpTarget={null}
@@ -409,4 +411,43 @@ describe("GitHub review threads in Changes", () => {
       null
     );
   });
+});
+
+it("keeps a scored block and its review card independently accessible across score changes", async () => {
+  pierre.redraws = true;
+  const review = model();
+  const scene = (scores: ComparisonScore[]) => (
+    <ComparisonScores.Provider value={scores}>
+      <View review={review} />
+    </ComparisonScores.Provider>
+  );
+  const score: ComparisonScore = {
+    path: PATH,
+    kind: "block",
+    line: 13,
+    end_line: 14,
+    scores: {
+      gguf_sha256: "test",
+      heads: { block_form: { assignment: 0.6 }, block_subject: { none: 1 } },
+      ui_hidden_probes: [],
+    },
+  };
+  const view = render(scene([]));
+  view.rerender(scene([score]));
+  const disclosure = () =>
+    shadow()
+      .querySelector('[data-line-index="13,1"] [data-scored-block]')
+      ?.shadowRoot?.querySelector("summary");
+  expect(disclosure()).toHaveTextContent(/^assignment$/);
+  fireEvent.click(disclosure()!);
+  expect(disclosure()!.parentElement).toHaveAttribute("open");
+  expect(marker(13)!.closest("[data-line]")).toHaveTextContent(/^line 13$/);
+  await act(async () => fireEvent.click(marker(13)!));
+  expect(cards()).toHaveLength(2);
+  expect(disclosure()).toHaveTextContent("assignment");
+  view.rerender(scene([]));
+  expect(disclosure()).toBeFalsy();
+  expect(cards()).toHaveLength(2);
+  await act(async () => fireEvent.keyDown(cards()[0], { key: "Escape" }));
+  expect(cards()).toHaveLength(1);
 });

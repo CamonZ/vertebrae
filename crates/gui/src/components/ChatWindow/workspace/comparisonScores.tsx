@@ -1,33 +1,32 @@
 import { Channel } from "@tauri-apps/api/core";
-import {
-  createContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  type ReactNode,
-} from "react";
+import { createContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   commands,
   type ComparisonScore,
   type ComparisonSnapshot,
   type WorktreeChange,
+  type Scores,
 } from "../../../bindings";
 import type { WalkStep } from "./hunkWalk/walkSteps";
 
 const EMPTY_SCORES: readonly ComparisonScore[] = [];
 export const ComparisonScores = createContext(EMPTY_SCORES);
 
-export function ComparisonScoreProvider({
-  root,
-  steps,
-  directory,
-  comparison,
-  files,
-  title,
-  activePath,
-  children,
-}: {
+export function rankedPredictions(head: Scores["heads"][string]) {
+  return Object.entries(head ?? {})
+    .filter((entry): entry is [string, number] => entry[1] !== undefined)
+    .sort((a, b) => b[1] - a[1]);
+}
+export function visibleSignals(scores: Scores | undefined, head: string) {
+  return Object.entries(scores?.heads[head] ?? {})
+    .filter(
+      ([name, p]) =>
+        p !== undefined && p >= 0.5 && !scores?.ui_hidden_probes.includes(name)
+    )
+    .map(([name]) => name);
+}
+
+interface ScoringInput {
   root: string;
   steps: readonly WalkStep[] | null;
   directory: string | null;
@@ -35,8 +34,17 @@ export function ComparisonScoreProvider({
   files: readonly WorktreeChange[];
   title: string;
   activePath: string | null;
-  children: ReactNode;
-}) {
+}
+
+export function useComparisonScores({
+  root,
+  steps,
+  directory,
+  comparison,
+  files,
+  title,
+  activePath,
+}: ScoringInput) {
   const visible = useRef(activePath);
   useEffect(() => {
     visible.current = activePath;
@@ -119,11 +127,5 @@ export function ComparisonScoreProvider({
         .catch(report);
     };
   }, [request, root, title]);
-  return (
-    <ComparisonScores.Provider
-      value={batch && batch.request === request ? batch.scores : EMPTY_SCORES}
-    >
-      {children}
-    </ComparisonScores.Provider>
-  );
+  return batch && batch.request === request ? batch.scores : EMPTY_SCORES;
 }

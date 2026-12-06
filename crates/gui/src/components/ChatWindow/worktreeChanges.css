@@ -558,6 +558,22 @@
   color: var(--color-fg-soft);
 }
 
+.changes-label-toggle {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-secondary);
+  color: var(--color-fg-soft);
+  cursor: pointer;
+}
+
+.changes-label-toggle[aria-pressed="true"] {
+  background: var(--color-bg-hover-raised);
+  color: var(--color-fg);
+}
+
 .changes-reading {
   margin-left: auto;
 }

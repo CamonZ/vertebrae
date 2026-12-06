@@ -2419,7 +2419,7 @@ export type ComparisonChoice = { label: string; endpoint: ComparisonEndpoint }
  */
 export type ComparisonEndpoint = { kind: "working_tree" } | { kind: "head" } | { kind: "ref"; value: string } | { kind: "worktree"; value: string }
 export type ComparisonRequest = { base: ComparisonEndpoint | null; target: ComparisonEndpoint; merge_base: boolean }
-export type ComparisonScore = { path: string; kind: ComparisonScoreKind; line: number; scores: Scores }
+export type ComparisonScore = { path: string; kind: ComparisonScoreKind; line: number; end_line: number; scores: Scores }
 export type ComparisonScoreKind = "hunk" | "diff" | "block" | "function" | "file"
 export type ComparisonSnapshot = { base_commit: string; selected_base_commit: string; target_commit: string; working_tree: boolean; merge_base: boolean }
 /**

@@ -1,5 +1,5 @@
 import { act, render, screen } from "@testing-library/react";
-import { useContext } from "react";
+import { useContext, type ReactNode } from "react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   commands,
@@ -7,7 +7,7 @@ import {
   type ComparisonSnapshot,
   type WorktreeChange,
 } from "../../../bindings";
-import { ComparisonScoreProvider, ComparisonScores } from "./comparisonScores";
+import { useComparisonScores, ComparisonScores } from "./comparisonScores";
 import type { WalkStep } from "./hunkWalk/walkSteps";
 
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
@@ -19,6 +19,18 @@ afterEach(() => {
   vi.clearAllMocks();
   vi.restoreAllMocks();
 });
+
+function ComparisonScoreProvider({
+  children,
+  ...input
+}: Parameters<typeof useComparisonScores>[0] & { children: ReactNode }) {
+  const scores = useComparisonScores(input);
+  return (
+    <ComparisonScores.Provider value={scores}>
+      {children}
+    </ComparisonScores.Provider>
+  );
+}
 
 function Probe() {
   return (
@@ -93,6 +105,7 @@ it("matches the selected comparison while results and job acknowledgements arriv
     const score: ComparisonScore = {
       path,
       kind: "file",
+      end_line: 1,
       line: 1,
       scores: { gguf_sha256: "model", heads: {}, ui_hidden_probes: [] },
     };

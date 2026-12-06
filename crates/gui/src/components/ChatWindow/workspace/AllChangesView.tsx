@@ -1,3 +1,5 @@
+import { blockLabels, hasBlockLabel, paintBlockLabels } from "./blockLabels";
+import { ComparisonScores } from "./comparisonScores";
 import { CHANGES_COMMANDS } from "../chatShortcuts";
 import type { SourceLocation } from "../../shared/EvidenceNavigationContext";
 import type { DiffPreferences } from "../../../utils/codeAppearance";
@@ -125,6 +127,7 @@ export interface AllChangesViewProps {
   loadSides?: LoadSides;
   symbolGraphRequest?: SymbolGraphRequest;
   onRelatedJump?(location: SourceLocation): void;
+  blockLabelsOn?: boolean;
   /** Just the code and these +/−: no semantic labels or related symbols. */
   plain?: { added: number; deleted: number };
   /**
@@ -214,6 +217,7 @@ export default function AllChangesView({
   loadSides,
   symbolGraphRequest,
   onRelatedJump,
+  blockLabelsOn = false,
   plain,
   chatChanges,
   github = null,
@@ -250,7 +254,7 @@ export default function AllChangesView({
     loadSides,
     semanticOn
   );
-  const [expanded, setExpanded] = useState<ExpandedLabel | null>(null);
+  const [selectedLabel, setExpanded] = useState<ExpandedLabel | null>(null);
   const returnFocus = useRef<ExpandedLabel | null>(null);
   const { request: requestFile, fileFor } = changeFiles;
   const semantic = useSemanticMode(changeFiles, semanticOn);
@@ -397,7 +401,18 @@ export default function AllChangesView({
   });
   const { annotationsFor, openComposer, onSelectionChange, selectedLinesFor } =
     review;
+  const scores = useContext(ComparisonScores);
+  const blocks = useMemo(
+    () => blockLabels(blockLabelsOn ? scores : [], patchesByPath, gaps.context),
+    [scores, blockLabelsOn, patchesByPath, gaps.context]
+  );
+  const expanded =
+    selectedLabel &&
+    !hasBlockLabel(blocks.get(selectedLabel.id), selectedLabel.label)
+      ? selectedLabel
+      : null;
   const gutterState = useRef({
+    blocks,
     semantic,
     related,
     itemPaths,
@@ -406,6 +421,7 @@ export default function AllChangesView({
     github,
   });
   gutterState.current = {
+    blocks,
     semantic,
     related,
     itemPaths,
@@ -434,6 +450,8 @@ export default function AllChangesView({
       );
       // Only the primary patch item receives a file's semantic coordinates.
       const file = path === item.id ? state.semantic.fileFor(path) : null;
+      const scored = state.blocks.get(item.id) ?? [];
+      paintBlockLabels(root, item.instance, scored);
       const links = linksForFile(state.related.links, path, file);
       const labels =
         file?.status === "semantic"
@@ -457,7 +475,7 @@ export default function AllChangesView({
         syncSemanticGutter(
           root,
           item.instance,
-          labels,
+          labels.filter((label) => !hasBlockLabel(scored, label)),
           active,
           (label) => {
             setExpanded((current) =>
@@ -478,7 +496,7 @@ export default function AllChangesView({
       []) {
       paintGutter(item);
     }
-  }, [semantic, related, expanded, itemPaths, paintGutter, github]);
+  }, [semantic, related, expanded, itemPaths, paintGutter, github, blocks]);
   // A view's first render can finish before Pierre lists the items it drew,
   // so `onPostRender` misses them: load what it shows once it is laid out
   // (else a view that never re-renders, like a walk's step, stays partial).
@@ -534,7 +552,8 @@ export default function AllChangesView({
           : undefined;
         const active = expanded?.id === item.id ? expanded.label : undefined;
         const annotations =
-          review && semantic.annotate(item.id, review, active);
+          review &&
+          semantic.annotate(item.id, review, active, blocks.get(item.id));
         const signature = JSON.stringify(annotations ?? []);
         const path = itemPaths.get(item.id) ?? item.id;
         const file = semantic.fileFor(path);
@@ -565,6 +584,7 @@ export default function AllChangesView({
       items,
       itemPaths,
       annotationsFor,
+      blocks,
       collapsedPaths,
       fileDiffFor,
       semantic,
@@ -852,7 +872,7 @@ export default function AllChangesView({
                 : undefined
             }
             renderAnnotation={
-              review.enabled || semanticOn || github
+              review.enabled || semanticOn || github || blocks.size > 0
                 ? (...args: CodeViewAnnotationArgs<ReviewAnnotation>) => {
                     const [annotation, , item] = args;
                     const path = itemPaths.get(item.id) ?? item.id;
