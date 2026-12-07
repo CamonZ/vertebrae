@@ -70,13 +70,13 @@
 (async_block "async" @concurrency.async)
 (await_expression "await" @concurrency.await.subject) @concurrency.await
 
-; Test code: an item after `#[test]`-like attributes (any attributes and
-; comments between), items under a `cfg` that requires `test`, and `tests`
-; modules.
+; Test code: an item after `#[test]`-like attributes (`#[tokio::test]`,
+; `#[rstest]`; any attributes and comments between), items under a `cfg`
+; that requires `test`, and `tests` modules.
 ((attribute_item (attribute (identifier) @_test)) @test.marker
-  (#eq? @_test "test"))
+  (#match? @_test "^(test|rstest)$"))
 ((attribute_item (attribute (scoped_identifier name: (identifier) @_test))) @test.marker
-  (#eq? @_test "test"))
+  (#match? @_test "^(test|rstest)$"))
 ((attribute_item
   (attribute
     (identifier) @_cfg

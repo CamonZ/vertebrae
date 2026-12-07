@@ -24,5 +24,6 @@ llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["met
 workspace = true
 
 [dev-dependencies]
+hegeltest = "0.50.3"
 tempfile = "3"
 tokio = { version = "1", features = ["macros"] }

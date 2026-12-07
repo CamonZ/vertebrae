@@ -26,6 +26,7 @@ mod facts;
 mod matching;
 pub(crate) mod profile;
 mod script;
+mod test_code;
 mod tree;
 
 use crate::Grammar;
@@ -38,17 +39,18 @@ pub use facts::{EffectKind, Fact, FactCategory, FactChange, FactKind, Facts};
 use serde::Serialize;
 use std::cell::Cell;
 use std::time::{Duration, Instant};
+pub use test_code::{test_code, TestCode};
 
 /// Identifies the engine's output format and behaviour: callers caching
 /// results by content key them with it too. Bump it whenever output for
 /// the same input changes (a query, table, or derivation edit), and update
 /// [`ENGINE_INPUTS`] with it.
-pub const ENGINE_VERSION: u32 = 3;
+pub const ENGINE_VERSION: u32 = 4;
 
 /// A digest of every query and API table the engine reads, pinned with
 /// [`ENGINE_VERSION`]: a test fails when they change without a bump.
 #[cfg(test)]
-pub(crate) const ENGINE_INPUTS: (u32, u64) = (ENGINE_VERSION, 0x4119_4238_4ea7_b0c2);
+pub(crate) const ENGINE_INPUTS: (u32, u64) = (ENGINE_VERSION, 0x5610_3b3d_9c91_eed6);
 
 /// 1-based inclusive line range.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]

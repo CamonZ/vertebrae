@@ -412,12 +412,13 @@ pub(crate) struct Captured {
     pub(crate) qualifier: Option<(Part, NodeId)>,
 }
 
-/// Captures by node (sorted by node, then role), and the subtrees that
-/// are test code.
+/// Captures by node (sorted by node, then role), the subtrees that are
+/// test code, and the `@test.marker` attributes among them.
 #[derive(Default)]
 pub(crate) struct Captures {
     pub(crate) all: Vec<Captured>,
     pub(crate) tests: Vec<NodeId>,
+    pub(crate) markers: Vec<NodeId>,
 }
 
 impl Captures {
@@ -486,7 +487,9 @@ impl Captures {
         }
         // A marker (`#[test]`) marks itself, the attributes and comments
         // after it, and the item they precede.
-        for marker in markers {
+        markers.sort_unstable();
+        markers.dedup();
+        for &marker in &markers {
             out.tests.push(marker);
             let mut next = tree.siblings(marker).1;
             while let Some(id) = next {
@@ -512,6 +515,7 @@ impl Captures {
         out.all.dedup_by_key(|c| (c.node, c.role));
         out.tests.sort_unstable();
         out.tests.dedup();
+        out.markers = markers;
         Ok(out)
     }
 

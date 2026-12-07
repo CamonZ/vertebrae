@@ -1,5 +1,13 @@
 use super::*;
-use vertebrae_syntax::semantic::{diff, Budget, SemanticOutcome};
+use vertebrae_syntax::semantic::{diff, Budget, LineSpan, SemanticOutcome};
+
+fn file_job() -> Job {
+    Source::new("src/lib.rs", "fn a() {}\n").file().unwrap()
+}
+
+fn function_job(code: &str, lines: LineSpan) -> Job {
+    Source::new("src/lib.rs", code).function(lines).unwrap()
+}
 
 #[test]
 fn prompts_preserve_source_and_semantic_hunk_fields() {
@@ -58,9 +66,7 @@ fn prompts_preserve_source_and_semantic_hunk_fields() {
 async fn absent_configuration_never_starts_worker() {
     let scorer = Scorer::default();
     assert!(matches!(
-        scorer
-            .score(None, "rust".into(), Unit::File(String::new()))
-            .await,
+        scorer.score(None, file_job()).await,
         Outcome::Unavailable(_)
     ));
     assert!(scorer.worker.lock().unwrap().is_none());
@@ -83,15 +89,7 @@ async fn queued_cancellation_and_fifty_callers() {
     *scorer.worker.lock().unwrap() = Some(Ok(Worker { sender: tx, thread }));
     let submit = || {
         let scorer = scorer.clone();
-        tokio::spawn(async move {
-            scorer
-                .score(
-                    Some("fixture".into()),
-                    String::new(),
-                    Unit::File(String::new()),
-                )
-                .await
-        })
+        tokio::spawn(async move { scorer.score(Some("fixture".into()), file_job()).await })
     };
     let held = scorer.gate.clone().acquire_owned().await.unwrap();
     let cancelled = submit();
@@ -138,7 +136,12 @@ async fn malformed_model_returns_unavailable() {
         )
         .unwrap();
         let outcome = scorer
-            .score(Some(dir.into()), "rust".into(), Unit::Block(String::new()))
+            .score(
+                Some(dir.into()),
+                Source::new("a.rs", "x\n")
+                    .block(LineSpan { start: 1, end: 1 })
+                    .unwrap(),
+            )
             .await;
         assert!(
             matches!(outcome,Outcome::Unavailable(ref why) if why.contains(reason)),
@@ -165,8 +168,10 @@ async fn scores_with_local_model_dir() {
     let score = |directory| {
         scorer.score(
             Some(directory),
-            "rust".into(),
-            Unit::Function("fn add(a: i32, b: i32) -> i32 { a + b }".into()),
+            function_job(
+                "fn add(a: i32, b: i32) -> i32 { a + b }\n",
+                LineSpan { start: 1, end: 1 },
+            ),
         )
     };
 
@@ -174,8 +179,35 @@ async fn scores_with_local_model_dir() {
         panic!("expected scores from the configured model");
     };
     assert!(!scores.gguf_sha256.is_empty());
-    assert!(scores.heads.contains_key("aposd_fn"));
-    assert!(scores.heads.contains_key("test_case_quality"));
+    assert!(scores.heads.keys().eq(["aposd_fn"]));
+    let case = function_job("#[test]\nfn adds() {}\n", LineSpan { start: 2, end: 2 });
+    let Outcome::Scored(case) = scorer.score(Some(dir.clone()), case).await else {
+        panic!("expected test case scores");
+    };
+    assert!(case.heads.keys().eq(["test_case_quality"]));
+    let tests = "import { add } from './math';\ntest('adds', () => expect(add(1, 2)).toBe(3));\n";
+    let mut paired = Source::new("src/math.test.ts", tests);
+    let snapshot: vertebrae_syntax::intelligence::MemorySnapshot = [
+        ("src/math.test.ts", tests),
+        (
+            "src/math.ts",
+            "export const add = (a: number, b: number) => a + b;\n",
+        ),
+    ]
+    .into_iter()
+    .collect();
+    paired.find_subject(
+        || Some(Box::new(snapshot)),
+        &vertebrae_syntax::intelligence::EmbeddedProvider::new(),
+        &Default::default(),
+    );
+    let Outcome::Scored(pair) = scorer
+        .score(Some(dir.clone()), paired.file().unwrap())
+        .await
+    else {
+        panic!("expected test file scores");
+    };
+    assert!(pair.heads.keys().eq(["test_quality", "test_pair_quality"]));
     assert!(!scores.ui_hidden_probes.is_empty());
 
     // A distinct path to the same files exercises a successful directory switch.

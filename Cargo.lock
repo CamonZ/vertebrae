@@ -8313,6 +8313,7 @@ name = "vertebrae-code-scoring"
 version = "0.1.0"
 dependencies = [
  "anyhow",
+ "hegeltest",
  "indexmap 2.13.0",
  "llama-cpp-2",
  "safetensors",

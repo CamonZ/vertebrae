@@ -1,4 +1,6 @@
-use super::{Scores, Unit};
+use crate::head::{Family, Head};
+use crate::route::{Job, Pass, GENERATED_THRESHOLD};
+use crate::Scores;
 use anyhow::{ensure, Context, Result};
 use llama_cpp_2::{
     context::{
@@ -13,7 +15,7 @@ use safetensors::{Dtype, SafeTensors};
 use serde::Deserialize;
 use sha2::{Digest, Sha256};
 use std::{
-    collections::{HashMap, HashSet},
+    collections::{HashMap, HashSet, VecDeque},
     fs,
     num::NonZeroU32,
     path::{Path, PathBuf},
@@ -29,24 +31,115 @@ fn fit_token_budget<T>(tokens: &mut Vec<T>) {
     }
 }
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum UnitKind {
-    Block,
-    Hunk,
-    Diff,
-    File,
-    Function,
-    TestPair,
-}
-
-struct Head {
-    name: &'static str,
-    kind: UnitKind,
+pub(crate) struct LinearHead {
+    head: Head,
     labels: Vec<String>,
     weights: Vec<f32>,
     bias: Vec<f32>,
-    softmax: bool,
 }
+
+impl LinearHead {
+    fn probabilities(&self, hidden: &[f32]) -> Result<Vec<f32>> {
+        let mut values: Vec<f32> = self
+            .weights
+            .chunks_exact(hidden.len())
+            .zip(&self.bias)
+            .map(|(row, b)| row.iter().zip(hidden).map(|(w, h)| w * h).sum::<f32>() + b)
+            .collect();
+        if self.head.spec().softmax {
+            let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
+            values.iter_mut().for_each(|v| *v = (*v - max).exp());
+            let sum: f32 = values.iter().sum();
+            values.iter_mut().for_each(|v| *v /= sum);
+        } else {
+            values
+                .iter_mut()
+                .for_each(|v| *v = 1.0 / (1.0 + (-*v).exp()));
+        }
+        ensure!(
+            values.iter().all(|v| v.is_finite()),
+            "nonfinite {} probability",
+            self.head.name()
+        );
+        Ok(values)
+    }
+}
+
+/// Recent generated-code verdicts by gate prompt: a file's units share one,
+/// and arrive together.
+#[derive(Default)]
+pub(crate) struct Gates(VecDeque<(String, bool)>);
+
+impl Gates {
+    const CAPACITY: usize = 16;
+
+    fn generated(&mut self, prompt: &str, judge: impl FnOnce() -> Result<bool>) -> Result<bool> {
+        if let Some((_, verdict)) = self.0.iter().find(|(seen, _)| seen == prompt) {
+            return Ok(*verdict);
+        }
+        let verdict = judge()?;
+        if self.0.len() == Self::CAPACITY {
+            self.0.pop_front();
+        }
+        self.0.push_back((prompt.to_owned(), verdict));
+        Ok(verdict)
+    }
+}
+
+type HeadScores = indexmap::IndexMap<String, indexmap::IndexMap<String, f32>>;
+
+/// Run `job`'s passes: embed each prompt some loaded head reads, and no
+/// other. Design heads are dropped when the job's gate finds generated code.
+pub(crate) fn run(
+    heads: &[LinearHead],
+    job: &Job,
+    gates: &mut Gates,
+    embed: &mut dyn FnMut(&str) -> Result<Vec<f32>>,
+) -> Result<HeadScores> {
+    fn reads<'a>(heads: &'a [LinearHead], pass: &'a Pass) -> impl Iterator<Item = &'a LinearHead> {
+        heads
+            .iter()
+            .filter(|loaded| pass.heads.contains(&loaded.head))
+    }
+    let design = job
+        .passes()
+        .iter()
+        .any(|pass| reads(heads, pass).any(|loaded| loaded.head.family() == Family::Design));
+    let generated = match job.gate() {
+        Some(prompt) if design => gates.generated(prompt, || {
+            let Some(flags) = heads.iter().find(|loaded| loaded.head == Head::BlockFlags) else {
+                return Ok(false);
+            };
+            let probabilities = flags.probabilities(&embed(prompt)?)?;
+            Ok(flags
+                .labels
+                .iter()
+                .zip(probabilities)
+                .any(|(label, p)| label == "generated" && p >= GENERATED_THRESHOLD))
+        })?,
+        _ => false,
+    };
+
+    let mut scores = HeadScores::new();
+    for pass in job.passes() {
+        let read: Vec<_> = reads(heads, pass)
+            .filter(|loaded| !(generated && loaded.head.family() == Family::Design))
+            .collect();
+        if read.is_empty() {
+            continue;
+        }
+        let hidden = embed(&pass.prompt)?;
+        for loaded in read {
+            let probabilities = loaded.probabilities(&hidden)?;
+            scores.insert(
+                loaded.head.name().into(),
+                loaded.labels.iter().cloned().zip(probabilities).collect(),
+            );
+        }
+    }
+    Ok(scores)
+}
+
 #[derive(Deserialize)]
 struct Manifest {
     hidden_size: usize,
@@ -57,7 +150,7 @@ struct Manifest {
 
 struct LoadedHeads {
     hidden_size: usize,
-    heads: Vec<Head>,
+    heads: Vec<LinearHead>,
     ui_hidden_probes: Vec<String>,
 }
 
@@ -90,72 +183,10 @@ fn heads(dir: &Path) -> Result<LoadedHeads> {
     let bytes = fs::read(dir.join("heads.safetensors"))?;
     let tensors = SafeTensors::deserialize(&bytes)?;
     let mut heads = Vec::new();
-    for (name, key, kind, softmax, required) in [
-        ("block_form", "form", UnitKind::Block, true, true),
-        ("block_subject", "subject", UnitKind::Block, true, true),
-        ("block_flags", "block_flags", UnitKind::Block, false, true),
-        ("hunk_doing", "doing", UnitKind::Hunk, true, true),
-        ("hunk_importance", "importance", UnitKind::Hunk, true, true),
-        ("aposd_diff", "diff_probes", UnitKind::Diff, false, true),
-        ("aposd_file", "file_probes", UnitKind::File, false, true),
-        ("aposd_fn", "fn_probes", UnitKind::Function, false, true),
-        (
-            "test_quality",
-            "test_quality_probes",
-            UnitKind::File,
-            false,
-            false,
-        ),
-        (
-            "concurrency_and_actors",
-            "concurrency_probes",
-            UnitKind::File,
-            false,
-            false,
-        ),
-        (
-            "resilience_and_observability",
-            "resilience_probes",
-            UnitKind::File,
-            false,
-            false,
-        ),
-        (
-            "type_and_domain",
-            "type_domain_probes",
-            UnitKind::File,
-            false,
-            false,
-        ),
-        (
-            "architecture_and_ddd",
-            "architecture_ddd_probes",
-            UnitKind::File,
-            false,
-            false,
-        ),
-        (
-            "distributed_and_otp",
-            "distributed_otp_probes",
-            UnitKind::File,
-            false,
-            false,
-        ),
-        (
-            "test_case_quality",
-            "test_case_quality_probes",
-            UnitKind::Function,
-            false,
-            false,
-        ),
-        (
-            "test_pair_quality",
-            "test_pair_quality_probes",
-            UnitKind::TestPair,
-            false,
-            false,
-        ),
-    ] {
+    for head in Head::ALL {
+        let spec = head.spec();
+        let (name, key) = (spec.name, spec.key);
+        let required = spec.required;
         let Some(labels) = manifest.meta.remove(key) else {
             ensure!(!required, "missing {key} labels");
             continue;
@@ -176,13 +207,11 @@ fn heads(dir: &Path) -> Result<LoadedHeads> {
                 .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
                 .collect())
         };
-        heads.push(Head {
-            name,
-            kind,
+        heads.push(LinearHead {
+            head,
             labels,
             weights: read("weight", &[n, width])?,
             bias: read("bias", &[n])?,
-            softmax,
         });
     }
     Ok(LoadedHeads {
@@ -196,7 +225,7 @@ pub(crate) struct Model {
     backbone: LlamaModel,
     backend: LlamaBackend,
     hidden_size: usize,
-    heads: Vec<Head>,
+    heads: Vec<LinearHead>,
     ui_hidden_probes: Vec<String>,
     digest: String,
 }
@@ -280,52 +309,15 @@ impl Model {
         self.decode(ctx, prompt)
     }
 
-    pub fn score(&self, ctx: &mut LlamaContext<'_>, lang: &str, unit: &Unit) -> Result<Scores> {
-        let hidden = self.embed(ctx, &unit.prompt(lang))?;
-        self.probe(unit, hidden)
-    }
-
-    fn probe(&self, unit: &Unit, hidden: &[f32]) -> Result<Scores> {
-        let kind = match unit {
-            Unit::Block(_) => UnitKind::Block,
-            Unit::Hunk { .. } => UnitKind::Hunk,
-            Unit::Diff { .. } => UnitKind::Diff,
-            Unit::File(_) => UnitKind::File,
-            Unit::Function(_) => UnitKind::Function,
-            Unit::TestPair { .. } => UnitKind::TestPair,
-        };
-
-        let mut heads = indexmap::IndexMap::new();
-        for head in self.heads.iter().filter(|head| head.kind == kind) {
-            let mut values: Vec<f32> = head
-                .weights
-                .chunks_exact(self.hidden_size)
-                .zip(&head.bias)
-                .map(|(row, b)| row.iter().zip(hidden).map(|(w, h)| w * h).sum::<f32>() + b)
-                .collect();
-
-            if head.softmax {
-                let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
-                values.iter_mut().for_each(|v| *v = (*v - max).exp());
-                let sum: f32 = values.iter().sum();
-                values.iter_mut().for_each(|v| *v /= sum);
-            } else {
-                values
-                    .iter_mut()
-                    .for_each(|v| *v = 1.0 / (1.0 + (-*v).exp()));
-            }
-
-            ensure!(
-                values.iter().all(|v| v.is_finite()),
-                "nonfinite {} probability",
-                head.name
-            );
-            heads.insert(
-                head.name.into(),
-                head.labels.iter().cloned().zip(values).collect(),
-            );
-        }
-
+    pub fn score(
+        &self,
+        ctx: &mut LlamaContext<'_>,
+        job: &Job,
+        gates: &mut Gates,
+    ) -> Result<Scores> {
+        let heads = run(&self.heads, job, gates, &mut |prompt| {
+            self.embed(ctx, prompt).map(<[f32]>::to_vec)
+        })?;
         Ok(Scores {
             gguf_sha256: self.digest.clone(),
             heads,
@@ -337,6 +329,24 @@ impl Model {
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
+    use crate::Unit;
+
+    impl Model {
+        /// Every head of the unit's kind, unrouted.
+        fn probe(&self, unit: &Unit, hidden: &[f32]) -> Result<HeadScores> {
+            self.heads
+                .iter()
+                .filter(|loaded| loaded.head.spec().kind == unit.kind())
+                .map(|loaded| {
+                    let values = loaded.probabilities(hidden)?;
+                    Ok((
+                        loaded.head.name().to_owned(),
+                        loaded.labels.iter().cloned().zip(values).collect(),
+                    ))
+                })
+                .collect()
+        }
+    }
 
     pub(crate) fn scores_against_fresh_contexts(dir: &Path) {
         let model = Model::load(dir).unwrap();
@@ -373,20 +383,122 @@ pub(super) mod tests {
             }
 
             let actual = model.probe(unit, hidden).unwrap();
-            assert_eq!(actual.gguf_sha256, expected.gguf_sha256);
-            assert_eq!(actual.ui_hidden_probes, expected.ui_hidden_probes);
-            assert!(!expected.heads.is_empty());
-            assert!(actual.heads.keys().eq(expected.heads.keys()));
-            for (head, probes) in &expected.heads {
-                assert!(actual.heads[head].keys().eq(probes.keys()));
+            assert!(!expected.is_empty());
+            assert!(actual.keys().eq(expected.keys()));
+            for (head, probes) in expected {
+                assert!(actual[head].keys().eq(probes.keys()));
                 for (probe, expected) in probes {
-                    let actual = actual.heads[head][probe];
+                    let actual = actual[head][probe];
                     assert!(
                         (actual - expected).abs() <= 1e-5,
                         "{head}/{probe}: {actual} != {expected} for input {index}"
                     );
                 }
             }
+        }
+    }
+
+    /// Fake heads of width one: `block_flags`' `generated` label is certain
+    /// or impossible by its bias, so the oracle knows the gate's verdict.
+    fn fake_heads(loaded: &[Head], generated: bool) -> Vec<LinearHead> {
+        loaded
+            .iter()
+            .map(|&head| {
+                let labels: Vec<String> = match head {
+                    Head::BlockFlags => vec!["generated".into(), "example".into()],
+                    _ => vec!["a".into(), "b".into()],
+                };
+                let bias = match (head, generated) {
+                    (Head::BlockFlags, true) => vec![20.0, -20.0],
+                    (Head::BlockFlags, false) => vec![-20.0, -20.0],
+                    _ => vec![0.0, 0.0],
+                };
+                LinearHead {
+                    head,
+                    weights: vec![0.0; labels.len()],
+                    labels,
+                    bias,
+                }
+            })
+            .collect()
+    }
+
+    #[hegel::test]
+    fn runs_only_passes_a_loaded_head_reads(tc: hegel::TestCase) {
+        use crate::Source;
+        use hegel::generators as gs;
+        use vertebrae_syntax::semantic::LineSpan;
+
+        // Required heads are always loaded; each optional one may be absent.
+        let loaded: Vec<Head> = Head::ALL
+            .into_iter()
+            .filter(|head| head.spec().required || tc.draw(gs::booleans()))
+            .collect();
+        let generated = tc.draw(gs::booleans());
+        let heads = fake_heads(&loaded, generated);
+        let text = "fn run() { spawn(work()); }\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn runs() {}\n}\n";
+        let source = Source::new("src/run.rs", text);
+        let span = |n| LineSpan { start: n, end: n };
+        let jobs: Vec<Job> = [
+            source.file(),
+            source.diff("+".into()),
+            source.function(span(1)),
+            source.function(span(5)),
+            source.block(span(1)),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        let job = &jobs[tc.draw(gs::integers::<usize>().max_value(jobs.len() - 1))];
+
+        let mut gates = Gates::default();
+        for round in 0..2 {
+            let mut prompts = Vec::new();
+            let scores = run(&heads, job, &mut gates, &mut |prompt| {
+                prompts.push(prompt.to_owned());
+                Ok(vec![1.0])
+            })
+            .unwrap();
+
+            let routed: Vec<(&Pass, Vec<Head>)> = job
+                .passes()
+                .iter()
+                .map(|pass| {
+                    let read = pass
+                        .heads
+                        .iter()
+                        .copied()
+                        .filter(|head| loaded.contains(head))
+                        .collect();
+                    (pass, read)
+                })
+                .collect();
+            let design = routed
+                .iter()
+                .flat_map(|(_, read)| read)
+                .any(|head| head.family() == Family::Design);
+            let kept = |head: &Head| !(generated && head.family() == Family::Design);
+            let expected: Vec<&str> = routed
+                .iter()
+                .flat_map(|(_, read)| {
+                    read.iter()
+                        .filter(|head| kept(head))
+                        .map(|head| head.name())
+                })
+                .collect();
+            assert!(scores
+                .keys()
+                .map(String::as_str)
+                .eq(expected.iter().copied()));
+
+            // The gate embeds once per file, then answers from memory.
+            let gate = job.gate().filter(|_| design && round == 0).into_iter();
+            let read = routed
+                .iter()
+                .filter(|(_, read)| read.iter().any(kept))
+                .map(|(pass, _)| pass.prompt.as_str());
+            let expected: Vec<&str> = gate.chain(read).collect();
+            assert_eq!(prompts, expected);
         }
     }
 
