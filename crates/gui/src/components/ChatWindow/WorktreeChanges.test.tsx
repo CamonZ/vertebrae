@@ -60,18 +60,13 @@ vi.mock("./workspace/AllChangesView", () => ({
     diffStyle,
     onExit,
     loadSides,
-    symbolGraphRequest,
   }: AllChangesViewProps) {
     const [folded, setFolded] = useState(false);
     // Stand-in for the cursor resting on collapsed lines.
     const [onGap, setOnGap] = useState(false);
     const [contents, setContents] = useState("");
     return (
-      <div
-        data-testid="all-diffs"
-        data-layout={diffStyle}
-        data-symbols={String(!!symbolGraphRequest)}
-      >
+      <div data-testid="all-diffs" data-layout={diffStyle}>
         <button type="button" onClick={() => void loadSides?.(files[0], true)}>
           Load semantic
         </button>
@@ -1576,11 +1571,6 @@ it("always shows the line diff with semantic data, without a mode switch", async
   render(<WorktreeChanges sessionId="chat" worktreePath="/worktree" />);
   await screen.findByLabelText("Diff for src/app.ts");
   expect(screen.queryByRole("group", { name: "Diff mode" })).toBeNull();
-  expect(screen.getByTestId("all-diffs")).toHaveAttribute(
-    "data-symbols",
-    "true"
-  );
-
   const region = screen.getByRole("region", { name: "Worktree changes" });
   openPaletteAt(region);
   const labels = changesEntries().map((item) => item.label);

@@ -1,5 +1,5 @@
 /* Heuristic review signals: one chip look on every Changes surface. The mark
-   carries the confidence band by shape (ring: moderate, dot: strong); colour
+   carries the signal's strength by shape (ring: moderate, dot: strong); colour
    only reinforces a strong signal. */
 .signal-chips {
   display: inline-flex;
@@ -13,13 +13,14 @@
   display: inline-flex;
   align-items: center;
   gap: 5px;
+  min-height: 24px;
   max-width: 100%;
-  padding: 0 7px;
+  padding: 2px 8px;
   border: 1px dashed var(--color-line-strong);
   border-radius: var(--radius-full);
   background: transparent;
   color: var(--color-fg-mute);
-  font: 400 var(--text-meta) / 1.5 var(--font-sans);
+  font: 400 var(--text-meta) / 1.4 var(--font-sans);
   white-space: nowrap;
   cursor: pointer;
 
@@ -83,8 +84,59 @@
   }
 
   & ul {
-    padding-inline-start: 1.1em;
+    padding-inline-start: 1.2em;
+    list-style: disc outside;
   }
+
+  & section {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+  }
+
+  /* The list of a scope's signals: rows, not bullets. */
+  & ul.signal-list {
+    padding: 0;
+    list-style: none;
+  }
+}
+
+.signal-list-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 3px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--color-fg);
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    background: var(--color-bg-hover-raised);
+  }
+
+  &[data-band="strong"] > .signal-chip-mark {
+    color: var(--color-warn-fg);
+  }
+
+  &[data-band="moderate"] > .signal-chip-mark {
+    color: var(--color-fg-mute);
+  }
+}
+
+.signal-list-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 2px 0 6px 6px;
+  padding-inline-start: 11px;
+  border-inline-start: 1px solid var(--color-line-strong);
+  color: var(--color-fg-soft);
 }
 
 .signal-hint-title {
@@ -115,5 +167,76 @@
   &:hover {
     border-color: var(--color-accent);
     color: var(--color-accent);
+  }
+}
+
+/* Names the scope a group of signals applies to: file, change, function or block. */
+.signal-scope {
+  color: var(--color-fg-mute);
+  font: 400 var(--text-meta) / 1.5 var(--font-sans);
+  white-space: nowrap;
+}
+
+/* A count of the signals without a chip; it opens them as a list. */
+.signal-chip-more {
+  border-color: transparent;
+  padding-inline: 4px;
+  text-decoration: underline dotted;
+  text-underline-offset: 3px;
+  font-variant-numeric: tabular-nums;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    border-color: var(--color-line-strong);
+  }
+}
+
+/* A function's name in its signal row. */
+.signal-scope code {
+  color: var(--color-fg-soft);
+  font: 400 var(--text-meta) / 1.5 var(--font-mono);
+}
+
+/* File and change signals sit on their own sub-row so the file path never crushes. */
+.signal-header-row {
+  display: flex;
+  flex-basis: 100%;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 12px;
+  padding-top: 2px;
+}
+
+/* A descriptor of the hunk, quieter than the story's own words above it. */
+.hunk-read-doing {
+  color: var(--color-fg-soft);
+}
+
+.hunk-read-fact {
+  display: inline-flex;
+  gap: 4px;
+  color: var(--color-fg-soft);
+}
+
+.hunk-read-fact-label {
+  color: var(--color-fg-mute);
+}
+
+.hunk-read-importance {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  color: var(--color-fg-mute);
+}
+
+.hunk-read-dots {
+  letter-spacing: 0.06em;
+
+  [data-importance="medium"] > & {
+    color: var(--color-fg);
+  }
+
+  [data-importance="high"] > & {
+    color: var(--color-warn-fg);
   }
 }

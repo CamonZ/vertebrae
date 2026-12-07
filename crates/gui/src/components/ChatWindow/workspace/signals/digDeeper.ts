@@ -12,10 +12,10 @@ import { worktreeHome } from "../../../thread/toolChange/diffComments";
 import type { FilePatch } from "../../../thread/toolChange/diffLineMapper";
 import { SCOPE_NAMES, type ReviewEntry } from "./probeCatalog";
 
-/** New-file lines a signal covers. */
+/** New-file lines a signal covers; omit `end` for the whole file. */
 export interface SignalScope {
   start: number;
-  end: number;
+  end?: number;
 }
 
 /**
@@ -31,7 +31,7 @@ export function signalLines(
     const lines = hunk.rows.flatMap((row) =>
       row.newLine !== null &&
       row.newLine >= scope.start &&
-      row.newLine <= scope.end
+      (scope.end === undefined || row.newLine <= scope.end)
         ? [row.newLine]
         : []
     );
@@ -45,13 +45,16 @@ export function signalLines(
   return null;
 }
 
-const percent = (value: number) => Math.round(value * 100) + "%";
-
 /** What Dig deeper asks the discussion model about a signal. */
 export function signalQuestion(entry: ReviewEntry, signal: Signal): string {
   const { probe, scope } = entry;
   return [
-    `A quick heuristic classifier flagged “${probe.label}” for this ${SCOPE_NAMES[scope]} (${signal.band} confidence, ${percent(signal.confidence)}). It is a fast estimate, not a verdict.`,
+    `A quick heuristic classifier flagged “${probe.label}” for this ${SCOPE_NAMES[scope]} (a ${signal.band} signal). It is a fast estimate, not a verdict.`,
+    ...(scope === "file" || scope === "diff"
+      ? [
+          `The signal is about ${scope === "file" ? "the whole file" : "the file's whole change"}, not only the lines this discussion is anchored to: read the rest of the file before judging.`,
+        ]
+      : []),
     `What it means: ${probe.meaning}`,
     "Verify it against the code in context:",
     ...probe.review.verify.map((check) => `- ${check}`),

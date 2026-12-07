@@ -1,9 +1,9 @@
-import { expect, it } from "vitest";
+import { it } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { ComparisonScore, Signal } from "../../../bindings";
 import { parsePatch } from "../../thread/toolChange/diffLineMapper";
-import { paintBlockLabels, scoredScopes } from "./blockLabels";
+import { scoredScopes } from "./scopeSignals";
 
 function check(condition: boolean, message: string): void {
   if (!condition) throw new Error(message);
@@ -95,7 +95,7 @@ it("places each scored scope once, on its first shown line, in any arrival order
     }
 
     const result = scoredScopes(arrival, patchShowing(shown), () => undefined);
-    const { labels = [], signals = [] } = result.get("a") ?? {};
+    const signals = result.get("a") ?? [];
 
     // Reference: the first shown line inside a unit, if any.
     const anchor = (score: ComparisonScore) => {
@@ -133,58 +133,4 @@ it("places each scored scope once, on its first shown line, in any arrival order
       ),
       "signal rows are not in source order with functions first"
     );
-
-    const shownBlocks = blocks.flatMap((block, i) =>
-      anchor(units[i + 1]) === undefined ? [] : [{ ...block, i }]
-    );
-    check(labels.length === shownBlocks.length, "a shown block lacks a label");
-    // Blocks may share a range, so a label need only agree with one of them.
-    const agrees = (
-      label: (typeof labels)[number],
-      block: (typeof shownBlocks)[number]
-    ) => {
-      const subject = block.i % 2 ? undefined : block.subject;
-      return (
-        units[block.i + 1].line === label.start &&
-        units[block.i + 1].end_line === label.end &&
-        label.title.startsWith("checks") &&
-        label.title.includes("(guess)") === block.form < 0.5 &&
-        label.title.includes("web serving") ===
-          (subject !== undefined && subject >= 0.35)
-      );
-    };
-    for (const label of labels) {
-      check(
-        shownBlocks.some((block) => agrees(label, block)),
-        `label ${label.title} agrees with no block's descriptors`
-      );
-      check(
-        !/generated|edge-case/.test(label.title + label.detail),
-        "a review signal leaked into an orientation label"
-      );
-    }
   }));
-
-it("reconciles painted labels with recycled rows", () => {
-  const { labels } = scoredScopes(
-    [unit("block", 1, 4, { block_form: { checks: 0.75 } }, [])],
-    patchShowing(2),
-    () => undefined
-  ).get("a")!;
-  expect(labels).toHaveLength(1);
-  const root = document.createElement("div").attachShadow({ mode: "open" });
-  root.innerHTML =
-    '<div data-code data-unified><div data-content><div data-line-index="0,0"><button>Review thread</button>source</div></div></div>';
-  const diff = { getLineIndex: () => [0, 0] };
-  paintBlockLabels(root, diff, labels);
-  const host = root.querySelector("[data-scored-block]")!;
-  const disclosure = host.shadowRoot!.querySelector("details")!;
-  disclosure.open = true;
-  paintBlockLabels(root, diff, labels);
-  expect(root.querySelectorAll("[data-scored-block]")).toHaveLength(1);
-  expect(host.shadowRoot!.querySelector("details")).toBe(disclosure);
-  expect(disclosure.open).toBe(true);
-  expect(host.nextElementSibling?.textContent).toBe("Review thread");
-  paintBlockLabels(root, diff, []);
-  expect(root.textContent).toBe("Review threadsource");
-});

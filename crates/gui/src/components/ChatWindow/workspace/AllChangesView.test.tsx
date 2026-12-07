@@ -412,11 +412,47 @@ it("matches the navigation model across generated jump, fold, refresh and reopen
     { testCases: 60 }
   ));
 
+it("tags header signals with the scope they apply to: the file or its change", () => {
+  const unit = (
+    kind: "file" | "diff",
+    head: string,
+    probe: string
+  ): ComparisonScore => ({
+    kind,
+    path: "a.ts",
+    line: 1,
+    end_line: 1,
+    scores: { gguf_sha256: "model", ui_hidden_probes: [], heads: {} },
+    signals: [{ head, probe, confidence: 0.9, band: "strong" }],
+  });
+  render(
+    <ComparisonScores.Provider
+      value={[
+        unit(
+          "file",
+          "aposd_file",
+          "s4_4_interface_small_relative_to_functionality"
+        ),
+        unit("diff", "aposd_diff", "s2_4_diff_adds_special_case"),
+      ]}
+    >
+      <AllChangesView files={files} jumpTarget={null} onOpen={vi.fn()} />
+    </ComparisonScores.Provider>
+  );
+  expect(
+    screen.getByRole("group", { name: "Whole file signals" }).firstElementChild
+  ).toHaveTextContent(/^Whole file$/);
+  expect(
+    screen.getByRole("group", { name: "Change signals" }).firstElementChild
+  ).toHaveTextContent(/^This change$/);
+});
+
 it("shows a file's fired signals as chips in its header as scores arrive", () => {
   const view = render(
     <AllChangesView files={files} jumpTarget={null} onOpen={vi.fn()} />
   );
-  const group = () => screen.queryByRole("group", { name: "File signals" });
+  const group = () =>
+    screen.queryByRole("group", { name: "Whole file signals" });
   expect(group()).toBeNull();
   const score = (signals: ComparisonScore["signals"]): ComparisonScore => ({
     kind: "file",

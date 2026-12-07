@@ -3,7 +3,6 @@ import { isEditableShortcutTarget } from "../../../utils/keyboard";
 import { DIFF_CURSOR_HOST_ATTRIBUTE } from "../../thread/toolChange/diffCursor";
 import {
   CHANGED_FILE_LIST_KEYS,
-  CHANGES_LABELS_KEY,
   CHANGES_REVIEW_KEY,
   CHANGES_THREAD_STEP_CODES,
   CHANGES_VIEWED_KEY,
@@ -22,7 +21,6 @@ export interface ChangesKeyActions {
   fileList: HTMLElement | null;
   /** v: toggle the active file's viewed mark; null without a file. */
   toggleViewed: (() => void) | null;
-  toggleLabels?: (() => void) | null;
   /** r: open or close the Review rail; null without a linked PR. */
   toggleReview: (() => void) | null;
   /** [ and ]: the previous or next GitHub thread, from the focused one. */
@@ -129,10 +127,6 @@ export function handleChangesKeyDown(
     return;
   }
   if (event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
-  if (event.key === CHANGES_LABELS_KEY && actions.toggleLabels) {
-    handled(actions.toggleLabels);
-    return;
-  }
   if (walk && event.key === CHANGES_VIEWED_KEY) {
     handled(walk.toggleReviewed);
     return;

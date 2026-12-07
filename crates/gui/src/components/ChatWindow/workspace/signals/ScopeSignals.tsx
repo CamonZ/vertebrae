@@ -1,6 +1,7 @@
+import type { ReactNode } from "react";
 import type { Signal } from "../../../../bindings";
 import type { FilePatch } from "../../../thread/toolChange/diffLineMapper";
-import type { ScopeSignals } from "../blockLabels";
+import type { ScopeSignals } from "../scopeSignals";
 import { useDigDeeper, type SignalScope } from "./digDeeper";
 import { SignalChips } from "./SignalChip";
 
@@ -13,15 +14,27 @@ export function ScopedSignalChips({
   scope,
   file,
   label,
+  tag,
+  moderateVisible,
 }: {
   signals: readonly Signal[];
   scope: SignalScope;
   file: FilePatch | undefined;
   label: string;
+  /** Visible name of the scope the signals apply to. */
+  tag?: ReactNode;
+  /** How many moderate signals get a chip; the rest are listed from a count. */
+  moderateVisible?: number;
 }) {
   const digDeeper = useDigDeeper(file, scope);
   return (
-    <SignalChips signals={signals} label={label} onDigDeeper={digDeeper} />
+    <SignalChips
+      signals={signals}
+      label={label}
+      tag={tag}
+      moderateVisible={moderateVisible}
+      onDigDeeper={digDeeper}
+    />
   );
 }
 
@@ -62,14 +75,20 @@ function ScopeSignalRow({
   const title = SCOPE_TITLES[scope.scope];
   return (
     <div className="signal-row" data-signal-scope={scope.scope}>
-      <span>
-        {title} {scope.start}–{scope.end}
-      </span>
       <ScopedSignalChips
         signals={scope.signals}
         scope={scope}
         file={file}
         label={`${title} signals`}
+        tag={
+          scope.name ? (
+            <>
+              {title} <code>{scope.name}</code>
+            </>
+          ) : (
+            `${title} ${scope.start}–${scope.end}`
+          )
+        }
       />
     </div>
   );

@@ -108,7 +108,12 @@ export default function HunkWalk({
         {controls}
         {renderStepLead?.(step, index)}
         {renderStepNote?.(step)}
-        <HunkRead step={step} />
+        <HunkRead
+          step={step}
+          opensFile={
+            steps.findIndex((other) => other.path === step.path) === index
+          }
+        />
       </header>
       <div className="hunk-walk-diff changes-viewport">
         <StepDiff
@@ -129,13 +134,10 @@ export default function HunkWalk({
           ← Previous <Keys>⌥↑</Keys>
         </Button>
         <div className="hunk-walk-progress">
-          {step.piece && (
-            <p className="hunk-walk-meta">
-              Piece {step.piece.index} of {step.piece.count} of a new file
-            </p>
-          )}
           <p role="status" className="hunk-walk-position">
             Hunk {index + 1} of {steps.length} · {reviewed.size} reviewed
+            {step.piece &&
+              ` · piece ${step.piece.index} of ${step.piece.count} of a new file`}
           </p>
           <Button
             size="sm"

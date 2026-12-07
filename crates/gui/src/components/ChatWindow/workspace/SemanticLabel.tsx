@@ -233,7 +233,8 @@ export function FormattingBadge({
 
 /**
  * The file header's count of declarations added, removed, renamed and
- * moved, e.g. `2 added · 1 renamed`; each one is listed in the tooltip.
+ * moved, e.g. `declarations: 2 added · 1 renamed`; each one is listed in
+ * the tooltip.
  */
 export function DeclarationCounts({
   summary,
@@ -249,7 +250,7 @@ export function DeclarationCounts({
       title={detail}
       aria-label={`Declarations: ${detail}`}
     >
-      {counts}
+      declarations: {counts}
     </span>
   );
 }

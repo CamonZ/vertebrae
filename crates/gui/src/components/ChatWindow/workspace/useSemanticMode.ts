@@ -1,10 +1,10 @@
 import { useCallback, useMemo } from "react";
 import type { ReviewDiffAnnotation } from "../../../hooks/useDiffComments";
 import type { ReviewAnnotation } from "../../thread/toolChange/DiffCommentThread";
-import type { DiffSide, SemanticHunks, SemanticLabel } from "./semanticHunks";
+import type { SemanticHunks } from "./semanticHunks";
 import type { ChangeFiles, SemanticFile } from "./useChangeFiles";
 
-/** Annotation metadata for a line that carries only a semantic label. */
+/** Annotation metadata for a line that carries only a signal row. */
 const LABEL_ONLY: ReviewAnnotation = {
   commentIds: [],
   draft: false,
@@ -18,18 +18,10 @@ export interface SemanticMode {
   viewFor(path: string): SemanticHunks | undefined;
   /** `off`, `pending` until the file's result (and its labels) arrive, or `ready`. */
   status(path: string): "off" | "pending" | "ready";
-  labelAt(
-    path: string,
-    side: DiffSide,
-    lineNumber: number
-  ): SemanticLabel | undefined;
-  /**
-   * Review annotations plus the expanded semantic label, when present.
-   */
+  /** Review annotations plus a slot for each scope's signal row. */
   annotate(
     path: string,
     review: ReviewDiffAnnotation[],
-    expanded: SemanticLabel | undefined,
     blocks?: readonly { anchor: number }[]
   ): ReviewDiffAnnotation[];
 }
@@ -52,43 +44,33 @@ export function useSemanticMode(files: ChangeFiles, on: boolean): SemanticMode {
     (path: string) => (!on ? "off" : fileFor(path) ? "ready" : "pending"),
     [on, fileFor]
   );
-  const labelAt = useCallback(
-    (path: string, side: DiffSide, lineNumber: number) =>
-      viewFor(path)?.labels.find(
-        (label) => label.side === side && label.lineNumber === lineNumber
-      ),
-    [viewFor]
-  );
   const annotate = useCallback(
     (
-      path: string,
+      _path: string,
       review: ReviewDiffAnnotation[],
-      expanded: SemanticLabel | undefined,
       blocks: readonly { anchor: number }[] = []
     ) => {
-      const active =
-        expanded && viewFor(path)?.labels.includes(expanded)
-          ? expanded
-          : undefined;
-      if (!active && !blocks.length) return review;
+      if (!blocks.length) return review;
       // One slot per side and line keeps review threads anchored and tells
-      // Pierre to measure the taller code rows carrying block headings.
+      // Pierre to measure the taller code rows carrying signal rows.
       const slots = new Set(review.map((a) => a.side + ":" + a.lineNumber));
       const annotations = [...review];
-      const add = (side: DiffSide, lineNumber: number) => {
-        const key = side + ":" + lineNumber;
-        if (slots.has(key)) return;
+      for (const block of blocks) {
+        const key = "additions:" + block.anchor;
+        if (slots.has(key)) continue;
         slots.add(key);
-        annotations.push({ side, lineNumber, metadata: LABEL_ONLY });
-      };
-      if (active) add(active.side, active.lineNumber);
-      for (const block of blocks) add("additions", block.anchor);
+        annotations.push({
+          side: "additions",
+          lineNumber: block.anchor,
+          metadata: LABEL_ONLY,
+        });
+      }
       return annotations;
     },
-    [viewFor]
+    []
   );
   return useMemo(
-    () => ({ on, fileFor, viewFor, status, labelAt, annotate }),
-    [on, fileFor, viewFor, status, labelAt, annotate]
+    () => ({ on, fileFor, viewFor, status, annotate }),
+    [on, fileFor, viewFor, status, annotate]
   );
 }

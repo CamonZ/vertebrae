@@ -38,9 +38,8 @@ export const COMMENTED_LINES_CSS = `
   background-position: right top;
   background-size: var(--review-comment-bar) 100%;
 }
-/* A speech-bubble glyph in the reserved left slot (the one the semantic
-   indicator uses), so it never touches the digits and is not a circle. A row
-   that already carries a semantic indicator keeps only the bar and tint. */
+/* A speech-bubble glyph in the reserved left slot, so it never touches the
+   digits and is not a circle. */
 [data-column-number][${COMMENT_END_ATTRIBUTE}]::after {
   content: "";
   position: absolute;
@@ -53,9 +52,6 @@ export const COMMENTED_LINES_CSS = `
   -webkit-mask: ${COMMENT_GLYPH} center / contain no-repeat;
   mask: ${COMMENT_GLYPH} center / contain no-repeat;
   pointer-events: none;
-}
-[data-column-number][${COMMENT_END_ATTRIBUTE}]:has([data-semantic-indicator])::after {
-  display: none;
 }
 [${COMMENTED_LINE_ATTRIBUTE}] {
   --review-comment-tint: color-mix(in oklab, var(--color-accent) 9%, transparent);

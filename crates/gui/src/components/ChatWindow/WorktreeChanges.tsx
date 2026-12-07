@@ -675,17 +675,6 @@ export function WorktreeChanges({
     title:
       (shownPr !== null ? linkedPr?.title : null) || storyTicket?.title || "",
   });
-  const [labelsOn, setLabelsOn] = useState(
-    () => localStorage.getItem("changes-block-labels") !== "off"
-  );
-  const toggleLabels =
-    scores.length && !walk && showingChanges
-      ? () => {
-          localStorage.setItem("changes-block-labels", labelsOn ? "off" : "on");
-          setLabelsOn(!labelsOn);
-        }
-      : null;
-
   usePaletteScope(sectionRef, () => [
     contextScope(
       "changes",
@@ -694,7 +683,6 @@ export function WorktreeChanges({
           files,
           selectedPath: selectedFile?.path ?? null,
           viewedPaths,
-          toggleLabels,
           filesOpen,
           diffStyle,
           walk,
@@ -743,7 +731,6 @@ export function WorktreeChanges({
         ? () =>
             setViewed(selectedFile.path, !viewedPaths.has(selectedFile.path))
         : null,
-      toggleLabels,
       toggleReview: review.review?.onToggle ?? null,
       stepThread: review.review
         ? (origin, direction) => {
@@ -770,8 +757,6 @@ export function WorktreeChanges({
     chatChanges: changesKey,
     onExit,
     loadSides,
-    symbolGraphRequest,
-    onRelatedJump: (location) => jumpToFile(location.path, false, location),
     github: review.diff,
     localLines: state.status === "ready" ? state.localLines : null,
   };
@@ -827,7 +812,6 @@ export function WorktreeChanges({
           ) : (
             <AllChangesView
               {...diffProps}
-              blockLabelsOn={labelsOn}
               key={queryKey}
               files={state.data.files}
               parsedPatches={state.parsed}
@@ -899,7 +883,7 @@ export function WorktreeChanges({
         choicesError={comparisonChoices.error}
         watchError={watchError}
         viewedCount={viewedPaths.size}
-        reading={{ walk, onWalkChange: setWalk, labelsOn, toggleLabels }}
+        reading={{ walk, onWalkChange: setWalk }}
       />
       <div
         ref={resize.containerRef}

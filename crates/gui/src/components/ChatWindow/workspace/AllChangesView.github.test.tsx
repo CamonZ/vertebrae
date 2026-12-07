@@ -194,7 +194,6 @@ function View({
   return (
     <div ref={pane} tabIndex={-1} role="group" aria-label={label}>
       <AllChangesRenderer
-        blockLabelsOn
         files={files}
         parsedPatches={parsedPatches}
         jumpTarget={null}
@@ -413,14 +412,9 @@ describe("GitHub review threads in Changes", () => {
   });
 });
 
-it("keeps a scored block and its review card independently accessible across score changes", async () => {
+it("keeps form and subject out of the line diff while a block's review card works", async () => {
   pierre.redraws = true;
   const review = model();
-  const scene = (scores: ComparisonScore[]) => (
-    <ComparisonScores.Provider value={scores}>
-      <View review={review} />
-    </ComparisonScores.Provider>
-  );
   const score: ComparisonScore = {
     path: PATH,
     kind: "block",
@@ -428,27 +422,21 @@ it("keeps a scored block and its review card independently accessible across sco
     end_line: 14,
     scores: {
       gguf_sha256: "test",
-      heads: { block_form: { checks: 0.6 }, block_subject: { none: 1 } },
+      heads: {
+        block_form: { checks: 0.6 },
+        block_subject: { web_serving: 0.9 },
+      },
       ui_hidden_probes: [],
     },
     signals: [],
   };
-  const view = render(scene([]));
-  view.rerender(scene([score]));
-  const disclosure = () =>
-    shadow()
-      .querySelector('[data-line-index="13,1"] [data-scored-block]')
-      ?.shadowRoot?.querySelector("summary");
-  expect(disclosure()).toHaveTextContent(/^checks$/);
-  fireEvent.click(disclosure()!);
-  expect(disclosure()!.parentElement).toHaveAttribute("open");
+  render(
+    <ComparisonScores.Provider value={[score]}>
+      <View review={review} />
+    </ComparisonScores.Provider>
+  );
+  expect(shadow().textContent).not.toMatch(/checks|web serving/);
   expect(marker(13)!.closest("[data-line]")).toHaveTextContent(/^line 13$/);
   await act(async () => fireEvent.click(marker(13)!));
   expect(cards()).toHaveLength(2);
-  expect(disclosure()).toHaveTextContent("checks");
-  view.rerender(scene([]));
-  expect(disclosure()).toBeFalsy();
-  expect(cards()).toHaveLength(2);
-  await act(async () => fireEvent.keyDown(cards()[0], { key: "Escape" }));
-  expect(cards()).toHaveLength(1);
 });

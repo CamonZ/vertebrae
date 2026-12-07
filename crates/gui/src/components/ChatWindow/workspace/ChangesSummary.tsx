@@ -1,11 +1,8 @@
-import { CHANGES_LABELS_KEY } from "../chatShortcuts";
 import type { WorktreeChanges as Changes } from "../../../bindings";
 import { SegmentedControl } from "../../molecules/SegmentedControl";
 
 /** How Changes is read: as one diff, or walked hunk by hunk. */
 export interface ChangesReading {
-  labelsOn?: boolean;
-  toggleLabels?: (() => void) | null;
   walk: boolean;
   onWalkChange(walk: boolean): void;
 }
@@ -60,17 +57,6 @@ export function ChangesSummary({
             ? "Includes active working tree: staged, unstaged and untracked"
             : "Committed contents only · read-only · linked worktree dirty files excluded"}
       </span>
-      {reading?.toggleLabels && (
-        <button
-          type="button"
-          className="changes-label-toggle"
-          aria-pressed={reading.labelsOn}
-          aria-keyshortcuts={CHANGES_LABELS_KEY.toUpperCase()}
-          onClick={reading.toggleLabels}
-        >
-          Block labels <kbd>{CHANGES_LABELS_KEY}</kbd>
-        </button>
-      )}
       {reading && fileCount > 0 && (
         <SegmentedControl
           ariaLabel="Read changes as"

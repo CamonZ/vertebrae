@@ -1,4 +1,4 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { act, fireEvent, render, screen } from "@testing-library/react";
 import {
   forwardRef,
   useEffect,
@@ -14,8 +14,6 @@ import { preparePatches } from "../../thread/toolChange/preparePatches";
 import { parsePatch } from "../../thread/toolChange/diffLineMapper";
 import type {
   ChangeSides,
-  ChangedSymbols,
-  CodeSymbol,
   SemanticOutcome,
   WorktreeChange,
 } from "../../../bindings";
@@ -107,6 +105,9 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
               key={item.id}
               aria-label={`diff ${item.id}`}
               data-version={item.version}
+              data-hunk-starts={item.fileDiff.hunks
+                .map((hunk) => hunk.additionStart)
+                .join(",")}
             >
               <div
                 data-test-gutter=""
@@ -246,33 +247,21 @@ async function renderSemantic() {
   return view;
 }
 
-function indicator(path: string, side: "old" | "new", line: number) {
-  return screen
-    .getByRole("region", { name: `diff ${path}` })
-    .querySelector("[data-test-gutter]")
-    ?.shadowRoot?.querySelector<HTMLButtonElement>(
-      `button[aria-label^="Semantic details for ${side} line ${line}"]`
-    );
+function gutterButtons(path: string) {
+  return (
+    screen
+      .getByRole("region", { name: `diff ${path}` })
+      .querySelector("[data-test-gutter]")
+      ?.shadowRoot?.querySelectorAll("button") ?? []
+  );
 }
 
 describe("AllChangesView semantic data", () => {
-  it("labels a change with its enclosing function", async () => {
+  it("reads each file's semantics once and puts no marks in the gutter", async () => {
     await renderSemantic();
     const diff = screen.getByRole("region", { name: "diff f.ts" });
     expect(diff).not.toHaveTextContent("function f");
-    const button = indicator("f.ts", "new", 15)!;
-    expect(button).toHaveAttribute("aria-expanded", "false");
-    fireEvent.click(button);
-    expect(button).toHaveAttribute("aria-expanded", "true");
-    expect(diff).toHaveTextContent("function f");
-    const details = within(diff).getByRole("region", {
-      name: "Semantic details",
-    });
-    expect(details).toHaveFocus();
-    fireEvent.keyDown(details, { key: "Escape" });
-    expect(diff).not.toHaveTextContent("function f");
-    expect(button.getRootNode()).toHaveProperty("activeElement", button);
-    expect(diff).not.toHaveTextContent("changed");
+    expect(gutterButtons("f.ts")).toHaveLength(0);
     // One request per file and patch, however often it renders.
     expect(load.mock.calls.map(([file]) => file.path).sort()).toEqual([
       "f.ts",
@@ -342,7 +331,7 @@ describe("AllChangesView semantic data", () => {
     };
     render(<AllChangesView files={files.slice(0, 2)} loadSides={edited} />);
     await act(async () => {});
-    expect(indicator("f.ts", "new", 15)).toBeFalsy();
+    expect(gutterButtons("f.ts")).toHaveLength(0);
     expect(screen.queryByText("line diff")).toBeNull();
     expect(screen.queryByText("function")).toBeNull();
   });
@@ -428,7 +417,29 @@ describe("AllChangesView semantic data", () => {
     ).toBeFalsy();
   });
 
-  it("links a moved copy to the other location", async () => {
+  it("shows the opening line of a changed function as context above the change", async () => {
+    const starts = (path: string) =>
+      screen
+        .getByRole("region", { name: `diff ${path}` })
+        .getAttribute("data-hunk-starts");
+    const view = await renderSemantic();
+    // `function f` opens on line 10; the patch starts at 12.
+    expect(starts("f.ts")).toBe("10,12");
+    expect(starts("fmt.rs")).toBe("1");
+    view.unmount();
+
+    render(
+      <AllChangesView
+        files={files}
+        loadSides={load}
+        plain={{ added: 1, deleted: 1 }}
+      />
+    );
+    await act(async () => {});
+    expect(starts("f.ts")).toBe("12");
+  });
+
+  it("counts a moved declaration in the file header", async () => {
     const movePatch =
       "diff --git a/m.rs b/m.rs\n--- a/m.rs\n+++ b/m.rs\n@@ -1,3 +1,0 @@\n-fn a() {\n-    1\n-}\n@@ -9,1 +6,4 @@\n }\n+fn a() {\n+    1\n+}\n";
     const moved: SemanticOutcome = {
@@ -461,161 +472,11 @@ describe("AllChangesView semantic data", () => {
       />
     );
     await act(async () => {});
-    fireEvent.click(indicator("m.rs", "new", 7)!);
-    fireEvent.click(
-      screen.getByRole("button", { name: "moved fn a from L1 ↗" })
-    );
-    expect(scrollTo).toHaveBeenCalledWith({
-      type: "line",
-      id: "m.rs",
-      lineNumber: 1,
-      side: "deletions",
-      align: "center",
-    });
     expect(screen.getByRole("region", { name: "diff m.rs" })).toHaveTextContent(
-      "1 moved"
+      "declarations: 1 moved"
     );
-    fireEvent.click(indicator("m.rs", "old", 1)!);
-    fireEvent.click(screen.getByRole("button", { name: "moved fn a to L7 ↗" }));
-    expect(scrollTo).toHaveBeenLastCalledWith({
-      type: "line",
-      id: "m.rs",
-      lineNumber: 7,
-      side: "additions",
-      align: "center",
-    });
     expect(
       screen.getByLabelText("Declarations: moved fn a")
     ).toBeInTheDocument();
   });
-});
-
-it("links the current hunk to an ambiguous changed-symbol candidate", async () => {
-  const path = "target.ts";
-  const patch =
-    "diff --git a/target.ts b/target.ts\n--- a/target.ts\n+++ b/target.ts\n@@ -1 +1 @@\n-function target() { return 1; }\n+function target() { return 2; }\n";
-  const source = results["f.ts"];
-  if (source.status !== "semantic")
-    throw new Error("expected semantic fixture");
-  const origin = source.declarations[0];
-  const makeSymbol = (
-    path: string,
-    name: string,
-    line: number
-  ): CodeSymbol => ({
-    path,
-    name,
-    line,
-    kind: "function",
-    scope: [],
-    span: { start: line, end: line },
-  });
-  const target = makeSymbol(path, "target", 1);
-  const caller = makeSymbol("f.ts", "f", 10);
-  const declarations = [
-    origin,
-    {
-      ...origin,
-      subject: {
-        kind: "function" as const,
-        name: target.name,
-        keyword: "function",
-        old_line: 1,
-        new_line: 1,
-      },
-      parts: [
-        {
-          kind: "changed" as const,
-          old: target.span,
-          new: target.span,
-          facts: origin.facts,
-        },
-      ],
-    },
-  ];
-  const comparison: ChangedSymbols = {
-    provider: "embedded",
-    incomplete: false,
-    symbols: [caller, target].map((symbol, i) => ({
-      id: {
-        path: symbol.path,
-        scope: [symbol.name],
-        kind: symbol.kind,
-        occurrence: 0,
-      },
-      change: "modified",
-      edits: [
-        {
-          path: symbol.path,
-          old_path: symbol.path,
-          index: 0,
-          old_revision: "r",
-          new_revision: "r",
-          declaration: declarations[i],
-        },
-      ],
-      effects: [],
-    })),
-    calls: [
-      {
-        side: "new",
-        changed_caller: 0,
-        changed_targets: [1],
-        effect: null,
-        callee_effects: [],
-        call: {
-          caller,
-          callee: target.name,
-          site: { path: caller.path, line: 15, column: 1 },
-          resolution: {
-            quality: "ambiguous",
-            candidates: [target, makeSymbol("another.ts", "target", 1)],
-          },
-        },
-      },
-    ],
-  };
-  const jump = vi.fn();
-  let resolveGraph!: (graph: ChangedSymbols) => void;
-  const graph = new Promise<ChangedSymbols>((resolve) => {
-    resolveGraph = resolve;
-  });
-  const changedFiles = [files[0], change(path, patch)];
-  const loadSides = loader((file) =>
-    Promise.resolve({
-      ...source,
-      declarations: [declarations[file.path === path ? 1 : 0]],
-    })
-  );
-  const view = (load: () => Promise<ChangedSymbols>) => (
-    <AllChangesView
-      files={changedFiles}
-      loadSides={loadSides}
-      symbolGraphRequest={{ key: "current-comparison", load }}
-      onRelatedJump={jump}
-    />
-  );
-  const initialLoad = vi.fn(() => graph);
-  const refreshLoad = vi.fn(() => graph);
-  const { rerender } = render(view(initialLoad));
-  const originDiff = screen.getByRole("region", { name: "diff f.ts" });
-  await act(async () => {});
-  fireEvent.click(indicator("f.ts", "new", 15)!);
-  expect(within(originDiff).getByText("f")).toBeVisible();
-  const initialVersion = originDiff.getAttribute("data-version");
-  rerender(view(refreshLoad));
-  await act(async () => resolveGraph(comparison));
-  expect(initialLoad).toHaveBeenCalledTimes(1);
-  expect(refreshLoad).not.toHaveBeenCalled();
-  expect(originDiff.getAttribute("data-version")).not.toBe(initialVersion);
-  const link = within(originDiff).getByRole("button", {
-    name: /Calls target.*ambiguous/,
-  });
-  fireEvent.click(link);
-  expect(jump).toHaveBeenCalledWith({ path, line: 1, side: "new" });
-  const targetDiff = screen.getByRole("region", { name: `diff ${path}` });
-  fireEvent.click(indicator(path, "new", 1)!);
-  expect(
-    within(targetDiff).getByRole("button", { name: /Called by f.*ambiguous/ })
-  ).toBeVisible();
 });
