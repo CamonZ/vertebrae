@@ -319,6 +319,36 @@ const SETTINGS = { testCases: 100 };
 /** ELK lays out every generated spec; a run takes seconds, not milliseconds. */
 const TIMEOUT = 120_000;
 
+test("a quorum self-loop does not double back", async () => {
+  const flow = await laidOut({
+    version: 1,
+    parts: [
+      { id: "p0", kind: "event store" },
+      { id: "p1", kind: "quorum" },
+      { id: "p2", kind: "aggregator" },
+      { id: "p3", kind: "aggregator" },
+    ],
+    rails: [
+      { id: "r0", from: "p1.r1", to: "p1.r3" },
+      { id: "r1", from: "p1.r2", to: "p1.r2" },
+    ],
+  });
+  for (const diagram of flow.arrangements) {
+    const loop = diagram.rails.find((rail) => rail.id === "r1")!;
+    const port = diagram.parts.find((part) => part.id === "p1")!.ports.r2;
+    expect(loop.points[0]).toEqual([port.x, port.y]);
+    expect(loop.points.at(-1)).toEqual([port.x, port.y]);
+    expect(loop.points.length).toBeGreaterThan(3);
+    for (let i = 2; i < loop.points.length; i++) {
+      const [a, b, c] = loop.points.slice(i - 2, i + 1);
+      expect(
+        (b[0] - a[0]) * (c[0] - b[0]) + (b[1] - a[1]) * (c[1] - b[1]),
+        `rail doubles back at ${b}`
+      ).toBeGreaterThan(-1);
+    }
+  }
+});
+
 const MODES = [
   ["Before/After", flowSpec],
   ["named arrangements", namedSpec],
