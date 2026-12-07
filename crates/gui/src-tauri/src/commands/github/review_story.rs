@@ -58,7 +58,7 @@ impl ReviewStoryPr {
         )
     }
 
-    fn validate(&self) -> Result<(), CommandError> {
+    pub(crate) fn validate(&self) -> Result<(), CommandError> {
         // A name of dots alone ("." or "..") is a path step, never a name.
         let part = |value: &str| {
             value.chars().any(|c| c != '.')
@@ -93,6 +93,8 @@ pub struct DiscussionModel {
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct StoryHunk {
+    #[specta(optional)]
+    pub walk_id: Option<String>,
     pub id: String,
     pub path: String,
     /// The enclosing declarations (`impl GhCliAuth > fn resolve`); empty at
@@ -105,6 +107,10 @@ pub struct StoryHunk {
 #[derive(Debug, Clone, Deserialize, specta::Type)]
 #[serde(rename_all = "camelCase")]
 pub struct ReviewStoryRequest {
+    #[specta(optional)]
+    pub base: Option<String>,
+    #[specta(optional)]
+    pub head: Option<String>,
     pub worktree_path: String,
     pub model: DiscussionModel,
     pub pr: ReviewStoryPr,
@@ -269,6 +275,20 @@ fn shaped<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, CommandErro
     })
 }
 
+async fn story_scores(
+    state: &AppState,
+    request: &ReviewStoryRequest,
+) -> Option<crate::comparison_scoring::artifact::Index> {
+    crate::comparison_scoring::artifact::load(
+        state,
+        request.ticket_id.as_deref()?,
+        &request.pr,
+        request.base.as_deref()?,
+        request.head.as_deref()?,
+    )
+    .await
+}
+
 /// Ask the discussion model for a story of every hunk in `request`.
 #[tauri::command]
 #[specta::specta]
@@ -279,8 +299,11 @@ pub async fn generate_review_story(
     request: ReviewStoryRequest,
 ) -> Result<ReviewStoryDraft, CommandError> {
     request.pr.validate()?;
-    let ticket = ticket_context(&state, request.ticket_id.as_deref()).await;
-    let prompt = prompt(&request, ticket.as_ref(), None)?;
+    let (scores, ticket) = tokio::join!(
+        story_scores(&state, &request),
+        ticket_context(&state, request.ticket_id.as_deref())
+    );
+    let prompt = prompt(&request, scores.as_ref(), ticket.as_ref(), None)?;
     shaped(ask(&app, &manager, &request, prompt, story_schema()).await?)
 }
 
@@ -295,8 +318,11 @@ pub async fn amend_review_story(
     story: StoryOutline,
 ) -> Result<ReviewStoryAmendment, CommandError> {
     request.pr.validate()?;
-    let ticket = ticket_context(&state, request.ticket_id.as_deref()).await;
-    let prompt = prompt(&request, ticket.as_ref(), Some(&story))?;
+    let (scores, ticket) = tokio::join!(
+        story_scores(&state, &request),
+        ticket_context(&state, request.ticket_id.as_deref())
+    );
+    let prompt = prompt(&request, scores.as_ref(), ticket.as_ref(), Some(&story))?;
     shaped(ask(&app, &manager, &request, prompt, amend_schema()).await?)
 }
 
@@ -440,6 +466,8 @@ mod tests {
 
     fn request(hunks: Vec<StoryHunk>) -> ReviewStoryRequest {
         ReviewStoryRequest {
+            base: None,
+            head: None,
             worktree_path: "/tmp".into(),
             model: DiscussionModel {
                 harness: LocalChatHarnessKind::Claude,
@@ -457,6 +485,7 @@ mod tests {
 
     fn hunk(id: &str, patch: &str) -> StoryHunk {
         StoryHunk {
+            walk_id: None,
             id: id.into(),
             path: "src/lib.rs".into(),
             scope: "impl Widget > fn spin".into(),
@@ -530,9 +559,27 @@ mod tests {
     }
 
     #[test]
+    fn classifier_hints_belong_only_to_the_matching_walk_hunk() {
+        let scores = serde_json::from_value(json!({"src/lib.rs":{
+            "by_sha":{"digest":["walk"]}, "units":[],
+            "hunks":{"walk":{"kind":"hunk","line":1,"end_line":2,"hunk_sha":"digest",
+            "scores":{"gguf_sha256":"model","heads":{"hunk_importance":{"low":1.0}},"ui_hidden_probes":[]}}}
+        }})).unwrap();
+        let mut matched = hunk("h1", "+one");
+        matched.walk_id = Some("walk".into());
+        let mut other = hunk("h2", "+two");
+        other.walk_id = Some("unknown".into());
+        let text = prompt(&request(vec![matched, other]), Some(&scores), None, None).unwrap();
+        let (first, second) = text.split_once("## Hunk h2").unwrap();
+        assert!(first.contains("Classifier hints") && first.contains("hunk_importance=low"));
+        assert!(!second.contains("Classifier hints"));
+    }
+
+    #[test]
     fn the_prompt_names_every_hunk_by_its_id_with_its_place() {
         let text = prompt(
             &request(vec![hunk("a1", "+one"), hunk("b2", "-two")]),
+            None,
             Some(&TicketContext {
                 title: "Widgets".into(),
                 description: Some("Spin them.".into()),
@@ -554,6 +601,7 @@ mod tests {
     fn amending_numbers_the_existing_chapters_from_zero() {
         let text = prompt(
             &request(vec![hunk("c3", "+three")]),
+            None,
             None,
             Some(&StoryOutline {
                 explanation: "It spins.".into(),
@@ -578,7 +626,7 @@ mod tests {
     #[test]
     fn long_patches_are_cut_on_a_character_boundary_and_said_so() {
         let long = "é".repeat(MAX_PATCH_BYTES);
-        let text = prompt(&request(vec![hunk("a1", &long)]), None, None).unwrap();
+        let text = prompt(&request(vec![hunk("a1", &long)]), None, None, None).unwrap();
         assert!(text.contains("(This hunk is longer; read the file for the rest.)"));
         let (kept, cut_short) = cut(&long, MAX_PATCH_BYTES + 1);
         assert!(cut_short);
@@ -588,15 +636,15 @@ mod tests {
 
     #[test]
     fn a_story_needs_hunks_and_stays_within_bounds() {
-        assert!(prompt(&request(Vec::new()), None, None).is_err());
+        assert!(prompt(&request(Vec::new()), None, None, None).is_err());
         let many = (0..=MAX_HUNKS)
             .map(|i| hunk(&i.to_string(), "+x"))
             .collect();
-        assert!(prompt(&request(many), None, None).is_err());
+        assert!(prompt(&request(many), None, None, None).is_err());
         let huge = (0..MAX_PROMPT_BYTES / MAX_PATCH_BYTES + 2)
             .map(|i| hunk(&i.to_string(), &"x".repeat(MAX_PATCH_BYTES)))
             .collect();
-        assert!(prompt(&request(huge), None, None).is_err());
+        assert!(prompt(&request(huge), None, None, None).is_err());
     }
 
     #[test]

@@ -110,6 +110,7 @@ pub struct TicketContext {
 /// the hunks. Refused past [`MAX_HUNKS`] hunks or [`MAX_PROMPT_BYTES`].
 pub(super) fn prompt(
     request: &ReviewStoryRequest,
+    scores: Option<&crate::comparison_scoring::artifact::Index>,
     ticket: Option<&TicketContext>,
     outline: Option<&StoryOutline>,
 ) -> Result<String, CommandError> {
@@ -164,6 +165,14 @@ pub(super) fn prompt(
         out.push_str(&format!("\n## Hunk {}\nFile: {}\n", hunk.id, hunk.path));
         if !hunk.scope.is_empty() {
             out.push_str(&format!("In: {}\n", hunk.scope));
+        }
+        if let Some(hints) = scores
+            .and_then(|files| files.get(&hunk.path))
+            .and_then(|file| file.hints(hunk.walk_id.as_deref()?))
+        {
+            out.push_str(&format!(
+                "Classifier hints (group plumbing last and check flagged concerns): {hints}\n"
+            ));
         }
         out.push_str(&format!("```diff\n{patch}\n```\n"));
         if cut_short {

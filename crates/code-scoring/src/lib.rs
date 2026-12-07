@@ -9,7 +9,7 @@ use std::{
 use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
 pub use unit::{HunkLines, Unit};
 
-#[derive(Debug, serde::Deserialize, serde::Serialize, specta::Type)]
+#[derive(Debug, Clone, serde::Deserialize, serde::Serialize, specta::Type)]
 pub struct Scores {
     pub gguf_sha256: String,
     pub heads: indexmap::IndexMap<String, indexmap::IndexMap<String, f32>>,

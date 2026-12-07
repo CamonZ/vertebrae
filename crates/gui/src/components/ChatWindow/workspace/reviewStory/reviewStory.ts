@@ -145,6 +145,7 @@ export function storyHunks(
 ): StoryHunk[] {
   return steps.map((step, i) => ({
     id: `h${i + 1}`,
+    walkId: step.id,
     path: step.path,
     scope: scopeOf(step),
     patch: step.rows

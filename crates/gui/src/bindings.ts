@@ -1690,9 +1690,9 @@ async compareChangedSymbols(worktreePath: string, comparison: ComparisonSnapshot
     else return { status: "error", error: e  as any };
 }
 },
-async startComparisonScoring(worktreePath: string, comparison: ComparisonSnapshot, files: ScoreFile[], title: string, results: TAURI_CHANNEL<ComparisonScore>) : Promise<Result<string | null, string>> {
+async startComparisonScoring(worktreePath: string, comparison: ComparisonSnapshot, files: ScoreFile[], title: string, results: TAURI_CHANNEL<ComparisonScore>, target: ScoreTarget | null) : Promise<Result<string | null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("start_comparison_scoring", { worktreePath, comparison, files, title, results }) };
+    return { status: "ok", data: await TAURI_INVOKE("start_comparison_scoring", { worktreePath, comparison, files, title, results, target }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3577,7 +3577,7 @@ export type ReviewStoryProgress = { requestId: string; progress: RunProgress }
 /**
  * What the model is given to write or amend a story from.
  */
-export type ReviewStoryRequest = { worktreePath: string; model: DiscussionModel; pr: ReviewStoryPr; prTitle?: string | null;
+export type ReviewStoryRequest = { base?: string | null; head?: string | null; worktreePath: string; model: DiscussionModel; pr: ReviewStoryPr; prTitle?: string | null;
 /**
  * The PR's linked ticket, read for context.
  */
@@ -3708,6 +3708,7 @@ export type ScopeSegment = { kind: DeclarationKind;
  */
 keyword: string; name: string; old_line: number | null; new_line: number | null }
 export type ScoreFile = { path: string; old_path: string | null; patch: string; pieces: string[] }
+export type ScoreTarget = { ticket_id: string; pr: ReviewStoryPr }
 export type Scores = { gguf_sha256: string; heads: Partial<{ [key in string]: Partial<{ [key in string]: number }> }>; ui_hidden_probes: string[] }
 export type SecretEdit = { action: "keep" } | { action: "replace"; value: string } | { action: "clear" } | { action: "migrate" }
 /**
@@ -4061,7 +4062,7 @@ export type StopRunRequest = { task_run_id: string | null; task_id: string | nul
 /**
  * A hunk as the model reads it: `id` is what its answer names it by.
  */
-export type StoryHunk = { id: string; path: string;
+export type StoryHunk = { walkId?: string | null; id: string; path: string;
 /**
  * The enclosing declarations (`impl GhCliAuth > fn resolve`); empty at
  * a file's top level or when unknown.
