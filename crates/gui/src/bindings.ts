@@ -3566,6 +3566,7 @@ export type ReviewStoryDraft = { explanation: string; chapters: DraftChapter[] }
  * What a saved story records about itself.
  */
 export type ReviewStoryMeta = { base: string; head: string; model: string }
+export type ReviewStoryPhase = { kind: "writing" } | { kind: "reading"; done: number; parts: number } | { kind: "composing" }
 /**
  * The PR a story is about.
  */
@@ -3573,7 +3574,7 @@ export type ReviewStoryPr = { owner: string; repo: string; number: number }
 /**
  * How far the model has got with a story request.
  */
-export type ReviewStoryProgress = { requestId: string; progress: RunProgress }
+export type ReviewStoryProgress = { requestId: string; phase: ReviewStoryPhase; progress: RunProgress }
 /**
  * What the model is given to write or amend a story from.
  */

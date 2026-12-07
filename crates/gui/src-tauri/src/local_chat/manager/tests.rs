@@ -10,7 +10,8 @@ use vertebrae_core::StepHarness;
 
 use super::*;
 use crate::local_chat::{
-    HarnessCreateSessionInput, LocalChatHarnessInfo, LocalChatModelOption, RunStop,
+    HarnessCreateSessionInput, LocalChatHarnessInfo, LocalChatModelOption, RunActivity,
+    RunProgress, RunProgressSink, RunStop,
 };
 
 // Test-only call log; boxing the create input would only obscure assertions.
@@ -169,6 +170,10 @@ impl LocalChatHarness for MockHarness {
         &self,
         input: StructuredRunInput,
     ) -> Result<serde_json::Value, LocalChatSessionError> {
+        input.progress.report(RunProgress {
+            tools: 0,
+            activity: RunActivity::Starting,
+        });
         input.stop.stopped().await;
         Err(LocalChatSessionError::RunStopped {})
     }
@@ -1186,6 +1191,90 @@ async fn a_structured_run_stops_by_its_request_and_is_then_forgotten() {
         Err(LocalChatSessionError::RunStopped {})
     ));
     assert!(!manager.stop_structured_run("story-1"));
+}
+
+#[tokio::test]
+async fn a_held_request_stops_all_its_runs_together_and_stays_known_between_them() {
+    let manager = Arc::new(LocalChatSessionManager::with_harnesses_for_tests(vec![
+        Arc::new(MockHarness::new(LocalChatHarnessKind::Claude)),
+    ]));
+    let stop = RunStop::default();
+    let held = manager.hold_structured_request("story-1", &stop);
+    let started = tokio::sync::watch::Sender::new(0);
+    let runs: Vec<_> = (0..3)
+        .map(|_| {
+            let (manager, stop, started) = (manager.clone(), stop.clone(), started.clone());
+            tokio::spawn(async move {
+                let progress = RunProgressSink::new(move |_| started.send_modify(|n| *n += 1));
+                manager
+                    .run_structured(
+                        "story-1",
+                        LocalChatHarnessKind::Claude,
+                        None,
+                        StructuredRunInput {
+                            stop,
+                            progress,
+                            ..structured_input()
+                        },
+                    )
+                    .await
+            })
+        })
+        .collect();
+    started.subscribe().wait_for(|&n| n == 3).await.unwrap();
+    assert_eq!(manager.structured_runs.lock().unwrap()["story-1"].1, 4);
+    assert!(manager.stop_structured_run("story-1"));
+    for run in runs {
+        assert!(matches!(
+            run.await.unwrap(),
+            Err(LocalChatSessionError::RunStopped {})
+        ));
+    }
+    assert!(manager.stop_structured_run("story-1"));
+    drop(held);
+    assert!(!manager.stop_structured_run("story-1"));
+}
+
+#[hegel::test(test_cases = 200)]
+fn holding_requests_follows_its_model(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    let manager = LocalChatSessionManager::with_harnesses_for_tests(Vec::new());
+    let stops: Vec<RunStop> = (0..3).map(|_| RunStop::default()).collect();
+    let ids = ["a", "b"];
+    let mut holders = Vec::new();
+    let mut model: HashMap<&str, (usize, usize)> = HashMap::new();
+    for _ in 0..tc.draw(gs::integers::<usize>().max_value(20)) {
+        if !holders.is_empty() && tc.draw(gs::booleans()) {
+            let at = tc.draw(gs::integers::<usize>().max_value(holders.len() - 1));
+            let (id, stop, holder): (&str, usize, _) = holders.swap_remove(at);
+            drop(holder);
+            if let Some((current, count)) = model.get_mut(id) {
+                if *current == stop {
+                    *count -= 1;
+                    if *count == 0 {
+                        model.remove(id);
+                    }
+                }
+            }
+        } else {
+            let id = tc.draw(gs::sampled_from(&ids[..]));
+            let stop = tc.draw(gs::integers::<usize>().max_value(stops.len() - 1));
+            holders.push((id, stop, manager.hold_structured_request(id, &stops[stop])));
+            match model.get_mut(id) {
+                Some((current, count)) if *current == stop => *count += 1,
+                _ => {
+                    model.insert(id, (stop, 1));
+                }
+            }
+        }
+        let runs = manager.structured_runs.lock().unwrap();
+        assert_eq!(runs.len(), model.len());
+        for (id, (stop, count)) in &model {
+            let (known, holders) = &runs[*id];
+            assert!(known.same(&stops[*stop]));
+            assert_eq!(holders, count);
+        }
+    }
 }
 
 #[tokio::test]

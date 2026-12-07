@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import type { RunActivity } from "../../../../bindings";
+import type { ReviewStoryPhase, RunActivity } from "../../../../bindings";
 import { Spinner } from "../../../Spinner";
 import { plural } from "./reviewStory";
 import type { StoryProgress } from "./useReviewStory";
@@ -20,6 +20,25 @@ const activityLabel = (activity: RunActivity | undefined) => {
       return "Writing the answer";
     default:
       return "Starting the model";
+  }
+};
+
+const askedLabel = (
+  kind: "generating" | "amending",
+  hunks: number,
+  phase: ReviewStoryPhase | null
+) => {
+  const asked =
+    kind === "generating"
+      ? `Writing the story of ${plural(hunks, "hunk")}`
+      : `Placing ${plural(hunks, "hunk")} in the story`;
+  switch (phase?.kind) {
+    case "reading":
+      return `${asked}: ${phase.done} of ${plural(phase.parts, "part")} read`;
+    case "composing":
+      return `${asked}: joining its parts into chapters`;
+    default:
+      return asked;
   }
 };
 
@@ -46,9 +65,7 @@ export function StoryProgressNote({
     <div className="review-story-progress">
       <Spinner className="review-story-progress-spinner" />
       <span role="status" className="review-story-progress-what">
-        {kind === "generating"
-          ? `Writing the story of ${plural(progress.hunks, "hunk")}`
-          : `Placing ${plural(progress.hunks, "hunk")} in the story`}
+        {askedLabel(kind, progress.hunks, progress.phase)}
       </span>
       <span className="review-story-count">
         {elapsed(progress.startedAt, now)}

@@ -2,7 +2,7 @@ import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, expect, test, vi } from "vitest";
 import type { ReviewStory } from "./reviewStory";
 import { StoryControls } from "./StoryControls";
-import type { ReviewStoryState } from "./useReviewStory";
+import type { ReviewStoryState, StoryProgress } from "./useReviewStory";
 
 /*
  * The story controls, as a reviewer meets them:
@@ -73,7 +73,12 @@ test("a writing model can be stopped; its clock is not announced", () => {
       story={state({
         busy: "generating",
         stop,
-        progress: { startedAt: Date.now() - 65_000, hunks: 3, run: null },
+        progress: {
+          startedAt: Date.now() - 65_000,
+          hunks: 3,
+          run: null,
+          phase: null,
+        },
       })}
     />
   );
@@ -86,6 +91,39 @@ test("a writing model can be stopped; its clock is not announced", () => {
     .join(" ");
   expect(announced).toContain("Writing the story of 3 hunks");
   expect(announced).not.toMatch(/\d:\d\d|Starting/);
+});
+
+test("a large PR's parts are announced as they are read, then joined", () => {
+  const note = (
+    phase: StoryProgress["phase"],
+    busy: "generating" | "amending"
+  ) => {
+    cleanup();
+    render(
+      <StoryControls
+        story={state({
+          busy,
+          progress: { startedAt: Date.now(), hunks: 900, run: null, phase },
+        })}
+      />
+    );
+    return screen
+      .getAllByRole("status")
+      .map((region) => region.textContent)
+      .join(" ");
+  };
+  expect(note({ kind: "writing" }, "generating")).toContain(
+    "Writing the story of 900 hunks"
+  );
+  expect(note({ kind: "reading", done: 2, parts: 8 }, "generating")).toContain(
+    "Writing the story of 900 hunks: 2 of 8 parts read"
+  );
+  expect(note({ kind: "composing" }, "generating")).toContain(
+    "Writing the story of 900 hunks: joining its parts into chapters"
+  );
+  expect(note({ kind: "reading", done: 0, parts: 3 }, "amending")).toContain(
+    "Placing 900 hunks in the story: 0 of 3 parts read"
+  );
 });
 
 test("one confirmation at a time", () => {
