@@ -523,6 +523,8 @@ pub fn run() {
         .expect("error while building Tauri application")
         .run(|app_handle, event| {
             if matches!(event, RunEvent::ExitRequested { .. }) {
+                app_handle.state::<vertebrae_code_scoring::Scorer>().shutdown();
+
                 log::info!("[SHUTDOWN] Closing active local chat harness sessions");
                 let local_chat_manager = app_handle.state::<LocalChatSessionManager>();
                 tauri::async_runtime::block_on(local_chat_manager.shutdown());

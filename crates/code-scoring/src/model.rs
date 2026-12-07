@@ -1,7 +1,10 @@
 use super::{Scores, Unit};
 use anyhow::{ensure, Context, Result};
 use llama_cpp_2::{
-    context::params::{KvCacheType, LlamaContextParams, LlamaPoolingType},
+    context::{
+        params::{KvCacheType, LlamaContextParams, LlamaPoolingType},
+        LlamaContext,
+    },
     llama_backend::LlamaBackend,
     llama_batch::LlamaBatch,
     model::{params::LlamaModelParams, LlamaModel},
@@ -227,12 +230,8 @@ impl Model {
             digest: format!("{:x}", hash.finalize()),
         })
     }
-    pub fn score(&self, lang: &str, unit: Unit) -> Result<Scores> {
-        let mut tokens = self
-            .backbone
-            .vocab()
-            .tokenize(unit.prompt(lang).as_bytes(), true, false);
-        fit_token_budget(&mut tokens);
+
+    pub fn new_context(&self) -> Result<LlamaContext<'_>> {
         let params = LlamaContextParams::default()
             .with_embeddings(true)
             .with_pooling_type(LlamaPoolingType::Last)
@@ -242,10 +241,19 @@ impl Model {
             .with_type_k(KvCacheType::Q8_0)
             .with_type_v(KvCacheType::Q8_0)
             .with_flash_attention_policy(1);
-        let mut ctx = self
-            .backbone
+
+        self.backbone
             .new_context(&self.backend, params)
-            .context("failed to create llama context")?;
+            .context("failed to create llama context")
+    }
+
+    fn decode<'ctx>(&self, ctx: &'ctx mut LlamaContext<'_>, prompt: &str) -> Result<&'ctx [f32]> {
+        let mut tokens = self
+            .backbone
+            .vocab()
+            .tokenize(prompt.as_bytes(), true, false);
+        fit_token_budget(&mut tokens);
+
         let mut batch = LlamaBatch::new(BATCH, 1);
         for (index, chunk) in tokens.chunks(BATCH).enumerate() {
             batch.clear();
@@ -254,6 +262,7 @@ impl Model {
             }
             ctx.decode(&mut batch).context("llama decode failed")?;
         }
+
         let hidden = ctx
             .embeddings_seq_ith(0)
             .context("failed to read sequence embeddings")?;
@@ -263,6 +272,20 @@ impl Model {
             hidden.len(),
             self.hidden_size
         );
+        Ok(hidden)
+    }
+
+    fn embed<'ctx>(&self, ctx: &'ctx mut LlamaContext<'_>, prompt: &str) -> Result<&'ctx [f32]> {
+        ctx.clear_kv_cache();
+        self.decode(ctx, prompt)
+    }
+
+    pub fn score(&self, ctx: &mut LlamaContext<'_>, lang: &str, unit: &Unit) -> Result<Scores> {
+        let hidden = self.embed(ctx, &unit.prompt(lang))?;
+        self.probe(unit, hidden)
+    }
+
+    fn probe(&self, unit: &Unit, hidden: &[f32]) -> Result<Scores> {
         let kind = match unit {
             Unit::Block(_) => UnitKind::Block,
             Unit::Hunk { .. } => UnitKind::Hunk,
@@ -271,6 +294,7 @@ impl Model {
             Unit::Function(_) => UnitKind::Function,
             Unit::TestPair { .. } => UnitKind::TestPair,
         };
+
         let mut heads = indexmap::IndexMap::new();
         for head in self.heads.iter().filter(|head| head.kind == kind) {
             let mut values: Vec<f32> = head
@@ -279,6 +303,7 @@ impl Model {
                 .zip(&head.bias)
                 .map(|(row, b)| row.iter().zip(hidden).map(|(w, h)| w * h).sum::<f32>() + b)
                 .collect();
+
             if head.softmax {
                 let max = values.iter().copied().fold(f32::NEG_INFINITY, f32::max);
                 values.iter_mut().for_each(|v| *v = (*v - max).exp());
@@ -289,6 +314,7 @@ impl Model {
                     .iter_mut()
                     .for_each(|v| *v = 1.0 / (1.0 + (-*v).exp()));
             }
+
             ensure!(
                 values.iter().all(|v| v.is_finite()),
                 "nonfinite {} probability",
@@ -299,6 +325,7 @@ impl Model {
                 head.labels.iter().cloned().zip(values).collect(),
             );
         }
+
         Ok(Scores {
             gguf_sha256: self.digest.clone(),
             heads,
@@ -308,8 +335,61 @@ impl Model {
 }
 
 #[cfg(test)]
-mod tests {
+pub(super) mod tests {
     use super::*;
+
+    pub(crate) fn scores_against_fresh_contexts(dir: &Path) {
+        let model = Model::load(dir).unwrap();
+        let inputs = [
+            Unit::Function("fn add(a: i32, b: i32) -> i32 { a + b }".into()),
+            Unit::Function(format!(
+                "fn long() {{\n{} }}",
+                "    std::hint::black_box(42);\n".repeat(75)
+            )),
+            Unit::Block("let result = value.checked_add(1);".into()),
+        ];
+
+        let fresh: Vec<_> = inputs
+            .iter()
+            .map(|unit| {
+                let mut ctx = model.new_context().unwrap();
+                let hidden = model.decode(&mut ctx, &unit.prompt("rust")).unwrap();
+                (hidden.to_vec(), model.probe(unit, hidden).unwrap())
+            })
+            .collect();
+
+        let mut ctx = model.new_context().unwrap();
+        for index in [0, 1, 2, 1, 0, 2] {
+            let unit = &inputs[index];
+            let hidden = model.embed(&mut ctx, &unit.prompt("rust")).unwrap();
+            let (expected_hidden, expected) = &fresh[index];
+
+            assert_eq!(hidden.len(), expected_hidden.len());
+            for (actual, expected) in hidden.iter().zip(expected_hidden) {
+                assert!(
+                    (actual - expected).abs() <= 1e-5,
+                    "embedding value {actual} != {expected} for input {index}"
+                );
+            }
+
+            let actual = model.probe(unit, hidden).unwrap();
+            assert_eq!(actual.gguf_sha256, expected.gguf_sha256);
+            assert_eq!(actual.ui_hidden_probes, expected.ui_hidden_probes);
+            assert!(!expected.heads.is_empty());
+            assert!(actual.heads.keys().eq(expected.heads.keys()));
+            for (head, probes) in &expected.heads {
+                assert!(actual.heads[head].keys().eq(probes.keys()));
+                for (probe, expected) in probes {
+                    let actual = actual.heads[head][probe];
+                    assert!(
+                        (actual - expected).abs() <= 1e-5,
+                        "{head}/{probe}: {actual} != {expected} for input {index}"
+                    );
+                }
+            }
+        }
+    }
+
     #[test]
     fn only_over_budget_inputs_lose_the_middle() {
         for len in [LIMIT - 1, LIMIT, LIMIT + 1, 2 * LIMIT] {
