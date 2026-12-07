@@ -193,17 +193,16 @@ pub(super) fn thread_changes(catalog: &Catalog, project: &str) -> ThreadChanges 
 pub(super) async fn publish_thread_changes<R: Runtime>(
     app: &AppHandle<R>,
     project: &str,
-    path: &Path,
     before: ThreadChanges,
-    catalog: &mut Catalog,
+    store: &mut DurableCatalog,
 ) {
-    let after = thread_changes(catalog, project);
+    let after = thread_changes(store.catalog(), project);
     let released: Vec<_> = after
         .acknowledged
         .difference(&before.acknowledged)
         .copied()
         .collect();
-    release_anchors(catalog, project, path, released).await;
+    release_anchors(store, project, released).await;
 
     publish_thread_delta(app, project, before.visible, after.visible);
 }
@@ -240,8 +239,8 @@ fn publish_thread_delta<R: Runtime>(
     }
 }
 
-async fn release_anchors(catalog: &mut Catalog, project: &str, path: &Path, threads: Vec<Uuid>) {
-    let Some(repositories) = catalog.anchor_repositories.get_mut(project) else {
+async fn release_anchors(store: &mut DurableCatalog, project: &str, threads: Vec<Uuid>) {
+    let Some(repositories) = store.catalog().anchor_repositories.get(project) else {
         return;
     };
     let mut by_repository = BTreeMap::<_, Vec<_>>::new();
@@ -274,25 +273,25 @@ async fn release_anchors(catalog: &mut Catalog, project: &str, path: &Path, thre
     }).await;
     match result {
         Ok(released) if !released.is_empty() => {
-            let checkouts = catalog.anchor_checkouts.get_mut(project);
-            for id in released {
-                repositories.remove(&id);
-            }
-            if let Some(checkouts) = checkouts {
-                checkouts.retain(|id, _| repositories.contains_key(id));
-                if checkouts.is_empty() {
-                    catalog.anchor_checkouts.remove(project);
+            let _ = store.apply(|catalog| {
+                let Some(repositories) = catalog.anchor_repositories.get_mut(project) else {
+                    return Mutation::Unchanged;
+                };
+                for id in released {
+                    repositories.remove(&id);
                 }
-            }
-            if repositories.is_empty() {
-                catalog.anchor_repositories.remove(project);
-            }
-            // Only the authoritative catalog contains the local Git directory
-            // index. The public diagnostic projections are unchanged.
-            if storage::encode(catalog)
-                .and_then(|bytes| durable_write(path, &bytes))
-                .is_err()
-            {
+                if let Some(checkouts) = catalog.anchor_checkouts.get_mut(project) {
+                    checkouts.retain(|id, _| repositories.contains_key(id));
+                    if checkouts.is_empty() {
+                        catalog.anchor_checkouts.remove(project);
+                    }
+                }
+                if repositories.is_empty() {
+                    catalog.anchor_repositories.remove(project);
+                }
+                Mutation::Changed
+            });
+            if store.commit(SaveTrigger::ReviewAnchorCleanup).is_err() {
                 tracing::warn!(project_id = project, "review_anchor_cleanup_save_failed");
             }
         }
@@ -303,12 +302,12 @@ async fn release_anchors(catalog: &mut Catalog, project: &str, path: &Path, thre
 
 /// A crash after deleting a ref can leave its index entry; release is
 /// idempotent and the next recovery prunes it.
-pub(super) async fn recover_anchor_cleanup(catalog: &mut Catalog, project: &str, path: &Path) {
-    let threads = thread_changes(catalog, project)
+pub(super) async fn recover_anchor_cleanup(store: &mut DurableCatalog, project: &str) {
+    let threads = thread_changes(store.catalog(), project)
         .acknowledged
         .into_iter()
         .collect();
-    release_anchors(catalog, project, path, threads).await;
+    release_anchors(store, project, threads).await;
 }
 
 pub(super) fn publish_thread_recovered<R: Runtime>(app: &AppHandle<R>, project: &str) {
@@ -377,7 +376,7 @@ pub(crate) async fn apply_review_thread_change<R: Runtime>(
     let Ok(path) = access.path(false).await else {
         return Ok(());
     };
-    let mut catalog = load(&path)?;
+    let mut store = DurableCatalog::load(path.clone())?;
 
     let mut payload = change.payload;
     let fields = payload.as_object_mut().ok_or_else(error)?;
@@ -389,23 +388,23 @@ pub(crate) async fn apply_review_thread_change<R: Runtime>(
     u32::try_from(change.revision).map_err(|_| error())?;
 
     let id = EntityKey::Thread(ThreadId(change.thread_id));
-    let cached_revision = catalog
+    let cached_revision = store
+        .catalog()
         .record(&change.project_id, &id)
         .map(|record| record.remote.revision);
-    let before = thread_changes(&catalog, &change.project_id);
+    let before = thread_changes(store.catalog(), &change.project_id);
     let observations = app.state::<ReviewThreadObservations>();
     let applied = observations
         .0
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner)
         .apply(
-            (path.clone(), change.project_id.clone(), change.thread_id),
+            (path, change.project_id.clone(), change.thread_id),
             change.revision,
             cached_revision,
             || {
                 apply_entry(
-                    &mut catalog,
-                    &path,
+                    &mut store,
                     &change.project_id,
                     Entry {
                         id,
@@ -422,12 +421,15 @@ pub(crate) async fn apply_review_thread_change<R: Runtime>(
 
     // Another GUI process can have already written the same CDC row into
     // our shared catalog. Its write doesn't notify this process's webview.
-    if let Some(thread) =
-        shared_thread_notification(&before, &catalog, &change.project_id, change.thread_id)
-    {
+    if let Some(thread) = shared_thread_notification(
+        &before,
+        store.catalog(),
+        &change.project_id,
+        change.thread_id,
+    ) {
         publish_thread(app, &change.project_id, change.thread_id, thread);
     }
-    publish_thread_changes(app, &change.project_id, &path, before, &mut catalog).await;
+    publish_thread_changes(app, &change.project_id, before, &mut store).await;
     Ok(())
 }
 
@@ -581,8 +583,7 @@ fn link_error(error: ReviewThreadLinkError) -> CommandError {
 
 pub(super) struct ThreadWrite {
     access: CatalogAccess,
-    path: std::path::PathBuf,
-    catalog: Catalog,
+    store: DurableCatalog,
     project: String,
     id: EntityKey,
     anchor_repository: Option<(std::path::PathBuf, String)>,
@@ -597,11 +598,10 @@ impl ThreadWrite {
         configured_project(state.project_config.get_projects(), project).ok_or_else(error)?;
         let access = CatalogAccess::open(state).await?.ok_or_else(error)?;
         let path = access.path(false).await?;
-        let catalog = load(&path)?;
+        let store = DurableCatalog::load(path)?;
         Ok(Self {
             access,
-            path,
-            catalog,
+            store,
             project: project.into(),
             id: EntityKey::Thread(ThreadId(id)),
             anchor_repository: None,
@@ -609,9 +609,13 @@ impl ThreadWrite {
     }
 
     pub(super) fn can_create(&self, parent: &str) -> bool {
-        self.catalog.record(&self.project, &self.id).is_none()
+        self.store
+            .catalog()
+            .record(&self.project, &self.id)
+            .is_none()
             && self
-                .catalog
+                .store
+                .catalog()
                 .chat(&self.project, parent)
                 .is_some_and(|record| !record.tombstoned())
     }
@@ -623,7 +627,8 @@ impl ThreadWrite {
     /// A failed save can occur after activation. Release a staged ref only
     /// after confirming that this exact catalog has no record for the thread.
     pub(super) fn registration_absent(&self) -> bool {
-        load(&self.path).is_ok_and(|catalog| catalog.record(&self.project, &self.id).is_none())
+        load(self.store.path())
+            .is_ok_and(|catalog| catalog.record(&self.project, &self.id).is_none())
     }
 
     pub(super) async fn persist(
@@ -632,51 +637,53 @@ impl ThreadWrite {
         payload: Value,
     ) -> Result<(), CommandError> {
         let project = &self.project;
-        let catalog = &mut self.catalog;
-        if delivery::parent_deleted(catalog, project, &self.id, &payload) {
+        if delivery::parent_deleted(self.store.catalog(), project, &self.id, &payload) {
             return Err(thread_error("The parent chat has been deleted."));
         }
-        let before = thread_changes(catalog, project);
-        enqueue_entity(catalog, project, &self.id, payload);
-        if let (EntityKey::Thread(ThreadId(id)), Some((path, checkout))) =
-            (&self.id, self.anchor_repository.take())
-        {
-            catalog
-                .anchor_repositories
-                .entry(project.clone())
-                .or_default()
-                .insert(*id, path);
-            catalog
-                .anchor_checkouts
-                .entry(project.clone())
-                .or_default()
-                .insert(*id, checkout);
-        }
-        save(&self.path, catalog)?;
-        let queued = thread_views(catalog, project);
+        let before = thread_changes(self.store.catalog(), project);
+        let id = &self.id;
+        let anchor = self.anchor_repository.take();
+        let _ = self.store.apply(|catalog| {
+            let mut changed = enqueue_entity(catalog, project, id, payload);
+            if let (EntityKey::Thread(ThreadId(thread_id)), Some((path, checkout))) = (id, anchor) {
+                let repos = catalog
+                    .anchor_repositories
+                    .entry(project.clone())
+                    .or_default();
+                if repos.get(thread_id) != Some(&path) {
+                    repos.insert(*thread_id, path);
+                    changed = Mutation::Changed;
+                }
+                let checkouts = catalog.anchor_checkouts.entry(project.clone()).or_default();
+                if checkouts.get(thread_id) != Some(&checkout) {
+                    checkouts.insert(*thread_id, checkout);
+                    changed = Mutation::Changed;
+                }
+            }
+            changed
+        });
+        self.store.commit(SaveTrigger::ReviewThreadEdit)?;
+        let queued = thread_views(self.store.catalog(), project);
 
         // Reconnect replays transport failures with the same durable mutation ID.
         if deliver(
             &self.access.client,
             project,
             &self.access.machine,
-            catalog,
-            &self.path,
+            &mut self.store,
         )
         .await
         .is_err()
         {
             tracing::info!(project_id = project, "review_thread_catalog_offline");
-            if let Ok(durable) = load(&self.path) {
-                *catalog = durable;
-            } else {
+            if self.store.reload().is_err() {
                 tracing::warn!(project_id = project, "review_thread_catalog_reload_failed");
                 publish_thread_delta(app, project, before.visible, queued);
                 return Ok(());
             }
         }
 
-        publish_thread_changes(app, project, &self.path, before, catalog).await;
+        publish_thread_changes(app, project, before, &mut self.store).await;
         Ok(())
     }
 }
@@ -689,7 +696,7 @@ async fn write_thread(
     edit: impl FnOnce(Option<&Record>) -> Result<Option<Value>, CommandError>,
 ) -> Result<(), CommandError> {
     let mut write = ThreadWrite::open(state, project, id).await?;
-    if let Some(payload) = edit(write.catalog.record(project, &write.id))? {
+    if let Some(payload) = edit(write.store.catalog().record(project, &write.id))? {
         write.persist(app, payload).await?;
     }
     Ok(())

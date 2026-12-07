@@ -1,9 +1,11 @@
+#![allow(unused_must_use)]
+
 use super::*;
 use crate::commands::chat_catalog::{
-    enqueue, exchange, load, merge,
+    enqueue, exchange, load, merge, save,
     storage::retry_rejections,
     tests::{accept, empty_thread_snapshot, payload},
-    EntityKind, Record, ThreadId,
+    EntityKind, ThreadId,
 };
 use hegel::{generators as gs, TestCase};
 use serde_json::Value;
@@ -79,11 +81,12 @@ async fn contracted_rejections_are_persisted_and_other_writes_continue() {
         let mut catalog = Catalog::default();
         for chat in 0..4 {
             let project = if chat < 2 { "project" } else { "other" };
-            enqueue(&mut catalog, project, &chat.to_string(), payload(chat));
+            let _ = enqueue(&mut catalog, project, &chat.to_string(), payload(chat));
         }
         save(&path, &catalog).unwrap();
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
         for project in ["project", "other"] {
-            deliver(&client, project, "machine", &mut catalog, &path)
+            deliver(&client, project, "machine", &mut store)
                 .await
                 .unwrap();
         }
@@ -97,22 +100,22 @@ async fn contracted_rejections_are_persisted_and_other_writes_continue() {
             ["0", "1", "2", "3"]
         );
         let catalog = load(&path).unwrap();
-        let diagnostics: Value =
-            serde_json::from_slice(&fs::read(path.with_extension("expected.json")).unwrap())
-                .unwrap();
+        assert!(!path.with_extension("expected.json").exists());
+        let expected_path = super::super::write_expected_diagnostic(&path, &catalog).unwrap();
+        let diagnostics: Value = serde_json::from_slice(&fs::read(expected_path).unwrap()).unwrap();
         for chat in 0..4 {
             let project = if chat < 2 { "project" } else { "other" };
             let record = &catalog.chat(project, &chat.to_string()).unwrap();
             if rejected_mask & (1 << chat) == 0 {
                 assert_eq!(record.remote.payload, payload(chat));
-                assert!(record.desired.is_none());
+                assert!(record.desired().is_none());
             } else {
                 let code = if chat % 2 == 0 {
                     "invalid_payload"
                 } else {
                     "not_found"
                 };
-                assert_eq!(record.desired, Some(payload(chat)));
+                assert_eq!(record.desired(), Some(&payload(chat)));
                 assert!(diagnostics["rejected"].as_array().unwrap().contains(
                     &json!({"project_id": project, "chat_id": chat.to_string(), "code": code})
                 ));
@@ -145,11 +148,12 @@ async fn transport_errors_preserve_unsent_intents_after_partial_delivery() {
             let mut catalog = Catalog::default();
             let chats = ["a", "b", "c"];
             for chat in chats {
-                enqueue(&mut catalog, "project", chat, payload(1));
+                let _ = enqueue(&mut catalog, "project", chat, payload(1));
             }
             save(&path, &catalog).unwrap();
             let original = load(&path).unwrap();
-            assert!(deliver(&client, "project", "machine", &mut catalog, &path)
+            let mut store = DurableCatalog::load(path.clone()).unwrap();
+            assert!(deliver(&client, "project", "machine", &mut store)
                 .await
                 .is_err());
             let persisted = load(&path).unwrap();
@@ -165,7 +169,7 @@ async fn transport_errors_preserve_unsent_intents_after_partial_delivery() {
                 let record = persisted.chat("project", chat).unwrap();
                 if chat < failed_chat {
                     assert_eq!(record.remote.payload, payload(1));
-                    assert!(record.desired.is_none());
+                    assert!(record.desired().is_none());
                 } else {
                     assert_eq!(
                         serde_json::to_vec(record).unwrap(),
@@ -202,8 +206,8 @@ async fn recovery_delivers_main_chats_before_discussions_and_parents_before_chil
     enqueue(&mut catalog, "project", "z-parent", payload(4));
     save(&path, &catalog).unwrap();
 
-    let mut catalog = load(&path).unwrap();
-    exchange(&client, "project", "machine", &mut catalog, &path)
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    exchange(&client, "project", "machine", &mut store)
         .await
         .unwrap();
     assert_eq!(
@@ -214,9 +218,10 @@ async fn recovery_delivers_main_chats_before_discussions_and_parents_before_chil
             .collect::<Vec<_>>(),
         ["y-unrelated-main", "z-parent", "b-chat", "a-discussion"]
     );
-    assert!(catalog
+    assert!(store
+        .catalog()
         .records("project")
-        .all(|(_, record)| record.desired.is_none()));
+        .all(|(_, record)| record.desired().is_none()));
 }
 
 #[tokio::test]
@@ -243,35 +248,37 @@ async fn rejected_child_is_discarded_once_recovery_observes_remote_parent_tombst
     let mut child = payload(1);
     child["metadata"]["kind"] = json!("discussion");
     child["parent_chat_id"] = json!("parent");
-    enqueue(&mut catalog, "project", "child", child.clone());
+    let _ = enqueue(&mut catalog, "project", "child", child.clone());
     save(&path, &catalog).unwrap();
-    deliver(&client, "project", "machine", &mut catalog, &path)
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    deliver(&client, "project", "machine", &mut store)
         .await
         .unwrap();
     assert_eq!(
-        catalog.chat("project", "child").unwrap().desired,
-        Some(child.clone())
+        store.catalog().chat("project", "child").unwrap().desired(),
+        Some(&child)
     );
 
     let mut ordinary_child = payload(2);
     ordinary_child["parent_chat_id"] = json!("parent");
-    enqueue(
-        &mut catalog,
-        "project",
-        "ordinary-child",
-        ordinary_child.clone(),
-    );
-    exchange(&client, "project", "machine", &mut catalog, &path)
+    let _ = store
+        .apply(|catalog| enqueue(catalog, "project", "ordinary-child", ordinary_child.clone()));
+    exchange(&client, "project", "machine", &mut store)
         .await
         .unwrap();
-    let mut catalog = load(&path).unwrap();
-    assert!(!catalog.chat("project", "child").is_some());
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    assert!(store.catalog().chat("project", "child").is_none());
     assert_eq!(
-        catalog.chat("project", "parent").unwrap().remote.payload["deleted"],
+        store
+            .catalog()
+            .chat("project", "parent")
+            .unwrap()
+            .remote
+            .payload["deleted"],
         true
     );
-    enqueue(&mut catalog, "project", "child", child);
-    deliver(&client, "project", "machine", &mut catalog, &path)
+    let _ = store.apply(|catalog| enqueue(catalog, "project", "child", child));
+    deliver(&client, "project", "machine", &mut store)
         .await
         .unwrap();
     assert_eq!(
@@ -282,9 +289,10 @@ async fn rejected_child_is_discarded_once_recovery_observes_remote_parent_tombst
             .collect::<Vec<_>>(),
         ["child", "ordinary-child"]
     );
-    assert!(!catalog.chat("project", "child").is_some());
+    assert!(store.catalog().chat("project", "child").is_none());
     assert_eq!(
-        catalog
+        store
+            .catalog()
             .chat("project", "ordinary-child")
             .unwrap()
             .remote
@@ -308,24 +316,29 @@ async fn recovery_retries_the_same_mutation_only_in_the_recovered_project() {
     let path = dir.path().join("catalog.json");
     let mut catalog = Catalog::default();
     for project in ["project", "other"] {
-        enqueue(&mut catalog, project, "chat", payload(1));
-        apply_outcome(
+        let _ = enqueue(&mut catalog, project, "chat", payload(1));
+        let _ = apply_outcome(
             &mut catalog,
             project,
             &EntityKey::chat("chat"),
-            Outcome::Rejected("not_found".into()),
+            Outcome::Rejected(RejectionCode::NotFound),
         );
     }
     save(&path, &catalog).unwrap();
-    let mut catalog = load(&path).unwrap();
-    let mutation = catalog.chat("project", "chat").unwrap().mutation_id.clone();
-    enqueue(&mut catalog, "project", "chat", payload(1));
-    deliver(&client, "project", "machine", &mut catalog, &path)
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    let mutation = store
+        .catalog()
+        .chat("project", "chat")
+        .unwrap()
+        .mutation_id()
+        .to_owned();
+    let _ = store.apply(|catalog| enqueue(catalog, "project", "chat", payload(1)));
+    deliver(&client, "project", "machine", &mut store)
         .await
         .unwrap();
     assert!(writes(&server).await.is_empty());
 
-    exchange(&client, "project", "machine", &mut catalog, &path)
+    exchange(&client, "project", "machine", &mut store)
         .await
         .unwrap();
     assert_eq!(
@@ -333,19 +346,15 @@ async fn recovery_retries_the_same_mutation_only_in_the_recovered_project() {
         [("project".into(), "chat".into(), mutation)]
     );
     let catalog = load(&path).unwrap();
-    assert!(catalog.chat("project", "chat").unwrap().desired.is_none());
+    assert!(catalog.chat("project", "chat").unwrap().desired().is_none());
     assert!(catalog
         .chat("project", "chat")
         .unwrap()
-        .rejection_code
+        .rejection_code()
         .is_none());
     assert_eq!(
-        catalog
-            .chat("other", "chat")
-            .unwrap()
-            .rejection_code
-            .as_deref(),
-        Some("not_found")
+        catalog.chat("other", "chat").unwrap().rejection_code(),
+        Some(RejectionCode::NotFound)
     );
 }
 
@@ -370,13 +379,13 @@ fn ordering_matches_an_exhaustive_small_graph_oracle() {
                         desired["metadata"]["kind"] = json!("discussion");
                     }
                     let id = EntityKey::chat(chat);
-                    let mut record = Record::default();
                     if pending & (1 << node) != 0 {
-                        record.desired = Some(desired.clone());
+                        let _ = enqueue(&mut catalog, "project", chat, desired.clone());
                         expected.insert(node);
+                    } else {
+                        catalog.upsert("project", &id);
                     }
-                    *catalog.upsert("project", &id) = record;
-                    enqueue(&mut catalog, "other", chat, desired);
+                    let _ = enqueue(&mut catalog, "other", chat, desired);
                 }
                 let actual = pending_order(&catalog, "project");
                 assert_eq!(actual.len(), expected.len());
@@ -443,17 +452,17 @@ fn delivery_model_tracks_recovery_edits_transport_and_parent_deletion(tc: TestCa
                 }
             }
             2 if intent[node].is_some() => {
-                apply_outcome(
+                let _ = apply_outcome(
                     &mut catalog,
                     "project",
                     &EntityKey::chat(chat),
-                    Outcome::Rejected("not_found".into()),
+                    Outcome::Rejected(RejectionCode::NotFound),
                 );
                 rejected[node] = true;
             }
             3..=5 => {
                 if op == 4 {
-                    retry_rejections(&mut catalog, "project");
+                    let _ = retry_rejections(&mut catalog, "project");
                     rejected.fill(false);
                 }
                 let writes = pending_order(&catalog, "project");
@@ -478,7 +487,7 @@ fn delivery_model_tracks_recovery_edits_transport_and_parent_deletion(tc: TestCa
                     let Some(record) = catalog.record("project", &id) else {
                         continue;
                     };
-                    let Some(payload) = &record.desired else {
+                    let Some(payload) = record.desired() else {
                         continue;
                     };
                     let entry = Entry {
@@ -495,17 +504,17 @@ fn delivery_model_tracks_recovery_edits_transport_and_parent_deletion(tc: TestCa
                         let n = usize::from(entry.id.to_string() == "b");
                         acknowledged[n] = intent[n].take();
                     }
-                    apply_outcome(&mut catalog, "project", &id, Outcome::Accepted(entry));
+                    let _ = apply_outcome(&mut catalog, "project", &id, Outcome::Accepted(entry));
                 }
             }
             6 if !parent_deleted => {
                 let mut deleted = payload(0);
                 deleted["deleted"] = json!(true);
                 if value % 2 == 0 {
-                    enqueue(&mut catalog, "project", "parent", deleted);
+                    let _ = enqueue(&mut catalog, "project", "parent", deleted);
                     local_tombstone = true;
                 } else {
-                    merge(
+                    let _ = merge(
                         &mut catalog,
                         "project",
                         Entry {
@@ -527,13 +536,10 @@ fn delivery_model_tracks_recovery_edits_transport_and_parent_deletion(tc: TestCa
             match catalog.chat("project", chat) {
                 Some(record) => {
                     assert_eq!(
-                        record
-                            .desired
-                            .as_ref()
-                            .map(|p| p["metadata"]["label"].clone()),
+                        record.desired().map(|p| p["metadata"]["label"].clone()),
                         intent[node].map(|value| json!(format!("chat-{value}")))
                     );
-                    assert_eq!(record.rejection_code.is_some(), rejected[node]);
+                    assert_eq!(record.rejection_code().is_some(), rejected[node]);
                     assert_eq!(
                         record.remote.payload["metadata"]["label"]
                             .as_str()
@@ -614,12 +620,12 @@ async fn durable_mixed_intents_replay_in_reference_order_across_passes() {
             assert!(disk
                 .record("project", &EntityKey::Thread(ThreadId(thread)))
                 .unwrap()
-                .desired
+                .desired()
                 .is_some());
             assert!(disk
                 .chat("project", "a-discussion")
                 .unwrap()
-                .desired
+                .desired()
                 .is_some());
             return ResponseTemplate::new(503);
         }
@@ -661,14 +667,15 @@ async fn durable_mixed_intents_replay_in_reference_order_across_passes() {
     })
     .await;
 
-    assert!(deliver(&client, "project", "machine", &mut catalog, &path)
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    assert!(deliver(&client, "project", "machine", &mut store)
         .await
         .is_err());
 
-    let mut restarted = load(&path).unwrap();
+    let mut restarted = DurableCatalog::load(path.clone()).unwrap();
 
     assert_eq!(
-        deliver(&client, "project", "machine", &mut restarted, &path)
+        deliver(&client, "project", "machine", &mut restarted)
             .await
             .unwrap(),
         3
@@ -687,7 +694,7 @@ async fn durable_mixed_intents_replay_in_reference_order_across_passes() {
         .unwrap()
         .record("project", &EntityKey::Thread(ThreadId(thread)))
         .unwrap()
-        .desired
+        .desired()
         .is_none());
 }
 
@@ -733,9 +740,10 @@ async fn rejected_thread_preserves_intent_without_blocking_independent_writes() 
         linked_discussion("parent", good),
     );
     save(&path, &catalog).unwrap();
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
 
     for project in ["project", "other", "project"] {
-        deliver(&client, project, "machine", &mut catalog, &path)
+        deliver(&client, project, "machine", &mut store)
             .await
             .unwrap();
     }
@@ -744,23 +752,22 @@ async fn rejected_thread_preserves_intent_without_blocking_independent_writes() 
     assert_eq!(
         disk.record("project", &EntityKey::Thread(ThreadId(rejected)))
             .unwrap()
-            .desired,
-        Some(thread_payload("parent"))
+            .desired(),
+        Some(&thread_payload("parent"))
     );
     assert_eq!(
         disk.record("project", &EntityKey::Thread(ThreadId(rejected)))
             .unwrap()
-            .rejection_code
-            .as_deref(),
-        Some("invalid_payload")
+            .rejection_code(),
+        Some(RejectionCode::InvalidPayload)
     );
-    assert!(disk.chat("project", "blocked").unwrap().desired.is_some());
+    assert!(disk.chat("project", "blocked").unwrap().desired().is_some());
     assert!(disk
         .chat("project", "discussion")
         .unwrap()
-        .desired
+        .desired()
         .is_none());
-    assert!(disk.chat("other", "unrelated").unwrap().desired.is_none());
+    assert!(disk.chat("other", "unrelated").unwrap().desired().is_none());
     assert_eq!(
         writes(&server)
             .await
@@ -770,8 +777,9 @@ async fn rejected_thread_preserves_intent_without_blocking_independent_writes() 
         1
     );
 
-    let diagnostics: Value =
-        serde_json::from_slice(&fs::read(path.with_extension("expected.json")).unwrap()).unwrap();
+    assert!(!path.with_extension("expected.json").exists());
+    let expected_path = super::super::write_expected_diagnostic(&path, &disk).unwrap();
+    let diagnostics: Value = serde_json::from_slice(&fs::read(expected_path).unwrap()).unwrap();
     assert_eq!(
         diagnostics["rejected"],
         json!([
@@ -781,24 +789,27 @@ async fn rejected_thread_preserves_intent_without_blocking_independent_writes() 
 
     let mut corrected = thread_payload("parent");
     corrected["path"] = json!("src/main.rs");
-    super::super::enqueue_entity(
-        &mut catalog,
-        "project",
-        &EntityKey::Thread(ThreadId(rejected)),
-        corrected,
-    );
-    save(&path, &catalog).unwrap();
+    let _ = store.apply(|catalog| {
+        super::super::enqueue_entity(
+            catalog,
+            "project",
+            &EntityKey::Thread(ThreadId(rejected)),
+            corrected,
+        )
+    });
+    store.commit(SaveTrigger::LocalEdit).unwrap();
 
     assert_eq!(
-        deliver(&client, "project", "machine", &mut catalog, &path)
+        deliver(&client, "project", "machine", &mut store)
             .await
             .unwrap(),
         2
     );
-    assert!(catalog
+    assert!(store
+        .catalog()
         .chat("project", "blocked")
         .unwrap()
-        .desired
+        .desired()
         .is_none());
 }
 
@@ -846,14 +857,14 @@ fn tombstones_discard_pending_descendants_for_both_entity_kinds() {
     assert!(catalog
         .record("project", &EntityKey::Thread(ThreadId(thread)))
         .unwrap()
-        .desired
+        .desired()
         .is_none());
     assert!(pending_order(&catalog, "project").is_empty());
-    assert!(!catalog.chat("project", "discussion").is_some());
+    assert!(catalog.chat("project", "discussion").is_none());
 
     // A cascaded physical delete may follow a normal update at the same revision.
-    enqueue(&mut catalog, "other", "discussion", discussion.clone());
-    merge(
+    let _ = enqueue(&mut catalog, "other", "discussion", discussion.clone());
+    let _ = merge(
         &mut catalog,
         "other",
         Entry {
@@ -864,11 +875,12 @@ fn tombstones_discard_pending_descendants_for_both_entity_kinds() {
     );
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("catalog.json");
+    save(&path, &catalog).unwrap();
+    let mut store = DurableCatalog::load(path).unwrap();
     let mut tombstone = thread_intent.clone();
     tombstone["deleted"] = json!(true);
     assert!(super::super::apply_entry(
-        &mut catalog,
-        &path,
+        &mut store,
         "other",
         Entry {
             id: EntityKey::Thread(ThreadId(thread)),
@@ -877,17 +889,20 @@ fn tombstones_discard_pending_descendants_for_both_entity_kinds() {
         },
     )
     .unwrap());
-    enqueue(&mut catalog, "other", "discussion", discussion);
-    assert!(!catalog.chat("other", "discussion").is_some());
-    merge(
-        &mut catalog,
-        "other",
-        Entry {
-            id: EntityKey::Thread(ThreadId(thread)),
-            revision: 2,
-            payload: thread_intent,
-        },
-    );
+    let _ = store.apply(|catalog| enqueue(catalog, "other", "discussion", discussion));
+    assert!(store.catalog().chat("other", "discussion").is_none());
+    let _ = store.apply(|catalog| {
+        merge(
+            catalog,
+            "other",
+            Entry {
+                id: EntityKey::Thread(ThreadId(thread)),
+                revision: 2,
+                payload: thread_intent,
+            },
+        )
+    });
+    let catalog = store.catalog();
     assert_eq!(
         catalog
             .record("other", &EntityKey::Thread(ThreadId(thread)))
@@ -969,16 +984,17 @@ async fn conflicted_missing_thread_keeps_live_revision_and_pending_intent() {
 
     let mut desired = thread_payload("parent");
     desired["path"] = json!("src/new.rs");
-    super::super::enqueue_entity(&mut catalog, "project", &thread, desired.clone());
+    let _ = super::super::enqueue_entity(&mut catalog, "project", &thread, desired.clone());
     let mutation = catalog
         .record("project", &thread)
         .unwrap()
-        .mutation_id
-        .clone();
+        .mutation_id()
+        .to_owned();
     save(&path, &catalog).unwrap();
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
 
     assert_eq!(
-        deliver(&client, "project", "machine", &mut catalog, &path)
+        deliver(&client, "project", "machine", &mut store)
             .await
             .unwrap(),
         1
@@ -988,13 +1004,14 @@ async fn conflicted_missing_thread_keeps_live_revision_and_pending_intent() {
     let record = disk.record("project", &thread).unwrap();
     assert_eq!(record.remote.revision, 8);
     assert_eq!(record.remote.payload, thread_payload("parent"));
-    assert_eq!(record.mutation_id, mutation);
-    assert_eq!(record.desired, Some(desired));
-    assert!(record.conflicted && !record.tombstoned());
+    assert_eq!(record.mutation_id(), mutation);
+    assert_eq!(record.desired(), Some(&desired));
+    assert!(record.is_conflicted() && !record.tombstoned());
     assert_eq!(writes(&server).await.len(), 1);
 
-    let diagnostics: Value =
-        serde_json::from_slice(&fs::read(path.with_extension("expected.json")).unwrap()).unwrap();
+    assert!(!path.with_extension("expected.json").exists());
+    let expected_path = super::super::write_expected_diagnostic(&path, &disk).unwrap();
+    let diagnostics: Value = serde_json::from_slice(&fs::read(expected_path).unwrap()).unwrap();
     assert_eq!(diagnostics["pending_threads"], json!([thread.to_string()]));
     assert_eq!(
         diagnostics["conflicted_threads"],
@@ -1063,16 +1080,16 @@ fn mixed_outbox_model_preserves_terminal_ordering_and_project_isolation(tc: Test
                 discussion_pending = !main_deleted && !thread_deleted;
             }
             2 if thread_pending => {
-                apply_outcome(
+                let _ = apply_outcome(
                     &mut catalog,
                     "project",
                     &thread,
-                    Outcome::Rejected("invalid_payload".into()),
+                    Outcome::Rejected(RejectionCode::InvalidPayload),
                 );
                 thread_rejected = true;
             }
             3 => {
-                retry_rejections(&mut catalog, "project");
+                let _ = retry_rejections(&mut catalog, "project");
                 thread_rejected = false;
             }
             4 => {
@@ -1139,12 +1156,12 @@ fn mixed_outbox_model_preserves_terminal_ordering_and_project_isolation(tc: Test
 
         let thread_record = catalog.record("project", &thread).unwrap();
         assert_eq!(thread_record.remote.payload["deleted"], thread_deleted);
-        assert_eq!(thread_record.desired.is_some(), thread_pending);
-        assert_eq!(thread_record.rejection_code.is_some(), thread_rejected);
+        assert_eq!(thread_record.desired().is_some(), thread_pending);
+        assert_eq!(thread_record.rejection_code().is_some(), thread_rejected);
         assert_eq!(
             catalog
                 .record("project", &discussion)
-                .is_some_and(|record| record.desired.is_some()),
+                .is_some_and(|record| record.desired().is_some()),
             discussion_pending
         );
 
@@ -1265,26 +1282,33 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
         let mut desired = payload(2);
         desired["task_id"] = json!(ticket);
         desired["metadata"]["harness"] = json!(harness);
-        enqueue(&mut catalog, project, chat, desired);
+        let _ = enqueue(&mut catalog, project, chat, desired);
         let record = catalog.record_mut(project, &id).unwrap();
-        record.rejection_code = rejection.map(str::to_owned);
+        if let Some(code) = rejection {
+            record.mark_rejected(match code {
+                "invalid_payload" => RejectionCode::InvalidPayload,
+                "not_found" => RejectionCode::NotFound,
+                other => panic!("unexpected rejection code {other}"),
+            });
+        }
         if should_send {
-            expected.push((id, revision, ticket, record.mutation_id.clone()));
+            expected.push((id, revision, ticket, record.mutation_id().to_owned()));
         }
     }
     let mut legacy: Value =
         serde_json::from_slice(&super::super::storage::encode(&catalog).unwrap()).unwrap();
     legacy["version"] = json!(2);
     fs::write(&path, serde_json::to_vec(&legacy).unwrap()).unwrap();
-    let mut catalog = load(&path).unwrap();
-    super::super::deliver_or_log(&client, "project", "machine", &mut catalog, &path).await;
-    let mut catalog = load(&path).unwrap();
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    super::super::deliver_or_log(&client, "project", "machine", &mut store).await;
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
     assert_eq!(
-        deliver(&client, "project", "machine", &mut catalog, &path)
+        deliver(&client, "project", "machine", &mut store)
             .await
             .unwrap(),
         0
     );
+    let mut catalog = load(&path).unwrap();
     let mut observed = writes(&server).await;
     observed.sort();
     let mut expected_writes = Vec::new();
@@ -1292,16 +1316,12 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
         let record = catalog.record("project", &id).unwrap();
         expected_writes.push(("project".into(), id.to_string(), mutation.clone()));
         if id.to_string() == "still-invalid" {
-            assert_eq!(record.rejection_code.as_deref(), Some("invalid_payload"));
+            assert_eq!(record.rejection_code(), Some(RejectionCode::InvalidPayload));
             assert_eq!(record.visible()["task_id"], ticket);
-            retry_rejections(&mut catalog, "project");
+            let _ = retry_rejections(&mut catalog, "project");
             assert_eq!(
-                catalog
-                    .record("project", &id)
-                    .unwrap()
-                    .rejection_code
-                    .as_deref(),
-                Some("invalid_payload")
+                catalog.record("project", &id).unwrap().rejection_code(),
+                Some(RejectionCode::InvalidPayload)
             );
             continue;
         }
@@ -1317,8 +1337,8 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
         }
         assert_eq!(record.remote.payload["task_id"], ticket);
         assert_eq!(record.remote.payload["metadata"]["harness"], "acp");
-        assert!(record.desired.is_none());
-        assert!(record.rejection_code.is_none());
+        assert!(record.desired().is_none());
+        assert!(record.rejection_code().is_none());
     }
     expected_writes.sort();
     assert_eq!(observed, expected_writes);

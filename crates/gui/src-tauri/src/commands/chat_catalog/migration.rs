@@ -123,10 +123,14 @@ impl Sidecar {
     }
 }
 
-pub(super) fn queue(catalog: &mut Catalog, id: &str, payload: Value) {
-    if !catalog.migration.verified.contains(id) {
-        catalog.migration.pending.insert(id.into(), payload);
+pub(super) fn queue(catalog: &mut Catalog, id: &str, payload: Value) -> Mutation {
+    if catalog.migration.verified.contains(id)
+        || catalog.migration.pending.get(id) == Some(&payload)
+    {
+        return Mutation::Unchanged;
     }
+    catalog.migration.pending.insert(id.into(), payload);
+    Mutation::Changed
 }
 
 /// A mutation acknowledgement alone cannot retire a source file. Compare it
@@ -135,7 +139,7 @@ pub(super) fn reconcile(
     catalog: &mut Catalog,
     project: &str,
     snapshot: &BTreeMap<EntityKey, Entry>,
-) {
+) -> Mutation {
     let prefix = format!("{project}/");
     let verified: Vec<_> = catalog
         .migration
@@ -147,8 +151,8 @@ pub(super) fn reconcile(
             let entity = EntityKey::chat(chat);
             let record = catalog.record(project, &entity)?;
             let remote = snapshot.get(&entity)?;
-            if record.desired.is_some()
-                || record.conflicted
+            if record.is_pending()
+                || record.is_conflicted()
                 || remote.revision < record.remote.revision
             {
                 return None;
@@ -162,11 +166,20 @@ pub(super) fn reconcile(
         })
         .collect();
 
+    let mut changed = if verified.is_empty() {
+        Mutation::Unchanged
+    } else {
+        Mutation::Changed
+    };
     for id in verified {
         catalog.migration.pending.remove(&id);
         catalog.migration.verified.insert(id);
     }
-    catalog.migration.version = VERSION;
+    if catalog.migration.version != VERSION {
+        catalog.migration.version = VERSION;
+        changed = Mutation::Changed;
+    }
+    changed
 }
 
 pub(super) fn can_retire(catalog: &Catalog, session: &LocalChatSessionIndexEntry) -> bool {
@@ -185,13 +198,13 @@ pub(super) async fn finish(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
-    catalog: &mut Catalog,
-    path: &Path,
+    store: &mut DurableCatalog,
     root: &Path,
     recovered: Option<&BTreeMap<EntityKey, Entry>>,
 ) -> Result<(), CommandError> {
     let prefix = format!("{project}/");
-    if catalog
+    if store
+        .catalog()
         .migration
         .pending
         .keys()
@@ -202,19 +215,23 @@ pub(super) async fn finish(
             Some(snapshot) => snapshot,
             None => {
                 fetched = fetch_snapshot(client, project, machine, EntityKind::Chat).await?;
-                for entry in fetched.values() {
-                    merge(catalog, project, entry.clone());
-                }
+                let _ = store.apply(|catalog| {
+                    let mut changed = Mutation::Unchanged;
+                    for entry in fetched.values() {
+                        changed = changed.or(merge(catalog, project, entry.clone()));
+                    }
+                    changed
+                });
                 &fetched
             }
         };
-        reconcile(catalog, project, snapshot);
+        let _ = store.apply(|catalog| reconcile(catalog, project, snapshot));
         // Commit local-only sidecars and the verified checkpoint before cleanup.
-        save(path, catalog)?;
+        store.commit(SaveTrigger::MigrationCheckpoint)?;
     }
 
     // Also retry cleanup after a crash between checkpointing and file removal.
-    cleanup_index(root, catalog)
+    cleanup_index(root, store.catalog())
 }
 
 pub(super) fn cleanup_index(root: &Path, catalog: &Catalog) -> Result<(), CommandError> {

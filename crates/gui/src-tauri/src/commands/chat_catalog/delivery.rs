@@ -1,15 +1,13 @@
 //! Catalog outbox delivery and dependency ordering.
 
 use super::{
-    entity::WireEntry, error, merge_entry, save, Catalog, CommandError, EntityKey, Entry,
-    MergeSource,
+    entity::{Mutation, Outbox, RejectionCode, WireEntry},
+    error, merge_entry, Catalog, CommandError, DurableCatalog, EntityKey, Entry, MergeSource,
+    SaveTrigger,
 };
 use serde::Deserialize;
 use serde_json::{json, Value};
-use std::{
-    collections::{BTreeMap, BTreeSet},
-    path::Path,
-};
+use std::collections::{BTreeMap, BTreeSet};
 use uuid::Uuid;
 use vertebrae_sacrum_client::{GraphqlClient, SacrumClientError};
 
@@ -32,12 +30,16 @@ enum AckStatus {
     Conflict,
 }
 
-fn rejection_code(error: &SacrumClientError) -> Option<&str> {
+fn rejection_code(error: &SacrumClientError) -> Option<RejectionCode> {
     match error {
         SacrumClientError::GraphqlError { items, .. } => items
             .iter()
             .filter_map(|item| item.code.as_deref())
-            .find(|code| matches!(*code, "invalid_payload" | "not_found")),
+            .find_map(|code| match code {
+                "invalid_payload" => Some(RejectionCode::InvalidPayload),
+                "not_found" => Some(RejectionCode::NotFound),
+                _ => None,
+            }),
         _ => None,
     }
 }
@@ -100,8 +102,8 @@ fn pending_order(catalog: &Catalog, project: &str) -> Vec<EntityKey> {
     let mut pending: BTreeMap<_, _> = catalog
         .records(project)
         .filter_map(|(id, record)| {
-            let desired = record.desired.as_ref()?;
-            record.rejection_code.is_none().then_some((id, desired))
+            let desired = record.desired()?;
+            record.rejection_code().is_none().then_some((id, desired))
         })
         .collect();
 
@@ -180,8 +182,7 @@ pub(super) fn discard_children(catalog: &mut Catalog, project: &str, parent: &En
 
     records.retain(|id, record| {
         if record
-            .desired
-            .as_ref()
+            .desired()
             .is_some_and(|desired| threads.contains(id) || discarded(id, desired))
         {
             record.clear_intent();
@@ -201,31 +202,45 @@ pub(super) fn discard_children(catalog: &mut Catalog, project: &str, parent: &En
 enum Outcome {
     Accepted(Entry),
     Conflict(Option<Entry>),
-    Rejected(String),
+    Rejected(RejectionCode),
 }
 
-fn apply_outcome(catalog: &mut Catalog, project: &str, id: &EntityKey, outcome: Outcome) {
+enum AttemptControl {
+    Continue,
+    Stop,
+}
+
+fn apply_outcome(
+    catalog: &mut Catalog,
+    project: &str,
+    id: &EntityKey,
+    outcome: Outcome,
+) -> (Mutation, AttemptControl) {
     match outcome {
         Outcome::Accepted(entry) => {
-            merge_entry(catalog, project, entry, MergeSource::Acknowledged);
+            let _ = merge_entry(catalog, project, entry, MergeSource::Acknowledged);
+            (Mutation::Changed, AttemptControl::Continue)
         }
         Outcome::Conflict(entry) => {
             let has_authoritative_revision = entry.is_some();
             if let Some(entry) = entry {
-                merge_entry(catalog, project, entry, MergeSource::Observed);
+                let _ = merge_entry(catalog, project, entry, MergeSource::Observed);
             }
             let record = catalog.upsert(project, id);
-            if record.desired.is_some() {
-                record.conflicted = true;
-                if has_authoritative_revision {
-                    record.mutation_id = Uuid::new_v4().to_string();
-                }
-            }
+            record.mark_conflicted(has_authoritative_revision);
+            // A conflict with no current row changes no authoritative state.
+            // Preserve the intent for later reconciliation without retrying
+            // the same expected revision in this pass.
+            let control = if has_authoritative_revision {
+                AttemptControl::Continue
+            } else {
+                AttemptControl::Stop
+            };
+            (Mutation::Changed, control)
         }
         Outcome::Rejected(code) => {
-            let record = catalog.upsert(project, id);
-            record.conflicted = false;
-            record.rejection_code = Some(code);
+            catalog.upsert(project, id).mark_rejected(code);
+            (Mutation::Changed, AttemptControl::Stop)
         }
     }
 }
@@ -243,20 +258,32 @@ fn blocked(catalog: &Catalog, project: &str, id: &EntityKey, payload: &Value) ->
     required.is_some_and(|parent| {
         catalog
             .record(project, &parent)
-            .is_some_and(|record| record.remote.revision == 0 && record.desired.is_some())
+            .is_some_and(|record| record.remote.revision == 0 && record.is_pending())
     })
 }
 
 /// Send pending entries of one project using the cached server revisions.
+/// Pending intents are already durable with stable mutation IDs before delivery
+/// starts, so acknowledgements and conflict updates are persisted once per pass.
 pub(super) async fn deliver(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
-    catalog: &mut Catalog,
-    path: &Path,
+    store: &mut DurableCatalog,
+) -> Result<usize, CommandError> {
+    let result = deliver_entries(client, project, machine, store).await;
+    store.commit(SaveTrigger::DeliveryBatch)?;
+    result
+}
+
+async fn deliver_entries(
+    client: &GraphqlClient,
+    project: &str,
+    machine: &str,
+    store: &mut DurableCatalog,
 ) -> Result<usize, CommandError> {
     let mut sent = 0;
-    for id in pending_order(catalog, project) {
+    for id in pending_order(store.catalog(), project) {
         let kind = id.kind();
         let query = format!(
             "mutation {operation}($p:Uuid4!,$m:Uuid4!,$c:{scalar}!,$r:Int!,$n:Uuid4!,$v:Json!){{{mutation}(projectId:$p,installationId:$m,{field}:$c,expectedRevision:$r,mutationId:$n,payload:$v){{status entry{{id:{field} revision payload}}}}}}",
@@ -267,32 +294,43 @@ pub(super) async fn deliver(
         );
 
         for _ in 0..DELIVERY_ATTEMPTS {
-            let Some(record) = catalog.record(project, &id) else {
+            let Some(record) = store.catalog().record(project, &id) else {
                 break;
             };
-            let Some(payload) = &record.desired else {
+            let Outbox::Pending {
+                desired: payload,
+                mutation_id,
+                ..
+            } = &record.outbox
+            else {
                 break;
             };
-            if blocked(catalog, project, &id, payload) {
+            if blocked(store.catalog(), project, &id, payload) {
                 break;
             }
 
+            let expected_revision = record.remote.revision;
+            let variables = json!({
+                "p": project,
+                "m": machine,
+                "c": id.to_string(),
+                "r": expected_revision,
+                "n": mutation_id,
+                "v": payload.to_string(),
+            });
+
             sent += 1;
-            let response = client.execute::<Ack>(
-                &query,
-                json!({
-                    "p": project, "m": machine, "c": id.to_string(),
-                    "r": record.remote.revision, "n": record.mutation_id, "v": payload.to_string()
-                }),
-                kind.mutation(),
-            ).await;
+            let response = client
+                .execute::<Ack>(&query, variables, kind.mutation())
+                .await;
 
             let outcome = match response {
                 Ok(ack) => {
                     let entry = ack.entry.map(|entry| entry.into_entry(kind)).transpose()?;
-                    if entry.as_ref().is_some_and(|entry| {
-                        entry.id != id || entry.revision < record.remote.revision
-                    }) {
+                    if entry
+                        .as_ref()
+                        .is_some_and(|entry| entry.id != id || entry.revision < expected_revision)
+                    {
                         return Err(error());
                     }
                     match ack.status {
@@ -300,35 +338,42 @@ pub(super) async fn deliver(
                         AckStatus::Conflict => Outcome::Conflict(entry),
                     }
                 }
-                Err(failure) => {
-                    Outcome::Rejected(rejection_code(&failure).ok_or_else(error)?.into())
-                }
+                Err(failure) => Outcome::Rejected(rejection_code(&failure).ok_or_else(error)?),
             };
 
-            // A conflict with no current row changes no authoritative state.
-            // Preserve the intent for later reconciliation without retrying
-            // the same expected revision in this pass.
-            let stop = matches!(outcome, Outcome::Rejected(_) | Outcome::Conflict(None));
-            apply_outcome(catalog, project, &id, outcome);
+            let mut control = AttemptControl::Continue;
+            let _ = store.apply(|catalog| {
+                let (mutation, next) = apply_outcome(catalog, project, &id, outcome);
+                control = next;
+                mutation
+            });
 
-            let record = catalog.record(project, &id).expect("sent record retained");
-            if let Some(code) = &record.rejection_code {
-                tracing::warn!(project_id = project, entity_id = %id, kind = kind.field(), code, "chat_catalog_rejected");
+            let record = store
+                .catalog()
+                .record(project, &id)
+                .expect("sent record retained");
+            if let Some(code) = record.rejection_code() {
+                tracing::warn!(
+                    project_id = project,
+                    entity_id = %id,
+                    kind = kind.field(),
+                    code = code.as_str(),
+                    "chat_catalog_rejected"
+                );
             } else {
-                if record.conflicted {
+                if record.is_conflicted() {
                     tracing::info!(entity_id = %id, kind = kind.field(), "chat_catalog_conflict");
                 }
                 tracing::info!(
                     chat_id = %id,
                     revision = record.remote.revision,
-                    pending = record.desired.is_some(),
-                    imported = record.import_only,
+                    pending = record.is_pending(),
+                    imported = record.is_import_only(),
                     "chat_catalog_ack"
                 );
             }
 
-            save(path, catalog)?;
-            if stop {
+            if matches!(control, AttemptControl::Stop) {
                 break;
             }
         }

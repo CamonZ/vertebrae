@@ -1,3 +1,5 @@
+#![allow(unused_must_use)]
+
 use super::*;
 use crate::commands::chat_catalog::entity::Remote;
 use std::sync::{Arc, Mutex};
@@ -109,33 +111,27 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
     let mut catalog = Catalog::default();
     let expected = queue_session(&mut catalog, &chat);
     save(&path, &catalog).unwrap();
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
 
-    exchange(&client, "project", "machine", &mut catalog, &path)
+    exchange(&client, "project", "machine", &mut store)
         .await
         .unwrap();
     remote.lock().unwrap().offline = true;
-    assert!(finish(
-        &client,
-        "project",
-        "machine",
-        &mut catalog,
-        &path,
-        root.path(),
-        None,
-    )
-    .await
-    .is_err());
+    assert!(
+        finish(&client, "project", "machine", &mut store, root.path(), None)
+            .await
+            .is_err()
+    );
     assert_eq!(fs::read_to_string(&index).unwrap(), source);
-    assert!(catalog.migration.verified.is_empty());
+    assert!(store.catalog().migration.verified.is_empty());
 
-    let mut restarted = load(&path).unwrap();
+    let mut restarted = DurableCatalog::load(path.clone()).unwrap();
     remote.lock().unwrap().offline = false;
     finish(
         &client,
         "project",
         "machine",
         &mut restarted,
-        &path,
         root.path(),
         None,
     )
@@ -146,16 +142,26 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
     assert_eq!(remaining, json!({"version": 1, "sessions": [unsupported]}));
     assert_eq!(remote.lock().unwrap().writes, 1);
     assert_eq!(
-        restarted.chat("project", "chat").unwrap().remote.payload,
+        restarted
+            .catalog()
+            .chat("project", "chat")
+            .unwrap()
+            .remote
+            .payload,
         expected
     );
     assert_eq!(
         load(&path).unwrap().sidecars["project/chat"],
         Sidecar::from_session(&chat)
     );
-    assert!(can_retire(&restarted, &chat));
+    assert!(can_retire(restarted.catalog(), &chat));
     let mut recovered = Vec::new();
-    hydrate_snapshot(&restarted, "project", "/local/project", &mut recovered);
+    hydrate_snapshot(
+        restarted.catalog(),
+        "project",
+        "/local/project",
+        &mut recovered,
+    );
     assert_eq!(recovered.len(), 1);
     assert_eq!(recovered[0].label, "Legacy conversation");
     assert_eq!(
@@ -171,7 +177,12 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
         9
     );
     assert_eq!(
-        restarted.chat("project", "chat").unwrap().remote.payload["classifications"][0]["labels"],
+        restarted
+            .catalog()
+            .chat("project", "chat")
+            .unwrap()
+            .remote
+            .payload["classifications"][0]["labels"],
         json!([])
     );
     assert_eq!(
@@ -193,7 +204,6 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
         "project",
         "machine",
         &mut restarted,
-        &path,
         root.path(),
         None,
     )
@@ -215,7 +225,7 @@ fn reconciliation_refuses_missing_stale_changed_and_pending_records() {
     };
     let snapshot = BTreeMap::from([(EntityKey::chat("chat"), entry.clone())]);
 
-    reconcile(&mut catalog, "project", &snapshot);
+    let _ = reconcile(&mut catalog, "project", &snapshot);
     assert!(catalog.migration.verified.is_empty());
     let record = catalog
         .record_mut("project", &EntityKey::chat("chat"))
@@ -224,13 +234,13 @@ fn reconciliation_refuses_missing_stale_changed_and_pending_records() {
         revision: entry.revision,
         payload: entry.payload.clone(),
     };
-    record.desired = None;
+    record.clear_intent();
 
-    reconcile(&mut catalog, "project", &BTreeMap::new());
+    let _ = reconcile(&mut catalog, "project", &BTreeMap::new());
     assert!(catalog.migration.verified.is_empty());
     let mut wrong = entry.clone();
     wrong.payload["classifications"] = json!([]);
-    reconcile(
+    let _ = reconcile(
         &mut catalog,
         "project",
         &BTreeMap::from([(EntityKey::chat("chat"), wrong)]),
@@ -330,12 +340,13 @@ async fn a_failed_later_page_cannot_verify_a_matching_earlier_page() {
     let record = catalog
         .record_mut("project", &EntityKey::chat("chat"))
         .unwrap();
-    record.desired = None;
+    record.clear_intent();
     record.remote = Remote {
         revision: 1,
         payload: payload.clone(),
     };
     save(&path, &catalog).unwrap();
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
 
     let server = MockServer::start().await;
     Mock::given(matchers::method("POST"))
@@ -360,17 +371,11 @@ async fn a_failed_later_page_cannot_verify_a_matching_earlier_page() {
         project_id: "project".into(),
     });
 
-    assert!(finish(
-        &client,
-        "project",
-        "machine",
-        &mut catalog,
-        &path,
-        root.path(),
-        None,
-    )
-    .await
-    .is_err());
+    assert!(
+        finish(&client, "project", "machine", &mut store, root.path(), None)
+            .await
+            .is_err()
+    );
     assert!(load(&path).unwrap().migration.verified.is_empty());
     assert_eq!(fs::read_to_string(index).unwrap(), source);
 }
@@ -383,7 +388,7 @@ fn terminal_deletion_wins_during_import_without_retaining_a_conflict() {
     catalog
         .record_mut("project", &EntityKey::chat("chat"))
         .unwrap()
-        .conflicted = true;
+        .mark_conflicted(false);
     deleted["deleted"] = json!(true);
     let entry = Entry {
         id: EntityKey::chat("chat"),
@@ -391,18 +396,18 @@ fn terminal_deletion_wins_during_import_without_retaining_a_conflict() {
         payload: deleted,
     };
 
-    merge(&mut catalog, "project", entry.clone());
-    reconcile(
+    let _ = merge(&mut catalog, "project", entry.clone());
+    let _ = reconcile(
         &mut catalog,
         "project",
         &BTreeMap::from([(EntityKey::chat("chat"), entry)]),
     );
 
     assert!(can_retire(&catalog, &chat));
-    assert!(catalog.chat("project", "chat").unwrap().desired.is_none());
-    assert!(!catalog.chat("project", "chat").unwrap().conflicted);
-    enqueue(&mut catalog, "project", "chat", projection(&chat));
-    assert!(catalog.chat("project", "chat").unwrap().desired.is_none());
+    assert!(catalog.chat("project", "chat").unwrap().desired().is_none());
+    assert!(!catalog.chat("project", "chat").unwrap().is_conflicted());
+    let _ = enqueue(&mut catalog, "project", "chat", projection(&chat));
+    assert!(catalog.chat("project", "chat").unwrap().desired().is_none());
 }
 
 #[tokio::test]

@@ -70,43 +70,258 @@ pub(super) struct Entry {
     pub(super) payload: Value,
 }
 
-#[derive(Clone, Debug, Default, Serialize, Deserialize)]
+#[must_use]
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum Mutation {
+    Unchanged,
+    Changed,
+}
+
+impl Mutation {
+    pub(super) fn is_changed(self) -> bool {
+        matches!(self, Self::Changed)
+    }
+
+    pub(super) fn or(self, other: Self) -> Self {
+        match (self, other) {
+            (Self::Changed, _) | (_, Self::Changed) => Self::Changed,
+            (Self::Unchanged, Self::Unchanged) => Self::Unchanged,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum RejectionCode {
+    InvalidPayload,
+    NotFound,
+}
+
+impl RejectionCode {
+    pub(super) fn as_str(self) -> &'static str {
+        match self {
+            Self::InvalidPayload => "invalid_payload",
+            Self::NotFound => "not_found",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum PendingOrigin {
+    LocalEdit,
+    LegacyImport,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum DeliveryStatus {
+    Queued,
+    Conflicted,
+    Rejected(RejectionCode),
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) enum Outbox {
+    /// No pending local intent. Retains the last mutation ID so v3 disk
+    /// round-trips remain deterministic.
+    Synced { last_mutation_id: String },
+    Pending {
+        desired: Value,
+        mutation_id: String,
+        origin: PendingOrigin,
+        status: DeliveryStatus,
+    },
+}
+
+impl Default for Outbox {
+    fn default() -> Self {
+        Self::Synced {
+            last_mutation_id: Uuid::new_v4().to_string(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Default, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub(super) struct Remote {
     pub(super) revision: u64,
     pub(super) payload: Value,
 }
 
-#[derive(Clone, Debug, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
+#[derive(Clone, Debug, Default, PartialEq)]
 pub(super) struct Record {
     pub(super) remote: Remote,
-    pub(super) desired: Option<Value>,
-    pub(super) mutation_id: String,
-    #[serde(default)]
-    pub(super) conflicted: bool,
-    #[serde(default)]
-    pub(super) import_only: bool,
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub(super) rejection_code: Option<String>,
+    pub(super) outbox: Outbox,
 }
 
-impl Default for Record {
-    fn default() -> Self {
-        Self {
-            remote: Remote::default(),
-            desired: None,
-            mutation_id: Uuid::new_v4().to_string(),
-            conflicted: false,
-            import_only: false,
-            rejection_code: None,
-        }
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct WireRecord {
+    remote: Remote,
+    desired: Option<Value>,
+    mutation_id: String,
+    #[serde(default)]
+    conflicted: bool,
+    #[serde(default)]
+    import_only: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    rejection_code: Option<RejectionCode>,
+}
+
+impl Serialize for Record {
+    fn serialize<S: Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        let wire = match &self.outbox {
+            Outbox::Synced { last_mutation_id } => WireRecord {
+                remote: self.remote.clone(),
+                desired: None,
+                mutation_id: last_mutation_id.clone(),
+                conflicted: false,
+                import_only: false,
+                rejection_code: None,
+            },
+            Outbox::Pending {
+                desired,
+                mutation_id,
+                origin,
+                status,
+            } => WireRecord {
+                remote: self.remote.clone(),
+                desired: Some(desired.clone()),
+                mutation_id: mutation_id.clone(),
+                conflicted: matches!(status, DeliveryStatus::Conflicted),
+                import_only: matches!(origin, PendingOrigin::LegacyImport),
+                rejection_code: match status {
+                    DeliveryStatus::Rejected(code) => Some(*code),
+                    DeliveryStatus::Queued | DeliveryStatus::Conflicted => None,
+                },
+            },
+        };
+        wire.serialize(serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for Record {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> Result<Self, D::Error> {
+        let wire = WireRecord::deserialize(deserializer)?;
+        let outbox = match wire.desired {
+            None => Outbox::Synced {
+                last_mutation_id: wire.mutation_id,
+            },
+            Some(desired) => {
+                let status = if let Some(code) = wire.rejection_code {
+                    DeliveryStatus::Rejected(code)
+                } else if wire.conflicted {
+                    DeliveryStatus::Conflicted
+                } else {
+                    DeliveryStatus::Queued
+                };
+                let origin = if wire.import_only {
+                    PendingOrigin::LegacyImport
+                } else {
+                    PendingOrigin::LocalEdit
+                };
+                Outbox::Pending {
+                    desired,
+                    mutation_id: wire.mutation_id,
+                    origin,
+                    status,
+                }
+            }
+        };
+        Ok(Self {
+            remote: wire.remote,
+            outbox,
+        })
     }
 }
 
 impl Record {
+    pub(super) fn from_wire_parts(
+        remote: Remote,
+        desired: Option<Value>,
+        mutation_id: String,
+        conflicted: bool,
+        import_only: bool,
+        rejection_code: Option<RejectionCode>,
+    ) -> Self {
+        let outbox = match desired {
+            None => Outbox::Synced {
+                last_mutation_id: mutation_id,
+            },
+            Some(desired) => {
+                let status = if let Some(code) = rejection_code {
+                    DeliveryStatus::Rejected(code)
+                } else if conflicted {
+                    DeliveryStatus::Conflicted
+                } else {
+                    DeliveryStatus::Queued
+                };
+                let origin = if import_only {
+                    PendingOrigin::LegacyImport
+                } else {
+                    PendingOrigin::LocalEdit
+                };
+                Outbox::Pending {
+                    desired,
+                    mutation_id,
+                    origin,
+                    status,
+                }
+            }
+        };
+        Self { remote, outbox }
+    }
+
     pub(super) fn visible(&self) -> &Value {
-        self.desired.as_ref().unwrap_or(&self.remote.payload)
+        self.desired().unwrap_or(&self.remote.payload)
+    }
+
+    pub(super) fn desired(&self) -> Option<&Value> {
+        match &self.outbox {
+            Outbox::Synced { .. } => None,
+            Outbox::Pending { desired, .. } => Some(desired),
+        }
+    }
+
+    pub(super) fn is_pending(&self) -> bool {
+        matches!(self.outbox, Outbox::Pending { .. })
+    }
+
+    pub(super) fn is_conflicted(&self) -> bool {
+        matches!(
+            self.outbox,
+            Outbox::Pending {
+                status: DeliveryStatus::Conflicted,
+                ..
+            }
+        )
+    }
+
+    pub(super) fn is_import_only(&self) -> bool {
+        matches!(
+            self.outbox,
+            Outbox::Pending {
+                origin: PendingOrigin::LegacyImport,
+                ..
+            }
+        )
+    }
+
+    pub(super) fn rejection_code(&self) -> Option<RejectionCode> {
+        match self.outbox {
+            Outbox::Pending {
+                status: DeliveryStatus::Rejected(code),
+                ..
+            } => Some(code),
+            _ => None,
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) fn mutation_id(&self) -> &str {
+        match &self.outbox {
+            Outbox::Synced { last_mutation_id } => last_mutation_id,
+            Outbox::Pending { mutation_id, .. } => mutation_id,
+        }
     }
 
     pub(super) fn tombstoned(&self) -> bool {
@@ -114,29 +329,87 @@ impl Record {
     }
 
     pub(super) fn clear_intent(&mut self) {
-        self.desired = None;
-        self.conflicted = false;
-        self.rejection_code = None;
+        if let Outbox::Pending { mutation_id, .. } = &mut self.outbox {
+            let last_mutation_id = std::mem::take(mutation_id);
+            self.outbox = Outbox::Synced { last_mutation_id };
+        }
+    }
+
+    pub(super) fn mark_conflicted(&mut self, rotate_mutation_id: bool) {
+        if let Outbox::Pending {
+            mutation_id,
+            status,
+            ..
+        } = &mut self.outbox
+        {
+            *status = DeliveryStatus::Conflicted;
+            if rotate_mutation_id {
+                *mutation_id = Uuid::new_v4().to_string();
+            }
+        }
+    }
+
+    pub(super) fn mark_rejected(&mut self, code: RejectionCode) {
+        if let Outbox::Pending { status, .. } = &mut self.outbox {
+            *status = DeliveryStatus::Rejected(code);
+        }
+    }
+
+    pub(super) fn clear_rejection(&mut self) -> Mutation {
+        if let Outbox::Pending { status, .. } = &mut self.outbox {
+            if matches!(status, DeliveryStatus::Rejected(_)) {
+                *status = DeliveryStatus::Queued;
+                return Mutation::Changed;
+            }
+        }
+        Mutation::Unchanged
+    }
+
+    pub(super) fn set_origin(&mut self, next: PendingOrigin) -> Mutation {
+        if let Outbox::Pending { origin, .. } = &mut self.outbox {
+            if *origin != next {
+                *origin = next;
+                return Mutation::Changed;
+            }
+        }
+        Mutation::Unchanged
     }
 }
 
-pub(super) fn enqueue(catalog: &mut Catalog, project: &str, chat: &str, payload: Value) {
-    enqueue_entity(catalog, project, &EntityKey::chat(chat), payload);
+pub(super) fn enqueue(
+    catalog: &mut Catalog,
+    project: &str,
+    chat: &str,
+    payload: Value,
+) -> Mutation {
+    enqueue_entity(catalog, project, &EntityKey::chat(chat), payload)
 }
 
-pub(super) fn enqueue_entity(catalog: &mut Catalog, project: &str, id: &EntityKey, payload: Value) {
+pub(super) fn enqueue_entity(
+    catalog: &mut Catalog,
+    project: &str,
+    id: &EntityKey,
+    payload: Value,
+) -> Mutation {
     if delivery::parent_deleted(catalog, project, id, &payload) {
-        return;
+        return Mutation::Unchanged;
+    }
+
+    if catalog
+        .record(project, id)
+        .is_some_and(|record| record.tombstoned() || record.visible() == &payload)
+    {
+        return Mutation::Unchanged;
     }
 
     let record = catalog.upsert(project, id);
-    if !record.tombstoned() && record.visible() != &payload {
-        record.import_only = false;
-        record.conflicted = false;
-        record.rejection_code = None;
-        record.desired = Some(payload);
-        record.mutation_id = Uuid::new_v4().to_string();
-    }
+    record.outbox = Outbox::Pending {
+        desired: payload,
+        mutation_id: Uuid::new_v4().to_string(),
+        origin: PendingOrigin::LocalEdit,
+        status: DeliveryStatus::Queued,
+    };
+    Mutation::Changed
 }
 
 #[derive(Clone, Copy)]
@@ -145,8 +418,8 @@ pub(super) enum MergeSource {
     Acknowledged,
 }
 
-pub(super) fn merge(catalog: &mut Catalog, project: &str, entry: Entry) {
-    merge_entry(catalog, project, entry, MergeSource::Observed);
+pub(super) fn merge(catalog: &mut Catalog, project: &str, entry: Entry) -> Mutation {
+    merge_entry(catalog, project, entry, MergeSource::Observed)
 }
 
 /// Ignore stale rows and duplicate revisions. A physical delete can arrive
@@ -156,26 +429,29 @@ pub(super) fn merge_entry(
     project: &str,
     entry: Entry,
     source: MergeSource,
-) -> bool {
+) -> Mutation {
     let key = entry.id;
     let deleted = entry.payload["deleted"] == true;
     if entry.revision == 0 {
-        return false;
+        return Mutation::Unchanged;
+    }
+    if let Some(record) = catalog.record(project, &key) {
+        let was_deleted = record.remote.payload["deleted"] == true;
+        if entry.revision < record.remote.revision || (was_deleted && !deleted) {
+            return Mutation::Unchanged;
+        }
     }
     let record = catalog.upsert(project, &key);
     let was_deleted = record.remote.payload["deleted"] == true;
     let should_update = entry.revision > record.remote.revision
         || (entry.revision == record.remote.revision && deleted && !was_deleted);
-    if entry.revision < record.remote.revision || (was_deleted && !deleted) {
-        return false;
-    }
 
-    let matches_intent = record.desired.as_ref() == Some(&entry.payload);
-    let clears_intent = record.desired.is_some()
+    let matches_intent = record.desired() == Some(&entry.payload);
+    let clears_intent = record.is_pending()
         && (if should_update {
             matches!(source, MergeSource::Acknowledged)
                 || deleted
-                || record.import_only
+                || record.is_import_only()
                 || matches_intent
         } else {
             record.remote.payload == entry.payload
@@ -193,7 +469,11 @@ pub(super) fn merge_entry(
     if should_update && deleted && !was_deleted {
         delivery::discard_children(catalog, project, &key);
     }
-    should_update || clears_intent
+    if should_update || clears_intent {
+        Mutation::Changed
+    } else {
+        Mutation::Unchanged
+    }
 }
 
 #[derive(Clone, Copy)]

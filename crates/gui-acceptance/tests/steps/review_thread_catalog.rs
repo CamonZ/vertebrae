@@ -670,19 +670,54 @@ async fn review_thread_outbox_reconnect(world: &mut GuiWorld) {
     delete_chat(&primary, &removed.parent).await;
     relay.online.send(true).unwrap();
     gui_acceptance::wait_until("reconnect recovers the outbox", TIMEOUT, || async {
-        let diagnostics = read_catalog(home.path(), true);
-        Ok(diagnostics["pending"] == json!([])
-            && diagnostics["pending_threads"] == json!([rejected])
-            && diagnostics["rejected"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .any(|entry| {
-                    entry["thread_id"] == json!(rejected) && entry["code"] == "invalid_payload"
-                }))
+        let catalog = read_catalog(home.path(), false);
+        let Some(projects) = catalog["projects"].as_object() else {
+            return Ok(false);
+        };
+        let mut pending_chats = Vec::new();
+        let mut pending_threads = Vec::new();
+        let mut rejected_matches = false;
+        for records in projects.values() {
+            let Some(records) = records.as_object() else {
+                continue;
+            };
+            for (key, record) in records {
+                if let Some(chat_id) = key.strip_prefix("chat:") {
+                    if !record["desired"].is_null() {
+                        pending_chats.push(chat_id);
+                    }
+                } else if let Some(thread_id) = key.strip_prefix("thread:") {
+                    if !record["desired"].is_null() {
+                        pending_threads.push(thread_id);
+                    }
+                    if thread_id == rejected.to_string()
+                        && record["rejection_code"] == "invalid_payload"
+                    {
+                        rejected_matches = true;
+                    }
+                }
+            }
+        }
+        Ok(pending_chats.is_empty()
+            && pending_threads == [rejected.to_string()]
+            && rejected_matches)
     })
     .await
     .unwrap();
+
+    ipc(&peer, "export_local_chat_catalog_diagnostic", json!({})).await;
+    let diagnostics = read_catalog(home.path(), true);
+    assert_eq!(diagnostics["pending"], json!([]));
+    assert_eq!(diagnostics["pending_threads"], json!([rejected]));
+    assert!(
+        diagnostics["rejected"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|entry| {
+                entry["thread_id"] == json!(rejected) && entry["code"] == "invalid_payload"
+            })
+    );
 
     expect_thread_event(&peer, project, removed.thread, false).await;
     let delivered = read_catalog(home.path(), false);

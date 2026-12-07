@@ -20,17 +20,23 @@ use vertebrae_sacrum_client::GraphqlClient;
 mod delivery;
 mod entity;
 mod migration;
+mod reconciliation;
 mod review_anchors;
 mod review_threads;
 mod storage;
+#[cfg(test)]
+mod write_properties;
 pub(crate) use review_anchors::*;
 pub(crate) use review_threads::*;
 
 use delivery::deliver;
 use entity::{
     enqueue, enqueue_entity, fetch_snapshot, merge, merge_entry, EntityKey, EntityKind, Entry,
-    MergeSource, Record, ThreadId,
+    MergeSource, Mutation, PendingOrigin, Record, RejectionCode, ThreadId,
 };
+#[cfg(test)]
+use reconciliation::expected_diagnostic;
+use reconciliation::write_expected_diagnostic;
 
 static SERIAL: Mutex<()> = Mutex::const_new(());
 
@@ -84,6 +90,50 @@ impl Catalog {
 
     fn chat(&self, project: &str, id: &str) -> Option<&Record> {
         self.record(project, &EntityKey::chat(id))
+    }
+
+    fn set_unmapped(&mut self, unmapped: Vec<String>) -> Mutation {
+        if self.unmapped == unmapped {
+            return Mutation::Unchanged;
+        }
+        self.unmapped = unmapped;
+        Mutation::Changed
+    }
+
+    fn set_annotation(
+        &mut self,
+        id: String,
+        inventory: migration::AnnotationInventory,
+    ) -> Mutation {
+        if self.annotations.get(&id) == Some(&inventory) {
+            return Mutation::Unchanged;
+        }
+        self.annotations.insert(id, inventory);
+        Mutation::Changed
+    }
+
+    fn set_sidecar(&mut self, id: String, sidecar: migration::Sidecar) -> Mutation {
+        if self.sidecars.get(&id) == Some(&sidecar) {
+            return Mutation::Unchanged;
+        }
+        self.sidecars.insert(id, sidecar);
+        Mutation::Changed
+    }
+
+    fn set_history_exclusions(&mut self, project: &str, excluded_ids: Vec<String>) -> Mutation {
+        if excluded_ids.is_empty() {
+            return if self.history_exclusions.remove(project).is_some() {
+                Mutation::Changed
+            } else {
+                Mutation::Unchanged
+            };
+        }
+        if self.history_exclusions.get(project) == Some(&excluded_ids) {
+            return Mutation::Unchanged;
+        }
+        self.history_exclusions
+            .insert(project.to_owned(), excluded_ids);
+        Mutation::Changed
     }
 }
 
@@ -142,83 +192,154 @@ pub(super) async fn lock_index(path: &Path) -> Result<fs::File, CommandError> {
     lock_file(path.parent().ok_or_else(error)?, ".chat-index.lock").await
 }
 
-fn save(path: &Path, state: &Catalog) -> Result<(), CommandError> {
-    durable_write(path, &storage::encode(state)?)?;
+/// Cause of an on-disk replacement of the account-scoped catalog file.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum SaveTrigger {
+    LocalEdit,
+    HistoryMerge,
+    DeliveryBatch,
+    RecoveryExchange,
+    RealtimeCdc,
+    MigrationCheckpoint,
+    Classifications,
+    ReviewThreadEdit,
+    ReviewAnchorCleanup,
+    SchemaUpgrade,
+}
 
-    let mut projects: BTreeMap<String, Vec<Value>> = BTreeMap::new();
-    let mut pending = Vec::new();
-    let mut conflicted = Vec::new();
-    let mut rejected = Vec::new();
-
-    let mut pending_threads = Vec::new();
-    let mut conflicted_threads = Vec::new();
-    for (project, records) in &state.projects {
-        for (id, record) in records {
-            let (field, pending_list, conflicted_list) = match id {
-                EntityKey::Chat(chat) => {
-                    projects.entry(project.clone()).or_default().push(json!({
-                        "chat_id": chat.0,
-                        "revision": record.remote.revision,
-                        "payload": record.visible()
-                    }));
-                    ("chat_id", &mut pending, &mut conflicted)
-                }
-                EntityKey::Thread(_) => {
-                    ("thread_id", &mut pending_threads, &mut conflicted_threads)
-                }
-            };
-            if record.desired.is_some() {
-                pending_list.push(id.to_string());
-            }
-            if record.conflicted {
-                conflicted_list.push(id.to_string());
-            }
-            if let Some(code) = &record.rejection_code {
-                rejected
-                    .push(json!({"project_id": project, (field): id.to_string(), "code": code}));
-            }
+impl SaveTrigger {
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::LocalEdit => "local_edit",
+            Self::HistoryMerge => "history_merge",
+            Self::DeliveryBatch => "delivery_batch",
+            Self::RecoveryExchange => "recovery_exchange",
+            Self::RealtimeCdc => "realtime_cdc",
+            Self::MigrationCheckpoint => "migration_checkpoint",
+            Self::Classifications => "classifications",
+            Self::ReviewThreadEdit => "review_thread_edit",
+            Self::ReviewAnchorCleanup => "review_anchor_cleanup",
+            Self::SchemaUpgrade => "schema_upgrade",
         }
     }
+}
 
-    let projects: Vec<_> = projects
-        .into_iter()
-        .map(|(project_id, entries)| json!({"project_id": project_id, "entries": entries}))
-        .collect();
-    let expected = json!({
-        "installation_id": installation(path.parent().ok_or_else(error)?)?,
-        "projects": projects,
-        "pending": pending,
-        "conflicted": conflicted,
-        "pending_threads": pending_threads,
-        "conflicted_threads": conflicted_threads,
-        "rejected": rejected,
-        "unmapped": state.unmapped,
-        "migration_version": state.migration.version,
-        "migration_pending": state.migration.pending.keys().collect::<Vec<_>>(),
-        "migration_verified": state.migration.verified,
-        "annotations_retained": state.annotations
-    });
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum PersistState {
+    Clean,
+    Dirty,
+}
 
-    let expected_path = path.with_extension("expected.json");
-    durable_write(
-        &expected_path,
-        &serde_json::to_vec(&expected).map_err(|_| error())?,
-    )
+/// Account-scoped catalog paired with its durable file path and dirty state.
+/// Routine commits are no-ops while `Clean`, guaranteeing unchanged paths never
+/// trigger disk replacements.
+struct DurableCatalog {
+    path: std::path::PathBuf,
+    catalog: Catalog,
+    state: PersistState,
+    #[cfg(test)]
+    saves: Vec<(SaveTrigger, usize)>,
+}
+
+impl DurableCatalog {
+    fn load(path: std::path::PathBuf) -> Result<Self, CommandError> {
+        let (catalog, upgraded) = read_catalog_versioned(&path)?;
+        let mut store = Self {
+            path,
+            catalog,
+            state: if upgraded {
+                PersistState::Dirty
+            } else {
+                PersistState::Clean
+            },
+            #[cfg(test)]
+            saves: Vec::new(),
+        };
+        if upgraded {
+            // Checkpoint the migration before a caller can attempt network delivery.
+            store.commit(SaveTrigger::SchemaUpgrade)?;
+        }
+        Ok(store)
+    }
+
+    fn path(&self) -> &Path {
+        &self.path
+    }
+
+    fn catalog(&self) -> &Catalog {
+        &self.catalog
+    }
+
+    fn apply(&mut self, f: impl FnOnce(&mut Catalog) -> Mutation) -> Mutation {
+        let mutation = f(&mut self.catalog);
+        if mutation.is_changed() {
+            self.state = PersistState::Dirty;
+        }
+        mutation
+    }
+
+    fn commit(&mut self, trigger: SaveTrigger) -> Result<bool, CommandError> {
+        if self.state == PersistState::Clean {
+            return Ok(false);
+        }
+        let bytes = storage::encode(&self.catalog)?;
+        durable_write(&self.path, &bytes)?;
+        tracing::info!(
+            trigger = trigger.as_str(),
+            bytes = bytes.len(),
+            "chat_catalog_saved"
+        );
+        #[cfg(test)]
+        self.saves.push((trigger, bytes.len()));
+        self.state = PersistState::Clean;
+        Ok(true)
+    }
+
+    fn reload(&mut self) -> Result<(), CommandError> {
+        let reloaded = Self::load(self.path.clone())?;
+        self.catalog = reloaded.catalog;
+        self.state = PersistState::Clean;
+        #[cfg(test)]
+        self.saves.extend(reloaded.saves);
+        Ok(())
+    }
+
+    #[cfg(test)]
+    fn take_saves(&mut self) -> Vec<(SaveTrigger, usize)> {
+        std::mem::take(&mut self.saves)
+    }
+}
+
+#[cfg(test)]
+fn save(path: &Path, state: &Catalog) -> Result<(), CommandError> {
+    let bytes = storage::encode(state)?;
+    durable_write(path, &bytes)
+}
+
+/// Write the reconciliation diagnostic `chat-catalog-<scope>.expected.json` on
+/// demand for external verification (for example `scripts/verify_chat_catalog.py`).
+#[tauri::command]
+#[specta::specta]
+pub async fn export_local_chat_catalog_diagnostic(
+    state: tauri::State<'_, AppState>,
+) -> Result<String, CommandError> {
+    let access = CatalogAccess::open(&state).await?.ok_or_else(error)?;
+    let path = access.path(false).await?;
+    let store = DurableCatalog::load(path)?;
+    let expected_path = write_expected_diagnostic(store.path(), store.catalog())?;
+    Ok(expected_path.to_string_lossy().into_owned())
+}
+
+fn read_catalog_versioned(path: &Path) -> Result<(Catalog, bool), CommandError> {
+    match fs::read(path) {
+        Ok(bytes) => storage::decode_versioned(&bytes),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok((Catalog::default(), false)),
+        Err(_) => Err(error()),
+    }
 }
 
 fn load(path: &Path) -> Result<Catalog, CommandError> {
-    match fs::read(path) {
-        Ok(bytes) => {
-            let (catalog, upgraded) = storage::decode_versioned(&bytes)?;
-            if upgraded {
-                // Checkpoint the migration before a caller can attempt network delivery.
-                durable_write(path, &storage::encode(&catalog)?)?;
-            }
-            Ok(catalog)
-        }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(Catalog::default()),
-        Err(_) => Err(error()),
-    }
+    Ok(DurableCatalog::load(path.to_path_buf())?.catalog)
 }
 
 fn installation(root: &Path) -> Result<String, CommandError> {
@@ -419,22 +540,24 @@ async fn exchange(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
-    catalog: &mut Catalog,
-    path: &Path,
+    store: &mut DurableCatalog,
 ) -> Result<Recovery, CommandError> {
     let (snapshot, threads) = tokio::try_join!(
         fetch_snapshot(client, project, machine, EntityKind::Chat),
         fetch_snapshot(client, project, machine, EntityKind::Thread),
     )?;
-    for entry in threads.into_values() {
-        merge(catalog, project, entry);
-    }
-    for entry in snapshot.values() {
-        merge(catalog, project, entry.clone());
-    }
-    storage::retry_rejections(catalog, project);
-    save(path, catalog)?;
-    let delivered = deliver(client, project, machine, catalog, path).await?;
+    let _ = store.apply(|catalog| {
+        let mut changed = Mutation::Unchanged;
+        for entry in threads.into_values() {
+            changed = changed.or(merge(catalog, project, entry));
+        }
+        for entry in snapshot.values() {
+            changed = changed.or(merge(catalog, project, entry.clone()));
+        }
+        changed.or(storage::retry_rejections(catalog, project))
+    });
+    store.commit(SaveTrigger::RecoveryExchange)?;
+    let delivered = deliver(client, project, machine, store).await?;
     Ok(Recovery {
         snapshot,
         delivered,
@@ -596,11 +719,12 @@ pub async fn load_local_chat_project_history(
     let path = access.path(true).await?;
     let client = access.client.clone();
     let machine = access.machine.clone();
-    let mut catalog = load(&path)?;
+    let mut store = DurableCatalog::load(path.clone())?;
     // A project revisited after an offline write should retry its outbox.
     // Delivery is mutation-only and its failures leave the intents on disk.
-    deliver_or_log(&client, &project_id, &machine, &mut catalog, &path).await;
-    let known = catalog
+    deliver_or_log(&client, &project_id, &machine, &mut store).await;
+    let known = store
+        .catalog()
         .records(&project_id)
         .map(|(id, _)| id.clone())
         .collect();
@@ -621,14 +745,15 @@ pub async fn load_local_chat_project_history(
     if access.client.connection_identity() != client.connection_identity() {
         return Err(error());
     }
-    let mut catalog = load(&path)?;
-    let result = merge_history(&mut catalog, &project_id, &project.path, snapshot, &known);
-    if !include_completed {
-        catalog
-            .history_exclusions
-            .insert(project_id, result.excluded_ids.clone());
-    }
-    save(&path, &catalog)?;
+    let mut store = DurableCatalog::load(path)?;
+    let result = apply_history_merge(
+        &mut store,
+        &project_id,
+        &project.path,
+        include_completed,
+        snapshot,
+        &known,
+    )?;
     Ok(result)
 }
 
@@ -663,14 +788,13 @@ pub async fn deliver_local_chat_catalog_outbox(
         return Ok(());
     };
     let path = access.path(true).await?;
-    let mut catalog = load(&path)?;
+    let mut store = DurableCatalog::load(path)?;
     for project in state.project_config.get_projects() {
         deliver_or_log(
             &access.client,
             &project.project_id,
             &access.machine,
-            &mut catalog,
-            &path,
+            &mut store,
         )
         .await;
     }
@@ -682,23 +806,44 @@ async fn deliver_or_log(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
-    catalog: &mut Catalog,
-    path: &Path,
+    store: &mut DurableCatalog,
 ) {
-    if deliver(client, project, machine, catalog, path)
-        .await
-        .is_err()
-    {
+    if deliver(client, project, machine, store).await.is_err() {
         tracing::info!(
-            pending = catalog
+            pending = store
+                .catalog()
                 .records(project)
-                .filter(|(_, record)| record.desired.is_some())
+                .filter(|(_, record)| record.is_pending())
                 .count(),
             "chat_catalog_offline"
         );
     }
 }
 
+fn apply_history_merge(
+    store: &mut DurableCatalog,
+    project_id: &str,
+    project_path: &str,
+    include_completed: bool,
+    snapshot: BTreeMap<EntityKey, Entry>,
+    known: &BTreeSet<EntityKey>,
+) -> Result<LocalChatProjectHistory, CommandError> {
+    let mut result = None;
+    let _ = store.apply(|catalog| {
+        let (history, mut changed) =
+            merge_history_entries(catalog, project_id, project_path, snapshot, known);
+        if !include_completed {
+            changed = changed
+                .or(catalog.set_history_exclusions(project_id, history.excluded_ids.clone()));
+        }
+        result = Some(history);
+        changed
+    });
+    store.commit(SaveTrigger::HistoryMerge)?;
+    Ok(result.expect("history merged"))
+}
+
+#[cfg(test)]
 fn merge_history(
     catalog: &mut Catalog,
     project: &str,
@@ -706,9 +851,20 @@ fn merge_history(
     snapshot: BTreeMap<EntityKey, Entry>,
     known: &BTreeSet<EntityKey>,
 ) -> LocalChatProjectHistory {
+    merge_history_entries(catalog, project, project_path, snapshot, known).0
+}
+
+fn merge_history_entries(
+    catalog: &mut Catalog,
+    project: &str,
+    project_path: &str,
+    snapshot: BTreeMap<EntityKey, Entry>,
+    known: &BTreeSet<EntityKey>,
+) -> (LocalChatProjectHistory, Mutation) {
     let present: BTreeSet<_> = snapshot.keys().cloned().collect();
+    let mut changed = Mutation::Unchanged;
     for entry in snapshot.into_values() {
-        merge(catalog, project, entry);
+        changed = changed.or(merge(catalog, project, entry));
     }
     let mut sessions = Vec::new();
     hydrate_snapshot(catalog, project, project_path, &mut sessions);
@@ -743,9 +899,45 @@ fn merge_history(
         }
         visible
     });
-    LocalChatProjectHistory {
-        sessions,
-        excluded_ids,
+    (
+        LocalChatProjectHistory {
+            sessions,
+            excluded_ids,
+        },
+        changed,
+    )
+}
+
+pub(super) enum SyncRequest<'a> {
+    Recover,
+    Edit {
+        deleted_ids: &'a [String],
+        changed_ids: Option<&'a [String]>,
+    },
+}
+
+enum ProjectSync {
+    Delivered { migration_pending: bool },
+    Recovered { migration_pending: bool },
+    Offline,
+}
+
+impl ProjectSync {
+    fn recovered(&self) -> bool {
+        matches!(self, Self::Recovered { .. })
+    }
+
+    fn needs_reload(&self) -> bool {
+        matches!(
+            self,
+            Self::Offline
+                | Self::Delivered {
+                    migration_pending: true
+                }
+                | Self::Recovered {
+                    migration_pending: true
+                }
+        )
     }
 }
 
@@ -755,9 +947,7 @@ pub(super) async fn synchronize(
     state: &AppState,
     app: &tauri::AppHandle,
     sessions: &mut Vec<LocalChatSessionIndexEntry>,
-    editing: bool,
-    deleted_ids: &[String],
-    changed_ids: Option<&[String]>,
+    request: SyncRequest<'_>,
 ) -> Result<(), CommandError> {
     let Some(access) = CatalogAccess::open(state).await? else {
         return Ok(());
@@ -769,27 +959,30 @@ pub(super) async fn synchronize(
         ..
     } = &access;
     let identity = scope_identity(root, client, machine, true).await?;
-    let path = state_path(root, &identity);
-    let mut catalog = load(&path)?;
+    let mut store = DurableCatalog::load(state_path(root, &identity))?;
 
     // Claim legacy sessions only within the authenticated owner scope.
     let ownership_path = root.join("chat-catalog-ownership.json");
     let mut ownership = read_ownership(root)?;
 
     sessions.retain(|s| ownership.get(&s.id).is_none_or(|owner| owner == &identity));
+    let mut ownership_changed = false;
     for session in sessions.iter() {
-        ownership
-            .entry(session.id.clone())
-            .or_insert_with(|| identity.clone());
+        ownership.entry(session.id.clone()).or_insert_with(|| {
+            ownership_changed = true;
+            identity.clone()
+        });
     }
 
-    durable_write(
-        &ownership_path,
-        &serde_json::to_vec(&ownership).map_err(|_| error())?,
-    )?;
+    if ownership_changed {
+        durable_write(
+            &ownership_path,
+            &serde_json::to_vec(&ownership).map_err(|_| error())?,
+        )?;
+    }
 
     let projects = state.project_config.get_projects();
-    catalog.unmapped = sessions
+    let unmapped: Vec<_> = sessions
         .iter()
         .filter(|s| {
             !projects
@@ -798,87 +991,27 @@ pub(super) async fn synchronize(
         })
         .map(|s| s.id.clone())
         .collect();
+    let _ = store.apply(|catalog| catalog.set_unmapped(unmapped));
 
     for project in &projects {
-        let before = review_threads::thread_changes(&catalog, &project.project_id);
+        let before = review_threads::thread_changes(store.catalog(), &project.project_id);
         let local: Vec<_> = sessions
             .iter()
             .filter(|s| s.project_path.as_deref() == Some(project.path.as_str()))
             .collect();
 
-        // Queue explicit edits and previously unseen legacy sessions.
-        for session in &local {
-            let id = key(&project.project_id, &session.id);
-            let chat = EntityKey::chat(&session.id);
-            catalog.annotations.insert(
-                id.clone(),
-                migration::inventory_annotations(root, &session.id)
-                    .unwrap_or_else(|_| migration::AnnotationInventory::unavailable()),
-            );
-            if (editing && changed_ids.is_none_or(|ids| ids.contains(&session.id)))
-                || !catalog.sidecars.contains_key(&id)
-            {
-                catalog
-                    .sidecars
-                    .insert(id.clone(), migration::Sidecar::from_session(session));
-            }
+        let _ = store.apply(|catalog| {
+            apply_local_projection(catalog, root, &project.project_id, &local, &request)
+        });
+        store.commit(SaveTrigger::LocalEdit)?;
 
-            let mut import_payload = projection(session);
-            if let Some(record) = catalog.record(&project.project_id, &chat) {
-                import_payload["classifications"] =
-                    record.desired.as_ref().unwrap_or(&record.remote.payload)["classifications"]
-                        .clone();
-            }
-
-            if delivery::parent_deleted(&catalog, &project.project_id, &chat, &import_payload) {
-                catalog.migration.pending.remove(&id);
-                continue;
-            }
-            migration::queue(&mut catalog, &id, import_payload.clone());
-
-            if (editing && changed_ids.is_none_or(|ids| ids.contains(&session.id)))
-                || catalog.record(&project.project_id, &chat).is_none()
-            {
-                let absent = catalog.record(&project.project_id, &chat).is_none();
-                enqueue(
-                    &mut catalog,
-                    &project.project_id,
-                    &session.id,
-                    import_payload,
-                );
-
-                if let (true, Some(record)) =
-                    (absent, catalog.record_mut(&project.project_id, &chat))
-                {
-                    record.import_only =
-                        !editing || changed_ids.is_some_and(|ids| !ids.contains(&session.id));
-                }
-            }
-        }
-
-        // Only explicit deletions create tombstones.
-        if editing {
-            for id in deleted_ids {
-                let Some(record) = catalog.chat(&project.project_id, id) else {
-                    continue;
-                };
-                let mut payload = record.visible().clone();
-                payload["deleted"] = json!(true);
-                payload["status"] = json!("idle");
-                enqueue(&mut catalog, &project.project_id, id, payload);
-            }
-        }
-
-        save(&path, &catalog)?;
-
-        let recovered = sync_project(
+        let outcome = sync_project(
             client,
             &project.project_id,
             machine,
-            &mut catalog,
-            &path,
+            &mut store,
             root,
-            editing,
+            &request,
         )
         .await;
 
@@ -893,81 +1026,159 @@ pub(super) async fn synchronize(
             return Err(error());
         }
 
-        catalog = load(&path)?;
-        review_threads::publish_thread_changes(
-            app,
-            &project.project_id,
-            &path,
-            before,
-            &mut catalog,
-        )
-        .await;
+        if outcome.needs_reload() {
+            store.reload()?;
+        }
+        review_threads::publish_thread_changes(app, &project.project_id, before, &mut store).await;
 
-        if recovered {
-            review_threads::recover_anchor_cleanup(&mut catalog, &project.project_id, &path).await;
+        if outcome.recovered() {
+            review_threads::recover_anchor_cleanup(&mut store, &project.project_id).await;
             review_threads::publish_thread_recovered(app, &project.project_id);
         }
 
         // Rebuild visible summaries while retaining local-only sidecars.
-        if !editing {
-            hydrate_snapshot(&catalog, &project.project_id, &project.path, sessions);
+        if matches!(request, SyncRequest::Recover) {
+            hydrate_snapshot(
+                store.catalog(),
+                &project.project_id,
+                &project.path,
+                sessions,
+            );
         }
     }
+
+    store.commit(SaveTrigger::LocalEdit)?;
     Ok(())
 }
 
-/// Network step of one project. Saves (`editing`) deliver only the outbox, so
-/// write acknowledgements and unaffected projects never cause a catalog scan.
-/// Full reads are reserved for recovery (load) and migration verification.
+/// Apply one project's local session projections and explicit deletions to the
+/// in-memory catalog, reporting whether the durable catalog changed.
+fn apply_local_projection(
+    catalog: &mut Catalog,
+    root: &Path,
+    project_id: &str,
+    local: &[&LocalChatSessionIndexEntry],
+    request: &SyncRequest<'_>,
+) -> Mutation {
+    let mut changed = Mutation::Unchanged;
+
+    // Queue explicit edits and previously unseen legacy sessions.
+    for session in local {
+        let id = key(project_id, &session.id);
+        let chat = EntityKey::chat(&session.id);
+        let inventory = migration::inventory_annotations(root, &session.id)
+            .unwrap_or_else(|_| migration::AnnotationInventory::unavailable());
+        changed = changed.or(catalog.set_annotation(id.clone(), inventory));
+        let edited = match request {
+            SyncRequest::Recover => false,
+            SyncRequest::Edit { changed_ids, .. } => {
+                changed_ids.is_none_or(|ids| ids.contains(&session.id))
+            }
+        };
+        if edited || !catalog.sidecars.contains_key(&id) {
+            changed = changed
+                .or(catalog.set_sidecar(id.clone(), migration::Sidecar::from_session(session)));
+        }
+
+        let mut import_payload = projection(session);
+        if let Some(record) = catalog.record(project_id, &chat) {
+            import_payload["classifications"] = record.visible()["classifications"].clone();
+        }
+
+        if delivery::parent_deleted(catalog, project_id, &chat, &import_payload) {
+            if catalog.migration.pending.remove(&id).is_some() {
+                changed = Mutation::Changed;
+            }
+            continue;
+        }
+        changed = changed.or(migration::queue(catalog, &id, import_payload.clone()));
+
+        let absent = catalog.record(project_id, &chat).is_none();
+        if edited || absent {
+            changed = changed.or(enqueue(catalog, project_id, &session.id, import_payload));
+            if absent {
+                if let Some(record) = catalog.record_mut(project_id, &chat) {
+                    let origin = if edited {
+                        PendingOrigin::LocalEdit
+                    } else {
+                        PendingOrigin::LegacyImport
+                    };
+                    changed = changed.or(record.set_origin(origin));
+                }
+            }
+        }
+    }
+
+    // Only explicit deletions create tombstones.
+    if let SyncRequest::Edit { deleted_ids, .. } = request {
+        for id in *deleted_ids {
+            let Some(record) = catalog.chat(project_id, id) else {
+                continue;
+            };
+            let mut payload = record.visible().clone();
+            payload["deleted"] = json!(true);
+            payload["status"] = json!("idle");
+            changed = changed.or(enqueue(catalog, project_id, id, payload));
+        }
+    }
+
+    changed
+}
+
+/// Network step of one project. Saves (`SyncRequest::Edit`) deliver only the
+/// outbox, so write acknowledgements and unaffected projects never cause a
+/// catalog scan. Full reads are reserved for recovery (`SyncRequest::Recover`)
+/// and migration verification.
 async fn sync_project(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
-    catalog: &mut Catalog,
-    path: &Path,
+    store: &mut DurableCatalog,
     root: &Path,
-    editing: bool,
-) -> bool {
-    let outcome = if editing {
-        deliver(client, project, machine, catalog, path)
-            .await
-            .map(|_| None)
-    } else {
-        exchange(client, project, machine, catalog, path)
-            .await
-            .map(Some)
+    request: &SyncRequest<'_>,
+) -> ProjectSync {
+    let outcome = match request {
+        SyncRequest::Edit { .. } => deliver(client, project, machine, store).await.map(|_| None),
+        SyncRequest::Recover => exchange(client, project, machine, store).await.map(Some),
     };
 
     let recovery = match outcome {
         Ok(recovery) => recovery,
         Err(_) => {
             tracing::info!(
-                pending = catalog
+                pending = store
+                    .catalog()
                     .records(project)
-                    .filter(|(_, record)| record.desired.is_some())
+                    .filter(|(_, record)| record.is_pending())
                     .count(),
-                unmapped = catalog.unmapped.len(),
+                unmapped = store.catalog().unmapped.len(),
                 "chat_catalog_offline"
             );
-            None
+            let _ = migration::cleanup_index(root, store.catalog());
+            return ProjectSync::Offline;
         }
     };
 
-    let verified = if editing {
-        migration::cleanup_index(root, catalog)
-    } else {
-        // A recovery snapshot taken before any write of this project is
-        // already an independent, complete read and can verify imports.
-        let snapshot = recovery
-            .as_ref()
-            .filter(|r| r.delivered == 0)
-            .map(|r| &r.snapshot);
-        migration::finish(client, project, machine, catalog, path, root, snapshot).await
+    let verified = match request {
+        SyncRequest::Edit { .. } => migration::cleanup_index(root, store.catalog()),
+        SyncRequest::Recover => {
+            // A recovery snapshot taken before any write of this project is
+            // already an independent, complete read and can verify imports.
+            let snapshot = recovery
+                .as_ref()
+                .filter(|r| r.delivered == 0)
+                .map(|r| &r.snapshot);
+            migration::finish(client, project, machine, store, root, snapshot).await
+        }
     };
-    if verified.is_err() {
+    let migration_pending = verified.is_err();
+    if migration_pending {
         tracing::info!("chat_catalog_migration_pending");
     }
-    recovery.is_some()
+    match recovery {
+        Some(_) => ProjectSync::Recovered { migration_pending },
+        None => ProjectSync::Delivered { migration_pending },
+    }
 }
 
 fn hydrate_snapshot(
@@ -1016,7 +1227,7 @@ fn hydrate_record(
     project_path: &str,
     previous: Option<&LocalChatSessionIndexEntry>,
 ) -> Hydrated {
-    let payload = record.desired.as_ref().unwrap_or(&record.remote.payload);
+    let payload = record.visible();
     if payload["deleted"] == true {
         return Hydrated::Deleted;
     }
@@ -1136,17 +1347,10 @@ pub(crate) async fn apply_change<R: tauri::Runtime>(
     let Ok(path) = access.path(false).await else {
         return Ok(None);
     };
-    let mut catalog = load(&path)?;
-    let before = review_threads::thread_changes(&catalog, &project.project_id);
-    let update = apply_chat_entry(
-        &mut catalog,
-        &path,
-        &project.project_id,
-        &project.path,
-        change,
-    )?;
-    review_threads::publish_thread_changes(app, &project.project_id, &path, before, &mut catalog)
-        .await;
+    let mut store = DurableCatalog::load(path)?;
+    let before = review_threads::thread_changes(store.catalog(), &project.project_id);
+    let update = apply_chat_entry(&mut store, &project.project_id, &project.path, change)?;
+    review_threads::publish_thread_changes(app, &project.project_id, before, &mut store).await;
     Ok(update)
 }
 
@@ -1170,20 +1374,19 @@ fn configured_project(
 }
 
 fn apply_chat_entry(
-    catalog: &mut Catalog,
-    path: &Path,
+    store: &mut DurableCatalog,
     project_id: &str,
     project_path: &str,
     change: CatalogChange,
 ) -> Result<Option<CatalogEntryChanged>, CommandError> {
     let id = key(project_id, &change.chat_id);
     let hidden = delivery::is_discussion(&change.payload)
-        || catalog
+        || store
+            .catalog()
             .chat(project_id, &change.chat_id)
             .is_some_and(|record| delivery::is_discussion(record.visible()));
     if !apply_entry(
-        catalog,
-        path,
+        store,
         project_id,
         Entry {
             id: EntityKey::chat(&change.chat_id),
@@ -1194,10 +1397,18 @@ fn apply_chat_entry(
     {
         return Ok(None);
     }
-    let record = catalog
+    let record = store
+        .catalog()
         .chat(project_id, &change.chat_id)
         .expect("merged chat");
-    let session = match hydrate_record(catalog, &id, &change.chat_id, record, project_path, None) {
+    let session = match hydrate_record(
+        store.catalog(),
+        &id,
+        &change.chat_id,
+        record,
+        project_path,
+        None,
+    ) {
         Hydrated::Deleted => None,
         Hydrated::Session(session) => Some(*session),
         Hydrated::Invalid => return Ok(None),
@@ -1210,21 +1421,24 @@ fn apply_chat_entry(
 
 /// Merge a CDC row and report whether the visible payload changed.
 fn apply_entry(
-    catalog: &mut Catalog,
-    path: &Path,
+    store: &mut DurableCatalog,
     project: &str,
     entry: Entry,
 ) -> Result<bool, CommandError> {
     let id = entry.id.clone();
-    let previous = catalog
+    let previous = store
+        .catalog()
         .record(project, &id)
         .map(|record| record.visible().clone());
-    if !merge_entry(catalog, project, entry, MergeSource::Observed) {
+    if !store
+        .apply(|catalog| merge_entry(catalog, project, entry, MergeSource::Observed))
+        .is_changed()
+    {
         return Ok(false);
     }
-    save(path, catalog)?;
+    store.commit(SaveTrigger::RealtimeCdc)?;
 
-    let record = catalog.record(project, &id).expect("merged record");
+    let record = store.catalog().record(project, &id).expect("merged record");
     if previous.as_ref() == Some(record.visible()) {
         return Ok(false);
     }
@@ -1343,7 +1557,7 @@ pub(super) async fn load_classifications(
     let access = CatalogAccess::open(state).await?.ok_or_else(error)?;
     let catalog = load(&access.path(false).await?)?;
     let record = catalog.chat(&project, chat_id).ok_or_else(error)?;
-    let payload = record.desired.as_ref().unwrap_or(&record.remote.payload);
+    let payload = record.visible();
     if payload["deleted"] == true {
         return Err(error());
     }
@@ -1365,14 +1579,9 @@ pub(super) async fn store_classifications(
         return Err(error());
     }
 
-    let path = access.path(false).await?;
-    let mut catalog = load(&path)?;
-    let record = catalog.chat(&project, chat_id).ok_or_else(error)?;
-    let mut payload = record
-        .desired
-        .as_ref()
-        .unwrap_or(&record.remote.payload)
-        .clone();
+    let mut store = DurableCatalog::load(access.path(false).await?)?;
+    let record = store.catalog().chat(&project, chat_id).ok_or_else(error)?;
+    let mut payload = record.visible().clone();
     if payload["deleted"] == true {
         return Err(error());
     }
@@ -1392,24 +1601,23 @@ pub(super) async fn store_classifications(
         return Err(error());
     }
 
-    let before = review_threads::thread_changes(&catalog, &project);
+    let before = review_threads::thread_changes(store.catalog(), &project);
     payload["classifications"] = serde_json::to_value(all).map_err(|_| error())?;
-    enqueue(&mut catalog, &project, chat_id, payload);
-    save(&path, &catalog)?;
-    let _ = deliver(
-        &access.client,
-        &project,
-        &access.machine,
-        &mut catalog,
-        &path,
-    )
-    .await;
-    let mut durable = load(&path)?;
-    review_threads::publish_thread_changes(app, &project, &path, before, &mut durable).await;
+    if !store
+        .apply(|catalog| enqueue(catalog, &project, chat_id, payload))
+        .is_changed()
+    {
+        return Ok(());
+    }
+    store.commit(SaveTrigger::Classifications)?;
+    let _ = deliver(&access.client, &project, &access.machine, &mut store).await;
+    store.reload()?;
+    review_threads::publish_thread_changes(app, &project, before, &mut store).await;
     Ok(())
 }
 
 #[cfg(test)]
+#[allow(unused_must_use)]
 mod tests {
     use super::entity::Remote;
     use super::*;
@@ -1562,55 +1770,92 @@ mod tests {
 
         let mut invalid = data.clone();
         invalid["status"] = json!("unsupported");
-        enqueue(&mut catalog, &project, &rejected_chat, invalid.clone());
-        enqueue(&mut catalog, &project, &chat, data.clone());
+        let _ = enqueue(&mut catalog, &project, &rejected_chat, invalid.clone());
+        let _ = enqueue(&mut catalog, &project, &chat, data.clone());
         save(&path, &catalog).unwrap();
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
 
-        exchange(&client, &project, &machine, &mut catalog, &path)
+        exchange(&client, &project, &machine, &mut store)
             .await
             .unwrap();
 
-        assert!(catalog.chat(&project, &chat).unwrap().desired.is_none());
-        assert_eq!(catalog.chat(&project, &chat).unwrap().remote.payload, data);
+        assert!(store
+            .catalog()
+            .chat(&project, &chat)
+            .unwrap()
+            .desired()
+            .is_none());
+        assert_eq!(
+            store
+                .catalog()
+                .chat(&project, &chat)
+                .unwrap()
+                .remote
+                .payload,
+            data
+        );
 
-        let mut restarted = load(&path).unwrap();
+        let mut restarted = DurableCatalog::load(path.clone()).unwrap();
         assert_eq!(
             restarted
+                .catalog()
                 .chat(&project, &rejected_chat)
                 .unwrap()
-                .desired
-                .as_ref(),
+                .desired(),
             Some(&invalid)
         );
         assert_eq!(
             restarted
+                .catalog()
                 .chat(&project, &rejected_chat)
                 .unwrap()
-                .rejection_code
-                .as_deref(),
-            Some("invalid_payload")
+                .rejection_code(),
+            Some(RejectionCode::InvalidPayload)
         );
 
-        exchange(&client, &project, &machine, &mut restarted, &path)
+        exchange(&client, &project, &machine, &mut restarted)
             .await
             .unwrap();
         assert_eq!(
-            restarted.chat(&project, &chat).unwrap().remote.payload,
+            restarted
+                .catalog()
+                .chat(&project, &chat)
+                .unwrap()
+                .remote
+                .payload,
             data
         );
-        assert_eq!(restarted.chat(&project, &chat).unwrap().remote.revision, 1);
+        assert_eq!(
+            restarted
+                .catalog()
+                .chat(&project, &chat)
+                .unwrap()
+                .remote
+                .revision,
+            1
+        );
 
         data["deleted"] = json!(true);
-        enqueue(&mut restarted, &project, &chat, data);
-        save(&path, &restarted).unwrap();
+        let _ = restarted.apply(|catalog| enqueue(catalog, &project, &chat, data));
+        restarted.commit(SaveTrigger::LocalEdit).unwrap();
 
-        exchange(&client, &project, &machine, &mut restarted, &path)
+        exchange(&client, &project, &machine, &mut restarted)
             .await
             .unwrap();
-        enqueue(&mut restarted, &project, &chat, payload(22));
-        assert!(restarted.chat(&project, &chat).unwrap().desired.is_none());
+        let _ = restarted.apply(|catalog| enqueue(catalog, &project, &chat, payload(22)));
+        assert!(restarted
+            .catalog()
+            .chat(&project, &chat)
+            .unwrap()
+            .desired()
+            .is_none());
         assert_eq!(
-            restarted.chat(&project, &chat).unwrap().remote.payload["deleted"],
+            restarted
+                .catalog()
+                .chat(&project, &chat)
+                .unwrap()
+                .remote
+                .payload["deleted"],
             true
         );
         println!(
@@ -1653,15 +1898,15 @@ mod tests {
     #[test]
     fn repeated_legacy_import_prefers_already_acknowledged_server_record() {
         let mut catalog = Catalog::default();
-        enqueue(&mut catalog, "project", "chat", payload(1));
-        catalog
+        let _ = enqueue(&mut catalog, "project", "chat", payload(1));
+        let _ = catalog
             .record_mut("project", &EntityKey::chat("chat"))
             .unwrap()
-            .import_only = true;
+            .set_origin(PendingOrigin::LegacyImport);
 
         let mut canonical = payload(9);
         canonical["classifications"] = json!([{"labels": []}]);
-        merge(
+        let _ = merge(
             &mut catalog,
             "project",
             Entry {
@@ -1671,7 +1916,7 @@ mod tests {
             },
         );
 
-        assert!(catalog.chat("project", "chat").unwrap().desired.is_none());
+        assert!(catalog.chat("project", "chat").unwrap().desired().is_none());
         assert_eq!(
             catalog.chat("project", "chat").unwrap().remote.payload,
             canonical
@@ -1735,14 +1980,19 @@ mod tests {
             .await
             .unwrap();
         let path = root.path().join("catalog.json");
-        let mut catalog = Catalog::default();
-        enqueue(&mut catalog, "project", "chat", payload(1));
+        let mut store = DurableCatalog::load(path).unwrap();
+        let _ = store.apply(|catalog| enqueue(catalog, "project", "chat", payload(1)));
 
-        exchange(&client, "project", &installation_id, &mut catalog, &path)
+        exchange(&client, "project", &installation_id, &mut store)
             .await
             .unwrap();
 
-        assert!(catalog.chat("project", "chat").unwrap().desired.is_none());
+        assert!(store
+            .catalog()
+            .chat("project", "chat")
+            .unwrap()
+            .desired()
+            .is_none());
         assert_eq!(installation(root.path()).unwrap(), installation_id);
         server.verify().await;
     }
@@ -1962,13 +2212,9 @@ mod tests {
                     if let Some(expected) = expected.get_mut(&(project, chat)) {
                         *expected = None;
                         let record = state.record(&p, &id).unwrap();
-                        let mut deleted = record
-                            .desired
-                            .as_ref()
-                            .unwrap_or(&record.remote.payload)
-                            .clone();
+                        let mut deleted = record.visible().clone();
                         deleted["deleted"] = json!(true);
-                        enqueue(&mut state, &p, &c, deleted);
+                        let _ = enqueue(&mut state, &p, &c, deleted);
                     }
                 }
                 4 => {
@@ -1978,8 +2224,9 @@ mod tests {
                 5 => {
                     // delivery and ack, then duplicated/reordered older event
                     if let Some(record) = state.record_mut(&p, &id) {
-                        if let Some(desired) = record.desired.take() {
+                        if let Some(desired) = record.desired().cloned() {
                             revision += 1;
+                            record.clear_intent();
                             record.remote = Remote {
                                 revision,
                                 payload: desired,
@@ -1990,9 +2237,9 @@ mod tests {
                             revision: record.remote.revision,
                             payload: record.remote.payload.clone(),
                         };
-                        merge(&mut state, &p, current);
+                        let _ = merge(&mut state, &p, current);
                         if revision > 0 {
-                            merge(
+                            let _ = merge(
                                 &mut state,
                                 &p,
                                 Entry {
@@ -2011,7 +2258,7 @@ mod tests {
                         expected.insert((project, chat), None);
                         let mut deleted = payload(0);
                         deleted["deleted"] = json!(true);
-                        merge(
+                        let _ = merge(
                             &mut state,
                             &p,
                             Entry {
@@ -2026,7 +2273,7 @@ mod tests {
 
             for ((project, chat), intent) in &expected {
                 let record = &state.chat(&project.to_string(), &chat.to_string()).unwrap();
-                let actual = record.desired.as_ref().unwrap_or(&record.remote.payload);
+                let actual = record.visible();
                 match intent {
                     None => assert_eq!(actual["deleted"], true),
                     Some(n) => {
@@ -2084,9 +2331,9 @@ mod tests {
         });
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("catalog.json");
-        let mut catalog = Catalog::default();
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
 
-        exchange(&client, "project", "machine", &mut catalog, &path)
+        exchange(&client, "project", "machine", &mut store)
             .await
             .unwrap();
 
@@ -2095,7 +2342,8 @@ mod tests {
             vec![Value::Null, json!("a"), json!("b")]
         );
         assert_eq!(
-            catalog
+            store
+                .catalog()
                 .records("project")
                 .map(|(id, _)| id.to_string())
                 .collect::<Vec<_>>(),
@@ -2185,7 +2433,11 @@ mod tests {
             catalog.chat(project, "completed").unwrap().visible(),
             &completed
         );
-        assert!(catalog.chat(project, "pending").unwrap().desired.is_some());
+        assert!(catalog
+            .chat(project, "pending")
+            .unwrap()
+            .desired()
+            .is_some());
         assert!(catalog.chat(project, "discussion").is_some());
         server.verify().await;
     }
@@ -2313,31 +2565,50 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("catalog.json");
         let mut catalog = Catalog::default();
-        enqueue(&mut catalog, "project", "chat", payload(7));
+        let _ = enqueue(&mut catalog, "project", "chat", payload(7));
         save(&path, &catalog).unwrap();
-        let mutation = catalog.chat("project", "chat").unwrap().mutation_id.clone();
-        assert!(exchange(&client, "project", "machine", &mut catalog, &path)
+        let mutation = catalog
+            .chat("project", "chat")
+            .unwrap()
+            .mutation_id()
+            .to_owned();
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
+        assert!(exchange(&client, "project", "machine", &mut store)
             .await
             .is_err());
 
-        let mut restarted = load(&path).unwrap();
+        let mut restarted = DurableCatalog::load(path.clone()).unwrap();
         assert_eq!(
-            restarted.chat("project", "chat").unwrap().mutation_id,
+            restarted
+                .catalog()
+                .chat("project", "chat")
+                .unwrap()
+                .mutation_id(),
             mutation
         );
 
-        exchange(&client, "project", "machine", &mut restarted, &path)
+        exchange(&client, "project", "machine", &mut restarted)
             .await
             .unwrap();
-        assert!(restarted.chat("project", "chat").unwrap().desired.is_none());
+        assert!(restarted
+            .catalog()
+            .chat("project", "chat")
+            .unwrap()
+            .desired()
+            .is_none());
         assert_eq!(
-            restarted.chat("project", "chat").unwrap().remote.revision,
+            restarted
+                .catalog()
+                .chat("project", "chat")
+                .unwrap()
+                .remote
+                .revision,
             1
         );
 
-        let expected: Value =
-            serde_json::from_slice(&fs::read(path.with_extension("expected.json")).unwrap())
-                .unwrap();
+        assert!(!path.with_extension("expected.json").exists());
+        let expected_path = write_expected_diagnostic(&path, restarted.catalog()).unwrap();
+        let expected: Value = serde_json::from_slice(&fs::read(expected_path).unwrap()).unwrap();
         assert_eq!(expected["pending"], json!([]));
         assert_eq!(expected["projects"][0]["entries"][0]["payload"], payload(7));
     }
@@ -2419,39 +2690,56 @@ mod tests {
         acknowledged(&mut catalog, "edited", "other", 9, 1);
         acknowledged(&mut catalog, "untouched", "chat", 5, 1);
         // Unverified imports must not turn a save into a verification scan.
-        migration::queue(&mut catalog, "edited/chat", payload(1));
-        migration::queue(&mut catalog, "untouched/chat", payload(1));
+        let _ = migration::queue(&mut catalog, "edited/chat", payload(1));
+        let _ = migration::queue(&mut catalog, "untouched/chat", payload(1));
 
         // An identical projection (usage-only, lifecycle-only) queues nothing.
-        enqueue(&mut catalog, "edited", "other", payload(1));
-        enqueue(&mut catalog, "untouched", "chat", payload(1));
-        enqueue(&mut catalog, "edited", "chat", payload(2));
+        let _ = enqueue(&mut catalog, "edited", "other", payload(1));
+        let _ = enqueue(&mut catalog, "untouched", "chat", payload(1));
+        let _ = enqueue(&mut catalog, "edited", "chat", payload(2));
+        save(&path, &catalog).unwrap();
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
+        let edit_request = SyncRequest::Edit {
+            deleted_ids: &[],
+            changed_ids: None,
+        };
         for project in ["edited", "untouched"] {
             sync_project(
                 &client,
                 project,
                 "machine",
-                &mut catalog,
-                &path,
+                &mut store,
                 dir.path(),
-                true,
+                &edit_request,
             )
             .await;
         }
 
         assert_eq!(*requests.lock().unwrap(), ["put"]);
-        assert!(catalog.chat("edited", "chat").unwrap().desired.is_none());
-        assert_eq!(catalog.chat("edited", "chat").unwrap().remote.revision, 4);
+        assert!(store
+            .catalog()
+            .chat("edited", "chat")
+            .unwrap()
+            .desired()
+            .is_none());
+        assert_eq!(
+            store
+                .catalog()
+                .chat("edited", "chat")
+                .unwrap()
+                .remote
+                .revision,
+            4
+        );
 
         // Repeating the save with nothing pending issues zero requests.
         sync_project(
             &client,
             "edited",
             "machine",
-            &mut catalog,
-            &path,
+            &mut store,
             dir.path(),
-            true,
+            &edit_request,
         )
         .await;
         assert_eq!(requests.lock().unwrap().len(), 1);
@@ -2473,8 +2761,10 @@ mod tests {
 
         let mut classified = payload(1);
         classified["classifications"] = json!([{"tool_id": "t"}]);
-        enqueue(&mut catalog, "project", "chat", classified);
-        deliver(&client, "project", "machine", &mut catalog, &path)
+        let _ = enqueue(&mut catalog, "project", "chat", classified);
+        save(&path, &catalog).unwrap();
+        let mut store = DurableCatalog::load(path).unwrap();
+        deliver(&client, "project", "machine", &mut store)
             .await
             .unwrap();
 
@@ -2498,13 +2788,15 @@ mod tests {
         let path = dir.path().join("catalog.json");
         let mut catalog = Catalog::default();
         acknowledged(&mut catalog, "project", "chat", 1, 1);
-        enqueue(&mut catalog, "project", "chat", payload(2));
-        deliver(&client, "project", "machine", &mut catalog, &path)
+        let _ = enqueue(&mut catalog, "project", "chat", payload(2));
+        save(&path, &catalog).unwrap();
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
+        deliver(&client, "project", "machine", &mut store)
             .await
             .unwrap();
         assert_eq!(*requests.lock().unwrap(), ["put", "put"]);
-        let record = &catalog.chat("project", "chat").unwrap();
-        assert!(record.desired.is_none() && !record.conflicted);
+        let record = store.catalog().chat("project", "chat").unwrap();
+        assert!(record.desired().is_none() && !record.is_conflicted());
         assert_eq!(record.remote.revision, 5);
         assert_eq!(record.remote.payload, payload(2));
 
@@ -2518,16 +2810,16 @@ mod tests {
             }})
         })
         .await;
-        enqueue(&mut catalog, "project", "chat", payload(3));
-        deliver(&client, "project", "machine", &mut catalog, &path)
+        let _ = store.apply(|catalog| enqueue(catalog, "project", "chat", payload(3)));
+        deliver(&client, "project", "machine", &mut store)
             .await
             .unwrap();
         assert_eq!(requests.lock().unwrap().len(), DELIVERY_ATTEMPTS);
         let restarted = load(&path).unwrap();
-        assert!(restarted.chat("project", "chat").unwrap().conflicted);
+        assert!(restarted.chat("project", "chat").unwrap().is_conflicted());
         assert_eq!(
-            restarted.chat("project", "chat").unwrap().desired,
-            Some(payload(3))
+            restarted.chat("project", "chat").unwrap().desired(),
+            Some(&payload(3))
         );
 
         // A remote tombstone wins and can never be resurrected.
@@ -2540,14 +2832,24 @@ mod tests {
             }})
         })
         .await;
-        deliver(&client, "project", "machine", &mut catalog, &path)
+        deliver(&client, "project", "machine", &mut store)
             .await
             .unwrap();
         assert_eq!(requests.lock().unwrap().len(), 1);
-        enqueue(&mut catalog, "project", "chat", payload(4));
-        assert!(catalog.chat("project", "chat").unwrap().desired.is_none());
+        let _ = store.apply(|catalog| enqueue(catalog, "project", "chat", payload(4)));
+        assert!(store
+            .catalog()
+            .chat("project", "chat")
+            .unwrap()
+            .desired()
+            .is_none());
         assert_eq!(
-            catalog.chat("project", "chat").unwrap().remote.payload["deleted"],
+            store
+                .catalog()
+                .chat("project", "chat")
+                .unwrap()
+                .remote
+                .payload["deleted"],
             true
         );
     }
@@ -2567,33 +2869,39 @@ mod tests {
         let dir = tempfile::tempdir().unwrap();
         let path = dir.path().join("catalog.json");
         let mut catalog = Catalog::default();
-        migration::queue(&mut catalog, "project/chat", payload(1));
+        let _ = migration::queue(&mut catalog, "project/chat", payload(1));
+        save(&path, &catalog).unwrap();
+        let mut store = DurableCatalog::load(path).unwrap();
 
         sync_project(
             &client,
             "project",
             "machine",
-            &mut catalog,
-            &path,
+            &mut store,
             dir.path(),
-            false,
+            &SyncRequest::Recover,
         )
         .await;
         assert_eq!(*requests.lock().unwrap(), ["scan"]);
-        assert!(catalog.migration.verified.contains("project/chat"));
+        assert!(store.catalog().migration.verified.contains("project/chat"));
 
         // After delivering a write, verification needs an independent read-back.
-        migration::queue(&mut catalog, "project/next", payload(5));
-        enqueue(&mut catalog, "project", "next", payload(5));
+        let _ = store.apply(|catalog| {
+            migration::queue(catalog, "project/next", payload(5)).or(enqueue(
+                catalog,
+                "project",
+                "next",
+                payload(5),
+            ))
+        });
         requests.lock().unwrap().clear();
         sync_project(
             &client,
             "project",
             "machine",
-            &mut catalog,
-            &path,
+            &mut store,
             dir.path(),
-            false,
+            &SyncRequest::Recover,
         )
         .await;
         assert_eq!(*requests.lock().unwrap(), ["scan", "put", "scan"]);
@@ -2617,11 +2925,11 @@ mod tests {
         acknowledged(&mut catalog, "project", "chat", 4, 1);
         save(&path, &catalog).unwrap();
         let before = fs::read(&path).unwrap();
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
 
         for revision in [4, 3, 0] {
             let update = apply_chat_entry(
-                &mut catalog,
-                &path,
+                &mut store,
                 "project",
                 "/repo",
                 change("chat", revision, payload(8)),
@@ -2634,7 +2942,12 @@ mod tests {
             "no durable write for echoes"
         );
         assert_eq!(
-            catalog.chat("project", "chat").unwrap().remote.payload,
+            store
+                .catalog()
+                .chat("project", "chat")
+                .unwrap()
+                .remote
+                .payload,
             payload(1)
         );
     }
@@ -2655,10 +2968,11 @@ mod tests {
                 steering_turn_ids: Some(BTreeMap::from([("steer:1".into(), "turn-1".into())])),
             },
         );
+        save(&path, &catalog).unwrap();
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
 
         let update = apply_chat_entry(
-            &mut catalog,
-            &path,
+            &mut store,
             "project",
             "/repo",
             change("chat", 2, payload(5)),
@@ -2682,32 +2996,26 @@ mod tests {
         );
 
         // A remote creation is also merged incrementally.
-        let created = apply_chat_entry(
-            &mut catalog,
-            &path,
-            "project",
-            "/repo",
-            change("new", 1, payload(6)),
-        )
-        .unwrap()
-        .unwrap();
+        let created =
+            apply_chat_entry(&mut store, "project", "/repo", change("new", 1, payload(6)))
+                .unwrap()
+                .unwrap();
         assert_eq!(created.session.unwrap().label, "chat-6");
 
         // A tombstone publishes a deletion and cannot be resurrected locally.
         let mut deleted = payload(5);
         deleted["deleted"] = json!(true);
-        let update = apply_chat_entry(
-            &mut catalog,
-            &path,
-            "project",
-            "/repo",
-            change("chat", 3, deleted),
-        )
-        .unwrap()
-        .unwrap();
+        let update = apply_chat_entry(&mut store, "project", "/repo", change("chat", 3, deleted))
+            .unwrap()
+            .unwrap();
         assert!(update.session.is_none());
-        enqueue(&mut catalog, "project", "chat", payload(7));
-        assert!(catalog.chat("project", "chat").unwrap().desired.is_none());
+        let _ = store.apply(|catalog| enqueue(catalog, "project", "chat", payload(7)));
+        assert!(store
+            .catalog()
+            .chat("project", "chat")
+            .unwrap()
+            .desired()
+            .is_none());
     }
 
     #[test]
@@ -2730,10 +3038,11 @@ mod tests {
             key("project", "discussion"),
             migration::Sidecar::from_session(&original),
         );
+        save(&path, &catalog).unwrap();
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
 
         let update = apply_chat_entry(
-            &mut catalog,
-            &path,
+            &mut store,
             "project",
             "/repo",
             change("discussion", 1, discussion.clone()),
@@ -2772,45 +3081,50 @@ mod tests {
         let path = dir.path().join("catalog.json");
         let mut catalog = Catalog::default();
         acknowledged(&mut catalog, "project", "edited", 1, 1);
-        enqueue(&mut catalog, "project", "edited", payload(2));
+        let _ = enqueue(&mut catalog, "project", "edited", payload(2));
         acknowledged(&mut catalog, "project", "lost", 1, 1);
-        enqueue(&mut catalog, "project", "lost", payload(3));
+        let _ = enqueue(&mut catalog, "project", "lost", payload(3));
         let mutation = catalog
             .chat("project", "edited")
             .unwrap()
-            .mutation_id
-            .clone();
+            .mutation_id()
+            .to_owned();
+        save(&path, &catalog).unwrap();
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
 
         // A concurrent remote change advances the expected revision but the
         // local intent stays visible and pending with its stable mutation id.
         let update = apply_chat_entry(
-            &mut catalog,
-            &path,
+            &mut store,
             "project",
             "/repo",
             change("edited", 2, payload(9)),
         );
         assert!(update.unwrap().is_none());
-        let record = &catalog.chat("project", "edited").unwrap();
-        assert_eq!(record.desired, Some(payload(2)));
+        let record = store.catalog().chat("project", "edited").unwrap();
+        assert_eq!(record.desired(), Some(&payload(2)));
         assert_eq!(record.remote.revision, 2);
-        assert_eq!(record.mutation_id, mutation);
+        assert_eq!(record.mutation_id(), mutation);
 
         // The echo of a write whose acknowledgement was lost settles the outbox.
         let update = apply_chat_entry(
-            &mut catalog,
-            &path,
+            &mut store,
             "project",
             "/repo",
             change("lost", 2, payload(3)),
         );
         assert!(update.unwrap().is_none());
-        assert!(catalog.chat("project", "lost").unwrap().desired.is_none());
+        assert!(store
+            .catalog()
+            .chat("project", "lost")
+            .unwrap()
+            .desired()
+            .is_none());
         assert!(load(&path)
             .unwrap()
             .chat("project", "lost")
             .unwrap()
-            .desired
+            .desired()
             .is_none());
     }
 

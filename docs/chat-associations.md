@@ -196,11 +196,14 @@ are reused from durable cache after restart, including successful empty labels;
 input/model/prompt fingerprint changes invalidate reuse. Inference failure is not
 cached. Concurrent additions merge while holding the catalog serialization lock.
 
-Every sync writes `chat-catalog-<scope>.expected.json` beside its outbox in the
-application data directory. It contains installation/project/chat IDs, expected
-allowlisted payloads and revisions, plus `pending`, `conflicted` and `unmapped`
-identity lists. Use the companion Sacrum `scripts/verify_chat_catalog.py` against
-that fixture to reconcile every paginated record; any backlog or mismatch fails.
+Routine sync persists only `chat-catalog-<scope>.json` when durable state
+actually changes and does not rewrite `chat-catalog-<scope>.expected.json`.
+Invoke `export_local_chat_catalog_diagnostic` on demand to generate
+`chat-catalog-<scope>.expected.json` beside its outbox in the application data
+directory. It contains installation/project/chat IDs, expected allowlisted
+payloads and revisions, plus `pending`, `conflicted` and `unmapped` identity
+lists. Use the companion Sacrum `scripts/verify_chat_catalog.py` against that
+fixture to reconcile every paginated record; any backlog or mismatch fails.
 These diagnostic files contain titles and IDs, so keep them local. Structured
 logs record chat identity, revision and counters only, never tool sources.
 
