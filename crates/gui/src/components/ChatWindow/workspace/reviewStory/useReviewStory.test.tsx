@@ -326,7 +326,11 @@ test("while the model writes, its own request's progress is shown until it answe
   await waitFor(() => expect(generate).toHaveBeenCalledTimes(1));
   const { requestId } = generate.mock.calls[0][0];
   expect(result.current.busy).toBe("generating");
-  expect(result.current.progress).toMatchObject({ hunks: 3, run: null });
+  expect(result.current.progress).toMatchObject({
+    hunks: 3,
+    run: null,
+    phase: null,
+  });
 
   const tell = (id: string, tools: number) =>
     act(() =>
@@ -334,6 +338,7 @@ test("while the model writes, its own request's progress is shown until it answe
         handler({
           payload: {
             requestId: id,
+            phase: { kind: "reading", done: 1, parts: 4 },
             progress: {
               tools,
               activity: { kind: "tool", summary: `Read ${tools}` },
@@ -348,6 +353,11 @@ test("while the model writes, its own request's progress is shown until it answe
   expect(result.current.progress?.run).toEqual({
     tools: 2,
     activity: { kind: "tool", summary: "Read 2" },
+  });
+  expect(result.current.progress?.phase).toEqual({
+    kind: "reading",
+    done: 1,
+    parts: 4,
   });
 
   await act(async () => answer({ status: "ok", data: draft }));

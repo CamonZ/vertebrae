@@ -35,7 +35,7 @@ pub struct LocalChatSessionManager {
     /// What each live runtime records, by backend session id.
     recordings: Recordings,
     /// Structured runs in flight, by their caller's request id.
-    structured_runs: std::sync::Mutex<HashMap<String, RunStop>>,
+    structured_runs: StructuredRuns,
     /// Sessions started ahead of their first turn, not yet any chat's.
     standbys: Arc<StandbyPool>,
     /// Executables found once for session startup and title inference.
@@ -44,24 +44,26 @@ pub struct LocalChatSessionManager {
     prewarming: std::sync::Mutex<Option<tauri::async_runtime::JoinHandle<()>>>,
 }
 
+type StructuredRuns = std::sync::Mutex<HashMap<String, (RunStop, usize)>>;
+
 /// A structured run known by its request id while it runs: it is forgotten
-/// when this drops (the run ended or its caller went away), unless a newer
-/// run took the id.
-struct RegisteredRun<'a> {
-    runs: &'a std::sync::Mutex<HashMap<String, RunStop>>,
+/// when its last holder drops (the run ended or its caller went away),
+/// unless a newer run took the id.
+pub(crate) struct RegisteredRun<'a> {
+    runs: &'a StructuredRuns,
     request_id: String,
     stop: RunStop,
 }
 
 impl<'a> RegisteredRun<'a> {
-    fn new(
-        runs: &'a std::sync::Mutex<HashMap<String, RunStop>>,
-        request_id: &str,
-        stop: &RunStop,
-    ) -> Self {
-        runs.lock()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .insert(request_id.to_string(), stop.clone());
+    fn new(runs: &'a StructuredRuns, request_id: &str, stop: &RunStop) -> Self {
+        let mut held = runs.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        match held.get_mut(request_id) {
+            Some((known, holders)) if known.same(stop) => *holders += 1,
+            _ => {
+                held.insert(request_id.to_string(), (stop.clone(), 1));
+            }
+        }
         Self {
             runs,
             request_id: request_id.to_string(),
@@ -86,11 +88,13 @@ impl Drop for RegisteredRun<'_> {
             .runs
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        if runs
-            .get(&self.request_id)
-            .is_some_and(|stop| stop.same(&self.stop))
-        {
-            runs.remove(&self.request_id);
+        if let Some((stop, holders)) = runs.get_mut(&self.request_id) {
+            if stop.same(&self.stop) {
+                *holders -= 1;
+                if *holders == 0 {
+                    runs.remove(&self.request_id);
+                }
+            }
         }
     }
 }
@@ -270,7 +274,7 @@ impl LocalChatSessionManager {
             provider_profiles: BTreeMap::new(),
             provider_config_path: None,
             recordings: Recordings::default(),
-            structured_runs: std::sync::Mutex::new(HashMap::new()),
+            structured_runs: StructuredRuns::default(),
             standbys: Arc::default(),
             binaries,
             prewarming: std::sync::Mutex::new(None),
@@ -745,7 +749,16 @@ impl LocalChatSessionManager {
             .structured_runs
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        runs.get(request_id).map(RunStop::stop).is_some()
+        runs.get(request_id).map(|(stop, _)| stop.stop()).is_some()
+    }
+
+    /// Runs asked while the guard lives must be given the same `stop`.
+    pub(crate) fn hold_structured_request(
+        &self,
+        request_id: &str,
+        stop: &RunStop,
+    ) -> RegisteredRun<'_> {
+        RegisteredRun::new(&self.structured_runs, request_id, stop)
     }
 
     pub async fn has_session(&self, backend_session_id: &str) -> bool {
@@ -794,7 +807,7 @@ impl LocalChatSessionManager {
     }
 
     async fn close_all_sessions_locked(&self, permission_message: &str) {
-        for stop in self
+        for (stop, _) in self
             .structured_runs
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner())

@@ -2,7 +2,7 @@
 //! its hunks in reading order, each with a line on why it is there, and
 //! where the story is kept.
 //!
-//! The model is asked once, read-only in the worktree, through the chat
+//! The model is asked read-only in the worktree, through the chat
 //! harness the user picked for discussions. Its answer comes back as it
 //! wrote it, shape-checked only: the app owns coverage and re-anchoring (the
 //! frontend's review-story model), so nothing here trusts the model to place
@@ -11,12 +11,12 @@
 //! this app ([`local`]) until it is saved to one.
 
 mod local;
+mod parts;
 mod prompt;
 
 use crate::commands::{require_active_ticket, AppState, CommandError};
 use crate::local_chat::{
-    LocalChatHarnessKind, LocalChatSessionError, LocalChatSessionManager, RunProgress,
-    RunProgressSink, RunStop, StructuredRunInput,
+    LocalChatHarnessKind, LocalChatSessionManager, RunProgress, RunStop, StructuredRunInput,
 };
 use crate::types::Artifact;
 use serde::{Deserialize, Serialize};
@@ -25,14 +25,12 @@ use std::{path::PathBuf, time::Duration};
 use tauri::{AppHandle, Emitter, State};
 use vertebrae_core::{ArtifactLinkMetadata, GetArtifactByLogicalNameInput};
 
-use prompt::{amend_schema, prompt, story_schema, TicketContext, INSTRUCTIONS};
+pub use parts::ReviewStoryPhase;
+use parts::{Asking, Progress, Question, LIMITS};
+use prompt::{Brief, TicketContext, INSTRUCTIONS};
 
-/// A story is asked for at most this many hunks.
-const MAX_HUNKS: usize = 600;
 /// A hunk's patch is cut to this many bytes in the prompt.
 const MAX_PATCH_BYTES: usize = 8_000;
-/// The whole prompt stays within this many bytes.
-const MAX_PROMPT_BYTES: usize = 600_000;
 /// The model reads the PR and may open files; it gets this long.
 const RUN_TIMEOUT: Duration = Duration::from_secs(600);
 
@@ -130,6 +128,7 @@ pub struct ReviewStoryRequest {
 #[serde(rename_all = "camelCase")]
 pub struct ReviewStoryProgress {
     pub request_id: String,
+    pub phase: ReviewStoryPhase,
     pub progress: RunProgress,
 }
 
@@ -203,12 +202,6 @@ fn invalid(message: &str) -> CommandError {
     }
 }
 
-fn run_error(error: LocalChatSessionError) -> CommandError {
-    CommandError {
-        message: error.to_string(),
-    }
-}
-
 async fn ticket_context(state: &AppState, ticket_id: Option<&str>) -> Option<TicketContext> {
     let ticket_id = ticket_id?;
     let services = state.services.read().await;
@@ -224,54 +217,62 @@ async fn ticket_context(state: &AppState, ticket_id: Option<&str>) -> Option<Tic
     })
 }
 
-async fn ask(
+type RunFuture<'a> = std::pin::Pin<
+    Box<
+        dyn std::future::Future<Output = Result<Value, crate::local_chat::LocalChatSessionError>>
+            + Send
+            + 'a,
+    >,
+>;
+
+fn asking<'a>(
     app: &AppHandle,
-    manager: &LocalChatSessionManager,
-    request: &ReviewStoryRequest,
-    prompt: String,
-    output_schema: Value,
-) -> Result<Value, CommandError> {
+    manager: &'a LocalChatSessionManager,
+    request: &'a ReviewStoryRequest,
+    brief: Brief<'a>,
+    stop: &'a RunStop,
+) -> Result<Asking<'a, impl Fn(Question) -> RunFuture<'a> + Send + Sync + 'a>, CommandError> {
     let working_dir = PathBuf::from(&request.worktree_path);
     if !working_dir.is_dir() {
         return Err(invalid("The worktree is not available."));
     }
-    let model = &request.model;
     let (app, request_id) = (app.clone(), request.request_id.clone());
-    let progress = RunProgressSink::new(move |progress| {
+    let progress = Progress::new(move |phase, progress| {
         let _ = app.emit(
             "review-story-progress",
             ReviewStoryProgress {
                 request_id: request_id.clone(),
+                phase,
                 progress,
             },
         );
     });
-    manager
-        .run_structured(
+    let model = &request.model;
+    let ask = move |question: Question| -> RunFuture<'a> {
+        Box::pin(manager.run_structured(
             &request.request_id,
             model.harness,
             model.provider_id.as_deref(),
             StructuredRunInput {
-                working_dir,
+                working_dir: working_dir.clone(),
                 provider: None,
                 model_id: model.model_id.clone(),
                 reasoning_effort: model.reasoning_effort.clone(),
                 instructions: INSTRUCTIONS.into(),
-                prompt,
-                output_schema,
+                prompt: question.prompt,
+                output_schema: question.schema,
                 timeout: RUN_TIMEOUT,
-                progress,
-                stop: RunStop::default(),
+                progress: question.progress,
+                stop: stop.clone(),
             },
-        )
-        .await
-        .map_err(run_error)
-}
-
-fn shaped<T: serde::de::DeserializeOwned>(value: Value) -> Result<T, CommandError> {
-    serde_json::from_value(value).map_err(|error| {
-        tracing::warn!(%error, "The model's answer was not a review story");
-        invalid("The model's answer was not a review story. Try again.")
+        ))
+    };
+    Ok(Asking {
+        brief,
+        limits: LIMITS,
+        ask,
+        stop,
+        progress,
     })
 }
 
@@ -289,6 +290,19 @@ async fn story_scores(
     .await
 }
 
+async fn context(
+    state: &AppState,
+    request: &ReviewStoryRequest,
+) -> (
+    Option<crate::comparison_scoring::artifact::Index>,
+    Option<TicketContext>,
+) {
+    tokio::join!(
+        story_scores(state, request),
+        ticket_context(state, request.ticket_id.as_deref())
+    )
+}
+
 /// Ask the discussion model for a story of every hunk in `request`.
 #[tauri::command]
 #[specta::specta]
@@ -299,12 +313,18 @@ pub async fn generate_review_story(
     request: ReviewStoryRequest,
 ) -> Result<ReviewStoryDraft, CommandError> {
     request.pr.validate()?;
-    let (scores, ticket) = tokio::join!(
-        story_scores(&state, &request),
-        ticket_context(&state, request.ticket_id.as_deref())
-    );
-    let prompt = prompt(&request, scores.as_ref(), ticket.as_ref(), None)?;
-    shaped(ask(&app, &manager, &request, prompt, story_schema()).await?)
+    let (scores, ticket) = context(&state, &request).await;
+    let brief = Brief {
+        request: &request,
+        scores: scores.as_ref(),
+        ticket: ticket.as_ref(),
+    };
+    let stop = RunStop::default();
+    let _known = manager.hold_structured_request(&request.request_id, &stop);
+    let answer = asking(&app, manager.inner(), &request, brief, &stop)?
+        .write()
+        .await;
+    answer
 }
 
 /// Ask the discussion model where `request`'s hunks go in `story`.
@@ -318,12 +338,18 @@ pub async fn amend_review_story(
     story: StoryOutline,
 ) -> Result<ReviewStoryAmendment, CommandError> {
     request.pr.validate()?;
-    let (scores, ticket) = tokio::join!(
-        story_scores(&state, &request),
-        ticket_context(&state, request.ticket_id.as_deref())
-    );
-    let prompt = prompt(&request, scores.as_ref(), ticket.as_ref(), Some(&story))?;
-    shaped(ask(&app, &manager, &request, prompt, amend_schema()).await?)
+    let (scores, ticket) = context(&state, &request).await;
+    let brief = Brief {
+        request: &request,
+        scores: scores.as_ref(),
+        ticket: ticket.as_ref(),
+    };
+    let stop = RunStop::default();
+    let _known = manager.hold_structured_request(&request.request_id, &stop);
+    let answer = asking(&app, manager.inner(), &request, brief, &stop)?
+        .amend(&story)
+        .await;
+    answer
 }
 
 /// Stop the story request `request_id` is writing or amending; false when
@@ -453,10 +479,10 @@ pub async fn save_review_story(
 
 #[cfg(test)]
 mod tests {
-    use super::prompt::{cut, AMEND_RULES, STORY_RULES};
+    use super::prompt::{amend_schema, compose_schema, cut, preamble, story_schema, Ask, WHY_RULE};
     use super::*;
 
-    fn pr() -> ReviewStoryPr {
+    pub(super) fn pr() -> ReviewStoryPr {
         ReviewStoryPr {
             owner: "acme".into(),
             repo: "widgets".into(),
@@ -464,7 +490,7 @@ mod tests {
         }
     }
 
-    fn request(hunks: Vec<StoryHunk>) -> ReviewStoryRequest {
+    pub(super) fn request(hunks: Vec<StoryHunk>) -> ReviewStoryRequest {
         ReviewStoryRequest {
             base: None,
             head: None,
@@ -483,7 +509,7 @@ mod tests {
         }
     }
 
-    fn hunk(id: &str, patch: &str) -> StoryHunk {
+    pub(super) fn hunk(id: &str, patch: &str) -> StoryHunk {
         StoryHunk {
             walk_id: None,
             id: id.into(),
@@ -558,6 +584,14 @@ mod tests {
         assert_eq!(metadata.extensions["model"], json!("claude-sonnet-5-5"));
     }
 
+    fn brief(request: &ReviewStoryRequest) -> Brief<'_> {
+        Brief {
+            request,
+            scores: None,
+            ticket: None,
+        }
+    }
+
     #[test]
     fn classifier_hints_belong_only_to_the_matching_walk_hunk() {
         let scores = serde_json::from_value(json!({"src/lib.rs":{
@@ -569,56 +603,60 @@ mod tests {
         matched.walk_id = Some("walk".into());
         let mut other = hunk("h2", "+two");
         other.walk_id = Some("unknown".into());
-        let text = prompt(&request(vec![matched, other]), Some(&scores), None, None).unwrap();
-        let (first, second) = text.split_once("## Hunk h2").unwrap();
+        let request = request(vec![matched, other]);
+        let brief = Brief {
+            scores: Some(&scores),
+            ..brief(&request)
+        };
+        let first = brief.hunk(&request.hunks[0]);
         assert!(first.contains("Classifier hints") && first.contains("hunk_importance=low"));
-        assert!(!second.contains("Classifier hints"));
+        assert!(!brief.hunk(&request.hunks[1]).contains("Classifier hints"));
     }
 
     #[test]
-    fn the_prompt_names_every_hunk_by_its_id_with_its_place() {
-        let text = prompt(
-            &request(vec![hunk("a1", "+one"), hunk("b2", "-two")]),
-            None,
-            Some(&TicketContext {
-                title: "Widgets".into(),
-                description: Some("Spin them.".into()),
-            }),
-            None,
-        )
-        .unwrap();
-        assert!(text.starts_with(STORY_RULES));
+    fn the_prompt_names_the_pr_its_ticket_and_every_hunk_by_its_id_with_its_place() {
+        let request = request(vec![hunk("a1", "+one")]);
+        let ticket = TicketContext {
+            title: "Widgets".into(),
+            description: Some("Spin them.".into()),
+        };
+        let brief = Brief {
+            ticket: Some(&ticket),
+            ..brief(&request)
+        };
+        let text = preamble(Ask::Story, &brief.about());
+        assert!(text.starts_with("Write the review story."));
+        assert!(text.contains(WHY_RULE));
         assert!(text.contains("acme/widgets#42: Add widgets"));
         assert!(text.contains("# Ticket\nWidgets\n\nSpin them."));
-        for id in ["## Hunk a1\n", "## Hunk b2\n"] {
-            assert!(text.contains(id));
-        }
-        assert!(text.contains("In: impl Widget > fn spin"));
-        assert!(text.contains("```diff\n+one\n```"));
+        assert!(text.ends_with("# Hunks\n"));
+        let section = brief.hunk(&request.hunks[0]);
+        assert!(section.starts_with("\n## Hunk a1\nFile: src/lib.rs\n"));
+        assert!(section.contains("In: impl Widget > fn spin"));
+        assert!(section.contains("```diff\n+one\n```"));
+        let part = preamble(Ask::Part { number: 2, of: 5 }, &brief.about());
+        assert!(part.contains("part 2 of 5") && part.contains(WHY_RULE));
     }
 
     #[test]
     fn amending_numbers_the_existing_chapters_from_zero() {
-        let text = prompt(
-            &request(vec![hunk("c3", "+three")]),
-            None,
-            None,
-            Some(&StoryOutline {
-                explanation: "It spins.".into(),
-                chapters: vec![
-                    ChapterOutline {
-                        title: "First".into(),
-                        summary: "One.".into(),
-                    },
-                    ChapterOutline {
-                        title: "Second".into(),
-                        summary: "Two.".into(),
-                    },
-                ],
-            }),
-        )
-        .unwrap();
-        assert!(text.starts_with(AMEND_RULES));
+        let outline = StoryOutline {
+            explanation: "It spins.".into(),
+            chapters: vec![
+                ChapterOutline {
+                    title: "First".into(),
+                    summary: "One.".into(),
+                },
+                ChapterOutline {
+                    title: "Second".into(),
+                    summary: "Two.".into(),
+                },
+            ],
+        };
+        let request = request(vec![hunk("c3", "+three")]);
+        let text = preamble(Ask::Amend(&outline), &brief(&request).about());
+        assert!(text.starts_with("The PR changed since its story was written."));
+        assert!(text.contains(WHY_RULE));
         assert!(text.contains("Chapter 0: First\nOne."));
         assert!(text.contains("Chapter 1: Second\nTwo."));
     }
@@ -626,7 +664,8 @@ mod tests {
     #[test]
     fn long_patches_are_cut_on_a_character_boundary_and_said_so() {
         let long = "é".repeat(MAX_PATCH_BYTES);
-        let text = prompt(&request(vec![hunk("a1", &long)]), None, None, None).unwrap();
+        let request = request(vec![hunk("a1", &long)]);
+        let text = brief(&request).hunk(&request.hunks[0]);
         assert!(text.contains("(This hunk is longer; read the file for the rest.)"));
         let (kept, cut_short) = cut(&long, MAX_PATCH_BYTES + 1);
         assert!(cut_short);
@@ -635,43 +674,53 @@ mod tests {
     }
 
     #[test]
-    fn a_story_needs_hunks_and_stays_within_bounds() {
-        assert!(prompt(&request(Vec::new()), None, None, None).is_err());
-        let many = (0..=MAX_HUNKS)
-            .map(|i| hunk(&i.to_string(), "+x"))
-            .collect();
-        assert!(prompt(&request(many), None, None, None).is_err());
-        let huge = (0..MAX_PROMPT_BYTES / MAX_PATCH_BYTES + 2)
-            .map(|i| hunk(&i.to_string(), &"x".repeat(MAX_PATCH_BYTES)))
-            .collect();
-        assert!(prompt(&request(huge), None, None, None).is_err());
-    }
-
-    #[test]
     fn answers_are_read_in_the_schemas_shape() {
-        let draft: ReviewStoryDraft = shaped(json!({
+        let draft: ReviewStoryDraft = serde_json::from_value(json!({
             "explanation": "It spins.",
-            "chapters": [{ "title": "T", "summary": "S", "refs": [{ "hunk": "a1", "why": "W" }] }]
+            "chapters": [{ "title": "T", "summary": "S", "refs": [
+                { "hunk": "a1", "why": "W" }, { "hunk": "a2", "why": "" }
+            ] }]
         }))
         .unwrap();
         assert_eq!(draft.chapters[0].refs[0].hunk, "a1");
-        assert!(shaped::<ReviewStoryDraft>(json!({ "chapters": [] })).is_err());
-        let amendment: ReviewStoryAmendment = shaped(json!({
+        assert_eq!(draft.chapters[0].refs[1].why, "");
+        assert!(serde_json::from_value::<ReviewStoryDraft>(json!({ "chapters": [] })).is_err());
+        let amendment: ReviewStoryAmendment = serde_json::from_value(json!({
             "chapters": [],
             "refs": [{ "hunk": "c3", "chapter": 1, "why": "W" }]
         }))
         .unwrap();
         assert_eq!(amendment.refs[0].chapter, 1);
-        assert!(shaped::<ReviewStoryAmendment>(json!({
+        assert!(serde_json::from_value::<ReviewStoryAmendment>(json!({
             "chapters": [],
             "refs": [{ "hunk": "c3", "chapter": -1, "why": "W" }]
         }))
         .is_err());
         // Every object property is required and closed, as strict structured
         // output modes demand.
-        for schema in [story_schema(), amend_schema()] {
+        for schema in [story_schema(), amend_schema(), compose_schema()] {
             assert_closed(&schema);
         }
+    }
+
+    #[test]
+    fn progress_names_its_phase() {
+        let event = ReviewStoryProgress {
+            request_id: "r".into(),
+            phase: ReviewStoryPhase::Reading { done: 2, parts: 5 },
+            progress: RunProgress {
+                tools: 3,
+                activity: crate::local_chat::RunActivity::Thinking,
+            },
+        };
+        assert_eq!(
+            serde_json::to_value(event).unwrap(),
+            json!({
+                "requestId": "r",
+                "phase": { "kind": "reading", "done": 2, "parts": 5 },
+                "progress": { "tools": 3, "activity": { "kind": "thinking" } }
+            })
+        );
     }
 
     /// A ticket keeps one story per PR under its logical name: against a

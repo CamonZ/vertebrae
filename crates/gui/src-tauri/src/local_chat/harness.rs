@@ -381,6 +381,10 @@ impl RunStop {
         std::sync::Arc::ptr_eq(&self.0, &other.0)
     }
 
+    pub(crate) fn is_stopped(&self) -> bool {
+        *self.0.borrow()
+    }
+
     /// Resolves once the run is stopped.
     pub(crate) async fn stopped(&self) {
         let mut seen = self.0.subscribe();

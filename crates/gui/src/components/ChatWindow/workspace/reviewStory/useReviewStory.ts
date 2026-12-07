@@ -5,6 +5,7 @@ import {
   events,
   type ChangedSymbols,
   type PublishedPr,
+  type ReviewStoryPhase,
   type RunProgress,
 } from "../../../../bindings";
 import { errorMessage, unwrapCommand } from "../../../../query";
@@ -54,6 +55,7 @@ export interface StoryProgress {
   hunks: number;
   /** What the model reported last; null until it reports. */
   run: RunProgress | null;
+  phase: ReviewStoryPhase | null;
 }
 
 export interface ReviewStoryState {
@@ -366,7 +368,7 @@ export function useReviewStory({
         kind: "running",
         mode,
         requestId,
-        progress: { startedAt: Date.now(), hunks, run: null },
+        progress: { startedAt: Date.now(), hunks, run: null, phase: null },
       },
     }));
     const unlisten = await events.reviewStoryProgress
@@ -378,7 +380,11 @@ export function useReviewStory({
                 ...s,
                 activity: {
                   ...s.activity,
-                  progress: { ...s.activity.progress, run: payload.progress },
+                  progress: {
+                    ...s.activity.progress,
+                    run: payload.progress,
+                    phase: payload.phase,
+                  },
                 },
               }
             : s

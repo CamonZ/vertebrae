@@ -72,11 +72,14 @@ test("the outline lists every chapter; the current one lists its hunks by file",
             entries: [],
           });
         }
-        const why = tc.draw(gs.booleans())
-          ? tc.draw(gs.booleans())
-            ? `why ${step.id}`
-            : `**why** \`${step.id}\``
-          : null;
+        const why = tc.draw(
+          gs.sampledFrom([
+            null,
+            `why ${step.id}`,
+            `**why** \`${step.id}\``,
+            `First ${step.id}. Then a second sentence.`,
+          ])
+        );
         chapters.at(-1)!.entries.push({ step, why, changed: false });
       }
       const reviewed = new Set(
