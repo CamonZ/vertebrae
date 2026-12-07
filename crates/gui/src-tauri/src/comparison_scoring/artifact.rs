@@ -111,15 +111,9 @@ impl FileScores {
                 && u.line <= row.end_line
                 && row.line <= u.end_line
         }) {
-            for predictions in unit.scores.heads.values() {
-                for (id, p) in predictions {
-                    if *p >= 0.5 && !unit.scores.ui_hidden_probes.contains(id) {
-                        probes.insert(id);
-                    }
-                }
-            }
+            probes.extend(unit.scores.signals().into_iter().map(|signal| signal.probe));
         }
-        hints.extend(probes.into_iter().take(6).cloned());
+        hints.extend(probes.into_iter().take(6).map(String::from));
         (!hints.is_empty()).then(|| hints.join(", "))
     }
 }
@@ -299,8 +293,7 @@ mod tests {
         let head_matches = tc.draw(gs::booleans());
         let model_matches = tc.draw(gs::booleans());
         let prob = tc.draw(gs::integers::<u8>().min_value(0).max_value(10));
-        let scores =
-            |heads| json!({"heads":heads,"gguf_sha256":"model","ui_hidden_probes":["hidden"]});
+        let scores = |heads| json!({"heads":heads,"gguf_sha256":"model","ui_hidden_probes":["s10_7_duplicate_handlers"]});
         let pr = ReviewStoryPr {
             owner: "a".into(),
             repo: "b".into(),
@@ -310,7 +303,10 @@ mod tests {
             "scoring_sha":if model_matches {crate::vertebrae_model::scoring_sha()}else{"old"},
             "files":{"p":{"by_sha":{"digest":"p#1:1"},"hunks":{"p#1:1":{"hunk_sha":"digest","kind":"hunk","line":1,"end_line":2,
             "scores":scores(json!({"hunk_doing":{"plumbing":0.9,"logic":0.1}}))}},
-            "units":[{"kind":"file","line":1,"end_line":10,"scores":scores(json!({"domain":{"flag":f32::from(prob)/10.0,"hidden":1.0}}))}]}}});
+            "units":[{"kind":"file","line":1,"end_line":10,"scores":scores(json!({"aposd_file":{
+                "s5_2_shared_global_state":f32::from(prob)/10.0,
+                "s4_4_interface_small_relative_to_functionality":f32::from(prob)/10.0,
+                "s10_7_duplicate_handlers":1.0}}))}]}}});
         let files = decode(
             &fixture.to_string(),
             &pr,
@@ -323,27 +319,37 @@ mod tests {
         );
         if let Some(files) = files {
             assert_eq!(files["p"].hints("missing"), None);
-            assert_eq!(
-                files["p"].hints("p#1:1").as_deref(),
-                Some(if prob >= 5 {
-                    "hunk_doing=plumbing, flag"
-                } else {
-                    "hunk_doing=plumbing"
-                })
-            );
+            // A smell fires when likely, a missing quality when unlikely.
+            let mut expected = vec!["hunk_doing=plumbing"];
+            if prob <= 5 {
+                expected.push("s4_4_interface_small_relative_to_functionality");
+            }
+            if prob >= 5 {
+                expected.push("s5_2_shared_global_state");
+            }
+            assert_eq!(files["p"].hints("p#1:1"), Some(expected.join(", ")));
         }
     }
 
     #[test]
     fn function_probes_require_overlap_and_are_capped_after_filtering() {
         let scores = |heads| json!({"heads":heads,"gguf_sha256":"model","ui_hidden_probes":[]});
-        let function = |line, end_line, probes| json!({"kind":"function","line":line,"end_line":end_line,"scores":scores(json!({"domain":probes}))});
+        let function = |line, end_line, probes| json!({"kind":"function","line":line,"end_line":end_line,"scores":scores(probes)});
         let file:FileScores=serde_json::from_value(json!({
             "by_sha":{"sha":["id"]},"hunks":{"id":{"hunk_sha":"sha","kind":"hunk","line":10,"end_line":12,"scores":scores(json!({}))}},
-            "units":[function(1,9,json!({"before":1})),function(13,20,json!({"after":1})),
-                     function(1,10,json!({"p1":1,"p2":1})),function(12,18,json!({"p3":1,"p4":1,"p5":1,"p6":1,"p7":1}))]
+            "units":[function(1,9,json!({"test_case_quality":{"tc_vacuous_assertion":1}})),
+                     function(13,20,json!({"test_case_quality":{"tc_swallows_errors_in_test":1}})),
+                     function(1,10,json!({"aposd_fn":{"s2_4_long_function_grown_over_time":1,"s6_8_many_edge_case_branches":1}})),
+                     function(12,18,json!({"aposd_fn":{"s6_8_null_checks_for_absent_state":1,"s9_3_repeated_statement_sequences":1,
+                         "s9_7_method_does_unrelated_tasks":1,"s10_1_verbose_try_blocks_obscure_logic":1,
+                         "s18_2_generic_container_for_structured_data":1}}))]
         })).unwrap();
-        assert_eq!(file.hints("id").as_deref(), Some("p1, p2, p3, p4, p5, p6"));
+        assert_eq!(
+            file.hints("id").as_deref(),
+            Some("s10_1_verbose_try_blocks_obscure_logic, s18_2_generic_container_for_structured_data, \
+                  s2_4_long_function_grown_over_time, s6_8_many_edge_case_branches, \
+                  s6_8_null_checks_for_absent_state, s9_3_repeated_statement_sequences")
+        );
     }
 
     #[hegel::test]
@@ -356,17 +362,17 @@ mod tests {
             let digest = format!("{:064x}", line % 2);
             insert(
                 &mut files,
-                ComparisonScore {
+                ComparisonScore::new(
                     path,
-                    kind: ComparisonScoreKind::Hunk,
+                    ComparisonScoreKind::Hunk,
                     line,
-                    end_line: line,
-                    scores: Scores {
+                    line,
+                    Scores {
                         gguf_sha256: "model".into(),
                         heads: Default::default(),
                         ui_hidden_probes: vec![],
                     },
-                },
+                ),
                 Some((id, digest)),
             );
         }

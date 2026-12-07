@@ -108,6 +108,7 @@ it("matches the selected comparison while results and job acknowledgements arriv
       end_line: 1,
       line: 1,
       scores: { gguf_sha256: "model", heads: {}, ui_hidden_probes: [] },
+      signals: [],
     };
     ready.mock.calls[job][4].onmessage(score);
   };

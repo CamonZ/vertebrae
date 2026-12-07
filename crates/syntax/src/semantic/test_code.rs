@@ -47,7 +47,13 @@ pub fn test_code(
         &deadline,
     )?;
     Ok(TestCode {
-        regions: coalesce(tree.captures.tests.iter().map(|&id| tree.nodes[id].lines)),
+        regions: coalesce(
+            tree.captures
+                .tests
+                .iter()
+                .filter(|&&id| !declares_external_module(&tree, id))
+                .map(|&id| tree.nodes[id].lines),
+        ),
         cases: {
             // Neighbouring cases stay apart: each is one test.
             let mut cases: Vec<_> = cases(&tree).collect();
@@ -80,6 +86,19 @@ fn cases<'t>(tree: &'t SyntaxTree<'_>) -> impl Iterator<Item = LineSpan> + 't {
         .filter(|&&id| is_case(tree, id))
         .map(|&id| tree.nodes[id].lines);
     marked.chain(unmarked)
+}
+
+/// A Rust `mod tests;` (or its `#[cfg(test)]` marker) only names a module
+/// kept in another file: no test code is here.
+fn declares_external_module(tree: &SyntaxTree<'_>, id: NodeId) -> bool {
+    let item = if tree.nodes[id].kind == "attribute_item" {
+        item_after(tree, id)
+    } else {
+        Some(id)
+    };
+    item.is_some_and(|item| {
+        tree.nodes[item].kind == "mod_item" && tree.field_child(item, "body").is_none()
+    })
 }
 
 fn item_after(tree: &SyntaxTree<'_>, marker: NodeId) -> Option<NodeId> {
@@ -218,5 +237,22 @@ mod tests {
         let found = find(Grammar::Rust, rs);
         assert_eq!(found.regions, [LineSpan::new(1, 2)]);
         assert!(found.cases.is_empty());
+    }
+
+    /// `mod tests;` only names a test file: it is not test code here,
+    /// whether or not `#[cfg(test)]` gates it.
+    #[test]
+    fn out_of_line_test_modules_are_not_test_code() {
+        for rs in [
+            "struct A;\nimpl A {}\n#[cfg(test)]\nmod tests;\n",
+            "struct A;\nmod tests;\n",
+            "#[cfg(test)]\n#[path = \"a_tests.rs\"]\nmod tests;\n",
+        ] {
+            assert_eq!(find(Grammar::Rust, rs), TestCode::default(), "{rs}");
+        }
+        let inline = "struct A;\n#[cfg(test)]\nmod tests {\n    #[test]\n    fn a() {}\n}\n";
+        let found = find(Grammar::Rust, inline);
+        assert_eq!(found.regions, [LineSpan::new(2, 6)]);
+        assert_eq!(found.cases, [LineSpan::new(4, 5)]);
     }
 }

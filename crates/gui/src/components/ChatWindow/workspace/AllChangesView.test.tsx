@@ -412,59 +412,91 @@ it("matches the navigation model across generated jump, fold, refresh and reopen
     { testCases: 60 }
   ));
 
-it("matches the file-warning threshold table as scores arrive", () => {
+it("tags header signals with the scope they apply to: the file or its change", () => {
+  const unit = (
+    kind: "file" | "diff",
+    head: string,
+    probe: string
+  ): ComparisonScore => ({
+    kind,
+    path: "a.ts",
+    line: 1,
+    end_line: 1,
+    scores: { gguf_sha256: "model", ui_hidden_probes: [], heads: {} },
+    signals: [{ head, probe, confidence: 0.9, band: "strong" }],
+  });
+  render(
+    <ComparisonScores.Provider
+      value={[
+        unit(
+          "file",
+          "aposd_file",
+          "s4_4_interface_small_relative_to_functionality"
+        ),
+        unit("diff", "aposd_diff", "s2_4_diff_adds_special_case"),
+      ]}
+    >
+      <AllChangesView files={files} jumpTarget={null} onOpen={vi.fn()} />
+    </ComparisonScores.Provider>
+  );
+  expect(
+    screen.getByRole("group", { name: "Whole file signals" }).firstElementChild
+  ).toHaveTextContent(/^Whole file$/);
+  expect(
+    screen.getByRole("group", { name: "Change signals" }).firstElementChild
+  ).toHaveTextContent(/^This change$/);
+});
+
+it("shows a file's fired signals as chips in its header as scores arrive", () => {
   const view = render(
     <AllChangesView files={files} jumpTarget={null} onOpen={vi.fn()} />
   );
-  expect(screen.queryByText(/design signals?/)).toBeNull();
-  for (const [health, smell, hidden, expected] of [
-    [0.49, 0.1, true, ["shallow interface (49%)"]],
-    [0.5, 0.5, false, ["missing assertion (50%)"]],
-    [0.9, 0.499, false, []],
+  const group = () =>
+    screen.queryByRole("group", { name: "Whole file signals" });
+  expect(group()).toBeNull();
+  const score = (signals: ComparisonScore["signals"]): ComparisonScore => ({
+    kind: "file",
+    path: "a.ts",
+    line: 1,
+    end_line: 1,
+    scores: { gguf_sha256: "model", ui_hidden_probes: [], heads: {} },
+    signals,
+  });
+  for (const [signals, expected] of [
+    [[], []],
     [
-      0.2,
-      0.8,
-      false,
       [
-        "shallow interface (20%)",
-        "mixed responsibilities (20%)",
-        "missing assertion (80%)",
+        {
+          head: "aposd_file",
+          probe: "s4_4_interface_small_relative_to_functionality",
+          confidence: 0.9,
+          band: "strong",
+        },
+        {
+          head: "test_quality",
+          probe: "tq_vacuous_assertion",
+          confidence: 0.6,
+          band: "moderate",
+        },
+        // Not in the catalog: an older model's probe is not shown.
+        { head: "aposd_file", probe: "retired", confidence: 1, band: "strong" },
+      ],
+      [
+        ["shallow interface, strong signal", "strong"],
+        ["vacuous assertions, moderate signal", "moderate"],
       ],
     ],
   ] as const) {
-    const score: ComparisonScore = {
-      kind: "file",
-      path: "a.ts",
-      line: 1,
-      end_line: 1,
-      scores: {
-        gguf_sha256: "model",
-        ui_hidden_probes: hidden ? ["s4_1_single_coherent_responsibility"] : [],
-        heads: {
-          aposd_file: {
-            s4_4_interface_small_relative_to_functionality: health,
-            s4_1_single_coherent_responsibility: health,
-          },
-          test_quality: { tq_missing_assertion: smell },
-        },
-      },
-    };
     view.rerender(
-      <ComparisonScores.Provider value={[score]}>
+      <ComparisonScores.Provider value={[score([...signals])]}>
         <AllChangesView files={files} jumpTarget={null} onOpen={vi.fn()} />
       </ComparisonScores.Provider>
     );
-    if (!expected.length) {
-      expect(screen.queryByText(/design signals?/)).toBeNull();
-      continue;
-    }
-    const badge = screen.getByText(
-      expected.length === 1 ? "1 design signal" : "3 design signals"
-    );
-    expect(badge.tabIndex).toBe(0);
-    fireEvent.focus(badge);
-    for (const label of expected)
-      expect(screen.getByRole("tooltip")).toHaveTextContent(label);
-    fireEvent.blur(badge);
+    const chips = group()?.querySelectorAll("button") ?? [];
+    expect(
+      Array.from(chips, (chip) => [chip.textContent, chip.dataset.band])
+    ).toEqual(expected);
+    for (const chip of chips)
+      expect(chip).toHaveAttribute("aria-haspopup", "dialog");
   }
 });

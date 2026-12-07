@@ -35,6 +35,20 @@ export interface WorktreeSnapshot {
   files: readonly FilePatch[];
 }
 
+/** Where comments and discussions on the worktree's Changes live. */
+export function worktreeHome(
+  worktree:
+    | Pick<WorktreeSnapshot, "wholeBranch" | "comparisonIdentity">
+    | null
+    | undefined
+): DiffCommentHome {
+  return {
+    kind: "worktree",
+    wholeBranch: worktree?.wholeBranch ?? false,
+    comparisonIdentity: worktree?.comparisonIdentity,
+  };
+}
+
 export type ReviewSurface =
   | { kind: "worktree" }
   | { kind: "tool_call"; toolUseId: string };

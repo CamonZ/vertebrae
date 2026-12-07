@@ -1,10 +1,12 @@
 //! Local code-unit scoring. Each application owns one service and all
 //! callers share its queue and its head routing: callers cut a file into
 //! units through [`Source`], which decides the heads each unit gets.
+pub mod catalog;
 mod head;
 mod model;
 mod route;
 mod unit;
+pub use catalog::{Signal, CATALOG};
 pub use route::{Job, Source};
 use std::{
     path::PathBuf,

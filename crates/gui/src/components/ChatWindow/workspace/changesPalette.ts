@@ -12,7 +12,6 @@ import type { PaletteItem } from "../../CommandPalette/paletteModel";
 import {
   CHANGES_COMMANDS,
   CHANGES_FILE_JUMP_KEYS,
-  CHANGES_LABELS_KEY,
   CHANGES_REVIEW_KEY,
   CHANGES_UNVIEW_HINT,
   CHANGES_VIEWED_KEY,
@@ -181,7 +180,6 @@ export interface ChangesPaletteState {
   /** The chat branch's PR, when Changes shows its review bar. */
   pr: WorktreePr | null;
   prBar: PrBarHandle | null;
-  toggleLabels?: (() => void) | null;
   /** The review bar's entry into the Review rail, once the PR is linked. */
   review: ReviewEntry | null;
 }
@@ -436,14 +434,6 @@ export function changesPaletteItems(
       },
     },
   ];
-  if (state.toggleLabels)
-    commands.push({
-      id: "changes-block-labels",
-      scope: "changes",
-      label: CHANGES_COMMANDS.blockLabels,
-      access: { key: CHANGES_LABELS_KEY },
-      run: state.toggleLabels,
-    });
   return [
     ...commands,
     ...prItems(state.pr, state.prBar, refocus),

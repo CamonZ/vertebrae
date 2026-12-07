@@ -9,8 +9,6 @@ import {
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
-import { CHANGES_COMMANDS } from "./chatShortcuts";
 import { WorktreeChanges } from "./WorktreeChanges";
 import {
   commands,
@@ -599,6 +597,18 @@ test.each(["diff", "hunk"] as const)(
           kind,
           line,
           end_line: line,
+          // The scorer reads its signals from these heads; see code-scoring.
+          signals:
+            kind === "diff"
+              ? [
+                  {
+                    head: "aposd_diff",
+                    probe: "s2_4_diff_adds_special_case",
+                    confidence: 0.5,
+                    band: "moderate",
+                  },
+                ]
+              : [],
           scores: {
             gguf_sha256: "model",
             ui_hidden_probes: ["hidden"],
@@ -612,7 +622,11 @@ test.each(["diff", "hunk"] as const)(
                     },
                   }
                 : {
-                    hunk_doing: { third: 0.1, second: 0.3, first: 0.6 },
+                    hunk_doing: {
+                      behaviour_change: 0.1,
+                      fix: 0.3,
+                      new_behaviour: 0.6,
+                    },
                     hunk_importance: {
                       low: 0.05,
                       medium: 0.05,
@@ -631,18 +645,79 @@ test.each(["diff", "hunk"] as const)(
       emit(kind);
       const read = within(walk).getByLabelText("Model’s hunk read");
       if (kind === "diff" || first === "diff") {
-        expect(read).toHaveTextContent("Diff signals: adds special case");
-        expect(read).not.toHaveTextContent(/hidden|weak/);
-      } else expect(read).not.toHaveTextContent("Diff signals");
-      if (kind === "hunk" || first === "hunk") {
-        expect(read).toHaveTextContent("first (runner-up: second)");
+        const chips = within(read).getByRole("group", {
+          name: "Change signals",
+        });
         expect(
-          within(read).getByLabelText("Importance: medium")
+          within(chips)
+            .getAllByRole("button")
+            .map((chip) => chip.textContent)
+        ).toEqual(["adds a special case, moderate signal"]);
+      } else
+        expect(
+          within(read).queryByRole("group", { name: "Change signals" })
+        ).toBeNull();
+      if (kind === "hunk" || first === "hunk") {
+        expect(read).toHaveTextContent("New behaviour");
+        expect(read).not.toHaveTextContent("fix");
+        expect(
+          within(read).getByRole("img", { name: /medium/i })
         ).toHaveTextContent("●●○");
-      } else expect(read).not.toHaveTextContent("runner-up");
+      } else expect(read).not.toHaveTextContent("New behaviour");
       expect(button).toHaveFocus();
       expect(walk).toHaveTextContent("Hunk 1 of 7");
     }
+
+    // The block the step sits in says its kind and area, and a function it
+    // touches shows its own signals; the unlikely subject stays out.
+    const scope = (
+      kind: "block" | "function",
+      heads: ComparisonScore["scores"]["heads"],
+      signals: ComparisonScore["signals"] = []
+    ) =>
+      act(() =>
+        channel.onmessage({
+          path: "src/a.ts",
+          kind,
+          line: 1,
+          end_line: 3,
+          signals,
+          scores: { gguf_sha256: "model", ui_hidden_probes: [], heads },
+        })
+      );
+    scope("block", {
+      block_form: { checks: 0.7, wiring: 0.3 },
+      block_subject: { storage: 0.4, none: 0.6 },
+      block_flags: { generated: 0.9, example: 0.1 },
+    });
+    scope("function", { aposd_fn: {} });
+    expect(within(walk).getByLabelText("Model’s hunk read")).toHaveTextContent(
+      "Function L1–3no signals"
+    );
+    scope(
+      "function",
+      { aposd_fn: { s2_4_long_function_grown_over_time: 0.9 } },
+      [
+        {
+          head: "aposd_fn",
+          probe: "s2_4_long_function_grown_over_time",
+          confidence: 0.9,
+          band: "strong",
+        },
+      ]
+    );
+    const read = within(walk).getByLabelText("Model’s hunk read");
+    expect(read).toHaveTextContent("Kindchecks");
+    expect(read).toHaveTextContent("generated");
+    expect(read).not.toHaveTextContent("Area");
+    expect(read).not.toHaveTextContent("example");
+    expect(
+      within(
+        within(read).getByRole("group", {
+          name: "Function signals, lines 1–3",
+        })
+      ).getAllByRole("button")
+    ).toHaveLength(1);
 
     emit("hunk", 7, "src/new.ts", "low");
     emit("hunk", 1, "gone.txt", "high");
@@ -651,66 +726,9 @@ test.each(["diff", "hunk"] as const)(
     const expectedPips = ["●●○", null, null, null, "●○○", "●●●"];
     for (const pips of expectedPips) {
       fireEvent.click(within(walk).getByRole("button", { name: /Next/ }));
-      const importance = within(walk).queryByRole("img", {
-        name: /^Importance:/,
-      });
+      const importance = walk.querySelector<HTMLElement>(".hunk-read-dots");
       if (pips) expect(importance).toHaveTextContent(pips);
       else expect(importance).toBeNull();
     }
   }
 );
-
-test("the labels shortcut follows score availability and remembers its choice without rescoring", async () => {
-  model.ready = true;
-  const start = vi.mocked(commands.startComparisonScoring);
-  start.mockClear();
-  localStorage.removeItem("changes-block-labels");
-  try {
-    const view = render(
-      <WorktreeChanges sessionId="chat" worktreePath="/worktree" />
-    );
-    await waitFor(() => expect(start).toHaveBeenCalled());
-    expect(screen.queryByRole("button", { name: /Block labels/ })).toBeNull();
-    const paletteToggle = () =>
-      focusedPaletteScopes(
-        screen.getByRole("radiogroup", { name: "Read changes as" })
-      )
-        .contexts.find((scope) => scope.id === "changes")
-        ?.items.find((item) => item.label === CHANGES_COMMANDS.blockLabels);
-    expect(paletteToggle()).toBeUndefined();
-    const calls = start.mock.calls.length;
-    const score: ComparisonScore = {
-      kind: "block",
-      line: 1,
-      end_line: 2,
-      path: "src/a.ts",
-      scores: {
-        gguf_sha256: "model",
-        heads: { block_form: { loop: 1 } },
-        ui_hidden_probes: [],
-      },
-    };
-    act(() => start.mock.lastCall![4].onmessage(score));
-    const button = screen.getByRole("button", { name: /Block labels/ });
-    expect(button).toHaveAttribute("aria-pressed", "true");
-    fireEvent.keyDown(button, { key: "m" });
-    expect(button).toHaveAttribute("aria-pressed", "false");
-    const toggle = paletteToggle();
-    expect(toggle).toBeDefined();
-    await act(async () => {
-      await toggle!.run();
-    });
-    expect(button).toHaveAttribute("aria-pressed", "true");
-    fireEvent.click(button);
-    expect(start.mock.calls).toHaveLength(calls);
-    view.unmount();
-    render(<WorktreeChanges sessionId="chat" worktreePath="/worktree" />);
-    await waitFor(() => expect(start.mock.calls.length).toBeGreaterThan(calls));
-    act(() => start.mock.lastCall![4].onmessage(score));
-    expect(
-      screen.getByRole("button", { name: /Block labels/ })
-    ).toHaveAttribute("aria-pressed", "false");
-  } finally {
-    localStorage.removeItem("changes-block-labels");
-  }
-});

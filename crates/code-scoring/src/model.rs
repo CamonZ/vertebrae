@@ -196,6 +196,10 @@ fn heads(dir: &Path) -> Result<LoadedHeads> {
             n > 0 && labels.iter().collect::<HashSet<_>>().len() == n,
             "invalid {key} labels"
         );
+        let entry = crate::catalog::head(name).expect("every head has a catalog entry");
+        if let Some(label) = labels.iter().find(|label| entry.probe(label).is_none()) {
+            anyhow::bail!("{key} label {label} has no probe catalog entry");
+        }
         let read = |suffix: &str, shape: &[usize]| -> Result<Vec<f32>> {
             let t = tensors.tensor(&format!("{name}.{suffix}"))?;
             ensure!(

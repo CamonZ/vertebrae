@@ -105,12 +105,6 @@ describe("COMMENTED_LINES_CSS", () => {
     expect(endRule).not.toMatch(/\bright:/);
   });
 
-  it("yields the slot to a row's semantic indicator", () => {
-    expect(COMMENTED_LINES_CSS).toMatch(
-      /\[data-semantic-indicator\]\)::after\s*{\s*display:\s*none/
-    );
-  });
-
   it("strengthens the active comment without resizing the glyph", () => {
     expect(COMMENTED_LINES_CSS).toMatch(/--review-comment-glyph-opacity:\s*1/);
     expect(COMMENTED_LINES_CSS).not.toMatch(/--review-comment-dot/);
