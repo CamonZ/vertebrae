@@ -1,6 +1,8 @@
 //! Score the snapshot already displayed by Changes. Each caller owns its job and channel.
 pub(crate) mod artifact;
-use crate::local_chat::{change_sides, changes::ComparisonSnapshot, worktree_files::FileBody};
+use crate::local_chat::{
+    change_sides, changes::ComparisonSnapshot, code_intelligence, worktree_files::FileBody,
+};
 use crate::vertebrae_model::VertebraeModel;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -11,12 +13,11 @@ use std::{
 };
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio_util::sync::CancellationToken;
-use vertebrae_code_scoring::{HunkLines, Outcome, Scorer, Scores, Unit};
+use vertebrae_code_scoring::{HunkLines, Job, Outcome, Scorer, Scores, Source};
 use vertebrae_syntax::{
     code_blocks::code_blocks,
-    intelligence::{Budget, CodeIntelligence, EmbeddedProvider, MemorySnapshot},
+    intelligence::{Budget, CodeIntelligence, EmbeddedProvider, MemorySnapshot, Snapshot},
     semantic::{DeclarationKind, LineSpan, SemanticOutcome},
-    Grammar,
 };
 
 #[derive(Default)]
@@ -88,7 +89,7 @@ struct Candidate {
     line: u32,
     end_line: u32,
     identity: Option<(String, String)>,
-    unit: Unit,
+    job: Job,
 }
 
 fn range(token: &str) -> Option<(u32, Option<LineSpan>)> {
@@ -114,28 +115,49 @@ fn candidates(
     let path = &file.path;
     let sides = change_sides::load(root, comparison, path, file.old_path.as_deref(), true)
         .map_err(|e| e.to_string())?;
-    Ok(units_for_sides(file, title, sides))
+    // A test file is read with the production file it tests, from the same revision.
+    let target = || {
+        let target = change_sides::target_snapshot(comparison);
+        code_intelligence::open_snapshot(root, &target).ok()
+    };
+    Ok(units_for_sides(file, title, sides, target))
 }
 
 fn units_for_sides(
     file: &ScoreFile,
     title: &str,
     sides: change_sides::ChangeSides,
+    target: impl FnOnce() -> Option<Box<dyn Snapshot>>,
 ) -> Vec<Candidate> {
     let path = &file.path;
     let declarations = match &sides.semantic {
         Some(SemanticOutcome::Semantic { declarations, .. }) => declarations.as_slice(),
         _ => &[],
     };
+    // Deleted files are read as empty; binary ones only through their hunks.
+    let present = matches!(&sides.new, FileBody::Text { .. });
+    let after = match sides.new {
+        FileBody::Text { contents, .. } => Some(contents),
+        FileBody::Missing => Some(String::new()),
+        _ => None,
+    };
+    let mut source = Source::new(path.clone(), after.clone().unwrap_or_default());
+    source.find_subject(
+        target,
+        code_intelligence::embedded(),
+        &code_intelligence::budget(),
+    );
     let mut units = Vec::new();
-    let mut push = |kind, line, end_line, identity, unit| {
-        units.push(Candidate {
-            kind,
-            line,
-            end_line,
-            identity,
-            unit,
-        })
+    let mut push = |kind, line, end_line, identity, job: Option<Job>| {
+        if let Some(job) = job {
+            units.push(Candidate {
+                kind,
+                line,
+                end_line,
+                identity,
+                job,
+            })
+        }
     };
 
     let patches = if file.pieces.is_empty() {
@@ -172,80 +194,74 @@ fn units_for_sides(
                         ),
                         format!("{:x}", Sha256::digest(raw)),
                     )),
-                    Unit::hunk(
-                        title.into(),
-                        path,
-                        declarations,
-                        HunkLines { old, new },
-                        raw,
-                    ),
+                    Some(source.hunk(title.into(), declarations, HunkLines { old, new }, raw)),
                 );
             }
         }
     }
 
-    let present = matches!(&sides.new, FileBody::Text { .. });
-    let after = match sides.new {
-        FileBody::Text { contents, .. } => contents,
-        FileBody::Missing => String::new(),
-        _ => return units,
+    let Some(after) = after else {
+        return units;
     };
+    let line_count = after.lines().count().max(1) as u32;
     push(
         ComparisonScoreKind::Diff,
         1,
-        after.lines().count().max(1) as u32,
+        line_count,
         None,
-        Unit::Diff {
-            after: after.clone(),
-            diff: file.patch.clone(),
-        },
+        source.diff(file.patch.clone()),
     );
 
     if !changed_ranges.is_empty() {
-        let lines: Vec<_> = after.split_inclusive('\n').collect();
-        let changed_code = |span: LineSpan| {
-            if !changed_ranges
+        let changed = |span: &LineSpan| {
+            changed_ranges
                 .iter()
                 .any(|range| span.overlaps(range.start, range.end))
-            {
-                return None;
-            }
-            lines
-                .get((span.start as usize).checked_sub(1)?..span.end as usize)
-                .map(|s| s.concat())
         };
 
         for span in code_blocks(path, &after).unwrap_or_default() {
-            if let Some(code) = changed_code(span) {
+            if changed(&span) {
                 push(
                     ComparisonScoreKind::Block,
                     span.start,
                     span.end,
                     None,
-                    Unit::Block(code),
+                    source.block(span),
                 );
             }
         }
 
         let snapshot: MemorySnapshot = [(path.clone(), after.clone())].into_iter().collect();
-        if let Ok(answer) = EmbeddedProvider::new().definitions(&snapshot, path, &Budget::default())
-        {
-            for symbol in answer.items {
-                if matches!(
+        let mut functions: Vec<LineSpan> = EmbeddedProvider::new()
+            .definitions(&snapshot, path, &Budget::default())
+            .map(|answer| answer.items)
+            .unwrap_or_default()
+            .into_iter()
+            .filter(|symbol| {
+                matches!(
                     symbol.kind,
                     DeclarationKind::Function | DeclarationKind::Method
-                ) {
-                    if let Some(code) = changed_code(symbol.span) {
-                        push(
-                            ComparisonScoreKind::Function,
-                            symbol.span.start,
-                            symbol.span.end,
-                            None,
-                            Unit::Function(code),
-                        );
-                    }
-                }
-            }
+                )
+            })
+            .map(|symbol| symbol.span)
+            .collect();
+        // Test cases that are not declarations (`it(…)`, ExUnit `test`) are
+        // functions too; those around a declared function are that function.
+        let cases = source.test_cases().iter().filter(|case| {
+            !functions
+                .iter()
+                .any(|f| case.contains(f.start) && case.contains(f.end))
+        });
+        functions.extend(cases.copied().collect::<Vec<_>>());
+        functions.sort();
+        for span in functions.into_iter().filter(changed) {
+            push(
+                ComparisonScoreKind::Function,
+                span.start,
+                span.end,
+                None,
+                source.function(span),
+            );
         }
     }
 
@@ -253,9 +269,9 @@ fn units_for_sides(
         push(
             ComparisonScoreKind::File,
             1,
-            after.lines().count().max(1) as u32,
+            line_count,
             None,
-            Unit::File(after),
+            source.file(),
         );
     }
 
@@ -362,9 +378,6 @@ impl ComparisonJob {
                 let root = PathBuf::from(&worktree_path);
                 let title = title.clone();
                 let path = file.path.clone();
-                let lang = Grammar::for_path(&path)
-                    .map_or("text", |g| g.name())
-                    .to_lowercase();
                 let units = tokio::task::spawn_blocking(move || {
                     candidates(&root, &snapshot, &file, &title)
                 })
@@ -380,7 +393,7 @@ impl ComparisonJob {
                 };
                 let mut misses = Vec::new();
                 for candidate in units {
-                    let entry = cache_entry(&cache, &lang, &candidate.unit);
+                    let entry = cache_entry(&cache, &candidate.job);
                     if let Some(scores) = read(&entry).await {
                         emit(
                             ComparisonScore {
@@ -398,7 +411,7 @@ impl ComparisonJob {
                 }
                 if !misses.is_empty() {
                     sender
-                        .send((path, lang, misses))
+                        .send((path, misses))
                         .await
                         .map_err(|_| "scorer stopped".to_string())?;
                 }
@@ -408,15 +421,13 @@ impl ComparisonJob {
         };
         let infer = async {
             let mut complete = true;
-            while let Some((path, lang, misses)) = receiver.recv().await {
+            while let Some((path, misses)) = receiver.recv().await {
                 for (entry, candidate) in misses {
                     let kind = candidate.kind;
                     let line = candidate.line;
-                    let Some(scores) = cached_score(
-                        entry,
-                        scorer.score(Some(directory.clone()), lang.clone(), candidate.unit),
-                    )
-                    .await?
+                    let Some(scores) =
+                        cached_score(entry, scorer.score(Some(directory.clone()), candidate.job))
+                            .await?
                     else {
                         complete = false;
                         continue;
@@ -445,8 +456,8 @@ impl ComparisonJob {
     }
 }
 
-fn cache_entry(cache: &Path, lang: &str, unit: &Unit) -> PathBuf {
-    cache.join(format!("{:x}", Sha256::digest(unit.prompt(lang))))
+fn cache_entry(cache: &Path, job: &Job) -> PathBuf {
+    cache.join(job.key())
 }
 
 /// Poll inference only on a miss, including when another unit populated
@@ -484,6 +495,7 @@ mod tests {
     use super::*;
     use hegel::{generators as gs, TestCase};
     use std::collections::BTreeSet;
+    use vertebrae_code_scoring::Unit;
 
     #[tokio::test]
     async fn cancelling_a_registered_job_drops_pending_units_and_retires_only_that_job() {
@@ -663,13 +675,13 @@ mod tests {
         let lines: Vec<_> = source.split_inclusive('\n').collect();
         let (mut files, mut diffs, mut hunks) = (0, 0, 0);
 
-        for candidate in units_for_sides(&file, "Counter", sides) {
-            if let Unit::Block(code) | Unit::Function(code) = &candidate.unit {
+        for candidate in units_for_sides(&file, "Counter", sides, || None) {
+            if let Unit::Block(code) | Unit::Function(code) = candidate.job.unit() {
                 let displayed = &lines[candidate.line as usize - 1..candidate.end_line as usize];
                 assert_eq!(&displayed.concat(), code);
             }
 
-            match candidate.unit {
+            match candidate.job.unit().clone() {
                 Unit::Function(code) => actual_functions.push(code),
                 Unit::Block(_) => actual_blocks.push((candidate.line, candidate.end_line)),
                 Unit::File(code) => {
@@ -700,8 +712,9 @@ mod tests {
         assert_eq!(actual_functions, expected_functions);
     }
 
-    // An independent oracle counts distinct (model, language, kind, text)
-    // tuples. A fresh reader must recover the full first result for each.
+    // An independent oracle counts distinct (model, path, kind, text)
+    // tuples: each routes and prompts differently. A fresh reader must
+    // recover the full first result for each.
     #[hegel::test]
     fn disk_hits_match_distinct_inputs(tc: TestCase) {
         let dir = tempfile::tempdir().unwrap();
@@ -712,22 +725,23 @@ mod tests {
         let mut seen = BTreeSet::new();
         for _ in 0..tc.draw(gs::integers::<usize>().min_value(2).max_value(18)) {
             let model = if tc.draw(gs::booleans()) { "a" } else { "b" };
-            let lang = if tc.draw(gs::booleans()) {
-                "rust"
+            let path = if tc.draw(gs::booleans()) {
+                "src/a.rs"
             } else {
-                "go"
+                "lib/a.ex"
             };
             let file = tc.draw(gs::booleans());
             let text = tc.draw(gs::integers::<u8>().max_value(2)).to_string();
-            let fresh = seen.insert((model, lang, file, text.clone()));
-            let unit = if file {
-                Unit::File(text)
+            let fresh = seen.insert((model, path, file, text.clone()));
+            let source = Source::new(path, text);
+            let job = if file {
+                source.file()
             } else {
-                Unit::Block(text)
+                source.block(LineSpan { start: 1, end: 1 })
             };
             let cache = dir.path().join(model);
             std::fs::create_dir_all(&cache).unwrap();
-            let entry = cache_entry(&cache, lang, &unit);
+            let entry = cache_entry(&cache, &job.unwrap());
             let mut polled = false;
             let scores = runtime
                 .block_on(cached_score(entry, async {

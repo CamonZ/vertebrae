@@ -1,6 +1,8 @@
+use crate::head::UnitKind;
 use vertebrae_syntax::semantic::{DeclarationChange, DeclarationDiff, LineSpan};
 
-#[derive(Debug)]
+/// What the model reads: one prompt task over some code.
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Unit {
     Block(String),
     File(String),
@@ -57,7 +59,7 @@ impl HunkLines {
 
 impl Unit {
     /// Build a training-format hunk from its unified diff and the semantic diff of its file.
-    pub fn hunk(
+    pub(crate) fn hunk(
         title: String,
         path: &str,
         declarations: &[DeclarationDiff],
@@ -97,6 +99,17 @@ impl Unit {
             title,
             meta: format!("{path} {meta}"),
             text: hunk.to_string(),
+        }
+    }
+
+    pub(crate) fn kind(&self) -> UnitKind {
+        match self {
+            Self::Block(_) => UnitKind::Block,
+            Self::Hunk { .. } => UnitKind::Hunk,
+            Self::Diff { .. } => UnitKind::Diff,
+            Self::File(_) => UnitKind::File,
+            Self::Function(_) => UnitKind::Function,
+            Self::TestPair { .. } => UnitKind::TestPair,
         }
     }
 

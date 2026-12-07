@@ -201,6 +201,18 @@ impl vertebrae_syntax::intelligence::Snapshot for GraphSnapshot<'_> {
     }
 }
 
+pub(crate) fn target_snapshot(
+    comparison: &ComparisonSnapshot,
+) -> super::code_intelligence::IntelligenceSnapshot {
+    use super::code_intelligence::IntelligenceSnapshot;
+    match comparison.working_tree {
+        true => IntelligenceSnapshot::WorkingTree,
+        false => IntelligenceSnapshot::Commit {
+            commit: comparison.target_commit.clone(),
+        },
+    }
+}
+
 /// Build the comparison graph on a blocking worker, reusing saved semantic diffs.
 pub(crate) fn changed_symbols(
     worktree: &Path,
@@ -224,14 +236,7 @@ pub(crate) fn changed_symbols(
             commit: comparison.base_commit.clone(),
         },
     )?;
-    let target = if comparison.working_tree {
-        IntelligenceSnapshot::WorkingTree
-    } else {
-        IntelligenceSnapshot::Commit {
-            commit: comparison.target_commit.clone(),
-        }
-    };
-    let new = code_intelligence::open_snapshot(worktree, &target)?;
+    let new = code_intelligence::open_snapshot(worktree, &target_snapshot(comparison))?;
     let mut loaded = Vec::new();
     let mut incomplete = false;
     let mut bytes = 0;

@@ -1,6 +1,11 @@
-//! Local code-unit scoring. Each application owns one service and all callers share its queue.
+//! Local code-unit scoring. Each application owns one service and all
+//! callers share its queue and its head routing: callers cut a file into
+//! units through [`Source`], which decides the heads each unit gets.
+mod head;
 mod model;
+mod route;
 mod unit;
+pub use route::{Job, Source};
 use std::{
     path::PathBuf,
     sync::{mpsc, Arc, Mutex},
@@ -23,8 +28,7 @@ pub enum Outcome {
 }
 struct Request {
     dir: PathBuf,
-    lang: String,
-    unit: Unit,
+    job: Job,
     reply: oneshot::Sender<Outcome>,
     _permit: OwnedSemaphorePermit,
 }
@@ -51,7 +55,7 @@ impl Default for Scorer {
 }
 
 impl Scorer {
-    pub async fn score(&self, dir: Option<PathBuf>, lang: String, unit: Unit) -> Outcome {
+    pub async fn score(&self, dir: Option<PathBuf>, job: Job) -> Outcome {
         let Some(dir) = dir else {
             return Outcome::Unavailable("no model directory configured".into());
         };
@@ -64,8 +68,7 @@ impl Scorer {
         let (reply, result) = oneshot::channel();
         if let Err(reason) = self.submit(Request {
             dir,
-            lang,
-            unit,
+            job,
             reply,
             _permit: permit,
         }) {
@@ -143,6 +146,7 @@ fn worker(rx: mpsc::Receiver<Request>, idle: Duration) {
                 continue;
             }
         };
+        let mut gates = model::Gates::default();
         let mut context = match model.new_context() {
             Ok(context) => context,
             Err(error) => {
@@ -162,7 +166,7 @@ fn worker(rx: mpsc::Receiver<Request>, idle: Duration) {
                 break;
             }
 
-            let result = model.score(&mut context, &job.lang, &job.unit);
+            let result = model.score(&mut context, &job.job, &mut gates);
             job.complete(result);
         }
     }
