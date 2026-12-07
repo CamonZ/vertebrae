@@ -63,14 +63,24 @@ async fn absent_configuration_never_starts_worker() {
             .await,
         Outcome::Unavailable(_)
     ));
-    assert!(scorer.worker.get().is_none());
+    assert!(scorer.worker.lock().unwrap().is_none());
 }
 
 #[tokio::test]
 async fn queued_cancellation_and_fifty_callers() {
     let scorer = Arc::new(Scorer::default());
     let (tx, rx) = mpsc::channel::<Request>();
-    scorer.worker.set(Ok(tx)).unwrap();
+    let thread = std::thread::spawn(move || {
+        for _ in 0..50 {
+            let job = rx.recv_timeout(Duration::from_secs(5)).unwrap();
+            assert!(rx.try_recv().is_err());
+            job.reply
+                .send(Outcome::Unavailable("fixture".into()))
+                .unwrap();
+        }
+    });
+
+    *scorer.worker.lock().unwrap() = Some(Ok(Worker { sender: tx, thread }));
     let submit = || {
         let scorer = scorer.clone();
         tokio::spawn(async move {
@@ -90,15 +100,7 @@ async fn queued_cancellation_and_fifty_callers() {
     cancelled.abort();
     assert!(cancelled.await.unwrap_err().is_cancelled());
     drop(held);
-    let worker = std::thread::spawn(move || {
-        for _ in 0..50 {
-            let job = rx.recv_timeout(Duration::from_secs(5)).unwrap();
-            assert!(rx.try_recv().is_err());
-            job.reply
-                .send(Outcome::Unavailable("fixture".into()))
-                .unwrap();
-        }
-    });
+
     tokio::time::timeout(Duration::from_secs(10), async {
         for job in jobs {
             assert!(matches!(job.await.unwrap(),Outcome::Unavailable(s) if s=="fixture"));
@@ -106,7 +108,8 @@ async fn queued_cancellation_and_fifty_callers() {
     })
     .await
     .unwrap();
-    worker.join().unwrap();
+
+    scorer.shutdown();
 }
 
 #[tokio::test]
@@ -151,19 +154,63 @@ async fn scores_with_local_model_dir() {
         std::env::var("VERTEBRAE_CODE_SCORING_MODEL_DIR")
             .expect("set VERTEBRAE_CODE_SCORING_MODEL_DIR"),
     );
-    let scorer = Scorer::default();
-    let outcome = scorer
-        .score(
-            Some(dir),
+    let dir = dir.canonicalize().unwrap();
+
+    model::tests::scores_against_fresh_contexts(&dir);
+
+    let scorer = Scorer {
+        idle: Duration::from_millis(100),
+        ..Default::default()
+    };
+    let score = |directory| {
+        scorer.score(
+            Some(directory),
             "rust".into(),
             Unit::Function("fn add(a: i32, b: i32) -> i32 { a + b }".into()),
         )
-        .await;
-    let Outcome::Scored(scores) = outcome else {
-        panic!("expected Scored, got {outcome:?}");
+    };
+
+    let Outcome::Scored(scores) = score(dir.clone()).await else {
+        panic!("expected scores from the configured model");
     };
     assert!(!scores.gguf_sha256.is_empty());
     assert!(scores.heads.contains_key("aposd_fn"));
     assert!(scores.heads.contains_key("test_case_quality"));
     assert!(!scores.ui_hidden_probes.is_empty());
+
+    // A distinct path to the same files exercises a successful directory switch.
+    let alias = dir.join("..").join(dir.file_name().unwrap());
+    assert_ne!(dir, alias);
+    assert!(matches!(score(alias).await, Outcome::Scored(_)));
+
+    #[cfg(unix)]
+    {
+        let temp = tempfile::tempdir().unwrap();
+        let link = temp.path().join("model");
+        let target = &dir;
+        std::os::unix::fs::symlink(target, &link).unwrap();
+
+        assert!(matches!(score(link.clone()).await, Outcome::Scored(_)));
+        std::fs::remove_file(&link).unwrap();
+
+        // Leave the worker idle long enough to drop the model. A request to
+        // the same path must now reload and fail until its files are restored.
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                tokio::time::sleep(scorer.idle * 2).await;
+                if matches!(score(link.clone()).await, Outcome::Unavailable(_)) {
+                    break;
+                }
+            }
+        })
+        .await
+        .expect("idle worker kept scoring after its model directory disappeared");
+
+        std::os::unix::fs::symlink(target, &link).unwrap();
+        assert!(matches!(score(link).await, Outcome::Scored(_)));
+    }
+
+    // Join before process teardown so Metal sees all worker allocations freed.
+    scorer.shutdown();
+    assert!(matches!(score(dir).await, Outcome::Unavailable(_)));
 }

@@ -137,11 +137,13 @@ fn units_for_sides(
             unit,
         })
     };
+
     let patches = if file.pieces.is_empty() {
         std::slice::from_ref(&file.patch)
     } else {
         &file.pieces
     };
+    let mut changed_ranges = Vec::new();
     for patch in patches {
         let starts: Vec<_> = patch
             .match_indices("@@ -")
@@ -156,6 +158,7 @@ fn units_for_sides(
                 .and_then(range)
                 .zip(fields.next().and_then(range))
             {
+                changed_ranges.extend(new);
                 push(
                     ComparisonScoreKind::Hunk,
                     if new.is_some() { new_line } else { old_line },
@@ -180,6 +183,7 @@ fn units_for_sides(
             }
         }
     }
+
     let present = matches!(&sides.new, FileBody::Text { .. });
     let after = match sides.new {
         FileBody::Text { contents, .. } => contents,
@@ -196,15 +200,23 @@ fn units_for_sides(
             diff: file.patch.clone(),
         },
     );
-    if present {
+
+    if !changed_ranges.is_empty() {
         let lines: Vec<_> = after.split_inclusive('\n').collect();
-        let slice = |span: LineSpan| {
+        let changed_code = |span: LineSpan| {
+            if !changed_ranges
+                .iter()
+                .any(|range| span.overlaps(range.start, range.end))
+            {
+                return None;
+            }
             lines
                 .get((span.start as usize).checked_sub(1)?..span.end as usize)
                 .map(|s| s.concat())
         };
+
         for span in code_blocks(path, &after).unwrap_or_default() {
-            if let Some(code) = slice(span) {
+            if let Some(code) = changed_code(span) {
                 push(
                     ComparisonScoreKind::Block,
                     span.start,
@@ -214,6 +226,7 @@ fn units_for_sides(
                 );
             }
         }
+
         let snapshot: MemorySnapshot = [(path.clone(), after.clone())].into_iter().collect();
         if let Ok(answer) = EmbeddedProvider::new().definitions(&snapshot, path, &Budget::default())
         {
@@ -222,7 +235,7 @@ fn units_for_sides(
                     symbol.kind,
                     DeclarationKind::Function | DeclarationKind::Method
                 ) {
-                    if let Some(code) = slice(symbol.span) {
+                    if let Some(code) = changed_code(symbol.span) {
                         push(
                             ComparisonScoreKind::Function,
                             symbol.span.start,
@@ -234,6 +247,9 @@ fn units_for_sides(
                 }
             }
         }
+    }
+
+    if present {
         push(
             ComparisonScoreKind::File,
             1,
@@ -242,6 +258,7 @@ fn units_for_sides(
             Unit::File(after),
         );
     }
+
     units
 }
 
@@ -542,6 +559,7 @@ mod tests {
                     .unwrap();
                 Ok(())
             });
+            let scorer = Scorer::default();
             let index = ComparisonJob {
                 directory,
                 cache: temp.path().join("scores"),
@@ -551,9 +569,11 @@ mod tests {
                 title: "Count".into(),
                 results,
             }
-            .run(&Scorer::default(), true)
-            .await
-            .unwrap();
+            .run(&scorer, true)
+            .await;
+
+            scorer.shutdown();
+            let index = index.unwrap();
             let mut observed: Vec<_> = receive.try_iter().collect();
             observed.sort_by(|a, b| a["kind"].as_str().cmp(&b["kind"].as_str()));
             assert_eq!(
@@ -583,9 +603,12 @@ mod tests {
     }
 
     #[hegel::test]
-    fn nested_methods_and_raw_hunks_follow_the_displayed_source(tc: TestCase) {
+    fn eager_candidates_match_changed_hunk_lines(tc: TestCase) {
         let count = tc.draw(gs::integers::<usize>().min_value(4).max_value(15));
         let body = tc.draw(gs::integers::<usize>().min_value(10).max_value(80));
+        let changed_method = tc.draw(gs::integers::<usize>().max_value(count - 1));
+        let deletion_only = tc.draw(gs::booleans());
+
         let mut source = String::from("impl Counter {\n");
         let mut functions = Vec::new();
         for index in 0..count {
@@ -597,12 +620,25 @@ mod tests {
             functions.push(code);
         }
         source.push_str("}\n");
-        let raw = "@@ -1 +1,2 @@ section\n impl Counter {\n+    // updated\n";
+
+        // A one-line hunk inside one method, or an empty after range at that position.
+        let line = 3 + changed_method * (body + 2);
+        let raw = if deletion_only {
+            format!("@@ -{line} +{line},0 @@ section\n-        // removed\n")
+        } else {
+            format!("@@ -{line} +{line} @@ section\n-        // old\n+        let _ = self;\n")
+        };
+        let patch = format!("--- a/counter.rs\n+++ b/counter.rs\n{raw}");
+        let pieces = if tc.draw(gs::booleans()) {
+            vec![patch.clone()]
+        } else {
+            vec![]
+        };
         let file = ScoreFile {
             path: "counter.rs".into(),
             old_path: None,
-            patch: format!("--- a/counter.rs\n+++ b/counter.rs\n{raw}"),
-            pieces: vec![],
+            patch,
+            pieces,
         };
         let sides = change_sides::ChangeSides {
             old: FileBody::Missing,
@@ -612,34 +648,56 @@ mod tests {
             },
             semantic: None,
         };
-        let units = units_for_sides(&file, "Counter", sides);
-        let mut actual = Vec::new();
-        let mut blocks = 0;
+
+        // Take the syntax provider's complete partition and select blocks by
+        // membership in their enumerated source lines.
+        let expected_blocks: Vec<_> = code_blocks(&file.path, &source)
+            .unwrap()
+            .into_iter()
+            .filter(|span| !deletion_only && (span.start..=span.end).any(|n| n as usize == line))
+            .map(|span| (span.start, span.end))
+            .collect();
+
+        let mut actual_blocks = Vec::new();
+        let mut actual_functions = Vec::new();
         let lines: Vec<_> = source.split_inclusive('\n').collect();
-        for candidate in units {
+        let (mut files, mut diffs, mut hunks) = (0, 0, 0);
+
+        for candidate in units_for_sides(&file, "Counter", sides) {
             if let Unit::Block(code) | Unit::Function(code) = &candidate.unit {
                 let displayed = &lines[candidate.line as usize - 1..candidate.end_line as usize];
                 assert_eq!(&displayed.concat(), code);
             }
+
             match candidate.unit {
-                Unit::Function(code) => actual.push(code),
-                Unit::Block(_) => blocks += 1,
-                Unit::File(code) => assert_eq!(code, source),
+                Unit::Function(code) => actual_functions.push(code),
+                Unit::Block(_) => actual_blocks.push((candidate.line, candidate.end_line)),
+                Unit::File(code) => {
+                    files += 1;
+                    assert_eq!(code, source);
+                }
                 Unit::Diff { after, diff } => {
+                    diffs += 1;
                     assert_eq!(after, source);
                     assert_eq!(diff, file.patch);
                 }
                 Unit::Hunk { title, text, .. } => {
+                    hunks += 1;
                     assert_eq!(title, "Counter");
                     assert_eq!(text, raw);
                 }
                 Unit::TestPair { .. } => panic!("unexpected test pair"),
             }
         }
-        assert_eq!(actual, functions);
-        if count * (body + 2) > 2 * vertebrae_syntax::code_blocks::LONG_LINES {
-            assert!(blocks > 1);
-        }
+
+        assert_eq!((files, diffs, hunks), (1, 1, 1));
+        assert_eq!(actual_blocks, expected_blocks);
+        let expected_functions = if deletion_only {
+            &functions[..0]
+        } else {
+            &functions[changed_method..=changed_method]
+        };
+        assert_eq!(actual_functions, expected_functions);
     }
 
     // An independent oracle counts distinct (model, language, kind, text)
