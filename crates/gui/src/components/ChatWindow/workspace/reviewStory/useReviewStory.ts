@@ -1,10 +1,10 @@
+import { storyPr } from "../changesQuery";
 import { useContext, useEffect, useMemo, useRef, useState } from "react";
 import {
   commands,
   events,
   type ChangedSymbols,
   type PublishedPr,
-  type ReviewStoryPr,
   type RunProgress,
 } from "../../../../bindings";
 import { errorMessage, unwrapCommand } from "../../../../query";
@@ -134,11 +134,6 @@ interface Loaded {
   story: ReviewStory | null;
   home: StoryHome;
 }
-
-const storyPr = (repo: string, number: number): ReviewStoryPr | null => {
-  const [owner, name, ...rest] = repo.split("/");
-  return owner && name && !rest.length ? { owner, repo: name, number } : null;
-};
 
 const stopped = (requestId: string) =>
   void commands.stopReviewStory(requestId).catch(() => undefined);
@@ -431,6 +426,8 @@ export function useReviewStory({
         },
         pr: pr!,
         prTitle: title,
+        base,
+        head,
         ticketId,
         hunks: storyHunks(hunkSteps, scope),
         requestId,

@@ -1,4 +1,5 @@
 //! Score the snapshot already displayed by Changes. Each caller owns its job and channel.
+pub(crate) mod artifact;
 use crate::local_chat::{change_sides, changes::ComparisonSnapshot, worktree_files::FileBody};
 use crate::vertebrae_model::VertebraeModel;
 use serde::{Deserialize, Serialize};
@@ -55,7 +56,7 @@ impl Jobs {
     }
 }
 
-#[derive(Clone, Copy, Serialize, specta::Type)]
+#[derive(Clone, Copy, Deserialize, Serialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
 pub enum ComparisonScoreKind {
     Hunk,
@@ -73,7 +74,7 @@ pub struct ScoreFile {
     pieces: Vec<String>,
 }
 
-#[derive(Serialize, specta::Type)]
+#[derive(Clone, Serialize, specta::Type)]
 pub struct ComparisonScore {
     path: String,
     kind: ComparisonScoreKind,
@@ -86,6 +87,7 @@ struct Candidate {
     kind: ComparisonScoreKind,
     line: u32,
     end_line: u32,
+    identity: Option<(String, String)>,
     unit: Unit,
 }
 
@@ -126,11 +128,12 @@ fn units_for_sides(
         _ => &[],
     };
     let mut units = Vec::new();
-    let mut push = |kind, line, end_line, unit| {
+    let mut push = |kind, line, end_line, identity, unit| {
         units.push(Candidate {
             kind,
             line,
             end_line,
+            identity,
             unit,
         })
     };
@@ -157,6 +160,15 @@ fn units_for_sides(
                     ComparisonScoreKind::Hunk,
                     if new.is_some() { new_line } else { old_line },
                     new.or(old).map_or(old_line, |span| span.end),
+                    Some((
+                        // Matches walkSteps.ts: path#newStart:oldStart, including empty sides.
+                        format!(
+                            "{path}#{}:{}",
+                            new_line.saturating_add(u32::from(new.is_none())),
+                            old_line.saturating_add(u32::from(old.is_none()))
+                        ),
+                        format!("{:x}", Sha256::digest(raw)),
+                    )),
                     Unit::hunk(
                         title.into(),
                         path,
@@ -178,6 +190,7 @@ fn units_for_sides(
         ComparisonScoreKind::Diff,
         1,
         after.lines().count().max(1) as u32,
+        None,
         Unit::Diff {
             after: after.clone(),
             diff: file.patch.clone(),
@@ -196,6 +209,7 @@ fn units_for_sides(
                     ComparisonScoreKind::Block,
                     span.start,
                     span.end,
+                    None,
                     Unit::Block(code),
                 );
             }
@@ -213,6 +227,7 @@ fn units_for_sides(
                             ComparisonScoreKind::Function,
                             symbol.span.start,
                             symbol.span.end,
+                            None,
                             Unit::Function(code),
                         );
                     }
@@ -223,6 +238,7 @@ fn units_for_sides(
             ComparisonScoreKind::File,
             1,
             after.lines().count().max(1) as u32,
+            None,
             Unit::File(after),
         );
     }
@@ -238,10 +254,14 @@ pub async fn start_comparison_scoring(
     files: Vec<ScoreFile>,
     title: String,
     results: Channel<ComparisonScore>,
+    target: Option<artifact::ScoreTarget>,
 ) -> Result<Option<String>, String> {
     let Some(directory) = app.state::<VertebraeModel>().ready_directory().await else {
         return Ok(None);
     };
+    if let Some(target) = &target {
+        target.pr.validate().map_err(|e| e.message)?;
+    }
     let cache = vertebrae_installer::data_dir()
         .map_err(|e| e.to_string())?
         .join("comparison-scores")
@@ -250,6 +270,8 @@ pub async fn start_comparison_scoring(
     let token = app.state::<Jobs>().register(&id);
     let job = id.clone();
     tauri::async_runtime::spawn(async move {
+        let base = comparison.selected_base_commit.clone();
+        let head = comparison.target_commit.clone();
         let job_input = ComparisonJob {
             directory,
             cache,
@@ -261,7 +283,21 @@ pub async fn start_comparison_scoring(
         };
         let scorer = app.state::<Scorer>();
         app.state::<Jobs>()
-            .run(&job, token, job_input.run(&scorer))
+            .run(&job, token, async {
+                let index = job_input.run(&scorer, target.is_some()).await?;
+                if let Some(target) = target {
+                    artifact::save(
+                        &app.state::<crate::commands::AppState>(),
+                        target,
+                        base,
+                        head,
+                        index,
+                    )
+                    .await
+                    .map_err(|e| e.message)?;
+                }
+                Ok(())
+            })
             .await;
     });
     Ok(Some(id))
@@ -278,7 +314,7 @@ struct ComparisonJob {
 }
 
 impl ComparisonJob {
-    async fn run(self, scorer: &Scorer) -> Result<(), String> {
+    async fn run(self, scorer: &Scorer, persist: bool) -> Result<artifact::Index, String> {
         let Self {
             directory,
             cache,
@@ -295,7 +331,15 @@ impl ComparisonJob {
         // One file of misses may wait while the scorer works on the previous file.
         // Hits stream straight to the view, even while inference is running.
         let (sender, mut receiver) = tokio::sync::mpsc::channel(1);
+        let index = Mutex::new(artifact::Index::new());
+        let emit = |row: ComparisonScore, identity| {
+            if persist {
+                artifact::insert(&mut index.lock().unwrap(), row.clone(), identity);
+            }
+            results.send(row).map_err(|e| e.to_string())
+        };
         let prepare = async {
+            let mut complete = true;
             for file in files {
                 let snapshot = comparison.clone();
                 let root = PathBuf::from(&worktree_path);
@@ -312,6 +356,7 @@ impl ComparisonJob {
                 let units = match units {
                     Ok(u) => u,
                     Err(e) => {
+                        complete = false;
                         tracing::warn!(%path,%e,"could not prepare comparison scores");
                         continue;
                     }
@@ -320,7 +365,16 @@ impl ComparisonJob {
                 for candidate in units {
                     let entry = cache_entry(&cache, &lang, &candidate.unit);
                     if let Some(scores) = read(&entry).await {
-                        send(&results, &path, &candidate, scores)?;
+                        emit(
+                            ComparisonScore {
+                                path: path.clone(),
+                                kind: candidate.kind,
+                                line: candidate.line,
+                                end_line: candidate.end_line,
+                                scores,
+                            },
+                            candidate.identity,
+                        )?;
                     } else {
                         misses.push((entry, candidate));
                     }
@@ -333,9 +387,10 @@ impl ComparisonJob {
                 }
             }
             drop(sender);
-            Ok::<(), String>(())
+            Ok::<bool, String>(complete)
         };
         let infer = async {
+            let mut complete = true;
             while let Some((path, lang, misses)) = receiver.recv().await {
                 for (entry, candidate) in misses {
                     let kind = candidate.kind;
@@ -346,23 +401,30 @@ impl ComparisonJob {
                     )
                     .await?
                     else {
+                        complete = false;
                         continue;
                     };
-                    results
-                        .send(ComparisonScore {
+                    emit(
+                        ComparisonScore {
                             path: path.clone(),
                             kind,
                             line,
                             end_line: candidate.end_line,
                             scores,
-                        })
-                        .map_err(|e| e.to_string())?;
+                        },
+                        candidate.identity,
+                    )?;
                 }
             }
-            Ok::<(), String>(())
+            Ok::<bool, String>(complete)
         };
-        tokio::try_join!(prepare, infer)?;
-        Ok(())
+        let (prepared, scored) = tokio::try_join!(prepare, infer)?;
+        if persist && !(prepared && scored) {
+            return Err(
+                "Comparison scoring was incomplete; keeping the previous score artifact".into(),
+            );
+        }
+        Ok(index.into_inner().unwrap())
     }
 }
 
@@ -392,23 +454,6 @@ async fn cached_score(
 
 async fn read(path: &Path) -> Option<Scores> {
     serde_json::from_slice(&tokio::fs::read(path).await.ok()?).ok()
-}
-
-fn send(
-    channel: &Channel<ComparisonScore>,
-    path: &str,
-    candidate: &Candidate,
-    scores: Scores,
-) -> Result<(), String> {
-    channel
-        .send(ComparisonScore {
-            path: path.into(),
-            kind: candidate.kind,
-            line: candidate.line,
-            end_line: candidate.end_line,
-            scores,
-        })
-        .map_err(|e| e.to_string())
 }
 
 #[tauri::command]
@@ -497,7 +542,7 @@ mod tests {
                     .unwrap();
                 Ok(())
             });
-            ComparisonJob {
+            let index = ComparisonJob {
                 directory,
                 cache: temp.path().join("scores"),
                 worktree_path: root.display().to_string(),
@@ -506,7 +551,7 @@ mod tests {
                 title: "Count".into(),
                 results,
             }
-            .run(&Scorer::default())
+            .run(&Scorer::default(), true)
             .await
             .unwrap();
             let mut observed: Vec<_> = receive.try_iter().collect();
@@ -518,6 +563,17 @@ mod tests {
                     .collect::<Vec<_>>(),
                 ["block", "diff", "file", "function", "hunk"]
             );
+            let artifact: serde_json::Value =
+                serde_json::from_slice(&serde_json::to_vec(&index).unwrap()).unwrap();
+            let record = &artifact["counter.rs"]["hunks"]["counter.rs#1:1"];
+            assert_eq!(record["scores"], observed.last().unwrap()["scores"]);
+            let digest = record["hunk_sha"].as_str().unwrap();
+            assert_eq!(
+                artifact["counter.rs"]["by_sha"][digest],
+                serde_json::json!(["counter.rs#1:1"])
+            );
+            assert!(!artifact.to_string().contains("fn count()"));
+            assert_eq!(index["counter.rs"].units.len(), 4);
             if first.is_empty() {
                 first = observed;
             } else {

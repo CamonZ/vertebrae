@@ -14,7 +14,7 @@ import {
   type PublishedPrRead,
 } from "../../../stores/worktreePrStore";
 import type { ChangesSource } from "../../../stores/chatSideColumnStore";
-import { localWorkText, shownComparison } from "./changesQuery";
+import { localWorkText, scoreTargetFor, shownComparison } from "./changesQuery";
 
 /*
  * What Changes compares, as a pure function of the chosen source, the
@@ -190,3 +190,36 @@ test("the left-out local work is described exactly when there is some", () =>
     },
     { testCases: 100 }
   ));
+
+test("only the linked ticket's published comparison is eligible for score persistence", () => {
+  const pr = {
+    repo: "owner/repo",
+    number: 7,
+    baseOid: "base",
+    headOid: "head",
+  };
+  const query = { kind: "pr", branch: "feature", pr } as const;
+  const snapshot = {
+    base_commit: "merge-base",
+    selected_base_commit: "base",
+    target_commit: "head",
+    working_tree: false,
+    merge_base: true,
+  };
+  expect(scoreTargetFor(query, snapshot, "ticket")).toEqual({
+    ticket_id: "ticket",
+    pr: { owner: "owner", repo: "repo", number: 7 },
+  });
+  for (const mismatch of [
+    { working_tree: true },
+    { selected_base_commit: "old" },
+    { target_commit: "old" },
+  ]) {
+    expect(
+      scoreTargetFor(query, { ...snapshot, ...mismatch }, "ticket")
+    ).toBeNull();
+  }
+  expect(scoreTargetFor(null, snapshot, "ticket")).toBeNull();
+  expect(scoreTargetFor(query, null, "ticket")).toBeNull();
+  expect(scoreTargetFor(query, snapshot, null)).toBeNull();
+});

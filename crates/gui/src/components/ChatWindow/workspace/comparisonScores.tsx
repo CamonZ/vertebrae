@@ -6,6 +6,7 @@ import {
   type ComparisonSnapshot,
   type WorktreeChange,
   type Scores,
+  type ScoreTarget,
 } from "../../../bindings";
 import type { WalkStep } from "./hunkWalk/walkSteps";
 
@@ -48,6 +49,7 @@ export function visibleSignals(scores: Scores | undefined, head?: string) {
 }
 
 interface ScoringInput {
+  target?: ScoreTarget | null;
   root: string;
   steps: readonly WalkStep[] | null;
   directory: string | null;
@@ -65,6 +67,7 @@ export function useComparisonScores({
   files,
   title,
   activePath,
+  target = null,
 }: ScoringInput) {
   const visible = useRef(activePath);
   useEffect(() => {
@@ -125,7 +128,8 @@ export function useComparisonScores({
       request.comparison,
       ordered,
       title,
-      channel
+      channel,
+      target
     );
     const report = (reason: unknown) =>
       console.error("[comparison_scoring]", reason);
@@ -147,6 +151,6 @@ export function useComparisonScores({
         )
         .catch(report);
     };
-  }, [request, root, title]);
+  }, [request, root, title, target]);
   return batch && batch.request === request ? batch.scores : EMPTY_SCORES;
 }

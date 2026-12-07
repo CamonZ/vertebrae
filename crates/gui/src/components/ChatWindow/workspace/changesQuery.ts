@@ -5,6 +5,8 @@ import type {
   GithubFailure,
   LocalWork,
   PublishedPr,
+  ReviewStoryPr,
+  ScoreTarget,
 } from "../../../bindings";
 import type { ChangesSource } from "../../../stores/chatSideColumnStore";
 import type { PublishedPrRead } from "../../../stores/worktreePrStore";
@@ -89,4 +91,28 @@ export function localWorkText({ commits, uncommitted }: LocalWork) {
   const verb = commits === 1 && !uncommitted ? "isn't" : "aren't";
   const text = `${parts.join(" and ")} ${verb} on the PR head yet.`;
   return text[0].toUpperCase() + text.slice(1);
+}
+
+export const storyPr = (repo: string, number: number): ReviewStoryPr | null => {
+  const [owner, name, ...rest] = repo.split("/");
+  return owner && name && !rest.length ? { owner, repo: name, number } : null;
+};
+
+export function scoreTargetFor(
+  query: ChangesQuery | null,
+  comparison: ComparisonSnapshot | null,
+  ticketId: string | null | undefined
+): ScoreTarget | null {
+  if (
+    !ticketId ||
+    query?.kind !== "pr" ||
+    !comparison ||
+    comparison.working_tree ||
+    comparison.selected_base_commit !== query.pr.baseOid ||
+    comparison.target_commit !== query.pr.headOid ||
+    !query.pr.number
+  )
+    return null;
+  const pr = storyPr(query.pr.repo, query.pr.number);
+  return pr && { ticket_id: ticketId, pr };
 }

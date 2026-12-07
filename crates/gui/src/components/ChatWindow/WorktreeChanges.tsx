@@ -80,7 +80,11 @@ import {
   ChangesFilesHeader,
   type SidebarMode,
 } from "./workspace/ChangesFilesHeader";
-import { isCommittedOnly, useShownComparison } from "./workspace/changesQuery";
+import {
+  isCommittedOnly,
+  scoreTargetFor,
+  useShownComparison,
+} from "./workspace/changesQuery";
 import { SideEmptyState } from "./SideEmptyState";
 import { CodeGlyph } from "./commentIcons";
 import { ComparisonControls } from "./workspace/ComparisonControls";
@@ -655,7 +659,13 @@ export function WorktreeChanges({
     open(selectedFile.path, view);
   };
 
+  const ticketId = storyTicket?.ticketId;
+  const scoreTarget = useMemo(
+    () => scoreTargetFor(shown.query, comparison, ticketId),
+    [shown.query, comparison, ticketId]
+  );
   const scores = useComparisonScores({
+    target: scoreTarget,
     root: worktreePath,
     steps,
     directory,

@@ -161,6 +161,7 @@ function step(
     newStart,
   });
   return {
+    // Persisted classifier walk ID: path#newStart:oldStart (one-based even on an empty side).
     id: `${change.path}#${newStart}:${oldStart}`,
     path: change.path,
     change: { ...change, patch: patchText },
