@@ -12,6 +12,8 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact } from "../../bindings";
+import { queryKeys } from "../../query";
+import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
 import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { usePanelFocusStore } from "../../stores/panelFocusStore";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
@@ -225,6 +227,113 @@ describe("artifact links in the shared inspector", () => {
       history
     );
     expect(history.scrollTop).toBe(164);
+  });
+
+  it.each([
+    {
+      source: "ticket",
+      currentProject: true,
+      invalidated: false,
+      cached: true,
+    },
+    {
+      source: "project",
+      currentProject: true,
+      invalidated: false,
+      cached: true,
+    },
+    {
+      source: "presentations",
+      currentProject: true,
+      invalidated: false,
+      cached: true,
+    },
+    {
+      source: "ticket",
+      currentProject: false,
+      invalidated: false,
+      cached: false,
+    },
+    {
+      source: "presentations",
+      currentProject: true,
+      invalidated: true,
+      cached: false,
+    },
+  ] as const)(
+    "resolves a chat or ticket open from $source (current: $currentProject, invalidated: $invalidated)",
+    async ({ source, currentProject, invalidated, cached }) => {
+      const generation = getProjectScopeGeneration();
+      const scope = currentProject ? generation : generation - 1;
+      const keys = queryKeys.artifacts;
+      const key =
+        source === "ticket"
+          ? keys.task(scope, "current-ticket")
+          : keys[source](scope);
+      const cachedReport = { ...report, body: "# Cached preview" };
+      const serverReport = { ...report, body: "# Server preview" };
+      client.setQueryData(key, [cachedReport]);
+      if (invalidated) await client.invalidateQueries({ queryKey: key });
+      vi.mocked(invoke).mockImplementation(async (command) =>
+        command === "find_artifact_presentation" ? serverReport : [cachedReport]
+      );
+
+      const user = renderChat();
+      if (source === "ticket" && currentProject) {
+        act(() => {
+          useEntityPanelStore.getState().openTask("current-ticket");
+          useEntityPanelStore.getState().openArtifact(first);
+        });
+      } else {
+        await user.click(link(first));
+      }
+
+      expect(
+        await screen.findByRole("heading", {
+          name: cached ? "Cached preview" : "Server preview",
+        })
+      ).toBeInTheDocument();
+      const lookups = vi
+        .mocked(invoke)
+        .mock.calls.filter(
+          ([command]) => command === "find_artifact_presentation"
+        );
+      expect(lookups).toHaveLength(cached ? 0 : 1);
+    }
+  );
+
+  it("refreshes the open preview after inspector invalidation", async () => {
+    const generation = getProjectScopeGeneration();
+    const keys = queryKeys.artifacts;
+    client.setQueryData(keys.presentations(generation), [report]);
+    vi.mocked(invoke).mockImplementation(async (command) =>
+      command === "find_artifact_presentation"
+        ? { ...report, body: "# Updated preview" }
+        : [report]
+    );
+
+    const user = renderChat();
+    await user.click(link(first));
+    expect(
+      await screen.findByRole("heading", { name: "Markdown fixture" })
+    ).toBeInTheDocument();
+    expect(invoke).not.toHaveBeenCalledWith(
+      "find_artifact_presentation",
+      expect.anything()
+    );
+
+    await act(() =>
+      client.invalidateQueries({ queryKey: keys.inspector(generation, first) })
+    );
+
+    expect(
+      await screen.findByRole("heading", { name: "Updated preview" })
+    ).toBeInTheDocument();
+    expect(
+      vi.mocked(invoke).mock.calls.filter(
+        ([command]) => command === "find_artifact_presentation"
+      )
+    ).toEqual([["find_artifact_presentation", { artifactId: first }]]);
   });
 
   it("keeps the ticket and conversation accessible when an artifact is missing", async () => {

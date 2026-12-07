@@ -166,30 +166,40 @@ export function removeArtifactFromQueryCache(
     );
     return;
   }
-  setExistingQueryData<Artifact[]>(
+  for (const key of [
     queryKeys.artifacts.project(generation),
-    (items) => items?.filter((item) => item.id !== artifactId)
-  );
-  for (const [key] of queryClient.getQueriesData<Artifact[]>({
-    queryKey: queryKeys.artifacts.all(generation),
-  })) {
-    queryClient.setQueryData<Artifact[] | undefined>(key, (items) =>
+    queryKeys.artifacts.presentations(generation),
+    ...queryClient
+      .getQueriesData<
+        Artifact[]
+      >({ queryKey: queryKeys.artifacts.tasks(generation) })
+      .map(([key]) => key),
+  ]) {
+    setExistingQueryData<Artifact[]>(key, (items) =>
       items?.filter((item) => item.id !== artifactId)
     );
   }
 }
 
-/** Refresh one initialized attachment projection after link metadata changes. */
+/** Refresh the affected attachment projections after artifact or link changes. */
 export function invalidateArtifactQuery(
+  artifactId: string,
   taskId: string | null,
   generation: number
 ) {
-  void queryClient.invalidateQueries({
-    queryKey: taskId
-      ? queryKeys.artifacts.task(generation, taskId)
-      : queryKeys.artifacts.project(generation),
-    exact: true,
-  });
+  const keys = queryKeys.artifacts;
+  const key = taskId ? keys.task(generation, taskId) : keys.project(generation);
+  void queryClient.invalidateQueries({ queryKey: key, exact: true });
+
+  if (taskId) return;
+  // A file update can affect every cached attachment of that file.
+  for (const [taskKey, artifacts] of queryClient.getQueriesData<Artifact[]>({
+    queryKey: keys.tasks(generation),
+  })) {
+    if (artifacts?.some((artifact) => artifact.id === artifactId)) {
+      void queryClient.invalidateQueries({ queryKey: taskKey, exact: true });
+    }
+  }
 }
 
 export type DaemonInvalidationScope =

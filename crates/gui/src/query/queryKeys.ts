@@ -71,8 +71,10 @@ export const queryKeys = {
       [...queryKeys.artifacts.all(generation), "presentations"] as const,
     inspector: (generation: number, artifactId: string) =>
       [...queryKeys.artifacts.all(generation), "inspector", artifactId] as const,
+    tasks: (generation: number) =>
+      [...queryKeys.artifacts.all(generation), "task"] as const,
     task: (generation: number, taskId: string) =>
-      [...queryKeys.artifacts.all(generation), "task", taskId] as const,
+      [...queryKeys.artifacts.tasks(generation), taskId] as const,
   },
   workflows: {
     all: (generation: number) =>

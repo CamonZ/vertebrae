@@ -55,6 +55,10 @@ describe("useArtifactChangeListener", () => {
     queryClient.setQueryData(queryKey, [initial]);
     const presentationKey = queryKeys.artifacts.presentations(generation);
     queryClient.setQueryData(presentationKey, [initial]);
+    const taskKey = queryKeys.artifacts.task(generation, "task-1");
+    queryClient.setQueryData(taskKey, [initial]);
+    const inspectorKey = queryKeys.artifacts.inspector(generation, initial.id);
+    queryClient.setQueryData(inspectorKey, initial);
     renderHook(() => useArtifactChangeListener());
     await waitFor(() => expect(listen).toHaveBeenCalledOnce());
 
@@ -79,6 +83,7 @@ describe("useArtifactChangeListener", () => {
     expect(cachedArtifacts).toEqual([initial]);
     expect(projectInvalidated).toBe(true);
     expect(presentationsInvalidated).toBe(true);
+    expect(queryClient.getQueryState(taskKey)?.isInvalidated).toBe(true);
 
     act(() => {
       handler?.({
@@ -93,6 +98,8 @@ describe("useArtifactChangeListener", () => {
     const artifactsAfterDeletion = queryClient.getQueryData(queryKey);
 
     expect(artifactsAfterDeletion).toEqual([]);
+    expect(queryClient.getQueryData(taskKey)).toEqual([]);
+    expect(queryClient.getQueryState(inspectorKey)?.isInvalidated).toBe(true);
   });
 
   it("ignores a delayed event from a previous project generation", async () => {

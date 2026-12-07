@@ -36,7 +36,11 @@ export function useArtifactChangeListener() {
         // Artifact CDC only has file fields, while the rendered list item
         // includes attachment-local logical name and metadata. Refetch the
         // projection instead of replacing a complete entry with raw CDC.
-        invalidateArtifactQuery(payload.task_id, generation);
+        invalidateArtifactQuery(
+          payload.artifact_id,
+          payload.task_id,
+          generation
+        );
       }
     },
     [generation]
