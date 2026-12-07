@@ -1301,8 +1301,12 @@ async function computeLevel(
           ],
         };
       });
-      let valid = proposed.every(
-        (p, i) =>
+      let valid = proposed.every((p, i) => {
+        // A tight bend on the spine can reverse an inner track segment
+        // after offsetting. Keep the individual routes if any track folds.
+        const points = dedupe(p.points);
+        return (
+          unspiked(points).length === points.length &&
           (!pinned(members[i]) ||
             p.points.every(
               (point) =>
@@ -1318,7 +1322,8 @@ async function computeLevel(
                   segments(p.points).some((t) => collinear(s, t))
                 ))
           )
-      );
+        );
+      });
       if (valid)
         for (const [i, r] of members.entries()) {
           const text = labelOf(r.id);
