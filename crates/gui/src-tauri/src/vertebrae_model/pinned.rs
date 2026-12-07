@@ -62,4 +62,18 @@ mod tests {
         );
         assert_eq!(total_size(FILES), 529_953_902);
     }
+
+    /// The probe catalog is checked against a copy of this manifest; a model
+    /// bump must refresh that fixture (and so the catalog) to pass.
+    #[test]
+    fn probe_catalog_fixture_is_the_pinned_manifest() {
+        use sha2::{Digest, Sha256};
+        let fixture = include_bytes!("../../../../code-scoring/fixtures/heads_manifest.json");
+        let manifest = FILES
+            .iter()
+            .find(|f| f.name == "heads_manifest.json")
+            .unwrap();
+        assert_eq!(fixture.len() as u64, manifest.size);
+        assert_eq!(format!("{:x}", Sha256::digest(fixture)), manifest.sha256);
+    }
 }

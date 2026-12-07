@@ -60,7 +60,10 @@ import {
   type ReviewAnnotation,
 } from "../components/thread/toolChange/DiffCommentThread";
 import { DiffReviewContext } from "../components/thread/toolChange/DiffReviewContext";
-import type { ReviewSurface } from "../components/thread/toolChange/diffComments";
+import {
+  worktreeHome,
+  type ReviewSurface,
+} from "../components/thread/toolChange/diffComments";
 import type { CommentedRange } from "../components/thread/toolChange/commentedLines";
 import {
   canonicalPath,
@@ -346,14 +349,14 @@ export function useDiffComments(
     [rangesByPath]
   );
   const addComment = review?.addComment;
-  const worktreeBranch = review?.worktree?.wholeBranch ?? false;
+  const wholeBranch = review?.worktree?.wholeBranch ?? false;
   const comparisonIdentity = review?.worktree?.comparisonIdentity;
   const home: DiffCommentHome = useMemo(
     () =>
       toolUseId
         ? { kind: "tool_call", toolUseId, ...(toolName ? { toolName } : {}) }
-        : { kind: "worktree", wholeBranch: worktreeBranch, comparisonIdentity },
-    [toolUseId, toolName, worktreeBranch, comparisonIdentity]
+        : worktreeHome({ wholeBranch, comparisonIdentity }),
+    [toolUseId, toolName, wholeBranch, comparisonIdentity]
   );
 
   const openComposer = useCallback(

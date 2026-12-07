@@ -599,6 +599,18 @@ test.each(["diff", "hunk"] as const)(
           kind,
           line,
           end_line: line,
+          // The scorer reads its signals from these heads; see code-scoring.
+          signals:
+            kind === "diff"
+              ? [
+                  {
+                    head: "aposd_diff",
+                    probe: "s2_4_diff_adds_special_case",
+                    confidence: 0.5,
+                    band: "moderate",
+                  },
+                ]
+              : [],
           scores: {
             gguf_sha256: "model",
             ui_hidden_probes: ["hidden"],
@@ -612,7 +624,11 @@ test.each(["diff", "hunk"] as const)(
                     },
                   }
                 : {
-                    hunk_doing: { third: 0.1, second: 0.3, first: 0.6 },
+                    hunk_doing: {
+                      behaviour_change: 0.1,
+                      fix: 0.3,
+                      new_behaviour: 0.6,
+                    },
                     hunk_importance: {
                       low: 0.05,
                       medium: 0.05,
@@ -631,11 +647,20 @@ test.each(["diff", "hunk"] as const)(
       emit(kind);
       const read = within(walk).getByLabelText("Model’s hunk read");
       if (kind === "diff" || first === "diff") {
-        expect(read).toHaveTextContent("Diff signals: adds special case");
-        expect(read).not.toHaveTextContent(/hidden|weak/);
-      } else expect(read).not.toHaveTextContent("Diff signals");
+        const chips = within(read).getByRole("group", {
+          name: "Change signals",
+        });
+        expect(
+          within(chips)
+            .getAllByRole("button")
+            .map((chip) => chip.textContent)
+        ).toEqual(["adds a special case, moderate signal"]);
+      } else
+        expect(
+          within(read).queryByRole("group", { name: "Change signals" })
+        ).toBeNull();
       if (kind === "hunk" || first === "hunk") {
-        expect(read).toHaveTextContent("first (runner-up: second)");
+        expect(read).toHaveTextContent("new behaviour (runner-up: fix)");
         expect(
           within(read).getByLabelText("Importance: medium")
         ).toHaveTextContent("●●○");
@@ -686,9 +711,10 @@ test("the labels shortcut follows score availability and remembers its choice wi
       path: "src/a.ts",
       scores: {
         gguf_sha256: "model",
-        heads: { block_form: { loop: 1 } },
+        heads: { block_form: { checks: 1 } },
         ui_hidden_probes: [],
       },
+      signals: [],
     };
     act(() => start.mock.lastCall![4].onmessage(score));
     const button = screen.getByRole("button", { name: /Block labels/ });

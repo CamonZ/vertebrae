@@ -13,7 +13,7 @@ use std::{
 };
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio_util::sync::CancellationToken;
-use vertebrae_code_scoring::{HunkLines, Job, Outcome, Scorer, Scores, Source};
+use vertebrae_code_scoring::{HunkLines, Job, Outcome, Scorer, Scores, Signal, Source};
 use vertebrae_syntax::{
     code_blocks::code_blocks,
     intelligence::{Budget, CodeIntelligence, EmbeddedProvider, MemorySnapshot, Snapshot},
@@ -81,7 +81,28 @@ pub struct ComparisonScore {
     kind: ComparisonScoreKind,
     line: u32,
     end_line: u32,
+    /// The review signals `scores` fire, strongest first.
+    signals: Vec<Signal>,
     scores: Scores,
+}
+
+impl ComparisonScore {
+    pub(super) fn new(
+        path: String,
+        kind: ComparisonScoreKind,
+        line: u32,
+        end_line: u32,
+        scores: Scores,
+    ) -> Self {
+        Self {
+            path,
+            kind,
+            line,
+            end_line,
+            signals: scores.signals(),
+            scores,
+        }
+    }
 }
 
 struct Candidate {
@@ -396,13 +417,13 @@ impl ComparisonJob {
                     let entry = cache_entry(&cache, &candidate.job);
                     if let Some(scores) = read(&entry).await {
                         emit(
-                            ComparisonScore {
-                                path: path.clone(),
-                                kind: candidate.kind,
-                                line: candidate.line,
-                                end_line: candidate.end_line,
+                            ComparisonScore::new(
+                                path.clone(),
+                                candidate.kind,
+                                candidate.line,
+                                candidate.end_line,
                                 scores,
-                            },
+                            ),
                             candidate.identity,
                         )?;
                     } else {
@@ -423,8 +444,8 @@ impl ComparisonJob {
             let mut complete = true;
             while let Some((path, misses)) = receiver.recv().await {
                 for (entry, candidate) in misses {
-                    let kind = candidate.kind;
-                    let line = candidate.line;
+                    let (kind, line, end_line) =
+                        (candidate.kind, candidate.line, candidate.end_line);
                     let Some(scores) =
                         cached_score(entry, scorer.score(Some(directory.clone()), candidate.job))
                             .await?
@@ -433,13 +454,7 @@ impl ComparisonJob {
                         continue;
                     };
                     emit(
-                        ComparisonScore {
-                            path: path.clone(),
-                            kind,
-                            line,
-                            end_line: candidate.end_line,
-                            scores,
-                        },
+                        ComparisonScore::new(path.clone(), kind, line, end_line, scores),
                         candidate.identity,
                     )?;
                 }

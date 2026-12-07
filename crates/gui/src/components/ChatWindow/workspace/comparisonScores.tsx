@@ -5,48 +5,12 @@ import {
   type ComparisonScore,
   type ComparisonSnapshot,
   type WorktreeChange,
-  type Scores,
   type ScoreTarget,
 } from "../../../bindings";
 import type { WalkStep } from "./hunkWalk/walkSteps";
 
 const EMPTY_SCORES: readonly ComparisonScore[] = [];
 export const ComparisonScores = createContext(EMPTY_SCORES);
-
-export function rankedPredictions(head: Scores["heads"][string]) {
-  return Object.entries(head ?? {})
-    .filter((entry): entry is [string, number] => entry[1] !== undefined)
-    .sort((a, b) => b[1] - a[1]);
-}
-const missingQuality = new Map([
-  ["s4_4_interface_small_relative_to_functionality", "shallow interface"],
-  ["s4_1_single_coherent_responsibility", "mixed responsibilities"],
-]);
-
-// File and function units contain only probe heads. Diff readers select their
-// head explicitly because they also display predictions from hunk units.
-export function visibleSignals(scores: Scores | undefined, head?: string) {
-  const heads = head
-    ? [scores?.heads[head]]
-    : Object.values(scores?.heads ?? {});
-  return heads.flatMap((predictions) =>
-    Object.entries(predictions ?? {}).flatMap(([id, probability]) => {
-      if (probability === undefined || scores?.ui_hidden_probes.includes(id))
-        return [];
-      const warning = missingQuality.get(id);
-      if (warning ? probability >= 0.5 : probability < 0.5) return [];
-      const name =
-        warning ??
-        id
-          .replace(
-            /^(?:s\d+_\d+_(?:(?:fn|diff|file)_)?|(?:tq|tc|cc|ro|td|arch|ds)_)/,
-            ""
-          )
-          .replace(/_/g, " ");
-      return [{ name, probability }];
-    })
-  );
-}
 
 interface ScoringInput {
   target?: ScoreTarget | null;

@@ -1,6 +1,6 @@
-import { blockLabels, hasBlockLabel, paintBlockLabels } from "./blockLabels";
-import { Tooltip } from "../../atoms/Tooltip";
-import { ComparisonScores, visibleSignals } from "./comparisonScores";
+import { hasBlockLabel, paintBlockLabels, scoredScopes } from "./blockLabels";
+import { ComparisonScores } from "./comparisonScores";
+import { ScopeSignalRows, ScopedSignalChips } from "./signals/ScopeSignals";
 import { CHANGES_COMMANDS } from "../chatShortcuts";
 import type { SourceLocation } from "../../shared/EvidenceNavigationContext";
 import type { DiffPreferences } from "../../../utils/codeAppearance";
@@ -403,26 +403,27 @@ export default function AllChangesView({
   const { annotationsFor, openComposer, onSelectionChange, selectedLinesFor } =
     review;
   const scores = useContext(ComparisonScores);
-  const signalsByPath = useMemo(
+  const fileScores = useMemo(
     () =>
       new Map(
         scores
           .filter((score) => score.kind === "file")
-          .map((score) => [score.path, visibleSignals(score.scores)] as const)
+          .map((score) => [score.path, score] as const)
       ),
     [scores]
   );
-  const blocks = useMemo(
-    () => blockLabels(blockLabelsOn ? scores : [], patchesByPath, gaps.context),
+  const scopes = useMemo(
+    () =>
+      scoredScopes(blockLabelsOn ? scores : [], patchesByPath, gaps.context),
     [scores, blockLabelsOn, patchesByPath, gaps.context]
   );
   const expanded =
     selectedLabel &&
-    !hasBlockLabel(blocks.get(selectedLabel.id), selectedLabel.label)
+    !hasBlockLabel(scopes.get(selectedLabel.id)?.labels, selectedLabel.label)
       ? selectedLabel
       : null;
   const gutterState = useRef({
-    blocks,
+    scopes,
     semantic,
     related,
     itemPaths,
@@ -431,7 +432,7 @@ export default function AllChangesView({
     github,
   });
   gutterState.current = {
-    blocks,
+    scopes,
     semantic,
     related,
     itemPaths,
@@ -460,7 +461,7 @@ export default function AllChangesView({
       );
       // Only the primary patch item receives a file's semantic coordinates.
       const file = path === item.id ? state.semantic.fileFor(path) : null;
-      const scored = state.blocks.get(item.id) ?? [];
+      const scored = state.scopes.get(item.id)?.labels ?? [];
       paintBlockLabels(root, item.instance, scored);
       const links = linksForFile(state.related.links, path, file);
       const labels =
@@ -506,7 +507,7 @@ export default function AllChangesView({
       []) {
       paintGutter(item);
     }
-  }, [semantic, related, expanded, itemPaths, paintGutter, github, blocks]);
+  }, [semantic, related, expanded, itemPaths, paintGutter, github, scopes]);
   // A view's first render can finish before Pierre lists the items it drew,
   // so `onPostRender` misses them: load what it shows once it is laid out
   // (else a view that never re-renders, like a walk's step, stays partial).
@@ -561,9 +562,15 @@ export default function AllChangesView({
             )
           : undefined;
         const active = expanded?.id === item.id ? expanded.label : undefined;
+        const scoped = scopes.get(item.id);
         const annotations =
           review &&
-          semantic.annotate(item.id, review, active, blocks.get(item.id));
+          semantic.annotate(
+            item.id,
+            review,
+            active,
+            scoped && [...scoped.labels, ...scoped.signals]
+          );
         const signature = JSON.stringify(annotations ?? []);
         const path = itemPaths.get(item.id) ?? item.id;
         const file = semantic.fileFor(path);
@@ -594,7 +601,7 @@ export default function AllChangesView({
       items,
       itemPaths,
       annotationsFor,
-      blocks,
+      scopes,
       collapsedPaths,
       fileDiffFor,
       semantic,
@@ -882,7 +889,7 @@ export default function AllChangesView({
                 : undefined
             }
             renderAnnotation={
-              review.enabled || semanticOn || github || blocks.size > 0
+              review.enabled || semanticOn || github || scopes.size > 0
                 ? (...args: CodeViewAnnotationArgs<ReviewAnnotation>) => {
                     const [annotation, , item] = args;
                     const path = itemPaths.get(item.id) ?? item.id;
@@ -900,6 +907,13 @@ export default function AllChangesView({
                         : null;
                     return (
                       <>
+                        {"side" in annotation && (
+                          <ScopeSignalRows
+                            scopes={scopes.get(item.id)?.signals}
+                            at={annotation}
+                            file={patchesByPath.get(path)}
+                          />
+                        )}
                         {label && label === expanded?.label && (
                           <SemanticLabelRow
                             label={label}
@@ -948,7 +962,7 @@ export default function AllChangesView({
               const viewed = viewedPaths.has(path);
               const fileDiff = item.type === "diff" ? item.fileDiff : undefined;
               const semanticView = semantic.viewFor(path);
-              const signals = signalsByPath.get(path);
+              const fileScore = fileScores.get(path);
               return (
                 <div
                   className="changes-diff-heading"
@@ -986,24 +1000,13 @@ export default function AllChangesView({
                       {fileDiff?.name ?? path}
                     </span>
                   </button>
-                  {signals && signals.length > 0 && (
-                    <Tooltip
-                      portal
-                      label={
-                        <span className="block whitespace-normal">
-                          {signals.map(({ name, probability }, index) => (
-                            <span className="block" key={index}>
-                              {name} ({Math.round(probability * 100)}%)
-                            </span>
-                          ))}
-                        </span>
-                      }
-                    >
-                      <span tabIndex={0} className="changes-diff-mode">
-                        {signals.length} design{" "}
-                        {signals.length === 1 ? "signal" : "signals"}
-                      </span>
-                    </Tooltip>
+                  {fileScore && (
+                    <ScopedSignalChips
+                      signals={fileScore.signals}
+                      scope={{ start: 1, end: fileScore.end_line }}
+                      file={patchesByPath.get(path)}
+                      label="File signals"
+                    />
                   )}
                   <FormattingBadge file={semantic.fileFor(path)} />
                   {github && path === item.id && (

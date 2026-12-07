@@ -1,0 +1,119 @@
+/* Heuristic review signals: one chip look on every Changes surface. The mark
+   carries the confidence band by shape (ring: moderate, dot: strong); colour
+   only reinforces a strong signal. */
+.signal-chips {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px;
+  min-width: 0;
+}
+
+.signal-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  max-width: 100%;
+  padding: 0 7px;
+  border: 1px dashed var(--color-line-strong);
+  border-radius: var(--radius-full);
+  background: transparent;
+  color: var(--color-fg-mute);
+  font: 400 var(--text-meta) / 1.5 var(--font-sans);
+  white-space: nowrap;
+  cursor: pointer;
+
+  &:hover,
+  &[aria-expanded="true"] {
+    color: var(--color-fg);
+    border-style: solid;
+  }
+
+  &[data-band="strong"] {
+    border-style: solid;
+    color: var(--color-warn-fg);
+  }
+}
+
+.signal-chip-mark {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: 1px solid currentcolor;
+  border-radius: var(--radius-full);
+
+  [data-band="strong"] > & {
+    background: currentcolor;
+  }
+}
+
+/* Fired signals of one scope (a function or block), under its first line. */
+.signal-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 8px;
+  padding: 2px 12px;
+  background: var(--color-bg-1);
+  color: var(--color-fg-mute);
+  font: 400 var(--text-meta) / 1.5 var(--font-sans);
+}
+
+/* Must clear the fixed chat surface (z-index: 70), like portal tooltips. */
+.signal-hint {
+  position: fixed;
+  z-index: 100;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  max-height: min(24rem, 70vh);
+  overflow: auto;
+  padding: 8px 12px 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-3);
+  box-shadow: var(--shadow-2);
+  color: var(--color-fg);
+  font: 400 var(--text-secondary) / 1.45 var(--font-sans);
+  white-space: normal;
+
+  & p,
+  & ul {
+    margin: 0;
+  }
+
+  & ul {
+    padding-inline-start: 1.1em;
+  }
+}
+
+.signal-hint-title {
+  font-weight: 600;
+}
+
+.signal-hint-frame,
+.signal-hint-heading {
+  color: var(--color-fg-mute);
+  font-size: var(--text-meta);
+}
+
+.signal-hint-heading {
+  margin-top: 4px;
+}
+
+.signal-hint-action {
+  align-self: flex-start;
+  margin-top: 6px;
+  padding: 2px 10px;
+  border: 1px solid var(--color-line-strong);
+  border-radius: var(--radius-sm);
+  background: var(--color-bg-2);
+  color: var(--color-fg);
+  font: 500 var(--text-secondary) / 1.5 var(--font-sans);
+  cursor: pointer;
+
+  &:hover {
+    border-color: var(--color-accent);
+    color: var(--color-accent);
+  }
+}

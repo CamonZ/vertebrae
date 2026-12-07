@@ -1,20 +1,31 @@
-import { rankedPredictions, visibleSignals } from "./comparisonScores";
-import type { ComparisonScore } from "../../../bindings";
+import type { ComparisonScore, Signal } from "../../../bindings";
 import { fileRows, type FileContext } from "../../thread/toolChange/diffGaps";
 import type { FilePatch } from "../../thread/toolChange/diffLineMapper";
+import { descriptors } from "./signals/probeCatalog";
 
-const nameOf = (label: string) => label.replace(/_/g, " ");
 const percent = (p: number) => Math.round(p * 100) + "%";
 
-export function blockLabels(
+type ScopeScore = ComparisonScore & { kind: ScopeSignals["scope"] };
+const isScope = (score: ComparisonScore): score is ScopeScore =>
+  score.kind === "block" || score.kind === "function";
+
+/**
+ * Scored code blocks and functions of each file, placed on the first line the
+ * diff shows of each: quiet orientation labels for blocks, and the review
+ * signals each block or function fires, once at its own scope.
+ */
+export function scoredScopes(
   scores: readonly ComparisonScore[],
   patches: ReadonlyMap<string, FilePatch>,
   context: (path: string) => FileContext | undefined
 ) {
-  const result = new Map<string, BlockLabel[]>();
-  const byPath = new Map<string, ComparisonScore[]>();
+  const result = new Map<
+    string,
+    { labels: BlockLabel[]; signals: ScopeSignals[] }
+  >();
+  const byPath = new Map<string, ScopeScore[]>();
   for (const score of scores) {
-    if (score.kind !== "block" && score.kind !== "function") continue;
+    if (!isScope(score)) continue;
     const entries = byPath.get(score.path) ?? [];
     entries.push(score);
     byPath.set(score.path, entries);
@@ -22,56 +33,54 @@ export function blockLabels(
   for (const [path, entries] of byPath) {
     const patch = patches.get(path);
     if (!patch) continue;
+    // Visible new lines, in order.
     const lines = fileRows(patch, context(path)).flatMap((row) =>
       row.kind === "line" && row.row.newLine !== null ? [row.row.newLine] : []
     );
-    const functions = entries.filter((score) => score.kind === "function");
-    const blocks = entries
-      .filter((score) => score.kind === "block")
-      .sort((a, b) => a.line - b.line);
+    const anchorOf = (score: ScopeScore) => {
+      const anchor = lines.find((line) => line >= score.line);
+      return anchor !== undefined && anchor <= score.end_line
+        ? anchor
+        : undefined;
+    };
     const labels: BlockLabel[] = [];
-    let cursor = 0;
-    for (const block of blocks) {
-      // Both the non-overlapping source blocks and visible lines are ordered.
-      while (cursor < lines.length && lines[cursor] < block.line) cursor++;
-      const anchor = lines[cursor];
-      if (anchor === undefined || anchor > block.end_line) continue;
-      const heads = block.scores.heads;
-      const form = rankedPredictions(heads.block_form)[0];
+    const signals: ScopeSignals[] = [];
+    // Functions first: a function's row precedes its first block's row.
+    const ordered = [...entries].sort(
+      (a, b) =>
+        a.line - b.line ||
+        Number(a.kind === "block") - Number(b.kind === "block")
+    );
+    for (const score of ordered) {
+      const anchor = anchorOf(score);
+      if (anchor === undefined) continue;
+      const span = { anchor, start: score.line, end: score.end_line };
+      if (score.signals.length)
+        signals.push({ ...span, scope: score.kind, signals: score.signals });
+      if (score.kind !== "block") continue;
+      const [form] = descriptors(score.scores, "block_form");
       if (!form) continue;
-      const subject = rankedPredictions(heads.block_subject)[0];
+      const [subject] = descriptors(score.scores, "block_subject");
       const showSubject =
-        subject && subject[0] !== "none" && subject[1] >= 0.35;
-      const signals = new Set<string>();
-      for (const fn of functions) {
-        if (fn.line > block.end_line || fn.end_line < block.line) continue;
-        for (const { name } of visibleSignals(fn.scores)) signals.add(name);
-      }
-      const flags = rankedPredictions(heads.block_flags).filter(
-        ([, p]) => p >= 0.5
-      );
+        subject && subject.id !== "none" && subject.probability >= 0.35;
       labels.push({
-        anchor,
-        start: block.line,
-        end: block.end_line,
+        ...span,
         title: [
-          nameOf(form[0]) + (form[1] < 0.5 ? " (guess)" : ""),
-          showSubject && nameOf(subject[0]),
+          form.label + (form.probability < 0.5 ? " (guess)" : ""),
+          showSubject && subject.label,
         ]
           .filter(Boolean)
           .join(" · "),
         detail: [
-          `Lines ${block.line}–${block.end_line}`,
-          `Form ${percent(form[1])}`,
-          subject && `Subject ${percent(subject[1])}`,
-          flags.length && "Flags: " + flags.map(([n]) => nameOf(n)).join(", "),
-          signals.size && "APOSD: " + [...signals].join(", "),
+          `Lines ${score.line}–${score.end_line}`,
+          `Form ${percent(form.probability)}`,
+          subject && `Subject ${percent(subject.probability)}`,
         ]
           .filter(Boolean)
           .join(" · "),
       });
     }
-    result.set(path, labels);
+    result.set(path, { labels, signals });
   }
   return result;
 }
@@ -82,6 +91,15 @@ interface BlockLabel {
   end: number;
   title: string;
   detail: string;
+}
+
+/** The signals one block or function fires, under the first line shown. */
+export interface ScopeSignals {
+  scope: "block" | "function";
+  anchor: number;
+  start: number;
+  end: number;
+  signals: Signal[];
 }
 
 export function hasBlockLabel(

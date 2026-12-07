@@ -2432,7 +2432,11 @@ export type ComparisonChoice = { label: string; endpoint: ComparisonEndpoint }
  */
 export type ComparisonEndpoint = { kind: "working_tree" } | { kind: "head" } | { kind: "ref"; value: string } | { kind: "worktree"; value: string }
 export type ComparisonRequest = { base: ComparisonEndpoint | null; target: ComparisonEndpoint; merge_base: boolean }
-export type ComparisonScore = { path: string; kind: ComparisonScoreKind; line: number; end_line: number; scores: Scores }
+export type ComparisonScore = { path: string; kind: ComparisonScoreKind; line: number; end_line: number;
+/**
+ * The review signals `scores` fire, strongest first.
+ */
+signals: Signal[]; scores: Scores }
 export type ComparisonScoreKind = "hunk" | "diff" | "block" | "function" | "file"
 export type ComparisonSnapshot = { base_commit: string; selected_base_commit: string; target_commit: string; working_tree: boolean; merge_base: boolean }
 /**
@@ -2469,6 +2473,20 @@ symlink_path: string;
  * avoid pestering users who already have `vtb` from `cargo install`.
  */
 on_path: boolean }
+/**
+ * Confidence that a fired signal is present: the probe's probability for a
+ * smell, its complement for a missing quality.
+ */
+export type ConfidenceBand = "moderate" | "strong"
+export type ConfidenceBands = {
+/**
+ * A review signal fires at this confidence.
+ */
+fires_at: number;
+/**
+ * A fired signal is strong from this confidence.
+ */
+strong_at: number }
 export type CreateLocalChatSessionInput = {
 /**
  * A selection discussion has a permanently restricted runtime.
@@ -3482,11 +3500,31 @@ export type PipelineWorkflow = { id: string; name: string; description: string |
  */
 export type PipelineWorkflowTransition = { id: string; from_workflow_id: string; to_workflow_id: string; target_step_id: string | null; label: string }
 export type PlacedRef = { hunk: string; chapter: number; why: string }
+/**
+ * Which probability is the concern: a smell fires when its probe is likely;
+ * a missing quality fires when the quality its probe detects is unlikely.
+ */
+export type Polarity = "smell" | "missing_quality"
 export type PrChanges = { changes: WorktreeChanges; localWork: LocalWork;
 /**
  * Per file, the shown lines that are local only (not on the PR head).
  */
 localLines: LocalLines[] }
+/**
+ * One probe (label) of a head. Orientation descriptors have no review: they
+ * describe the code rather than flag a concern.
+ */
+export type Probe = { id: string;
+/**
+ * Plain-English name; for a missing quality, it names the absence.
+ */
+label: string; meaning: string; review: Review | null }
+export type ProbeCatalog = { bands: ConfidenceBands; heads: ProbeHead[] }
+export type ProbeHead = { name: string; scope: ProbeScope; probes: Probe[] }
+/**
+ * The code unit a head scores, which is also the scope its signals describe.
+ */
+export type ProbeScope = "block" | "hunk" | "diff" | "file" | "function" | "test_pair"
 /**
  * Authenticated connection and project that own this projection.
  */
@@ -3548,6 +3586,18 @@ export type Resolution =
 export type ResolvePermissionRequestError = { kind: ResolvePermissionRequestErrorKind; message: string }
 export type ResolvePermissionRequestErrorKind = "unavailable" | "not_found" | "invalid" | "internal"
 export type ResolvePermissionRequestInput = { request_id: string; behavior: PermissionDecisionBehavior; message: string | null; updated_input: JsonValue | null }
+/**
+ * How to check and act on a heuristic review signal.
+ */
+export type Review = { polarity: Polarity;
+/**
+ * What a reviewer checks to decide whether the signal is a real issue.
+ */
+verify: string[];
+/**
+ * How to remediate the signal when it is real.
+ */
+guidance: string }
 export type ReviewAnchorError = "not_repository" | "unborn_head" | "invalid_path" | "invalid_range" | "content_unavailable" | "catalog_unavailable" | "parent_unavailable" | "git"
 export type ReviewAnchorLocation = { path: string; side: ReviewThreadSide; source: ReviewAnchorSource }
 export type ReviewAnchorParent = { chatId: string; projectPath: string | null }
@@ -3843,6 +3893,10 @@ export type SessionMode = "new" | "resume" | "fork"
 export type SettingsEdit = { section: "acp_agent"; create: boolean; settings: AcpAgentSettings } | { section: "remove_acp_agent"; id: string } | { section: "decision_model"; enabled: boolean; provider: string; model: string } | { section: "connection"; url: string; token: SecretEdit } | { section: "typesafe"; url: string; key: SecretEdit } | { section: "provider"; id: string; create: boolean; harness: string; endpoint: string; models: string[]; default_model: string; api_key_env: string; key: SecretEdit; environment: EnvironmentEdit[]; wire_api: string } | { section: "observability"; settings: ObservabilitySettings }
 export type SharedSettings = { decision_model: DecisionModelSettings; revision: string; path: string; connection_url: string; has_connection_token: boolean; effective_connection_url: string; connection_url_override: boolean; connection_token_override: boolean; typesafe_url: string; typesafe_endpoint_hidden: boolean; has_typesafe_key: boolean; typesafe_key_storage: string; credential_warning: string | null; typesafe_key_override: boolean; typesafe_url_override: boolean; providers: ProviderSettings[]; acp_providers?: AcpAgentSettings[]; observability: ObservabilitySettings }
 export type Side = "old" | "new"
+/**
+ * A fired heuristic review signal.
+ */
+export type Signal = { head: string; probe: string; confidence: number; band: ConfidenceBand }
 /**
  * A point in a file, 1-based.
  */

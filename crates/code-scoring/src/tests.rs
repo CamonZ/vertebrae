@@ -125,10 +125,15 @@ async fn malformed_model_returns_unavailable() {
     .unwrap();
     let scorer = Scorer::default();
     for (width, labels, reason) in [
-        (0, vec!["one"], "hidden size"),
-        (1024, vec!["one", "two"], "dimensions"),
-        (2048, vec!["one"], "dimensions"),
-        (1024, vec!["one"], "block_form.bias"),
+        (0, vec!["checks"], "hidden size"),
+        (
+            1024,
+            vec!["unknown"],
+            "form label unknown has no probe catalog entry",
+        ),
+        (1024, vec!["checks", "wiring"], "dimensions"),
+        (2048, vec!["checks"], "dimensions"),
+        (1024, vec!["checks"], "block_form.bias"),
     ] {
         std::fs::write(
             dir.join("heads_manifest.json"),
