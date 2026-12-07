@@ -1,15 +1,15 @@
-import { useEffect, useCallback } from "react";
+import { mergeLatestTask } from "../utils/taskMerge";
+import { useRetainedEventListener } from "./useRetainedEventListener";
+import { isSelectedProject } from "../stores/projectSelection";
+import { recordTaskChangeDuringRead } from "../query/taskListOptions";
 import {
-  events,
-  type TaskChangedEvent,
   type TaskRunStepChangedEvent,
   type TaskStepChangedEvent,
 } from "../bindings";
+
 import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
-import {
+  queryClient,
+  queryKeys,
   removeTaskFromQueryCache,
   updateTaskLocationInQueryCache,
   upsertTaskInQueryCache,
@@ -31,62 +31,57 @@ export function useTaskChangeListener(
   options: UseTaskChangeListenerOptions = {}
 ) {
   const { enabled = true } = options;
-  const projectScopeGeneration = useProjectScopeGeneration();
+  useRetainedEventListener(
+    "taskChangedEvent",
+    (payload) => {
+      recordTaskChangeDuringRead(payload);
+      const { scope } = payload;
+      if (
+        !isSelectedProject(scope) &&
+        !queryClient
+          .getQueryCache()
+          .find({ queryKey: queryKeys.tasks.all(scope), exact: false })
+      )
+        return;
 
-  const handleTaskChanged = useCallback(
-    (event: { payload: TaskChangedEvent }) => {
-      if (projectScopeGeneration !== getProjectScopeGeneration()) return;
-
-      const { task_id, change_type, task, archived } = event.payload;
+      const { task_id, change_type, task, archived } = payload;
 
       console.debug(
         `[TaskChangeListener] Received ${change_type} event for task ${task_id.slice(0, 6)}`
       );
 
       if (change_type === "Deleted" || archived) {
-        removeTaskFromQueryCache(task_id, projectScopeGeneration);
+        removeTaskFromQueryCache(task_id, scope);
       } else if (task) {
-        upsertTaskInQueryCache(task, projectScopeGeneration);
+        upsertTaskInQueryCache(task, scope, mergeLatestTask);
       } else {
         console.error(
           `[TaskChangeListener] Missing task projection for ${task_id}`
         );
       }
     },
-    [projectScopeGeneration]
+    enabled
   );
 
-  const handleTaskStepChanged = useCallback(
-    (event: { payload: TaskStepChangedEvent | TaskRunStepChangedEvent }) => {
-      if (projectScopeGeneration !== getProjectScopeGeneration()) return;
-      const payload = event.payload;
-      updateTaskLocationInQueryCache(
-        payload.task_id,
-        payload.to_step_id,
-        "workflow_id" in payload ? payload.workflow_id : undefined,
-        projectScopeGeneration
-      );
-    },
-    [projectScopeGeneration]
+  function handleTaskStepChanged(
+    payload: TaskStepChangedEvent | TaskRunStepChangedEvent
+  ) {
+    const { scope } = payload;
+    updateTaskLocationInQueryCache(
+      payload.task_id,
+      payload.to_step_id,
+      "workflow_id" in payload ? payload.workflow_id : undefined,
+      scope
+    );
+  }
+  useRetainedEventListener(
+    "taskStepChangedEvent",
+    handleTaskStepChanged,
+    enabled
   );
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    const unlistenPromise = events.taskChangedEvent.listen(handleTaskChanged);
-    const unlistenTaskStepPromise = events.taskStepChangedEvent.listen(
-      handleTaskStepChanged
-    );
-    const unlistenTaskRunStepPromise = events.taskRunStepChangedEvent.listen(
-      handleTaskStepChanged
-    );
-
-    return () => {
-      unlistenPromise.then((unlisten) => unlisten());
-      unlistenTaskStepPromise.then((unlisten) => unlisten());
-      unlistenTaskRunStepPromise.then((unlisten) => unlisten());
-    };
-  }, [enabled, handleTaskChanged, handleTaskStepChanged]);
+  useRetainedEventListener(
+    "taskRunStepChangedEvent",
+    handleTaskStepChanged,
+    enabled
+  );
 }

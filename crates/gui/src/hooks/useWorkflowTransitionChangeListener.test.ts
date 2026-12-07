@@ -1,12 +1,11 @@
+import { testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { WorkflowTransitionChangedEvent } from "../bindings";
 import { createMockWorkflow } from "../test/test-utils";
 import { queryClient, queryKeys } from "../query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores";
 
 const listen = vi.fn();
@@ -39,8 +38,15 @@ describe("useWorkflowTransitionChangeListener", () => {
     listen.mockClear();
   });
 
-  it("updates only the active generation and derives names from workflow cache", async () => {
-    const generation = getProjectScopeGeneration();
+  it("derives names from the background workflow cache", async () => {
+    const generation = { ...testProjectScope, project_id: "background" };
+    queryClient.setQueryData(queryKeys.workflows.list(testProjectScope), [
+      createMockWorkflow({ id: "from", name: "Foreground" }),
+    ]);
+    queryClient.setQueryData(
+      queryKeys.workflowTransitions.list(generation),
+      []
+    );
     queryClient.setQueryData(queryKeys.workflows.list(generation), [
       createMockWorkflow({ id: "from", name: "From renamed" }),
       createMockWorkflow({ id: "to", name: "To renamed" }),
@@ -51,6 +57,7 @@ describe("useWorkflowTransitionChangeListener", () => {
     act(() => {
       handlers[0]({
         payload: {
+          scope: { ...generation },
           transition_id: "transition-1",
           from_workflow_id: "from",
           to_workflow_id: "to",
@@ -71,13 +78,16 @@ describe("useWorkflowTransitionChangeListener", () => {
     ]);
     expect(
       queryClient.getQueryData(
-        queryKeys.workflowTransitions.list(generation + 1)
+        queryKeys.workflowTransitions.list({
+          connection_id: "account",
+          project_id: "second",
+        })
       )
     ).toBeUndefined();
   });
 
   it("ignores a delayed event from the previous project generation", async () => {
-    const oldGeneration = getProjectScopeGeneration();
+
     renderHook(() => useWorkflowTransitionChangeListener());
     await waitFor(() => expect(listen).toHaveBeenCalledTimes(1));
     const staleHandler = handlers[0];
@@ -88,6 +98,7 @@ describe("useWorkflowTransitionChangeListener", () => {
     act(() => {
       staleHandler({
         payload: {
+          scope: { ...testProjectScope },
           transition_id: "stale-transition",
           from_workflow_id: "from",
           to_workflow_id: "to",
@@ -100,7 +111,7 @@ describe("useWorkflowTransitionChangeListener", () => {
 
     expect(
       queryClient.getQueryData(
-        queryKeys.workflowTransitions.list(oldGeneration + 1)
+        queryKeys.workflowTransitions.list(getSelectedProjectScope())
       )
     ).toBeUndefined();
   });

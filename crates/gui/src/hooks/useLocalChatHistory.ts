@@ -2,7 +2,12 @@ import { useCallback, useEffect, useMemo, useState } from "react";
 import { commands } from "../bindings";
 import type { SavedProject } from "../bindings";
 import { useChatStore } from "../stores/chatStore";
-import { useProjectScopeGeneration } from "../stores/projectScopedStores";
+import { savedProjectsOptions } from "../query/savedProjects";
+import { queryClient } from "../query/queryClient";
+import {
+  getSelectedProjectScope,
+  useProjectScopeGeneration,
+} from "../stores/projectSelection";
 import {
   filterLocalChatSessionGroups,
   groupLocalChatSessionsByProject,
@@ -84,12 +89,13 @@ export function useLocalChatHistory({
   }, []);
 
   const loadSavedProjects = useCallback(async () => {
+    const connection = getSelectedProjectScope()?.connection_id;
     try {
-      const result = await commands.getProjects();
-      if (result.status === "ok") {
-        return { projects: result.data, status: "loaded" as const };
-      }
-      console.warn("Failed to load saved projects for chat grouping", result);
+      const projects = await queryClient.fetchQuery({
+        ...savedProjectsOptions(connection ?? null),
+        staleTime: 0,
+      });
+      return { projects, status: "loaded" as const };
     } catch (error) {
       console.warn("Failed to load saved projects for chat grouping", error);
     }

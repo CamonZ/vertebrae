@@ -31,7 +31,7 @@ vi.mock("../stores/chatStore", () => ({
   },
 }));
 
-vi.mock("../stores/projectScopedStores", () => ({
+vi.mock("../stores/projectSelection", () => ({
   useProjectScopeGeneration: () => mocks.generation,
   isCurrentProjectScopeGeneration: (value: number) =>
     value === mocks.generation,

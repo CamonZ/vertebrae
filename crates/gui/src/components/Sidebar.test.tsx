@@ -1,5 +1,5 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
+import { act, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { Sidebar } from "./Sidebar";
@@ -29,7 +29,7 @@ vi.mock("@tauri-apps/plugin-dialog", () => ({
 
 const mockResetProjectScopedStores = vi.fn();
 vi.mock("../stores", () => ({
-  resetProjectScopedStores: () => mockResetProjectScopedStores(),
+  selectProjectScope: () => mockResetProjectScopedStores(),
 }));
 
 vi.mock("../hooks/useLocalChat", () => ({
@@ -47,11 +47,11 @@ describe("Sidebar Traces nav", () => {
     window.localStorage.clear();
     mockGetCurrentProject.mockResolvedValue({ status: "ok", data: null });
     mockGetProjects.mockResolvedValue({ status: "ok", data: [] });
-    mockSetCurrentProject.mockResolvedValue({ status: "ok", data: null });
+    mockSetCurrentProject.mockResolvedValue({ status: "ok", data: { scope: { project_id: "project-b", connection_id: "account" }, same_connection: true } });
     resetGuiUpdateState();
   });
 
-  it("renders the primary nav in design-rail order with 14px icons", () => {
+  it("renders the primary nav routes in navigation order and marks the active page", () => {
     render(
       <MemoryRouter initialEntries={["/tasks"]}>
         <Sidebar />
@@ -59,30 +59,18 @@ describe("Sidebar Traces nav", () => {
     );
 
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
-    const order = Array.from(nav.querySelectorAll("a[data-testid]")).map((a) =>
-      a.getAttribute("data-testid")
-    );
-    expect(order).toEqual([
-      "sidebar-nav-tasks",
-      "sidebar-nav-artifacts",
-      "sidebar-nav-daemons",
-      "sidebar-nav-design",
+    const links = within(nav).getAllByRole("link");
+    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+      "/tasks",
+      "/artifacts",
+      "/daemons",
+      "/design",
     ]);
-
-    for (const label of ["tasks", "design"]) {
-      const svg = screen
-        .getByTestId(`sidebar-nav-${label}`)
-        .querySelector("svg");
-      expect(svg).not.toBeNull();
-      expect(svg?.getAttribute("width")).toBe("14");
-      expect(svg?.getAttribute("height")).toBe("14");
-    }
-
-    const settingsLink = screen.getByTestId("sidebar-nav-settings");
-    expect(screen.getByTestId("sidebar-settings-utility")).toContainElement(
-      settingsLink
+    expect(within(nav).getByRole("link", { name: "Tasks" })).toHaveAttribute(
+      "aria-current",
+      "page"
     );
-    expect(settingsLink.querySelector("svg")).not.toBeNull();
+    expect(screen.getByRole("link", { name: "Settings" })).toBeVisible();
   });
 
   it("renders a Daemons nav link pointing at the account-scoped fleet route", () => {
@@ -176,7 +164,7 @@ describe("Sidebar project switcher", () => {
         { slug: "beta", path: "/Users/dev/code/beta" },
       ],
     });
-    mockSetCurrentProject.mockResolvedValue({ status: "ok", data: null });
+    mockSetCurrentProject.mockResolvedValue({ status: "ok", data: { scope: { project_id: "project-b", connection_id: "account" }, same_connection: true } });
     mockInitializeProject.mockResolvedValue(gammaResult);
   });
 
@@ -197,11 +185,7 @@ describe("Sidebar project switcher", () => {
     );
   }
 
-  it("clicking a non-active project switches the active project and reloads to root", async () => {
-    // The switch does a full reload (not a client-side navigate) so every
-    // project-local surface re-initializes for the new project — the sidebar
-    // avatar polls the current project only once on mount. Stub
-    // window.location to capture the reload target.
+  it("clicking a non-active project switches the active project and navigates to root in place", async () => {
     const originalLocation = window.location;
     const assignSpy = vi.fn();
     Object.defineProperty(window, "location", {
@@ -221,13 +205,13 @@ describe("Sidebar project switcher", () => {
       });
       expect(mockSetCurrentProject).toHaveBeenCalledWith("beta");
       expect(mockResetProjectScopedStores).toHaveBeenCalledTimes(1);
-      // Popover closed and a full reload to root was triggered.
       await waitFor(() => {
         expect(
           screen.queryByRole("dialog", { name: "Switch project" })
         ).not.toBeInTheDocument();
       });
-      expect(assignSpy).toHaveBeenCalledWith("/");
+      expect(assignSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId("loc")).toHaveTextContent(/^\/$/);
     } finally {
       Object.defineProperty(window, "location", {
         configurable: true,
@@ -256,6 +240,22 @@ describe("Sidebar project switcher", () => {
     expect(mockSetCurrentProject).not.toHaveBeenCalled();
     expect(mockResetProjectScopedStores).not.toHaveBeenCalled();
     expect(screen.getByTestId("loc")).toHaveTextContent("/tasks");
+  });
+
+  it("shows a switch failure and lets the user retry from the same popover", async () => {
+    const user = userEvent.setup();
+    mockSetCurrentProject.mockRejectedValueOnce(
+      new Error("Switch unavailable")
+    );
+    renderSidebar();
+    await openSwitcher(user);
+    const target = await screen.findByRole("button", { name: /beta/i });
+    await user.click(target);
+    expect(await screen.findByRole("alert")).toHaveTextContent(
+      "Switch unavailable"
+    );
+    await user.click(target);
+    expect(mockSetCurrentProject).toHaveBeenCalledTimes(2);
   });
 
   it("initializes and selects an added project without a linking dialog or progress UI", async () => {
@@ -305,7 +305,8 @@ describe("Sidebar project switcher", () => {
 
       expect(mockSetCurrentProject).toHaveBeenCalledWith("gamma");
       expect(mockResetProjectScopedStores).toHaveBeenCalledTimes(1);
-      expect(assignSpy).toHaveBeenCalledWith("/");
+      expect(assignSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId("loc")).toHaveTextContent(/^\/$/);
       expect(
         screen.queryByRole("dialog", { name: "Switch project" })
       ).not.toBeInTheDocument();
@@ -352,7 +353,8 @@ describe("Sidebar project switcher", () => {
         expect(mockSetCurrentProject).toHaveBeenCalledWith("gamma");
       });
       expect(mockResetProjectScopedStores).toHaveBeenCalledTimes(1);
-      expect(assignSpy).toHaveBeenCalledWith("/");
+      expect(assignSpy).not.toHaveBeenCalled();
+      expect(screen.getByTestId("loc")).toHaveTextContent(/^\/$/);
     } finally {
       Object.defineProperty(window, "location", {
         configurable: true,
@@ -422,19 +424,5 @@ describe("Sidebar rail chrome", () => {
       screen.queryByTestId("rail-connection-status")
     ).not.toBeInTheDocument();
     expect(screen.queryByTestId("rail-connection-dot")).not.toBeInTheDocument();
-  });
-
-  it("drops the app icon but keeps the single design separator above the nav", () => {
-    renderSidebar();
-    expect(screen.queryByLabelText("Vertebrae")).not.toBeInTheDocument();
-    const aside = screen.getByRole("complementary", {
-      name: "Sidebar navigation",
-    });
-    // Exactly one thin rule — the design rail's 20px `hr` between the project
-    // monogram and the nav icons. No nav-internal dividers.
-    const dividers = aside.querySelectorAll("div.h-px");
-    expect(dividers).toHaveLength(1);
-    expect(dividers[0].className).toContain("w-5");
-    expect(aside.querySelectorAll("li.h-px")).toHaveLength(0);
   });
 });

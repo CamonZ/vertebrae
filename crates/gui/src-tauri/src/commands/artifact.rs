@@ -6,11 +6,9 @@ use crate::types::Artifact;
 #[specta::specta]
 pub async fn list_project_artifacts(
     state: State<'_, AppState>,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<Vec<Artifact>, CommandError> {
-    let services = state.services.read().await;
-    let service = services
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     service
         .artifacts()
@@ -68,8 +66,9 @@ pub async fn save_statechart_artifact(
     state: State<'_, AppState>,
     body: String,
     ticket_id: String,
+    scope: crate::events::ProjectScope,
 ) -> Result<Artifact, CommandError> {
-    save_chat_diagram(state, ChatDiagram::Statechart, body, ticket_id).await
+    save_chat_diagram(state, ChatDiagram::Statechart, body, ticket_id, scope).await
 }
 
 /// Promote a chat flow fence (JSON or YAML spec) to an artifact attached to
@@ -80,8 +79,9 @@ pub async fn save_flow_artifact(
     state: State<'_, AppState>,
     body: String,
     ticket_id: String,
+    scope: crate::events::ProjectScope,
 ) -> Result<Artifact, CommandError> {
-    save_chat_diagram(state, ChatDiagram::Flow, body, ticket_id).await
+    save_chat_diagram(state, ChatDiagram::Flow, body, ticket_id, scope).await
 }
 
 async fn save_chat_diagram(
@@ -89,20 +89,12 @@ async fn save_chat_diagram(
     kind: ChatDiagram,
     body: String,
     ticket_id: String,
+    scope: crate::events::ProjectScope,
 ) -> Result<Artifact, CommandError> {
     use vertebrae_core::CreateArtifactInput;
 
-    // Keep the service and attachment target in one project snapshot. Project
-    // switching takes these locks in the same order.
-    let services = state.services.read().await;
-    let service = services
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
-    let client = state.sacrum_client.read().await;
-    let client = client
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
-    require_active_ticket(service, client, &ticket_id, kind.noun()).await?;
+    let service = state.read_services(Some(&scope)).await?;
+    require_active_ticket(&service, &scope.project_id, &ticket_id, kind.noun()).await?;
     let (filename, metadata) = kind.presentation(&body);
     let input = CreateArtifactInput::new(filename, body)
         .with_subject("task", ticket_id)
@@ -119,7 +111,7 @@ async fn save_chat_diagram(
 /// Refuse to attach `what` anywhere but a ticket of the active project.
 pub(crate) async fn require_active_ticket(
     service: &VertebraeServices,
-    client: &vertebrae_sacrum_client::GraphqlClient,
+    project_id: &str,
     ticket_id: &str,
     what: &str,
 ) -> Result<(), CommandError> {
@@ -128,7 +120,7 @@ pub(crate) async fn require_active_ticket(
         || ticket
             .project_id
             .as_deref()
-            .is_some_and(|id| id != client.project_id())
+            .is_some_and(|id| id != project_id)
     {
         return Err(CommandError {
             message: format!("{what} must be saved to a ticket in the active project."),
@@ -143,11 +135,9 @@ pub(crate) async fn require_active_ticket(
 pub async fn list_task_artifacts(
     state: State<'_, AppState>,
     task_id: String,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<Vec<Artifact>, CommandError> {
-    let services = state.services.read().await;
-    let service = services
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     service
         .artifacts()
@@ -163,8 +153,9 @@ pub async fn list_task_artifacts(
 #[specta::specta]
 pub async fn list_artifact_presentations(
     state: State<'_, AppState>,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<Vec<Artifact>, CommandError> {
-    artifact_presentations(&state, None).await
+    artifact_presentations(&state, scope.as_ref(), None).await
 }
 
 /// Resolve a project or task attachment by ID in the active project.
@@ -174,13 +165,15 @@ pub async fn list_artifact_presentations(
 pub async fn find_artifact_presentation(
     state: State<'_, AppState>,
     artifact_id: String,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<Option<Artifact>, CommandError> {
-    let artifacts = artifact_presentations(&state, Some(&artifact_id)).await?;
+    let artifacts = artifact_presentations(&state, scope.as_ref(), Some(&artifact_id)).await?;
     Ok(artifacts.into_iter().next())
 }
 
 async fn artifact_presentations(
     state: &AppState,
+    scope: Option<&crate::events::ProjectScope>,
     artifact_id: Option<&str>,
 ) -> Result<Vec<Artifact>, CommandError> {
     use std::collections::HashSet;
@@ -205,12 +198,7 @@ async fn artifact_presentations(
 
     // Capture one client/project before the await. The frontend independently
     // retires this result when its initiating project generation changes.
-    let client = state
-        .sacrum_client
-        .read()
-        .await
-        .clone()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let client = state.read_client(scope).await?;
     let project_id = client.project_id();
     let variables = json!({ "project_id": project_id });
 
@@ -297,23 +285,22 @@ mod tests {
     async fn saving_statechart_requires_a_selected_project() {
         let app = build_app_without_services();
         assert_no_project_error(
-            save_statechart_artifact(app.state(), "{}".into(), "ticket-id".into()).await,
+            save_statechart_artifact(
+                app.state(),
+                "{}".into(),
+                "ticket-id".into(),
+                crate::commands::test_support::test_scope(),
+            )
+            .await,
         );
     }
 
     #[tokio::test]
     async fn saving_statechart_preserves_body_and_presentation_attachment() {
         let app = crate::commands::test_support::build_app_with_services();
-        let project_id = "33333333-3333-4333-8333-333333333333";
-        let config = vertebrae_sacrum_client::SacrumConfig::new(
-            "http://localhost:4000".into(),
-            "test-token".into(),
-            project_id.into(),
-        );
-        let client = vertebrae_sacrum_client::GraphqlClient::new(config);
-        *app.state::<AppState>().sacrum_client.write().await = Some(std::sync::Arc::new(client));
         let ticket_id = crate::commands::create_task(
             app.state(),
+            crate::commands::test_support::test_scope(),
             "Chart ticket".into(),
             None,
             Some("ticket".into()),
@@ -323,11 +310,16 @@ mod tests {
         .expect("create ticket");
         let body = "{\"id\":\"delivery\",\"initial\":\"Work\",\"states\":{\"Work\":{}}}";
 
-        let artifact = save_statechart_artifact(app.state(), body.into(), ticket_id.clone())
-            .await
-            .expect("save chart");
+        let artifact = save_statechart_artifact(
+            app.state(),
+            body.into(),
+            ticket_id.clone(),
+            crate::commands::test_support::test_scope(),
+        )
+        .await
+        .expect("save chart");
 
-        let attached = list_task_artifacts(app.state(), ticket_id)
+        let attached = list_task_artifacts(app.state(), ticket_id, None)
             .await
             .expect("ticket artifacts");
         assert_eq!(attached.len(), 1);
@@ -344,16 +336,9 @@ mod tests {
     #[tokio::test]
     async fn saving_statechart_rejects_missing_or_non_ticket_subjects() {
         let app = crate::commands::test_support::build_app_with_services();
-        let config = vertebrae_sacrum_client::SacrumConfig::new(
-            "http://localhost:4000".into(),
-            "test-token".into(),
-            "mock-project".into(),
-        );
-        *app.state::<AppState>().sacrum_client.write().await = Some(std::sync::Arc::new(
-            vertebrae_sacrum_client::GraphqlClient::new(config),
-        ));
         let task_id = crate::commands::create_task(
             app.state(),
+            crate::commands::test_support::test_scope(),
             "Not a ticket".into(),
             None,
             Some("task".into()),
@@ -362,28 +347,26 @@ mod tests {
         .await
         .unwrap();
         for id in [task_id, "missing-ticket".into(), "".into()] {
-            assert!(save_statechart_artifact(app.state(), "{}".into(), id)
-                .await
-                .is_err());
+            assert!(save_statechart_artifact(
+                app.state(),
+                "{}".into(),
+                id,
+                crate::commands::test_support::test_scope()
+            )
+            .await
+            .is_err());
         }
-        assert!(list_project_artifacts(app.state())
+        assert!(list_project_artifacts(app.state(), None)
             .await
             .unwrap()
             .is_empty());
     }
 
-    async fn app_with_ticket(project_id: &str) -> (tauri::App<tauri::test::MockRuntime>, String) {
+    async fn app_with_ticket() -> (tauri::App<tauri::test::MockRuntime>, String) {
         let app = crate::commands::test_support::build_app_with_services();
-        let config = vertebrae_sacrum_client::SacrumConfig::new(
-            "http://localhost:4000".into(),
-            "test-token".into(),
-            project_id.into(),
-        );
-        *app.state::<AppState>().sacrum_client.write().await = Some(std::sync::Arc::new(
-            vertebrae_sacrum_client::GraphqlClient::new(config),
-        ));
         let ticket_id = crate::commands::create_task(
             app.state(),
+            crate::commands::test_support::test_scope(),
             "Flow ticket".into(),
             None,
             Some("ticket".into()),
@@ -398,13 +381,19 @@ mod tests {
     async fn saving_flow_requires_a_selected_project() {
         let app = build_app_without_services();
         assert_no_project_error(
-            save_flow_artifact(app.state(), "version: 1".into(), "ticket-id".into()).await,
+            save_flow_artifact(
+                app.state(),
+                "version: 1".into(),
+                "ticket-id".into(),
+                crate::commands::test_support::test_scope(),
+            )
+            .await,
         );
     }
 
     #[tokio::test]
     async fn saving_flow_attaches_the_spec_with_its_detected_format() {
-        let (app, ticket_id) = app_with_ticket("33333333-3333-4333-8333-333333333333").await;
+        let (app, ticket_id) = app_with_ticket().await;
         let cases = [
             ("version: 1\nparts: []\n", "diagram.flow.yaml", "yaml"),
             (
@@ -414,9 +403,14 @@ mod tests {
             ),
         ];
         for (body, filename, format) in cases {
-            let artifact = save_flow_artifact(app.state(), body.into(), ticket_id.clone())
-                .await
-                .expect("save flow");
+            let artifact = save_flow_artifact(
+                app.state(),
+                body.into(),
+                ticket_id.clone(),
+                crate::commands::test_support::test_scope(),
+            )
+            .await
+            .expect("save flow");
             assert_eq!(artifact.body, body);
             assert_eq!(artifact.filename, filename);
             let metadata = artifact.metadata.expect("attachment metadata");
@@ -425,7 +419,7 @@ mod tests {
             assert_eq!(metadata.presentation, "rendered");
             assert_eq!(metadata.extensions["flow_format"], "flow-v1");
         }
-        let attached = list_task_artifacts(app.state(), ticket_id)
+        let attached = list_task_artifacts(app.state(), ticket_id, None)
             .await
             .expect("ticket artifacts");
         assert_eq!(attached.len(), 2);
@@ -433,9 +427,10 @@ mod tests {
 
     #[tokio::test]
     async fn saving_flow_rejects_non_ticket_subjects() {
-        let (app, _) = app_with_ticket("mock-project").await;
+        let (app, _) = app_with_ticket().await;
         let task_id = crate::commands::create_task(
             app.state(),
+            crate::commands::test_support::test_scope(),
             "Not a ticket".into(),
             None,
             Some("task".into()),
@@ -444,11 +439,16 @@ mod tests {
         .await
         .unwrap();
         for id in [task_id, "missing-ticket".into()] {
-            assert!(save_flow_artifact(app.state(), "version: 1".into(), id)
-                .await
-                .is_err());
+            assert!(save_flow_artifact(
+                app.state(),
+                "version: 1".into(),
+                id,
+                crate::commands::test_support::test_scope()
+            )
+            .await
+            .is_err());
         }
-        assert!(list_project_artifacts(app.state())
+        assert!(list_project_artifacts(app.state(), None)
             .await
             .unwrap()
             .is_empty());
@@ -457,7 +457,7 @@ mod tests {
     #[tokio::test]
     async fn project_artifacts_require_a_selected_project() {
         let app = build_app_without_services();
-        assert_no_project_error(list_project_artifacts(app.state()).await);
+        assert_no_project_error(list_project_artifacts(app.state(), None).await);
     }
 
     #[tokio::test]
@@ -465,8 +465,8 @@ mod tests {
         let app = build_app_without_services();
         let state = app.state();
 
-        let result = list_artifact_presentations(state).await;
-        let lookup = find_artifact_presentation(app.state(), "missing".into()).await;
+        let result = list_artifact_presentations(state, None).await;
+        let lookup = find_artifact_presentation(app.state(), "missing".into(), None).await;
 
         assert_no_project_error(result);
         assert_no_project_error(lookup);
@@ -541,7 +541,9 @@ mod tests {
 
         *state.sacrum_client.write().await = Some(shared_client);
 
-        let result = list_artifact_presentations(app.state()).await.unwrap();
+        let result = list_artifact_presentations(app.state(), None)
+            .await
+            .unwrap();
         let correct_project = result
             .iter()
             .all(|artifact| artifact.project_id.as_deref() == Some(project_id));
@@ -554,7 +556,7 @@ mod tests {
         assert_eq!(task_metadata.content_kind, "statechart");
 
         for expected in &result {
-            let found = find_artifact_presentation(app.state(), expected.id.clone())
+            let found = find_artifact_presentation(app.state(), expected.id.clone(), None)
                 .await
                 .unwrap()
                 .expect("artifact in active project");
@@ -565,10 +567,13 @@ mod tests {
                 expected.metadata.as_ref().unwrap().content_kind
             );
         }
-        let missing =
-            find_artifact_presentation(app.state(), "44444444-4444-4444-8444-444444444444".into())
-                .await
-                .unwrap();
+        let missing = find_artifact_presentation(
+            app.state(),
+            "44444444-4444-4444-8444-444444444444".into(),
+            None,
+        )
+        .await
+        .unwrap();
         assert!(missing.is_none());
 
         let requests = server.received_requests().await.unwrap();
@@ -606,7 +611,7 @@ mod tests {
 
         *state.sacrum_client.write().await = Some(shared_client);
 
-        let result = list_artifact_presentations(state).await;
+        let result = list_artifact_presentations(state, None).await;
 
         assert!(result.is_err());
     }
@@ -614,7 +619,7 @@ mod tests {
     #[tokio::test]
     async fn task_artifacts_require_a_selected_project() {
         let app = build_app_without_services();
-        assert_no_project_error(list_task_artifacts(app.state(), "task-id".into()).await);
+        assert_no_project_error(list_task_artifacts(app.state(), "task-id".into(), None).await);
     }
 
     #[tokio::test]
@@ -622,7 +627,7 @@ mod tests {
         let app = crate::commands::test_support::build_app_with_services();
         create_artifacts(&app, 1_001, None).await;
 
-        let artifacts = list_project_artifacts(app.state())
+        let artifacts = list_project_artifacts(app.state(), None)
             .await
             .expect("list project artifacts");
 
@@ -636,7 +641,7 @@ mod tests {
         let app = crate::commands::test_support::build_app_with_services();
         create_artifacts(&app, 1_001, Some("task-id")).await;
 
-        let artifacts = list_task_artifacts(app.state(), "task-id".into())
+        let artifacts = list_task_artifacts(app.state(), "task-id".into(), None)
             .await
             .expect("list task artifacts");
 

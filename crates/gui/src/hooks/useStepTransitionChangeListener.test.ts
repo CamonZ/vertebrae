@@ -1,11 +1,10 @@
+import { testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepTransitionChangedEvent } from "../bindings";
 import { queryClient, queryKeys } from "../query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { createMockStep } from "../test/test-utils";
 import { useNotificationStore } from "../stores";
 
@@ -42,7 +41,7 @@ describe("useStepTransitionChangeListener", () => {
   });
 
   it("applies created, updated and deleted edges to the source step cache", async () => {
-    const key = queryKeys.steps.byId(getProjectScopeGeneration(), "from");
+    const key = queryKeys.steps.byId(getSelectedProjectScope(), "from");
     queryClient.setQueryData(
       key,
       createMockStep({ id: "from", transitions_to: ["other"] })
@@ -53,6 +52,7 @@ describe("useStepTransitionChangeListener", () => {
       act(() =>
         handlers[0]({
           payload: {
+            scope: { ...testProjectScope },
             transition_id: "t-1",
             from_step_id: "from",
             to_step_id: "to",
@@ -99,6 +99,7 @@ describe("useStepTransitionChangeListener", () => {
     act(() => {
       staleHandler({
         payload: {
+          scope: { ...testProjectScope },
           transition_id: "stale-transition",
           from_step_id: "old-from",
           to_step_id: "old-to",

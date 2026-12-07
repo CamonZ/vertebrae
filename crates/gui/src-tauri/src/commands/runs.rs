@@ -150,8 +150,8 @@ mod tests {
         let state: tauri::State<'_, AppState> = app.state();
 
         assert_no_project_error(get_active_run(state.clone(), "task-1".to_string()).await);
-        assert_no_project_error(get_task_runs(state.clone(), "task-1".to_string()).await);
-        assert_no_project_error(get_task_run_trace(state.clone(), "run-1".to_string()).await);
+        assert_no_project_error(get_task_runs(state.clone(), "task-1".to_string(), None).await);
+        assert_no_project_error(get_task_run_trace(state.clone(), "run-1".to_string(), None).await);
         assert_no_project_error(run_workflow(state.clone(), "task-1".to_string(), None).await);
         assert_no_project_error(
             stop_run(
@@ -268,7 +268,7 @@ mod tests {
         orchestrate_task(state.clone(), task_id.clone())
             .await
             .expect("compat orchestration command succeeds");
-        let history = get_task_runs(state, task_id.clone())
+        let history = get_task_runs(state, task_id.clone(), None)
             .await
             .expect("task run history command succeeds");
 

@@ -17,6 +17,16 @@ pub const MOCK_CHAT_RESPONSE_FILE: &str = "/mocks/gui-acceptance-chat-response.t
 /// non-envelope turn instead of [`MOCK_CHAT_RESPONSE_FILE`]'s text reply.
 pub const MOCK_CHAT_TURN_FIXTURE_FILE: &str = "/mocks/gui-acceptance-chat-turn.jsonl";
 
+pub fn mock_chat_release_file() -> std::path::PathBuf {
+    std::path::Path::new(MOCK_CHAT_TURN_FIXTURE_FILE).with_extension("reply.release")
+}
+
+pub fn clear_mock_chat_fixtures() {
+    let _ = std::fs::remove_file(MOCK_CHAT_RESPONSE_FILE);
+    let _ = std::fs::remove_file(MOCK_CHAT_TURN_FIXTURE_FILE);
+    let _ = std::fs::remove_file(mock_chat_release_file());
+}
+
 /// `MOCK_CAPTURE_DIR` of the harness processes the GUI launches, exported by
 /// `docker/gui-test-entrypoint.sh` before tauri-driver starts: mock Claude
 /// appends each launch's argv to `invocations.jsonl` and mock Codex each

@@ -369,6 +369,30 @@ async fn gate_offers_resolve(world: &mut GuiWorld, timeout: u64) {
     );
 }
 
+#[then("the original gate run should complete")]
+async fn original_gate_run_completes(world: &mut GuiWorld) {
+    let (run_id, _) = world.resolvable_gate_ids.clone().expect("original run id");
+    let task_id = world.task_id.clone().expect("owning task");
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(20);
+    loop {
+        world.run_vtb(&["--json", "show", &task_id]).await;
+        assert_eq!(world.last_exit_code, 0, "{}", world.last_stderr);
+        let task: Value = serde_json::from_str(&world.last_stdout).expect("task JSON");
+        let runs = task["run_history"].as_array().expect("run history");
+        assert_eq!(runs.len(), 1, "project switch started another run");
+        assert_eq!(runs[0]["id"], run_id);
+        if runs[0]["status"] == "completed" {
+            return;
+        }
+        assert!(
+            tokio::time::Instant::now() < deadline,
+            "original run status: {}",
+            runs[0]["status"]
+        );
+        tokio::time::sleep(Duration::from_millis(200)).await;
+    }
+}
+
 #[then("the local chat should show no user messages")]
 async fn local_chat_shows_no_user_messages(world: &mut GuiWorld) {
     let wd = world
@@ -614,12 +638,7 @@ async fn codex_gate_chat_opens_with_hidden_turn(_world: &mut GuiWorld) {
 
 /// Hidden Claude turns that carry the review's verdict.
 fn claude_evaluation_turns() -> Vec<String> {
-    capture_lines("stdin_turns.jsonl")
-        .iter()
-        .filter_map(Value::as_str)
-        .filter(|text| text.starts_with("<vertebrae-hidden-turn>\n[Vertebrae evaluation]"))
-        .map(ToOwned::to_owned)
-        .collect()
+    claude_hidden_turns("[Vertebrae evaluation]")
 }
 
 #[then(
@@ -638,9 +657,6 @@ async fn gate_chat_receives_evaluation(
         || async { Ok::<_, String>(claude_evaluation_turns().len() >= expected) },
     )
     .await;
-    // Realtime updates keep arriving after re-entry; give duplicates time to
-    // land before counting.
-    tokio::time::sleep(Duration::from_secs(2)).await;
     let turns = claude_evaluation_turns();
     assert!(
         delivered.is_ok() && turns.len() == expected,
@@ -661,6 +677,12 @@ async fn gate_chat_receives_evaluation(
     }
 }
 
+#[then(expr = "the harness should have recorded exactly {int} evaluation turn(s)")]
+async fn recorded_evaluation_turns(_world: &mut GuiWorld, expected: usize) {
+    let turns = claude_evaluation_turns();
+    assert_eq!(turns.len(), expected, "evaluation turns: {turns:#?}");
+}
+
 /// Gate chat instructions that ask `question` on the draft protocol.
 fn draft_gate_sessions(harness: &str, question: &str) -> Vec<String> {
     gate_session_instructions(harness)
@@ -679,8 +701,6 @@ async fn harness_started_draft_gate_chats(
     question: String,
 ) {
     if expected == 0 {
-        // Nothing waits once the gate resolved without a chat.
-        tokio::time::sleep(Duration::from_secs(2)).await;
         let sessions = draft_gate_sessions(&harness, &question);
         assert!(
             sessions.is_empty(),
@@ -770,8 +790,6 @@ async fn gate_chat_receives_steering(_world: &mut GuiWorld, expected: usize, nee
         || async { Ok::<_, String>(claude_hidden_turns("[Vertebrae steering]").len() >= expected) },
     )
     .await;
-    // Later renders must not repeat the hint for the same stall.
-    tokio::time::sleep(Duration::from_secs(2)).await;
     let turns = claude_hidden_turns("[Vertebrae steering]");
     assert!(
         delivered.is_ok() && turns.len() == expected,

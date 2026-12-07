@@ -42,12 +42,10 @@ pub async fn list_steps_for_workflow(
 pub async fn get_step(
     state: State<'_, AppState>,
     step_id: String,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<Option<Step>, CommandError> {
     log::info!("get_step called for step: {}", step_id);
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     match service.steps().get_step(&step_id).await {
         Ok(step) => {
@@ -68,26 +66,8 @@ pub async fn get_step(
 #[specta::specta]
 pub async fn create_step(
     state: State<'_, AppState>,
-    app_handle: tauri::AppHandle,
     options: crate::types::CreateStepOptions,
-) -> Result<Step, CommandError> {
-    let created = create_step_inner(state, options).await?;
-    let _ = app_handle.emit(
-        "step-changed-event",
-        crate::events::StepChangedEvent {
-            step_id: created.id.clone().unwrap_or_default(),
-            workflow_id: created.workflow_id.clone(),
-            change_type: crate::events::StepChangeType::Created,
-            step: Some(created.clone()),
-            includes_transitions: true,
-        },
-    );
-    Ok(created)
-}
-
-pub(crate) async fn create_step_inner(
-    state: State<'_, AppState>,
-    options: crate::types::CreateStepOptions,
+    scope: crate::events::ProjectScope,
 ) -> Result<Step, CommandError> {
     log::info!(
         "create_step called: workflow={}, name={}, order={}",
@@ -95,10 +75,7 @@ pub(crate) async fn create_step_inner(
         options.name,
         options.order
     );
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(Some(&scope)).await?;
 
     let step = options.into_step()?;
 
@@ -121,8 +98,8 @@ pub(crate) async fn create_step_inner(
 #[specta::specta]
 pub async fn update_step(
     state: State<'_, AppState>,
-    app_handle: tauri::AppHandle,
     options: crate::types::UpdateStepOptions,
+    scope: crate::events::ProjectScope,
 ) -> Result<(), CommandError> {
     log::info!(
         "update_step called with step_id: '{}', name: {:?}, goal: {:?}, config: {:?}",
@@ -132,26 +109,9 @@ pub async fn update_step(
         options.config,
     );
     let step_id = options.step_id.clone();
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(Some(&scope)).await?;
 
-    let workflow_id = update_step_inner(service, &step_id, options.into()).await?;
-    let updated_step = service.steps().get_step(&step_id).await?.map(Into::into);
-
-    // Emit step changed event for detail panel listeners
-    let _ = app_handle.emit(
-        "step-changed-event",
-        crate::events::StepChangedEvent {
-            step_id: step_id.clone(),
-            workflow_id,
-            change_type: crate::events::StepChangeType::Updated,
-            step: updated_step,
-            includes_transitions: true,
-        },
-    );
-
+    update_step_inner(&service, &step_id, options.into()).await?;
     Ok(())
 }
 
@@ -174,29 +134,13 @@ pub(crate) async fn update_step_inner(
 #[specta::specta]
 pub async fn delete_step(
     state: State<'_, AppState>,
-    app_handle: tauri::AppHandle,
     step_id: String,
+    scope: crate::events::ProjectScope,
 ) -> Result<(), CommandError> {
     log::info!("delete_step called for step: {}", step_id);
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(Some(&scope)).await?;
 
-    let workflow_id = delete_step_inner(service, &step_id).await?;
-
-    // Emit step changed event for detail panel listeners
-    let _ = app_handle.emit(
-        "step-changed-event",
-        crate::events::StepChangedEvent {
-            step_id: step_id.clone(),
-            workflow_id,
-            change_type: crate::events::StepChangeType::Deleted,
-            step: None,
-            includes_transitions: false,
-        },
-    );
-
+    delete_step_inner(&service, &step_id).await?;
     Ok(())
 }
 
@@ -243,7 +187,7 @@ mod tests {
     async fn create_and_get_step() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let step = create_step_inner(
+        let step = create_step(
             state.clone(),
             crate::types::CreateStepOptions {
                 workflow_id: "wf-1".to_string(),
@@ -263,6 +207,7 @@ mod tests {
                     "artifact": { "logical_name": "review-result" }
                 })),
             },
+            crate::commands::test_support::test_scope(),
         )
         .await
         .unwrap();
@@ -278,7 +223,9 @@ mod tests {
             Some(serde_json::json!({ "artifact": { "logical_name": "review-result" } }))
         );
 
-        let fetched = get_step(state, step.id.clone().unwrap()).await.unwrap();
+        let fetched = get_step(state, step.id.clone().unwrap(), None)
+            .await
+            .unwrap();
         assert!(fetched.is_some());
         assert_eq!(fetched.unwrap().name, "Review");
     }
@@ -288,7 +235,7 @@ mod tests {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
 
-        let result = create_step_inner(
+        let result = create_step(
             state,
             crate::types::CreateStepOptions {
                 workflow_id: "wf-route".to_string(),
@@ -303,6 +250,7 @@ mod tests {
                     .cloned(),
                 persistence_options: None,
             },
+            crate::commands::test_support::test_scope(),
         )
         .await;
 
@@ -316,7 +264,7 @@ mod tests {
     async fn create_finish_step_preserves_terminal_type_without_legacy_final_flag() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let step = create_step_inner(
+        let step = create_step(
             state,
             crate::types::CreateStepOptions {
                 workflow_id: "wf-finish".to_string(),
@@ -329,6 +277,7 @@ mod tests {
                 persistence_options: None,
                 config: None,
             },
+            crate::commands::test_support::test_scope(),
         )
         .await
         .unwrap();
@@ -341,7 +290,7 @@ mod tests {
     async fn create_stop_step_has_no_config() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let step = create_step_inner(
+        let step = create_step(
             state,
             crate::types::CreateStepOptions {
                 workflow_id: "wf-stop".to_string(),
@@ -354,6 +303,7 @@ mod tests {
                 config: None,
                 persistence_options: None,
             },
+            crate::commands::test_support::test_scope(),
         )
         .await
         .unwrap();
@@ -367,7 +317,9 @@ mod tests {
     async fn get_step_nonexistent_returns_none() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let step = get_step(state, "nonexistent".to_string()).await.unwrap();
+        let step = get_step(state, "nonexistent".to_string(), None)
+            .await
+            .unwrap();
         assert!(step.is_none());
     }
 
@@ -375,7 +327,7 @@ mod tests {
     async fn list_steps_for_workflow_returns_created_steps() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        create_step_inner(
+        create_step(
             state.clone(),
             crate::types::CreateStepOptions {
                 workflow_id: "wf-x".to_string(),
@@ -388,10 +340,11 @@ mod tests {
                 persistence_options: None,
                 config: None,
             },
+            crate::commands::test_support::test_scope(),
         )
         .await
         .unwrap();
-        create_step_inner(
+        create_step(
             state.clone(),
             crate::types::CreateStepOptions {
                 workflow_id: "wf-x".to_string(),
@@ -404,6 +357,7 @@ mod tests {
                 persistence_options: None,
                 config: None,
             },
+            crate::commands::test_support::test_scope(),
         )
         .await
         .unwrap();

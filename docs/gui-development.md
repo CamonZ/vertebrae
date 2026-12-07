@@ -383,21 +383,12 @@ groups disappear. A filtered-empty view offers Show completed.
 
 Completion changes only history visibility: an open conversation remains mounted
 and a running conversation continues. Explicitly revealing a conversation enables
-Show completed and expands its ticket group. Current-project completion changes
-follow the shared task cache's realtime updates. Existing project-scoped task
-lists and details supply completion immediately; only missing associations need
-individual task reads. While the current project is selected, the mounted sidebar
-retains the newest observed metadata through source-query garbage collection and
-refresh failures. Successful canonical updates, including reopening, replace older
-metadata by `updated_at` (with fetch time breaking ties). Navigation to another
-project or a project-generation reset retires this retained snapshot.
-List summaries are not inserted into full-detail cache
-entries. Other saved projects use
-separate project/generation-scoped completion queries, refresh on revisit, and
-poll every 30 seconds while selected. Pending or failed background refreshes keep
-the last successful metadata; a first-ever failed read leaves the chat visible.
-Foreign projects poll because their project channels are not
-subscribed. These reads use task UUIDs without switching the backend project.
+Show completed and expands its ticket group. The history drawer loads completion
+and exclusion metadata for the displayed project. Catalog and task changes update
+that project even while another project is selected. Task titles and paginated
+run history use the displayed project's ID and connection identity. An open run
+tab keeps that identity for its title, status, trace and execution logs.
+Reconnecting refreshes retained title indexes after the account join succeeds.
 Unknown-project chats stay visible without fetching task metadata.
 
 ### Local Chat Harnesses (`src-tauri/src/local_chat/`)
@@ -934,8 +925,7 @@ There is no GUI uninstall flow. Undo an install from the terminal:
 The GUI maintains a WebSocket connection to Sacrum via Phoenix channels:
 
 - Connects to `ws://host:port/socket/websocket?token=api_token`
-- Joins the authenticated `accounts:me` channel for account-scoped daemon
-  create/update/delete events and `project:{project_id}` for project events
+- Joins the authenticated `accounts:me` channel once per connection for daemon and project events. Project selection leaves this subscription in place.
 - 30-second heartbeat, exponential backoff reconnection (100ms -> 30s)
 - Receives broadcasts for task/workflow/execution changes from all clients and
   daemon CDC updates and ephemeral `daemon_metrics` telemetry from the account
@@ -944,12 +934,33 @@ The GUI maintains a WebSocket connection to Sacrum via Phoenix channels:
   `StepExecutionChangedEvent`, `NotificationChangedEvent`,
   `DaemonChangedEvent`, and `DaemonMetricsEvent`
 
-Sacrum also mirrors project events onto `accounts:me`. The GUI consumes project
-events only from its selected `project:{project_id}` subscription and ignores
-those account copies. This gives additive pipeline reducers one delivery per
-broadcast and keeps other projects' events out of selected-project stores.
-The account subscription handles daemon lifecycle/metrics and Phoenix control
-messages only.
+Sacrum mirrors regular project events onto `accounts:me`, carrying the owning
+`project_id` on every account copy. The GUI consumes chat catalog and review
+thread creates, updates and deletes from the joined account channel across
+projects. A physical review thread delete can carry the last live row: the
+event name determines removal. Project projections include the connection identity
+and owning project ID. Retained query partitions use this scope across project
+switches. Inactive query data can be garbage-collected. An explicit scoped read
+restores it on demand. Chat inference and durable execution live independently
+of these caches. Switching between projects on the same connection preserves
+active chats, including queued turns, and their original project paths.
+Daemon lifecycle and metrics are account scoped.
+
+At Sacrum revision `cbcc54a67da4314c283dc227aa407eeca976208f`, the producer's
+`ProjectChannelCdcContract` lists 46 regular events. The GUI websocket
+dispatcher covers them as follows:
+
+| Project events | GUI consumer |
+|---|---|
+| Task create/update/delete | Task lists, details, hierarchy and pipeline counts |
+| Workflow and step create/update/delete, step transition create/update/delete, workflow transition create/delete | Workflow topology and pipeline views |
+| Task run create/update, run step change, task step change | Run controls, movement and pipeline views |
+| Step execution create/status change, session log create/update | Execution history and logs |
+| Section create/update/delete | Task sections and checklists |
+| Artifact and artifact link create/update/delete | Artifact lists, associations and presentations |
+| Notification create/update/delete | Durable activity |
+| Chat catalog and review thread create/update/delete | Native chat catalog and review thread projections |
+| Task parent change, dependency create/delete, code reference create/update/delete | The companion task update carries the new parent. Dependency and code-reference changes refresh the owning retained task detail. |
 
 The daemon fleet performs one account-scoped snapshot on initial load and after
 reconnect recovery. Sacrum's GraphQL fleet/detail response is authoritative for

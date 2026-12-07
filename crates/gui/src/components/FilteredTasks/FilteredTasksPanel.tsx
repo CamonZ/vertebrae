@@ -1,5 +1,6 @@
+import { useSelectedProjectScope, getProjectScopeGeneration, getConnectionGeneration } from "../../stores/projectSelection";
 import { useState, useCallback, useMemo } from "react";
-import type { Task, Step, TaskLevel } from "../../bindings";
+import type { ProjectScope, Task, Step, TaskLevel } from "../../bindings";
 import { commands } from "../../bindings";
 import { TaskTreeView, ExpandCollapseAllButton } from "../TaskList";
 import { buildTreeFromTasks, collectExpandableIds } from "../../utils/buildTreeFromTasks";
@@ -23,10 +24,12 @@ interface FilteredTasksPanelProps {
  * Inline form for creating a new task
  */
 function CreateTaskForm({
+  scope,
   workflowId,
   onCancel,
   onCreated,
 }: {
+  scope: ProjectScope;
   workflowId: string;
   onCancel: () => void;
   onCreated: (taskId: string) => void;
@@ -39,6 +42,8 @@ function CreateTaskForm({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    const generation = getProjectScopeGeneration();
+    const connection = getConnectionGeneration();
     if (!title.trim()) return;
 
     setIsSubmitting(true);
@@ -47,6 +52,7 @@ function CreateTaskForm({
     try {
       // Create the task
       const createResult = await commands.createTask(
+        scope,
         title.trim(),
         description.trim() || null,
         level,
@@ -55,29 +61,38 @@ function CreateTaskForm({
 
       if (createResult.status === "error") {
         setError(createResult.error.message);
-        setIsSubmitting(false);
         return;
       }
 
+      if (connection !== getConnectionGeneration()) return;
       const taskId = createResult.data;
 
       // Assign workflow to the task
-      const assignResult = await commands.assignWorkflow(taskId, workflowId);
+      const assignResult = await commands.assignWorkflow(
+        scope,
+        taskId,
+        workflowId
+      );
       if (assignResult.status === "error") {
-        setError(`Task created but workflow assignment failed: ${assignResult.error.message}`);
-        setIsSubmitting(false);
+        setError(
+          `Task created but workflow assignment failed: ${assignResult.error.message}`
+        );
         return;
       }
 
-      onCreated(taskId);
+      if (getProjectScopeGeneration() === generation) onCreated(taskId);
     } catch (err) {
       setError(String(err));
+    } finally {
       setIsSubmitting(false);
     }
   };
 
   return (
-    <form onSubmit={handleSubmit} className="border-b border-border px-3 py-3 bg-bg-1/50">
+    <form
+      onSubmit={handleSubmit}
+      className="border-b border-border px-3 py-3 bg-bg-1/50"
+    >
       <div className="space-y-2">
         {/* Title input */}
         <input
@@ -116,9 +131,7 @@ function CreateTaskForm({
         </div>
 
         {/* Error message */}
-        {error && (
-          <p className="text-secondary text-err">{error}</p>
-        )}
+        {error && <p className="text-secondary text-err">{error}</p>}
 
         {/* Action buttons */}
         <div className="flex items-center justify-end gap-2 pt-1">
@@ -157,6 +170,7 @@ export function FilteredTasksPanel({
   selectedTaskId,
 }: FilteredTasksPanelProps) {
   const [search, setSearch] = useState<string | null>(null);
+  const scope = useSelectedProjectScope();
   const [showCreateForm, setShowCreateForm] = useState(false);
   const { activeRunsByTaskId } = useActiveTaskRunsForTasks(
     tasks.map((task) => task.id)
@@ -226,9 +240,7 @@ export function FilteredTasksPanel({
             <span className="flex h-6 w-6 flex-shrink-0 items-center justify-center rounded-lg border border-accent/30 bg-accent/10 font-mono text-secondary font-bold text-accent">
               {(step.order ?? 0) + 1}
             </span>
-            <h2 className="truncate t-label text-fg-mute">
-              {step.name}
-            </h2>
+            <h2 className="truncate t-label text-fg-mute">{step.name}</h2>
           </div>
           <p className="ml-8 text-secondary text-fg-mute">
             {tasks.length} task{tasks.length !== 1 ? "s" : ""}
@@ -246,7 +258,12 @@ export function FilteredTasksPanel({
             aria-label="Create task"
             title="Create new task"
           >
-            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+            <svg
+              className="h-4 w-4"
+              fill="none"
+              stroke="currentColor"
+              viewBox="0 0 24 24"
+            >
               <path
                 strokeLinecap="round"
                 strokeLinejoin="round"
@@ -263,7 +280,12 @@ export function FilteredTasksPanel({
               className="cursor-pointer rounded-lg p-1.5 text-fg-mute transition-colors hover:bg-bg-hover hover:text-fg"
               aria-label="Close panel"
             >
-              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+              <svg
+                className="h-4 w-4"
+                fill="none"
+                stroke="currentColor"
+                viewBox="0 0 24 24"
+              >
                 <path
                   strokeLinecap="round"
                   strokeLinejoin="round"
@@ -277,8 +299,10 @@ export function FilteredTasksPanel({
       </div>
 
       {/* Create task form */}
-      {showCreateForm && (
+      {showCreateForm && scope && (
         <CreateTaskForm
+          key={JSON.stringify(scope)}
+          scope={scope}
           workflowId={workflowId}
           onCancel={() => setShowCreateForm(false)}
           onCreated={handleTaskCreated}
@@ -294,9 +318,7 @@ export function FilteredTasksPanel({
               type="text"
               placeholder="Search..."
               value={search ?? ""}
-              onChange={(e) =>
-                setSearch(e.target.value || null)
-              }
+              onChange={(e) => setSearch(e.target.value || null)}
               className="w-full rounded-lg border border-border bg-bg-2 px-3 py-1.5 pl-7 text-secondary text-fg placeholder:text-fg-mute transition-all"
               aria-label="Search tasks"
             />

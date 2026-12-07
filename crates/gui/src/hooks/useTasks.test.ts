@@ -1,11 +1,10 @@
+import { testProjectScope } from "../test/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { selectProjectScope, resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { queryClient, queryKeys, upsertTaskInQueryCache } from "../query";
 
 const mockListTasks = vi.fn();
@@ -69,7 +68,7 @@ describe("useTasks", () => {
     act(() => upsertTaskInQueryCache(live));
     expect(
       queryClient.getQueryData(
-        queryKeys.tasks.list(getProjectScopeGeneration(), {
+        queryKeys.tasks.list(getSelectedProjectScope(), {
           ...filter,
           search: "Keep",
         })
@@ -99,7 +98,7 @@ describe("useTasks", () => {
       );
     const { result } = renderHook(() => useTasks(), { wrapper });
     await waitFor(() => expect(result.current.tasks).toHaveLength(1));
-    act(() => resetProjectScopedStores());
+    act(() => selectProjectScope({ same_connection: true, scope: { connection_id: "test-connection", project_id: "project-b" } }));
     expect(result.current.tasks).toEqual([]);
     expect(result.current.isLoading).toBe(true);
     await act(async () => finish({ status: "ok", data: [] }));
@@ -126,7 +125,7 @@ describe("useTasks", () => {
     await waitFor(() => expect(second.result.current.isLoading).toBe(false));
 
     expect(mockListTasks).toHaveBeenCalledTimes(1);
-    expect(mockListTasks).toHaveBeenCalledWith(null);
+    expect(mockListTasks).toHaveBeenCalledWith(null, testProjectScope);
   });
 
   it("returns tasks from the query cache", async () => {
@@ -167,7 +166,7 @@ describe("useTasks", () => {
     await waitFor(() => expect(result.current.tasks).toHaveLength(1));
     expect(
       queryClient.getQueryData(
-        queryKeys.taskRuns.byTask(getProjectScopeGeneration(), "t-active")
+        queryKeys.taskRuns.byTask(getSelectedProjectScope(), "t-active")
       )
     ).toEqual([activeRun]);
   });
@@ -363,7 +362,7 @@ describe("useTasks", () => {
     renderHook(() => useTasks(filter), { wrapper });
 
     await waitFor(() => {
-      expect(mockListTasks).toHaveBeenCalledWith(filter);
+      expect(mockListTasks).toHaveBeenCalledWith(filter, testProjectScope);
     });
   });
 
@@ -386,7 +385,7 @@ describe("useTasks", () => {
     const preExisting = createMockTask({ id: "t-pre", title: "Pre-existing" });
     upsertTaskInQueryCache(preExisting);
     await queryClient.invalidateQueries({
-      queryKey: queryKeys.tasks.lists(getProjectScopeGeneration()),
+      queryKey: queryKeys.tasks.lists(getSelectedProjectScope()),
     });
 
     const fresh = createMockTask({ id: "t-fresh", title: "Fresh" });

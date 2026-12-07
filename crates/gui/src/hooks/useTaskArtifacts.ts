@@ -4,21 +4,23 @@ import { errorMessage, queryKeys, unwrapCommand } from "../query";
 import {
   isCurrentProjectScopeGeneration,
   useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+  useSelectedProjectScope,
+} from "../stores/projectSelection";
 
 const NO_ARTIFACTS: Artifact[] = [];
 
 /** Fetches the artifact projections attached to one task. */
 export function useTaskArtifacts(taskId: string | null | undefined) {
-  const generation = useProjectScopeGeneration();
+  const scope = useSelectedProjectScope();
+  const viewGeneration = useProjectScopeGeneration();
   const query = useQuery({
-    queryKey: queryKeys.artifacts.task(generation, taskId ?? ""),
+    queryKey: queryKeys.artifacts.task(scope, taskId ?? ""),
     enabled: Boolean(taskId),
     queryFn: async () => {
       const artifacts = await unwrapCommand(
-        commands.listTaskArtifacts(taskId!)
+        commands.listTaskArtifacts(taskId!, scope)
       );
-      return isCurrentProjectScopeGeneration(generation) ? artifacts : [];
+      return isCurrentProjectScopeGeneration(viewGeneration) ? artifacts : [];
     },
   });
 

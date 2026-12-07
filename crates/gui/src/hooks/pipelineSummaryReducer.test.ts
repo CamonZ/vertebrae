@@ -1,3 +1,4 @@
+import { testProjectScope } from "../test/test-utils";
 import { createMockAgentConfig } from "../test/test-utils";
 import { describe, expect, it } from "vitest";
 import type {
@@ -91,6 +92,7 @@ function deletedEvent(
   archived: boolean | null = false
 ): TaskChangedEvent {
   return {
+    scope: testProjectScope,
     task_id: taskId,
     change_type: "Deleted",
     task: null,
@@ -112,6 +114,7 @@ function updatedEvent(
     archived: false,
   });
   return {
+    scope: testProjectScope,
     task_id: task.id!,
     change_type: "Updated",
     task,
@@ -140,47 +143,25 @@ describe("applyTaskCreated", () => {
     expect(findStep(next, "s1").pipeline_counts.ticket).toBe(1);
   });
 
-  it("no-ops when archived", () => {
-    const summary = makeSummary([
-      makeWorkflow("wf-1", [makeStep("s1", "wf-1", "todo", 0)]),
-    ]);
-
-    const next = applyTaskCreated(summary, {
-      current_step_id: "s1",
-      level: "ticket",
-      archived: true,
-    });
-
-    expect(next).toBe(summary);
-  });
-
-  it("no-ops when step_id is null", () => {
-    const summary = makeSummary([
-      makeWorkflow("wf-1", [makeStep("s1", "wf-1", "todo", 0)]),
-    ]);
-
-    const next = applyTaskCreated(summary, {
-      current_step_id: null,
-      level: "ticket",
-      archived: false,
-    });
-
-    expect(next).toBe(summary);
-  });
-
-  it("no-ops when level is null", () => {
-    const summary = makeSummary([
-      makeWorkflow("wf-1", [makeStep("s1", "wf-1", "todo", 0)]),
-    ]);
-
-    const next = applyTaskCreated(summary, {
-      current_step_id: "s1",
-      level: null,
-      archived: false,
-    });
-
-    expect(next).toBe(summary);
-  });
+  it.each([
+    ["archived", { current_step_id: "s1", level: "ticket", archived: true }],
+    [
+      "missing a step",
+      { current_step_id: null, level: "ticket", archived: false },
+    ],
+    [
+      "missing a level",
+      { current_step_id: "s1", level: null, archived: false },
+    ],
+  ] as const)(
+    "preserves the summary when the created task is %s",
+    (_, event) => {
+      const summary = makeSummary([
+        makeWorkflow("wf-1", [makeStep("s1", "wf-1", "todo", 0)]),
+      ]);
+      expect(applyTaskCreated(summary, event)).toBe(summary);
+    }
+  );
 });
 
 describe("applyTaskUpdated", () => {
@@ -277,32 +258,20 @@ describe("applyTaskDeleted", () => {
     expect(findStep(next, "s1").task_counts.ticket).toBe(2);
   });
 
-  it("no-ops when the deleted task was archived", () => {
-    const summary = makeSummary([
-      makeWorkflow("wf-1", [
-        makeStep("s1", "wf-1", "todo", 0, { epic: 0, ticket: 3, task: 0 }),
-      ]),
-    ]);
-
-    const next = applyTaskDeleted(
-      summary,
-      deletedEvent("t-1", "s1", "ticket", true)
-    );
-
-    expect(next).toBe(summary);
-  });
-
-  it("no-ops when step_id is null", () => {
-    const summary = makeSummary([
-      makeWorkflow("wf-1", [
-        makeStep("s1", "wf-1", "todo", 0, { epic: 0, ticket: 3, task: 0 }),
-      ]),
-    ]);
-
-    const next = applyTaskDeleted(summary, deletedEvent("t-1", null, "ticket"));
-
-    expect(next).toBe(summary);
-  });
+  it.each([
+    ["archived", deletedEvent("t-1", "s1", "ticket", true)],
+    ["missing a step", deletedEvent("t-1", null, "ticket")],
+  ] as const)(
+    "preserves the summary when the deleted task is %s",
+    (_, event) => {
+      const summary = makeSummary([
+        makeWorkflow("wf-1", [
+          makeStep("s1", "wf-1", "todo", 0, { epic: 0, ticket: 3, task: 0 }),
+        ]),
+      ]);
+      expect(applyTaskDeleted(summary, event)).toBe(summary);
+    }
+  );
 
   it("clamps at zero rather than going negative", () => {
     const summary = makeSummary([
@@ -327,6 +296,7 @@ describe("applyTaskStepChanged", () => {
     ]);
 
     const next = applyTaskStepChanged(summary, {
+      scope: testProjectScope,
       task_id: "t-1",
       from_step_id: "s1",
       to_step_id: "s2",
@@ -347,6 +317,7 @@ describe("applyTaskStepChanged", () => {
     ]);
 
     const next = applyTaskStepChanged(summary, {
+      scope: testProjectScope,
       task_id: "t-1",
       from_step_id: "s1",
       to_step_id: "s2",
@@ -369,6 +340,7 @@ describe("applyTaskRunStepChanged", () => {
     ]);
 
     const next = applyTaskRunStepChanged(summary, {
+      scope: testProjectScope,
       task_run_id: "r-1",
       task_id: "t-1",
       from_step_id: "s1",
@@ -391,6 +363,7 @@ describe("applyTaskRunStepChanged", () => {
     ]);
 
     const next = applyTaskRunStepChanged(summary, {
+      scope: testProjectScope,
       task_run_id: "r-1",
       task_id: "t-1",
       from_step_id: "s1",
@@ -412,6 +385,7 @@ describe("applyTaskRunStepChanged", () => {
     ]);
 
     const next = applyTaskRunStepChanged(summary, {
+      scope: testProjectScope,
       task_run_id: "r-1",
       task_id: "t-1",
       from_step_id: "s1",
@@ -752,6 +726,7 @@ describe("applyStepTransitionCreated", () => {
     ]);
 
     const next = applyStepTransitionCreated(summary, {
+      scope: testProjectScope,
       transition_id: "tr-1",
       from_step_id: "s1",
       to_step_id: "s2",
@@ -771,6 +746,7 @@ describe("applyStepTransitionCreated", () => {
     const summary = makeSummary([makeWorkflow("wf-1", [step])]);
 
     const next = applyStepTransitionCreated(summary, {
+      scope: testProjectScope,
       transition_id: "tr-1",
       from_step_id: "s1",
       to_step_id: "s2",
@@ -797,6 +773,7 @@ describe("applyStepTransitionCreated", () => {
     } as const;
 
     const forked = applyStepTransitionCreated(summary, {
+      scope: testProjectScope,
       ...event,
       session: { mode: "fork", step_id: null },
     });
@@ -805,6 +782,7 @@ describe("applyStepTransitionCreated", () => {
     });
 
     const cleared = applyStepTransitionCreated(forked, {
+      scope: testProjectScope,
       ...event,
       session: null,
     });
@@ -827,6 +805,7 @@ describe("applyStepTransitionDeleted", () => {
     const summary = makeSummary([makeWorkflow("wf-1", [step])]);
 
     const next = applyStepTransitionDeleted(summary, {
+      scope: testProjectScope,
       transition_id: "tr-1",
       from_step_id: "s1",
       to_step_id: "s2",
@@ -845,6 +824,7 @@ describe("applyStepTransitionDeleted", () => {
     ]);
 
     const next = applyStepTransitionDeleted(summary, {
+      scope: testProjectScope,
       transition_id: "tr-unknown",
       from_step_id: null,
       to_step_id: null,
@@ -865,6 +845,7 @@ describe("applyWorkflowTransitionCreated", () => {
     ]);
 
     const next = applyWorkflowTransitionCreated(summary, {
+      scope: testProjectScope,
       transition_id: "wt-1",
       from_workflow_id: "wf-1",
       to_workflow_id: "wf-2",
@@ -888,6 +869,7 @@ describe("applyWorkflowTransitionCreated", () => {
     const summary = makeSummary([makeWorkflow("wf-1", [])]);
 
     const next = applyWorkflowTransitionCreated(summary, {
+      scope: testProjectScope,
       transition_id: "wt-1",
       from_workflow_id: null,
       to_workflow_id: "wf-2",
@@ -917,6 +899,7 @@ describe("applyWorkflowTransitionDeleted", () => {
     const summary = makeSummary([wf1, makeWorkflow("wf-2", [])]);
 
     const next = applyWorkflowTransitionDeleted(summary, {
+      scope: testProjectScope,
       transition_id: "wt-1",
       from_workflow_id: "wf-1",
       to_workflow_id: null,
@@ -944,6 +927,7 @@ describe("applyWorkflowTransitionDeleted", () => {
     const summary = makeSummary([wf1]);
 
     const next = applyWorkflowTransitionDeleted(summary, {
+      scope: testProjectScope,
       transition_id: "wt-1",
       from_workflow_id: null,
       to_workflow_id: null,

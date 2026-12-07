@@ -1,12 +1,11 @@
+import { testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import type { StepChangedEvent } from "../bindings";
+import type { ProjectScope, StepChangedEvent } from "../bindings";
 import { createMockStep } from "../test/test-utils";
 import { queryClient, queryKeys } from "../query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores";
 
 let handler: ((event: { payload: StepChangedEvent }) => void) | null = null;
@@ -34,14 +33,16 @@ describe("useStepChangeListener", () => {
   });
 
   it("upserts and removes Step records in the generation cache", async () => {
-    const generation = getProjectScopeGeneration();
-    renderHook(() => useStepChangeListener());
+    const generation = getSelectedProjectScope();
+    const onUpdated = vi.fn();
+    renderHook(() => useStepChangeListener({ onUpdated }));
     await waitFor(() => expect(listen).toHaveBeenCalled());
     const step = createMockStep({ id: "step-1", name: "Renamed" });
 
     act(() => {
       handler?.({
         payload: {
+          scope: { ...testProjectScope },
           step_id: step.id!,
           workflow_id: step.workflow_id,
           change_type: "Updated",
@@ -53,12 +54,14 @@ describe("useStepChangeListener", () => {
     expect(
       queryClient.getQueryData(queryKeys.steps.byId(generation, step.id!))
     ).toEqual(step);
+    expect(onUpdated).toHaveBeenCalledWith(step);
     // Realtime changes refresh caches without adding Activity entries.
     expect(useNotificationStore.getState().notifications).toEqual([]);
 
     act(() => {
       handler?.({
         payload: {
+          scope: { ...testProjectScope },
           step_id: step.id!,
           workflow_id: step.workflow_id,
           change_type: "Deleted",
@@ -72,8 +75,48 @@ describe("useStepChangeListener", () => {
     ).toBeUndefined();
   });
 
+  it("delivers only the selected project's updates to the view", () => {
+    const background = { ...testProjectScope, project_id: "project-b" };
+    const retired = { ...testProjectScope, connection_id: "retired" };
+    const local = createMockStep({ id: "shared", name: "Local" });
+    const onUpdated = vi.fn();
+    renderHook(() => useStepChangeListener({ onUpdated }));
+
+    // Both namespaces have a matching step, so an isolation failure is observable.
+    for (const scope of [background, retired]) {
+      queryClient.setQueryData(queryKeys.steps.byId(scope, "shared"), local);
+    }
+    function deliver(scope: ProjectScope, name: string) {
+      handler!({
+        payload: {
+          scope: { ...scope },
+          step_id: "shared",
+          workflow_id: local.workflow_id,
+          change_type: "Updated",
+          includes_transitions: true,
+          step: { ...local, name },
+        },
+      });
+    }
+    act(() => {
+      deliver(background, "Background edit");
+      deliver(retired, "Retired edit");
+      deliver(testProjectScope, "Selected edit");
+    });
+
+    expect(onUpdated.mock.calls).toEqual([
+      [{ ...local, name: "Selected edit" }],
+    ]);
+    expect(
+      queryClient.getQueryData(queryKeys.steps.byId(background, "shared"))
+    ).toMatchObject({ name: "Background edit" });
+    expect(
+      queryClient.getQueryData(queryKeys.steps.byId(retired, "shared"))
+    ).toEqual(local);
+  });
+
   it("keeps cached edges when a realtime step update omits them", async () => {
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     renderHook(() => useStepChangeListener());
     await waitFor(() => expect(listen).toHaveBeenCalled());
     const key = queryKeys.steps.byId(generation, "step-1");
@@ -89,6 +132,7 @@ describe("useStepChangeListener", () => {
     act(() => {
       handler?.({
         payload: {
+          scope: { ...testProjectScope },
           step_id: "step-1",
           workflow_id: "workflow-1",
           change_type: "Updated",
@@ -111,13 +155,14 @@ describe("useStepChangeListener", () => {
   });
 
   it("refetches instead of seeding a realtime step without its edges", async () => {
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     renderHook(() => useStepChangeListener());
     await waitFor(() => expect(listen).toHaveBeenCalled());
 
     act(() => {
       handler?.({
         payload: {
+          scope: { ...testProjectScope },
           step_id: "step-9",
           workflow_id: "workflow-1",
           change_type: "Created",

@@ -1,10 +1,7 @@
-import { useEffect, useCallback } from "react";
-import { events, type StepTransitionChangedEvent } from "../bindings";
+import { useRetainedEventListener } from "./useRetainedEventListener";
+import { isSelectedProject } from "../stores/projectSelection";
+import type { StepTransitionChangedEvent } from "../bindings";
 import { applyStepTransitionToQueryCache } from "../query";
-import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
 
 /** Options for the step transition change listener hook */
 interface UseStepTransitionChangeListenerOptions {
@@ -25,38 +22,24 @@ export function useStepTransitionChangeListener(
   options: UseStepTransitionChangeListenerOptions = {}
 ) {
   const { onStepTransitionChange, enabled = true } = options;
-  const projectScopeGeneration = useProjectScopeGeneration();
 
-  const handleStepTransitionChanged = useCallback(
-    (event: { payload: StepTransitionChangedEvent }) => {
-      if (projectScopeGeneration !== getProjectScopeGeneration()) return;
+  useRetainedEventListener(
+    "stepTransitionChangedEvent",
+    (payload) => {
+      const { scope } = payload;
 
-      const { transition_id, change_type } = event.payload;
+      const { transition_id, change_type } = payload;
 
       console.debug(
         `[StepTransitionChangeListener] Received ${change_type} event for transition ${transition_id.slice(0, 6)}`
       );
 
-      applyStepTransitionToQueryCache(event.payload, projectScopeGeneration);
+      applyStepTransitionToQueryCache(payload, scope);
 
-      if (onStepTransitionChange) {
-        onStepTransitionChange(event.payload);
+      if (isSelectedProject(scope) && onStepTransitionChange) {
+        onStepTransitionChange(payload);
       }
     },
-    [onStepTransitionChange, projectScopeGeneration]
+    enabled
   );
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    const unlistenPromise = events.stepTransitionChangedEvent.listen(
-      handleStepTransitionChanged
-    );
-
-    return () => {
-      unlistenPromise.then((unlisten) => unlisten());
-    };
-  }, [enabled, handleStepTransitionChanged]);
 }

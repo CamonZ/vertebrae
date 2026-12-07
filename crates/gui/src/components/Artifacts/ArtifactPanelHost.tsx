@@ -7,7 +7,7 @@ import {
   useEntityPanelStore,
 } from "../../stores/entityPanelStore";
 import { usePanelFocusStore } from "../../stores/panelFocusStore";
-import { useProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { useProjectScopeGeneration } from "../../stores/projectSelection";
 import { ArtifactInspectorPanel } from "./ArtifactInspectorPanel";
 
 interface ResolvedArtifactPanelProps {

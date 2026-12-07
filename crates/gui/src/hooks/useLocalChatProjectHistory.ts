@@ -1,3 +1,9 @@
+import {
+  getSelectedProjectScope,
+  isCurrentProjectScopeGeneration,
+  useProjectScopeGeneration,
+  useSelectedProjectScope,
+} from "../stores/projectSelection";
 import { useCallback, useEffect, useMemo } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
@@ -5,10 +11,6 @@ import { commands, events } from "../bindings";
 import { queryClient } from "../query";
 import { queryKeys } from "../query/queryKeys";
 import { useChatStore } from "../stores/chatStore";
-import {
-  isCurrentProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
 import {
   hydrateLocalChatSessionIndex,
   normalizeProjectPath,
@@ -42,18 +44,23 @@ export function useLocalChatProjectHistory({
   visible: boolean;
   includeCompleted: boolean;
 }): LocalChatProjectHistoryView {
-  const generation = useProjectScopeGeneration();
+  const scope = useSelectedProjectScope();
+  const viewGeneration = useProjectScopeGeneration();
+  const owner = useMemo(
+    () => (scope && projectId ? { ...scope, project_id: projectId } : null),
+    [scope, projectId]
+  );
   const enabled = visible && !!projectId;
 
   const cached = useQuery(
     {
       queryKey: queryKeys.localChatProjectHistory.cachedExclusions(
-        generation,
+        owner,
         projectId ?? ""
       ),
       enabled,
       staleTime: Infinity,
-      gcTime: Infinity,
+      gcTime: 5 * 60 * 1000,
       queryFn: async () => {
         const result = await commands.loadCachedLocalChatProjectExclusions(
           projectId!
@@ -66,14 +73,14 @@ export function useLocalChatProjectHistory({
 
   const historyQuery = (completed: boolean) => ({
     queryKey: queryKeys.localChatProjectHistory.read(
-      generation,
+      owner,
       projectId ?? "",
       completed
     ),
     staleTime: 0,
     // Reopening the sidebar keeps the last read while the next one runs.
-    gcTime: Infinity,
-    queryFn: () => readProjectHistory(generation, projectId!, completed),
+    gcTime: 5 * 60 * 1000,
+    queryFn: () => readProjectHistory(viewGeneration, projectId!, completed),
   });
   // The active-only read also marks completed rows while they are shown.
   const active = useQuery({ ...historyQuery(false), enabled }, queryClient);
@@ -99,14 +106,14 @@ export function useLocalChatProjectHistory({
 
   useEffect(() => {
     if (!projectId || !visible) return;
-    const reads = queryKeys.localChatProjectHistory.reads(generation, projectId);
+    const reads = queryKeys.localChatProjectHistory.reads(owner, projectId);
     const activeKey = queryKeys.localChatProjectHistory.read(
-      generation,
+      owner,
       projectId,
       false
     );
     const cachedKey = queryKeys.localChatProjectHistory.cachedExclusions(
-      generation,
+      owner,
       projectId
     );
 
@@ -143,6 +150,7 @@ export function useLocalChatProjectHistory({
         if (payload === "connected") void refresh();
       }),
       events.taskChangedEvent.listen(({ payload }) => {
+        if (payload.scope?.project_id !== projectId || payload.scope?.connection_id !== getSelectedProjectScope()?.connection_id) return;
         const task = payload.task;
         if (!task || disposed) return;
         const hidden =
@@ -170,7 +178,7 @@ export function useLocalChatProjectHistory({
       for (const subscription of subscriptions)
         void subscription.then((unlisten) => unlisten());
     };
-  }, [generation, projectId, projectPath, visible]);
+  }, [owner, projectId, projectPath, visible]);
 
   return {
     excludedIds,
@@ -182,7 +190,7 @@ export function useLocalChatProjectHistory({
 }
 
 async function readProjectHistory(
-  generation: number,
+  viewGeneration: number,
   projectId: string,
   includeCompleted: boolean
 ): Promise<ReadonlySet<string>> {
@@ -194,7 +202,7 @@ async function readProjectHistory(
   );
   if (result.status !== "ok")
     throw new Error("Could not load project chat history");
-  if (isCurrentProjectScopeGeneration(generation)) {
+  if (isCurrentProjectScopeGeneration(viewGeneration)) {
     const store = useChatStore.getState();
     // A newer incremental update or local edit wins over this read.
     store.applyCatalogEntries(

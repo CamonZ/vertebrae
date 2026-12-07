@@ -9,15 +9,17 @@ import type {
  * state (the durable answer lives in the chat catalog); the viewed marker is
  * saved locally so a turn the user already read stays quiet after restart.
  */
-const VIEWED_STORAGE_KEY = "vertebrae-chat-attention-viewed-v1";
+// Unscoped v1 markers have no recoverable owner. Start each account fresh.
+const storageKey = (connectionId: string) =>
+  `vertebrae-chat-attention-viewed-v2:${connectionId}`;
 /** Bounded: the oldest viewed markers are dropped first. */
 const MAX_VIEWED = 512;
 
 type ViewedMarkers = Record<string, string>;
 
-function loadViewed(): ViewedMarkers {
+function loadViewed(connectionId: string): ViewedMarkers {
   try {
-    const raw = localStorage.getItem(VIEWED_STORAGE_KEY);
+    const raw = localStorage.getItem(storageKey(connectionId));
     if (!raw) return {};
     const parsed: unknown = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed))
@@ -32,11 +34,11 @@ function loadViewed(): ViewedMarkers {
   }
 }
 
-function saveViewed(viewed: ViewedMarkers) {
+function saveViewed(connectionId: string, viewed: ViewedMarkers) {
   try {
     const entries = Object.entries(viewed);
     localStorage.setItem(
-      VIEWED_STORAGE_KEY,
+      storageKey(connectionId),
       JSON.stringify(Object.fromEntries(entries.slice(-MAX_VIEWED)))
     );
   } catch (error) {
@@ -47,6 +49,8 @@ function saveViewed(viewed: ViewedMarkers) {
 const EMPTY_DECISIONS: Readonly<Record<string, TurnDecision>> = {};
 
 interface ChatAttentionStore {
+  connectionId: string | null;
+  selectConnection: (connectionId: string | null) => void;
   decisions: Readonly<Record<string, Readonly<Record<string, TurnDecision>>>>;
   viewed: Readonly<ViewedMarkers>;
   /** Record the decision for one completed turn of a chat. */
@@ -64,7 +68,12 @@ interface ChatAttentionStore {
 
 export const useChatAttentionStore = create<ChatAttentionStore>()((set) => ({
   decisions: {},
-  viewed: loadViewed(),
+  viewed: {},
+  connectionId: null,
+  selectConnection: (connectionId) => set((state) => {
+    if (connectionId === state.connectionId) return state;
+    return { connectionId, decisions: {}, viewed: connectionId ? loadViewed(connectionId) : {} };
+  }),
   setTurnDecision: (sessionId, turnKey, decision) =>
     set((state) => {
       const current = state.decisions[sessionId] ?? EMPTY_DECISIONS;
@@ -84,7 +93,7 @@ export const useChatAttentionStore = create<ChatAttentionStore>()((set) => ({
         Object.entries(state.viewed).filter(([id]) => id !== sessionId)
       );
       const viewed = { ...rest, [sessionId]: turnKey };
-      saveViewed(viewed);
+      if (state.connectionId) saveViewed(state.connectionId, viewed);
       return { viewed };
     }),
   forgetSession: (sessionId) =>

@@ -1,7 +1,7 @@
 import type { StepExecution, TaskRun } from "../bindings";
 import { queryClient, taskRunsQueryOptions } from "../query";
 import { sortRunsNewestFirst, selectActiveTaskRun } from "../hooks/useTaskRuns";
-import { getProjectScopeGeneration } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useChatStore } from "../stores/chatStore";
 import { useShellStore } from "../stores/shellStore";
 
@@ -29,7 +29,7 @@ export async function resolveTaskRunTarget(
   subtreeExecutions: readonly StepExecution[] = []
 ): Promise<RunInChatTarget | null> {
   const runs = await queryClient.fetchQuery<TaskRun[]>({
-    ...taskRunsQueryOptions(getProjectScopeGeneration(), taskId),
+    ...taskRunsQueryOptions(getSelectedProjectScope(), taskId),
     staleTime: 0,
   });
   const own = selectActiveTaskRun(runs) ?? sortRunsNewestFirst(runs)[0];

@@ -89,6 +89,20 @@ fn session_file_name(id: &str) -> String {
         .collect()
 }
 
+/// A named checkpoint beside the fixture, released by the scenario driver.
+pub fn stdout_release_path(fixture: &Path, line: &str) -> Option<PathBuf> {
+    let value: serde_json::Value = serde_json::from_str(line).ok()?;
+    let object = value.as_object()?;
+    let checkpoint = object.get("mock_wait_for_release")?.as_str()?;
+    if object.len() != 1
+        || checkpoint.is_empty()
+        || !checkpoint.bytes().all(|b| b.is_ascii_alphabetic())
+    {
+        return None;
+    }
+    Some(fixture.with_extension(format!("{checkpoint}.release")))
+}
+
 /// The pause duration when `line` is a pause directive, otherwise `None`.
 pub fn stdout_pause_ms(line: &str) -> Option<u64> {
     let value: serde_json::Value = serde_json::from_str(line).ok()?;

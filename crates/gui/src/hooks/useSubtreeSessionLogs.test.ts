@@ -1,3 +1,4 @@
+import { testProjectScope } from "../test/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 
@@ -69,6 +70,22 @@ describe("useSubtreeSessionLogs", () => {
     expect(result.current.error).toBeNull();
   });
 
+  it("clears loading and lets the user retry a rejected transport request", async () => {
+    mockGetExecutionLogs
+      .mockRejectedValueOnce(new Error("offline"))
+      .mockResolvedValueOnce({ status: "ok", data: [log("recovered")] });
+    const { result } = renderHook(() => useSubtreeSessionLogs([exec("e")]));
+    await waitFor(() => expect(result.current.error).toBe("offline"));
+    expect(result.current.isLoading).toBe(false);
+    await act(async () => {
+      await result.current.refetch();
+    });
+    await waitFor(() =>
+      expect(result.current.logsByExecutionId.e?.[0]?.id).toBe("recovered")
+    );
+    expect(result.current.error).toBeNull();
+  });
+
   it("filters out executions without an id", async () => {
     mockGetExecutionLogs.mockResolvedValue({ status: "ok", data: [] });
     const { result } = renderHook(() =>
@@ -78,7 +95,7 @@ describe("useSubtreeSessionLogs", () => {
       expect(result.current.isLoading).toBe(false);
     });
     expect(mockGetExecutionLogs).toHaveBeenCalledTimes(1);
-    expect(mockGetExecutionLogs).toHaveBeenCalledWith("e1");
+    expect(mockGetExecutionLogs).toHaveBeenCalledWith("e1", testProjectScope);
   });
 
   it("surfaces the first error message and still indexes successful results", async () => {

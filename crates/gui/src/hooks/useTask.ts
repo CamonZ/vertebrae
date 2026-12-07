@@ -1,6 +1,7 @@
+import type { ProjectScope } from "../bindings";
 import { useQuery } from "@tanstack/react-query";
 import { commands } from "../bindings";
-import { useProjectScopeGeneration } from "../stores/projectScopedStores";
+import { useSelectedProjectScope } from "../stores/projectSelection";
 import {
   errorMessage,
   hydrateActiveTaskRunsFromTasks,
@@ -11,11 +12,15 @@ import {
 const NO_TASK_SELECTED_KEY = "__vertebrae_no_task_selected__";
 
 /** The task detail query, shared by single and batched readers. */
-export function taskDetailQueryOptions(generation: number, id: string) {
+export function taskDetailQueryOptions(
+  generation: ProjectScope | null,
+  id: string
+) {
   return {
     queryKey: queryKeys.tasks.detail(generation, id),
-    queryFn: async () => {
-      const task = await unwrapCommand(commands.getTask(id));
+    queryFn: async ({ signal }: { signal: AbortSignal }) => {
+      const task = await unwrapCommand(commands.getTask(id, generation));
+      signal.throwIfAborted();
       hydrateActiveTaskRunsFromTasks([task], generation);
       return task;
     },
@@ -27,12 +32,16 @@ export function taskDetailQueryOptions(generation: number, id: string) {
  *
  * TanStack Query owns the server-state cache for task detail data.
  */
-export function useTask(id: string | null | undefined) {
-  const projectScopeGeneration = useProjectScopeGeneration();
+export function useTask(
+  id: string | null | undefined,
+  owner?: ProjectScope | null
+) {
+  const selected = useSelectedProjectScope();
+  const viewScope = owner ?? selected;
   const taskId = id ?? NO_TASK_SELECTED_KEY;
 
   const query = useQuery({
-    ...taskDetailQueryOptions(projectScopeGeneration, taskId),
+    ...taskDetailQueryOptions(viewScope, taskId),
     enabled: Boolean(id),
   });
 

@@ -1,6 +1,6 @@
 import { StrictMode } from "react";
 import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
-import { describe, it, expect, beforeEach, vi } from "vitest";
+import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { clickPaneControl } from "../../test/paneControls";
 import {
   render,
@@ -242,6 +242,11 @@ function expandWorkspaceButton(): HTMLElement {
 }
 
 describe("ChatWindowManager", () => {
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
   beforeEach(() => {
     localStorage.clear();
     clearPersistedLocalChatSessions();
@@ -520,7 +525,7 @@ describe("ChatWindowManager", () => {
     await act(async () => pending.shift()!({ excludedIds: [], sessions: [] }));
 
     const completed = (taskId: string) => ({
-      payload: { task_id: taskId, task: { completed_at: timestamp } },
+      payload: { scope: { connection_id: "test-connection", project_id: "project-test" }, task_id: taskId, task: { completed_at: timestamp } },
     });
     act(() => taskListeners.forEach((listen) => listen(completed("task-a"))));
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
@@ -613,10 +618,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("expands and collapses with Cmd+\\ and restores the prior normal width", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const s1 = createSession({
       id: "s1",
       label: "New Chat",
@@ -672,10 +674,7 @@ describe("ChatWindowManager", () => {
 
   it("toggles the wide project chat view from the header control", async () => {
     const user = userEvent.setup();
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const s1 = createSession({
       id: "s1",
       label: "New Chat",
@@ -704,10 +703,7 @@ describe("ChatWindowManager", () => {
 
   it("shows mini thread rows with harness indicators and compact agent children in wide view", async () => {
     const user = userEvent.setup();
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const s1 = createSession({
       id: "s1",
       label: "Claude Chat",
@@ -798,10 +794,7 @@ describe("ChatWindowManager", () => {
 
   it("projects live thinking and compaction state onto the matching history rows", async () => {
     const user = userEvent.setup();
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const thinking = createSession({
       id: "thinking-session",
       label: "Thinking Chat",
@@ -1176,10 +1169,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("updates maximized width when the viewport resizes", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const s1 = createSession({ id: "s1", label: "Task A" });
     seedChats({
       sessions: { s1 },
@@ -1193,20 +1183,14 @@ describe("ChatWindowManager", () => {
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
     expect(panel).toHaveStyle({ width: "1128px" });
 
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 900,
-    });
+    vi.stubGlobal("innerWidth", 900);
     fireEvent.resize(window);
 
     expect(panel).toHaveStyle({ width: "828px" });
   });
 
   it("keeps the history sidebar width when a new chat opens as a tab", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1072,
-    });
+    vi.stubGlobal("innerWidth", 1072);
     localStorage.setItem(HISTORY_WIDTH_STORAGE_KEY, "400");
     const user = userEvent.setup();
     useChatStore.getState().openSession("Task One", "/test/project");
@@ -1260,10 +1244,7 @@ describe("ChatWindowManager", () => {
 
   it("toggles maximized width with Cmd+\\ while the composer is focused", async () => {
     const user = userEvent.setup();
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const s1 = createSession({
       id: "s1",
       label: "New Chat",
@@ -1289,10 +1270,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("manual keyboard resize exits maximized mode and stores the restored width", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const s1 = createSession({ id: "s1", label: "Task A" });
     seedChats({
       sessions: { s1 },
@@ -1656,10 +1634,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("keeps long multi-project history scrollable through full-list, search, focus, agent, and deletion flows", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const user = userEvent.setup();
     const active = createSession({
       id: "overflow-active",
@@ -1829,10 +1804,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("keeps the sidebar bounds and pane minimum width through new tabs and viewport changes", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1072,
-    });
+    vi.stubGlobal("innerWidth", 1072);
     localStorage.setItem(HISTORY_WIDTH_STORAGE_KEY, "400");
     const user = userEvent.setup();
     const first = useChatStore
@@ -1874,10 +1846,7 @@ describe("ChatWindowManager", () => {
     const paneContainer = panes[0].parentElement?.parentElement;
     expect(paneContainer).toHaveClass("hc-chat-panes");
 
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 900,
-    });
+    vi.stubGlobal("innerWidth", 900);
     fireEvent.resize(window);
     expect(panel).toHaveStyle({ width: "828px" });
     // The chat keeps its 360px minimum beside the sidebar.
@@ -2095,10 +2064,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("shows a mini thread selector while maximized and keeps the main chat visible", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const first = createSession({
       id: "task-one",
       label: "Task One",
@@ -2166,10 +2132,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("opens a fresh chat as a tab after the active one", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const user = userEvent.setup();
     const first = useChatStore
       .getState()
@@ -2230,10 +2193,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("opens a new tab with Cmd+Option+Backslash", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     useChatStore.getState().openSession("Task One", "/test/project");
 
     render(<ChatWindowManager />);
@@ -2248,10 +2208,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("opens several fresh chats as distinct tabs", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1800,
-    });
+    vi.stubGlobal("innerWidth", 1800);
     const user = userEvent.setup();
     const first = useChatStore
       .getState()
@@ -2277,10 +2234,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("keeps each tab's input and backend sends independent", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const user = userEvent.setup();
     const left = createSession({
       id: "left",
@@ -2351,10 +2305,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("shows the context ring only for the tab that has usage", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const left = createSession({
       id: "left",
       label: "Left Chat",
@@ -2396,10 +2347,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("renders simultaneous streaming content in the correct tabs", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const left = createSession({
       id: "left",
       label: "Left Chat",
@@ -2466,10 +2414,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("isolates text deltas to the tab that owns the session", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const longHistory = (label: string) =>
       Array.from({ length: 40 }, (_, index) => ({
         kind: index % 2 === 0 ? ("user" as const) : ("assistant" as const),
@@ -2559,10 +2504,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("scopes drafts to the session when a tab is retargeted", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const user = userEvent.setup();
     const left = createSession({ id: "draft-left", label: "Draft Left" });
     const right = createSession({ id: "draft-right", label: "Draft Right" });
@@ -2620,10 +2562,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("routes mini selector choices to the selected pane without duplicating visible sessions", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const user = userEvent.setup();
     const first = useChatStore
       .getState()
@@ -2694,10 +2633,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("loads mini selector choices into the pane selected by keyboard shortcut", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const first = useChatStore
       .getState()
       .openSession("Task One", "/test/project");
@@ -2744,10 +2680,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("loads mini selector choices into the active pane with arrow keys and Enter", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const first = useChatStore
       .getState()
       .openSession("Task One", "/test/project");
@@ -2860,10 +2793,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("releases the closed Claude tab while keeping both conversations", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const user = userEvent.setup();
     const first = useChatStore
       .getState()
@@ -2911,10 +2841,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("gives a composer focus request to the shown chat only, and only once", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1800,
-    });
+    vi.stubGlobal("innerWidth", 1800);
     useChatStore.getState().openSession("Task One");
     const second = useChatStore
       .getState()
@@ -2951,10 +2878,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("uses keyboard shortcuts to switch, move and close chats", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1800,
-    });
+    vi.stubGlobal("innerWidth", 1800);
     const first = useChatStore.getState().openSession("Task One");
     const second = useChatStore
       .getState()
@@ -3026,10 +2950,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("keeps each chat's side column through tab switches; Cmd+\\ collapsing closes it (db5160ff, 69c30538)", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1800,
-    });
+    vi.stubGlobal("innerWidth", 1800);
     const running = (workId: string) =>
       applyBackgroundUpdate(
         EMPTY_BACKGROUND_WORK,
@@ -3370,10 +3291,7 @@ describe("ChatWindowManager", () => {
   ])(
     "targets the browsed project (collapsed=%s, Beta=%s) and preserves split history",
     async (collapsed, betaState) => {
-      Object.defineProperty(window, "innerWidth", {
-        configurable: true,
-        value: 1200,
-      });
+      vi.stubGlobal("innerWidth", 1200);
       const alpha = useChatStore
         .getState()
         .openSession("Alpha", "/test/project");
@@ -3492,10 +3410,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("does not create a chat or rebind a removed pane after directory validation", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const alpha = useChatStore.getState().openSession("Alpha", "/test/project");
     useChatStore
       .getState()
@@ -3525,10 +3440,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("uses shifted session shortcuts against the active chat", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const first = useChatStore
       .getState()
       .openSession("Task One", "/test/project");
@@ -3987,10 +3899,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("activates the open chat when history shortcut navigation reaches it", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const first = createPersistedHistorySession(
       "history-first",
       "First chat",
@@ -4122,10 +4031,7 @@ describe("ChatWindowManager", () => {
       status: "ok",
       data: "/new/project",
     });
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
 
     const oldProject = useChatStore
       .getState()
@@ -4192,10 +4098,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("shows chat harness indicators in the maximized mini thread selector", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const first = useChatStore
       .getState()
       .openSession("Task One", "/test/project");
@@ -4449,10 +4352,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("keeps wide geometry published until the exit animation completes", () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1200,
-    });
+    vi.stubGlobal("innerWidth", 1200);
     const s1 = createSession({ id: "s1", label: "Task A" });
     seedChats({
       sessions: { s1 },
@@ -4484,10 +4384,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("drags the sidebar beyond 400px and restores its width and chats with Cmd+B", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1600,
-    });
+    vi.stubGlobal("innerWidth", 1600);
     const id = useChatStore
       .getState()
       .openSession("Sidebar resizing", "/test/project");
@@ -4574,10 +4471,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("puts the keyboard in the composer of a chat shown with ⌘⌥N", async () => {
-    Object.defineProperty(window, "innerWidth", {
-      configurable: true,
-      value: 1600,
-    });
+    vi.stubGlobal("innerWidth", 1600);
     useChatStore.getState().openSession("Task One", "/test/project");
     useChatStore
       .getState()

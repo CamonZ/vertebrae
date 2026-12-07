@@ -1,5 +1,5 @@
 import { StatefulMiniPanel } from "../../test/miniPanel";
-import { act, render, within } from "@testing-library/react";
+import { act, render, waitFor, within } from "@testing-library/react";
 import { expect, test, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
@@ -11,7 +11,7 @@ import {
   upsertTaskRunInHistoryCache,
 } from "../../query";
 import type { TaskRunHistoryData } from "../../query";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../../stores/projectSelection";
 import {
   createMockTask,
   createMockTaskRun,
@@ -72,7 +72,7 @@ test("generated lifecycle sequences keep the latest active run of every open ent
       vi.mocked(commands.listTasks).mockClear();
       vi.mocked(commands.getTaskRunHistory).mockClear();
       vi.mocked(commands.getTaskRuns).mockClear();
-      const generation = getProjectScopeGeneration();
+      const generation = getSelectedProjectScope();
       const entities: EntityModel[] = LEVELS.map((level, index) => {
         const id = `entity-${index}`;
         const status = tc.draw(gs.sampledFrom(ACTIVE));
@@ -171,48 +171,50 @@ test("generated lifecycle sequences keep the latest active run of every open ent
       };
       const view = render(<StatefulMiniPanel {...props} />);
       const check = async () => {
-        // Query observers batch notifications onto the next timer turn.
-        // Flushing only promises can compare the model to the previous frame.
-        await act(async () => {
-          await new Promise((resolve) => setTimeout(resolve, 0));
-        });
-        // Force a render as well as flushing cache notifications, without
-        // remounting the sidebar or resetting its accordion/filter preferences.
-        view.rerender(<StatefulMiniPanel {...props} />);
-        const visible = [
-          ...view.container.querySelectorAll<HTMLElement>("[data-run-id]"),
-        ];
-        const ids = visible.map((row) => row.dataset.runId);
-        expect(new Set(ids).size).toBe(ids.length);
-        for (const entity of entities) {
-          const active = latestActive(entity);
-          const own = visible.filter((row) =>
-            entity.runs.some((run) => run.id === row.dataset.runId)
-          );
-          if (entity.task.completed_at || entity.task.archived) {
-            expect(own).toHaveLength(0);
-          } else if (active) {
-            const row = own.find((row) => row.dataset.runId === active.id);
-            expect(
-              row,
-              `${entity.task.level}: missing latest active run ${active.id}`
-            ).toBeDefined();
-            expect(row).toBeVisible();
-            expect(row?.closest("section")).toHaveAttribute(
-              "aria-label",
-              `${entity.task.title} conversations`
+        const ready = await waitFor(() => {
+          const selections: {
+            button: HTMLElement;
+            id: string;
+            taskId: string;
+          }[] = [];
+          const visible = [
+            ...view.container.querySelectorAll<HTMLElement>("[data-run-id]"),
+          ];
+          const ids = visible.map((row) => row.dataset.runId);
+          expect(new Set(ids).size).toBe(ids.length);
+          for (const entity of entities) {
+            const active = latestActive(entity);
+            const own = visible.filter((row) =>
+              entity.runs.some((run) => run.id === row.dataset.runId)
             );
-            expect(row?.querySelector("[data-status]")).toHaveAttribute(
-              "data-status",
-              active.status
-            );
-            within(row!)
-              .getByRole("button", { name: /Load run/ })
-              .click();
-            expect(props.onSelectRun).toHaveBeenLastCalledWith(
-              expect.objectContaining({ id: active.id, taskId: entity.task.id })
-            );
+            if (entity.task.completed_at || entity.task.archived) {
+              expect(own).toHaveLength(0);
+            } else if (active) {
+              const row = own.find((row) => row.dataset.runId === active.id);
+              expect(
+                row,
+                `${entity.task.level}: missing latest active run ${active.id}`
+              ).toBeDefined();
+              expect(row).toBeVisible();
+              const group = view.getByRole("region", {
+                name: `${entity.task.title} conversations`,
+              });
+              expect(group).toContainElement(row!);
+              expect(within(row!).getByText(active.status)).toBeVisible();
+              selections.push({
+                button: within(row!).getByRole("button", { name: /Load run/ }),
+                id: active.id,
+                taskId: entity.task.id,
+              });
+            }
           }
+          return selections;
+        });
+        for (const { button, id, taskId } of ready) {
+          button.click();
+          expect(props.onSelectRun).toHaveBeenLastCalledWith(
+            expect.objectContaining({ id, taskId })
+          );
         }
       };
       try {

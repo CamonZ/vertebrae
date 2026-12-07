@@ -1,14 +1,8 @@
-import { useEffect, useCallback } from "react";
-import {
-  commands,
-  events,
-  type StepExecutionChangedEvent,
-} from "../bindings";
+import { useRetainedEventListener } from "./useRetainedEventListener";
+import { retainedProject } from "../query/retainedProject";
+import { getConnectionGeneration } from "../stores/projectSelection";
+import { commands } from "../bindings";
 import { upsertStepExecutionInQueryCache } from "../query";
-import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
 
 /** Options for the step execution change listener hook */
 interface UseStepExecutionChangeListenerOptions {
@@ -27,11 +21,11 @@ export function useStepExecutionChangeListener(
   options: UseStepExecutionChangeListenerOptions = {}
 ) {
   const { enabled = true } = options;
-  const projectScopeGeneration = useProjectScopeGeneration();
 
-  const handleExecutionChanged = useCallback(
-    (event: { payload: StepExecutionChangedEvent }) => {
-      if (projectScopeGeneration !== getProjectScopeGeneration()) return;
+  useRetainedEventListener(
+    "stepExecutionChangedEvent",
+    (payload) => {
+      const { scope } = payload;
 
       const {
         execution_id,
@@ -40,7 +34,7 @@ export function useStepExecutionChangeListener(
         status,
         change_type,
         execution,
-      } = event.payload;
+      } = payload;
 
       console.debug(
         `[StepExecutionChangeListener] Execution ${execution_id.slice(0, 6)} ${change_type}: ${status}`
@@ -50,41 +44,32 @@ export function useStepExecutionChangeListener(
         upsertStepExecutionInQueryCache(execution, {
           taskId: task_id,
           taskRunId: task_run_id || execution.task_run_id,
-          generation: projectScopeGeneration,
+          scope,
         });
         return;
       }
 
       if (!task_id) return;
+      const connection = getConnectionGeneration();
       void commands
-        .getTaskExecutions(task_id)
+        .getTaskExecutions(task_id, scope)
         .then((result) => {
-          if (projectScopeGeneration !== getProjectScopeGeneration()) return;
+          if (
+            connection !== getConnectionGeneration() ||
+            !retainedProject({ scope })
+          )
+            return;
           if (result.status !== "ok") return;
           for (const fetchedExecution of result.data) {
             upsertStepExecutionInQueryCache(fetchedExecution, {
               taskId: task_id,
               taskRunId: fetchedExecution.task_run_id ?? null,
-              generation: projectScopeGeneration,
+              scope,
             });
           }
         })
         .catch(() => {});
     },
-    [projectScopeGeneration]
+    enabled
   );
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    const unlistenPromise = events.stepExecutionChangedEvent.listen(
-      handleExecutionChanged
-    );
-
-    return () => {
-      unlistenPromise.then((unlisten) => unlisten());
-    };
-  }, [enabled, handleExecutionChanged]);
 }

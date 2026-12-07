@@ -11,6 +11,8 @@
    ============================================================================= */
 
 @theme {
+  /* The project switcher opens above the chat and entity panels. */
+  --layer-project-switcher: 100;
   /* ---------------------------------------------------------------------------
      HEARTH PRIMITIVES — neutral dark by default. .light overrides below.
      --------------------------------------------------------------------------- */

@@ -393,6 +393,18 @@ async fn emit_script<S: AsyncRead + AsyncWrite + Unpin>(
         let body = std::fs::read_to_string(&path)
             .unwrap_or_else(|error| panic!("read Codex fixture {}: {error}", path.display()));
         for line in body.lines().filter(|line| !line.is_empty()) {
+            if let Some(release) =
+                daemon_acceptance::mock_response::stdout_release_path(&path, line)
+            {
+                tokio::time::timeout(Duration::from_secs(60), async {
+                    while !release.exists() {
+                        sleep(Duration::from_millis(25)).await;
+                    }
+                })
+                .await
+                .map_err(|_| format!("timed out waiting for {}", release.display()))?;
+                continue;
+            }
             if let Some(ms) = daemon_acceptance::stdout_pause_ms(line) {
                 sleep(Duration::from_millis(ms)).await;
                 continue;

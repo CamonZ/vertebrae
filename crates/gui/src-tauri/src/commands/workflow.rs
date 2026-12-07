@@ -9,12 +9,12 @@ use super::*;
 /// Returns a list of all workflows in the database.
 #[tauri::command]
 #[specta::specta]
-pub async fn list_workflows(state: State<'_, AppState>) -> Result<Vec<Workflow>, CommandError> {
+pub async fn list_workflows(
+    state: State<'_, AppState>,
+    scope: Option<crate::events::ProjectScope>,
+) -> Result<Vec<Workflow>, CommandError> {
     log::info!("list_workflows called");
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     let workflow_service = service.workflows();
 
@@ -60,12 +60,10 @@ pub async fn get_workflow(
 #[specta::specta]
 pub async fn list_workflow_transitions(
     state: State<'_, AppState>,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<Vec<crate::types::WorkflowTransition>, CommandError> {
     log::info!("list_workflow_transitions called");
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     let workflow_service = service.workflows();
 
@@ -111,15 +109,13 @@ pub async fn list_workflow_transitions(
 #[specta::specta]
 pub async fn create_workflow_transition(
     state: State<'_, AppState>,
+    scope: crate::events::ProjectScope,
     from_workflow_id: String,
     to_workflow_id: String,
     label: Option<String>,
     target_step_id: Option<String>,
 ) -> Result<(), CommandError> {
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(Some(&scope)).await?;
 
     service
         .workflows()
@@ -140,13 +136,11 @@ pub async fn create_workflow_transition(
 #[specta::specta]
 pub async fn delete_workflow_transition(
     state: State<'_, AppState>,
+    scope: crate::events::ProjectScope,
     from_workflow_id: String,
     to_workflow_id: String,
 ) -> Result<(), CommandError> {
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(Some(&scope)).await?;
 
     service
         .workflows()
@@ -178,7 +172,7 @@ fn map_workflow_transition_error(err: vertebrae_core::ServiceError) -> CommandEr
 #[specta::specta]
 pub async fn update_workflow(
     state: State<'_, AppState>,
-    app_handle: tauri::AppHandle,
+    scope: crate::events::ProjectScope,
     options: crate::types::UpdateWorkflowOptions,
 ) -> Result<(), CommandError> {
     log::info!(
@@ -186,25 +180,13 @@ pub async fn update_workflow(
         options.workflow_id,
     );
     let workflow_id = options.workflow_id.clone();
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(Some(&scope)).await?;
 
     let core_options: vertebrae_core::UpdateWorkflowOptions = options.into();
     service
         .workflows()
         .update_workflow(&workflow_id, core_options)
         .await?;
-
-    let _ = app_handle.emit(
-        "workflow-changed-event",
-        crate::events::WorkflowChangedEvent {
-            workflow_id: workflow_id.clone(),
-            change_type: crate::events::WorkflowChangeType::Updated,
-            workflow: None,
-        },
-    );
 
     Ok(())
 }
@@ -217,11 +199,9 @@ pub async fn update_workflow(
 pub async fn get_workflow_with_tasks(
     state: State<'_, AppState>,
     id: String,
+    scope: Option<crate::events::ProjectScope>,
 ) -> Result<WorkflowWithTasks, CommandError> {
-    let service_guard = state.services.read().await;
-    let service = service_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
+    let service = state.read_services(scope.as_ref()).await?;
 
     let bundle = service
         .workflows()
@@ -313,16 +293,13 @@ pub async fn get_workflow_with_task_details(
 #[specta::specta]
 pub async fn get_pipeline_summary(
     state: State<'_, AppState>,
+    scope: crate::events::ProjectScope,
 ) -> Result<crate::types::PipelineSummary, CommandError> {
     log::info!("[get_pipeline_summary] Starting");
     let start_time = std::time::Instant::now();
 
-    let client_guard = state.sacrum_client.read().await;
-    let client = client_guard
-        .as_ref()
-        .ok_or_else(CommandError::no_project_selected)?;
-
-    let service = vertebrae_sacrum_client::SacrumWorkflowService::new((**client).clone());
+    let client = state.read_client(Some(&scope)).await?;
+    let service = vertebrae_sacrum_client::SacrumWorkflowService::new(client.as_ref().clone());
     let workflows = service.get_pipeline_summary().await?;
 
     let summary = crate::types::PipelineSummary {
@@ -352,7 +329,7 @@ mod tests {
     async fn list_workflows_no_project_returns_error() {
         let app = build_app_without_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let result = list_workflows(state).await;
+        let result = list_workflows(state, None).await;
         assert!(result.is_err());
     }
 
@@ -364,7 +341,7 @@ mod tests {
     async fn list_workflows_empty() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let workflows = list_workflows(state).await.unwrap();
+        let workflows = list_workflows(state, None).await.unwrap();
         assert!(workflows.is_empty());
     }
 
@@ -380,7 +357,7 @@ mod tests {
     async fn list_workflow_transitions_empty() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let transitions = list_workflow_transitions(state).await.unwrap();
+        let transitions = list_workflow_transitions(state, None).await.unwrap();
         assert!(transitions.is_empty());
     }
 
@@ -407,17 +384,29 @@ mod tests {
                 .unwrap();
         }
 
-        let task_id = create_task(state.clone(), "Task".to_string(), None, None, None)
-            .await
-            .unwrap();
+        let task_id = create_task(
+            state.clone(),
+            crate::commands::test_support::test_scope(),
+            "Task".to_string(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 
-        let workflows = list_workflows(state.clone()).await.unwrap();
+        let workflows = list_workflows(state.clone(), None).await.unwrap();
         assert_eq!(workflows.len(), 1);
         let wf_id = workflows[0].id.clone().unwrap();
 
-        assign_workflow(state, task_id.clone(), wf_id)
-            .await
-            .unwrap();
+        assign_workflow(
+            state.clone(),
+            crate::commands::test_support::test_scope(),
+            task_id.clone(),
+            wf_id,
+        )
+        .await
+        .unwrap();
     }
 
     #[tokio::test]
@@ -457,21 +446,45 @@ mod tests {
             (wf_id, other_wf_id)
         };
 
-        let included_task = create_task(state.clone(), "Included".to_string(), None, None, None)
-            .await
-            .unwrap();
-        let excluded_task = create_task(state.clone(), "Excluded".to_string(), None, None, None)
-            .await
-            .unwrap();
+        let included_task = create_task(
+            state.clone(),
+            crate::commands::test_support::test_scope(),
+            "Included".to_string(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
+        let excluded_task = create_task(
+            state.clone(),
+            crate::commands::test_support::test_scope(),
+            "Excluded".to_string(),
+            None,
+            None,
+            None,
+        )
+        .await
+        .unwrap();
 
-        assign_workflow(state.clone(), included_task.clone(), wf_id.clone())
-            .await
-            .unwrap();
-        assign_workflow(state.clone(), excluded_task, other_wf_id)
-            .await
-            .unwrap();
+        assign_workflow(
+            state.clone(),
+            crate::commands::test_support::test_scope(),
+            included_task.clone(),
+            wf_id.clone(),
+        )
+        .await
+        .unwrap();
+        assign_workflow(
+            state.clone(),
+            crate::commands::test_support::test_scope(),
+            excluded_task,
+            other_wf_id,
+        )
+        .await
+        .unwrap();
 
-        let result = get_workflow_with_tasks(state, wf_id).await.unwrap();
+        let result = get_workflow_with_tasks(state, wf_id, None).await.unwrap();
         assert_eq!(
             result
                 .tasks
@@ -535,7 +548,7 @@ mod tests {
                 .unwrap();
         }
 
-        let workflows = list_workflows(state).await.unwrap();
+        let workflows = list_workflows(state, None).await.unwrap();
         assert_eq!(workflows.len(), 1);
         let wf = &workflows[0];
         assert!(wf.id.is_some());
@@ -578,7 +591,7 @@ mod tests {
                 .unwrap();
         }
 
-        let workflows = list_workflows(state).await.unwrap();
+        let workflows = list_workflows(state, None).await.unwrap();
         assert_eq!(workflows.len(), 2);
         let names: Vec<&str> = workflows.iter().map(|w| w.name.as_str()).collect();
         assert!(names.contains(&"WF One"));
@@ -598,7 +611,14 @@ mod tests {
     async fn get_pipeline_summary_no_project_returns_error() {
         let app = build_app_without_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let result = get_pipeline_summary(state).await;
+        let result = get_pipeline_summary(
+            state,
+            crate::events::ProjectScope {
+                connection_id: "missing".into(),
+                project_id: "a".into(),
+            },
+        )
+        .await;
         assert!(result.is_err());
         assert!(result.unwrap_err().message.contains("No project selected"));
     }

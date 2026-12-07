@@ -1,14 +1,7 @@
-import { useEffect, useCallback } from "react";
-import {
-  events,
-  type Step,
-  type StepChangedEvent,
-} from "../bindings";
+import { useRetainedEventListener } from "./useRetainedEventListener";
+import { isSelectedProject } from "../stores/projectSelection";
+import { type Step } from "../bindings";
 import { removeStepFromQueryCache, upsertStepInQueryCache } from "../query";
-import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
 
 /** Options for the step change listener hook */
 interface UseStepChangeListenerOptions {
@@ -36,26 +29,26 @@ export function useStepChangeListener(
   options: UseStepChangeListenerOptions = {}
 ) {
   const { enabled = true, onCreated, onUpdated, onDeleted } = options;
-  const projectScopeGeneration = useProjectScopeGeneration();
 
-  const handleStepChanged = useCallback(
-    (event: { payload: StepChangedEvent }) => {
-      if (projectScopeGeneration !== getProjectScopeGeneration()) return;
+  useRetainedEventListener(
+    "stepChangedEvent",
+    (payload) => {
+      const { scope } = payload;
 
-      const { step_id, change_type, step, includes_transitions } =
-        event.payload;
+      const { step_id, change_type, step, includes_transitions } = payload;
 
       console.debug(
         `[StepChangeListener] Received ${change_type} event for step ${step_id.slice(0, 6)}`
       );
 
       if (change_type === "Deleted") {
-        removeStepFromQueryCache(step_id, projectScopeGeneration);
-        onDeleted?.(step_id);
+        removeStepFromQueryCache(step_id, scope);
+        if (isSelectedProject(scope)) onDeleted?.(step_id);
       } else if (step) {
-        upsertStepInQueryCache(step, projectScopeGeneration, {
+        upsertStepInQueryCache(step, scope, {
           includesTransitions: includes_transitions,
         });
+        if (!isSelectedProject(scope)) return;
         if (change_type === "Created") {
           onCreated?.(step);
         } else {
@@ -63,18 +56,6 @@ export function useStepChangeListener(
         }
       }
     },
-    [onCreated, onUpdated, onDeleted, projectScopeGeneration]
+    enabled
   );
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    const unlistenPromise = events.stepChangedEvent.listen(handleStepChanged);
-
-    return () => {
-      unlistenPromise.then((unlisten) => unlisten());
-    };
-  }, [enabled, handleStepChanged]);
 }

@@ -2,9 +2,9 @@ import { useQuery } from "@tanstack/react-query";
 import { commands, type GateDraft, type JsonValue } from "../bindings";
 import { errorMessage, queryClient, queryKeys, unwrapCommand } from "../query";
 import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+  getSelectedProjectScope,
+  useSelectedProjectScope,
+} from "../stores/projectSelection";
 
 /**
  * The draft of a waiting human_input execution as Sacrum reports it; null
@@ -16,7 +16,7 @@ export function useHumanInputDraft(
   executionId: string | null | undefined,
   draftUpdatedAt?: string | null
 ) {
-  const generation = useProjectScopeGeneration();
+  const generation = useSelectedProjectScope();
   // The app-wide client, so gate surfaces render outside a provider too.
   const query = useQuery(
     {
@@ -44,7 +44,7 @@ export function useHumanInputDraft(
 function refreshDraftQueries(executionId: string): void {
   void queryClient.invalidateQueries({
     queryKey: queryKeys.humanInputDrafts.byExecution(
-      getProjectScopeGeneration(),
+      getSelectedProjectScope(),
       executionId
     ),
   });

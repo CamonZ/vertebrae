@@ -1,3 +1,4 @@
+import { testProjectScope } from "../../test/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import {
@@ -13,7 +14,6 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact } from "../../bindings";
 import { queryKeys } from "../../query";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
 import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { usePanelFocusStore } from "../../stores/panelFocusStore";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
@@ -263,8 +263,9 @@ describe("artifact links in the shared inspector", () => {
   ] as const)(
     "resolves a chat or ticket open from $source (current: $currentProject, invalidated: $invalidated)",
     async ({ source, currentProject, invalidated, cached }) => {
-      const generation = getProjectScopeGeneration();
-      const scope = currentProject ? generation : generation - 1;
+      const scope = currentProject
+        ? testProjectScope
+        : { ...testProjectScope, project_id: "other-project" };
       const keys = queryKeys.artifacts;
       const key =
         source === "ticket"
@@ -303,9 +304,8 @@ describe("artifact links in the shared inspector", () => {
   );
 
   it("refreshes the open preview after inspector invalidation", async () => {
-    const generation = getProjectScopeGeneration();
     const keys = queryKeys.artifacts;
-    client.setQueryData(keys.presentations(generation), [report]);
+    client.setQueryData(keys.presentations(testProjectScope), [report]);
     vi.mocked(invoke).mockImplementation(async (command) =>
       command === "find_artifact_presentation"
         ? { ...report, body: "# Updated preview" }
@@ -323,7 +323,7 @@ describe("artifact links in the shared inspector", () => {
     );
 
     await act(() =>
-      client.invalidateQueries({ queryKey: keys.inspector(generation, first) })
+      client.invalidateQueries({ queryKey: keys.inspector(testProjectScope, first) })
     );
 
     expect(
@@ -333,7 +333,7 @@ describe("artifact links in the shared inspector", () => {
       vi.mocked(invoke).mock.calls.filter(
         ([command]) => command === "find_artifact_presentation"
       )
-    ).toEqual([["find_artifact_presentation", { artifactId: first }]]);
+    ).toEqual([["find_artifact_presentation", { artifactId: first, scope: testProjectScope }]]);
   });
 
   it("keeps the ticket and conversation accessible when an artifact is missing", async () => {
@@ -376,13 +376,13 @@ describe("artifact links in the shared inspector", () => {
     await user.click(link(first));
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("find_artifact_presentation", {
-        artifactId: first,
+        artifactId: first, scope: testProjectScope,
       })
     );
     await user.click(link(second));
     await waitFor(() =>
       expect(invoke).toHaveBeenCalledWith("find_artifact_presentation", {
-        artifactId: second,
+        artifactId: second, scope: testProjectScope,
       })
     );
     b.resolve(payload);

@@ -1116,11 +1116,15 @@ pub(crate) struct CatalogEntryChanged {
 pub(crate) async fn apply_change<R: tauri::Runtime>(
     state: &AppState,
     app: &tauri::AppHandle<R>,
+    connection_id: &str,
     change: CatalogChange,
 ) -> Result<Option<CatalogEntryChanged>, CommandError> {
     let Some(access) = CatalogAccess::open(state).await? else {
         return Ok(None);
     };
+    if access.client.connection_identity() != connection_id {
+        return Ok(None);
+    }
     let Some(project) = change_scope(
         &change,
         &access.machine,

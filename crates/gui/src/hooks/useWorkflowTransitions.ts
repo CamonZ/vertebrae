@@ -1,21 +1,29 @@
+import { readListSnapshot } from "../query/listSnapshot";
 import { useQuery } from "@tanstack/react-query";
 import type { WorkflowTransition } from "../bindings";
 import { commands } from "../bindings";
 import { errorMessage, queryKeys, unwrapCommand } from "../query";
-import { useProjectScopeGeneration } from "../stores/projectScopedStores";
+import { useSelectedProjectScope } from "../stores/projectSelection";
 import { useWorkflows } from "./useWorkflows";
 
 export function useWorkflowTransitions() {
-  const generation = useProjectScopeGeneration();
+  const generation = useSelectedProjectScope();
+  const queryKey = queryKeys.workflowTransitions.list(generation);
   const query = useQuery({
-    queryKey: queryKeys.workflowTransitions.list(generation),
-    queryFn: () => unwrapCommand(commands.listWorkflowTransitions()),
+    queryKey,
+    queryFn: ({ signal }) =>
+      readListSnapshot(queryKey, signal, () =>
+        unwrapCommand(commands.listWorkflowTransitions(generation))
+      ),
   });
 
   // Workflow names are canonical Workflow query data. The transition payload's
   // denormalized names are retained only for transport compatibility.
-  const { workflows, isLoading: workflowsLoading, error: workflowsError } =
-    useWorkflows();
+  const {
+    workflows,
+    isLoading: workflowsLoading,
+    error: workflowsError,
+  } = useWorkflows();
   const workflowNames = new Map(
     workflows.map((workflow) => [workflow.id, workflow.name])
   );

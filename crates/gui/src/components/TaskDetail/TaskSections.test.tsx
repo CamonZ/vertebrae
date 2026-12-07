@@ -1,3 +1,4 @@
+import { testProjectScope } from "../../test/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -40,6 +41,7 @@ function createSection(overrides: Partial<Section> & { type: SectionType; conten
 
 describe("TaskSections", () => {
   const defaultProps = {
+    scope: testProjectScope,
     sections: [] as Section[],
     taskId: "task-123",
   };
@@ -170,7 +172,7 @@ describe("TaskSections", () => {
       // Done step has title "Mark as not done", pending has "Mark as done"
       const doneButton = screen.getByTitle("Mark as not done");
       const pendingButton = screen.getByTitle("Mark as done");
-      
+
       // Done button should contain SVG checkmark
       expect(doneButton.querySelector("svg")).toBeInTheDocument();
       // Pending button should show number
@@ -193,7 +195,11 @@ describe("TaskSections", () => {
       const checkboxButton = screen.getByTitle("Mark as done");
       await userEvent.click(checkboxButton);
 
-      expect(bindings.commands.toggleChecklistItemDone).toHaveBeenCalledWith("task-123", 0);
+      expect(bindings.commands.toggleChecklistItemDone).toHaveBeenCalledWith(
+        testProjectScope,
+        "task-123",
+        0
+      );
     });
   });
 
@@ -252,6 +258,7 @@ describe("TaskSections", () => {
 
       await waitFor(() => {
         expect(bindings.commands.editSection).toHaveBeenCalledWith(
+          testProjectScope,
           "task-123",
           "checklist_item",
           0,
@@ -281,6 +288,7 @@ describe("TaskSections", () => {
       await userEvent.click(screen.getByRole("button", { name: /delete/i }));
 
       expect(bindings.commands.removeSection).toHaveBeenCalledWith(
+        testProjectScope,
         "task-123",
         "checklist_item",
         0
@@ -319,6 +327,7 @@ describe("TaskSections", () => {
 
         await waitFor(() => {
           expect(bindings.commands.addSection).toHaveBeenCalledWith(
+            testProjectScope,
             "task-123",
             "checklist_item",
             "New item"
@@ -351,7 +360,8 @@ describe("TaskSections", () => {
         expect(query.updateTaskSectionsInQueryCache).toHaveBeenCalledWith(
           "task-123",
           updatedSection,
-          "upsert"
+          "upsert",
+          testProjectScope
         );
       });
     });

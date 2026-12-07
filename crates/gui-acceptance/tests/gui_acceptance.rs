@@ -113,7 +113,8 @@ pub struct GuiWorld {
     /// Slugified scenario name, used to namespace mock fixtures.
     pub scenario_slug: String,
 
-    /// Output dir for mock-claude fixtures (matches MOCK_OUTPUT_DIR env).
+    pub stream_fixture: Option<PathBuf>,
+    /// Output dir for mock provider fixtures (matches MOCK_OUTPUT_DIR env).
     pub mock_output_dir: PathBuf,
 
     pub standalone_home: Option<PathBuf>,
@@ -171,6 +172,7 @@ impl GuiWorld {
             daemon_name: None,
             feature_slug: String::new(),
             scenario_slug: String::new(),
+            stream_fixture: None,
             mock_output_dir: PathBuf::from(
                 std::env::var("MOCK_OUTPUT_DIR").unwrap_or_else(|_| "/mocks".to_string()),
             ),
@@ -560,8 +562,7 @@ async fn main() {
             Box::pin(async move {
                 world.scenario_timing =
                     Some(gui_acceptance::Timing::new("scenario", &scenario_name));
-                let _ = std::fs::remove_file(gui_acceptance::MOCK_CHAT_RESPONSE_FILE);
-                let _ = std::fs::remove_file(gui_acceptance::MOCK_CHAT_TURN_FIXTURE_FILE);
+                gui_acceptance::clear_mock_chat_fixtures();
                 let _ = std::fs::remove_dir_all(gui_acceptance::HARNESS_CAPTURE_DIR);
                 world.feature_slug = slugify(&feature_name);
                 world.scenario_slug = slugify(&scenario_name);
@@ -589,8 +590,7 @@ async fn main() {
                 .map(|w| w.scenario_name.clone())
                 .unwrap_or_else(|| scenario.name.clone());
             Box::pin(async move {
-                let _ = std::fs::remove_file(gui_acceptance::MOCK_CHAT_RESPONSE_FILE);
-                let _ = std::fs::remove_file(gui_acceptance::MOCK_CHAT_TURN_FIXTURE_FILE);
+                gui_acceptance::clear_mock_chat_fixtures();
                 let _cleanup_timing = gui_acceptance::Timing::new("cleanup", &scenario_name);
                 if prefix == "F" {
                     // Covers every step and before-hook failure, including assertions

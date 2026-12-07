@@ -209,13 +209,13 @@ describe("LocalChatMiniPanel run rows", () => {
     expect(within(region).getByText("waiting")).toBeInTheDocument();
   });
 
-  it("does not request runs for another project or without a run handler", () => {
+  it("requests the displayed project’s runs only when a run handler is present", () => {
     renderPanel({
       sessionGroups: [{ ...project, isCurrentProject: false }],
     });
+    expect(mocks.enabled.at(-1)).toBe(true);
     renderPanel({ onSelectRun: undefined });
-
-    expect(mocks.enabled.every((enabled) => !enabled)).toBe(true);
+    expect(mocks.enabled.at(-1)).toBe(false);
   });
 
   it("offers completed history when only completed runs match", () => {

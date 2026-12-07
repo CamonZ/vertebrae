@@ -156,7 +156,7 @@ async fn click_project_entry(world: &mut GuiWorld, slug: &str) {
     element
         .click()
         .await
-        .unwrap_or_else(|_| panic!("failed to click element with test id '{}'", test_id));
+        .unwrap_or_else(|err| panic!("failed to click element with test id '{}': {err}", test_id));
 
     gui_acceptance::wait_for_js(&client, "selected project and closed switcher",
         "return document.querySelector('[data-testid=\"sidebar-project-avatar\"]')?.getAttribute('aria-label') === 'Switch project · ' + arguments[0] && !document.querySelector('[data-testid=\"sidebar-project-switcher\"]');",
@@ -170,6 +170,53 @@ async fn click_project_entry(world: &mut GuiWorld, slug: &str) {
 async fn switch_to_second_project(world: &mut GuiWorld) {
     let slug = second_project_slug(world);
     click_project_entry(world, &slug).await;
+}
+
+#[then("the second project is selected")]
+async fn second_project_selected(world: &mut GuiWorld) {
+    let client = world.webdriver.as_ref().unwrap().lock().await;
+    gui_acceptance::wait_for_js(&client, "restored second project",
+        "return document.querySelector('[data-testid=sidebar-project-avatar]')?.getAttribute('aria-label') === 'Switch project · ' + arguments[0];",
+        vec![second_project_slug(world).into()], std::time::Duration::from_secs(10)).await;
+}
+
+#[when("I return to the primary project")]
+async fn return_to_primary_project(world: &mut GuiWorld) {
+    click_project_entry(world, &active_project_slug(world)).await;
+}
+
+#[when("I mark the current webview")]
+async fn mark_current_webview(world: &mut GuiWorld) {
+    let client = world.webdriver.as_ref().unwrap().lock().await;
+    client
+        .execute("window.__acceptanceProjectSwitch = true;", vec![])
+        .await
+        .unwrap();
+}
+
+#[then("the marked webview is still open")]
+async fn assert_same_webview(world: &mut GuiWorld) {
+    let client = world.webdriver.as_ref().unwrap().lock().await;
+    let marked = client
+        .execute("return window.__acceptanceProjectSwitch === true;", vec![])
+        .await
+        .unwrap();
+    assert_eq!(marked, true, "project selection reloaded the webview");
+}
+
+#[when(expr = "I create a task {string} in the second project")]
+async fn create_second_project_task(world: &mut GuiWorld, title: String) {
+    let config =
+        vertebrae_sacrum_client::SacrumConfig::load_for_project(&second_project_slug(world))
+            .unwrap();
+    let previous = world.env.insert("VTB_PROJECT_ID".into(), config.project_id);
+    world.run_vtb(&["add", &title]).await;
+    world.env.insert("VTB_PROJECT_ID".into(), previous.unwrap());
+    assert_eq!(
+        world.last_exit_code, 0,
+        "second project task creation failed: {}",
+        world.last_stderr
+    );
 }
 
 #[when("I click the active project entry")]
@@ -477,4 +524,42 @@ async fn local_chat_history_drawer_shows_project(
     world
         .screenshot(&client, "after-assert-local-chat-project-group")
         .await;
+}
+
+#[when("I configure a gate chat reply that pauses between chunks")]
+async fn configure_paused_gate_chat(_world: &mut GuiWorld) {
+    std::fs::write(
+        gui_acceptance::MOCK_CHAT_TURN_FIXTURE_FILE,
+        r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Beginning primary review "}}
+{"mock_wait_for_release":"reply"}
+{"type":"content_block_delta","delta":{"type":"text_delta","text":"and finishing it"}}
+{"type":"assistant","message":{"role":"assistant","model":"claude-sonnet-4","content":[{"type":"text","text":"Beginning primary review and finishing it"}]}}
+{"type":"result","subtype":"success","result":"done"}
+"#,
+    )
+    .expect("install the split gate chat reply");
+}
+
+#[when("I select the primary project in the conversation browser")]
+async fn select_primary_history(world: &mut GuiWorld) {
+    let slug = active_project_slug(world);
+    let wd = world
+        .webdriver
+        .as_ref()
+        .expect("WebDriver initialized")
+        .clone();
+    let client = wd.lock().await;
+    gui_acceptance::click_when_ready(
+        &client,
+        Locator::XPath(&format!(
+            "//*[@data-mini-project-select and @title='{slug}']"
+        )),
+        "primary project conversation history",
+    )
+    .await;
+}
+
+#[when("I release the gate chat reply")]
+async fn release_gate_chat(_world: &mut GuiWorld) {
+    std::fs::write(gui_acceptance::mock_chat_release_file(), "").expect("release gate chat");
 }

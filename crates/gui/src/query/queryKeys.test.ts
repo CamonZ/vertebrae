@@ -2,6 +2,9 @@ import { describe, expect, it } from "vitest";
 import type { TaskFilterOptions } from "../bindings";
 import { normalizeTaskFilter, queryKeys } from "./queryKeys";
 
+const scope = { connection_id: "account", project_id: "project-a" };
+const project = ["project", "account", "project-a"];
+
 describe("queryKeys", () => {
   it("canonicalizes null and all-null task filters", () => {
     const emptyFilter: TaskFilterOptions = {
@@ -17,8 +20,8 @@ describe("queryKeys", () => {
 
     expect(normalizeTaskFilter(undefined)).toBeNull();
     expect(normalizeTaskFilter(emptyFilter)).toBeNull();
-    expect(queryKeys.tasks.list(3, emptyFilter)).toEqual(
-      queryKeys.tasks.list(3, null)
+    expect(queryKeys.tasks.list(scope, emptyFilter)).toEqual(
+      queryKeys.tasks.list(scope, null)
     );
   });
 
@@ -34,8 +37,8 @@ describe("queryKeys", () => {
       step_id: null,
     };
 
-    expect(queryKeys.tasks.list(3, filter)).not.toEqual(
-      queryKeys.tasks.list(3, null)
+    expect(queryKeys.tasks.list(scope, filter)).not.toEqual(
+      queryKeys.tasks.list(scope, null)
     );
   });
 
@@ -51,26 +54,28 @@ describe("queryKeys", () => {
       step_id: null,
     };
 
-    expect(queryKeys.project(3)).toEqual(["project", 3]);
-    expect(queryKeys.tasks.all(3)).toEqual(["project", 3, "tasks"]);
-    expect(queryKeys.tasks.lists(3)).toEqual(["project", 3, "tasks", "list"]);
-    expect(queryKeys.tasks.list(3, filter)).toEqual([
-      "project",
-      3,
+    expect(queryKeys.connection("account")).toEqual(["project", "account"]);
+    expect(queryKeys.project(scope)).toEqual(project);
+    expect(queryKeys.tasks.all(scope)).toEqual([...project, "tasks"]);
+    expect(queryKeys.tasks.lists(scope)).toEqual([...project, "tasks", "list"]);
+    expect(queryKeys.tasks.list(scope, filter)).toEqual([
+      ...project,
       "tasks",
       "list",
       filter,
     ]);
-    expect(queryKeys.tasks.ready(3)).toEqual(["project", 3, "tasks", "ready"]);
-    expect(queryKeys.tasks.details(3)).toEqual([
-      "project",
-      3,
+    expect(queryKeys.tasks.ready(scope)).toEqual([
+      ...project,
+      "tasks",
+      "ready",
+    ]);
+    expect(queryKeys.tasks.details(scope)).toEqual([
+      ...project,
       "tasks",
       "detail",
     ]);
-    expect(queryKeys.tasks.detail(3, "task-1")).toEqual([
-      "project",
-      3,
+    expect(queryKeys.tasks.detail(scope, "task-1")).toEqual([
+      ...project,
       "tasks",
       "detail",
       "task-1",
@@ -78,22 +83,19 @@ describe("queryKeys", () => {
   });
 
   it("builds project-scoped workflow keys", () => {
-    expect(queryKeys.workflows.all(7)).toEqual(["project", 7, "workflows"]);
-    expect(queryKeys.workflows.list(7)).toEqual([
-      "project",
-      7,
+    expect(queryKeys.workflows.all(scope)).toEqual([...project, "workflows"]);
+    expect(queryKeys.workflows.list(scope)).toEqual([
+      ...project,
       "workflows",
       "list",
     ]);
-    expect(queryKeys.workflows.details(7)).toEqual([
-      "project",
-      7,
+    expect(queryKeys.workflows.details(scope)).toEqual([
+      ...project,
       "workflows",
       "detail",
     ]);
-    expect(queryKeys.workflows.detail(7, "workflow-1")).toEqual([
-      "project",
-      7,
+    expect(queryKeys.workflows.detail(scope, "workflow-1")).toEqual([
+      ...project,
       "workflows",
       "detail",
       "workflow-1",
@@ -101,16 +103,14 @@ describe("queryKeys", () => {
   });
 
   it("builds project- and task-scoped artifact keys", () => {
-    expect(queryKeys.artifacts.all(6)).toEqual(["project", 6, "artifacts"]);
-    expect(queryKeys.artifacts.project(6)).toEqual([
-      "project",
-      6,
+    expect(queryKeys.artifacts.all(scope)).toEqual([...project, "artifacts"]);
+    expect(queryKeys.artifacts.project(scope)).toEqual([
+      ...project,
       "artifacts",
       "project",
     ]);
-    expect(queryKeys.artifacts.task(6, "task-1")).toEqual([
-      "project",
-      6,
+    expect(queryKeys.artifacts.task(scope, "task-1")).toEqual([
+      ...project,
       "artifacts",
       "task",
       "task-1",
@@ -118,17 +118,15 @@ describe("queryKeys", () => {
   });
 
   it("builds project-scoped execution keys", () => {
-    expect(queryKeys.executions.all(5)).toEqual(["project", 5, "executions"]);
-    expect(queryKeys.executions.byTask(5, "task-1")).toEqual([
-      "project",
-      5,
+    expect(queryKeys.executions.all(scope)).toEqual([...project, "executions"]);
+    expect(queryKeys.executions.byTask(scope, "task-1")).toEqual([
+      ...project,
       "executions",
       "byTask",
       "task-1",
     ]);
-    expect(queryKeys.executions.byRun(5, "run-1")).toEqual([
-      "project",
-      5,
+    expect(queryKeys.executions.byRun(scope, "run-1")).toEqual([
+      ...project,
       "executions",
       "byRun",
       "run-1",
@@ -136,22 +134,19 @@ describe("queryKeys", () => {
   });
 
   it("builds project-scoped step and workflow transition keys", () => {
-    expect(queryKeys.steps.byId(4, "step-1")).toEqual([
-      "project",
-      4,
+    expect(queryKeys.steps.byId(scope, "step-1")).toEqual([
+      ...project,
       "steps",
       "byId",
       "step-1",
     ]);
-    expect(queryKeys.workflowTransitions.list(4)).toEqual([
-      "project",
-      4,
+    expect(queryKeys.workflowTransitions.list(scope)).toEqual([
+      ...project,
       "workflowTransitions",
       "list",
     ]);
-    expect(queryKeys.pipelineSummary(4)).toEqual([
-      "project",
-      4,
+    expect(queryKeys.pipelineSummary(scope)).toEqual([
+      ...project,
       "pipelineSummary",
     ]);
   });

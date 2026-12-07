@@ -1,3 +1,8 @@
+import {
+  getConnectionGeneration,
+  useConnectionGeneration,
+  listenUntilDisposed,
+} from "../stores/projectSelection";
 import { useState, useEffect } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { commands } from "../bindings";
@@ -14,30 +19,38 @@ export type WebSocketStatus =
  * Fetches initial status on mount and updates on state change events.
  */
 export function useWebSocketStatus(): WebSocketStatus {
-  const [status, setStatus] = useState<WebSocketStatus>("disconnected");
-
+  const connection = useConnectionGeneration();
+  const [snapshot, setSnapshot] = useState<{
+    connection: number;
+    status: WebSocketStatus;
+  }>();
   useEffect(() => {
-    // Fetch initial status on mount
-    commands.getWebsocketStatus().then((result) => {
-      if (result.status === "ok") {
-        const initialStatus = result.data as WebSocketStatus;
-        console.debug(`[WebSocket] Initial status: ${initialStatus}`);
-        setStatus(initialStatus);
-      }
-    });
-
-    // Listen for websocket-state-changed events from the backend
-    const unlistenPromise = listen<string>("websocket-state-changed", (event) => {
-      const newStatus = event.payload as WebSocketStatus;
-      console.debug(`[WebSocket] Status changed: ${newStatus}`);
-      setStatus(newStatus);
-    });
-
-    // Cleanup on unmount
-    return () => {
-      unlistenPromise.then((unlisten) => unlisten());
+    let disposed = false;
+    let receivedEvent = false;
+    const publish = (status: WebSocketStatus) => {
+      if (!disposed && connection === getConnectionGeneration())
+        setSnapshot({ connection, status });
     };
-  }, []);
-
-  return status;
+    const stop = listenUntilDisposed<WebSocketStatus>(
+      {
+        listen: (callback) => listen("websocket-state-changed", callback),
+      },
+      ({ payload }) => {
+        receivedEvent = true;
+        publish(payload);
+      }
+    );
+    void commands
+      .getWebsocketStatus()
+      .then((result) => {
+        if (!receivedEvent && result.status === "ok")
+          publish(result.data as WebSocketStatus);
+      })
+      .catch((error) => console.warn("Could not read WebSocket status", error));
+    return () => {
+      disposed = true;
+      stop();
+    };
+  }, [connection]);
+  return snapshot?.connection === connection ? snapshot.status : "disconnected";
 }

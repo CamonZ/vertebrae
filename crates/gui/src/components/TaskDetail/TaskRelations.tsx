@@ -1,12 +1,17 @@
 "use client";
 
+
+import type { ProjectScope } from "../../bindings";
 import { useState, useEffect, useMemo, useCallback } from "react";
 import { commands } from "../../bindings";
-import { useTasks } from "../../hooks/useTasks";
+import { useQuery } from "@tanstack/react-query";
+import { taskListOptions } from "../../query/taskListOptions";
+import { errorMessage, queryClient } from "../../query";
 import { NavigableReference, ScanIdentifier } from '../shared/EntityId';
 import { Badge } from '../atoms/Badge';
 
 interface TaskRelationsProps {
+  scope: ProjectScope;
   taskId?: string;
   parentId: string | null;
   childrenIds: string[];
@@ -105,26 +110,28 @@ function RelationSection({
 /**
  * Hook to fetch available tasks
  */
-function useAvailableTasks(taskId: string) {
-  const { tasks, isLoading, error } = useTasks();
+function useAvailableTasks(taskId: string, scope: ProjectScope) {
+  const { data: tasks, isLoading, error } = useQuery(taskListOptions(scope), queryClient);
   const availableTasks = useMemo<TaskOption[]>(
-    () => tasks.filter((task) => task.id !== taskId),
+    () => tasks?.filter((task) => task.id !== taskId) ?? [],
     [taskId, tasks]
   );
 
-  return { availableTasks, isLoading, error };
+  return { availableTasks, isLoading, error: error && errorMessage(error) };
 }
 
 /**
  * Parent Picker Component - follows inline edit patterns
  */
 function ParentPicker({
+  scope,
   taskId,
   currentParentId,
   onParentChange,
   onCancel,
   onRemove,
 }: {
+  scope: ProjectScope;
   taskId: string;
   currentParentId: string | null;
   onParentChange: (parentId: string) => void;
@@ -132,7 +139,7 @@ function ParentPicker({
   onRemove: () => void;
 }) {
   const [searchQuery, setSearchQuery] = useState('');
-  const { availableTasks, isLoading, error } = useAvailableTasks(taskId);
+  const { availableTasks, isLoading, error } = useAvailableTasks(taskId, scope);
 
   const filteredTasks = useMemo(() => {
     return availableTasks.filter(
@@ -147,7 +154,7 @@ function ParentPicker({
       <div className="flex items-start gap-2">
         {/* Warning dot indicator */}
         <span className="mt-2.5 h-2 w-2 flex-shrink-0 rounded-full bg-[var(--color-warn)]" />
-        
+
         <div className="flex-1 min-w-0 space-y-2">
           <input
             type="text"
@@ -224,11 +231,13 @@ function ParentPicker({
  * Dependency Picker Component - follows inline edit patterns
  */
 function DependencyPicker({
+  scope,
   taskId,
   currentDependencies,
   onDependenciesChange,
   onCancel,
 }: {
+  scope: ProjectScope;
   taskId: string;
   currentDependencies: string[];
   onDependenciesChange: (dependencyIds: string[]) => void;
@@ -236,7 +245,7 @@ function DependencyPicker({
 }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedDeps, setSelectedDeps] = useState<string[]>(currentDependencies);
-  const { availableTasks, isLoading, error } = useAvailableTasks(taskId);
+  const { availableTasks, isLoading, error } = useAvailableTasks(taskId, scope);
 
   const filteredTasks = useMemo(() => {
     return availableTasks.filter(
@@ -262,7 +271,7 @@ function DependencyPicker({
       <div className="flex items-start gap-2">
         {/* Warning dot indicator */}
         <span className="mt-2.5 h-2 w-2 flex-shrink-0 rounded-full bg-[var(--color-warn)]" />
-        
+
         <div className="flex-1 min-w-0 space-y-2">
           <input
             type="text"
@@ -346,6 +355,7 @@ function DependencyPicker({
  * Includes editing UI for parent and dependencies following inline edit patterns.
  */
 export function TaskRelations({
+  scope,
   taskId,
   parentId,
   childrenIds,
@@ -359,26 +369,35 @@ export function TaskRelations({
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleParentChange = useCallback(async (newParentId: string) => {
-    if (!taskId) return;
+  const handleParentChange = useCallback(
+    async (newParentId: string) => {
+      if (!taskId) return;
 
-    setIsSaving(true);
-    setError(null);
+      setIsSaving(true);
+      setError(null);
 
-    try {
-      const result = await commands.setParent(taskId, newParentId);
-      if (result.status === 'error') {
-        setError(result.error.message);
-        return;
+      try {
+        const result = await commands.setParent(
+          scope,
+          taskId,
+          newParentId
+        );
+        if (result.status === "error") {
+          setError(result.error.message);
+          return;
+        }
+        setIsEditingParent(false);
+        onRelationshipChange?.();
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to update parent"
+        );
+      } finally {
+        setIsSaving(false);
       }
-      setIsEditingParent(false);
-      onRelationshipChange?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update parent');
-    } finally {
-      setIsSaving(false);
-    }
-  }, [taskId, onRelationshipChange]);
+    },
+    [scope, taskId, onRelationshipChange]
+  );
 
   const handleRemoveParent = useCallback(async () => {
     if (!taskId) return;
@@ -387,42 +406,54 @@ export function TaskRelations({
     setError(null);
 
     try {
-      const result = await commands.removeParent(taskId);
-      if (result.status === 'error') {
+      const result = await commands.removeParent(
+        scope,
+        taskId
+      );
+      if (result.status === "error") {
         setError(result.error.message);
         return;
       }
       setIsEditingParent(false);
       onRelationshipChange?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to remove parent');
+      setError(err instanceof Error ? err.message : "Failed to remove parent");
     } finally {
       setIsSaving(false);
     }
-  }, [taskId, onRelationshipChange]);
+  }, [scope, taskId, onRelationshipChange]);
 
-  const handleDependenciesChange = useCallback(async (newDependencyIds: string[]) => {
-    if (!taskId) return;
+  const handleDependenciesChange = useCallback(
+    async (newDependencyIds: string[]) => {
+      if (!taskId) return;
 
-    setIsSaving(true);
-    setError(null);
+      setIsSaving(true);
+      setError(null);
 
-    try {
-      const result = await commands.syncDependencies(taskId, newDependencyIds);
-      if (result.status === 'error') {
-        setError(result.error.message);
+      try {
+        const result = await commands.syncDependencies(
+          scope,
+          taskId,
+          newDependencyIds
+        );
+        if (result.status === "error") {
+          setError(result.error.message);
+          setIsSaving(false);
+          return;
+        }
+
+        setIsEditingDeps(false);
+        onRelationshipChange?.();
+      } catch (err) {
+        setError(
+          err instanceof Error ? err.message : "Failed to update dependencies"
+        );
+      } finally {
         setIsSaving(false);
-        return;
       }
-
-      setIsEditingDeps(false);
-      onRelationshipChange?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : 'Failed to update dependencies');
-    } finally {
-      setIsSaving(false);
-    }
-  }, [taskId, onRelationshipChange]);
+    },
+    [scope, taskId, onRelationshipChange]
+  );
 
   // Handle keyboard escape
   useEffect(() => {
@@ -432,7 +463,7 @@ export function TaskRelations({
         if (isEditingDeps) setIsEditingDeps(false);
       }
     };
-    
+
     if (isEditingParent || isEditingDeps) {
       document.addEventListener('keydown', handleKeyDown);
       return () => document.removeEventListener('keydown', handleKeyDown);
@@ -464,6 +495,7 @@ export function TaskRelations({
 
         {isEditingParent ? (
           <ParentPicker
+            scope={scope}
             taskId={taskId}
             currentParentId={parentId}
             onParentChange={handleParentChange}
@@ -510,6 +542,7 @@ export function TaskRelations({
 
         {isEditingDeps ? (
           <DependencyPicker
+            scope={scope}
             taskId={taskId}
             currentDependencies={dependsOnIds}
             onDependenciesChange={handleDependenciesChange}

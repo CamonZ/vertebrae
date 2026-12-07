@@ -5,7 +5,7 @@ import { useChatStore } from "../stores/chatStore";
 import {
   isCurrentProjectScopeGeneration,
   useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+} from "../stores/projectSelection";
 
 interface CatalogEntryChanged {
   sessionId: string;

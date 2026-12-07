@@ -1,14 +1,11 @@
-import { useEffect } from "react";
+import { useRetainedEventListener } from "./useRetainedEventListener";
+import { isSelectedProject } from "../stores/projectSelection";
+import { updateRetainedLogs } from "../stores/sessionLogStore";
 import {
-  events,
   type SessionLogCreatedEvent,
   type SessionLogUpdatedEvent,
 } from "../bindings";
 import { useSessionLogStore } from "../stores";
-import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
 
 /** Options for the session log change listener hook */
 interface UseSessionLogChangeListenerOptions {
@@ -28,42 +25,37 @@ export function useSessionLogChangeListener(
   options: UseSessionLogChangeListenerOptions = {}
 ) {
   const { enabled = true } = options;
-  const projectScopeGeneration = useProjectScopeGeneration();
-
-  useEffect(() => {
-    if (!enabled) {
+  const enqueue = (
+    operation: "append" | "upsert",
+    payload: SessionLogCreatedEvent | SessionLogUpdatedEvent
+  ) => {
+    const { step_execution_id, session_log } = payload;
+    if (!session_log) return;
+    const { scope } = payload;
+    if (!isSelectedProject(scope)) {
+      updateRetainedLogs(scope, {
+        executionId: step_execution_id,
+        operation,
+        log: session_log,
+      });
       return;
     }
+    const store = useSessionLogStore.getState();
+    if (operation === "append") {
+      store.appendLog(step_execution_id, session_log);
+    } else {
+      store.upsertLog(step_execution_id, session_log);
+    }
+  };
 
-    let disposed = false;
-    const isCurrentScope = () =>
-      !disposed && projectScopeGeneration === getProjectScopeGeneration();
-
-    const enqueue = (
-      operation: "append" | "upsert",
-      event: { payload: SessionLogCreatedEvent | SessionLogUpdatedEvent }
-    ) => {
-      if (!isCurrentScope()) return;
-      const { step_execution_id, session_log } = event.payload;
-      if (!session_log) return;
-      const store = useSessionLogStore.getState();
-      if (operation === "append") {
-        store.appendLog(step_execution_id, session_log);
-      } else {
-        store.upsertLog(step_execution_id, session_log);
-      }
-    };
-
-    const unlistenCreatedPromise = events.sessionLogCreatedEvent.listen(
-      (event) => enqueue("append", event)
-    );
-    const unlistenUpdatedPromise = events.sessionLogUpdatedEvent.listen(
-      (event) => enqueue("upsert", event)
-    );
-    return () => {
-      disposed = true;
-      void unlistenCreatedPromise.then((unlisten) => unlisten());
-      void unlistenUpdatedPromise.then((unlisten) => unlisten());
-    };
-  }, [enabled, projectScopeGeneration]);
+  useRetainedEventListener(
+    "sessionLogCreatedEvent",
+    (payload) => enqueue("append", payload),
+    enabled
+  );
+  useRetainedEventListener(
+    "sessionLogUpdatedEvent",
+    (payload) => enqueue("upsert", payload),
+    enabled
+  );
 }

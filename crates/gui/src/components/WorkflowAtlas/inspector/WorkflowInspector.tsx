@@ -1,3 +1,7 @@
+import {
+  requireProjectScope,
+  useSelectedProjectScope,
+} from "../../../stores/projectSelection";
 import { AcpStepProviderFields } from "./AcpStepProviderFields";
 import { STEP_HARNESS_LABELS } from "./stepHarnessOptions";
 /* ──────────────────────────────────────────────────────────────────
@@ -65,6 +69,7 @@ export function WorkflowInspector({
   onClose,
   onHoverEdge,
 }: WorkflowInspectorProps) {
+  const scope = useSelectedProjectScope();
   const wfById = useMemo(() => {
     const m = new Map<string, AtlasWorkflow>();
     model.workflows.forEach((w) => m.set(w.id, w));
@@ -172,30 +177,33 @@ export function WorkflowInspector({
     setAddError(null);
     try {
       const created = await unwrapCommand(
-        commands.createStep({
-          workflow_id: wf.id,
-          name: newName.trim(),
-          goal: null,
-          config:
-            newType === "structured_inference"
-              ? structuredConfig
-              : acp
-                ? {
-                    agent_config: {
-                      provider: acpProvider.trim(),
-                      model: acpModel.trim() || null,
-                    },
-                  }
-                : newType === "llm_inference" ||
-                    newType === "route" ||
-                    newType === "wait_children"
-                  ? {}
-                  : null,
-          order: wf.stepIds.length,
-          transitions_to: transition ? [transition] : [],
-          step_type: newType,
-          harness: newHarness,
-        })
+        commands.createStep(
+          {
+            workflow_id: wf.id,
+            name: newName.trim(),
+            goal: null,
+            config:
+              newType === "structured_inference"
+                ? structuredConfig
+                : acp
+                  ? {
+                      agent_config: {
+                        provider: acpProvider.trim(),
+                        model: acpModel.trim() || null,
+                      },
+                    }
+                  : newType === "llm_inference" ||
+                      newType === "route" ||
+                      newType === "wait_children"
+                    ? {}
+                    : null,
+            order: wf.stepIds.length,
+            transitions_to: transition ? [transition] : [],
+            step_type: newType,
+            harness: newHarness,
+          },
+          requireProjectScope(scope)
+        )
       );
       setNewName("");
       setNewTransition("");
@@ -219,7 +227,7 @@ export function WorkflowInspector({
     setFactoryError(null);
     try {
       await unwrapCommand(
-        commands.updateWorkflow({
+        commands.updateWorkflow(requireProjectScope(scope), {
           workflow_id: wf.id,
           name: null,
           description: null,

@@ -1,3 +1,5 @@
+import { queryKeys } from "../../query/queryKeys";
+import { testProjectScope } from "../../test/projectScope";
 import type { ReactNode } from "react";
 import { useChatStore } from "../../stores/chatStore";
 import { ChatSessionContext } from "../thread/toolChange/ChatSessionContext";
@@ -127,6 +129,26 @@ it.each(["dark", "light"])(
   }
 );
 
+it("saves a background conversation's diagram in the project that owns the chat", async () => {
+  const owner = { ...testProjectScope, project_id: "background" };
+  queryClient.setQueryData(queryKeys.currentProject(owner), {
+    path: "/projects/background",
+  });
+  useChatStore.setState(({ sessions }) => ({
+    sessions: {
+      ...sessions,
+      [sessionId]: {
+        ...sessions[sessionId],
+        projectPath: "/projects/background",
+      },
+    },
+  }));
+  render(<MarkdownContent text={fence()} />);
+  fireEvent.click(screen.getByRole("button", { name: "Save as artifact" }));
+  await screen.findByText("Saved artifact");
+  expect(save).toHaveBeenCalledExactlyOnceWith(source, ticketId, owner);
+});
+
 it("saves the original source once and renders the saved artifact link", async () => {
   let resolve!: (value: unknown) => void;
   save.mockReturnValue(
@@ -137,7 +159,11 @@ it("saves the original source once and renders the saved artifact link", async (
   render(<MarkdownContent text={fence()} />);
   fireEvent.click(screen.getByRole("button", { name: "Save as artifact" }));
   expect(screen.getByRole("button", { name: "Saving…" })).toBeDisabled();
-  expect(save).toHaveBeenCalledExactlyOnceWith(source, ticketId);
+  expect(save).toHaveBeenCalledExactlyOnceWith(
+    source,
+    ticketId,
+    testProjectScope
+  );
   await act(async () => resolve({ status: "ok", data: artifact }));
   expect(
     screen.getByRole("link", { name: `Open artifact ${artifact.id}` })
@@ -237,7 +263,8 @@ it("resets a saved link when the conversation ticket changes", async () => {
   fireEvent.click(screen.getByRole("button", { name: "Save as artifact" }));
   expect(save).toHaveBeenLastCalledWith(
     source,
-    "a001bc77-964a-4106-9ced-3ee95b5b77f7"
+    "a001bc77-964a-4106-9ced-3ee95b5b77f7",
+    testProjectScope
   );
 });
 

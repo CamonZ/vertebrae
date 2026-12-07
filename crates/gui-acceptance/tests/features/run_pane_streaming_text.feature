@@ -24,9 +24,11 @@ Feature: Run panes stream assistant text and report usage
       | workflow | Claude Streaming Workflow |
     And I start the task workflow via the CLI
     And I open the created task's run in the chat
+    And I release the first text from the streaming mock
     Then the only assistant message should read "stream-alpha" within 30 seconds
     And the GUI should not show "stream-beta" within 1 seconds
-    When I wait up to 30 seconds for the task to have a completed execution
+    When I release the remaining text from the streaming mock
+    And I wait up to 30 seconds for the task to have a completed execution
     Then the conversation should show "stream-alpha stream-beta stream-gamma" exactly once within 15 seconds
     And the element with test id "run-pane-tokens-raw" should read "120 raw" within 15 seconds
     And the element with test id "run-pane-tokens-cache" should read "300 cache" within 15 seconds
@@ -51,9 +53,11 @@ Feature: Run panes stream assistant text and report usage
       | workflow | Codex Streaming Workflow |
     And I start the task workflow via the CLI
     And I open the created task's run in the chat
+    And I release the first text from the streaming mock
     Then the only assistant message should read "stream-alpha" within 30 seconds
     And the GUI should not show "stream-beta" within 1 seconds
-    When I wait up to 30 seconds for the task to have a completed execution
+    When I release the remaining text from the streaming mock
+    And I wait up to 30 seconds for the task to have a completed execution
     Then the conversation should show "stream-alpha stream-beta stream-gamma" exactly once within 15 seconds
     And the element with test id "run-pane-tokens-raw" should read "220 raw" within 15 seconds
     And the element with test id "run-pane-tokens-cache" should read "160 cache" within 15 seconds

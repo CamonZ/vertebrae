@@ -1,3 +1,5 @@
+import { projectIdLookupByPath } from "../query/savedProjects";
+import { retainedProjectScopes } from "../query/retainedProject";
 import {
   commands,
   type GithubPrChecks,
@@ -30,7 +32,7 @@ import {
   type LinkedPr,
 } from "./prLinks";
 import { createPrPoller, type PrPoller, type PrPollAnswer } from "./prPoller";
-import { getProjectScopeGeneration } from "./projectScopedStores";
+import { getSelectedProjectScope } from "./projectSelection";
 import {
   forgetThreadRead,
   readThreads,
@@ -122,8 +124,38 @@ const probes = new Map<
 const readOnce = new Set<string>();
 const resolving = new Map<string, Promise<boolean>>();
 
+/** Resolve an unlabelled legacy chat only when its ticket has a unique owner. */
+function cachedChatTicketLookup() {
+  const selected = getSelectedProjectScope();
+  const scopes = selected ? retainedProjectScopes(selected.connection_id) : [];
+  const projectIdForPath = projectIdLookupByPath(selected?.connection_id, scopes);
+  const byProject = new Map<string, Map<string, Task>>();
+  const tasksFor = (projectId: string) => {
+    let tasks = byProject.get(projectId);
+    if (!tasks && selected) {
+      tasks = cachedTasksById({ ...selected, project_id: projectId });
+      byProject.set(projectId, tasks);
+    }
+    return tasks;
+  };
+  return (path: string | null | undefined, ticketId: string) => {
+    if (path) {
+      const owner = projectIdForPath(path);
+      return owner ? tasksFor(owner)?.get(ticketId) : undefined;
+    }
+    let match: Task | undefined;
+    for (const scope of scopes) {
+      const candidate = tasksFor(scope.project_id)?.get(ticketId);
+      if (!candidate) continue;
+      if (match) return undefined;
+      match = candidate;
+    }
+    return match;
+  };
+}
+
 function branchStates(): Map<string, BranchState> {
-  const tasks = cachedTasksById(getProjectScopeGeneration());
+  const lookup = cachedChatTicketLookup();
   const states = new Map<string, BranchState>();
   const hasNoTicket = new Set<string>();
   for (const [id, session] of Object.entries(
@@ -143,9 +175,9 @@ function branchStates(): Map<string, BranchState> {
     state.link = newerLink(state.link, chatPrLinkOf(session));
     const ticketId = (session.association as { ticketId?: unknown } | null)
       ?.ticketId;
-    if (typeof ticketId === "string")
-      state.watched ||= isWatchedEntity(tasks.get(ticketId));
-    else hasNoTicket.add(key);
+    if (typeof ticketId === "string") {
+      state.watched ||= isWatchedEntity(lookup(session.projectPath, ticketId));
+    } else hasNoTicket.add(key);
     states.set(key, state);
   }
   for (const key of hasNoTicket) {

@@ -1,3 +1,8 @@
+import {
+  listenSelectedProject,
+  isSelectedProject,
+  useSelectedProjectScope,
+} from "../../../stores/projectSelection";
 import { useQuery } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo } from "react";
 import { commands, events, type Task } from "../../../bindings";
@@ -7,7 +12,6 @@ import {
   queryKeys,
   unwrapCommand,
 } from "../../../query";
-import { useProjectScopeGeneration } from "../../../stores/projectScopedStores";
 
 /** Debounce window for collapsing a burst of realtime events into one refetch. */
 const REFRESH_DEBOUNCE_MS = 150;
@@ -34,10 +38,10 @@ export interface UseRunConsoleTasksResult {
  * update this surface immediately, without waiting for the debounced refetch.
  */
 export function useRunConsoleTasks(): UseRunConsoleTasksResult {
-  const projectScopeGeneration = useProjectScopeGeneration();
+  const viewScope = useSelectedProjectScope();
   const queryKey = useMemo(
-    () => queryKeys.tasks.ready(projectScopeGeneration),
-    [projectScopeGeneration]
+    () => queryKeys.tasks.ready(viewScope),
+    [viewScope]
   );
   const query = useQuery({
     queryKey,
@@ -68,10 +72,12 @@ export function useRunConsoleTasks(): UseRunConsoleTasksResult {
     };
 
     const unlistenPromises = [
-      events.taskChangedEvent.listen(schedule),
-      events.taskRunChangedEvent.listen(schedule),
-      events.taskRunStepChangedEvent.listen(schedule),
-      events.taskStepChangedEvent.listen(schedule),
+      events.taskChangedEvent.listen(({ payload }) => {
+        if (isSelectedProject(payload.scope)) schedule();
+      }),
+      listenSelectedProject(events.taskRunChangedEvent, schedule),
+      listenSelectedProject(events.taskRunStepChangedEvent, schedule),
+      listenSelectedProject(events.taskStepChangedEvent, schedule),
     ];
 
     return () => {

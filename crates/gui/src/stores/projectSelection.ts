@@ -1,0 +1,119 @@
+import type { Event, UnlistenFn } from "@tauri-apps/api/event";
+import { create } from "zustand";
+import type { ProjectScope } from "../bindings";
+
+interface ProjectScopeState {
+  generation: number;
+  connectionGeneration: number;
+  scope: ProjectScope | null;
+  bumpGeneration: (
+    sameConnection: boolean,
+    scope?: ProjectScope | null
+  ) => void;
+}
+
+export const useProjectScopeStore = create<ProjectScopeState>((set) => ({
+  generation: 0,
+  connectionGeneration: 0,
+  scope: null,
+  bumpGeneration: (sameConnection, scope) =>
+    set((state) => ({
+      generation: state.generation + 1,
+      scope: scope === undefined ? state.scope && { ...state.scope } : scope,
+      connectionGeneration:
+        state.connectionGeneration + (sameConnection ? 0 : 1),
+    })),
+}));
+
+export function getProjectScopeGeneration() {
+  return useProjectScopeStore.getState().generation;
+}
+
+export function initializeProjectScope(scope: ProjectScope | null) {
+  useProjectScopeStore.setState({ scope });
+}
+
+export function getSelectedProjectScope() {
+  return useProjectScopeStore.getState().scope;
+}
+
+export function useSelectedProjectScope() {
+  return useProjectScopeStore((state) => state.scope);
+}
+
+export function belongsToCurrentConnection(
+  scope: ProjectScope | null | undefined
+): scope is ProjectScope {
+  return (
+    typeof scope?.project_id === "string" &&
+    scope.project_id.trim().length > 0 &&
+    typeof scope.connection_id === "string" &&
+    scope.connection_id === getSelectedProjectScope()?.connection_id
+  );
+}
+
+export function isSelectedProject(scope: ProjectScope) {
+  const selected = getSelectedProjectScope();
+  return (
+    !!selected &&
+    scope?.project_id === selected.project_id &&
+    scope.connection_id === selected.connection_id
+  );
+}
+
+export function getConnectionGeneration() {
+  return useProjectScopeStore.getState().connectionGeneration;
+}
+
+export function isCurrentProjectScopeGeneration(generation: number) {
+  return getProjectScopeGeneration() === generation;
+}
+
+export function useProjectScopeGeneration() {
+  return useProjectScopeStore((state) => state.generation);
+}
+
+/** View-local listeners accept only events belonging to their visible project. */
+export function listenSelectedProject<T extends { scope: ProjectScope }>(
+  source: {
+    listen: (callback: (event: Event<T>) => void) => Promise<UnlistenFn>;
+  },
+  callback: (event: Event<T>) => void
+) {
+  return source.listen((event) => {
+    if (isSelectedProject(event?.payload?.scope)) callback(event);
+  });
+}
+
+export function useConnectionGeneration() {
+  return useProjectScopeStore((state) => state.connectionGeneration);
+}
+
+export function requireProjectScope(scope: ProjectScope | null): ProjectScope {
+  if (!scope) throw new Error("No project selected");
+  return scope;
+}
+
+/** Disable delivery immediately, including while Tauri is still registering. */
+export function listenUntilDisposed<T>(
+  source: {
+    listen: (callback: (event: Event<T>) => void) => Promise<UnlistenFn>;
+  },
+  callback: (event: Event<T>) => void
+) {
+  let disposed = false;
+  const registered = source
+    .listen((event) => {
+      if (!disposed) callback(event);
+    })
+    .catch((error) => {
+      console.warn("Event registration failed", error);
+    });
+  return () => {
+    if (disposed) return;
+    disposed = true;
+    void registered
+      .then((unlisten) => unlisten?.())
+      .catch((error) => console.warn("Event cleanup failed", error));
+  };
+}

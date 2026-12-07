@@ -11,7 +11,7 @@ import {
   SacrumConfigStatus as BackendConfigStatus,
 } from "../bindings";
 import { open } from "@tauri-apps/plugin-dialog";
-import { resetProjectScopedStores } from "../stores";
+import { selectProjectScope } from "../stores";
 import { FirstRunShell, type FirstRunPhase } from "../components";
 
 const SAVED_PROJECT_PHASES: FirstRunPhase[] = [
@@ -181,7 +181,7 @@ export function ProjectSetupPage() {
     try {
       const result = await commands.setCurrentProject(project.slug);
       if (result.status === "ok") {
-        resetProjectScopedStores();
+        selectProjectScope(result.data);
         navigate("/");
       } else {
         setError(result.error.message);
@@ -299,7 +299,7 @@ export function ProjectSetupPage() {
           setFormError(selectResult.error.message);
           return;
         }
-        resetProjectScopedStores();
+        selectProjectScope(selectResult.data);
         setSetupView("ignition");
       } catch (e) {
         setFormError(`Failed to set up local backend: ${e}`);
@@ -369,7 +369,7 @@ export function ProjectSetupPage() {
         setFormError(selectResult.error.message);
         return;
       }
-      resetProjectScopedStores();
+      selectProjectScope(selectResult.data);
       setSetupView("ignition");
     } catch (e) {
       setFormError(`Failed to initialize project: ${e}`);

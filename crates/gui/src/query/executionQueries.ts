@@ -1,3 +1,4 @@
+import type { ProjectScope } from "../bindings";
 import { commands, type StepExecution } from "../bindings";
 import { unwrapCommand } from "./commandResult";
 import { queryClient } from "./queryClient";
@@ -5,10 +6,10 @@ import { queryKeys } from "./queryKeys";
 import { mergeFetchedStepExecutions } from "./serverCache";
 
 export function taskExecutionsQueryOptions(
-  generation: number,
+  scope: ProjectScope | null,
   taskId: string
 ) {
-  const queryKey = queryKeys.executions.byTask(generation, taskId);
+  const queryKey = queryKeys.executions.byTask(scope, taskId);
 
   return {
     queryKey,
@@ -16,7 +17,7 @@ export function taskExecutionsQueryOptions(
       const executionsAtFetchStart =
         queryClient.getQueryData<StepExecution[]>(queryKey);
       const fetchedExecutions = await unwrapCommand(
-        commands.getTaskExecutions(taskId)
+        commands.getTaskExecutions(taskId, scope)
       );
       const currentExecutions =
         queryClient.getQueryData<StepExecution[]>(queryKey);

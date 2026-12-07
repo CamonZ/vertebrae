@@ -6,6 +6,7 @@ import { RouterProvider } from "react-router-dom";
 import "./index.css";
 import { router } from "./router";
 import { SplashScreen, GlobalListeners } from "./components";
+import { initializeProjectScope } from "./stores/projectSelection";
 import { commands } from "./bindings";
 import { useTheme, useInlineCodeStyle } from "./hooks";
 import { queryClient } from "./query/queryClient";
@@ -51,7 +52,8 @@ function App() {
         setStatus("Loading configuration...");
         await commands.getProjects();
         setStatus("Connecting to backend...");
-        await commands.hasProjectSelected();
+        const selection = await commands.getCurrentProjectScope();
+        if (selection.status === "ok") initializeProjectScope(selection.data);
         setStatus("Ready");
       } catch {
         // Continue to app even if bootstrap checks fail

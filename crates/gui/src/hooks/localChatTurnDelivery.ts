@@ -3,7 +3,7 @@ import { getLocalChatLifecycle, useChatStore } from "../stores/chatStore";
 import {
   getProjectScopeGeneration,
   isCurrentProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+} from "../stores/projectSelection";
 import {
   currentActiveTurnLocalId,
   currentBackendSessionId,

@@ -1,3 +1,8 @@
+import {
+  getSelectedProjectScope,
+  getConnectionGeneration,
+  useSelectedProjectScope,
+} from "../stores/projectSelection";
 import { useState, useCallback } from "react";
 import { commands } from "../bindings";
 import { removeTaskFromQueryCache } from "../query";
@@ -22,6 +27,7 @@ export function useDeleteTask(
   taskId: string | null | undefined,
   options: UseDeleteTaskOptions = {}
 ) {
+  const scope = useSelectedProjectScope();
   const { onDeleted } = options;
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [cascade, setCascade] = useState(false);
@@ -40,15 +46,18 @@ export function useDeleteTask(
   }, []);
 
   const confirmDelete = useCallback(async () => {
-    if (!taskId) return;
+    if (!taskId || !scope) return;
 
+    const connection = getConnectionGeneration();
     setIsDeleting(true);
     setDeleteError(null);
 
     try {
-      const result = await commands.deleteTask(taskId, cascade);
+      const result = await commands.deleteTask(scope, taskId, cascade);
       if (result.status === "ok") {
-        removeTaskFromQueryCache(taskId);
+        if (connection !== getConnectionGeneration()) return;
+        removeTaskFromQueryCache(taskId, scope);
+        if (scope !== getSelectedProjectScope()) return;
         setIsDeleteDialogOpen(false);
         onDeleted?.();
       } else {
@@ -61,7 +70,7 @@ export function useDeleteTask(
     } finally {
       setIsDeleting(false);
     }
-  }, [taskId, cascade, onDeleted]);
+  }, [scope, taskId, cascade, onDeleted]);
 
   return {
     isDeleteDialogOpen,

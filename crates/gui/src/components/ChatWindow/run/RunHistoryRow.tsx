@@ -119,7 +119,7 @@ function RunStepRows({
   onSelectStep: RunHistoryRowProps["onSelectStep"];
 }) {
   const { stepExecutions, isLoading, error } = useRunTrace(row.taskId, row.id, {
-    includeExecutionLogs: false,
+    includeExecutionLogs: false, scope: row.scope,
   });
   const ordered = useMemo(
     () =>

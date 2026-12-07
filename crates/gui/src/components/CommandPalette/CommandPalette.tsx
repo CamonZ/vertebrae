@@ -1,5 +1,5 @@
 import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { commands } from "../../bindings";

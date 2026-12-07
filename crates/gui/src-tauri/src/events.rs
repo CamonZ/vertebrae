@@ -51,6 +51,7 @@ pub enum LocalBackendProgressStage {
 /// Complete artifact projection changed on the active Sacrum project.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct ArtifactChangedEvent {
+    pub scope: ProjectScope,
     pub artifact_id: String,
     pub task_id: Option<String>,
     pub change_type: ArtifactChangeType,
@@ -64,11 +65,19 @@ pub enum ArtifactChangeType {
     Deleted,
 }
 
+/// A task-owned relation changed and its detail projection needs a fresh read.
+#[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
+pub struct TaskRelationsChangedEvent {
+    pub scope: ProjectScope,
+    pub task_id: String,
+}
+
 /// A durable notification changed on the active Sacrum project: published,
 /// marked read, or deleted with its project or account. Every variant carries
 /// the complete notification.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct NotificationChangedEvent {
+    pub scope: ProjectScope,
     pub change_type: NotificationChangeType,
     pub notification: types::Notification,
 }
@@ -78,6 +87,13 @@ pub enum NotificationChangeType {
     Created,
     Updated,
     Deleted,
+}
+
+/// Authenticated connection and project that own this projection.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, Type)]
+pub struct ProjectScope {
+    pub connection_id: String,
+    pub project_id: String,
 }
 
 /// Event payload for task changes.
@@ -91,6 +107,7 @@ pub enum NotificationChangeType {
 /// identity published for `Updated` events.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct TaskChangedEvent {
+    pub scope: ProjectScope,
     pub task_id: String,
     pub change_type: TaskChangeType,
     pub task: Option<types::Task>,
@@ -139,6 +156,7 @@ pub enum TaskRunControlsPayload {
 /// Emitted when a TaskRun is created or updated.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct TaskRunChangedEvent {
+    pub scope: ProjectScope,
     pub task_run_id: String,
     pub task_id: String,
     pub status: types::TaskRunStatus,
@@ -159,6 +177,7 @@ pub enum TaskRunChangeType {
 /// For create/update events, `workflow` carries the full deserialized entity.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct WorkflowChangedEvent {
+    pub scope: ProjectScope,
     pub workflow_id: String,
     pub change_type: WorkflowChangeType,
     pub workflow: Option<types::Workflow>,
@@ -187,6 +206,7 @@ pub enum WorkflowChangeType {
 /// from a full step read set it to true.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct StepChangedEvent {
+    pub scope: ProjectScope,
     pub step_id: String,
     pub workflow_id: String,
     pub change_type: StepChangeType,
@@ -213,6 +233,7 @@ pub enum StepChangeType {
 /// `TaskRunStepChangedEvent` instead.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct TaskStepChangedEvent {
+    pub scope: ProjectScope,
     pub task_id: String,
     pub from_step_id: Option<String>,
     pub to_step_id: Option<String>,
@@ -232,6 +253,7 @@ pub struct TaskStepChangedEvent {
 /// transition.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct TaskRunStepChangedEvent {
+    pub scope: ProjectScope,
     pub task_run_id: String,
     pub task_id: String,
     pub from_step_id: Option<String>,
@@ -245,6 +267,7 @@ pub struct TaskRunStepChangedEvent {
 /// For create/update events, `execution` carries the full deserialized entity.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct StepExecutionChangedEvent {
+    pub scope: ProjectScope,
     pub execution_id: String,
     pub task_id: String,
     pub task_run_id: String,
@@ -283,6 +306,7 @@ pub enum StepExecutionChangeType {
 /// edge enters a new conversation.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct StepTransitionChangedEvent {
+    pub scope: ProjectScope,
     pub transition_id: String,
     pub from_step_id: Option<String>,
     pub to_step_id: Option<String>,
@@ -307,6 +331,7 @@ pub enum StepTransitionChangeType {
 /// on `Created` without a refetch.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct WorkflowTransitionChangedEvent {
+    pub scope: ProjectScope,
     pub transition_id: String,
     pub from_workflow_id: Option<String>,
     pub to_workflow_id: Option<String>,
@@ -327,6 +352,7 @@ pub enum WorkflowTransitionChangeType {
 /// `session_log` carries the full deserialized entity when available.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct SessionLogCreatedEvent {
+    pub scope: ProjectScope,
     pub log_id: String,
     pub step_execution_id: String,
     pub session_log: Option<types::SessionLog>,
@@ -337,6 +363,7 @@ pub struct SessionLogCreatedEvent {
 /// `session_log` carries the full deserialized entity when available.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct SessionLogUpdatedEvent {
+    pub scope: ProjectScope,
     pub log_id: String,
     pub step_execution_id: String,
     pub session_log: Option<types::SessionLog>,
@@ -347,6 +374,7 @@ pub struct SessionLogUpdatedEvent {
 /// For create/update events, `section` carries the full deserialized entity.
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct SectionChangedEvent {
+    pub scope: ProjectScope,
     pub section_id: String,
     pub task_id: String,
     pub change_type: SectionChangeType,
@@ -384,6 +412,9 @@ pub enum QuestionPresentation {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, Event)]
 pub struct PermissionRequestEvent {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[specta(optional)]
+    pub scope: Option<ProjectScope>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     #[specta(optional)]
     pub question_presentation: Option<QuestionPresentation>,

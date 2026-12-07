@@ -1,3 +1,4 @@
+import { testProjectScope } from "./test/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
@@ -328,12 +329,12 @@ describe("Router Acceptance Tests", () => {
       );
 
       await waitFor(() => {
-        expect(commands.listTasks).toHaveBeenCalledWith(null);
+        expect(commands.listTasks).toHaveBeenCalledWith(null, testProjectScope);
       });
       expect(commands.listTasks).toHaveBeenLastCalledWith(
         expect.not.objectContaining({
           include_done: expect.anything(),
-        })
+        }), testProjectScope
       );
 
       chooseDropdownValue(screen.getByLabelText("Filter by level"), "ticket");
@@ -343,13 +344,13 @@ describe("Router Acceptance Tests", () => {
           expect.objectContaining({
             levels: ["ticket"],
             step_names: null,
-          })
+          }), testProjectScope
         );
       });
       expect(commands.listTasks).toHaveBeenLastCalledWith(
         expect.not.objectContaining({
           include_done: expect.anything(),
-        })
+        }), testProjectScope
       );
     });
 

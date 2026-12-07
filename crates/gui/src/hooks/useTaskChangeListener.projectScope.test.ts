@@ -1,10 +1,9 @@
+import { testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { TaskChangedEvent } from "../bindings";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores";
 import { queryClient, queryKeys } from "../query";
 import { createMockTask } from "../test/test-utils";
@@ -73,6 +72,7 @@ describe("useTaskChangeListener project scope hygiene", () => {
     act(() => {
       staleHandler({
         payload: {
+          scope: testProjectScope,
           task_id: staleTask.id,
           change_type: "Created",
           task: staleTask,
@@ -86,7 +86,7 @@ describe("useTaskChangeListener project scope hygiene", () => {
 
     expect(
       queryClient.getQueryData(
-        queryKeys.tasks.detail(getProjectScopeGeneration(), staleTask.id)
+        queryKeys.tasks.detail(getSelectedProjectScope(), staleTask.id)
       )
     ).toBeUndefined();
 
@@ -101,6 +101,7 @@ describe("useTaskChangeListener project scope hygiene", () => {
     act(() => {
       currentHandler({
         payload: {
+          scope: testProjectScope,
           task_id: currentTask.id,
           change_type: "Created",
           task: currentTask,
@@ -114,7 +115,7 @@ describe("useTaskChangeListener project scope hygiene", () => {
 
     expect(
       queryClient.getQueryData(
-        queryKeys.tasks.detail(getProjectScopeGeneration(), currentTask.id)
+        queryKeys.tasks.detail(getSelectedProjectScope(), currentTask.id)
       )
     ).toMatchObject({ id: "new-project-task" });
   });

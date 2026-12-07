@@ -7,10 +7,8 @@ import {
   createMockWorkflow,
 } from "../../test/test-utils";
 import type { TaskFilterOptions } from "../../bindings";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../../stores/projectSelection";
 import { queryClient, queryKeys } from "../../query";
 import { NO_FACTORY_SCOPE } from "../../utils/workflowFactory";
 
@@ -53,11 +51,11 @@ describe("KanbanBoard project switch state hygiene", () => {
       workflow_id: null,
     });
     queryClient.setQueryData(
-      queryKeys.tasks.list(getProjectScopeGeneration(), TASK_FILTER),
+      queryKeys.tasks.list(getSelectedProjectScope(), TASK_FILTER),
       [oldProjectTask]
     );
     await queryClient.invalidateQueries({
-      queryKey: queryKeys.tasks.lists(getProjectScopeGeneration()),
+      queryKey: queryKeys.tasks.lists(getSelectedProjectScope()),
     });
 
     const newWorkflow = createMockWorkflow({

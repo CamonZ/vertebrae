@@ -1,10 +1,11 @@
 import { useState, useCallback, useRef, useEffect } from 'react';
-import type { CodeRef } from '../../bindings';
+import type { ProjectScope, CodeRef } from '../../bindings';
 import { commands } from '../../bindings';
 import { Chip } from '../atoms/Chip';
 import { Button } from '../atoms/Button';
 
 interface TaskCodeRefsProps {
+  scope: ProjectScope;
   codeRefs: CodeRef[];
   taskId: string;
   onCodeRefsChanged?: () => void;
@@ -311,75 +312,103 @@ function CodeRefItem({ codeRef, onEdit }: CodeRefItemProps) {
  * TaskCodeRefs displays and manages a list of code references.
  * Supports add, edit, and delete operations with consistent inline editing UX.
  */
-export function TaskCodeRefs({ codeRefs, taskId, onCodeRefsChanged }: TaskCodeRefsProps) {
+export function TaskCodeRefs({ scope, codeRefs, taskId, onCodeRefsChanged }: TaskCodeRefsProps) {
   const [editingIndex, setEditingIndex] = useState<number | null>(null);
   const [isAdding, setIsAdding] = useState(false);
   const [deletingIndex, setDeletingIndex] = useState<number | null>(null);
 
-  const handleAdd = useCallback(async (formData: CodeRefFormData) => {
-    // Parse path for potential line info
-    const parsed = parseCodeRefString(formData.path.trim());
+  const handleAdd = useCallback(
+    async (formData: CodeRefFormData) => {
+      // Parse path for potential line info
+      const parsed = parseCodeRefString(formData.path.trim());
 
-    const result = await commands.addCodeRef(
-      taskId,
-      parsed.path,
-      formData.lineStart ? parseInt(formData.lineStart, 10) : parsed.lineStart,
-      formData.lineEnd ? parseInt(formData.lineEnd, 10) : parsed.lineEnd,
-      formData.name.trim() || null,
-      formData.description.trim() || null
-    );
-
-    if (result.status === 'error') {
-      throw new Error(result.error.message);
-    }
-
-    setIsAdding(false);
-    onCodeRefsChanged?.();
-  }, [taskId, onCodeRefsChanged]);
-
-  const handleEdit = useCallback(async (index: number, formData: CodeRefFormData) => {
-    const parsed = parseCodeRefString(formData.path.trim());
-
-    // Create updated refs array with the modified ref
-    const updatedRefs = codeRefs.map((ref, i) => {
-      if (i === index) {
-        return {
+      const result = await commands.addCodeRef(
+        scope,
+        taskId,
+        {
           path: parsed.path,
-          line_start: formData.lineStart ? parseInt(formData.lineStart, 10) : parsed.lineStart,
-          line_end: formData.lineEnd ? parseInt(formData.lineEnd, 10) : parsed.lineEnd,
+          line_start: formData.lineStart
+            ? parseInt(formData.lineStart, 10)
+            : parsed.lineStart,
+          line_end: formData.lineEnd
+            ? parseInt(formData.lineEnd, 10)
+            : parsed.lineEnd,
           name: formData.name.trim() || null,
           description: formData.description.trim() || null,
-        };
+        }
+      );
+
+      if (result.status === "error") {
+        throw new Error(result.error.message);
       }
-      return ref;
-    });
 
-    const result = await commands.replaceCodeRefs(taskId, updatedRefs);
+      setIsAdding(false);
+      onCodeRefsChanged?.();
+    },
+    [scope, taskId, onCodeRefsChanged]
+  );
 
-    if (result.status === 'error') {
-      throw new Error(result.error.message);
-    }
+  const handleEdit = useCallback(
+    async (index: number, formData: CodeRefFormData) => {
+      const parsed = parseCodeRefString(formData.path.trim());
 
-    setEditingIndex(null);
-    onCodeRefsChanged?.();
-  }, [taskId, codeRefs, onCodeRefsChanged]);
+      // Create updated refs array with the modified ref
+      const updatedRefs = codeRefs.map((ref, i) => {
+        if (i === index) {
+          return {
+            path: parsed.path,
+            line_start: formData.lineStart
+              ? parseInt(formData.lineStart, 10)
+              : parsed.lineStart,
+            line_end: formData.lineEnd
+              ? parseInt(formData.lineEnd, 10)
+              : parsed.lineEnd,
+            name: formData.name.trim() || null,
+            description: formData.description.trim() || null,
+          };
+        }
+        return ref;
+      });
 
-  const handleDelete = useCallback(async (index: number) => {
-    setDeletingIndex(index);
-    try {
-      const result = await commands.removeCodeRefs(taskId, [index]);
-      if (result.status === 'error') {
-        console.error('Failed to delete code ref:', result.error.message);
-      } else {
-        onCodeRefsChanged?.();
+      const result = await commands.replaceCodeRefs(
+        scope,
+        taskId,
+        updatedRefs
+      );
+
+      if (result.status === "error") {
+        throw new Error(result.error.message);
       }
-    } catch (err) {
-      console.error('Failed to delete code ref:', err);
-    } finally {
-      setDeletingIndex(null);
+
       setEditingIndex(null);
-    }
-  }, [taskId, onCodeRefsChanged]);
+      onCodeRefsChanged?.();
+    },
+    [scope, taskId, codeRefs, onCodeRefsChanged]
+  );
+
+  const handleDelete = useCallback(
+    async (index: number) => {
+      setDeletingIndex(index);
+      try {
+        const result = await commands.removeCodeRefs(
+          scope,
+          taskId,
+          [index]
+        );
+        if (result.status === "error") {
+          console.error("Failed to delete code ref:", result.error.message);
+        } else {
+          onCodeRefsChanged?.();
+        }
+      } catch (err) {
+        console.error("Failed to delete code ref:", err);
+      } finally {
+        setDeletingIndex(null);
+        setEditingIndex(null);
+      }
+    },
+    [scope, taskId, onCodeRefsChanged]
+  );
 
   return (
     <div className="flex flex-col h-full">

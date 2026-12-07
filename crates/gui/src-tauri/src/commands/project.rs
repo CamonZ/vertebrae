@@ -420,7 +420,37 @@ pub async fn get_current_project_path(
     Ok(path)
 }
 
-/// Set the current project by slug and connect to its backend
+#[derive(serde::Serialize, specta::Type)]
+pub struct ProjectSelection {
+    scope: Option<crate::events::ProjectScope>,
+    same_connection: bool,
+}
+
+impl crate::events::ProjectScope {
+    fn from_client(client: &vertebrae_sacrum_client::GraphqlClient) -> Self {
+        Self {
+            project_id: client.project_id().into(),
+            connection_id: client.connection_identity().into(),
+        }
+    }
+}
+
+/// Read the authenticated selection atomically from the configured client.
+#[tauri::command]
+#[specta::specta]
+pub async fn get_current_project_scope(
+    state: State<'_, AppState>,
+) -> Result<Option<crate::events::ProjectScope>, CommandError> {
+    Ok(state
+        .sacrum_client
+        .read()
+        .await
+        .as_deref()
+        .filter(|client| !client.project_id().trim().is_empty())
+        .map(crate::events::ProjectScope::from_client))
+}
+
+/// Select a project and report whether it shares the previous authenticated connection.
 #[tauri::command]
 #[specta::specta]
 pub async fn set_current_project(
@@ -429,7 +459,7 @@ pub async fn set_current_project(
     local_chat_manager: State<'_, LocalChatSessionManager>,
     socket_state: State<'_, tokio::sync::Mutex<crate::websocket_client::SacrumSocket>>,
     slug: Option<String>,
-) -> Result<(), CommandError> {
+) -> Result<ProjectSelection, CommandError> {
     log::info!("set_current_project called with slug: {:?}", slug);
 
     // Load Sacrum config once (used for both services and WebSocket)
@@ -443,55 +473,52 @@ pub async fn set_current_project(
             }
         }
     } else {
-        None
+        vertebrae_sacrum_client::SacrumConfig::load_account().ok()
     };
 
-    log::info!(
-        "[LOCAL_CHAT] Closing sessions before switching to project {:?}",
-        slug
-    );
-    let _project_switch = local_chat_manager.begin_project_switch().await;
+    let selection = local_chat_manager.lock_project_selection().await;
+    let client = sacrum_config
+        .clone()
+        .map(vertebrae_sacrum_client::GraphqlClient::new);
+    let scope = client
+        .as_ref()
+        .filter(|client| !client.project_id().trim().is_empty())
+        .map(crate::events::ProjectScope::from_client);
+    if slug.is_some() && scope.is_none() {
+        return Err(CommandError {
+            message: "Selected project has no project ID".into(),
+        });
+    }
+    let same_connection = match (&*state.sacrum_client.read().await, &client) {
+        (Some(previous), Some(next)) => {
+            previous.connection_identity() == next.connection_identity()
+        }
+        _ => false,
+    };
 
     state
         .project_config
         .set_current_project(slug.clone())
         .map_err(|e| CommandError { message: e })?;
 
-    // Switch the Phoenix project channel over the existing socket when the
-    // Sacrum backend credentials are unchanged. Recreate only for backend
-    // changes or when no actor is running.
+    if !same_connection {
+        local_chat_manager.retire_project_sessions(&selection).await;
+    }
+
+    // A project selection shares the existing authenticated account stream.
     {
         let mut socket = socket_state.lock().await;
         if let Some(config) = sacrum_config.as_ref() {
-            log::info!(
-                "[WebSocket] Switching realtime channel to project '{}'",
-                config.project_id
-            );
-
-            let mut should_rebuild_socket = true;
-            if socket.has_backend(&config.base_url, &config.api_token) && socket.is_running() {
-                if let Err(e) = socket.switch_project(Some(config.project_id.clone())).await {
-                    log::warn!(
-                        "[WebSocket] Rebuilding realtime socket after failed switch to project '{}': {}",
-                        config.project_id,
-                        e
-                    );
-                } else {
-                    should_rebuild_socket = false;
-                }
-            }
-
-            if should_rebuild_socket {
+            if !socket.has_backend(&config.base_url, &config.api_token) || !socket.is_running() {
                 socket.shutdown().await;
                 *socket = crate::websocket_client::SacrumSocket::new(
                     config.base_url.clone(),
                     config.api_token.clone(),
-                    config.project_id.clone(),
                 );
                 socket.connect(&app_handle);
             }
         } else {
-            log::info!("[WebSocket] No project selected, shutting down realtime socket");
+            log::info!("[WebSocket] No authenticated account, shutting down realtime socket");
             socket.shutdown().await;
             *socket = crate::websocket_client::SacrumSocket::disconnected();
         }
@@ -502,11 +529,12 @@ pub async fn set_current_project(
     {
         let mut service_lock = state.services.write().await;
         let mut client_lock = state.sacrum_client.write().await;
-        match sacrum_config.as_ref() {
-            Some(config) => {
-                let client = vertebrae_sacrum_client::GraphqlClient::new(config.clone());
+        match client {
+            Some(client) => {
                 let client_arc = std::sync::Arc::new(client);
-                *service_lock = Some(vertebrae_sacrum_client::from_sacrum(client_arc.clone()));
+                *service_lock = slug
+                    .as_ref()
+                    .map(|_| vertebrae_sacrum_client::from_sacrum(client_arc.clone()));
                 *client_lock = Some(client_arc);
             }
             None => {
@@ -516,7 +544,10 @@ pub async fn set_current_project(
         }
     }
 
-    Ok(())
+    Ok(ProjectSelection {
+        scope,
+        same_connection,
+    })
 }
 
 /// Check if a project is currently selected and database is connected

@@ -1,3 +1,7 @@
+import {
+  useSelectedProjectScope,
+  isSelectedProject,
+} from "../../stores/projectSelection";
 import { locationCrumb } from "./locationCrumb";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import type { Task, TaskChangedEvent } from "../../bindings";
@@ -153,6 +157,7 @@ export function TaskDetailPanel({
   closing = false,
   onExitAnimationEnd,
 }: TaskDetailPanelProps) {
+  const owner = useSelectedProjectScope();
   const artifactId = useEntityPanelStore((state) => state.artifactId);
   const openArtifact = useEntityPanelStore((state) => state.openArtifact);
   const {
@@ -289,7 +294,7 @@ export function TaskDetailPanel({
     let cancelled = false;
     void Promise.all(
       missing.map(async (id) => {
-        const result = await commands.getTask(id);
+        const result = await commands.getTask(id, owner);
         return result.status === "ok"
           ? ([id, result.data.level, result.data.title] as const)
           : null;
@@ -316,7 +321,7 @@ export function TaskDetailPanel({
     return () => {
       cancelled = true;
     };
-  }, [taskData, taskLevelById, fetchedLevels]);
+  }, [owner, taskData, taskLevelById, fetchedLevels]);
 
   const acceptanceCriteria = useMemo(
     () =>
@@ -335,6 +340,7 @@ export function TaskDetailPanel({
 
   const handleTaskChanged = useCallback(
     (event: { payload: TaskChangedEvent }) => {
+      if (!isSelectedProject(event.payload.scope)) return;
       const { task_id, change_type } = event.payload;
 
       if (task_id !== taskId) return;
@@ -410,7 +416,7 @@ export function TaskDetailPanel({
 
   const handleFieldSave = useCallback(
     async (fieldName: "title" | "priority" | "level") => {
-      if (!taskData?.id) return;
+      if (!owner || !taskData?.id) return;
 
       setIsSubmitting(true);
       setFieldError(null);
@@ -436,7 +442,7 @@ export function TaskDetailPanel({
           worktree: null as string | null,
         };
 
-        const result = await commands.updateTask(taskData.id, options);
+        const result = await commands.updateTask(owner, taskData.id, options);
 
         if (result.status === "error") {
           setFieldError(result.error.message);
@@ -452,7 +458,7 @@ export function TaskDetailPanel({
         setIsSubmitting(false);
       }
     },
-    [taskData, editValues, refetch]
+    [owner, taskData, editValues, refetch]
   );
 
   const handleKeyDown = useCallback(
@@ -474,7 +480,7 @@ export function TaskDetailPanel({
 
   const onUpdateField = useCallback(
     async (field: string, value: string | boolean | string[]) => {
-      if (!taskData?.id) return;
+      if (!owner || !taskData?.id) return;
 
       const options: {
         title: string;
@@ -509,13 +515,13 @@ export function TaskDetailPanel({
         }
       }
 
-      const result = await commands.updateTask(taskData.id, options);
+      const result = await commands.updateTask(owner, taskData.id, options);
       if (result.status === "error") {
         throw new Error(result.error.message);
       }
       refetch();
     },
-    [taskData, refetch]
+    [owner, taskData, refetch]
   );
 
   const handleRunWorkflow = useCallback(async () => {
@@ -572,7 +578,7 @@ export function TaskDetailPanel({
     }
   }, [activeRun?.id, taskData?.id]);
 
-  if (!taskId) {
+  if (!taskId || !owner) {
     return null;
   }
 
@@ -943,6 +949,7 @@ export function TaskDetailPanel({
             count={acceptanceCriteria.length}
           >
             <AcceptanceCriteria
+              scope={owner}
               criteria={acceptanceCriteria}
               taskId={taskData.id}
             />

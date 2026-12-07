@@ -433,6 +433,23 @@ fn play_envelope_turn(
     (envelope.exit_code != 0 || !ends_turn).then(|| ExitCode::from(envelope.exit_code as u8))
 }
 
+fn wait_for_release(path: &Path, line: &str, writer: &mut dyn Write) -> bool {
+    let Some(release) = daemon_acceptance::mock_response::stdout_release_path(path, line) else {
+        return false;
+    };
+    writer.flush().expect("fixture flush");
+    let deadline = std::time::Instant::now() + Duration::from_secs(60);
+    while !release.exists() {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "timed out waiting for {}",
+            release.display()
+        );
+        std::thread::sleep(Duration::from_millis(25));
+    }
+    true
+}
+
 /// Streams a fixture's records with their `session_id` set to the launch's
 /// conversation, as Claude echoes the id it was started or resumed with.
 /// Non-JSON lines and pause directives behave as in `stream_lines`.
@@ -441,6 +458,9 @@ fn stream_session_lines(path: &Path, session_id: &str) {
         .unwrap_or_else(|e| panic!("failed to open fixture {}: {e}", path.display()));
     let mut stdout = std::io::stdout().lock();
     for line in body.lines() {
+        if wait_for_release(path, line, &mut stdout) {
+            continue;
+        }
         if let Some(ms) = daemon_acceptance::stdout_pause_ms(line) {
             stdout.flush().expect("fixture flush");
             interruptible_sleep(Duration::from_millis(ms));
@@ -560,6 +580,9 @@ fn stream_lines(path: &Path, target: StreamTarget) {
     };
     for line in reader.lines() {
         let line = line.expect("fixture read");
+        if wait_for_release(path, &line, writer) {
+            continue;
+        }
         if let Some(ms) = daemon_acceptance::stdout_pause_ms(&line) {
             writer.flush().expect("fixture flush");
             interruptible_sleep(Duration::from_millis(ms));

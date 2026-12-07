@@ -2,7 +2,7 @@ import type { AssociationEntity, Step, Task } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
 import { queryKeys } from "../../query/queryKeys";
 import { cachedTasksById } from "../../query/cachedTasks";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { getProjectScopeGeneration, getSelectedProjectScope } from "../../stores/projectSelection";
 
 /** Use existing cached entities only. Reading candidates never starts a query. */
 export function cachedAssociationCandidates(
@@ -10,10 +10,10 @@ export function cachedAssociationCandidates(
 ): AssociationEntity[] {
   if (generation !== getProjectScopeGeneration()) return [];
 
-  const tasks = cachedTasksById(generation);
+  const tasks = cachedTasksById(getSelectedProjectScope());
 
   return [...tasks.values()]
-    .filter((task) => isEligibleEntity(task, generation))
+    .filter((task) => isEligibleEntity(task, getSelectedProjectScope()))
     .map((task) => ({
       id: task.id,
       title: task.title.slice(0, 160),
@@ -23,7 +23,7 @@ export function cachedAssociationCandidates(
 
 function isEligibleEntity(
   task: Task,
-  generation: number
+  generation: ReturnType<typeof getSelectedProjectScope>
 ): task is Task & { level: AssociationEntity["level"] } {
   if (!task.level || task.archived || task.completed_at) return false;
 

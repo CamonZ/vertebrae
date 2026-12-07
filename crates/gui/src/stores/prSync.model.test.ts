@@ -40,7 +40,7 @@ import {
   type FakeGithub,
 } from "../test/fakeGithub";
 import { createMockTask } from "../test/test-utils";
-import { getProjectScopeGeneration } from "./projectScopedStores";
+import { getSelectedProjectScope } from "./projectSelection";
 import {
   acquireWorktreePr,
   pollWatchedPrsNow,
@@ -111,7 +111,7 @@ function setGithubState(m: Machine, state: GithubPrState) {
 
 function cacheTicket(done: boolean) {
   queryClient.setQueryData(
-    queryKeys.tasks.detail(getProjectScopeGeneration(), TICKET),
+    queryKeys.tasks.detail(getSelectedProjectScope(), TICKET),
     createMockTask({
       id: TICKET,
       completed_at: done ? "2026-11-29T19:31:19Z" : null,
@@ -136,7 +136,7 @@ async function step(
   const calls = poll.mock.calls.length;
   m.log.push(name);
   await act();
-  await settle(30);
+  await settle();
   const quietAfter = !watched(m) && !shown(m);
   const asked = poll.mock.calls.slice(calls).flatMap(([requests]) => requests);
   check(
@@ -317,7 +317,7 @@ test(
           })
         );
         m.releaseApp = retainPrSync();
-        await settle(30);
+        await settle();
         const never = monotonic(m);
         const wrapped: hegel.stateful.StateMachine<Machine> = {
           ...machine,

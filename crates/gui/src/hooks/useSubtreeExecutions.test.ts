@@ -16,10 +16,8 @@ import { useSubtreeExecutions } from "./useSubtreeExecutions";
 import { createMockTask } from "../test/test-utils";
 import type { StepExecution, Task } from "../bindings";
 import { useSessionLogStore } from "../stores/sessionLogStore";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import {
   queryClient,
   queryKeys,
@@ -57,7 +55,7 @@ describe("useSubtreeExecutions", () => {
       createMockTask({ id: "unrelated", parent_id: null }),
     ];
     queryClient.setQueryData(
-      queryKeys.tasks.list(getProjectScopeGeneration(), null),
+      queryKeys.tasks.list(getSelectedProjectScope(), null),
       tasks
     );
   }
@@ -178,7 +176,7 @@ describe("useSubtreeExecutions", () => {
         {
           taskId: "task-1",
           taskRunId: "run-task-1",
-          generation: getProjectScopeGeneration(),
+          scope: getSelectedProjectScope(),
         }
       );
     });
@@ -243,7 +241,7 @@ describe("useSubtreeExecutions", () => {
 
     act(() => {
       queryClient.setQueryData(
-        queryKeys.executions.byTask(getProjectScopeGeneration(), "unrelated"),
+        queryKeys.executions.byTask(getSelectedProjectScope(), "unrelated"),
         [exec({ id: "stray", task_id: "unrelated", cost: "99" })]
       );
     });

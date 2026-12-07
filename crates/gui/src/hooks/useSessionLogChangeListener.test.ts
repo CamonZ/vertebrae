@@ -1,3 +1,4 @@
+import { testProjectScope } from "../test/test-utils";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 
@@ -27,7 +28,7 @@ const { mockEvents, eventListeners, emitEvent } = vi.hoisted(() => {
     eventListeners: listeners,
     emitEvent: (eventName: string, payload: Record<string, unknown>) => {
       const callbacks = listeners[eventName] || [];
-      callbacks.forEach((callback) => callback({ payload }));
+      callbacks.forEach((callback) => callback({ payload: { scope: { ...testProjectScope }, ...payload } }));
     },
   };
 });

@@ -4,18 +4,22 @@ import { errorMessage, queryKeys, unwrapCommand } from "../query";
 import {
   isCurrentProjectScopeGeneration,
   useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+  useSelectedProjectScope,
+} from "../stores/projectSelection";
 
 const NO_ARTIFACTS: Artifact[] = [];
 
 /** Fetches the active project's artifact file projections. */
 export function useProjectArtifacts() {
-  const generation = useProjectScopeGeneration();
+  const scope = useSelectedProjectScope();
+  const viewGeneration = useProjectScopeGeneration();
   const query = useQuery({
-    queryKey: queryKeys.artifacts.project(generation),
+    queryKey: queryKeys.artifacts.project(scope),
     queryFn: async () => {
-      const artifacts = await unwrapCommand(commands.listProjectArtifacts());
-      return isCurrentProjectScopeGeneration(generation) ? artifacts : [];
+      const artifacts = await unwrapCommand(
+        commands.listProjectArtifacts(scope)
+      );
+      return isCurrentProjectScopeGeneration(viewGeneration) ? artifacts : [];
     },
   });
 

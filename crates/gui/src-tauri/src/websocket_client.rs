@@ -4,27 +4,28 @@
 //! and subscribes to real-time task/workflow change events.
 
 use futures::{stream::SplitSink, stream::SplitStream, SinkExt, StreamExt};
-use sha2::{Digest, Sha256};
 use std::sync::Arc;
 use std::time::Duration;
 use tauri::{async_runtime::JoinHandle as ActorJoinHandle, Emitter, Manager, Runtime};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, oneshot, Mutex};
+use tokio::sync::{mpsc, Mutex};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 use tungstenite::Message;
 use url::Url;
 use uuid::Uuid;
+use vertebrae_sacrum_client::client::connection_identity;
 
 use crate::commands::chat_catalog::{self, CatalogChange, ReviewThreadChange};
 use crate::events::{
     ArtifactChangeType, ArtifactChangedEvent, DaemonChangeType, DaemonChangedEvent,
     DaemonMetricsEvent, NotificationChangeType, NotificationChangedEvent, PermissionRequestEvent,
-    SectionChangeType, SectionChangedEvent, SessionLogCreatedEvent, SessionLogUpdatedEvent,
-    StepChangeType, StepChangedEvent, StepExecutionChangeType, StepExecutionChangedEvent,
-    StepExecutionStatus, StepTransitionChangeType, StepTransitionChangedEvent, TaskChangeType,
-    TaskChangedEvent, TaskPreviousBucketIdentity, TaskRunChangeType, TaskRunChangedEvent,
-    TaskRunControlsPayload, TaskRunStepChangedEvent, TaskStepChangedEvent, WorkflowChangeType,
-    WorkflowChangedEvent, WorkflowTransitionChangeType, WorkflowTransitionChangedEvent,
+    ProjectScope, SectionChangeType, SectionChangedEvent, SessionLogCreatedEvent,
+    SessionLogUpdatedEvent, StepChangeType, StepChangedEvent, StepExecutionChangeType,
+    StepExecutionChangedEvent, StepExecutionStatus, StepTransitionChangeType,
+    StepTransitionChangedEvent, TaskChangeType, TaskChangedEvent, TaskPreviousBucketIdentity,
+    TaskRunChangeType, TaskRunChangedEvent, TaskRunControlsPayload, TaskRunStepChangedEvent,
+    TaskStepChangedEvent, WorkflowChangeType, WorkflowChangedEvent, WorkflowTransitionChangeType,
+    WorkflowTransitionChangedEvent,
 };
 use crate::types;
 
@@ -38,11 +39,9 @@ enum CatalogEvent {
 
 impl CatalogEvent {
     fn decode(event: &str, topic: &str, payload: &serde_json::Value) -> Option<Self> {
-        let channel_project = match topic.strip_prefix("project:") {
-            Some(id) => Some(id),
-            None if topic == ACCOUNTS_TOPIC => None,
-            None => return None,
-        };
+        if topic != ACCOUNTS_TOPIC {
+            return None;
+        }
         let change = match event {
             "chat_catalog_created" | "chat_catalog_updated" | "chat_catalog_deleted" => {
                 serde_json::from_value(payload.clone()).map(Self::Chat)
@@ -56,9 +55,7 @@ impl CatalogEvent {
             _ => return None,
         };
         match change {
-            Ok(change) if channel_project.is_none_or(|id| id == change.project_id()) => {
-                Some(change)
-            }
+            Ok(change) if !change.project_id().trim().is_empty() => Some(change),
             Ok(_) => None,
             Err(_) => {
                 log::warn!("[WebSocket] catalog_event_malformed");
@@ -147,20 +144,6 @@ const SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(8);
 const MAX_RECONNECT_DELAY: Duration = Duration::from_secs(30);
 const ACCOUNTS_TOPIC: &str = "accounts:me";
 
-/// Match the cache identity used by `GraphqlClient` without retaining the
-/// bearer token in websocket events or frontend state.
-fn connection_identity(base_url: &str, api_token: &str) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(base_url.as_bytes());
-    hasher.update([0u8]);
-    hasher.update(api_token.as_bytes());
-    let digest = hasher.finalize();
-    digest[..8]
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
-}
-
 /// WebSocket connection state
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum ConnectionState {
@@ -171,11 +154,13 @@ pub enum ConnectionState {
 }
 
 enum SocketCommand {
-    SwitchProject {
-        project_slug: Option<String>,
-        reply: oneshot::Sender<Result<(), String>>,
-    },
     Shutdown,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum ChannelStatus {
+    Open,
+    Closed,
 }
 
 enum ConnectionOutcome {
@@ -190,8 +175,13 @@ struct ActiveConnection {
     read: SplitStream<SacrumWebSocket>,
     connection_id: String,
     joined_account_ref: Option<String>,
-    joined_project: Option<(String, String)>,
     next_ref: u64,
+}
+
+/// Carries producer scope through the native projection to each webview.
+struct ProjectEmitter<'a, R: Runtime> {
+    app: &'a tauri::AppHandle<R>,
+    scope: ProjectScope,
 }
 
 impl ActiveConnection {
@@ -201,13 +191,8 @@ impl ActiveConnection {
         ref_id
     }
 
-    async fn join_topic<R: Runtime>(
-        &mut self,
-        api_token: &str,
-        topic: String,
-        account_joined: bool,
-        app_handle: &tauri::AppHandle<R>,
-    ) -> Result<String, String> {
+    async fn join_account(&mut self, api_token: &str) -> Result<(), String> {
+        let topic = ACCOUNTS_TOPIC;
         let join_ref = Uuid::new_v4().to_string();
         let ref_id = self.next_ref();
         let join_payload = serde_json::json!({
@@ -221,48 +206,12 @@ impl ActiveConnection {
             .await
             .map_err(|e| format!("Failed to send join message: {}", e))?;
 
-        self.wait_for_join_reply(&join_ref, account_joined, app_handle)
-            .await?;
-        Ok(join_ref)
-    }
-
-    async fn join_account<R: Runtime>(
-        &mut self,
-        api_token: &str,
-        app_handle: &tauri::AppHandle<R>,
-    ) -> Result<(), String> {
-        let join_ref = self
-            .join_topic(api_token, ACCOUNTS_TOPIC.to_string(), false, app_handle)
-            .await?;
+        self.wait_for_join_reply(&join_ref).await?;
         self.joined_account_ref = Some(join_ref);
         Ok(())
     }
 
-    async fn join_project<R: Runtime>(
-        &mut self,
-        api_token: &str,
-        project_slug: &str,
-        app_handle: &tauri::AppHandle<R>,
-    ) -> Result<(), String> {
-        let topic = Self::project_topic(project_slug);
-        let join_ref = self
-            .join_topic(
-                api_token,
-                topic.clone(),
-                self.joined_account_ref.is_some(),
-                app_handle,
-            )
-            .await?;
-        self.joined_project = Some((topic, join_ref));
-        Ok(())
-    }
-
-    async fn wait_for_join_reply<R: Runtime>(
-        &mut self,
-        join_ref: &str,
-        account_joined: bool,
-        app_handle: &tauri::AppHandle<R>,
-    ) -> Result<(), String> {
+    async fn wait_for_join_reply(&mut self, join_ref: &str) -> Result<(), String> {
         tokio::time::timeout(JOIN_REPLY_TIMEOUT, async {
             loop {
                 match self.read.next().await {
@@ -277,18 +226,6 @@ impl ActiveConnection {
                                 );
                                 continue;
                             }
-                        }
-
-                        if let Err(e) = SacrumSocket::handle_phoenix_message_for_topic(
-                            &text,
-                            app_handle,
-                            self.joined_project
-                                .as_ref()
-                                .map(|(topic, _)| topic.as_str()),
-                            account_joined,
-                            &self.connection_id,
-                        ) {
-                            log::warn!("[WebSocket] Failed to handle message before join: {}", e);
                         }
                     }
                     Some(Ok(Message::Close(_))) => {
@@ -354,21 +291,6 @@ impl ActiveConnection {
         }
     }
 
-    async fn leave_project(&mut self) -> Result<(), String> {
-        let Some((topic, join_ref)) = self.joined_project.take() else {
-            return Ok(());
-        };
-
-        let ref_id = self.next_ref();
-        let leave_msg = serde_json::json!([join_ref, ref_id, topic, "phx_leave", {}]);
-        log::info!("[WebSocket] Sending leave for topic '{}'", topic);
-        self.write
-            .send(Message::Text(leave_msg.to_string()))
-            .await
-            .map_err(|e| format!("Failed to send leave message: {}", e))?;
-        Ok(())
-    }
-
     async fn leave_account(&mut self) -> Result<(), String> {
         let Some(join_ref) = self.joined_account_ref.take() else {
             return Ok(());
@@ -384,14 +306,9 @@ impl ActiveConnection {
     }
 
     async fn close(mut self) {
-        let _ = self.leave_project().await;
         let _ = self.leave_account().await;
         let _ = self.write.send(Message::Close(None)).await;
         let _ = self.write.close().await;
-    }
-
-    fn project_topic(project_slug: &str) -> String {
-        format!("project:{}", project_slug)
     }
 }
 
@@ -406,19 +323,17 @@ pub struct SacrumSocket {
     /// Sacrum configuration
     base_url: String,
     api_token: String,
-    project_slug: String,
 }
 
 impl SacrumSocket {
     /// Create a new Sacrum socket connection handler
-    pub fn new(base_url: String, api_token: String, project_slug: String) -> Self {
+    pub fn new(base_url: String, api_token: String) -> Self {
         SacrumSocket {
             state: Arc::new(Mutex::new(ConnectionState::Disconnected)),
             command_tx: None,
             actor_handle: None,
             base_url,
             api_token,
-            project_slug,
         }
     }
 
@@ -430,7 +345,6 @@ impl SacrumSocket {
             actor_handle: None,
             base_url: String::new(),
             api_token: String::new(),
-            project_slug: String::new(),
         }
     }
 
@@ -446,25 +360,12 @@ impl SacrumSocket {
 
         let base_url = self.base_url.clone();
         let api_token = self.api_token.clone();
-        let initial_project = if self.project_slug.is_empty() {
-            None
-        } else {
-            Some(self.project_slug.clone())
-        };
         let state = Arc::clone(&self.state);
         let app_handle = app_handle.clone();
         let (command_tx, command_rx) = mpsc::unbounded_channel();
 
         let actor_handle = tauri::async_runtime::spawn(async move {
-            Self::run_actor(
-                base_url,
-                api_token,
-                initial_project,
-                app_handle,
-                state,
-                command_rx,
-            )
-            .await;
+            Self::run_actor(base_url, api_token, app_handle, state, command_rx).await;
         });
 
         self.command_tx = Some(command_tx);
@@ -479,30 +380,6 @@ impl SacrumSocket {
     /// Return whether an actor task is currently registered for this socket.
     pub fn is_running(&self) -> bool {
         self.command_tx.is_some()
-    }
-
-    /// Switch the Phoenix project channel over the existing transport.
-    ///
-    /// `Ok(())` means the actor accepted the desired project. It does not
-    /// guarantee that the Phoenix join has already succeeded; transient join
-    /// failures are retried by the actor's reconnect loop. `Err` means the actor
-    /// is stopped or unreachable and the caller should rebuild the socket.
-    pub async fn switch_project(&mut self, project_slug: Option<String>) -> Result<(), String> {
-        self.project_slug = project_slug.clone().unwrap_or_default();
-        let Some(command_tx) = &self.command_tx else {
-            return Err("WebSocket actor is not running".to_string());
-        };
-        let (reply, result) = oneshot::channel();
-
-        command_tx
-            .send(SocketCommand::SwitchProject {
-                project_slug,
-                reply,
-            })
-            .map_err(|_| "WebSocket actor is not running".to_string())?;
-        result
-            .await
-            .map_err(|_| "WebSocket actor stopped before switching project".to_string())?
     }
 
     /// Stop the actor and wait for the connection sink to close.
@@ -540,12 +417,10 @@ impl SacrumSocket {
     async fn run_actor<R: Runtime>(
         base_url: String,
         api_token: String,
-        initial_project: Option<String>,
         app_handle: tauri::AppHandle<R>,
         state: Arc<Mutex<ConnectionState>>,
         mut commands: mpsc::UnboundedReceiver<SocketCommand>,
     ) {
-        let mut desired_project = initial_project;
         let mut reconnect_delay = Duration::from_millis(100);
         let mut has_connected = false;
 
@@ -564,50 +439,25 @@ impl SacrumSocket {
                     &app_handle,
                     connecting_state,
                 ) => result,
-                command = commands.recv() => {
-                    match command {
-                        Some(SocketCommand::SwitchProject { project_slug, reply }) => {
-                            desired_project = project_slug;
-                            let _ = reply.send(Ok(()));
-                            continue;
-                        }
-                        Some(SocketCommand::Shutdown) | None => break,
-                    }
-                }
+                _ = commands.recv() => break,
             };
 
             match connection_result {
                 Ok(mut connection) => {
                     has_connected = true;
-                    reconnect_delay = Duration::from_millis(100);
 
                     let initial_join = tokio::select! {
                         biased;
-                        result = async {
-                            connection.join_account(&api_token, &app_handle).await?;
-                            if let Some(project_slug) = desired_project.as_deref() {
-                                connection.join_project(&api_token, project_slug, &app_handle).await?;
-                            }
-                            Ok::<(), String>(())
-                        } => result,
-                        command = commands.recv() => {
-                            match command {
-                                Some(SocketCommand::SwitchProject { project_slug, reply }) => {
-                                    desired_project = project_slug;
-                                    let _ = reply.send(Ok(()));
-                                    Err("join interrupted by project switch".to_string())
-                                }
-                                Some(SocketCommand::Shutdown) | None => {
-                                    connection.close().await;
-                                    break;
-                                }
-                            }
+                        _ = commands.recv() => {
+                            connection.close().await;
+                            break;
                         }
+                        result = connection.join_account(&api_token) => result,
                     };
 
                     if let Err(e) = initial_join {
                         log::warn!(
-                            "[WebSocket] Initial join failed; will retry desired project: {}",
+                            "[WebSocket] Initial join failed; will retry the account subscription: {}",
                             e
                         );
                         connection.close().await;
@@ -619,8 +469,9 @@ impl SacrumSocket {
                         )
                         .await;
                     } else {
-                        // Recovery reads must start after project event delivery resumes.
-                        log::info!("[WebSocket] Connected and joined channels");
+                        reconnect_delay = Duration::from_millis(100);
+                        // Recovery reads must start after account event delivery resumes.
+                        log::info!("[WebSocket] Joined account channel");
                         Self::set_state(
                             &state,
                             ConnectionState::Connected,
@@ -628,15 +479,7 @@ impl SacrumSocket {
                             Some(&app_handle),
                         )
                         .await;
-                        match Self::connection_loop(
-                            connection,
-                            &api_token,
-                            &mut desired_project,
-                            &app_handle,
-                            &mut commands,
-                        )
-                        .await
-                        {
+                        match Self::connection_loop(connection, &app_handle, &mut commands).await {
                             ConnectionOutcome::Shutdown => break,
                             ConnectionOutcome::Lost(reason) => {
                                 log::warn!("[WebSocket] Connection lost: {}", reason);
@@ -673,15 +516,7 @@ impl SacrumSocket {
                         Duration::from_millis((reconnect_delay.as_millis() * 2) as u64)
                             .min(MAX_RECONNECT_DELAY);
                 }
-                command = commands.recv() => {
-                    match command {
-                        Some(SocketCommand::SwitchProject { project_slug, reply }) => {
-                            desired_project = project_slug;
-                            let _ = reply.send(Ok(()));
-                        }
-                        Some(SocketCommand::Shutdown) | None => break,
-                    }
-                }
+                _ = commands.recv() => break,
             }
         }
 
@@ -745,15 +580,12 @@ impl SacrumSocket {
             read,
             connection_id: connection_identity(base_url, api_token),
             joined_account_ref: None,
-            joined_project: None,
             next_ref: 1,
         })
     }
 
     async fn connection_loop(
         mut connection: ActiveConnection,
-        api_token: &str,
-        desired_project: &mut Option<String>,
         app_handle: &tauri::AppHandle<impl Runtime>,
         commands: &mut mpsc::UnboundedReceiver<SocketCommand>,
     ) -> ConnectionOutcome {
@@ -764,76 +596,9 @@ impl SacrumSocket {
 
         loop {
             tokio::select! {
-                command = commands.recv() => {
-                    match command {
-                        Some(SocketCommand::SwitchProject {
-                            project_slug,
-                            reply,
-                        }) => {
-                            *desired_project = project_slug.clone();
-
-                            let switch_result = match project_slug {
-                                Some(project_slug) => {
-                                    let next_topic = ActiveConnection::project_topic(&project_slug);
-                                    if connection
-                                        .joined_project
-                                        .as_ref()
-                                        .map(|(topic, _)| topic.as_str())
-                                        == Some(next_topic.as_str())
-                                    {
-                                        log::debug!(
-                                            "[WebSocket] Already joined to '{}', switch is a no-op",
-                                            next_topic
-                                        );
-                                        let _ = reply.send(Ok(()));
-                                        continue;
-                                    }
-
-                                    if let Err(e) = connection.leave_project().await {
-                                        Err(e)
-                                    } else {
-                                        tokio::select! {
-                                            biased;
-                                            result = connection.join_project(api_token, &project_slug, app_handle) => result,
-                                            command = commands.recv() => {
-                                                match command {
-                                                    Some(SocketCommand::SwitchProject {
-                                                        project_slug,
-                                                        reply: next_reply,
-                                                    }) => {
-                                                        *desired_project = project_slug;
-                                                        let _ = next_reply.send(Ok(()));
-                                                        Err("join interrupted by project switch".to_string())
-                                                    }
-                                                    Some(SocketCommand::Shutdown) | None => {
-                                                        let _ = reply.send(Err(
-                                                            "WebSocket actor stopped before switching project"
-                                                                .to_string(),
-                                                        ));
-                                                        connection.close().await;
-                                                        return ConnectionOutcome::Shutdown;
-                                                    }
-                                                }
-                                            }
-                                        }
-                                    }
-                                }
-                                None => connection.leave_project().await,
-                            };
-
-                            if let Err(e) = switch_result {
-                                let _ = reply.send(Ok(()));
-                                connection.close().await;
-                                return ConnectionOutcome::Lost(e);
-                            }
-
-                            let _ = reply.send(Ok(()));
-                        }
-                        Some(SocketCommand::Shutdown) | None => {
-                            connection.close().await;
-                            return ConnectionOutcome::Shutdown;
-                        }
-                    }
+                _ = commands.recv() => {
+                    connection.close().await;
+                    return ConnectionOutcome::Shutdown;
                 }
                 _ = heartbeat.tick() => {
                     let heartbeat_msg =
@@ -849,19 +614,17 @@ impl SacrumSocket {
                 msg = connection.read.next() => {
                     match msg {
                         Some(Ok(Message::Text(text))) => {
-                            log::debug!("[WebSocket] Raw message: {}", text);
-
-                            if let Err(e) = Self::handle_phoenix_message_for_topic(
+                            match Self::handle_phoenix_message_for_topic(
                                 &text,
                                 app_handle,
-                                connection
-                                    .joined_project
-                                    .as_ref()
-                                    .map(|(topic, _)| topic.as_str()),
-                                true,
                                 &connection.connection_id,
                             ) {
-                                log::warn!("[WebSocket] Failed to handle message: {}", e);
+                                Ok(ChannelStatus::Open) => {}
+                                Ok(ChannelStatus::Closed) => {
+                                    connection.close().await;
+                                    return ConnectionOutcome::Lost("account channel closed".into());
+                                }
+                                Err(e) => log::warn!("[WebSocket] Failed to handle message: {}", e),
                             }
                         }
                         Some(Ok(Message::Close(_))) => {
@@ -887,25 +650,15 @@ impl SacrumSocket {
     fn handle_phoenix_message<R: Runtime>(
         text: &str,
         app_handle: &tauri::AppHandle<R>,
-        project_slug: &str,
     ) -> Result<(), String> {
-        let current_topic = ActiveConnection::project_topic(project_slug);
-        Self::handle_phoenix_message_for_topic(
-            text,
-            app_handle,
-            Some(current_topic.as_str()),
-            true,
-            "test-connection",
-        )
+        Self::handle_phoenix_message_for_topic(text, app_handle, "test-connection").map(|_| ())
     }
 
     fn handle_phoenix_message_for_topic<R: Runtime>(
         text: &str,
         app_handle: &tauri::AppHandle<R>,
-        current_topic: Option<&str>,
-        account_joined: bool,
         connection_id: &str,
-    ) -> Result<(), String> {
+    ) -> Result<ChannelStatus, String> {
         // Parse as JSON array: [join_ref, ref, topic, event, payload]
         let msg: serde_json::Value =
             serde_json::from_str(text).map_err(|e| format!("Failed to parse message: {}", e))?;
@@ -923,44 +676,28 @@ impl SacrumSocket {
                 .ok_or("Missing event field")?;
             let payload = arr.get(4).ok_or("Missing payload")?;
 
-            if topic.starts_with("project:") && Some(topic) != current_topic {
-                log::debug!(
-                    "[WebSocket] Dropping event '{}' on stale topic '{}' (current={:?})",
-                    event,
-                    topic,
-                    current_topic
-                );
-                return Ok(());
-            }
-
-            if topic == ACCOUNTS_TOPIC && !account_joined {
-                return Ok(());
+            if topic != ACCOUNTS_TOPIC {
+                return Ok(ChannelStatus::Open);
             }
 
             // Catalog entries for every configured project stream concurrently.
-            // Revision checks make the duplicate project copy a no-op.
             if let Some(change) = CatalogEvent::decode(event, topic, payload) {
-                Self::handle_catalog_event(change, app_handle);
-                return Ok(());
+                Self::handle_catalog_event(change, connection_id, app_handle);
+                return Ok(ChannelStatus::Open);
             }
 
-            // Project stores consume only the selected project channel. Account
-            // copies would double-apply deltas and leak other projects into them.
-            if topic == ACCOUNTS_TOPIC
-                && !matches!(
-                    event,
-                    "daemon_created"
-                        | "daemon_updated"
-                        | "daemon_deleted"
-                        | "daemon_metrics"
-                        | "phx_reply"
-                        | "phx_error"
-                        | "phx_close"
-                )
-            {
-                return Ok(());
-            }
-
+            let project_id = payload
+                .get("project_id")
+                .and_then(|id| id.as_str())
+                .filter(|id| !id.trim().is_empty());
+            let scoped = project_id.map(|project_id| ProjectEmitter {
+                app: app_handle,
+                scope: ProjectScope {
+                    project_id: project_id.to_owned(),
+                    connection_id: connection_id.to_owned(),
+                },
+            });
+            let owner = || scoped.as_ref().ok_or("Missing project_id in account event");
             if event != "phx_reply" {
                 log::debug!(
                     "[WebSocket] Dispatching event '{}' on topic '{}'",
@@ -969,82 +706,92 @@ impl SacrumSocket {
                 );
             }
             match event {
+                "task_created" | "task_updated" | "task_deleted" => {
+                    Self::handle_task_event(event, payload, owner()?.scope.clone(), app_handle)?;
+                }
+                "task_dependency_created"
+                | "task_dependency_deleted"
+                | "code_ref_created"
+                | "code_ref_updated"
+                | "code_ref_deleted" => {
+                    let owner = owner()?;
+                    let task_id = payload
+                        .get("task_id")
+                        .and_then(|id| id.as_str())
+                        .filter(|id| !id.trim().is_empty())
+                        .ok_or("Missing task_id in relation change")?;
+                    app_handle
+                        .emit(
+                            "task-relations-changed-event",
+                            crate::events::TaskRelationsChangedEvent {
+                                scope: owner.scope.clone(),
+                                task_id: task_id.to_owned(),
+                            },
+                        )
+                        .map_err(|error| error.to_string())?;
+                }
+                // The producer also sends the complete replacement in task_updated.
+                "task_parent_changed" => {}
                 "artifact_created" | "artifact_updated" | "artifact_deleted" => {
-                    Self::handle_artifact_event(event, payload, app_handle)?;
+                    Self::handle_artifact_event(event, payload, owner()?)?;
                 }
                 "artifact_link_created" | "artifact_link_updated" | "artifact_link_deleted" => {
-                    Self::handle_artifact_link_event(event, payload, app_handle)?;
-                }
-                "task_created" | "task_updated" | "task_deleted" => {
-                    Self::handle_task_event(event, payload, app_handle)?;
+                    Self::handle_artifact_link_event(event, payload, owner()?)?;
                 }
                 "workflow_created" | "workflow_updated" | "workflow_deleted"
                 | "workflow_changed" => {
-                    Self::handle_workflow_event(event, payload, app_handle)?;
+                    Self::handle_workflow_event(event, payload, owner()?)?;
                 }
                 "step_created" | "step_updated" | "step_deleted" => {
-                    Self::handle_step_event(event, payload, app_handle)?;
+                    Self::handle_step_event(event, payload, owner()?)?;
                 }
                 "step_transition_created"
                 | "step_transition_updated"
                 | "step_transition_deleted" => {
-                    Self::handle_step_transition_event(event, payload, app_handle)?;
+                    Self::handle_step_transition_event(event, payload, owner()?)?;
                 }
                 "workflow_transition_created" | "workflow_transition_deleted" => {
-                    Self::handle_workflow_transition_event(event, payload, app_handle)?;
+                    Self::handle_workflow_transition_event(event, payload, owner()?)?;
                 }
                 "step_execution_created" | "step_execution_status_changed" => {
-                    Self::handle_step_execution_event(event, payload, app_handle)?;
+                    Self::handle_step_execution_event(event, payload, owner()?)?;
                 }
                 "task_run_created" | "task_run_updated" => {
-                    Self::handle_task_run_event(event, payload, app_handle)?;
+                    Self::handle_task_run_event(event, payload, owner()?)?;
                 }
                 "task_run_step_changed" => {
-                    Self::handle_task_run_step_changed(payload, app_handle)?;
+                    Self::handle_task_run_step_changed(payload, owner()?)?;
                 }
                 "task_step_changed" => {
-                    Self::handle_task_step_changed(payload, app_handle)?;
+                    Self::handle_task_step_changed(payload, owner()?)?;
                 }
                 "session_log_created" | "session_log_updated" => {
-                    Self::handle_session_log_event(event, payload, app_handle)?;
+                    Self::handle_session_log_event(event, payload, owner()?)?;
                 }
                 "daemon_created" | "daemon_updated" | "daemon_deleted" => {
-                    if topic == ACCOUNTS_TOPIC {
-                        Self::handle_daemon_event(event, payload, connection_id, app_handle)?;
-                    }
+                    Self::handle_daemon_event(event, payload, connection_id, app_handle)?;
                 }
                 "daemon_metrics" => {
-                    if topic == ACCOUNTS_TOPIC {
-                        Self::handle_daemon_metrics_event(payload, connection_id, app_handle)?;
-                    }
+                    Self::handle_daemon_metrics_event(payload, connection_id, app_handle)?;
                 }
                 "section_created" | "section_updated" | "section_deleted" => {
-                    Self::handle_section_event(event, payload, app_handle)?;
+                    Self::handle_section_event(event, payload, owner()?)?;
                 }
                 "notification_created" | "notification_updated" | "notification_deleted" => {
-                    Self::handle_notification_event(event, payload, app_handle)?;
+                    Self::handle_notification_event(event, payload, owner()?)?;
                 }
                 "permission_request" => {
-                    Self::handle_permission_request_event(payload, app_handle)?;
+                    Self::handle_permission_request_event(payload, owner()?)?;
                 }
                 "phx_reply" => {}
-                "phx_error" => {
-                    log::warn!(
-                        "[WebSocket] Phoenix error on topic '{}': payload={}",
-                        topic,
-                        payload
-                    );
-                }
-                "phx_close" => {
-                    log::info!("[WebSocket] Phoenix close message");
-                }
+                "phx_error" | "phx_close" => return Ok(ChannelStatus::Closed),
                 _ => {
                     log::debug!("[WebSocket] Unhandled event: {}", event);
                 }
             }
         }
 
-        Ok(())
+        Ok(ChannelStatus::Open)
     }
 
     /// Notification payloads are the complete notification, so they decode
@@ -1052,15 +799,17 @@ impl SacrumSocket {
     fn handle_notification_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
-        let event = Self::notification_changed_event(event, payload)?;
+        let event = Self::notification_changed_event(app_handle.scope.clone(), event, payload)?;
         app_handle
+            .app
             .emit("notification-changed-event", &event)
             .map_err(|e| format!("Failed to emit event: {}", e))
     }
 
     fn notification_changed_event(
+        scope: ProjectScope,
         event: &str,
         payload: &serde_json::Value,
     ) -> Result<NotificationChangedEvent, String> {
@@ -1073,13 +822,19 @@ impl SacrumSocket {
         let notification = serde_json::from_value::<types::Notification>(payload.clone())
             .map_err(|e| format!("Invalid {event} payload: {e}"))?;
         Ok(NotificationChangedEvent {
+            scope,
             change_type,
             notification,
         })
     }
 
-    fn handle_catalog_event<R: Runtime>(event: CatalogEvent, app_handle: &tauri::AppHandle<R>) {
+    fn handle_catalog_event<R: Runtime>(
+        event: CatalogEvent,
+        connection_id: &str,
+        app_handle: &tauri::AppHandle<R>,
+    ) {
         let app_handle = app_handle.clone();
+        let connection_id = connection_id.to_owned();
         tauri::async_runtime::spawn(async move {
             let Some(state) = app_handle.try_state::<crate::commands::AppState>() else {
                 return;
@@ -1087,7 +842,9 @@ impl SacrumSocket {
 
             match event {
                 CatalogEvent::Chat(change) => {
-                    match chat_catalog::apply_change(&state, &app_handle, change).await {
+                    match chat_catalog::apply_change(&state, &app_handle, &connection_id, change)
+                        .await
+                    {
                         Ok(Some(update)) => {
                             let _ = app_handle.emit("chat-catalog-entry-changed", update);
                         }
@@ -1102,6 +859,7 @@ impl SacrumSocket {
                     if chat_catalog::apply_review_thread_change(
                         &state,
                         &app_handle,
+                        &connection_id,
                         change,
                         deleted,
                     )
@@ -1121,7 +879,7 @@ impl SacrumSocket {
     fn handle_artifact_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let artifact_id = payload
             .get("id")
@@ -1141,9 +899,11 @@ impl SacrumSocket {
             .and_then(|value| value.as_str())
             .map(ToString::to_string);
         app_handle
+            .app
             .emit(
                 "artifact-changed-event",
                 &ArtifactChangedEvent {
+                    scope: app_handle.scope.clone(),
                     artifact_id,
                     task_id,
                     change_type,
@@ -1165,7 +925,7 @@ impl SacrumSocket {
     fn handle_artifact_link_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let artifact_id = payload
             .get("artifact_id")
@@ -1194,9 +954,11 @@ impl SacrumSocket {
             return Err(format!("Unhandled artifact link event: {event}"));
         }
         app_handle
+            .app
             .emit(
                 "artifact-changed-event",
                 &ArtifactChangedEvent {
+                    scope: app_handle.scope.clone(),
                     artifact_id,
                     task_id,
                     // This signals a projection refresh, not an artifact
@@ -1298,6 +1060,7 @@ impl SacrumSocket {
     fn handle_task_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
+        scope: ProjectScope,
         app_handle: &tauri::AppHandle<R>,
     ) -> Result<(), String> {
         // Extract task_id from payload
@@ -1357,6 +1120,7 @@ impl SacrumSocket {
             });
 
         let event = TaskChangedEvent {
+            scope,
             task_id,
             change_type,
             task,
@@ -1384,7 +1148,7 @@ impl SacrumSocket {
     fn handle_workflow_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         // Extract workflow_id from payload
         let workflow_id = payload
@@ -1418,6 +1182,7 @@ impl SacrumSocket {
         };
 
         let event = WorkflowChangedEvent {
+            scope: app_handle.scope.clone(),
             workflow_id,
             change_type,
             workflow,
@@ -1430,6 +1195,7 @@ impl SacrumSocket {
         );
 
         app_handle
+            .app
             .emit("workflow-changed-event", &event)
             .map_err(|e| format!("Failed to emit event: {}", e))?;
 
@@ -1440,7 +1206,7 @@ impl SacrumSocket {
     fn handle_step_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let step_id = payload
             .get("id")
@@ -1475,6 +1241,7 @@ impl SacrumSocket {
         };
 
         let event = StepChangedEvent {
+            scope: app_handle.scope.clone(),
             step_id,
             workflow_id,
             change_type,
@@ -1489,6 +1256,7 @@ impl SacrumSocket {
         );
 
         app_handle
+            .app
             .emit("step-changed-event", &event)
             .map_err(|e| format!("Failed to emit event: {}", e))?;
 
@@ -1499,7 +1267,7 @@ impl SacrumSocket {
     fn handle_step_transition_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let transition_id = payload
             .get("id")
@@ -1536,6 +1304,7 @@ impl SacrumSocket {
         };
 
         let event = StepTransitionChangedEvent {
+            scope: app_handle.scope.clone(),
             transition_id,
             from_step_id,
             to_step_id,
@@ -1550,6 +1319,7 @@ impl SacrumSocket {
         );
 
         app_handle
+            .app
             .emit("step-transition-changed-event", &event)
             .map_err(|e| format!("Failed to emit event: {}", e))?;
 
@@ -1560,7 +1330,7 @@ impl SacrumSocket {
     fn handle_workflow_transition_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let transition_id = payload
             .get("id")
@@ -1592,6 +1362,7 @@ impl SacrumSocket {
         };
 
         let event = WorkflowTransitionChangedEvent {
+            scope: app_handle.scope.clone(),
             transition_id,
             from_workflow_id,
             to_workflow_id,
@@ -1606,6 +1377,7 @@ impl SacrumSocket {
         );
 
         app_handle
+            .app
             .emit("workflow-transition-changed-event", &event)
             .map_err(|e| format!("Failed to emit event: {}", e))?;
 
@@ -1616,7 +1388,7 @@ impl SacrumSocket {
     fn handle_step_execution_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let execution_id = payload
             .get("id")
@@ -1670,6 +1442,7 @@ impl SacrumSocket {
         };
 
         let event = StepExecutionChangedEvent {
+            scope: app_handle.scope.clone(),
             execution_id,
             task_id,
             task_run_id,
@@ -1686,6 +1459,7 @@ impl SacrumSocket {
         );
 
         app_handle
+            .app
             .emit("step-execution-changed-event", &event)
             .map_err(|e| format!("Failed to emit event: {}", e))?;
 
@@ -1693,6 +1467,7 @@ impl SacrumSocket {
     }
 
     fn task_run_changed_event_from_payload(
+        scope: ProjectScope,
         event: &str,
         payload: &serde_json::Value,
     ) -> Result<TaskRunChangedEvent, String> {
@@ -1718,6 +1493,7 @@ impl SacrumSocket {
         };
 
         Ok(TaskRunChangedEvent {
+            scope,
             task_run_id: task_run.id.clone(),
             task_id: task_run.task_id.clone(),
             status: task_run.status.clone(),
@@ -1731,9 +1507,10 @@ impl SacrumSocket {
     fn handle_task_run_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
-        let event_payload = Self::task_run_changed_event_from_payload(event, payload)?;
+        let event_payload =
+            Self::task_run_changed_event_from_payload(app_handle.scope.clone(), event, payload)?;
 
         log::debug!(
             "[WebSocket] Emitting TaskRunChangedEvent: {:?}",
@@ -1741,6 +1518,7 @@ impl SacrumSocket {
         );
 
         app_handle
+            .app
             .emit("task-run-changed-event", &event_payload)
             .map_err(|e| format!("Failed to emit event: {}", e))?;
 
@@ -1762,7 +1540,7 @@ impl SacrumSocket {
     /// ```
     fn handle_task_run_step_changed<R: Runtime>(
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let task_run_id = payload
             .get("task_run_id")
@@ -1800,6 +1578,7 @@ impl SacrumSocket {
             .map_err(|e| format!("Failed to parse level: {}", e))?;
 
         let event = TaskRunStepChangedEvent {
+            scope: app_handle.scope.clone(),
             task_run_id,
             task_id,
             from_step_id,
@@ -1811,6 +1590,7 @@ impl SacrumSocket {
         log::debug!("[WebSocket] Emitting TaskRunStepChangedEvent: {:?}", event);
 
         app_handle
+            .app
             .emit("task-run-step-changed-event", &event)
             .map_err(|e| format!("Failed to emit event: {}", e))?;
 
@@ -1835,7 +1615,7 @@ impl SacrumSocket {
     /// when no orchestrator run exists.
     fn handle_task_step_changed<R: Runtime>(
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let task_id = payload
             .get("task_id")
@@ -1866,6 +1646,7 @@ impl SacrumSocket {
             .map_err(|e| format!("Failed to parse level: {}", e))?;
 
         let event = TaskStepChangedEvent {
+            scope: app_handle.scope.clone(),
             task_id,
             from_step_id,
             to_step_id,
@@ -1876,6 +1657,7 @@ impl SacrumSocket {
         log::debug!("[WebSocket] Emitting TaskStepChangedEvent: {:?}", event);
 
         app_handle
+            .app
             .emit("task-step-changed-event", &event)
             .map_err(|e| format!("Failed to emit event: {}", e))?;
 
@@ -1886,7 +1668,7 @@ impl SacrumSocket {
     fn handle_session_log_event<R: Runtime>(
         event_name: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let log_id = payload
             .get("id")
@@ -1905,6 +1687,7 @@ impl SacrumSocket {
         match event_name {
             "session_log_created" => {
                 let event = SessionLogCreatedEvent {
+                    scope: app_handle.scope.clone(),
                     log_id,
                     step_execution_id,
                     session_log,
@@ -1913,11 +1696,13 @@ impl SacrumSocket {
                 log::debug!("[WebSocket] Emitting SessionLogCreatedEvent: {:?}", event);
 
                 app_handle
+                    .app
                     .emit("session-log-created-event", &event)
                     .map_err(|e| format!("Failed to emit event: {}", e))?;
             }
             "session_log_updated" => {
                 let event = SessionLogUpdatedEvent {
+                    scope: app_handle.scope.clone(),
                     log_id,
                     step_execution_id,
                     session_log,
@@ -1926,6 +1711,7 @@ impl SacrumSocket {
                 log::debug!("[WebSocket] Emitting SessionLogUpdatedEvent: {:?}", event);
 
                 app_handle
+                    .app
                     .emit("session-log-updated-event", &event)
                     .map_err(|e| format!("Failed to emit event: {}", e))?;
             }
@@ -1939,7 +1725,7 @@ impl SacrumSocket {
     fn handle_section_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let section_id = payload
             .get("id")
@@ -1967,6 +1753,7 @@ impl SacrumSocket {
         };
 
         let event = SectionChangedEvent {
+            scope: app_handle.scope.clone(),
             section_id,
             task_id,
             change_type,
@@ -1976,6 +1763,7 @@ impl SacrumSocket {
         log::debug!("[WebSocket] Emitting SectionChangedEvent: {:?}", event);
 
         app_handle
+            .app
             .emit("section-changed-event", &event)
             .map_err(|e| format!("Failed to emit event: {}", e))?;
 
@@ -1984,7 +1772,7 @@ impl SacrumSocket {
 
     fn handle_permission_request_event<R: Runtime>(
         payload: &serde_json::Value,
-        app_handle: &tauri::AppHandle<R>,
+        app_handle: &ProjectEmitter<'_, R>,
     ) -> Result<(), String> {
         let request_id = payload
             .get("request_id")
@@ -2021,6 +1809,7 @@ impl SacrumSocket {
             .unwrap_or(serde_json::Value::Null);
 
         let event = PermissionRequestEvent {
+            scope: Some(app_handle.scope.clone()),
             question_presentation: None,
             request_id,
             session_id,
@@ -2038,6 +1827,7 @@ impl SacrumSocket {
         log::debug!("[WebSocket] Emitting PermissionRequestEvent: {:?}", event);
 
         app_handle
+            .app
             .emit("permission-request-event", &event)
             .map_err(|e| format!("Failed to emit event: {}", e))?;
 
@@ -2078,8 +1868,8 @@ mod tests {
         // Chats of several projects stream concurrently through accounts:me.
         assert_eq!(routed(ACCOUNTS_TOPIC, "a"), Some(("a".into(), 3)));
         assert_eq!(routed(ACCOUNTS_TOPIC, "b"), Some(("b".into(), 3)));
-        assert_eq!(routed("project:a", "a"), Some(("a".into(), 3)));
-        // A project channel copy cannot speak for another project.
+        assert_eq!(routed("project:a", "a"), None);
+        assert_eq!(routed(ACCOUNTS_TOPIC, "  "), None);
         assert_eq!(routed("project:a", "b"), None);
         assert_eq!(routed("other:topic", "a"), None);
         assert!(CatalogEvent::decode(
@@ -2104,15 +1894,12 @@ mod tests {
         });
 
         let event = "review_thread_deleted";
-        for topic in [ACCOUNTS_TOPIC, "project:a"] {
-            assert!(matches!(
-                CatalogEvent::decode(event, topic, &payload),
-                Some(CatalogEvent::ReviewThread { change, deleted: true })
-                    if change.thread_id == thread_id && change.revision == 3
-            ));
-        }
-
-        assert!(CatalogEvent::decode(event, "project:b", &payload).is_none());
+        assert!(matches!(
+            CatalogEvent::decode(event, ACCOUNTS_TOPIC, &payload),
+            Some(CatalogEvent::ReviewThread { change, deleted: true })
+                if change.thread_id == thread_id && change.revision == 3
+        ));
+        assert!(CatalogEvent::decode(event, "project:a", &payload).is_none());
     }
 
     use super::*;
@@ -2192,22 +1979,6 @@ mod tests {
             .expect("server event channel should stay open")
     }
 
-    async fn next_text_event(
-        events: &mut tokio_mpsc::UnboundedReceiver<TestServerEvent>,
-    ) -> (usize, serde_json::Value) {
-        loop {
-            if let TestServerEvent::Text(id, value) = next_server_event(events).await {
-                let topic = value
-                    .as_array()
-                    .and_then(|message| message.get(2))
-                    .and_then(|value| value.as_str());
-                if topic != Some(ACCOUNTS_TOPIC) {
-                    return (id, value);
-                }
-            }
-        }
-    }
-
     async fn next_raw_text_event(
         events: &mut tokio_mpsc::UnboundedReceiver<TestServerEvent>,
     ) -> (usize, serde_json::Value) {
@@ -2215,6 +1986,23 @@ mod tests {
             if let TestServerEvent::Text(id, value) = next_server_event(events).await {
                 return (id, value);
             }
+        }
+    }
+
+    fn test_scope() -> ProjectScope {
+        ProjectScope {
+            connection_id: "test-connection".into(),
+            project_id: "test".into(),
+        }
+    }
+
+    fn test_project_emitter<R: Runtime>(app: &tauri::AppHandle<R>) -> ProjectEmitter<'_, R> {
+        ProjectEmitter {
+            app,
+            scope: ProjectScope {
+                connection_id: "test-connection".into(),
+                project_id: "test".into(),
+            },
         }
     }
 
@@ -2275,12 +2063,10 @@ mod tests {
         let socket = SacrumSocket::new(
             "http://localhost:4000".to_string(),
             "sac_test_token".to_string(),
-            "my-project".to_string(),
         );
 
         assert_eq!(socket.base_url, "http://localhost:4000");
         assert_eq!(socket.api_token, "sac_test_token");
-        assert_eq!(socket.project_slug, "my-project");
     }
 
     #[test]
@@ -2288,27 +2074,21 @@ mod tests {
         let socket = SacrumSocket::new(
             "https://secure.example.com:4000".to_string(),
             "sac_secure_token_xyz".to_string(),
-            "secure-project".to_string(),
         );
 
         assert_eq!(socket.base_url, "https://secure.example.com:4000");
         assert_eq!(socket.api_token, "sac_secure_token_xyz");
-        assert_eq!(socket.project_slug, "secure-project");
     }
 
     #[test]
     fn test_sacrum_socket_creation_various_urls() {
-        let socket_1 = SacrumSocket::new(
-            "http://127.0.0.1:8000".to_string(),
-            "token_001".to_string(),
-            "proj1".to_string(),
-        );
+        let socket_1 =
+            SacrumSocket::new("http://127.0.0.1:8000".to_string(), "token_001".to_string());
         assert_eq!(socket_1.base_url, "http://127.0.0.1:8000");
 
         let socket_2 = SacrumSocket::new(
             "https://api.example.com".to_string(),
             "token_002".to_string(),
-            "proj2".to_string(),
         );
         assert_eq!(socket_2.base_url, "https://api.example.com");
     }
@@ -2317,22 +2097,14 @@ mod tests {
 
     #[tokio::test]
     async fn test_connection_state_initial() {
-        let socket = SacrumSocket::new(
-            "http://localhost:4000".to_string(),
-            "sac_test".to_string(),
-            "test".to_string(),
-        );
+        let socket = SacrumSocket::new("http://localhost:4000".to_string(), "sac_test".to_string());
 
         assert_eq!(socket.get_state().await, ConnectionState::Disconnected);
     }
 
     #[tokio::test]
     async fn test_connection_state_transitions() {
-        let socket = SacrumSocket::new(
-            "http://localhost:4000".to_string(),
-            "sac_test".to_string(),
-            "test".to_string(),
-        );
+        let socket = SacrumSocket::new("http://localhost:4000".to_string(), "sac_test".to_string());
 
         // Initial state
         let state = socket.get_state().await;
@@ -2597,8 +2369,12 @@ mod tests {
             }
         });
 
-        let event = SacrumSocket::task_run_changed_event_from_payload("task_run_updated", &payload)
-            .expect("task_run_updated payload should build a Tauri event");
+        let event = SacrumSocket::task_run_changed_event_from_payload(
+            test_scope(),
+            "task_run_updated",
+            &payload,
+        )
+        .expect("task_run_updated payload should build a Tauri event");
 
         assert_eq!(event.task_run_id, "run-ws-1");
         assert_eq!(event.task_id, "task-1");
@@ -2636,8 +2412,12 @@ mod tests {
             "run_controls": null
         });
 
-        let event = SacrumSocket::task_run_changed_event_from_payload("task_run_created", &payload)
-            .expect("task_run_created payload should build a Tauri event");
+        let event = SacrumSocket::task_run_changed_event_from_payload(
+            test_scope(),
+            "task_run_created",
+            &payload,
+        )
+        .expect("task_run_created payload should build a Tauri event");
 
         assert_eq!(event.task_run_id, "run-ws-null-controls");
         assert_eq!(event.status, types::TaskRunStatus::Completed);
@@ -2659,8 +2439,12 @@ mod tests {
             "run_controls": { "runnable": "not-a-boolean" }
         });
 
-        let event = SacrumSocket::task_run_changed_event_from_payload("task_run_updated", &payload)
-            .expect("a valid TaskRun must survive malformed controls");
+        let event = SacrumSocket::task_run_changed_event_from_payload(
+            test_scope(),
+            "task_run_updated",
+            &payload,
+        )
+        .expect("a valid TaskRun must survive malformed controls");
 
         assert!(event.task_run.is_some());
         assert!(matches!(
@@ -2680,8 +2464,12 @@ mod tests {
             "outcome_kind": "run_boundary"
         });
 
-        let event = SacrumSocket::task_run_changed_event_from_payload("task_run_updated", &payload)
-            .expect("a valid boundary must survive missing controls");
+        let event = SacrumSocket::task_run_changed_event_from_payload(
+            test_scope(),
+            "task_run_updated",
+            &payload,
+        )
+        .expect("a valid boundary must survive missing controls");
         let run = event.task_run.expect("terminal run projection");
         assert_eq!(run.id, "run-ws-missing-controls");
         assert_eq!(run.status, types::TaskRunStatus::Stopped);
@@ -2697,11 +2485,7 @@ mod tests {
 
     #[test]
     fn test_socket_backend_identity() {
-        let socket = SacrumSocket::new(
-            "http://localhost:4000".to_string(),
-            "sac_test".to_string(),
-            "test".to_string(),
-        );
+        let socket = SacrumSocket::new("http://localhost:4000".to_string(), "sac_test".to_string());
 
         assert!(socket.has_backend("http://localhost:4000", "sac_test"));
         assert!(!socket.has_backend("http://localhost:4001", "sac_test"));
@@ -2710,294 +2494,19 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn socket_switches_project_without_transport_reconnect() {
-        let (base_url, mut events, server) = start_recording_ws_server().await;
-        let app = build_test_app();
-        let mut socket =
-            SacrumSocket::new(base_url, "sac_test".to_string(), "project-a".to_string());
-
-        socket.connect(app.handle());
-
-        match next_server_event(&mut events).await {
-            TestServerEvent::Connected(1) => {}
-            other => panic!("expected first websocket connection, got {other:?}"),
-        }
-
-        let (connection_id, join_a) = next_text_event(&mut events).await;
-        assert_eq!(connection_id, 1);
-        let join_ref_a = assert_channel_message(&join_a, "project:project-a", "phx_join");
-        tokio::time::sleep(TokioDuration::from_millis(20)).await;
-
-        socket
-            .switch_project(Some("project-b".to_string()))
-            .await
-            .expect("switch to project-b should send actor command");
-
-        let (connection_id, leave_a) = next_text_event(&mut events).await;
-        assert_eq!(connection_id, 1);
-        let leave_ref_a = assert_channel_message(&leave_a, "project:project-a", "phx_leave");
-        assert_eq!(
-            leave_ref_a, join_ref_a,
-            "phx_leave should reference the phx_join join_ref"
-        );
-
-        let (connection_id, join_b) = next_text_event(&mut events).await;
-        assert_eq!(connection_id, 1);
-        assert_channel_message(&join_b, "project:project-b", "phx_join");
-
-        assert!(
-            timeout(TokioDuration::from_millis(150), events.recv())
-                .await
-                .is_err(),
-            "project switch should not create another websocket connection"
-        );
-
-        socket.shutdown().await;
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn socket_joins_account_channel_before_project_channel() {
-        let (base_url, mut events, server) = start_recording_ws_server().await;
-        let app = build_test_app();
-        let mut socket =
-            SacrumSocket::new(base_url, "sac_test".to_string(), "project-a".to_string());
-
-        socket.connect(app.handle());
-
-        assert!(matches!(
-            next_server_event(&mut events).await,
-            TestServerEvent::Connected(1)
-        ));
-
-        let (connection_id, account_join) = next_raw_text_event(&mut events).await;
-        assert_eq!(connection_id, 1);
-        assert_channel_message(&account_join, ACCOUNTS_TOPIC, "phx_join");
-
-        let (connection_id, project_join) = next_text_event(&mut events).await;
-        assert_eq!(connection_id, 1);
-        assert_channel_message(&project_join, "project:project-a", "phx_join");
-
-        socket.shutdown().await;
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn socket_switch_join_rejection_is_best_effort_and_retries_desired_project() {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind join rejection test server");
-        let addr = listener.local_addr().expect("read join rejection addr");
-        let (events_tx, mut events) = tokio_mpsc::unbounded_channel();
-
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.expect("accept first websocket");
-            let mut socket = tokio_tungstenite::accept_async(stream)
-                .await
-                .expect("accept first websocket handshake");
-            events_tx
-                .send(TestServerEvent::Connected(1))
-                .expect("record first connection");
-
-            for _ in 0..2 {
-                if let Some(Ok(Message::Text(text))) = socket.next().await {
-                    let value = serde_json::from_str::<serde_json::Value>(&text)
-                        .expect("initial join should be JSON");
-                    send_join_reply(&mut socket, &value).await;
-                    events_tx
-                        .send(TestServerEvent::Text(1, value))
-                        .expect("record initial join");
-                }
-            }
-
-            if let Some(Ok(Message::Text(text))) = socket.next().await {
-                let value =
-                    serde_json::from_str::<serde_json::Value>(&text).expect("leave should be JSON");
-                events_tx
-                    .send(TestServerEvent::Text(1, value))
-                    .expect("record leave");
-            }
-
-            if let Some(Ok(Message::Text(text))) = socket.next().await {
-                let value = serde_json::from_str::<serde_json::Value>(&text)
-                    .expect("rejected join should be JSON");
-                send_join_reply_with_status(&mut socket, &value, "error").await;
-                events_tx
-                    .send(TestServerEvent::Text(1, value))
-                    .expect("record rejected join");
-            }
-
-            let (stream, _) = listener.accept().await.expect("accept retry websocket");
-            let mut socket = tokio_tungstenite::accept_async(stream)
-                .await
-                .expect("accept retry websocket handshake");
-            events_tx
-                .send(TestServerEvent::Connected(2))
-                .expect("record retry connection");
-
-            for _ in 0..2 {
-                if let Some(Ok(Message::Text(text))) = socket.next().await {
-                    let value = serde_json::from_str::<serde_json::Value>(&text)
-                        .expect("retry join should be JSON");
-                    send_join_reply(&mut socket, &value).await;
-                    events_tx
-                        .send(TestServerEvent::Text(2, value))
-                        .expect("record retry join");
-                }
-            }
-        });
-
-        let app = build_test_app();
-        let mut socket = SacrumSocket::new(
-            format!("http://{}", addr),
-            "sac_test".to_string(),
-            "project-a".to_string(),
-        );
-        socket.connect(app.handle());
-
-        match next_server_event(&mut events).await {
-            TestServerEvent::Connected(1) => {}
-            other => panic!("expected initial websocket connection, got {other:?}"),
-        }
-        let (connection_id, join_a) = next_text_event(&mut events).await;
-        assert_eq!(connection_id, 1);
-        assert_channel_message(&join_a, "project:project-a", "phx_join");
-        tokio::time::sleep(TokioDuration::from_millis(20)).await;
-
-        socket
-            .switch_project(Some("project-b".to_string()))
-            .await
-            .expect("rejected live join should still accept the desired project");
-
-        let (connection_id, leave_a) = next_text_event(&mut events).await;
-        assert_eq!(connection_id, 1);
-        assert_channel_message(&leave_a, "project:project-a", "phx_leave");
-
-        let (connection_id, rejected_join_b) = next_text_event(&mut events).await;
-        assert_eq!(connection_id, 1);
-        assert_channel_message(&rejected_join_b, "project:project-b", "phx_join");
-
-        match next_server_event(&mut events).await {
-            TestServerEvent::Connected(2) => {}
-            other => panic!("expected retry websocket connection, got {other:?}"),
-        }
-        let (connection_id, retry_join_b) = next_text_event(&mut events).await;
-        assert_eq!(connection_id, 2);
-        assert_channel_message(&retry_join_b, "project:project-b", "phx_join");
-
-        socket.shutdown().await;
-        server.abort();
-    }
-
-    #[tokio::test]
-    async fn socket_switch_interrupts_slow_initial_join() {
-        let listener = TcpListener::bind("127.0.0.1:0")
-            .await
-            .expect("bind slow join test server");
-        let addr = listener.local_addr().expect("read slow join addr");
-        let (events_tx, mut events) = tokio_mpsc::unbounded_channel();
-
-        let server = tokio::spawn(async move {
-            let (stream, _) = listener.accept().await.expect("accept first websocket");
-            let mut socket = tokio_tungstenite::accept_async(stream)
-                .await
-                .expect("accept first websocket handshake");
-            events_tx
-                .send(TestServerEvent::Connected(1))
-                .expect("record first connection");
-
-            if let Some(Ok(Message::Text(text))) = socket.next().await {
-                let value = serde_json::from_str::<serde_json::Value>(&text)
-                    .expect("account join should be JSON");
-                send_join_reply(&mut socket, &value).await;
-                events_tx
-                    .send(TestServerEvent::Text(1, value))
-                    .expect("record account join");
-            }
-
-            if let Some(Ok(Message::Text(text))) = socket.next().await {
-                let value = serde_json::from_str::<serde_json::Value>(&text)
-                    .expect("initial project join should be JSON");
-                events_tx
-                    .send(TestServerEvent::Text(1, value))
-                    .expect("record slow initial join");
-            }
-
-            while let Some(message) = socket.next().await {
-                if matches!(message, Ok(Message::Close(_)) | Err(_)) {
-                    break;
-                }
-            }
-
-            let (stream, _) = listener.accept().await.expect("accept retry websocket");
-            let mut socket = tokio_tungstenite::accept_async(stream)
-                .await
-                .expect("accept retry websocket handshake");
-            events_tx
-                .send(TestServerEvent::Connected(2))
-                .expect("record retry connection");
-
-            for _ in 0..2 {
-                if let Some(Ok(Message::Text(text))) = socket.next().await {
-                    let value = serde_json::from_str::<serde_json::Value>(&text)
-                        .expect("retry join should be JSON");
-                    send_join_reply(&mut socket, &value).await;
-                    events_tx
-                        .send(TestServerEvent::Text(2, value))
-                        .expect("record retry join");
-                }
-            }
-        });
-
-        let app = build_test_app();
-        let mut socket = SacrumSocket::new(
-            format!("http://{}", addr),
-            "sac_test".to_string(),
-            "project-a".to_string(),
-        );
-        socket.connect(app.handle());
-
-        match next_server_event(&mut events).await {
-            TestServerEvent::Connected(1) => {}
-            other => panic!("expected initial websocket connection, got {other:?}"),
-        }
-        let (connection_id, join_a) = next_text_event(&mut events).await;
-        assert_eq!(connection_id, 1);
-        assert_channel_message(&join_a, "project:project-a", "phx_join");
-
-        timeout(
-            TokioDuration::from_millis(250),
-            socket.switch_project(Some("project-b".to_string())),
-        )
-        .await
-        .expect("switch should not wait for the slow join timeout")
-        .expect("switch command should be accepted");
-
-        match next_server_event(&mut events).await {
-            TestServerEvent::Connected(2) => {}
-            other => panic!("expected retry websocket connection, got {other:?}"),
-        }
-        let (connection_id, join_b) = next_text_event(&mut events).await;
-        assert_eq!(connection_id, 2);
-        assert_channel_message(&join_b, "project:project-b", "phx_join");
-
-        socket.shutdown().await;
-        server.abort();
-    }
-
-    #[tokio::test]
     async fn socket_shutdown_closes_active_connection() {
         let (base_url, mut events, server) = start_recording_ws_server().await;
         let app = build_test_app();
-        let mut socket =
-            SacrumSocket::new(base_url, "sac_test".to_string(), "project-a".to_string());
+        let mut socket = SacrumSocket::new(base_url, "sac_test".to_string());
 
         socket.connect(app.handle());
         match next_server_event(&mut events).await {
             TestServerEvent::Connected(1) => {}
             other => panic!("expected first websocket connection, got {other:?}"),
         }
-        let _ = next_text_event(&mut events).await;
+        let (connection, join) = next_raw_text_event(&mut events).await;
+        assert_eq!(connection, 1);
+        assert_channel_message(&join, ACCOUNTS_TOPIC, "phx_join");
 
         socket.shutdown().await;
         assert!(!socket.is_running());
@@ -3026,14 +2535,14 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn socket_reconnects_and_rejoins_current_project() {
+    async fn socket_reconnects_and_waits_for_account_join() {
         let listener = TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind reconnect test server");
         let addr = listener.local_addr().expect("read reconnect listener addr");
         let (events_tx, mut events) = tokio_mpsc::unbounded_channel();
 
-        let (allow_rejoin, mut rejoin_permission) = oneshot::channel();
+        let (allow_rejoin, mut rejoin_permission) = tokio::sync::oneshot::channel();
         let server = tokio::spawn(async move {
             for id in 1..=2 {
                 let (stream, _) = listener.accept().await.expect("accept websocket");
@@ -3044,89 +2553,88 @@ mod tests {
                     .send(TestServerEvent::Connected(id))
                     .expect("record connection");
 
-                for _ in 0..2 {
-                    if let Some(Ok(Message::Text(text))) = socket.next().await {
-                        let value = serde_json::from_str::<serde_json::Value>(&text)
-                            .expect("join message should be JSON");
-                        if id == 2
-                            && value.get(2).and_then(|topic| topic.as_str())
-                                == Some("project:project-a")
-                        {
-                            events_tx
-                                .send(TestServerEvent::Text(id, value.clone()))
-                                .expect("record pending project rejoin");
-                            (&mut rejoin_permission)
-                                .await
-                                .expect("allow project rejoin");
-                            send_join_reply(&mut socket, &value).await;
-                            continue;
-                        }
-                        if is_phx_join(&value) {
-                            send_join_reply(&mut socket, &value).await;
-                        }
-                        events_tx
-                            .send(TestServerEvent::Text(id, value))
-                            .expect("record join");
-                    }
+                let Some(Ok(Message::Text(text))) = socket.next().await else {
+                    panic!("expected an account join");
+                };
+                let join: serde_json::Value = serde_json::from_str(&text).expect("join frame");
+                assert_channel_message(&join, ACCOUNTS_TOPIC, "phx_join");
+                events_tx
+                    .send(TestServerEvent::Text(id, join.clone()))
+                    .expect("record account join");
+                if id == 2 {
+                    (&mut rejoin_permission)
+                        .await
+                        .expect("allow account rejoin");
                 }
-
+                send_join_reply(&mut socket, &join).await;
                 if id == 1 {
-                    let _ = socket.close(None).await;
-                } else {
-                    while let Some(message) = socket.next().await {
-                        if matches!(message, Ok(Message::Close(_)) | Err(_)) {
-                            break;
+                    let closed =
+                        serde_json::json!([join[0], null, ACCOUNTS_TOPIC, "phx_close", {}]);
+                    socket
+                        .send(Message::Text(closed.to_string()))
+                        .await
+                        .expect("close account channel");
+                }
+                while let Some(message) = socket.next().await {
+                    match message {
+                        Ok(Message::Text(text)) => {
+                            let frame = serde_json::from_str(&text).expect("Phoenix frame");
+                            assert!(
+                                !is_phx_join(&frame),
+                                "duplicate subscription on connection {id}"
+                            );
                         }
+                        Ok(Message::Close(_)) | Err(_) => break,
+                        _ => {}
                     }
                 }
             }
         });
 
         let app = build_test_app();
-        let mut socket = SacrumSocket::new(
-            format!("http://{}", addr),
-            "sac_test".to_string(),
-            "project-a".to_string(),
-        );
+        let mut socket = SacrumSocket::new(format!("http://{}", addr), "sac_test".to_string());
         socket.connect(app.handle());
 
         match next_server_event(&mut events).await {
             TestServerEvent::Connected(1) => {}
             other => panic!("expected initial websocket connection, got {other:?}"),
         }
-        let (connection_id, first_join) = next_text_event(&mut events).await;
+        let (connection_id, first_join) = next_raw_text_event(&mut events).await;
         assert_eq!(connection_id, 1);
-        assert_channel_message(&first_join, "project:project-a", "phx_join");
+        assert_channel_message(&first_join, ACCOUNTS_TOPIC, "phx_join");
 
         match next_server_event(&mut events).await {
             TestServerEvent::Connected(2) => {}
             other => panic!("expected reconnect websocket connection, got {other:?}"),
         }
-        let (connection_id, rejoin) = next_text_event(&mut events).await;
+        let (connection_id, rejoin) = next_raw_text_event(&mut events).await;
         assert_eq!(connection_id, 2);
-        assert_channel_message(&rejoin, "project:project-a", "phx_join");
+        assert_channel_message(&rejoin, ACCOUNTS_TOPIC, "phx_join");
 
         assert_eq!(socket.get_state().await, ConnectionState::Reconnecting);
         allow_rejoin
             .send(())
-            .expect("acknowledge the project rejoin");
+            .expect("acknowledge the account rejoin");
         timeout(TokioDuration::from_secs(2), async {
             while socket.get_state().await != ConnectionState::Connected {
                 tokio::task::yield_now().await;
             }
         })
         .await
-        .expect("connection must become ready after the project rejoin");
+        .expect("connection must become ready after the account rejoin");
 
         socket.shutdown().await;
-        server.abort();
+        timeout(TokioDuration::from_secs(2), server)
+            .await
+            .expect("actor closed the socket")
+            .expect("server assertions");
     }
 
     // ===== Phoenix Message Parsing Tests =====
 
     #[test]
     fn test_phoenix_message_parsing_basic() {
-        let msg = r#"["ref1", "1", "project:my-project", "task_created", {"id": "task123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "task_created", {"id": "task123"}]"#;
         let parsed: serde_json::Value = serde_json::from_str(msg).unwrap();
         assert!(parsed.is_array());
         assert_eq!(parsed.as_array().unwrap().len(), 5);
@@ -3137,7 +2645,7 @@ mod tests {
         // Test join message structure
         let join_ref = "join_ref_abc";
         let ref_id = "1";
-        let topic = "project:my-project";
+        let topic = "accounts:me";
         let event = "phx_join";
 
         let join_payload = serde_json::json!({
@@ -3152,7 +2660,7 @@ mod tests {
         assert_eq!(arr.len(), 5);
         assert_eq!(arr[0].as_str().unwrap(), "join_ref_abc");
         assert_eq!(arr[1].as_str().unwrap(), "1");
-        assert_eq!(arr[2].as_str().unwrap(), "project:my-project");
+        assert_eq!(arr[2].as_str().unwrap(), "accounts:me");
         assert_eq!(arr[3].as_str().unwrap(), "phx_join");
         assert_eq!(
             arr[4].get("token").unwrap().as_str().unwrap(),
@@ -3181,7 +2689,7 @@ mod tests {
 
     #[test]
     fn test_message_parsing_extract_event() {
-        let msg = r#"["ref1", "1", "project:my-project", "task_created", {"id": "task123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "task_created", {"id": "task123"}]"#;
         let parsed: serde_json::Value = serde_json::from_str(msg).unwrap();
         let arr = parsed.as_array().unwrap();
 
@@ -3193,7 +2701,7 @@ mod tests {
 
     #[test]
     fn test_message_parsing_extract_payload() {
-        let msg = r#"["ref1", "1", "project:my-project", "task_updated", {"id": "task456", "title": "Updated"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "task_updated", {"id": "task456", "title": "Updated"}]"#;
         let parsed: serde_json::Value = serde_json::from_str(msg).unwrap();
         let arr = parsed.as_array().unwrap();
 
@@ -3272,7 +2780,7 @@ mod tests {
 
     #[test]
     fn test_message_parsing_array_with_nulls() {
-        let msg = r#"["ref1", "1", "project:my-project", null, {"id": "task123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", null, {"id": "task123"}]"#;
         let parsed: serde_json::Value = serde_json::from_str(msg).unwrap();
         let arr = parsed.as_array().unwrap();
         assert!(arr[3].is_null(), "Event field should be null");
@@ -3280,7 +2788,7 @@ mod tests {
 
     #[test]
     fn test_message_parsing_missing_payload() {
-        let msg = r#"["ref1", "1", "project:my-project", "task_created"]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "task_created"]"#;
         let parsed: serde_json::Value = serde_json::from_str(msg).unwrap();
         let arr = parsed.as_array().unwrap();
         assert!(arr.len() < 5, "Array should not have payload at index 4");
@@ -3605,27 +3113,13 @@ mod tests {
     // ===== Topic and Join Message Tests =====
 
     #[test]
-    fn test_project_topic_format() {
-        let project_slug = "my-project";
-        let topic = format!("project:{}", project_slug);
-        assert_eq!(topic, "project:my-project");
-    }
-
-    #[test]
-    fn test_project_topic_format_various_slugs() {
-        assert_eq!(format!("project:{}", "test-proj"), "project:test-proj");
-        assert_eq!(format!("project:{}", "production"), "project:production");
-        assert_eq!(format!("project:{}", "dev-123"), "project:dev-123");
-    }
-
-    #[test]
     fn test_join_message_components() {
         let join_payload = serde_json::json!({"token": "api_token_xyz"});
-        let topic = "project:test";
+        let topic = ACCOUNTS_TOPIC;
         let event = "phx_join";
         let ref_id = "1";
 
-        assert_eq!(topic, "project:test");
+        assert_eq!(topic, ACCOUNTS_TOPIC);
         assert_eq!(event, "phx_join");
         assert_eq!(ref_id, "1");
         assert_eq!(
@@ -3656,8 +3150,12 @@ mod tests {
             "filename": "notes.md",
             "body": "# Updated"
         });
-        SacrumSocket::handle_artifact_event("artifact_updated", &payload, handle)
-            .expect("artifact event should be forwarded");
+        SacrumSocket::handle_artifact_event(
+            "artifact_updated",
+            &payload,
+            &test_project_emitter(handle),
+        )
+        .expect("artifact event should be forwarded");
 
         let emitted = rx
             .recv_timeout(StdDuration::from_secs(1))
@@ -3706,7 +3204,7 @@ mod tests {
                 "inserted_at": "2026-10-14T20:37:02.698001Z",
                 "read_at": read_at,
             });
-            SacrumSocket::handle_notification_event(name, &payload, handle)
+            SacrumSocket::handle_notification_event(name, &payload, &test_project_emitter(handle))
                 .expect("notification event should be forwarded");
 
             let emitted = rx
@@ -3731,9 +3229,12 @@ mod tests {
     #[test]
     fn malformed_notification_payloads_are_rejected() {
         let payload = serde_json::json!({"id": "n1", "severity": "fatal"});
-        assert!(
-            SacrumSocket::notification_changed_event("notification_created", &payload).is_err()
-        );
+        assert!(SacrumSocket::notification_changed_event(
+            test_scope(),
+            "notification_created",
+            &payload
+        )
+        .is_err());
     }
 
     #[test]
@@ -3760,7 +3261,7 @@ mod tests {
             serde_json::json!(["join-ref", "1", ACCOUNTS_TOPIC, "daemon_updated", payload])
                 .to_string();
 
-        SacrumSocket::handle_phoenix_message_for_topic(&message, handle, None, true, "identity-a")
+        SacrumSocket::handle_phoenix_message_for_topic(&message, handle, "identity-a")
             .expect("daemon account event should be forwarded");
 
         let emitted = rx
@@ -3826,7 +3327,7 @@ mod tests {
             serde_json::json!(["join-ref", "1", ACCOUNTS_TOPIC, "daemon_metrics", payload])
                 .to_string();
 
-        SacrumSocket::handle_phoenix_message_for_topic(&message, handle, None, true, "identity-a")
+        SacrumSocket::handle_phoenix_message_for_topic(&message, handle, "identity-a")
             .expect("daemon metrics should be forwarded");
 
         let emitted = rx
@@ -3851,7 +3352,7 @@ mod tests {
         });
 
         let message = r#"["join-ref","1","accounts:me","daemon_deleted",{"id":"daemon-1"}]"#;
-        SacrumSocket::handle_phoenix_message_for_topic(message, handle, None, true, "identity-a")
+        SacrumSocket::handle_phoenix_message_for_topic(message, handle, "identity-a")
             .expect("daemon delete should be forwarded");
 
         let emitted = rx
@@ -3864,12 +3365,20 @@ mod tests {
         assert!(event.daemon.is_none());
     }
 
+    fn task_test_scope() -> ProjectScope {
+        ProjectScope {
+            project_id: "project-a".into(),
+            connection_id: "test-connection".into(),
+        }
+    }
+
     #[test]
     fn test_handle_task_event_created() {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "task123"});
-        let result = SacrumSocket::handle_task_event("task_created", &payload, handle);
+        let result =
+            SacrumSocket::handle_task_event("task_created", &payload, task_test_scope(), handle);
         assert!(result.is_ok());
     }
 
@@ -3878,7 +3387,8 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "task456", "title": "Updated"});
-        let result = SacrumSocket::handle_task_event("task_updated", &payload, handle);
+        let result =
+            SacrumSocket::handle_task_event("task_updated", &payload, task_test_scope(), handle);
         assert!(result.is_ok());
     }
 
@@ -3900,7 +3410,8 @@ mod tests {
             }
         });
 
-        SacrumSocket::handle_task_event("task_updated", &payload, handle).unwrap();
+        SacrumSocket::handle_task_event("task_updated", &payload, task_test_scope(), handle)
+            .unwrap();
 
         let emitted: serde_json::Value = serde_json::from_str(
             &rx.recv_timeout(StdDuration::from_secs(1))
@@ -3918,7 +3429,8 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "task789"});
-        let result = SacrumSocket::handle_task_event("task_deleted", &payload, handle);
+        let result =
+            SacrumSocket::handle_task_event("task_deleted", &payload, task_test_scope(), handle);
         assert!(result.is_ok());
     }
 
@@ -3928,7 +3440,8 @@ mod tests {
         let handle = app.handle();
         // Uses "task_id" instead of "id"
         let payload = serde_json::json!({"task_id": "task_alt"});
-        let result = SacrumSocket::handle_task_event("task_created", &payload, handle);
+        let result =
+            SacrumSocket::handle_task_event("task_created", &payload, task_test_scope(), handle);
         assert!(result.is_ok());
     }
 
@@ -3937,7 +3450,8 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"name": "no id here"});
-        let result = SacrumSocket::handle_task_event("task_created", &payload, handle);
+        let result =
+            SacrumSocket::handle_task_event("task_created", &payload, task_test_scope(), handle);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Missing task_id"));
     }
@@ -3947,7 +3461,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "wf123"});
-        let result = SacrumSocket::handle_workflow_event("workflow_created", &payload, handle);
+        let result = SacrumSocket::handle_workflow_event(
+            "workflow_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -3956,7 +3474,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "wf456"});
-        let result = SacrumSocket::handle_workflow_event("workflow_updated", &payload, handle);
+        let result = SacrumSocket::handle_workflow_event(
+            "workflow_updated",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -3965,7 +3487,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "wf789"});
-        let result = SacrumSocket::handle_workflow_event("workflow_deleted", &payload, handle);
+        let result = SacrumSocket::handle_workflow_event(
+            "workflow_deleted",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -3974,7 +3500,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "wf_changed"});
-        let result = SacrumSocket::handle_workflow_event("workflow_changed", &payload, handle);
+        let result = SacrumSocket::handle_workflow_event(
+            "workflow_changed",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -3983,7 +3513,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"name": "no id"});
-        let result = SacrumSocket::handle_workflow_event("workflow_created", &payload, handle);
+        let result = SacrumSocket::handle_workflow_event(
+            "workflow_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Missing workflow_id"));
     }
@@ -3995,7 +3529,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "step123", "workflow_id": "wf123"});
-        let result = SacrumSocket::handle_step_event("step_created", &payload, handle);
+        let result = SacrumSocket::handle_step_event(
+            "step_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4004,7 +3542,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "step456", "workflow_id": "wf456"});
-        let result = SacrumSocket::handle_step_event("step_updated", &payload, handle);
+        let result = SacrumSocket::handle_step_event(
+            "step_updated",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4013,7 +3555,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "step789", "workflow_id": "wf789"});
-        let result = SacrumSocket::handle_step_event("step_deleted", &payload, handle);
+        let result = SacrumSocket::handle_step_event(
+            "step_deleted",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4022,7 +3568,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"workflow_id": "wf123"});
-        let result = SacrumSocket::handle_step_event("step_created", &payload, handle);
+        let result = SacrumSocket::handle_step_event(
+            "step_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Missing id"));
     }
@@ -4034,8 +3584,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "trans123"});
-        let result =
-            SacrumSocket::handle_step_transition_event("step_transition_created", &payload, handle);
+        let result = SacrumSocket::handle_step_transition_event(
+            "step_transition_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4044,8 +3597,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "trans456"});
-        let result =
-            SacrumSocket::handle_step_transition_event("step_transition_deleted", &payload, handle);
+        let result = SacrumSocket::handle_step_transition_event(
+            "step_transition_deleted",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4054,8 +3610,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"name": "no id"});
-        let result =
-            SacrumSocket::handle_step_transition_event("step_transition_created", &payload, handle);
+        let result = SacrumSocket::handle_step_transition_event(
+            "step_transition_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Missing id"));
     }
@@ -4073,8 +3632,11 @@ mod tests {
             "step_name": "Step 1",
             "status": "pending"
         });
-        let result =
-            SacrumSocket::handle_step_execution_event("step_execution_created", &payload, handle);
+        let result = SacrumSocket::handle_step_execution_event(
+            "step_execution_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4092,7 +3654,7 @@ mod tests {
         let result = SacrumSocket::handle_step_execution_event(
             "step_execution_status_changed",
             &payload,
-            handle,
+            &test_project_emitter(handle),
         );
         assert!(result.is_ok());
     }
@@ -4105,8 +3667,11 @@ mod tests {
             "id": "exec789",
             "status": "running"
         });
-        let result =
-            SacrumSocket::handle_step_execution_event("step_execution_created", &payload, handle);
+        let result = SacrumSocket::handle_step_execution_event(
+            "step_execution_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4118,8 +3683,11 @@ mod tests {
             "id": "exec101",
             "status": "failed"
         });
-        let result =
-            SacrumSocket::handle_step_execution_event("step_execution_created", &payload, handle);
+        let result = SacrumSocket::handle_step_execution_event(
+            "step_execution_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4128,8 +3696,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"task_id": "task123"});
-        let result =
-            SacrumSocket::handle_step_execution_event("step_execution_created", &payload, handle);
+        let result = SacrumSocket::handle_step_execution_event(
+            "step_execution_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Missing id"));
     }
@@ -4144,8 +3715,11 @@ mod tests {
             "id": "log123",
             "step_execution_id": "exec123"
         });
-        let result =
-            SacrumSocket::handle_session_log_event("session_log_created", &payload, handle);
+        let result = SacrumSocket::handle_session_log_event(
+            "session_log_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4158,8 +3732,11 @@ mod tests {
             "logical_key": "thinking:sess-1",
             "step_execution_id": "exec123"
         });
-        let result =
-            SacrumSocket::handle_session_log_event("session_log_updated", &payload, handle);
+        let result = SacrumSocket::handle_session_log_event(
+            "session_log_updated",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4168,8 +3745,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"step_execution_id": "exec123"});
-        let result =
-            SacrumSocket::handle_session_log_event("session_log_created", &payload, handle);
+        let result = SacrumSocket::handle_session_log_event(
+            "session_log_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Missing id"));
     }
@@ -4181,7 +3761,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "sec123", "task_id": "task123"});
-        let result = SacrumSocket::handle_section_event("section_created", &payload, handle);
+        let result = SacrumSocket::handle_section_event(
+            "section_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4190,7 +3774,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "sec456", "task_id": "task456"});
-        let result = SacrumSocket::handle_section_event("section_updated", &payload, handle);
+        let result = SacrumSocket::handle_section_event(
+            "section_updated",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4199,7 +3787,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"id": "sec789", "task_id": "task789"});
-        let result = SacrumSocket::handle_section_event("section_deleted", &payload, handle);
+        let result = SacrumSocket::handle_section_event(
+            "section_deleted",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_ok());
     }
 
@@ -4208,7 +3800,11 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({"task_id": "task123"});
-        let result = SacrumSocket::handle_section_event("section_created", &payload, handle);
+        let result = SacrumSocket::handle_section_event(
+            "section_created",
+            &payload,
+            &test_project_emitter(handle),
+        );
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Missing id"));
     }
@@ -4219,8 +3815,8 @@ mod tests {
     fn test_handle_phoenix_message_step_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "project:test", "step_created", {"id": "step123", "workflow_id": "wf123"}]"#;
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let msg = r#"["ref1", "1", "accounts:me", "step_created", {"project_id": "test", "id": "step123", "workflow_id": "wf123"}]"#;
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
 
@@ -4228,8 +3824,8 @@ mod tests {
     fn test_handle_phoenix_message_step_transition_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "project:test", "step_transition_created", {"id": "trans123"}]"#;
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let msg = r#"["ref1", "1", "accounts:me", "step_transition_created", {"project_id": "test", "id": "trans123"}]"#;
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
 
@@ -4237,8 +3833,8 @@ mod tests {
     fn test_handle_phoenix_message_step_execution_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "project:test", "step_execution_created", {"id": "exec123", "status": "pending"}]"#;
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let msg = r#"["ref1", "1", "accounts:me", "step_execution_created", {"project_id": "test", "id": "exec123", "status": "pending"}]"#;
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
 
@@ -4246,8 +3842,8 @@ mod tests {
     fn test_handle_phoenix_message_session_log_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "project:test", "session_log_created", {"id": "log123", "step_execution_id": "exec123"}]"#;
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let msg = r#"["ref1", "1", "accounts:me", "session_log_created", {"project_id": "test", "id": "log123", "step_execution_id": "exec123"}]"#;
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
 
@@ -4293,8 +3889,6 @@ mod tests {
                     SacrumSocket::handle_phoenix_message_for_topic(
                         &message.to_string(),
                         app.handle(),
-                        Some("project:project-a"),
-                        true,
                         "test-connection",
                     )
                     .unwrap();
@@ -4302,6 +3896,8 @@ mod tests {
                 let emitted: serde_json::Value =
                     serde_json::from_str(&rx.recv_timeout(StdDuration::from_secs(1)).unwrap())
                         .unwrap();
+                assert_eq!(emitted["scope"]["project_id"], "project-a");
+                assert_eq!(emitted["scope"]["connection_id"], "test-connection");
                 assert_eq!(emitted["change_type"], change_type);
                 assert_eq!(emitted["current_step_id"], "step-a");
                 assert_eq!(emitted["level"], "task");
@@ -4320,32 +3916,41 @@ mod tests {
     }
 
     #[test]
-    fn parallel_account_delivery_does_not_forward_project_events_without_subscription() {
-        for current_topic in [Some("project:project-a"), None] {
-            let app = build_test_app();
-            let (tx, rx) = mpsc::channel();
-            app.listen_any("task-changed-event", move |event| {
-                tx.send(event.payload().to_string()).unwrap();
-            });
-            for project_id in ["project-a", "project-b"] {
-                let message = serde_json::json!([
-                    "join", null, "accounts:me", "task_created",
-                    {"id": "task-other", "title": "Other task", "project_id": project_id}
-                ]);
-                SacrumSocket::handle_phoenix_message_for_topic(
-                    &message.to_string(),
-                    app.handle(),
-                    current_topic,
-                    true,
-                    "test-connection",
-                )
-                .unwrap();
-            }
-            assert!(
-                rx.try_recv().is_err(),
-                "account copies must not enter project stores"
-            );
+    fn account_task_delivery_preserves_each_project_without_a_project_subscription() {
+        let app = build_test_app();
+        let (tx, rx) = mpsc::channel();
+        app.listen_any("task-changed-event", move |event| {
+            tx.send(event.payload().to_string()).unwrap();
+        });
+        for project_id in ["project-a", "project-b"] {
+            let message = serde_json::json!([
+                "join", null, ACCOUNTS_TOPIC, "task_deleted",
+                {"id": "shared", "project_id": project_id}
+            ]);
+            SacrumSocket::handle_phoenix_message_for_topic(
+                &message.to_string(),
+                app.handle(),
+                "connection",
+            )
+            .unwrap();
+            let event: TaskChangedEvent = serde_json::from_str(&rx.try_recv().unwrap()).unwrap();
+            assert_eq!(event.scope.project_id, project_id);
+            assert_eq!(event.scope.connection_id, "connection");
         }
+        for invalid in [
+            serde_json::Value::Null,
+            serde_json::json!(42),
+            serde_json::json!(" "),
+        ] {
+            let message = serde_json::json!(["join", null, ACCOUNTS_TOPIC, "task_deleted", {"id":"shared", "project_id":invalid}]);
+            assert!(SacrumSocket::handle_phoenix_message_for_topic(
+                &message.to_string(),
+                app.handle(),
+                "connection"
+            )
+            .is_err());
+        }
+        assert!(rx.try_recv().is_err());
     }
 
     #[test]
@@ -4358,13 +3963,7 @@ mod tests {
         });
 
         let msg = r#"["ref1", "1", "project:old", "session_log_created", {"id": "log-old", "step_execution_id": "exec123"}]"#;
-        let result = SacrumSocket::handle_phoenix_message_for_topic(
-            msg,
-            handle,
-            Some("project:new"),
-            true,
-            "test-connection",
-        );
+        let result = SacrumSocket::handle_phoenix_message_for_topic(msg, handle, "test-connection");
 
         assert!(result.is_ok());
         assert!(
@@ -4382,14 +3981,8 @@ mod tests {
             tx.send(event.payload().to_string()).unwrap();
         });
 
-        let msg = r#"["ref1", "1", "project:project-a", "session_log_created", {"id": "log-a", "step_execution_id": "exec-a"}]"#;
-        let result = SacrumSocket::handle_phoenix_message_for_topic(
-            msg,
-            handle,
-            Some("project:project-a"),
-            true,
-            "test-connection",
-        );
+        let msg = r#"["ref1", "1", "accounts:me", "session_log_created", {"project_id": "project-a", "id": "log-a", "step_execution_id": "exec-a"}]"#;
+        let result = SacrumSocket::handle_phoenix_message_for_topic(msg, handle, "test-connection");
 
         assert!(result.is_ok());
         let emitted = rx
@@ -4409,17 +4002,28 @@ mod tests {
     fn test_handle_phoenix_message_session_log_updated() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "project:test", "session_log_updated", {"id": "log123", "logical_key": "thinking:sess-1", "step_execution_id": "exec123"}]"#;
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let msg = r#"["ref1", "1", "accounts:me", "session_log_updated", {"project_id": "test", "id": "log123", "logical_key": "thinking:sess-1", "step_execution_id": "exec123"}]"#;
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
+    }
+
+    #[test]
+    fn rejects_relation_events_without_a_task_owner() {
+        let app = build_test_app();
+        for task_id in [serde_json::Value::Null, serde_json::json!("   ")] {
+            let frame = serde_json::json!(["ref1", "1", "accounts:me", "code_ref_created", {"project_id": "test", "task_id": task_id}]);
+            assert!(
+                SacrumSocket::handle_phoenix_message(&frame.to_string(), app.handle()).is_err()
+            );
+        }
     }
 
     #[test]
     fn test_handle_phoenix_message_section_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "project:test", "section_created", {"id": "sec123", "task_id": "task123"}]"#;
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let msg = r#"["ref1", "1", "accounts:me", "section_created", {"project_id": "test", "id": "sec123", "task_id": "task123"}]"#;
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
 
@@ -4427,8 +4031,8 @@ mod tests {
     fn test_handle_phoenix_message_task_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "project:test", "task_created", {"id": "task123"}]"#;
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let msg = r#"["ref1", "1", "accounts:me", "task_created", {"project_id": "test", "id": "task123"}]"#;
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
 
@@ -4436,8 +4040,8 @@ mod tests {
     fn test_handle_phoenix_message_workflow_updated() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "project:test", "workflow_updated", {"id": "wf123"}]"#;
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let msg = r#"["ref1", "1", "accounts:me", "workflow_updated", {"project_id": "test", "id": "wf123"}]"#;
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
 
@@ -4450,7 +4054,7 @@ mod tests {
             tx.send(event.payload().to_string()).unwrap();
         });
 
-        let msg = r#"["ref1", "1", "project:test", "task_run_updated", {
+        let msg = r#"["ref1", "1", "accounts:me", "task_run_updated", {"project_id": "test",
             "id": "run-ws-1",
             "task_id": "task-1",
             "project_id": "project-1",
@@ -4491,7 +4095,7 @@ mod tests {
             }
         }]"#;
 
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
 
         let emitted = rx
@@ -4517,8 +4121,9 @@ mod tests {
     fn test_handle_phoenix_message_phx_reply_ignored() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "project:test", "phx_reply", {"status": "ok"}]"#;
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let msg =
+            r#"["ref1", "1", "accounts:me", "phx_reply", {"project_id": "test", "status": "ok"}]"#;
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
 
@@ -4527,7 +4132,7 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let msg = r#"["ref1", "1"]"#;
-        let result = SacrumSocket::handle_phoenix_message(msg, handle, "test");
+        let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Message too short"));
     }
@@ -4536,7 +4141,7 @@ mod tests {
     fn test_handle_phoenix_message_invalid_json_returns_error() {
         let app = build_test_app();
         let handle = app.handle();
-        let result = SacrumSocket::handle_phoenix_message("not json", handle, "test");
+        let result = SacrumSocket::handle_phoenix_message("not json", handle);
         assert!(result.is_err());
         assert!(result.unwrap_err().contains("Failed to parse message"));
     }

@@ -1,3 +1,4 @@
+import { testProjectScope } from "../test/test-utils";
 import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -9,13 +10,13 @@ import { resolveGateInChat } from "./useGateChat";
 import { syncGateChatsForRun, useGateChatSync } from "./useGateChatSync";
 
 const listeners = vi.hoisted(
-  () => new Map<string, (event: { payload: { task_run_id: string } }) => void>()
+  () => new Map<string, (event: { payload: { scope: typeof testProjectScope; task_run_id: string } }) => void>()
 );
 
 vi.mock("../bindings", () => {
   const listen =
     (name: string) =>
-    (handler: (event: { payload: { task_run_id: string } }) => void) => {
+    (handler: (event: { payload: { scope: typeof testProjectScope; task_run_id: string } }) => void) => {
       listeners.set(name, handler);
       return Promise.resolve(() => listeners.delete(name));
     };
@@ -227,15 +228,45 @@ describe("useGateChatSync", () => {
     await vi.advanceTimersByTimeAsync(200);
     mockedCommands.getTaskRunTrace.mockClear();
 
-    listeners.get("run")?.({ payload: { task_run_id: "run-1" } });
-    listeners.get("execution")?.({ payload: { task_run_id: "run-1" } });
-    listeners.get("run")?.({ payload: { task_run_id: "run-1" } });
-    listeners.get("run")?.({ payload: { task_run_id: "run-other" } });
+    listeners.get("run")?.({ payload: { scope: { ...testProjectScope }, task_run_id: "run-1" } });
+    listeners.get("execution")?.({ payload: { scope: { ...testProjectScope }, task_run_id: "run-1" } });
+    listeners.get("run")?.({ payload: { scope: { ...testProjectScope }, task_run_id: "run-1" } });
+    listeners.get("run")?.({ payload: { scope: { ...testProjectScope }, task_run_id: "run-other" } });
     await vi.advanceTimersByTimeAsync(200);
 
     expect(mockedCommands.getTaskRunTrace).toHaveBeenCalledTimes(1);
-    expect(mockedCommands.getTaskRunTrace).toHaveBeenCalledWith("run-1");
+    expect(mockedCommands.getTaskRunTrace).toHaveBeenCalledWith("run-1", testProjectScope);
     unmount();
+  });
+
+  it("keeps the gate open when a retired account reports the same run has stopped", async () => {
+    const sessionId = await idleGateChat();
+    vi.useFakeTimers();
+    renderHook(() => useGateChatSync());
+    await vi.runOnlyPendingTimersAsync();
+    const phase = () =>
+      useChatStore.getState().sessions[sessionId].gateStatus?.phase;
+    expect(phase()).toBe("drafting");
+    mockedCommands.getTaskRunTrace.mockResolvedValue({
+      status: "ok",
+      data: trace("stopped", [attempt("gate-1", 0)]),
+    });
+
+    mockedCommands.getTaskRunTrace.mockClear();
+    listeners.get("run")!({
+      payload: {
+        scope: { ...testProjectScope, connection_id: "retired" },
+        task_run_id: "run-1",
+      },
+    });
+    await vi.runOnlyPendingTimersAsync();
+    expect(mockedCommands.getTaskRunTrace).not.toHaveBeenCalled();
+    expect(phase()).toBe("drafting");
+    listeners.get("run")!({
+      payload: { scope: { ...testProjectScope }, task_run_id: "run-1" },
+    });
+    await vi.runOnlyPendingTimersAsync();
+    expect(phase()).toBe("closed");
   });
 
   it("syncs a newly bound chat without waiting for an update", async () => {

@@ -14,7 +14,7 @@ import {
   type ChatPane,
   type RunChatPane,
 } from "../../stores/chatWorkspace";
-import { useProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { useSelectedProjectScope } from "../../stores/projectSelection";
 import {
   chatAttentionJumpOrder,
   deriveChatAttention,
@@ -95,12 +95,12 @@ function dataOf<T>(results: readonly { data: T | undefined }[]) {
 
 /** Each run entry's task and run, from the shared query cache. */
 function useRunEntries(order: readonly ChatPane[]) {
-  const generation = useProjectScopeGeneration();
+  const generation = useSelectedProjectScope();
   const runPanes = useMemo(() => order.filter(isRunPane), [order]);
   const tasks = useQueries(
     {
       queries: runPanes.map((pane) =>
-        taskDetailQueryOptions(generation, pane.taskId)
+        taskDetailQueryOptions(pane.scope ?? generation, pane.taskId)
       ),
       combine: dataOf,
     },
@@ -109,7 +109,7 @@ function useRunEntries(order: readonly ChatPane[]) {
   const runs = useQueries(
     {
       queries: runPanes.map((pane) =>
-        taskRunsQueryOptions(generation, pane.taskId)
+        taskRunsQueryOptions(pane.scope ?? generation, pane.taskId)
       ),
       combine: dataOf,
     },

@@ -4,8 +4,7 @@ import { StatechartPreview } from "../Artifacts/StatechartPreview";
 import { parseStatechart } from "../Artifacts/statechart";
 import { ChatDiagramBlock } from "./ChatDiagramBlock";
 
-const saveStatechart = (body: string, ticketId: string) =>
-  commands.saveStatechartArtifact(body, ticketId);
+
 
 export function StatechartDiagramBlock({ source }: { source: string }) {
   const valid = useMemo(() => {
@@ -20,7 +19,7 @@ export function StatechartDiagramBlock({ source }: { source: string }) {
     <ChatDiagramBlock
       source={source}
       valid={valid}
-      save={saveStatechart}
+      save={commands.saveStatechartArtifact}
       testId="component-diagram"
     >
       <StatechartPreview body={source} />

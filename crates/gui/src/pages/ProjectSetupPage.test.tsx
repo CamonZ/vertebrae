@@ -9,10 +9,8 @@ import {
   createMockWorkflow,
 } from "../test/test-utils";
 import { queryClient, queryKeys } from "../query";
-import {
-  getProjectScopeGeneration,
-  resetProjectScopedStores,
-} from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 
 const {
   mockGetProjects,
@@ -105,7 +103,7 @@ describe("ProjectSetupPage", () => {
         },
       ],
     });
-    mockSetCurrentProject.mockResolvedValue({ status: "ok", data: null });
+    mockSetCurrentProject.mockResolvedValue({ status: "ok", data: { scope: { project_id: "project-b", connection_id: "account" }, same_connection: true } });
     mockSacrumConfigStatus.mockResolvedValue({
       status: "ok",
       data: {
@@ -144,22 +142,22 @@ describe("ProjectSetupPage", () => {
     mockLocalBackendProgressListen.mockResolvedValue(() => {});
   });
 
-  it("resets project-scoped query cache after switching projects and before navigation", async () => {
+  it("retains the previous project caches when navigating within the account", async () => {
     const oldTask = createMockTask({ id: "old-task", title: "Old task" });
     const oldWorkflow = createMockWorkflow({ id: "old-workflow" });
-    const generation = getProjectScopeGeneration();
+    const generation = getSelectedProjectScope();
     const taskListKey = queryKeys.tasks.list(generation, null);
     const workflowListKey = queryKeys.workflows.list(generation);
     queryClient.setQueryData(taskListKey, [oldTask]);
     queryClient.setQueryData(workflowListKey, [oldWorkflow]);
 
-    let taskCacheClearedWhenNavigating: boolean | null = null;
-    let workflowCacheClearedWhenNavigating: boolean | null = null;
+    let taskCacheRetainedWhenNavigating: boolean | null = null;
+    let workflowCacheRetainedWhenNavigating: boolean | null = null;
     mockNavigate.mockImplementation(() => {
-      taskCacheClearedWhenNavigating =
-        queryClient.getQueryData(taskListKey) === undefined;
-      workflowCacheClearedWhenNavigating =
-        queryClient.getQueryData(workflowListKey) === undefined;
+      taskCacheRetainedWhenNavigating =
+        queryClient.getQueryData(taskListKey) !== undefined;
+      workflowCacheRetainedWhenNavigating =
+        queryClient.getQueryData(workflowListKey) !== undefined;
     });
 
     render(<ProjectSetupPage />);
@@ -180,8 +178,8 @@ describe("ProjectSetupPage", () => {
       expect(mockSetCurrentProject).toHaveBeenCalledWith("new-project");
       expect(mockNavigate).toHaveBeenCalledWith("/");
     });
-    expect(taskCacheClearedWhenNavigating).toBe(true);
-    expect(workflowCacheClearedWhenNavigating).toBe(true);
+    expect(taskCacheRetainedWhenNavigating).toBe(true);
+    expect(workflowCacheRetainedWhenNavigating).toBe(true);
   });
 
   it("keeps returning users on the saved-project list and opens the project form", async () => {

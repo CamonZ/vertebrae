@@ -1,3 +1,4 @@
+import { testProjectScope } from "../../../test/test-utils";
 import { createMockAgentConfig } from "../../../test/test-utils";
 import {
   fireEvent,
@@ -267,7 +268,8 @@ describe("WorkflowInspector", () => {
     fireEvent.click(screen.getByRole("button", { name: "Create step" }));
     await waitFor(() =>
       expect(commands.createStep).toHaveBeenCalledWith(
-        expect.objectContaining({ step_type: stepType, config })
+        expect.objectContaining({ step_type: stepType, config }),
+        testProjectScope
       )
     );
   });
@@ -368,7 +370,8 @@ describe("WorkflowInspector", () => {
                   }),
                 }
               : { harness }
-          )
+          ),
+          testProjectScope
         )
       );
     }
@@ -421,7 +424,8 @@ describe("WorkflowInspector", () => {
             state: "{{ task.title }}",
             questions: { type: "object" },
           },
-        })
+        }),
+        testProjectScope
       )
     );
   });
@@ -468,7 +472,7 @@ describe("WorkflowInspector", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save factory name" }));
 
     await waitFor(() =>
-      expect(commands.updateWorkflow).toHaveBeenCalledWith({
+      expect(commands.updateWorkflow).toHaveBeenCalledWith(testProjectScope, {
         workflow_id: "wf-build",
         name: null,
         description: null,
@@ -1085,7 +1089,8 @@ describe("StepInspector", () => {
 
     await waitFor(() =>
       expect(commands.updateStep).toHaveBeenCalledWith(
-        expect.objectContaining({ name: "Plan renamed", transitions_to: null })
+        expect.objectContaining({ name: "Plan renamed", transitions_to: null }),
+        testProjectScope
       )
     );
   });
@@ -1109,7 +1114,8 @@ describe("StepInspector", () => {
 
     await waitFor(() =>
       expect(commands.updateStep).toHaveBeenCalledWith(
-        expect.objectContaining({ transitions_to: ["s2"] })
+        expect.objectContaining({ transitions_to: ["s2"] }),
+        testProjectScope
       )
     );
   });
@@ -1140,7 +1146,8 @@ describe("StepInspector", () => {
     fireEvent.click(screen.getByRole("button", { name: "Save step" }));
     await waitFor(() =>
       expect(commands.updateStep).toHaveBeenCalledWith(
-        expect.objectContaining({ config: { route_config: { rules: [] } } })
+        expect.objectContaining({ config: { route_config: { rules: [] } } }),
+        testProjectScope
       )
     );
   });
@@ -1197,7 +1204,8 @@ describe("StepInspector", () => {
             state: { title: "{{ task.title }}" },
             questions: { type: "object", required: ["label"] },
           },
-        })
+        }),
+        testProjectScope
       )
     );
   });
@@ -1244,7 +1252,8 @@ describe("StepInspector", () => {
                   }),
                 }
               : { harness }
-          )
+          ),
+          testProjectScope
         )
       );
     }
@@ -1288,7 +1297,8 @@ describe("StepInspector", () => {
             config: expect.objectContaining({
               agent_config: expect.objectContaining({ provider: null }),
             }),
-          })
+          }),
+          testProjectScope
         )
       );
     }
@@ -1467,7 +1477,8 @@ describe("StepInspector", () => {
         expect.objectContaining({
           persistence_options: { artifact: { logical_name: "latest-result" } },
           clear_persistence_options: false,
-        })
+        }),
+        testProjectScope
       )
     );
   });
@@ -1630,7 +1641,8 @@ describe("StepInspector", () => {
             context: null,
             output_schema: updatedSchema,
           },
-        })
+        }),
+        testProjectScope
       )
     );
   });

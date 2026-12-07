@@ -358,12 +358,16 @@ impl RecentThreadRevisions {
 pub(crate) async fn apply_review_thread_change<R: Runtime>(
     state: &AppState,
     app: &AppHandle<R>,
+    connection_id: &str,
     change: ReviewThreadChange,
     deleted: bool,
 ) -> Result<(), CommandError> {
     let Some(access) = CatalogAccess::open(state).await? else {
         return Ok(());
     };
+    if access.client.connection_identity() != connection_id {
+        return Ok(());
+    }
     if change.installation_id != access.machine {
         return Ok(());
     }

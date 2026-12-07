@@ -4,13 +4,15 @@ import {
   type SessionLog,
   type StepExecution,
   type TaskRunTrace,
+  type ProjectScope,
 } from "../bindings";
 import {
-  isCurrentProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
+  getConnectionGeneration,
+  useSelectedProjectScope,
+} from "../stores/projectSelection";
 import {
-  useSessionLogStore,
+  projectLogs,
+  setProjectLogs,
   type ExecutionLogBucket,
 } from "../stores/sessionLogStore";
 import { mergeFetchedSessionLogs } from "../stores/mergeFetchedSessionLogs";
@@ -26,7 +28,7 @@ import {
 function seedSessionLogs(
   logs: readonly SessionLog[],
   logsByExecutionIdAtFetchStart: Record<string, SessionLog[]>,
-  setLogs: (executionId: string, logs: SessionLog[]) => void
+  scope: ProjectScope | null
 ) {
   if (logs.length === 0) return;
   const logsByExecutionId = new Map<string, SessionLog[]>();
@@ -37,12 +39,12 @@ function seedSessionLogs(
     logsByExecutionId.set(log.step_execution_id, bucket);
   }
   for (const [executionId, bucket] of logsByExecutionId) {
-    const currentLogs =
-      useSessionLogStore.getState().logsByExecutionId[executionId]?.logs;
+    const currentLogs = projectLogs(scope).logsByExecutionId[executionId]?.logs;
     const logsAtFetchStart = logsByExecutionIdAtFetchStart[executionId];
     // Preserve both live events and fuller execution-history responses that
     // arrived while this run snapshot was in flight.
-    setLogs(
+    setProjectLogs(
+      scope,
       executionId,
       mergeFetchedSessionLogs(bucket, currentLogs, logsAtFetchStart)
     );
@@ -74,34 +76,35 @@ const NO_EXECUTIONS: readonly StepExecution[] = [];
 export function useRunTrace(
   _taskId: string | null | undefined,
   activeRunId: string | null | undefined,
-  options: { includeExecutionLogs?: boolean } = {}
+  options: { includeExecutionLogs?: boolean; scope?: ProjectScope | null } = {}
 ): UseRunTraceResult {
-  const projectScopeGeneration = useProjectScopeGeneration();
+  const selected = useSelectedProjectScope();
+  const scope = options.scope ?? selected;
   const queryKey = queryKeys.executions.byRun(
-    projectScopeGeneration,
+    scope,
     activeRunId ?? "__vertebrae_no_run_selected__"
   );
-  const setLogs = useSessionLogStore((state) => state.setLogs);
 
   const query = useQuery({
     queryKey,
-    queryFn: async () => {
-      const generationAtFetchStart = projectScopeGeneration;
+    queryFn: async ({ signal }) => {
+      const generation = getConnectionGeneration();
       const traceAtFetchStart =
         queryClient.getQueryData<TaskRunTrace>(queryKey);
       const logsByExecutionIdAtFetchStart = Object.fromEntries(
-        Object.entries(useSessionLogStore.getState().logsByExecutionId).map(
+        Object.entries(projectLogs(scope).logsByExecutionId).map(
           ([executionId, bucket]) => [executionId, bucket.logs]
         )
       );
       const fetchedTrace = await unwrapCommand(
-        commands.getTaskRunTrace(activeRunId!)
+        commands.getTaskRunTrace(activeRunId!, scope)
       );
-      if (isCurrentProjectScopeGeneration(generationAtFetchStart)) {
+      signal.throwIfAborted();
+      if (generation === getConnectionGeneration()) {
         seedSessionLogs(
           fetchedTrace.session_logs ?? [],
           logsByExecutionIdAtFetchStart,
-          setLogs
+          scope
         );
       }
       const traceWithoutSessionLogs = {
@@ -120,7 +123,8 @@ export function useRunTrace(
 
   const stepExecutions = query.data?.step_executions ?? [];
   const { logsByExecutionId, logBucketsByExecutionId } = useSubtreeSessionLogs(
-    options.includeExecutionLogs === false ? NO_EXECUTIONS : stepExecutions
+    options.includeExecutionLogs === false ? NO_EXECUTIONS : stepExecutions,
+    scope
   );
 
   return {

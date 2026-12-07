@@ -1,6 +1,6 @@
-import { useCallback, useEffect } from "react";
+import { useRetainedEventListener } from "./useRetainedEventListener";
+import type { ProjectScope } from "../bindings";
 import {
-  events,
   type WorkflowTransition,
   type WorkflowTransitionChangedEvent,
 } from "../bindings";
@@ -10,12 +10,11 @@ import {
   removeWorkflowTransitionFromQueryCache,
   upsertWorkflowTransitionInQueryCache,
 } from "../query";
-import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
 
-function workflowName(generation: number, workflowId: string): string | null {
+function workflowName(
+  generation: ProjectScope | null,
+  workflowId: string
+): string | null {
   const workflows = queryClient.getQueryData<
     Array<{ id: string; name: string }>
   >(queryKeys.workflows.list(generation));
@@ -26,7 +25,7 @@ function workflowName(generation: number, workflowId: string): string | null {
 
 function transitionFromEvent(
   event: WorkflowTransitionChangedEvent,
-  generation: number
+  generation: ProjectScope | null
 ): WorkflowTransition | null {
   if (!event.from_workflow_id || !event.to_workflow_id) return null;
   return {
@@ -46,34 +45,17 @@ function transitionFromEvent(
 export function useWorkflowTransitionChangeListener({
   enabled = true,
 }: { enabled?: boolean } = {}) {
-  const generation = useProjectScopeGeneration();
-
-  const handleChanged = useCallback(
-    (event: { payload: WorkflowTransitionChangedEvent }) => {
-      // The listener captures the project generation at subscription time. A
-      // delayed event from the previous project must not touch the new cache.
-      if (generation !== getProjectScopeGeneration()) return;
-      const payload = event.payload;
+  useRetainedEventListener(
+    "workflowTransitionChangedEvent",
+    (payload) => {
+      const { scope } = payload;
       if (payload.change_type === "Deleted") {
-        removeWorkflowTransitionFromQueryCache(
-          payload.transition_id,
-          generation
-        );
+        removeWorkflowTransitionFromQueryCache(payload.transition_id, scope);
         return;
       }
-      const transition = transitionFromEvent(payload, generation);
-      if (transition)
-        upsertWorkflowTransitionInQueryCache(transition, generation);
+      const transition = transitionFromEvent(payload, scope);
+      if (transition) upsertWorkflowTransitionInQueryCache(transition, scope);
     },
-    [generation]
+    enabled
   );
-
-  useEffect(() => {
-    if (!enabled) return;
-    const unlistenPromise =
-      events.workflowTransitionChangedEvent.listen(handleChanged);
-    return () => {
-      void unlistenPromise.then((unlisten) => unlisten()).catch(() => {});
-    };
-  }, [enabled, handleChanged]);
 }

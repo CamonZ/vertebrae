@@ -1,9 +1,10 @@
 import { useCallback, useMemo } from "react";
-import type { Section, CodeRef } from "../../bindings";
+import type { ProjectScope, Section, CodeRef } from "../../bindings";
 import { commands } from "../../bindings";
 import { updateTaskSectionsInQueryCache } from "../../query";
 
 interface AcceptanceCriteriaProps {
+  scope: ProjectScope;
   criteria: Section[];
   taskId: string;
 }
@@ -167,6 +168,7 @@ function CriterionItem({
 }
 
 export function AcceptanceCriteria({
+  scope,
   criteria,
   taskId,
 }: AcceptanceCriteriaProps) {
@@ -185,19 +187,20 @@ export function AcceptanceCriteria({
     async (section: Section) => {
       try {
         const result = await commands.toggleChecklistItemDone(
+          scope,
           taskId,
           section.order ?? 0
         );
         if (result.status === "error") {
           console.error("Failed to toggle criterion:", result.error.message);
         } else {
-          updateTaskSectionsInQueryCache(taskId, result.data, "upsert");
+          updateTaskSectionsInQueryCache(taskId, result.data, "upsert", scope);
         }
       } catch (err) {
         console.error("Failed to toggle criterion:", err);
       }
     },
-    [taskId]
+    [scope, taskId]
   );
 
   if (totalCount === 0) {

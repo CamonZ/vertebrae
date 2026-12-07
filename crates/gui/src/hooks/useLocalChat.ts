@@ -1,7 +1,10 @@
+import {
+  getConnectionGeneration,
+  getProjectScopeGeneration,
+} from "../stores/projectSelection";
 import { pendingAcpHistory } from "../utils/acpTranscriptPersistence";
 import { localChatCapabilities } from "../components/ChatWindow/chatHelpers";
 import { loadMainChatWorktree } from "../utils/chatAssociation/defaultWorktree";
-import { getProjectScopeGeneration } from "../stores/projectScopedStores";
 import { flushPendingLocalChatText } from "../utils/localChatTextBatch";
 import { useCallback, useState } from "react";
 import { commands } from "../bindings";
@@ -772,10 +775,10 @@ export async function doStartSession(
 ) {
   const recovery = session.harness === "acp" && pendingAcpHistory(sessionId);
   if (recovery) {
-    const generation = getProjectScopeGeneration();
+    const generation = getConnectionGeneration();
     await recovery;
     const current = useChatStore.getState().sessions[sessionId];
-    if (getProjectScopeGeneration() !== generation || !current || current.backendSessionId) return false;
+    if (getConnectionGeneration() !== generation || !current || current.backendSessionId) return false;
     session = current;
   }
   if (

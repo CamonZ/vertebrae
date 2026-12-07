@@ -16,7 +16,7 @@ import { GlobalEntityPanelHost } from "../components/GlobalEntityPanelHost";
 import { useShellStore } from "../stores/shellStore";
 import type { Task, TaskFilterOptions, TaskRunStatus } from "../bindings";
 import { queryClient, queryKeys } from "../query";
-import { getProjectScopeGeneration } from "../stores/projectScopedStores";
+import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useEntityPanelStore } from "../stores/entityPanelStore";
 import { useCommandPaletteStore } from "../stores/commandPaletteStore";
 
@@ -25,7 +25,7 @@ function seedTaskRuns(tasks: Task[]) {
     const activeRun = task.run_controls?.active_run;
     if (activeRun) {
       queryClient.setQueryData(
-        queryKeys.taskRuns.byTask(getProjectScopeGeneration(), task.id),
+        queryKeys.taskRuns.byTask(getSelectedProjectScope(), task.id),
         [activeRun]
       );
     }

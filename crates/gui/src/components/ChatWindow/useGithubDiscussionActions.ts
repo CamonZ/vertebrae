@@ -9,7 +9,7 @@ import { useCallback, useMemo, type RefObject } from "react";
 import { commands, type GithubReviewThread } from "../../bindings";
 import { errorMessage } from "../../query/commandResult";
 import { useChatStore } from "../../stores/chatStore";
-import { getProjectScopeGeneration } from "../../stores/projectScopedStores";
+import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import type { PendingGithubThreadComment } from "./assistantTextComments";
 import { unwrapAnchor } from "./reviewAnchors";
 import {

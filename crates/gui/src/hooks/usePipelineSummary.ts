@@ -1,5 +1,13 @@
-import { useEffect, useMemo, useRef } from "react";
-import { useQuery } from "@tanstack/react-query";
+import {
+  getConnectionGeneration,
+  useConnectionGeneration,
+  useSelectedProjectScope,
+} from "../stores/projectSelection";
+import { readListSnapshot, markListChanged } from "../query/listSnapshot";
+import { retainedProject } from "../query/retainedProject";
+import type { ProjectScope } from "../bindings";
+import { useEffect } from "react";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   commands,
   events,
@@ -8,11 +16,6 @@ import {
   type PipelineStep,
 } from "../bindings";
 import { errorMessage, queryClient, queryKeys, unwrapCommand } from "../query";
-import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../stores/projectScopedStores";
-import { useWebSocketStatus } from "./useWebSocketStatus";
 import {
   applyStepCreated,
   applyStepDeleted,
@@ -34,35 +37,22 @@ import {
 /** Fetches per summary query before an overlapping event stream is accepted. */
 export const MAX_SUMMARY_FETCH_ATTEMPTS = 3;
 
-/**
- * Bumped whenever an event changes (or would change) the cached summary. A
- * fetch that overlaps a bump may predate that event, so it is retried, at most
- * `MAX_SUMMARY_FETCH_ATTEMPTS` times so a steady event stream cannot keep the
- * summary refetching.
- */
-let summaryEventEpoch = 0;
-
-async function fetchPipelineSummary(
-  projectScopeGeneration: number
-): Promise<PipelineSummary> {
-  for (let attempt = 1; ; attempt++) {
-    const eventEpoch = summaryEventEpoch;
-    const summary = await unwrapCommand(commands.getPipelineSummary());
-    if (
-      projectScopeGeneration !== getProjectScopeGeneration() ||
-      eventEpoch === summaryEventEpoch ||
-      attempt >= MAX_SUMMARY_FETCH_ATTEMPTS
-    ) {
-      return summary;
-    }
-  }
-}
+const noteSummaryChange = (scope: ProjectScope) =>
+  markListChanged(queryKeys.pipelineSummary(scope));
 
 export function usePipelineSummary() {
-  const projectScopeGeneration = useProjectScopeGeneration();
+  const viewScope = useSelectedProjectScope();
   const query = useQuery({
-    queryKey: queryKeys.pipelineSummary(projectScopeGeneration),
-    queryFn: () => fetchPipelineSummary(projectScopeGeneration),
+    queryKey: queryKeys.pipelineSummary(viewScope),
+    queryFn: viewScope
+      ? ({ signal }) =>
+          readListSnapshot(
+            queryKeys.pipelineSummary(viewScope),
+            signal,
+            () => unwrapCommand(commands.getPipelineSummary(viewScope)),
+            MAX_SUMMARY_FETCH_ATTEMPTS
+          )
+      : skipToken,
   });
   const refetch = query.refetch;
 
@@ -83,81 +73,72 @@ export function usePipelineSummary() {
  * Atlas would show the summary as it was when the Atlas was left.
  */
 export function usePipelineSummarySync() {
-  const projectScopeGeneration = useProjectScopeGeneration();
-  const queryKey = useMemo(
-    () => queryKeys.pipelineSummary(projectScopeGeneration),
-    [projectScopeGeneration]
-  );
-
-  const wsStatus = useWebSocketStatus();
-  const prevWsStatus = useRef(wsStatus);
-
-  // Always refetch on (re)connect. A disconnect window may have dropped
-  // deltas, so applying new events to the old buckets would compound drift.
-  useEffect(() => {
-    const wasDown =
-      prevWsStatus.current === "reconnecting" ||
-      prevWsStatus.current === "disconnected";
-    if (wsStatus === "connected" && wasDown) {
-      void queryClient.invalidateQueries({ queryKey, exact: true });
-    }
-    prevWsStatus.current = wsStatus;
-  }, [wsStatus, queryKey]);
-
+  const connection = useConnectionGeneration();
   useEffect(() => {
     let cancelled = false;
-    const isStale = () =>
-      cancelled || projectScopeGeneration !== getProjectScopeGeneration();
+    const isStale = () => cancelled || connection !== getConnectionGeneration();
     const applyToCache = (
+      payload: { scope: ProjectScope },
       reducer: (summary: PipelineSummary) => PipelineSummary
     ) => {
       if (isStale()) return;
+      const scope = retainedProject(payload);
+      if (!scope) return;
+      const queryKey = queryKeys.pipelineSummary(scope);
       const current = queryClient.getQueryData<PipelineSummary>(queryKey);
       if (!current) {
         // Nothing cached yet; a fetch in flight may predate this event.
-        summaryEventEpoch += 1;
+        noteSummaryChange(scope);
         return;
       }
       const next = reducer(current);
       if (next === current) return;
       queryClient.setQueryData<PipelineSummary>(queryKey, next);
-      summaryEventEpoch += 1;
+      noteSummaryChange(scope);
     };
-    const invalidateSummary = () => {
-      if (isStale()) return;
-      summaryEventEpoch += 1;
+    const invalidateSummary = (scope: ProjectScope) => {
+      if (isStale() || !retainedProject({ scope })) return;
+      const queryKey = queryKeys.pipelineSummary(scope);
+      noteSummaryChange(scope);
       void queryClient.invalidateQueries({ queryKey, exact: true });
     };
     const unlistenPromises = [
       events.taskChangedEvent.listen((event) => {
         const { change_type, task } = event.payload;
         if (change_type === "Created" && task) {
-          applyToCache((summary) => applyTaskCreated(summary, task));
+          applyToCache(event.payload, (summary) =>
+            applyTaskCreated(summary, task)
+          );
           return;
         }
         if (change_type === "Updated") {
           const { previous } = event.payload;
           if (!task || !previous) return;
           const changesSummaryBucket =
-            previous.archived !== undefined ||
-            previous.level !== undefined;
+            previous.archived !== undefined || previous.level !== undefined;
           if (!changesSummaryBucket) return;
           if (previous.current_step_id !== undefined) {
-            invalidateSummary();
+            invalidateSummary(event.payload.scope);
             return;
           }
-          applyToCache((summary) => applyTaskUpdated(summary, event.payload));
+          applyToCache(event.payload, (summary) =>
+            applyTaskUpdated(summary, event.payload)
+          );
           return;
         }
         if (change_type === "Deleted") {
-          applyToCache((summary) => applyTaskDeleted(summary, event.payload));
+          applyToCache(event.payload, (summary) =>
+            applyTaskDeleted(summary, event.payload)
+          );
         }
       }),
       events.taskStepChangedEvent.listen((event) => {
-        applyToCache((summary) => applyTaskStepChanged(summary, event.payload));
+        applyToCache(event.payload, (summary) =>
+          applyTaskStepChanged(summary, event.payload)
+        );
       }),
       events.taskRunStepChangedEvent.listen((event) => {
-        applyToCache((summary) =>
+        applyToCache(event.payload, (summary) =>
           applyTaskRunStepChanged(summary, event.payload)
         );
       }),
@@ -166,11 +147,11 @@ export function usePipelineSummarySync() {
         if ((change_type === "Created" || change_type === "Updated") && step) {
           const apply =
             change_type === "Created" ? applyStepCreated : applyStepUpdated;
-          applyToCache((summary) => apply(summary, step));
+          applyToCache(event.payload, (summary) => apply(summary, step));
           return;
         }
         if (change_type === "Deleted") {
-          applyToCache((summary) =>
+          applyToCache(event.payload, (summary) =>
             applyStepDeleted(summary, step_id, workflow_id)
           );
         }
@@ -178,13 +159,13 @@ export function usePipelineSummarySync() {
       events.stepTransitionChangedEvent.listen((event) => {
         const { change_type } = event.payload;
         if (change_type === "Created" || change_type === "Updated") {
-          applyToCache((summary) =>
+          applyToCache(event.payload, (summary) =>
             applyStepTransitionCreated(summary, event.payload)
           );
           return;
         }
         if (change_type === "Deleted") {
-          applyToCache((summary) =>
+          applyToCache(event.payload, (summary) =>
             applyStepTransitionDeleted(summary, event.payload)
           );
         }
@@ -192,15 +173,19 @@ export function usePipelineSummarySync() {
       events.workflowChangedEvent.listen((event) => {
         const { change_type, workflow, workflow_id } = event.payload;
         if (change_type === "Created" && workflow) {
-          applyToCache((summary) => applyWorkflowCreated(summary, workflow));
+          applyToCache(event.payload, (summary) =>
+            applyWorkflowCreated(summary, workflow)
+          );
           return;
         }
         if (change_type === "Updated" && workflow) {
-          applyToCache((summary) => applyWorkflowUpdated(summary, workflow));
+          applyToCache(event.payload, (summary) =>
+            applyWorkflowUpdated(summary, workflow)
+          );
           return;
         }
         if (change_type === "Deleted") {
-          applyToCache((summary) =>
+          applyToCache(event.payload, (summary) =>
             applyWorkflowDeleted(summary, workflow_id)
           );
         }
@@ -208,13 +193,13 @@ export function usePipelineSummarySync() {
       events.workflowTransitionChangedEvent.listen((event) => {
         const { change_type } = event.payload;
         if (change_type === "Created") {
-          applyToCache((summary) =>
+          applyToCache(event.payload, (summary) =>
             applyWorkflowTransitionCreated(summary, event.payload)
           );
           return;
         }
         if (change_type === "Deleted") {
-          applyToCache((summary) =>
+          applyToCache(event.payload, (summary) =>
             applyWorkflowTransitionDeleted(summary, event.payload)
           );
         }
@@ -227,7 +212,7 @@ export function usePipelineSummarySync() {
         void promise.then((unlisten) => unlisten()).catch(() => {});
       });
     };
-  }, [projectScopeGeneration, queryKey]);
+  }, [connection]);
 }
 
 export type { PipelineSummary, PipelineWorkflow, PipelineStep };
