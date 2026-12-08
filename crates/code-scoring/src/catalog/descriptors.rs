@@ -210,6 +210,10 @@ pub(super) const DOING: &[Probe] = &[
     descriptor("other", "other", "None of the other categories fits."),
 ];
 
+/// What each [`IMPORTANCE`] label counts toward a hunk's expected importance.
+pub(super) const IMPORTANCE_WEIGHTS: &[(&str, f32)] =
+    &[("low", 0.0), ("medium", 0.5), ("high", 1.0)];
+
 pub(super) const IMPORTANCE: &[Probe] = &[
     descriptor("low", "low importance", "Unlikely to need close review."),
     descriptor("medium", "medium importance", "Worth a normal review."),

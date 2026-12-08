@@ -8,7 +8,7 @@ use crate::files::FileBody;
 use crate::walk::{self, StepKind};
 use crate::{intelligence, sides};
 use std::path::Path;
-use vertebrae_code_scoring::{HunkLines, Job, Source};
+use vertebrae_code_scoring::{HunkLines, Job, Source, Touched};
 use vertebrae_syntax::{
     code_blocks::code_blocks,
     intelligence::{Budget, CodeIntelligence, EmbeddedProvider, MemorySnapshot, Snapshot},
@@ -35,6 +35,8 @@ pub struct ScoringUnit {
     pub scope: UnitScope,
     pub lines: LineSpan,
     pub job: Job,
+    /// The named declarations a hunk touches; empty for other units.
+    pub declarations: Vec<Touched>,
 }
 
 /// The units of `change` in `comparison`, read from the worktree at
@@ -81,9 +83,14 @@ pub fn units_for_sides(
     let mut source = Source::new(path.clone(), after.clone().unwrap_or_default());
     source.find_subject(target, intelligence::embedded(), &intelligence::budget());
     let mut units = Vec::new();
-    let mut push = |scope, lines, job: Option<Job>| {
+    let mut push = |scope, lines, job: Option<Job>, declarations| {
         if let Some(job) = job {
-            units.push(ScoringUnit { scope, lines, job })
+            units.push(ScoringUnit {
+                scope,
+                lines,
+                job,
+                declarations,
+            })
         }
     };
 
@@ -99,8 +106,10 @@ pub fn units_for_sides(
             continue;
         };
         changed_ranges.extend(new);
-        let job = source.hunk(title.into(), declarations, HunkLines { old, new }, hunk);
-        push(UnitScope::Hunk { id: step.id }, lines, Some(job));
+        let hunk_lines = HunkLines { old, new };
+        let touched = hunk_lines.touched(declarations);
+        let job = source.hunk(title.into(), declarations, hunk_lines, hunk);
+        push(UnitScope::Hunk { id: step.id }, lines, Some(job), touched);
     }
 
     let Some(after) = after else {
@@ -110,7 +119,12 @@ pub fn units_for_sides(
         start: 1,
         end: after.lines().count().max(1) as u32,
     };
-    push(UnitScope::Diff, whole, source.diff(change.patch.clone()));
+    push(
+        UnitScope::Diff,
+        whole,
+        source.diff(change.patch.clone()),
+        Vec::new(),
+    );
 
     if !changed_ranges.is_empty() {
         let changed = |span: &LineSpan| {
@@ -120,16 +134,16 @@ pub fn units_for_sides(
         };
         for span in code_blocks(path, &after).unwrap_or_default() {
             if changed(&span) {
-                push(UnitScope::Block, span, source.block(span));
+                push(UnitScope::Block, span, source.block(span), Vec::new());
             }
         }
         for span in functions(path, &after, &source).into_iter().filter(changed) {
-            push(UnitScope::Function, span, source.function(span));
+            push(UnitScope::Function, span, source.function(span), Vec::new());
         }
     }
 
     if present {
-        push(UnitScope::File, whole, source.file());
+        push(UnitScope::File, whole, source.file(), Vec::new());
     }
     units
 }

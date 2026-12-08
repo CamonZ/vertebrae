@@ -156,6 +156,28 @@ impl Scores {
     }
 }
 
+impl Scores {
+    /// A hunk's expected importance, from 0 to 1: each importance label's
+    /// weight times its probability. `None` when the importance head did
+    /// not read these scores.
+    pub fn hunk_importance(&self) -> Option<f32> {
+        let predictions = self.heads.get(Head::HunkImportance.spec().name)?;
+
+        Some(
+            predictions
+                .iter()
+                .filter_map(|(label, probability)| {
+                    let (_, weight) = descriptors::IMPORTANCE_WEIGHTS
+                        .iter()
+                        .find(|(name, _)| name == label)?;
+
+                    Some(probability * weight)
+                })
+                .sum(),
+        )
+    }
+}
+
 /// A head's catalog entry: its name and scope come from the model's head
 /// registry, so the catalog cannot drift from what the scorer runs.
 const fn entry(head: Head, probes: &'static [Probe]) -> ProbeHead {

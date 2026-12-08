@@ -149,6 +149,26 @@ pub enum DeclarationKind {
     Import,
 }
 
+impl DeclarationKind {
+    /// The kind as one lowercase word, as prompts and serialization name it.
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Function => "function",
+            Self::Method => "method",
+            Self::Class => "class",
+            Self::Interface => "interface",
+            Self::Module => "module",
+            Self::Macro => "macro",
+            Self::Constant => "constant",
+            Self::Impl => "impl",
+            Self::Type => "type",
+            Self::Field => "field",
+            Self::Variant => "variant",
+            Self::Import => "import",
+        }
+    }
+}
+
 /// A named declaration such as `impl Foo` or `fn bar`, with its opening
 /// line on each side it exists on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]

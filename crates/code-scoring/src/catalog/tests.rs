@@ -168,3 +168,45 @@ fn signals_match_the_catalog_reading_of_each_probability(tc: TestCase) {
         .windows(2)
         .all(|pair| pair[0].confidence >= pair[1].confidence));
 }
+
+/// Every importance label the head emits has a weight, so renaming one
+/// cannot silently zero a hunk's importance.
+#[test]
+fn every_importance_label_has_a_weight() {
+    let labels: BTreeSet<&str> = descriptors::IMPORTANCE
+        .iter()
+        .map(|probe| probe.id)
+        .collect();
+    let weighted: BTreeSet<&str> = descriptors::IMPORTANCE_WEIGHTS
+        .iter()
+        .map(|(label, _)| *label)
+        .collect();
+
+    assert_eq!(weighted, labels);
+}
+
+/// Expected importance is the weighted sum of the importance head's
+/// probabilities, and absent when that head did not read the unit.
+#[hegel::test]
+fn hunk_importance_weighs_each_label_by_its_probability(tc: TestCase) {
+    let tenths = |tc: &TestCase| f32::from(tc.draw(gs::integers::<u8>().max_value(10))) / 10.0;
+    let (low, medium, high) = (tenths(&tc), tenths(&tc), tenths(&tc));
+    let scores = |heads: IndexMap<String, IndexMap<String, f32>>| Scores {
+        gguf_sha256: String::new(),
+        heads,
+        ui_hidden_probes: vec![],
+    };
+    let read = scores(IndexMap::from([(
+        "hunk_importance".to_owned(),
+        IndexMap::from([
+            ("low".to_owned(), low),
+            ("medium".to_owned(), medium),
+            ("high".to_owned(), high),
+        ]),
+    )]));
+
+    let importance = read.hunk_importance().unwrap();
+
+    assert!((importance - (0.5 * medium + high)).abs() < 1e-6);
+    assert_eq!(scores(IndexMap::new()).hunk_importance(), None);
+}

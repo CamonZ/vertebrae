@@ -1011,3 +1011,18 @@ enum ImportTarget {
         assert!(!kinds(&changes).contains(&"move"), "{changes:#?}");
     }
 }
+
+/// A kind's word is its serialized name, the one hunk prompts have always
+/// carried.
+#[test]
+fn declaration_kind_words_are_their_serialized_names() {
+    use DeclarationKind::*;
+
+    for kind in [
+        Function, Method, Class, Interface, Module, Macro, Constant, Impl, Type, Field, Variant,
+        Import,
+    ] {
+        assert_eq!(serde_json::to_value(kind).unwrap(), kind.as_str());
+        assert_eq!(format!("{kind:?}").to_lowercase(), kind.as_str());
+    }
+}

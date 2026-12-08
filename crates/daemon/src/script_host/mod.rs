@@ -9,6 +9,7 @@
 mod artifact_writes;
 mod artifacts;
 mod cmd;
+mod code;
 pub(crate) mod log;
 mod notifications;
 mod regex;
@@ -28,6 +29,10 @@ pub(crate) fn register(engine: &mut Engine, host: &HostContext) {
     engine.register_static_module("vtb::tasks", tasks::module(host).into());
     engine.register_static_module("vtb::artifacts", artifacts::module(host).into());
     engine.register_static_module("vtb::cmd", cmd::module(host).into());
+    engine.register_static_module(
+        code::NAMESPACE,
+        code::module(host, code::Installation::current()).into(),
+    );
     engine.register_static_module(log::NAMESPACE, log::module(host).into());
     engine.register_static_module("vtb::notifications", notifications::module(host).into());
     engine.register_static_module(regex::NAMESPACE, regex::module().into());
@@ -42,7 +47,7 @@ fn set_host_fn(
     host: &HostContext,
     namespace: &str,
     name: &str,
-    function: fn(&HostContext, Dynamic) -> Result<Dynamic, HostError>,
+    function: impl Fn(&HostContext, Dynamic) -> Result<Dynamic, HostError> + 'static,
 ) {
     let host = host.clone();
     let qualified = format!("{namespace}::{name}");
