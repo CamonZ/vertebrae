@@ -57,8 +57,9 @@ async function loadQuery(worktreePath: string, query: ChangesQuery) {
 /**
  * Loads and parses the query's changes, again on every `refresh`; a null
  * query (a PR view whose commits are not read yet) stays loading.
- * Requests made while a load runs coalesce into one more load.
- * `onChangesLoaded` gets the parsed snapshot after every successful load.
+ * Requests made while a load runs coalesce into one more load, and a
+ * background load returning the shown changes keeps the shown state.
+ * `onChangesLoaded` gets the parsed snapshot whenever that state changes.
  */
 export function useWorktreeChangesLoad(
   worktreePath: string,
@@ -82,6 +83,7 @@ export function useWorktreeChangesLoad(
     let current = true;
     let running = false;
     let pending = false;
+    let shownChanges: string | null = null;
     const controller = new AbortController();
 
     if (!query) {
@@ -101,19 +103,26 @@ export function useWorktreeChangesLoad(
 
       while (current && pending) {
         pending = false;
-        if (!refreshRef.current.background) setState({ status: "loading" });
+        if (!refreshRef.current.background) {
+          shownChanges = null;
+          setState({ status: "loading" });
+        }
 
         try {
           const result = await loadQuery(worktreePath, query);
           if (!current) break;
 
           if (result.status === "error") {
+            shownChanges = null;
             setState({
               status: "error",
               message: result.error.message,
               workingTree,
             });
           } else {
+            const loaded = JSON.stringify(result.data);
+            if (loaded === shownChanges) continue;
+
             const { changes, localWork, localLines } = result.data;
             const task: Extract<BackgroundTask, { kind: "patch" }> = {
               kind: "patch",
@@ -131,6 +140,7 @@ export function useWorktreeChangesLoad(
                 : await backgroundClient.run(task, controller.signal);
             if (!current) break;
 
+            shownChanges = loaded;
             setBaseBranch(changes.base_branch);
             setState({
               status: "ready",
@@ -143,8 +153,10 @@ export function useWorktreeChangesLoad(
             setGeneration((value) => value + 1);
           }
         } catch (error) {
-          if (current)
-            setState({ status: "error", message: String(error), workingTree });
+          if (!current) break;
+
+          shownChanges = null;
+          setState({ status: "error", message: String(error), workingTree });
         }
       }
 
