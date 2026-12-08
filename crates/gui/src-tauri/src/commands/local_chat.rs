@@ -805,13 +805,27 @@ pub async fn recover_local_chat_session_index(
     let _index_guard = INDEX_SERIAL.lock().await;
     let (_index_file, mut sessions) =
         read_index_for_load(&state, &local_chat_manager, &annotation_store).await?;
-    super::chat_catalog::synchronize(&state, &app, &mut sessions, false, &[], None).await?;
+    super::chat_catalog::synchronize(
+        &state,
+        &app,
+        &mut sessions,
+        super::chat_catalog::SyncRequest::Recover,
+    )
+    .await?;
 
     let live = local_chat_manager.live_chat_session_ids().await;
     let changed = super::chat_catalog::reset_inactive_activity(&mut sessions, &live);
     if !changed.is_empty() {
-        super::chat_catalog::synchronize(&state, &app, &mut sessions, true, &[], Some(&changed))
-            .await?;
+        super::chat_catalog::synchronize(
+            &state,
+            &app,
+            &mut sessions,
+            super::chat_catalog::SyncRequest::Edit {
+                deleted_ids: &[],
+                changed_ids: Some(&changed),
+            },
+        )
+        .await?;
     }
     with_codex_lineage(sessions).await
 }
@@ -897,9 +911,10 @@ pub async fn save_local_chat_session_index(
         &state,
         &app,
         &mut input.sessions,
-        true,
-        &input.deleted_ids,
-        input.changed_ids.as_deref(),
+        super::chat_catalog::SyncRequest::Edit {
+            deleted_ids: &input.deleted_ids,
+            changed_ids: input.changed_ids.as_deref(),
+        },
     )
     .await?;
 

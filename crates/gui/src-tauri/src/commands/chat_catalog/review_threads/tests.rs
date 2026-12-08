@@ -269,15 +269,15 @@ fn replayed_cdc_recreates_a_reset_catalog_in_the_same_observer() {
         if iteration == 2 {
             fs::remove_file(&path).unwrap();
         }
-        let mut catalog = load(&path).unwrap();
-        let revision = catalog
+        let mut store = DurableCatalog::load(path.clone()).unwrap();
+        let revision = store
+            .catalog()
             .record("project", &entity)
             .map(|record| record.remote.revision);
         let applied = observed
             .apply(key.clone(), 2, revision, || {
                 apply_entry(
-                    &mut catalog,
-                    &path,
+                    &mut store,
                     "project",
                     Entry {
                         id: entity.clone(),
@@ -334,14 +334,18 @@ async fn only_an_acknowledged_tombstone_releases_an_anchor() {
         .or_default()
         .insert(id, "/linked-checkout".into());
     let catalog_path = project_directory.path().join("catalog.json");
-    catalog.upsert("project", &key).desired = Some(json!({"deleted": true}));
-    recover_anchor_cleanup(&mut catalog, "project", &catalog_path).await;
+    let _ = enqueue_entity(&mut catalog, "project", &key, json!({"deleted": true}));
+    save(&catalog_path, &catalog).unwrap();
+    let mut store = DurableCatalog::load(catalog_path.clone()).unwrap();
+    recover_anchor_cleanup(&mut store, "project").await;
     assert_eq!(repo.refname_to_id(&name).unwrap(), blob);
 
-    let mut catalog = storage::decode(&storage::encode(&catalog).unwrap()).unwrap();
+    let mut catalog = storage::decode(&storage::encode(store.catalog()).unwrap()).unwrap();
     assert_eq!(catalog.anchor_checkouts["project"][&id], "/linked-checkout");
     catalog.upsert("project", &key).remote.payload = json!({"deleted": true});
-    recover_anchor_cleanup(&mut catalog, "project", &catalog_path).await;
+    save(&catalog_path, &catalog).unwrap();
+    let mut store = DurableCatalog::load(catalog_path.clone()).unwrap();
+    recover_anchor_cleanup(&mut store, "project").await;
     assert!(repo.find_reference(&name).is_err());
     assert!(other_repo.find_reference(&name).is_ok());
     let saved = load(&catalog_path).unwrap();
@@ -389,26 +393,34 @@ async fn recovery_restores_paginated_threads_and_ignores_stale_or_duplicate_even
     });
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("catalog.json");
-    let mut catalog = load(&path).unwrap();
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
 
-    exchange(&client, "project", "machine", &mut catalog, &path)
+    exchange(&client, "project", "machine", &mut store)
         .await
         .unwrap();
 
-    let mut recovered = load(&path).unwrap();
+    let mut recovered = DurableCatalog::load(path.clone()).unwrap();
     let live = EntityKey::Thread(ThreadId(live));
     let deleted = EntityKey::Thread(ThreadId(deleted));
     assert_eq!(
-        recovered.record("project", &live).unwrap().remote.revision,
+        recovered
+            .catalog()
+            .record("project", &live)
+            .unwrap()
+            .remote
+            .revision,
         2
     );
-    assert!(recovered.record("project", &deleted).unwrap().tombstoned());
+    assert!(recovered
+        .catalog()
+        .record("project", &deleted)
+        .unwrap()
+        .tombstoned());
 
     let before = fs::read(&path).unwrap();
     for (id, revision) in [(live.clone(), 1), (live, 2), (deleted.clone(), 3)] {
         assert!(!apply_entry(
             &mut recovered,
-            &path,
             "project",
             Entry {
                 id,
@@ -420,16 +432,13 @@ async fn recovery_restores_paginated_threads_and_ignores_stale_or_duplicate_even
     }
     assert_eq!(fs::read(&path).unwrap(), before);
 
-    enqueue_entity(
-        &mut recovered,
-        "project",
-        &deleted,
-        json!({"deleted": false}),
-    );
+    let _ = recovered
+        .apply(|catalog| enqueue_entity(catalog, "project", &deleted, json!({"deleted": false})));
     assert!(recovered
+        .catalog()
         .record("project", &deleted)
         .unwrap()
-        .desired
+        .desired()
         .is_none());
 }
 

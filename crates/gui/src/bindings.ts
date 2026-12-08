@@ -1249,6 +1249,18 @@ async deliverLocalChatCatalogOutbox() : Promise<Result<null, CommandError>> {
 }
 },
 /**
+ * Write the reconciliation diagnostic `chat-catalog-<scope>.expected.json` on
+ * demand for external verification (for example `scripts/verify_chat_catalog.py`).
+ */
+async exportLocalChatCatalogDiagnostic() : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("export_local_chat_catalog_diagnostic") };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Save the app-managed local chat metadata index atomically.
  */
 async saveLocalChatSessionIndex(input: SaveLocalChatSessionIndexInput) : Promise<Result<null, CommandError>> {

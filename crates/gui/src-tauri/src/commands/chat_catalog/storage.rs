@@ -77,7 +77,7 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Catalog, bool), CommandE
         for records in catalog.projects.values_mut() {
             for (id, record) in records {
                 if is_legacy_acp_rejection(id, record) && record.remote.payload["deleted"] != true {
-                    record.rejection_code = None;
+                    let _ = record.clear_rejection();
                 }
             }
         }
@@ -85,22 +85,23 @@ pub(super) fn decode_versioned(bytes: &[u8]) -> Result<(Catalog, bool), CommandE
     Ok((catalog, upgraded))
 }
 
-pub(super) fn retry_rejections(catalog: &mut Catalog, project: &str) {
+pub(super) fn retry_rejections(catalog: &mut Catalog, project: &str) -> Mutation {
+    let mut changed = Mutation::Unchanged;
     if let Some(records) = catalog.projects.get_mut(project) {
         for (id, record) in records {
             if !is_legacy_acp_rejection(id, record) {
-                record.rejection_code = None;
+                changed = changed.or(record.clear_rejection());
             }
         }
     }
+    changed
 }
 
 fn is_legacy_acp_rejection(id: &EntityKey, record: &Record) -> bool {
     matches!(id, EntityKey::Chat(_))
-        && record.rejection_code.as_deref() == Some("invalid_payload")
+        && record.rejection_code() == Some(RejectionCode::InvalidPayload)
         && record
-            .desired
-            .as_ref()
+            .desired()
             .is_some_and(|payload| payload["metadata"]["harness"] == "acp")
 }
 
@@ -123,22 +124,22 @@ struct LegacyRecord<K> {
     #[serde(default)]
     import_only: bool,
     #[serde(default)]
-    rejection_code: Option<String>,
+    rejection_code: Option<RejectionCode>,
 }
 
 impl<K> LegacyRecord<K> {
     fn into_record(self) -> Record {
-        Record {
-            remote: entity::Remote {
+        Record::from_wire_parts(
+            entity::Remote {
                 revision: self.remote.revision,
                 payload: self.remote.payload,
             },
-            desired: self.desired,
-            mutation_id: self.mutation_id,
-            conflicted: self.conflicted,
-            import_only: self.import_only,
-            rejection_code: self.rejection_code,
-        }
+            self.desired,
+            self.mutation_id,
+            self.conflicted,
+            self.import_only,
+            self.rejection_code,
+        )
     }
 }
 
@@ -174,11 +175,17 @@ mod tests {
         let chat_record = catalog.record("project", &chat).unwrap();
         let thread_record = catalog.record("project", &thread).unwrap();
         assert_eq!(chat_record.remote.revision, 3);
-        assert_eq!(chat_record.mutation_id, "chat-mutation");
-        assert!(chat_record.tombstoned() && chat_record.conflicted);
-        assert_eq!(thread_record.mutation_id, "thread-mutation");
-        assert_eq!(thread_record.rejection_code.as_deref(), Some("not_found"));
-        assert_eq!(thread_record.desired, Some(json!({"parent_chat_id": uuid})));
+        assert_eq!(chat_record.mutation_id(), "chat-mutation");
+        assert!(chat_record.tombstoned() && chat_record.is_conflicted());
+        assert_eq!(thread_record.mutation_id(), "thread-mutation");
+        assert_eq!(
+            thread_record.rejection_code(),
+            Some(RejectionCode::NotFound)
+        );
+        assert_eq!(
+            thread_record.desired(),
+            Some(&json!({"parent_chat_id": uuid}))
+        );
         assert_eq!(catalog.unmapped, ["local-only"]);
         assert_eq!(catalog.migration.version, 1);
 
@@ -221,9 +228,9 @@ mod recovery_properties {
         let mut expected = Vec::new();
         for row in 0..tc.draw(gs::integers::<usize>().max_value(20)) {
             let code = if tc.draw(gs::booleans()) {
-                "invalid_payload"
+                RejectionCode::InvalidPayload
             } else {
-                "not_found"
+                RejectionCode::NotFound
             };
             let acp = tc.draw(gs::booleans());
             let deleted = tc.draw(gs::booleans());
@@ -232,16 +239,20 @@ mod recovery_properties {
             let record = catalog.upsert(project, &id);
             record.remote.payload = json!({"deleted": deleted});
             record.remote.revision = tc.draw(gs::integers::<u64>().max_value(10));
-            record.desired = Some(json!({
-                "metadata": {"harness": if acp { "acp" } else { "codex" }},
-                "task_id": format!("ticket-{row}")
-            }));
-            record.rejection_code = Some(code.into());
+            record.outbox = entity::Outbox::Pending {
+                desired: json!({
+                    "metadata": {"harness": if acp { "acp" } else { "codex" }},
+                    "task_id": format!("ticket-{row}")
+                }),
+                mutation_id: Uuid::new_v4().to_string(),
+                origin: entity::PendingOrigin::LocalEdit,
+                status: entity::DeliveryStatus::Rejected(code),
+            };
             expected.push((
                 project,
                 id,
                 code,
-                !deleted && acp && code == "invalid_payload",
+                !deleted && acp && code == RejectionCode::InvalidPayload,
                 record.clone(),
             ));
         }
@@ -253,24 +264,20 @@ mod recovery_properties {
         for (project, id, code, is_recovered, original) in &expected {
             let record = upgraded.record_mut(project, id).unwrap();
             assert_eq!(
-                record.rejection_code.as_deref(),
+                record.rejection_code(),
                 if *is_recovered { None } else { Some(*code) }
             );
-            assert_eq!(record.desired, original.desired);
+            assert_eq!(record.desired(), original.desired());
             assert_eq!(record.remote.revision, original.remote.revision);
-            assert_eq!(record.mutation_id, original.mutation_id);
+            assert_eq!(record.mutation_id(), original.mutation_id());
             // The server can reject the recovered mutation again.
-            record.rejection_code = Some((*code).into());
+            record.mark_rejected(*code);
         }
         let (reopened, changed) = decode_versioned(&encode(&upgraded).unwrap()).unwrap();
         assert!(!changed);
         for (project, id, code, _, _) in expected {
             assert_eq!(
-                reopened
-                    .record(project, &id)
-                    .unwrap()
-                    .rejection_code
-                    .as_deref(),
+                reopened.record(project, &id).unwrap().rejection_code(),
                 Some(code)
             );
         }
