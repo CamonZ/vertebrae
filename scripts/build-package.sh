@@ -17,7 +17,7 @@ usage() {
   cat <<EOF
 Usage: scripts/build-package.sh [--debug|--release] [--bundles <list>] [--run]
 
-Builds vtb, vtb-daemon, and vtb-gate, stages them through
+Builds vtb, vtb-daemon, vtb-gate, and vtb-scorer, stages them through
 crates/gui/scripts/prepare-sidecars.mjs, then builds the Tauri GUI bundle.
 
 Local bundles do not create signed updater artifacts or use platform signing.
@@ -214,5 +214,6 @@ Build complete.
   CLI:    target/$PROFILE/vtb
   Daemon: target/$PROFILE/vtb-daemon
   Gate:   target/$PROFILE/vtb-gate
+  Scorer: target/$PROFILE/vtb-scorer
   GUI:    target/$PROFILE/bundle/
 EOF

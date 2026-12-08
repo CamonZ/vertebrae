@@ -14,7 +14,7 @@ cp /app/test-output/runtime-manifest.json "$staging/acceptance-runtime.json"
 
 paths=(-C "$staging" acceptance-runtime.json target)
 if [ "$suite" = gui ]; then
-    for binary in gui vtb-gate; do
+    for binary in gui vtb-gate vtb-scorer; do
         install -m 0755 "/app/target/debug/$binary" "$staging/target/debug/$binary"
     done
     paths+=(-C /app crates/gui/node_modules)

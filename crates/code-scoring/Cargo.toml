@@ -13,6 +13,8 @@ indexmap = { version = "2", features = ["serde"] }
 sha2 = "0.10"
 safetensors = "0.6"
 vertebrae-syntax = { path = "../syntax" }
+tokio = { version = "1", features = ["net", "io-util", "process", "rt", "time"] }
+tracing = "0.1"
 
 [lints]
 workspace = true
@@ -20,3 +22,4 @@ workspace = true
 [dev-dependencies]
 hegeltest = "0.50.3"
 tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread"] }

@@ -6,7 +6,7 @@ export const GUI_UPDATE_CHANNEL = "release";
 export const GUI_UPDATE_CHANNELS = ["master", "release"] as const;
 export type GuiUpdateChannel = (typeof GUI_UPDATE_CHANNELS)[number];
 
-export type GuiUpdateComponentKey = "gui" | "cli" | "daemon" | "gate";
+export type GuiUpdateComponentKey = "gui" | "cli" | "daemon" | "gate" | "scorer";
 
 export type GuiUpdateComponentStatus =
   | "current"

@@ -154,6 +154,7 @@ describe("SettingsPage", () => {
         status: "ready",
       },
       gate: { currentVersion: "0.1.0", version: "0.2.0", status: "ready" },
+      scorer: { currentVersion: "0.1.0", version: "0.2.0", status: "ready" },
     },
     verification: {
       signature: "Verified",
@@ -513,6 +514,7 @@ describe("SettingsPage", () => {
       ["cli", "vtb CLI"],
       ["daemon", "vtb-daemon"],
       ["gate", "vtb-gate"],
+      ["scorer", "vtb-scorer"],
     ]) {
       expect(
         screen.getByTestId(`settings-update-component-${key}`)

@@ -34,6 +34,7 @@ for (const [name, path] of [
   ["cli", args.get("cli")],
   ["daemon", args.get("daemon")],
   ["gate", args.get("gate")],
+  ["scorer", args.get("scorer")],
 ]) {
   if (!path) continue;
   const bytes = readFileSync(path);
@@ -68,7 +69,7 @@ function signaturePayload(component, artifact) {
 
 function manifestPayload(value) {
   let payload = `vertebrae-manifest-v1\nschema=${value.schema}\nchannel=${value.channel}\ngenerated_at=${value.generated_at}\n`;
-  for (const component of ["gui", "cli", "daemon", "gate"]) {
+  for (const component of ["gui", "cli", "daemon", "gate", "scorer"]) {
     const artifact = value.components[component];
     if (artifact) payload += signaturePayload(component, artifact);
   }

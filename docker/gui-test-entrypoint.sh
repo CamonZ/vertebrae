@@ -73,11 +73,11 @@ for i in $(seq 1 30); do
 done
 cd /app
 
-# Stage the vtb/vtb-daemon/vtb-gate sidecars before building the GUI: Tauri's build
+# Stage the vtb/vtb-daemon/vtb-gate/vtb-scorer sidecars before building the GUI: Tauri's build
 # script validates that every `externalBin` declared in tauri.conf.json exists
 # for the active target triple, so they must be present first.
 if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
-    echo "==> Staging vtb/vtb-daemon/vtb-gate sidecars (debug)..."
+    echo "==> Staging vtb/vtb-daemon/vtb-gate/vtb-scorer sidecars (debug)..."
     acceptance_time build-sidecars env SIDECAR_PROFILE=debug node /app/crates/gui/scripts/prepare-sidecars.mjs
 
     # Build the Tauri app and mock-claude (debug mode for speed). The sidecars

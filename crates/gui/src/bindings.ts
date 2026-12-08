@@ -1986,24 +1986,18 @@ async installationStatus() : Promise<Result<InstallationStatus, CommandError>> {
 /**
  * Install the selected components from the bundled sidecars.
  *
- * Steps for each component the caller asked for:
- *
- * 1. Resolve the sidecar binary path next to the GUI executable
- * (`<exe_dir>/<name>-<target-triple>`).
- * 2. Hand it to `vertebrae_installer::install_binary`, which copies it into
- * the per-OS data dir, sets `0o755`, and creates a symlink in
- * `~/.local/bin`.
- *
- * If the daemon was installed, we then call
- * `vertebrae_installer::install_service` to register it with launchd /
- * systemd `--user`. The CLI does not need a service.
+ * Each selected component's sidecar (`<exe_dir>/<name>`) is handed to
+ * `vertebrae_installer::install_binary`, which copies it into the per-OS
+ * data dir, sets `0o755`, and symlinks it into `~/.local/bin`. The daemon
+ * is also registered with launchd / systemd `--user` so it starts at
+ * login; the scorer needs no service, since its clients start it.
  *
  * Returns the post-install [`InstallationStatus`] so the caller can refresh
  * its UI without a follow-up `installation_status()` round-trip.
  */
-async installComponents(installCli: boolean, installDaemon: boolean, installGate: boolean) : Promise<Result<InstallationStatus, CommandError>> {
+async installComponents(selection: InstallSelection) : Promise<Result<InstallationStatus, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("install_components", { installCli, installDaemon, installGate }) };
+    return { status: "ok", data: await TAURI_INVOKE("install_components", { selection }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2447,7 +2441,8 @@ export type ComparisonScore = ({ kind: "hunk"; hunk: string } | { kind: "diff" }
 signals: Signal[]; scores: Scores }
 export type ComparisonSnapshot = { base_commit: string; selected_base_commit: string; target_commit: string; working_tree: boolean; merge_base: boolean }
 /**
- * State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`) on this machine.
+ * State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`, `vtb-scorer`) on
+ * this machine.
  *
  * The welcome screen renders different copy depending on whether the user
  * already has the binary available from a previous `cargo install`,
@@ -3097,10 +3092,18 @@ path: string;
  */
 project_created: boolean }
 /**
+ * Which bundled components to install; the welcome screen's checkboxes.
+ */
+export type InstallSelection = { cli: boolean; daemon: boolean; gate: boolean; scorer: boolean }
+/**
  * Aggregate snapshot of installation state returned from both
  * `installation_status()` and `install_components()`.
  */
-export type InstallationStatus = { cli: ComponentStatus; daemon: ComponentStatus; gate: ComponentStatus; service: ServiceState }
+export type InstallationStatus = { cli: ComponentStatus; daemon: ComponentStatus; gate: ComponentStatus;
+/**
+ * The local scorer, which other tools start on demand; optional.
+ */
+scorer: ComponentStatus; service: ServiceState }
 export type IntelligenceAnswer = ({ operation: "definitions" } & Answer<CodeSymbol>) | ({ operation: "references" } & Answer<Reference>) | ({ operation: "outgoing_calls" } & Answer<Call>) | ({ operation: "incoming_calls" } & Answer<IncomingCall>)
 /**
  * Why a request has no answer at all.

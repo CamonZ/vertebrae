@@ -175,6 +175,12 @@ describe("Router Acceptance Tests", () => {
             symlink_path: "/home/user/.local/bin/vtb-gate",
             on_path: true,
           },
+          scorer: {
+            installed_at_symlink: true,
+            needs_refresh: false,
+            symlink_path: "/home/user/.local/bin/vtb-scorer",
+            on_path: true,
+          },
           service: { kind: "not_loaded" },
         },
       }
@@ -612,6 +618,16 @@ describe("Router Acceptance Tests", () => {
           gate: comp(true, false),
         })
       ).toBe(true);
+    });
+
+    it("does not require the optional vtb-scorer", () => {
+      const status = {
+        cli: comp(true, false),
+        daemon: comp(true, false),
+        gate: comp(true, false),
+        scorer: comp(false, false),
+      };
+      expect(hasAllRequiredBinaries(status)).toBe(true);
     });
 
     it("ignores managed refresh state — stale installs are refreshed silently, not gated", () => {
