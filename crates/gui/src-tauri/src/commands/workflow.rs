@@ -21,8 +21,7 @@ pub async fn list_workflows(
     match workflow_service.list_workflows_full().await {
         Ok(workflows_full) => {
             log::info!("list_workflows returned {} workflows", workflows_full.len());
-            let workflows: Vec<Workflow> = workflows_full.into_iter().map(Into::into).collect();
-            Ok(workflows)
+            Ok(workflows_full)
         }
         Err(e) => {
             log::error!("list_workflows error: {:?}", e);
@@ -49,7 +48,7 @@ pub async fn get_workflow(
 
     let workflow = workflow_service.get_workflow(&id).await?;
 
-    Ok(workflow.into())
+    Ok(workflow)
 }
 
 /// List all workflow transitions
@@ -61,7 +60,7 @@ pub async fn get_workflow(
 pub async fn list_workflow_transitions(
     state: State<'_, AppState>,
     scope: Option<crate::events::ProjectScope>,
-) -> Result<Vec<crate::types::WorkflowTransition>, CommandError> {
+) -> Result<Vec<crate::types::WorkflowTransitionDetails>, CommandError> {
     log::info!("list_workflow_transitions called");
     let service = state.read_services(scope.as_ref()).await?;
 
@@ -73,12 +72,12 @@ pub async fn list_workflow_transitions(
         .await?;
 
     // Convert to GUI type with workflow names
-    let result: Vec<crate::types::WorkflowTransition> = transitions
+    let result: Vec<crate::types::WorkflowTransitionDetails> = transitions
         .into_iter()
         .map(|t| {
             let from_id = &t.from_workflow;
             let to_id = &t.to_workflow;
-            crate::types::WorkflowTransition {
+            crate::types::WorkflowTransitionDetails {
                 id: t.id,
                 from_workflow_id: from_id.clone(),
                 from_workflow_name: workflow_names
@@ -211,11 +210,9 @@ pub async fn get_workflow_with_tasks(
         .workflows()
         .get_workflow_with_tasks(service.tasks(), &id)
         .await?;
-    let tasks: Vec<Task> = bundle.tasks.into_iter().map(Into::into).collect();
-
     Ok(WorkflowWithTasks {
-        workflow: bundle.workflow.into(),
-        tasks,
+        workflow: bundle.workflow,
+        tasks: bundle.tasks,
     })
 }
 
@@ -229,7 +226,7 @@ pub async fn get_workflow_with_tasks(
 pub async fn get_workflow_with_task_details(
     state: State<'_, AppState>,
     id: String,
-) -> Result<crate::types::WorkflowWithTaskDetails, CommandError> {
+) -> Result<WorkflowWithTasks, CommandError> {
     log::info!(
         "[get_workflow_with_task_details] Starting for workflow: {}",
         id
@@ -264,23 +261,12 @@ pub async fn get_workflow_with_task_details(
         query_start.elapsed().as_millis()
     );
 
-    let convert_start = std::time::Instant::now();
-    let tasks_gui: Vec<Task> = tasks.into_iter().map(Into::into).collect();
-    log::info!(
-        "[get_workflow_with_task_details] Converted {} tasks to GUI types in {}ms",
-        tasks_gui.len(),
-        convert_start.elapsed().as_millis()
-    );
-
     log::info!(
         "[get_workflow_with_task_details] Total time: {}ms",
         start_time.elapsed().as_millis()
     );
 
-    Ok(crate::types::WorkflowWithTaskDetails {
-        workflow: workflow.into(),
-        tasks: tasks_gui,
-    })
+    Ok(WorkflowWithTasks { workflow, tasks })
 }
 
 /// Fetch the full pipeline summary in a single GraphQL round-trip.

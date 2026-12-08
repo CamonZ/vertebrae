@@ -9,6 +9,7 @@ use serde::{Deserialize, Serialize};
 /// the same `created_at` name as the other domain models while accepting both
 /// wire names during deserialization.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Artifact {
     /// Unique artifact identifier.
     pub id: String,
@@ -71,6 +72,7 @@ impl Artifact {
 /// The envelope mirrors Sacrum's supported contract. Provider-specific or
 /// forward-compatible data belongs in `extensions` and is preserved exactly.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct ArtifactLinkMetadata {
     pub version: u32,
     pub content_kind: String,

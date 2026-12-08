@@ -2,6 +2,7 @@ import {
   useChatAttention,
   useMarkChatTurnViewed,
 } from "../../hooks/useChatAttention";
+import { useGateFields } from "../../hooks/useGateFields";
 import { annotationWorktree } from "../../stores/toolAnnotations";
 import { useToolAnnotation } from "../../hooks/useToolAnnotation";
 import type {
@@ -602,6 +603,7 @@ export function ChatWindow({
   // A draftable gate's draft, read again whenever realtime updates report
   // that it changed; null for every other chat.
   const gate = chat.session?.gate ?? null;
+  const gateFields = useGateFields(gate?.output_schema);
   const gateStatus = chat.session?.gateStatus ?? null;
   const waitingExecutionId =
     gate &&
@@ -947,9 +949,9 @@ export function ChatWindow({
           {gate &&
             gateStatus &&
             gateDraft &&
-            (gate.fields?.length ?? 0) > 0 && (
+            gateFields.length > 0 && (
               <GateDraftProgress
-                fields={gate.fields ?? []}
+                fields={gateFields}
                 draft={gateDraft}
                 attempt={gateStatus.attempt}
               />

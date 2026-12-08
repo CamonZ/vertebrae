@@ -112,7 +112,7 @@ impl SacrumTaskService {
     /// Convert Sacrum TaskResponse to vertebrae_core Task model
     #[cfg(test)]
     fn response_to_task(&self, response: &TaskResponse) -> ServiceResult<Task> {
-        self.response_to_task_with_lookups(response, None, None, None)
+        Self::response_to_task_with_lookups(response, None, None, None)
     }
 
     /// Convert Sacrum TaskResponse to vertebrae_core Task model with optional lookups
@@ -120,8 +120,7 @@ impl SacrumTaskService {
         clippy::too_many_lines,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    pub(crate) fn response_to_task_with_lookups(
-        &self,
+    pub fn response_to_task_with_lookups(
         response: &TaskResponse,
         workflow_names: Option<&HashMap<String, String>>,
         step_names: Option<&HashMap<String, String>>,
@@ -199,17 +198,17 @@ impl SacrumTaskService {
         let blockers: Vec<Task> = response
             .blockers
             .iter()
-            .map(|r| self.response_to_task_with_lookups(r, workflow_names, step_names, step_types))
+            .map(|r| Self::response_to_task_with_lookups(r, workflow_names, step_names, step_types))
             .collect::<ServiceResult<Vec<_>>>()?;
         let dependents: Vec<Task> = response
             .dependents
             .iter()
-            .map(|r| self.response_to_task_with_lookups(r, workflow_names, step_names, step_types))
+            .map(|r| Self::response_to_task_with_lookups(r, workflow_names, step_names, step_types))
             .collect::<ServiceResult<Vec<_>>>()?;
         let children: Vec<Task> = response
             .children
             .iter()
-            .map(|r| self.response_to_task_with_lookups(r, workflow_names, step_names, step_types))
+            .map(|r| Self::response_to_task_with_lookups(r, workflow_names, step_names, step_types))
             .collect::<ServiceResult<Vec<_>>>()?;
 
         Ok(Task {
@@ -318,7 +317,7 @@ impl SacrumTaskService {
 
         responses
             .iter()
-            .map(|t| self.response_to_task_with_lookups(t, workflow_names, step_names, step_types))
+            .map(|t| Self::response_to_task_with_lookups(t, workflow_names, step_names, step_types))
             .collect()
     }
 }
@@ -466,7 +465,7 @@ impl TaskService for SacrumTaskService {
         let (workflow_names, step_names, step_types) =
             self.fetch_lookups().await.unwrap_or_default();
 
-        self.response_to_task_with_lookups(
+        Self::response_to_task_with_lookups(
             &response,
             Some(&workflow_names),
             Some(&step_names),
@@ -476,7 +475,7 @@ impl TaskService for SacrumTaskService {
 
     async fn get_task_without_lookups(&self, id: &str) -> ServiceResult<Task> {
         let response = self.fetch_task_response(id).await?;
-        self.response_to_task_with_lookups(&response, None, None, None)
+        Self::response_to_task_with_lookups(&response, None, None, None)
     }
 
     async fn get_task_summary(&self, id: &str) -> ServiceResult<Task> {
@@ -485,7 +484,7 @@ impl TaskService for SacrumTaskService {
         let (workflow_names, step_names, step_types) =
             self.fetch_lookups().await.unwrap_or_default();
 
-        self.response_to_task_with_lookups(
+        Self::response_to_task_with_lookups(
             &response,
             Some(&workflow_names),
             Some(&step_names),
@@ -582,7 +581,7 @@ impl TaskService for SacrumTaskService {
         let (workflow_names, step_names, step_types) =
             Self::lookups_from_workflows(&related.workflows);
 
-        let task = self.response_to_task_with_lookups(
+        let task = Self::response_to_task_with_lookups(
             &task_response,
             Some(&workflow_names),
             Some(&step_names),
@@ -592,7 +591,7 @@ impl TaskService for SacrumTaskService {
             .parent
             .as_ref()
             .map(|parent| {
-                self.response_to_task_with_lookups(
+                Self::response_to_task_with_lookups(
                     parent,
                     Some(&workflow_names),
                     Some(&step_names),
@@ -745,7 +744,7 @@ impl TaskService for SacrumTaskService {
         responses
             .iter()
             .map(|task| {
-                self.response_to_task_with_lookups(
+                Self::response_to_task_with_lookups(
                     task,
                     Some(&workflow_names),
                     Some(&step_names),
@@ -787,7 +786,7 @@ impl TaskService for SacrumTaskService {
         responses
             .iter()
             .map(|t| {
-                self.response_to_task_with_lookups(
+                Self::response_to_task_with_lookups(
                     t,
                     Some(&workflow_names),
                     Some(&step_names),
@@ -1354,8 +1353,6 @@ mod tests {
 
     #[test]
     fn response_to_task_resolves_step_type_from_workflow_lookups() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
         let workflow = workflow_response_with_steps(vec![WorkflowStepSummary {
             id: "step-route".to_string(),
             name: "Review".to_string(),
@@ -1368,14 +1365,13 @@ mod tests {
         response.workflow_id = Some("wf-1".to_string());
         response.current_step_id = Some("step-route".to_string());
 
-        let task = service
-            .response_to_task_with_lookups(
-                &response,
-                Some(&workflow_names),
-                Some(&step_names),
-                Some(&step_types),
-            )
-            .unwrap();
+        let task = SacrumTaskService::response_to_task_with_lookups(
+            &response,
+            Some(&workflow_names),
+            Some(&step_names),
+            Some(&step_types),
+        )
+        .unwrap();
 
         assert_eq!(task.workflow_name.as_deref(), Some("Workflow"));
         assert_eq!(task.step_name.as_deref(), Some("Review"));

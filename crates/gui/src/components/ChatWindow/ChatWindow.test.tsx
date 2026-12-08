@@ -1823,11 +1823,11 @@ describe("ChatWindow", () => {
       ])
     ).toEqual([
       ["Ask before edits", "default"],
-      ["Edit automatically", "accept_edits"],
+      ["Edit automatically", "acceptEdits"],
       ["Plan mode", "plan"],
       ["Auto mode", "auto"],
-      ["Don't ask", "dont_ask"],
-      ["Bypass permissions", "bypass_permissions"],
+      ["Don't ask", "dontAsk"],
+      ["Bypass permissions", "bypassPermissions"],
     ]);
   });
 

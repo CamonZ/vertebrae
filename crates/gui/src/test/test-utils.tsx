@@ -219,7 +219,7 @@ export function createMockTask(overrides?: Partial<Task>): Task {
     parent_id: null,
     dependency_ids: [],
     sections: [],
-    code_refs: [],
+    refs: [],
     created_at: new Date().toISOString(),
     updated_at: new Date().toISOString(),
     started_at: null,

@@ -20,10 +20,9 @@ describe("normalizeStepType", () => {
     expect(normalizeStepType(input)).toBe(expected);
   });
 
-  it("maps null / undefined / objects to unknown", () => {
+  it("maps null / undefined to unknown", () => {
     expect(normalizeStepType(null)).toBe("unknown");
     expect(normalizeStepType(undefined)).toBe("unknown");
-    expect(normalizeStepType({ unsupported: "future" })).toBe("unknown");
   });
 });
 

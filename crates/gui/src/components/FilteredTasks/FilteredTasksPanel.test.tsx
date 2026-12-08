@@ -66,7 +66,7 @@ function createTask(overrides?: Partial<Task>): Task {
     rejection_reason: null,
     parent_id: null,
     sections: [],
-    code_refs: [],
+    refs: [],
     created_at: "2024-01-01T00:00:00Z",
     updated_at: null,
     started_at: null,

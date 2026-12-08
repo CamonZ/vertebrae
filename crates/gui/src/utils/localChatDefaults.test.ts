@@ -213,9 +213,9 @@ describe("local chat defaults", () => {
 
   it("resolves stale overrides to the provider defaults", () => {
     expect(resolveModelDefaultId(claudeInfo, "missing-model")).toBe("sonnet");
-    expect(resolvePermissionDefault(claudeInfo, "dont_ask")).toBe("default");
+    expect(resolvePermissionDefault(claudeInfo, "dontAsk")).toBe("default");
     expect(hasStaleModelDefault(claudeInfo, "missing-model")).toBe(true);
-    expect(hasStalePermissionDefault(claudeInfo, "dont_ask")).toBe(true);
+    expect(hasStalePermissionDefault(claudeInfo, "dontAsk")).toBe(true);
     expect(resolvePersonalityDefault(claudeInfo, "Explanatory")).toBe(
       "Explanatory"
     );

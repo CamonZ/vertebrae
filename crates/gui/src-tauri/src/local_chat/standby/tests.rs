@@ -553,7 +553,6 @@ async fn only_ungated_chats_on_harnesses_that_start_ahead_stand_by() {
             revision: None,
             draftable: None,
             draft: None,
-            fields: None,
         }),
         ..input("chat-1", "backend-gated", "model-a", None)
     };

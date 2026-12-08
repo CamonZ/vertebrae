@@ -74,7 +74,10 @@ describe("resolveTaskLocation", () => {
 
   it("keeps a known workflow name when the task has no current step", () => {
     const location = resolveTaskLocation(
-      createMockTask({ workflow_id: workflow.id, current_step_id: null }),
+      createMockTask({
+        workflow_id: workflow.id ?? null,
+        current_step_id: null,
+      }),
       undefined,
       workflow
     );
@@ -94,7 +97,10 @@ describe("resolveTaskLocation", () => {
       step_type: "finish",
     });
     const location = resolveTaskLocation(
-      createMockTask({ workflow_id: workflow.id, current_step_id: finish.id }),
+      createMockTask({
+        workflow_id: workflow.id ?? null,
+        current_step_id: finish.id ?? null,
+      }),
       finish,
       workflow
     );

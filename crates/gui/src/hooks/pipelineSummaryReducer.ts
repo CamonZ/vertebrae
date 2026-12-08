@@ -6,7 +6,7 @@ import type {
   Step,
   StepTransitionChangedEvent,
   TaskChangedEvent,
-  TaskLevel,
+  Level,
   TaskRunStepChangedEvent,
   TaskStepChangedEvent,
   Workflow,
@@ -14,7 +14,7 @@ import type {
 } from "../bindings";
 import { isActiveRunStatus } from "../utils/runState";
 
-export const PIPELINE_LEVELS: readonly TaskLevel[] = ["epic", "ticket", "task"];
+export const PIPELINE_LEVELS: readonly Level[] = ["epic", "ticket", "task"];
 
 /**
  * Apply a delta to a single `(step_id, level)` bucket, plus an active-run
@@ -25,7 +25,7 @@ export const PIPELINE_LEVELS: readonly TaskLevel[] = ["epic", "ticket", "task"];
 function applyStepDelta(
   summary: PipelineSummary,
   stepId: string,
-  level: TaskLevel,
+  level: Level,
   taskDelta: number,
   activeDelta: number,
 ): PipelineSummary | null {
@@ -67,7 +67,7 @@ function applyStepDelta(
  */
 export function applyTaskCreated(
   summary: PipelineSummary,
-  task: { current_step_id: string | null; level: TaskLevel | null; archived?: boolean | null },
+  task: { current_step_id?: string | null; level: Level | null; archived?: boolean | null },
 ): PipelineSummary {
   const { current_step_id, level } = task;
   const archived = task.archived ?? false;
@@ -211,7 +211,7 @@ function pipelineWorkflowFromWorkflow(workflow: Workflow): PipelineWorkflow {
     kanban_column: workflow.kanban_column ?? null,
     factory_name: workflow.factory_name ?? null,
     is_default: workflow.is_default ?? false,
-    display_order: workflow.display_order ?? 0,
+    display_order: workflow.order ?? 0,
     workflow_steps: [],
     transitions: [],
   };
@@ -268,9 +268,9 @@ export function applyWorkflowUpdated(
     description: workflow.description ?? null,
     initial_step_id: workflow.initial_step ?? null,
     kanban_column: workflow.kanban_column ?? null,
-    factory_name: workflow.factory_name,
+    factory_name: workflow.factory_name ?? null,
     is_default: workflow.is_default ?? existing.is_default,
-    display_order: workflow.display_order ?? existing.display_order,
+    display_order: workflow.order ?? existing.display_order,
   };
 
   // Drop existing position so the sorted insert reinserts in the right slot

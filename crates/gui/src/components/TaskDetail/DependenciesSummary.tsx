@@ -1,4 +1,4 @@
-import type { TaskLevel } from "../../bindings";
+import type { Level } from "../../bindings";
 import { IdChip } from "../shared/HearthPrimitives";
 import { LevelMark } from "../shared/LevelMark";
 import { Text } from "../atoms/Text";
@@ -8,7 +8,7 @@ interface DependenciesSummaryProps {
   dependsOnIds: string[];
   dependentIds: string[];
   onTaskSelect?: (taskId: string) => void;
-  getTaskLevel?: (taskId: string) => TaskLevel | null;
+  getTaskLevel?: (taskId: string) => Level | null;
 }
 
 function TaskLink({
@@ -17,7 +17,7 @@ function TaskLink({
   onClick,
 }: {
   taskId: string;
-  level: TaskLevel | null;
+  level: Level | null;
   onClick?: (taskId: string) => void;
 }) {
   const handleKeyDown = (event: React.KeyboardEvent<HTMLSpanElement>) => {
@@ -58,7 +58,7 @@ function RelationRow({
   icon: React.ReactNode;
   taskIds: string[];
   onTaskSelect?: (taskId: string) => void;
-  getTaskLevel?: (taskId: string) => TaskLevel | null;
+  getTaskLevel?: (taskId: string) => Level | null;
 }) {
   if (taskIds.length === 0) return null;
 

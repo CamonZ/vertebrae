@@ -116,8 +116,8 @@ function RecordedAttempts({
         )
         .sort(
           (a, b) =>
-            (Date.parse(a.started_at ?? "") || 0) -
-            (Date.parse(b.started_at ?? "") || 0)
+            (Date.parse(a.started_at) || 0) -
+            (Date.parse(b.started_at) || 0)
         ),
     [trace.stepExecutions, run.id]
   );

@@ -1,5 +1,5 @@
 import { useCallback, useMemo } from "react";
-import type { TaskLevel, TaskFilterOptions } from "../../bindings";
+import type { Level, TaskFilterOptions } from "../../bindings";
 import { ExpandCollapseAllButton } from "./ExpandCollapseAllButton";
 import { FilterBar, type ActiveFilter } from "../molecules/FilterBar";
 import { SearchInput } from "../molecules/SearchInput";
@@ -14,7 +14,7 @@ interface TaskFiltersProps {
   className?: string;
 }
 
-const LEVEL_OPTIONS: { value: TaskLevel; label: string }[] = [
+const LEVEL_OPTIONS: { value: Level; label: string }[] = [
   { value: "epic", label: "Epic" },
   { value: "ticket", label: "Ticket" },
   { value: "task", label: "Task" },
@@ -36,7 +36,7 @@ export function TaskFilters({
   const handleLevelChange = useCallback(
     (event: React.ChangeEvent<HTMLSelectElement>) => {
       const value = event.target.value;
-      const levels = value ? [value as TaskLevel] : null;
+      const levels = value ? [value as Level] : null;
       onFiltersChange({ ...filters, levels });
     },
     [filters, onFiltersChange]

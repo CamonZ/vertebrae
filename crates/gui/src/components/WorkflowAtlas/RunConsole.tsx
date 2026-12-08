@@ -203,7 +203,7 @@ export function RunConsole({ summary, factoryName = null }: RunConsoleProps) {
       )
     );
     return tasks.filter(
-      (task) => task.workflow_id !== null && workflowIds.has(task.workflow_id)
+      (task) => task.workflow_id != null && workflowIds.has(task.workflow_id)
     );
   }, [factoryName, summary, tasks]);
   const { activeRunsByTaskId } = useActiveTaskRunsForTasks(

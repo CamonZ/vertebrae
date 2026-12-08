@@ -5,13 +5,17 @@ use serde::{Deserialize, Serialize};
 
 /// Permission mode for Claude CLI execution
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "camelCase")]
 pub enum PermissionMode {
+    #[serde(alias = "accept_edits")]
     AcceptEdits,
     #[serde(alias = "delegate")]
     Auto,
+    #[serde(alias = "bypass_permissions")]
     BypassPermissions,
     Default,
+    #[serde(alias = "dont_ask")]
     DontAsk,
     Plan,
 }
@@ -49,12 +53,17 @@ impl std::fmt::Display for PermissionMode {
 
 /// Token usage statistics from Claude execution
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TokenUsage {
+    #[cfg_attr(feature = "specta", specta(type = f64))]
     pub input_tokens: u64,
+    #[cfg_attr(feature = "specta", specta(type = f64))]
     pub output_tokens: u64,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(type = Option<f64>))]
     pub cache_read_input_tokens: Option<u64>,
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(type = Option<f64>))]
     pub cache_creation_input_tokens: Option<u64>,
 }
 
@@ -85,12 +94,14 @@ impl TokenUsage {
 
 /// Configuration for an agent execution.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct AgentConfig {
     /// Provider ID: a built-in provider (`anthropic`, `openai`, `typesafe`)
     /// or a custom `[providers.<id>]` entry from the executing machine's
     /// config.toml. `None` means the step harness's built-in provider, or
     /// Anthropic when no harness is selected.
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(type = Option<String>))]
     pub provider: Option<ProviderId>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub model: Option<String>,
@@ -115,19 +126,20 @@ pub struct AgentConfig {
     pub append_system_prompt: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub agents: Option<serde_json::Value>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    // `default` last: specta reads it after `skip_serializing_if`, typing the field optional.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub tools: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub allowed_tools: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub disallowed_tools: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub permission_mode: Option<PermissionMode>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub max_budget_usd: Option<f64>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub mcp_config: Vec<String>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub plugin_dirs: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub json_schema: Option<serde_json::Value>,
@@ -478,6 +490,20 @@ mod tests {
         assert_eq!(PermissionMode::parse("plan"), Some(PermissionMode::Plan));
         assert_eq!(PermissionMode::parse("invalid"), None);
         assert_eq!(PermissionMode::parse(""), None);
+    }
+
+    #[test]
+    fn permission_mode_deserializes_snake_case_gui_values() {
+        for (value, expected) in [
+            ("accept_edits", PermissionMode::AcceptEdits),
+            ("bypass_permissions", PermissionMode::BypassPermissions),
+            ("dont_ask", PermissionMode::DontAsk),
+        ] {
+            let mode: PermissionMode = serde_json::from_value(serde_json::json!(value))
+                .expect("persisted GUI permission mode should deserialize");
+            assert_eq!(mode, expected);
+            assert_eq!(serde_json::to_value(&mode).unwrap(), expected.as_str());
+        }
     }
 
     #[test]

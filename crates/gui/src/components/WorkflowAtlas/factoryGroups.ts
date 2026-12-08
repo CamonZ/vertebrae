@@ -43,14 +43,14 @@ export function buildFactoryGroups(summary: PipelineSummary): FactoryGroup[] {
     grouped.set(name, emptyGroup(name, name));
   }
   const noFactoryGroup = summary.workflows.some(
-    (workflow) => workflow.factory_name === null
+    (workflow) => workflow.factory_name == null
   )
     ? emptyGroup("No Factory", NO_FACTORY_SCOPE)
     : null;
 
   for (const workflow of summary.workflows) {
     const group =
-      workflow.factory_name === null
+      workflow.factory_name == null
         ? noFactoryGroup
         : grouped.get(workflow.factory_name);
     if (!group) continue;

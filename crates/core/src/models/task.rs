@@ -11,6 +11,7 @@ pub const DEFAULT_WORKFLOW_ID: &str = "default";
 
 /// Task hierarchy level
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Level {
     Epic,
@@ -36,6 +37,7 @@ impl std::fmt::Display for Level {
 
 /// Task priority level
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum Priority {
     Low,
@@ -63,6 +65,7 @@ impl std::fmt::Display for Priority {
 
 /// Section type for task documentation
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum SectionType {
     Goal,
@@ -151,6 +154,7 @@ impl SectionType {
 
 /// A section of content within a task
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Section {
     #[serde(rename = "type")]
     pub section_type: SectionType,
@@ -161,7 +165,8 @@ pub struct Section {
     pub done: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done_at: Option<DateTime<Utc>>,
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    // `default` last: specta reads it after `skip_serializing_if`, typing the field optional.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub refs: Vec<CodeRef>,
 }
 
@@ -228,6 +233,7 @@ impl Eq for Section {}
 
 /// A code reference attached to a task
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct CodeRef {
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -398,6 +404,7 @@ impl TaskFilter {
 /// This is the canonical task type used throughout the system.
 /// All IDs are plain strings rather than database-specific record types.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Task {
     /// Unique identifier (always populated for persisted tasks)
     pub id: String,
@@ -477,15 +484,15 @@ pub struct Task {
     pub code_refs: Vec<CodeRef>,
 
     /// Blocker tasks (populated by get_task, empty by default)
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub blockers: Vec<Task>,
 
     /// Dependent tasks (populated by get_task, empty by default)
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub dependents: Vec<Task>,
 
     /// Child tasks (populated by get_task, empty by default)
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub children: Vec<Task>,
 
     /// Creation timestamp

@@ -117,6 +117,31 @@ function formatDateTime(isoString: string | null): string {
   }
 }
 
+interface TaskUpdateDraft {
+  title: string;
+  description: string | null;
+  priority: string | null;
+  add_tags: string[];
+  remove_tags: string[];
+  level: string | null;
+  archived: boolean | null;
+  worktree: string | null;
+}
+
+/** Update options that rewrite a task's editable fields unchanged. */
+function taskUpdateBase(task: Task): TaskUpdateDraft {
+  return {
+    title: task.title,
+    description: task.description ?? null,
+    priority: task.priority ?? null,
+    add_tags: [],
+    remove_tags: [],
+    level: task.level,
+    archived: null,
+    worktree: null,
+  };
+}
+
 function parseMaxConcurrency(value: string): number | null | undefined {
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -220,17 +245,14 @@ export function TaskDetailPanel({
     confirmDelete,
   } = useDeleteTask(taskData?.id, { onDeleted: onClose });
 
+  // Children and dependents come from the live task list: realtime updates
+  // move parent_id and dependency_ids, while the detail read's relation lists
+  // go stale when the last child or dependent leaves (empty lists are omitted
+  // from the payload, so a merge keeps the old one).
   const children = useMemo(() => {
-    if (!taskId || allTasks.length === 0) return [];
-    const relationIds = taskData?.child_ids;
-    if (relationIds) {
-      const tasksById = new Map(allTasks.map((task) => [task.id, task]));
-      return relationIds
-        .map((id) => tasksById.get(id))
-        .filter((task): task is Task => Boolean(task));
-    }
+    if (!taskId) return [];
     return allTasks.filter((t) => t.parent_id === taskId);
-  }, [taskId, taskData?.child_ids, allTasks]);
+  }, [taskId, allTasks]);
   const { activeRunsByTaskId: childActiveRuns } = useActiveTaskRunsForTasks(
     children.map((child) => child.id)
   );
@@ -239,12 +261,10 @@ export function TaskDetailPanel({
 
   const dependentIds = useMemo(() => {
     if (!taskId) return [];
-    if (taskData?.dependent_ids) return taskData.dependent_ids;
-    if (allTasks.length === 0) return [];
     return allTasks
       .filter((t) => t.dependency_ids?.includes(taskId))
       .map((t) => t.id);
-  }, [taskId, taskData?.dependent_ids, allTasks]);
+  }, [taskId, allTasks]);
 
   const [fetchedLevels, setFetchedLevels] = useState<
     Record<string, Task["level"]>
@@ -428,19 +448,11 @@ export function TaskDetailPanel({
           return;
         }
 
-        const options = {
-          title: fieldName === "title" ? editValues.title : taskData.title,
-          description: taskData.description,
-          priority:
-            fieldName === "priority"
-              ? (editValues.priority as string | null)
-              : taskData.priority,
-          add_tags: [],
-          remove_tags: [],
-          level: fieldName === "level" ? editValues.level : taskData.level,
-          archived: null as boolean | null,
-          worktree: null as string | null,
-        };
+        const options = taskUpdateBase(taskData);
+        if (fieldName === "title") options.title = editValues.title;
+        if (fieldName === "priority")
+          options.priority = editValues.priority as string | null;
+        if (fieldName === "level") options.level = editValues.level;
 
         const result = await commands.updateTask(owner, taskData.id, options);
 
@@ -482,25 +494,7 @@ export function TaskDetailPanel({
     async (field: string, value: string | boolean | string[]) => {
       if (!owner || !taskData?.id) return;
 
-      const options: {
-        title: string;
-        description: string | null;
-        priority: string | null;
-        add_tags: string[];
-        remove_tags: string[];
-        level: string | null;
-        archived: boolean | null;
-        worktree: string | null;
-      } = {
-        title: taskData.title,
-        description: taskData.description,
-        priority: taskData.priority,
-        add_tags: [],
-        remove_tags: [],
-        level: taskData.level,
-        archived: null,
-        worktree: null,
-      };
+      const options = taskUpdateBase(taskData);
 
       switch (field) {
         case "description":
@@ -932,7 +926,7 @@ export function TaskDetailPanel({
             ariaLabel="Toggle Spec section"
           >
             <SpecSection
-              description={taskData.description}
+              description={taskData.description ?? null}
               sections={taskData.sections ?? []}
               onDescriptionChange={async (value) => {
                 await onUpdateField("description", value);
@@ -1013,7 +1007,7 @@ export function TaskDetailPanel({
             }
           >
             <DependenciesSummary
-              parentId={taskData.parent_id}
+              parentId={taskData.parent_id ?? null}
               dependsOnIds={taskData.dependency_ids ?? []}
               dependentIds={dependentIds}
               onTaskSelect={onTaskSelect}
@@ -1026,11 +1020,11 @@ export function TaskDetailPanel({
             label={<SectionLabel>Code</SectionLabel>}
             testId="code-section"
             ariaLabel="Toggle Code section"
-            count={taskData.code_refs?.length ?? 0}
+            count={taskData.refs?.length ?? 0}
           >
             <CodeRefsSummary
-              codeRefs={taskData.code_refs ?? []}
-              projectRoot={taskData.worktree}
+              codeRefs={taskData.refs ?? []}
+              projectRoot={taskData.worktree ?? null}
             />
           </SectionGroup>
 
@@ -1201,10 +1195,8 @@ export function TaskDetailPanel({
                     onClick={() => handleFieldClick("level")}
                     className="cursor-pointer rounded-[var(--radius-sm)] p-2 text-content text-[var(--color-fg-soft)] hover:bg-[var(--color-bg-2)]"
                   >
-                    {taskData.level
-                      ? taskData.level.charAt(0).toUpperCase() +
-                        taskData.level.slice(1)
-                      : "Unknown"}
+                    {taskData.level.charAt(0).toUpperCase() +
+                      taskData.level.slice(1)}
                   </p>
                 )}
               </div>
@@ -1232,10 +1224,10 @@ export function TaskDetailPanel({
                 </h4>
                 <div className="space-y-1">
                   <DetailRow label="Created">
-                    {formatDateTime(taskData.created_at)}
+                    {formatDateTime(taskData.created_at ?? null)}
                   </DetailRow>
                   <DetailRow label="Updated">
-                    {formatDateTime(taskData.updated_at)}
+                    {formatDateTime(taskData.updated_at ?? null)}
                   </DetailRow>
                   {taskData.started_at && (
                     <DetailRow label="Started">

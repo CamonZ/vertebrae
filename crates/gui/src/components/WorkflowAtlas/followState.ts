@@ -8,8 +8,7 @@ export type FollowState =
   | "completed"
   | "finished"
   | "failed"
-  | "stopped"
-  | "pending";
+  | "stopped";
 
 export const FOLLOW_STATE_LABEL: Record<FollowState, string> = {
   working: "Working",
@@ -19,7 +18,6 @@ export const FOLLOW_STATE_LABEL: Record<FollowState, string> = {
   finished: "Finished",
   failed: "Failed",
   stopped: "Stopped",
-  pending: "Pending",
 };
 
 /**
@@ -40,5 +38,5 @@ export function followState(
   if (run.status === "failed") return "failed";
   if (execution.step_type === "human_input") return "waiting_answer";
   if (execution.step_type === "wait_children") return "waiting_children";
-  return execution.status === "in_progress" ? "working" : "pending";
+  return "working";
 }

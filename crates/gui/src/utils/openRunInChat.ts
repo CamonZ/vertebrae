@@ -36,9 +36,9 @@ export async function resolveTaskRunTarget(
   if (own) return { taskId, runId: own.id };
 
   const newest = [...subtreeExecutions]
-    .filter((execution) => execution.task_run_id && execution.task_id)
-    .sort((a, b) => (b.started_at ?? "").localeCompare(a.started_at ?? ""))[0];
-  return newest
-    ? { taskId: newest.task_id!, runId: newest.task_run_id! }
+    .filter((execution) => execution.task_run_id)
+    .sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
+  return newest?.task_run_id
+    ? { taskId: newest.task_id, runId: newest.task_run_id }
     : null;
 }

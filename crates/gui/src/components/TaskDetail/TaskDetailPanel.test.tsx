@@ -109,7 +109,7 @@ vi.mock("../../hooks/useTask", () => ({
             done_at: null,
           },
         ],
-        code_refs: [
+        refs: [
           {
             path: "src/components/App.tsx",
             line_start: 42,
@@ -174,7 +174,7 @@ const mockTaskData = createMockTask({
   priority: "medium",
   tags: ["tag1"],
   sections: [],
-  code_refs: [],
+  refs: [],
 });
 
 function taskArtifact(index: number): Artifact {
@@ -1243,6 +1243,26 @@ describe("TaskDetailPanel - Restructured Layout", () => {
       expect(mockOnTaskSelect).toHaveBeenCalledWith("child-001");
     });
 
+    it("drops a child reparented after the detail read listed it", () => {
+      seedTaskList([{ ...childTask1, parent_id: "another-parent" }]);
+
+      renderWithTaskOverrides({ children: [childTask1] });
+
+      const childrenSection = screen.getByTestId("children-section");
+      expect(childrenSection).toHaveTextContent("0");
+      expect(childrenSection).toHaveTextContent("No child tasks");
+    });
+
+    it("drops a dependent unlinked after the detail read listed it", () => {
+      const formerDependent = { ...childTask1, parent_id: null, dependency_ids: [] };
+      seedTaskList([formerDependent]);
+
+      renderWithTaskOverrides({ dependents: [formerDependent] });
+
+      const dependenciesSection = screen.getByTestId("dependencies-section");
+      expect(dependenciesSection).toHaveTextContent("No dependencies");
+    });
+
     it("renders Children section with a 0 count badge when task has no children", () => {
       seedTaskList([]);
 
@@ -1321,11 +1341,10 @@ describe("TaskDetailPanel - Restructured Layout", () => {
         output: null,
         context: null,
         transition_result: null,
-        model: null,
+        model_used: null,
         model_provider: null,
-        input_tokens: null,
-        output_tokens: null,
-        cost: null,
+        token_usage: null,
+        cost_usd: null,
         duration_ms: null,
         handoff: null,
         session_id: null,

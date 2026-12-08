@@ -1,4 +1,4 @@
-import type { TaskLevel } from "../../bindings";
+import type { Level } from "../../bindings";
 
 export const VTB_ENTITY_TYPES = [
   "epic",
@@ -17,7 +17,7 @@ export interface VtbEntityTarget {
   id: string;
   href: string;
   route: string;
-  level: TaskLevel | null;
+  level: Level | null;
 }
 
 function isVtbEntityType(value: string): value is VtbEntityType {
@@ -50,7 +50,7 @@ function routeFor(type: VtbEntityType, id: string): string {
   }
 }
 
-function levelFor(type: VtbEntityType): TaskLevel | null {
+function levelFor(type: VtbEntityType): Level | null {
   switch (type) {
     case "epic":
     case "ticket":

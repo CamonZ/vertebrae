@@ -8,7 +8,7 @@ use crate::local_chat::events::LocalChatEventSink;
 use crate::local_chat::gate::LocalChatGateBinding;
 use crate::local_chat::permissions::PermissionBridge;
 use crate::local_chat::worktree_delta::RecordingTap;
-use crate::types::PermissionMode;
+use vertebrae_core::PermissionMode;
 
 #[derive(
     Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize, Type,

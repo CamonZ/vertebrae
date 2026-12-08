@@ -71,9 +71,8 @@ describe("useSubtreeExecutions", () => {
             task_id: taskId,
             // Each subtree task contributes a single distinct TaskRun.
             task_run_id: `run-${taskId}`,
-            cost: "0.1",
-            input_tokens: 50,
-            output_tokens: 25,
+            cost_usd: 0.1,
+            token_usage: { input_tokens: 50, output_tokens: 25 },
             duration_ms: 1000,
           }),
         ],
@@ -143,9 +142,8 @@ describe("useSubtreeExecutions", () => {
             id: `${taskId}-e1`,
             task_id: taskId,
             task_run_id: `run-${taskId}`,
-            cost: "0.1",
-            input_tokens: 10,
-            output_tokens: 0,
+            cost_usd: 0.1,
+            token_usage: { input_tokens: 10, output_tokens: 0 },
             duration_ms: 100,
           }),
         ],
@@ -168,9 +166,8 @@ describe("useSubtreeExecutions", () => {
           task_id: "task-1",
           // A retry inside an existing TaskRun must bump attempts but not runs.
           task_run_id: "run-task-1",
-          cost: "1.0",
-          input_tokens: 100,
-          output_tokens: 200,
+          cost_usd: 1.0,
+          token_usage: { input_tokens: 100, output_tokens: 200 },
           duration_ms: 5000,
         }),
         {
@@ -242,7 +239,7 @@ describe("useSubtreeExecutions", () => {
     act(() => {
       queryClient.setQueryData(
         queryKeys.executions.byTask(getSelectedProjectScope(), "unrelated"),
-        [exec({ id: "stray", task_id: "unrelated", cost: "99" })]
+        [exec({ id: "stray", task_id: "unrelated", cost_usd: 99 })]
       );
     });
 

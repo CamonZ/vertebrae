@@ -104,7 +104,6 @@ describe("resolveGateInChat", () => {
           question: "Ship v2?",
           output_schema: null,
           revision: null,
-          fields: null,
           draftable: false,
           draft: null,
         },

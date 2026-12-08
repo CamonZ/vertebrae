@@ -8,7 +8,7 @@ use crate::local_chat::{
     LocalChatModelOption, LocalChatPermissionModeOption, LocalChatReasoningEffortOption,
     LocalChatRuntime, LocalChatSessionError, LocalChatSpeedTierOption, LocalChatTurnSettings,
 };
-use crate::types::PermissionMode;
+use vertebrae_core::PermissionMode;
 
 pub(crate) use session::{ClaudeSessionRuntime, ClaudeStartupCapabilities};
 
@@ -234,7 +234,7 @@ impl LocalChatHarness for ClaudeLocalChatHarness {
 mod tests {
     use super::*;
     use crate::local_chat::HarnessCreateSessionInput;
-    use crate::types::PermissionMode;
+    use vertebrae_core::PermissionMode;
 
     #[test]
     fn neutral_claude_catalog_matches_supported_claude_models() {

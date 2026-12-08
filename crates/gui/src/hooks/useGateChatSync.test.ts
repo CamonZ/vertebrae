@@ -90,11 +90,14 @@ const rejected = trace("waiting", [
   attempt("gate-1", 0, 5),
   {
     id: "route-1",
+    task_id: "task-1",
     task_run_id: "run-1",
+    workflow_id: "workflow-1",
     step_name: "decide",
     step_type: "route",
     started_at: at(6),
     completed_at: at(7),
+    status: "completed",
   },
   attempt("gate-2", 8),
 ]);

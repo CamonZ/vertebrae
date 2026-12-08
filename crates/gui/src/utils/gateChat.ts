@@ -66,7 +66,6 @@ export function gateChatBinding(
     question: context.question,
     output_schema: jsonValue(context.outputSchema ?? null),
     revision,
-    fields: context.fields ?? null,
   };
 }
 
@@ -401,7 +400,7 @@ export function deriveGateChatStatus(
       attempt,
       waitingExecutionId: latest.id,
       waitingSince: latest.started_at || null,
-      draftUpdatedAt: latest.draft_updated_at ?? null,
+      draftUpdatedAt: latest.draft?.updated_at ?? null,
     };
   }
 

@@ -1,6 +1,6 @@
 import { readListSnapshot } from "../query/listSnapshot";
 import { useQuery } from "@tanstack/react-query";
-import type { WorkflowTransition } from "../bindings";
+import type { WorkflowTransitionDetails } from "../bindings";
 import { commands } from "../bindings";
 import { errorMessage, queryKeys, unwrapCommand } from "../query";
 import { useSelectedProjectScope } from "../stores/projectSelection";
@@ -28,7 +28,7 @@ export function useWorkflowTransitions() {
     workflows.map((workflow) => [workflow.id, workflow.name])
   );
   const transitions = (query.data ?? []).map(
-    (transition): WorkflowTransition => ({
+    (transition): WorkflowTransitionDetails => ({
       ...transition,
       from_workflow_name:
         workflowNames.get(transition.from_workflow_id) ??

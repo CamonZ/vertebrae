@@ -1,8 +1,8 @@
-import type { TaskLevel } from "../../bindings";
+import type { Level } from "../../bindings";
 
 type LevelShape = "diamond-filled" | "diamond-hollow" | "dot";
 
-function shapeFor(level: TaskLevel | null): { shape: LevelShape; label: string } {
+function shapeFor(level: Level | null): { shape: LevelShape; label: string } {
   switch (level) {
     case "epic":
       return { shape: "diamond-filled", label: "Epic" };
@@ -16,7 +16,7 @@ function shapeFor(level: TaskLevel | null): { shape: LevelShape; label: string }
 }
 
 interface LevelMarkProps {
-  level: TaskLevel | null;
+  level: Level | null;
   /** Sizing/positioning for the centering box (e.g. "h-6 w-5"). */
   className?: string;
   testId?: string;

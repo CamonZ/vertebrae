@@ -848,7 +848,6 @@ fn gate() -> crate::local_chat::LocalChatGateBinding {
         revision: None,
         draftable: None,
         draft: None,
-        fields: None,
     }
 }
 

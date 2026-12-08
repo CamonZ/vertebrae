@@ -7,7 +7,7 @@ use crate::local_chat::{
     LocalChatPermissionModeOption, LocalChatPersonalityOption, LocalChatReasoningEffortOption,
     LocalChatSpeedTierOption,
 };
-use crate::types::PermissionMode;
+use vertebrae_core::PermissionMode;
 
 pub(super) const CODEX_DEFAULT_MODEL_ID: &str = "default";
 pub(super) const CODEX_DEFAULT_REASONING_EFFORT: &str = "default";

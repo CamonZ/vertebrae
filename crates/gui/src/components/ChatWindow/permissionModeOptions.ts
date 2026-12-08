@@ -8,17 +8,17 @@ type PermissionModeOption = {
 
 const CLAUDE_PERMISSION_MODE_OPTIONS: PermissionModeOption[] = [
   { value: "default", label: "Ask before edits" },
-  { value: "accept_edits", label: "Edit automatically" },
+  { value: "acceptEdits", label: "Edit automatically" },
   { value: "plan", label: "Plan mode" },
   { value: "auto", label: "Auto mode" },
-  { value: "dont_ask", label: "Don't ask" },
-  { value: "bypass_permissions", label: "Bypass permissions" },
+  { value: "dontAsk", label: "Don't ask" },
+  { value: "bypassPermissions", label: "Bypass permissions" },
 ];
 
 const CODEX_PERMISSION_MODE_OPTIONS: PermissionModeOption[] = [
   { value: "default", label: "Ask for approval" },
   { value: "auto", label: "Approve for me" },
-  { value: "bypass_permissions", label: "Full access" },
+  { value: "bypassPermissions", label: "Full access" },
 ];
 
 /** The permission modes a chat offers, from its harness catalog. */

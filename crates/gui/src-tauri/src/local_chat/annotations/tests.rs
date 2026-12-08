@@ -1,5 +1,4 @@
 use std::collections::HashSet;
-use std::io::Write as _;
 
 use serde_json::json;
 use tempfile::{tempdir, TempDir};
@@ -233,7 +232,7 @@ fn events_and_files_stay_with_their_own_session() {
     let store = LocalChatAnnotationStore::new(Ok(dir.path().join(ANNOTATIONS_DIR)), sink);
     let one = annotation("chat-1", "toolu_1", "worktree_delta", json!({}));
     let two = annotation("chat-2", "toolu_1", "worktree_delta", json!({}));
-    store.append(one.clone()).unwrap();
+    store.append(one).unwrap();
     store.append(two.clone()).unwrap();
 
     store.delete("chat-1").unwrap();

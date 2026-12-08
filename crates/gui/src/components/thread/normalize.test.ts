@@ -10,7 +10,7 @@ import {
   type ChatMsg,
 } from "./normalize";
 import type {
-  LlmInferenceStepConfig,
+  LlmInferenceConfig,
   SessionLog,
   StepConfig,
   StepExecution,
@@ -61,7 +61,7 @@ function llmConfig(prompt: string): StepConfig {
     output_schema: null,
     agents: [],
     skills: [],
-    agent_config: {} as LlmInferenceStepConfig["agent_config"],
+    agent_config: {} as LlmInferenceConfig["agent_config"],
   };
 }
 
@@ -79,11 +79,10 @@ function exec(over: Partial<StepExecution> & { id: string }): StepExecution {
     output: null,
     context: null,
     transition_result: null,
-    model: null,
+    model_used: null,
     model_provider: null,
-    input_tokens: null,
-    output_tokens: null,
-    cost: null,
+    token_usage: null,
+    cost_usd: null,
     duration_ms: null,
     handoff: null,
     session_id: null,
@@ -191,7 +190,6 @@ describe("stepKindFromStepType", () => {
     expect(stepKindFromStepType("stop")).toBe("stop");
     expect(stepKindFromStepType("finish")).toBe("finish");
     expect(stepKindFromStepType(null)).toBe("llm");
-    expect(stepKindFromStepType({ unsupported: "x" })).toBe("llm");
   });
 });
 
@@ -381,7 +379,7 @@ describe("runToThreads — normalized harness events", () => {
       exec({
         id: "e1",
         config: llmConfig("do the thing"),
-        model: "claude-sonnet-4.5",
+        model_used: "claude-sonnet-4.5",
       }),
     ],
     logsByExecutionId: {
@@ -424,7 +422,7 @@ describe("runToThreads — normalized harness events", () => {
   it("maps normalized reasoning, text and failing tool output for Codex", () => {
     const codexInput: RunInput = {
       taskRun: taskRun("2024-01-01T10:00:00Z"),
-      stepExecutions: [exec({ id: "e2", model: "codex" })],
+      stepExecutions: [exec({ id: "e2", model_used: "codex" })],
       logsByExecutionId: {
         e2: [
           harnessLog(

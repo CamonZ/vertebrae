@@ -13,7 +13,7 @@ type CriterionStatus = "met" | "not_met" | "pending";
 
 function deriveCriterionStatus(section: Section): CriterionStatus {
   if (section.done === true) return "met";
-  if (section.done === false && section.done_at !== null) return "not_met";
+  if (section.done === false && section.done_at != null) return "not_met";
   return "pending";
 }
 
@@ -95,8 +95,8 @@ function CriterionRefsList({ refs }: { refs: CodeRef[] }) {
     <div className="mt-1.5 flex flex-wrap gap-1">
       {refs.map((ref, i) => {
         const lineRange =
-          ref.line_start !== null
-            ? ref.line_end !== null && ref.line_end !== ref.line_start
+          ref.line_start != null
+            ? ref.line_end != null && ref.line_end !== ref.line_start
               ? `L${ref.line_start}-${ref.line_end}`
               : `L${ref.line_start}`
             : null;

@@ -511,7 +511,7 @@ mod tests {
         all.push(AssociationEntity {
             id: UNCACHED.into(),
             title: "Explicit association intents".into(),
-            level: crate::types::TaskLevel::Ticket,
+            level: vertebrae_core::Level::Ticket,
         });
         ProjectEntities::new(all)
     }
@@ -530,17 +530,17 @@ mod tests {
             AssociationEntity {
                 id: ID.into(),
                 title: "Codex retry status".into(),
-                level: crate::types::TaskLevel::Epic,
+                level: vertebrae_core::Level::Epic,
             },
             AssociationEntity {
                 id: "97a3edab-5e4a-40a8-b580-19708657a222".into(),
                 title: "Conversation associations".into(),
-                level: crate::types::TaskLevel::Task,
+                level: vertebrae_core::Level::Task,
             },
             AssociationEntity {
                 id: "32fcee8a-20cd-4301-9d8a-748ab49e95d9".into(),
                 title: "Ticket association compatibility".into(),
-                level: crate::types::TaskLevel::Ticket,
+                level: vertebrae_core::Level::Ticket,
             },
         ]
     }

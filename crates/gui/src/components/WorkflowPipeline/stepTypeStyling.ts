@@ -54,9 +54,7 @@ export interface HearthStepStyle {
 export function normalizeStepType(
   stepType: StepType | null | undefined
 ): StepKind {
-  if (!stepType) return "unknown";
-  if (typeof stepType === "string") return stepType as StepKind;
-  return "unknown";
+  return stepType ?? "unknown";
 }
 
 const styles: Record<StepKind, StepTypeStyle> = {

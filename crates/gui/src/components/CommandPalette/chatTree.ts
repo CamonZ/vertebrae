@@ -5,12 +5,12 @@
  * picker. A chat matches when every query token appears somewhere on its
  * path, so typing an epic's name lists every chat under it.
  */
-import type { TaskLevel } from "../../bindings";
+import type { Level } from "../../bindings";
 
 export interface TreeTask {
   id: string;
   title: string;
-  level: TaskLevel | null;
+  level: Level | null;
   parentId: string | null;
 }
 

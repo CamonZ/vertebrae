@@ -7,7 +7,7 @@ import type {
   PipelineWorkflow,
   Step,
   TaskChangedEvent,
-  TaskLevel,
+  Level,
   TaskRunStatus,
   Workflow,
 } from "../bindings";
@@ -88,7 +88,7 @@ function findStep(summary: PipelineSummary, stepId: string): PipelineStep {
 function deletedEvent(
   taskId: string,
   current_step_id: string | null,
-  level: TaskLevel | null,
+  level: Level | null,
   archived: boolean | null = false
 ): TaskChangedEvent {
   return {
@@ -118,8 +118,8 @@ function updatedEvent(
     task_id: task.id!,
     change_type: "Updated",
     task,
-    current_step_id: task.current_step_id,
-    workflow_id: task.workflow_id,
+    current_step_id: task.current_step_id ?? null,
+    workflow_id: task.workflow_id ?? null,
     level: task.level,
     archived: task.archived ?? null,
     previous: {},
@@ -431,7 +431,7 @@ function fakeWorkflow(
     initial_step: null,
     kanban_column: null,
     is_default: false,
-    display_order,
+    order: display_order,
     created_at: null,
     updated_at: null,
     ...overrides,

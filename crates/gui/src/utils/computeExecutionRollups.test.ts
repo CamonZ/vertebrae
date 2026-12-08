@@ -3,7 +3,17 @@ import {
   computeExecutionRollups,
   costFromSessionLogs,
 } from "./computeExecutionRollups";
-import type { SessionLog, StepExecution } from "../bindings";
+import type { SessionLog, StepExecution, TokenUsage } from "../bindings";
+
+function usage(
+  input_tokens: number,
+  output_tokens: number,
+  cache_read_input_tokens?: number
+): TokenUsage {
+  return cache_read_input_tokens === undefined
+    ? { input_tokens, output_tokens }
+    : { input_tokens, output_tokens, cache_read_input_tokens };
+}
 
 function sessionEndLog(execId: string, costUsd: number, idx = 0): SessionLog {
   const eventId = `event-${execId}-${idx}`;
@@ -66,21 +76,18 @@ describe("computeExecutionRollups", () => {
   it("sums cost, tokens (input + output), and duration_ms across executions", () => {
     const rollups = computeExecutionRollups([
       exec({
-        cost: "0.25",
-        input_tokens: 100,
-        output_tokens: 50,
+        cost_usd: 0.25,
+        token_usage: usage(100, 50),
         duration_ms: 1200,
       }),
       exec({
-        cost: "0.5",
-        input_tokens: 200,
-        output_tokens: 75,
+        cost_usd: 0.5,
+        token_usage: usage(200, 75),
         duration_ms: 800,
       }),
       exec({
-        cost: "0.1",
-        input_tokens: 10,
-        output_tokens: 5,
+        cost_usd: 0.1,
+        token_usage: usage(10, 5),
         duration_ms: 100,
       }),
     ]);
@@ -101,9 +108,7 @@ describe("computeExecutionRollups", () => {
     const rollups = computeExecutionRollups([
       exec({
         task_run_id: "run-A",
-        input_tokens: 100,
-        output_tokens: 40,
-        cache_read_tokens: 5000,
+        token_usage: usage(100, 40, 5000),
       }),
     ]);
     expect(rollups.rawInputTokens).toBe(100);
@@ -120,17 +125,17 @@ describe("computeExecutionRollups", () => {
       exec({
         task_run_id: "run-X",
         completed_at: "2026-01-01T00:00:01.000Z",
-        cache_read_tokens: 3000,
+        token_usage: usage(0, 0, 3000),
       }),
       exec({
         task_run_id: "run-X",
         completed_at: "2026-01-01T00:00:03.000Z",
-        cache_read_tokens: 9000,
+        token_usage: usage(0, 0, 9000),
       }),
       exec({
         task_run_id: "run-X",
         completed_at: "2026-01-01T00:00:02.000Z",
-        cache_read_tokens: 6000,
+        token_usage: usage(0, 0, 6000),
       }),
     ]);
     expect(rollups.cacheReadTokens).toBe(9000);
@@ -138,18 +143,18 @@ describe("computeExecutionRollups", () => {
 
   it("sums latest cache_read across distinct runs", () => {
     const rollups = computeExecutionRollups([
-      exec({ task_run_id: "run-A", cache_read_tokens: 1000 }),
-      exec({ task_run_id: "run-B", cache_read_tokens: 2000 }),
+      exec({ task_run_id: "run-A", token_usage: usage(0, 0, 1000) }),
+      exec({ task_run_id: "run-B", token_usage: usage(0, 0, 2000) }),
     ]);
     expect(rollups.cacheReadTokens).toBe(3000);
   });
 
   it("counts distinct task_run_ids as totalRuns and StepExecutions as totalAttempts", () => {
     const rollups = computeExecutionRollups([
-      exec({ id: "e-1", task_run_id: "run-A", cost: "0.1" }),
-      exec({ id: "e-2", task_run_id: "run-A", cost: "0.2" }),
-      exec({ id: "e-3", task_run_id: "run-B", cost: "0.3" }),
-      exec({ id: "e-4", task_run_id: "run-C", cost: "0.4" }),
+      exec({ id: "e-1", task_run_id: "run-A", cost_usd: 0.1 }),
+      exec({ id: "e-2", task_run_id: "run-A", cost_usd: 0.2 }),
+      exec({ id: "e-3", task_run_id: "run-B", cost_usd: 0.3 }),
+      exec({ id: "e-4", task_run_id: "run-C", cost_usd: 0.4 }),
     ]);
     expect(rollups.totalRuns).toBe(3);
     expect(rollups.totalAttempts).toBe(4);
@@ -175,7 +180,7 @@ describe("computeExecutionRollups", () => {
     const rollups = computeExecutionRollups([
       exec({ id: "legacy-1", task_run_id: null }),
       exec({ id: "legacy-2", task_run_id: null }),
-      exec({ id: "legacy-3", task_run_id: undefined }),
+      exec({ id: "legacy-3" }),
     ]);
     expect(rollups.totalRuns).toBe(1);
     expect(rollups.totalAttempts).toBe(3);
@@ -207,15 +212,13 @@ describe("computeExecutionRollups", () => {
   it("treats missing fields as zero contribution", () => {
     const rollups = computeExecutionRollups([
       exec({
-        cost: null,
-        input_tokens: null,
-        output_tokens: null,
+        cost_usd: null,
+        token_usage: null,
         duration_ms: null,
       }),
       exec({
-        cost: "0.4",
-        input_tokens: 10,
-        output_tokens: 20,
+        cost_usd: 0.4,
+        token_usage: usage(10, 20),
         duration_ms: 500,
       }),
     ]);
@@ -227,12 +230,12 @@ describe("computeExecutionRollups", () => {
     expect(rollups.totalWallTimeMs).toBe(500);
   });
 
-  it("falls back to session_end log cost_usd when StepExecution.cost is null", () => {
+  it("falls back to session_end log cost_usd when StepExecution.cost_usd is null", () => {
     // Reproduces the bug from ticket ae4283f5: backend never persisted
-    // StepExecution.cost on completed runs, but the session-end log entries
+    // StepExecution.cost_usd on completed runs, but the session-end log entries
     // carry the real cost. The rollup must walk the logs to recover Σ COST.
-    const e1 = exec({ id: "exec-1", cost: null });
-    const e2 = exec({ id: "exec-2", cost: null });
+    const e1 = exec({ id: "exec-1", cost_usd: null });
+    const e2 = exec({ id: "exec-2", cost_usd: null });
     const logBucketsByExecutionId = {
       "exec-1": logBucket([sessionEndLog("exec-1", 0.0742)]),
       "exec-2": logBucket([sessionEndLog("exec-2", 0.1166)]),
@@ -254,7 +257,7 @@ describe("computeExecutionRollups", () => {
   it("sums multiple session_end events within a single execution", () => {
     // A resumed execution can emit more than one `result` line; we want all
     // of them counted, not just the first or last.
-    const e = exec({ id: "exec-1", cost: null });
+    const e = exec({ id: "exec-1", cost_usd: null });
     const logBucketsByExecutionId = {
       "exec-1": logBucket([
         sessionEndLog("exec-1", 0.05, 0),
@@ -266,10 +269,10 @@ describe("computeExecutionRollups", () => {
     ).toBeCloseTo(0.12, 10);
   });
 
-  it("prefers StepExecution.cost over log fallback when both are present", () => {
+  it("prefers StepExecution.cost_usd over log fallback when both are present", () => {
     // The backend value is canonical; the log fallback only fires when
-    // StepExecution.cost is null. This avoids double-counting on healthy rows.
-    const e = exec({ id: "exec-1", cost: "0.01" });
+    // StepExecution.cost_usd is null. This avoids double-counting on healthy rows.
+    const e = exec({ id: "exec-1", cost_usd: 0.01 });
     const logBucketsByExecutionId = {
       "exec-1": logBucket([sessionEndLog("exec-1", 0.99)]),
     };
@@ -279,7 +282,7 @@ describe("computeExecutionRollups", () => {
   });
 
   it("ignores logs whose execution.id is missing", () => {
-    const e = exec({ id: null, cost: null });
+    const e = exec({ id: null, cost_usd: null });
     const logBucketsByExecutionId = {
       "exec-1": logBucket([sessionEndLog("exec-1", 0.5)]),
     };

@@ -119,6 +119,8 @@ export const queryKeys = {
     byRun: (scope: ProjectScope | null, runId: string) =>
       [...queryKeys.executions.all(scope), "byRun", runId] as const,
   },
+  /** Gate fields derived by Rust from an `output_schema`, keyed by its JSON. */
+  gateFields: (schemaJson: string) => ["gateFields", schemaJson] as const,
   humanInputDrafts: {
     all: (scope: ProjectScope | null) =>
       [...queryKeys.project(scope), "humanInputDrafts"] as const,

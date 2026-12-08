@@ -1,7 +1,7 @@
 import { useRetainedEventListener } from "./useRetainedEventListener";
 import type { ProjectScope } from "../bindings";
 import {
-  type WorkflowTransition,
+  type WorkflowTransitionDetails,
   type WorkflowTransitionChangedEvent,
 } from "../bindings";
 import {
@@ -26,7 +26,7 @@ function workflowName(
 function transitionFromEvent(
   event: WorkflowTransitionChangedEvent,
   generation: ProjectScope | null
-): WorkflowTransition | null {
+): WorkflowTransitionDetails | null {
   if (!event.from_workflow_id || !event.to_workflow_id) return null;
   return {
     id: event.transition_id,

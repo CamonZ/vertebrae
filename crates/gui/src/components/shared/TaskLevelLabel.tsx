@@ -1,16 +1,16 @@
 import type { ReactNode } from "react";
-import type { TaskLevel } from "../../bindings";
+import type { Level } from "../../bindings";
 
 type TaskLevelLabelCase = "title" | "lower";
 
 interface TaskLevelLabelProps {
-  level: TaskLevel | null;
+  level: Level | null;
   labelCase?: TaskLevelLabelCase;
   className?: string;
 }
 
 function formatTaskLevel(
-  level: TaskLevel | null,
+  level: Level | null,
   labelCase: TaskLevelLabelCase
 ): string {
   if (level == null) return "—";
@@ -28,7 +28,7 @@ function formatTaskLevel(
   }
 }
 
-export function levelTextColor(level: TaskLevel | null): string {
+export function levelTextColor(level: Level | null): string {
   switch (level) {
     case "epic":
       return "text-info";

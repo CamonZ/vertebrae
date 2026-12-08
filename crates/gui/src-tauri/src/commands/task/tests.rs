@@ -235,7 +235,7 @@ async fn list_tasks_with_filter() {
     .await
     .unwrap();
     let filter = crate::types::TaskFilterOptions {
-        levels: Some(vec![crate::types::TaskLevel::Epic]),
+        levels: Some(vec![vertebrae_core::Level::Epic]),
         ..Default::default()
     };
     let tasks = list_tasks(state, Some(filter), None).await.unwrap();
@@ -909,7 +909,7 @@ async fn add_and_replace_code_refs() {
         state.clone(),
         test_scope(),
         id.clone(),
-        crate::types::CodeRef {
+        vertebrae_core::CodeRef {
             path: "src/main.rs".to_string(),
             line_start: None,
             line_end: None,
@@ -925,7 +925,7 @@ async fn add_and_replace_code_refs() {
     assert_eq!(task.code_refs[0].path, "src/main.rs");
 
     // Replace with new refs
-    let new_refs = vec![crate::types::CodeRef {
+    let new_refs = vec![vertebrae_core::CodeRef {
         path: "src/lib.rs".to_string(),
         line_start: Some(10),
         line_end: Some(20),
@@ -960,7 +960,7 @@ async fn remove_code_refs_all() {
         state.clone(),
         test_scope(),
         id.clone(),
-        crate::types::CodeRef {
+        vertebrae_core::CodeRef {
             path: "a.rs".to_string(),
             line_start: None,
             line_end: None,
@@ -974,7 +974,7 @@ async fn remove_code_refs_all() {
         state.clone(),
         test_scope(),
         id.clone(),
-        crate::types::CodeRef {
+        vertebrae_core::CodeRef {
             path: "b.rs".to_string(),
             line_start: None,
             line_end: None,
@@ -1013,7 +1013,7 @@ async fn remove_code_refs_selective_keeps_survivors() {
             state.clone(),
             test_scope(),
             id.clone(),
-            crate::types::CodeRef {
+            vertebrae_core::CodeRef {
                 path: path.to_string(),
                 line_start: None,
                 line_end: None,

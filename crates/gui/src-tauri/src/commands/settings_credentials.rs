@@ -358,7 +358,7 @@ mod tests {
             fail_delete: true,
             ..store
         };
-        config.typesafe.api_key_secret = Some(old.clone());
+        config.typesafe.api_key_secret = Some(old);
         config.providers.clear();
         let warning = apply_and_persist(
             &mut config,

@@ -1,7 +1,7 @@
 import { useState, useCallback, useMemo } from "react";
 import type {
   Task,
-  TaskLevel,
+  Level,
   TaskFilterOptions,
 } from "../../bindings";
 import { useTasks } from "../../hooks/useTasks";
@@ -58,7 +58,7 @@ export function KanbanBoard({ factoryName }: KanbanBoardProps) {
   const selectedTaskId = useEntityPanelStore((state) =>
     state.selection?.type === "task" ? state.selection.taskId : null
   );
-  const [levelFilter, setLevelFilter] = useState<TaskLevel | "">("");
+  const [levelFilter, setLevelFilter] = useState<Level | "">("");
 
   const {
     tasks,
@@ -101,7 +101,7 @@ export function KanbanBoard({ factoryName }: KanbanBoardProps) {
   );
 
   const handleLevelChange = (value: string) => {
-    setLevelFilter(value as TaskLevel | "");
+    setLevelFilter(value as Level | "");
   };
 
   const handleClearFilters = () => {
@@ -137,7 +137,7 @@ export function KanbanBoard({ factoryName }: KanbanBoardProps) {
   const { columns, columnOrder, totalFiltered } = useMemo(() => {
     let filtered = tasks.filter(
       (task) =>
-        task.workflow_id !== null && scopedWorkflowIds.has(task.workflow_id)
+        task.workflow_id != null && scopedWorkflowIds.has(task.workflow_id)
     );
 
     if (levelFilter) {

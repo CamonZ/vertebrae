@@ -55,7 +55,7 @@ pub struct ArtifactChangedEvent {
     pub artifact_id: String,
     pub task_id: Option<String>,
     pub change_type: ArtifactChangeType,
-    pub artifact: Option<types::Artifact>,
+    pub artifact: Option<vertebrae_core::Artifact>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
@@ -79,7 +79,7 @@ pub struct TaskRelationsChangedEvent {
 pub struct NotificationChangedEvent {
     pub scope: ProjectScope,
     pub change_type: NotificationChangeType,
-    pub notification: types::Notification,
+    pub notification: vertebrae_core::Notification,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Type)]
@@ -110,10 +110,10 @@ pub struct TaskChangedEvent {
     pub scope: ProjectScope,
     pub task_id: String,
     pub change_type: TaskChangeType,
-    pub task: Option<types::Task>,
+    pub task: Option<vertebrae_core::Task>,
     pub current_step_id: Option<String>,
     pub workflow_id: Option<String>,
-    pub level: Option<types::TaskLevel>,
+    pub level: Option<vertebrae_core::Level>,
     pub archived: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub previous: Option<TaskPreviousBucketIdentity>,
@@ -125,7 +125,7 @@ pub struct TaskPreviousBucketIdentity {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub archived: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub level: Option<Option<types::TaskLevel>>,
+    pub level: Option<Option<vertebrae_core::Level>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub current_step_id: Option<Option<String>>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -147,7 +147,7 @@ pub enum TaskChangeType {
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]
 #[serde(tag = "kind", content = "controls", rename_all = "snake_case")]
 pub enum TaskRunControlsPayload {
-    Present(Box<types::TaskRunControls>),
+    Present(Box<vertebrae_core::TaskRunControls>),
     Deleted,
     Malformed,
 }
@@ -159,9 +159,9 @@ pub struct TaskRunChangedEvent {
     pub scope: ProjectScope,
     pub task_run_id: String,
     pub task_id: String,
-    pub status: types::TaskRunStatus,
+    pub status: vertebrae_core::TaskRunStatus,
     pub change_type: TaskRunChangeType,
-    pub task_run: Option<types::TaskRun>,
+    pub task_run: Option<vertebrae_core::TaskRun>,
     pub run_controls: TaskRunControlsPayload,
 }
 
@@ -180,7 +180,7 @@ pub struct WorkflowChangedEvent {
     pub scope: ProjectScope,
     pub workflow_id: String,
     pub change_type: WorkflowChangeType,
-    pub workflow: Option<types::Workflow>,
+    pub workflow: Option<vertebrae_core::Workflow>,
 }
 
 /// The type of change that occurred on a workflow.
@@ -210,7 +210,7 @@ pub struct StepChangedEvent {
     pub step_id: String,
     pub workflow_id: String,
     pub change_type: StepChangeType,
-    pub step: Option<types::Step>,
+    pub step: Option<vertebrae_core::Step>,
     pub includes_transitions: bool,
 }
 
@@ -238,7 +238,7 @@ pub struct TaskStepChangedEvent {
     pub from_step_id: Option<String>,
     pub to_step_id: Option<String>,
     pub workflow_id: String,
-    pub level: types::TaskLevel,
+    pub level: vertebrae_core::Level,
 }
 
 /// Event payload for orchestrator-driven task workflow step changes.
@@ -258,8 +258,8 @@ pub struct TaskRunStepChangedEvent {
     pub task_id: String,
     pub from_step_id: Option<String>,
     pub to_step_id: Option<String>,
-    pub status: types::TaskRunStatus,
-    pub level: types::TaskLevel,
+    pub status: vertebrae_core::TaskRunStatus,
+    pub level: vertebrae_core::Level,
 }
 
 /// Event payload for step execution changes.
@@ -275,7 +275,7 @@ pub struct StepExecutionChangedEvent {
     pub step_name: String,
     pub status: StepExecutionStatus,
     pub change_type: StepExecutionChangeType,
-    pub execution: Option<types::StepExecution>,
+    pub execution: Option<vertebrae_core::StepExecution>,
 }
 
 /// Status of a step execution (mirrors db::ExecutionStatus for frontend)
@@ -311,7 +311,7 @@ pub struct StepTransitionChangedEvent {
     pub from_step_id: Option<String>,
     pub to_step_id: Option<String>,
     pub label: Option<String>,
-    pub session: Option<types::SessionDirective>,
+    pub session: Option<vertebrae_core::SessionDirective>,
     pub change_type: StepTransitionChangeType,
 }
 
@@ -355,7 +355,7 @@ pub struct SessionLogCreatedEvent {
     pub scope: ProjectScope,
     pub log_id: String,
     pub step_execution_id: String,
-    pub session_log: Option<types::SessionLog>,
+    pub session_log: Option<vertebrae_core::SessionLog>,
 }
 
 /// Event payload for session log updates.
@@ -366,7 +366,7 @@ pub struct SessionLogUpdatedEvent {
     pub scope: ProjectScope,
     pub log_id: String,
     pub step_execution_id: String,
-    pub session_log: Option<types::SessionLog>,
+    pub session_log: Option<vertebrae_core::SessionLog>,
 }
 
 /// Event payload for section changes.
@@ -378,7 +378,7 @@ pub struct SectionChangedEvent {
     pub section_id: String,
     pub task_id: String,
     pub change_type: SectionChangeType,
-    pub section: Option<types::Section>,
+    pub section: Option<vertebrae_core::Section>,
 }
 
 /// The type of change that occurred on a section.

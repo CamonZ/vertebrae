@@ -56,11 +56,11 @@ function entry(task: Task, run: TaskRun): TaskRunHistoryEntry {
     task: {
       id: task.id,
       title: task.title,
-      level: task.level!,
-      parent_id: task.parent_id,
-      workflow_id: task.workflow_id,
-      workflow_name: task.workflow_name,
-      completed_at: task.completed_at,
+      level: task.level,
+      parent_id: task.parent_id ?? null,
+      workflow_id: task.workflow_id ?? null,
+      workflow_name: task.workflow_name ?? null,
+      completed_at: task.completed_at ?? null,
     },
   };
 }

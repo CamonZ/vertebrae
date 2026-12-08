@@ -594,7 +594,7 @@ fn test_ask_user_question_resolution_returns_answers_to_same_pending_connection(
         PendingPermission {
             session_id: "session-1".to_string(),
             tool_name: ASK_USER_QUESTION_TOOL.to_string(),
-            input: serde_json::json!({ "questions": questions.clone() }),
+            input: serde_json::json!({ "questions": questions }),
             response_tx,
         },
     );
@@ -800,7 +800,6 @@ fn gate_binding() -> LocalChatGateBinding {
         revision: None,
         draftable: None,
         draft: None,
-        fields: None,
     }
 }
 

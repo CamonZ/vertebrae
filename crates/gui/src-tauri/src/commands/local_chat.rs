@@ -5,10 +5,10 @@ use super::*;
 use crate::local_chat::{
     LocalChatAnnotation, LocalChatAnnotationStore, LocalChatHarnessKind, LocalChatTurnSettings,
 };
-use crate::types::PermissionMode;
 use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
+use vertebrae_core::PermissionMode;
 
 use vertebrae_core::StepHarness;
 use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory};
@@ -397,6 +397,17 @@ pub async fn refresh_local_chat_session_gate(
         .await
 }
 
+/// Top-level `output_schema` properties of a human input gate, in schema
+/// order, for the gate panel's field list and answer form. Rust owns this
+/// derivation; gate chat bindings carry the same fields.
+#[tauri::command]
+#[specta::specta]
+pub fn human_input_gate_fields(
+    output_schema: serde_json::Value,
+) -> Vec<crate::local_chat::gate::GateField> {
+    crate::local_chat::gate::gate_fields(&output_schema)
+}
+
 async fn validate_gate_binding(
     service: &vertebrae_core::VertebraeServices,
     supplied: crate::local_chat::LocalChatGateBinding,
@@ -498,10 +509,6 @@ fn canonical_gate_binding(
             .draftable
             .then(|| execution.draft.clone().map(Into::into))
             .flatten(),
-        fields: config
-            .output_schema
-            .as_ref()
-            .map(crate::local_chat::gate::gate_fields),
     })
 }
 
@@ -1435,7 +1442,6 @@ mod tests {
             revision: None,
             draftable: None,
             draft: None,
-            fields: None,
         }
     }
 
@@ -1493,9 +1499,6 @@ mod tests {
         let draft = gate.draft.expect("the draft seeds the protocol");
         assert_eq!(draft.values, serde_json::json!({ "approved": true }));
         assert!(draft.complete);
-        let fields = gate.fields.expect("fields for the progress panel");
-        assert_eq!(fields[0].name, "approved");
-        assert_eq!(fields[0].question.as_deref(), Some("Ship?"));
     }
 
     #[test]

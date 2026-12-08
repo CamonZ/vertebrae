@@ -35,7 +35,7 @@ impl SacrumStepService {
         Self { client }
     }
 
-    fn response_to_step(response: &WorkflowStepResponse) -> ServiceResult<Step> {
+    pub fn response_to_step(response: &WorkflowStepResponse) -> ServiceResult<Step> {
         let transitions_to = response
             .transitions
             .as_ref()

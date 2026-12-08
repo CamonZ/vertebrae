@@ -5,7 +5,6 @@ export {
   computeExecutionRollups,
   costFromSessionLog,
   costFromSessionLogs,
-  parseCost,
 } from "./computeExecutionRollups";
 export type { ExecutionRollups } from "./computeExecutionRollups";
 export { formatCost } from "./formatCost";

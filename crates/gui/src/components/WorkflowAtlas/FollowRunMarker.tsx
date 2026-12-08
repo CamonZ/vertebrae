@@ -32,7 +32,6 @@ const MARKER_COLOR: Record<FollowState, string> = {
   finished: "var(--color-accent)",
   failed: "var(--color-err)",
   stopped: "var(--color-accent)",
-  pending: "var(--color-accent)",
 };
 
 interface MarkerProps {

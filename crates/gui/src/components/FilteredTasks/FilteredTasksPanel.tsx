@@ -1,6 +1,6 @@
 import { useSelectedProjectScope, getProjectScopeGeneration, getConnectionGeneration } from "../../stores/projectSelection";
 import { useState, useCallback, useMemo } from "react";
-import type { ProjectScope, Task, Step, TaskLevel } from "../../bindings";
+import type { ProjectScope, Task, Step, Level } from "../../bindings";
 import { commands } from "../../bindings";
 import { TaskTreeView, ExpandCollapseAllButton } from "../TaskList";
 import { buildTreeFromTasks, collectExpandableIds } from "../../utils/buildTreeFromTasks";
@@ -36,7 +36,7 @@ function CreateTaskForm({
 }) {
   const [title, setTitle] = useState("");
   const [description, setDescription] = useState("");
-  const [level, setLevel] = useState<TaskLevel>("task");
+  const [level, setLevel] = useState<Level>("task");
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -120,7 +120,7 @@ function CreateTaskForm({
           <label className="text-secondary text-fg-mute">Level:</label>
           <select
             value={level}
-            onChange={(e) => setLevel(e.target.value as TaskLevel)}
+            onChange={(e) => setLevel(e.target.value as Level)}
             className="rounded-lg border border-border bg-bg-2 px-2 py-1 text-secondary text-fg transition-all"
             disabled={isSubmitting}
           >

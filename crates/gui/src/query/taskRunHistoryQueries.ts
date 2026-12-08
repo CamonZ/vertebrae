@@ -141,7 +141,7 @@ function historyTaskFromTask(task: Task): TaskRunHistoryTask {
   return {
     id: task.id,
     title: task.title,
-    level: task.level ?? "task",
+    level: task.level,
     parent_id: task.parent_id ?? null,
     workflow_id: task.workflow_id ?? null,
     workflow_name: task.workflow_name ?? null,

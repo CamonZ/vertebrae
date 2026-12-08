@@ -34,7 +34,7 @@ import {
 } from "../../utils/workflowFactory";
 import { usePipelineSummary } from "../../hooks/usePipelineSummary";
 import { useSteps } from "../../hooks/useStep";
-import type { JsonValue, RouteStepConfig } from "../../bindings";
+import type { JsonValue, RouteConfig } from "../../bindings";
 import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { KindLegend } from "./KindLegend";
 import { RunConsole } from "./RunConsole";
@@ -204,7 +204,7 @@ export function WorkflowAtlas() {
   const routeConfigsKey = JSON.stringify(
     routeSteps.map((step) =>
       step?.step_type === "route"
-        ? ((step.config as RouteStepConfig | null)?.route_config ?? null)
+        ? ((step.config as RouteConfig | null)?.route_config ?? null)
         : null
     )
   );

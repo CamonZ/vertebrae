@@ -51,9 +51,8 @@ function execution(id: string): StepExecution {
     started_at: "2026-01-01T00:00:00.000Z",
     completed_at: "2026-01-01T00:00:01.000Z",
     status: "completed",
-    cost: null,
-    input_tokens: 100,
-    output_tokens: 50,
+    cost_usd: null,
+    token_usage: { input_tokens: 100, output_tokens: 50 },
     duration_ms: 1000,
   };
 }

@@ -96,7 +96,7 @@ impl SacrumExecutionService {
         Self { client }
     }
 
-    fn response_to_execution(response: &StepExecutionResponse) -> ServiceResult<StepExecution> {
+    pub fn response_to_execution(response: &StepExecutionResponse) -> ServiceResult<StepExecution> {
         let status =
             ExecutionStatus::parse(&response.status).unwrap_or(ExecutionStatus::InProgress);
 
@@ -158,7 +158,7 @@ impl SacrumExecutionService {
         })
     }
 
-    pub(crate) fn response_to_task_run(response: &TaskRunResponse) -> TaskRun {
+    pub fn response_to_task_run(response: &TaskRunResponse) -> TaskRun {
         TaskRun {
             id: response.id.clone(),
             task_id: response.task_id.clone(),
@@ -180,7 +180,7 @@ impl SacrumExecutionService {
         }
     }
 
-    fn response_to_log(response: &SessionLogResponse) -> SessionLog {
+    pub fn response_to_log(response: &SessionLogResponse) -> SessionLog {
         let created_at =
             parse_datetime(response.inserted_at.as_deref()).unwrap_or_else(chrono::Utc::now);
 

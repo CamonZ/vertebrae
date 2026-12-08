@@ -9,6 +9,7 @@ use std::fmt;
 /// harness selects the runtime adapter, while model and request settings
 /// remain in their existing configuration objects.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum StepHarness {
     Claude,

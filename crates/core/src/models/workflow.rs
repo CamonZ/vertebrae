@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// A workflow definition (domain model)
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Workflow {
     /// Unique identifier
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -42,7 +43,8 @@ pub struct Workflow {
     pub factory_name: Option<String>,
 
     /// Transitions to other workflows
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    // `default` last: specta reads it after `skip_serializing_if`, typing the field optional.
+    #[serde(skip_serializing_if = "Vec::is_empty", default)]
     pub transitions: Vec<WorkflowTransition>,
 
     /// Creation timestamp
@@ -123,6 +125,7 @@ impl Eq for Workflow {}
 
 /// A workflow transition edge (domain model)
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct WorkflowTransition {
     /// Unique identifier
     #[serde(skip_serializing_if = "Option::is_none")]

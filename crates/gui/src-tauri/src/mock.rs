@@ -646,7 +646,7 @@ impl WorkflowService for MockWorkflowService {
             order: options.order,
             is_default: options.is_default,
             kanban_column: options.kanban_column.clone(),
-            factory_name: options.factory_name.clone(),
+            factory_name: options.factory_name,
             transitions: Vec::new(),
             created_at: Some(Utc::now()),
             updated_at: Some(Utc::now()),

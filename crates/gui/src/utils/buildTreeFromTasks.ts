@@ -59,7 +59,7 @@ export function buildTreeFromTasks(
 
   // Root nodes: parent_id is null or parent not in task set
   const roots = tasks.filter(
-    (t) => t.parent_id === null || !taskMap.has(t.parent_id)
+    (t) => t.parent_id == null || !taskMap.has(t.parent_id)
   );
 
   return roots.map(buildNode);

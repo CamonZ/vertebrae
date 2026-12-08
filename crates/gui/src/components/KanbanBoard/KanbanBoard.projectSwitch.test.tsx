@@ -66,7 +66,7 @@ describe("KanbanBoard project switch state hygiene", () => {
     const newProjectTask = createMockTask({
       id: "new-project-task",
       title: "New Project Task",
-      workflow_id: newWorkflow.id,
+      workflow_id: newWorkflow.id ?? null,
     });
 
     mockListTasks.mockResolvedValue({ status: "ok", data: [newProjectTask] });

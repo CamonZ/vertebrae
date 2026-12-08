@@ -25,7 +25,7 @@ pub async fn list_steps_for_workflow(
     match service.steps().list_steps_for_workflow(&workflow_id).await {
         Ok(steps) => {
             log::info!("list_steps_for_workflow returned {} steps", steps.len());
-            Ok(steps.into_iter().map(Into::into).collect())
+            Ok(steps)
         }
         Err(e) => {
             log::error!("list_steps_for_workflow error: {:?}", e);
@@ -50,7 +50,7 @@ pub async fn get_step(
     match service.steps().get_step(&step_id).await {
         Ok(step) => {
             log::info!("get_step returned: {:?}", step.is_some());
-            Ok(step.map(Into::into))
+            Ok(step)
         }
         Err(e) => {
             log::error!("get_step error: {:?}", e);
@@ -82,7 +82,7 @@ pub async fn create_step(
     match service.steps().create_step(&step).await {
         Ok(created) => {
             log::info!("create_step succeeded: {:?}", created.id);
-            Ok(created.into())
+            Ok(created)
         }
         Err(e) => {
             log::error!("create_step error: {:?}", e);
@@ -213,7 +213,7 @@ mod tests {
         .unwrap();
         assert_eq!(step.name, "Review");
         assert!(step.id.is_some());
-        let Some(crate::types::StepConfig::LlmInference(config)) = &step.config else {
+        let Some(vertebrae_core::StepConfig::LlmInference(config)) = &step.config else {
             panic!("expected llm_inference config");
         };
         assert_eq!(config.prompt.as_deref(), Some("Review the code carefully"));
@@ -243,7 +243,7 @@ mod tests {
                 goal: None,
                 order: 0,
                 transitions_to: vec![],
-                step_type: crate::types::StepType::Route,
+                step_type: vertebrae_core::StepType::Route,
                 harness: None,
                 config: serde_json::json!({"prompt": "route prompt"})
                     .as_object()
@@ -272,7 +272,7 @@ mod tests {
                 goal: None,
                 order: 0,
                 transitions_to: vec![],
-                step_type: crate::types::StepType::Finish,
+                step_type: vertebrae_core::StepType::Finish,
                 harness: None,
                 persistence_options: None,
                 config: None,
@@ -282,7 +282,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(step.step_type, crate::types::StepType::Finish);
+        assert_eq!(step.step_type, vertebrae_core::StepType::Finish);
         assert!(step.transitions_to.is_empty());
     }
 
@@ -298,7 +298,7 @@ mod tests {
                 goal: Some("Pause this TaskRun".to_string()),
                 order: 1,
                 transitions_to: vec!["next-step".to_string()],
-                step_type: crate::types::StepType::Stop,
+                step_type: vertebrae_core::StepType::Stop,
                 harness: None,
                 config: None,
                 persistence_options: None,
@@ -308,7 +308,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(step.step_type, crate::types::StepType::Stop);
+        assert_eq!(step.step_type, vertebrae_core::StepType::Stop);
         assert!(step.config.is_none());
         assert_eq!(step.transitions_to, vec!["next-step"]);
     }

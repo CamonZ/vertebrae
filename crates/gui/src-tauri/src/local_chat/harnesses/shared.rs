@@ -8,7 +8,7 @@ use vertebrae_harness_core::{
     UpdateSemantics,
 };
 
-use crate::types::PermissionMode;
+use vertebrae_core::PermissionMode;
 #[cfg(test)]
 use vertebrae_harness_core::{
     EventCorrelation, EventId, FileChange, FileChangeEvent, StreamId, ToolCallId,
@@ -654,6 +654,21 @@ impl ControlSink for LocalChatControlSink {
     }
 }
 
+pub(super) async fn steer_session(
+    session: &dyn vertebrae_harness_core::SessionHandle,
+    expected_turn_id: &str,
+    content: String,
+) -> Result<String, crate::local_chat::LocalChatSessionError> {
+    session
+        .steer(
+            &vertebrae_harness_core::TurnId::new(expected_turn_id),
+            content,
+        )
+        .await
+        .map(|turn_id| turn_id.to_string())
+        .map_err(|error| crate::local_chat::LocalChatSessionError::SendFailed(error.to_string()))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1271,19 +1286,4 @@ mod tests {
 
         assert_eq!(translated, expected);
     }
-}
-
-pub(super) async fn steer_session(
-    session: &dyn vertebrae_harness_core::SessionHandle,
-    expected_turn_id: &str,
-    content: String,
-) -> Result<String, crate::local_chat::LocalChatSessionError> {
-    session
-        .steer(
-            &vertebrae_harness_core::TurnId::new(expected_turn_id),
-            content,
-        )
-        .await
-        .map(|turn_id| turn_id.to_string())
-        .map_err(|error| crate::local_chat::LocalChatSessionError::SendFailed(error.to_string()))
 }

@@ -235,7 +235,7 @@ mod recovery_properties {
             let acp = tc.draw(gs::booleans());
             let deleted = tc.draw(gs::booleans());
             let project = if tc.draw(gs::booleans()) { "a" } else { "b" };
-            let id = EntityKey::chat(&row.to_string());
+            let id = EntityKey::chat(row.to_string());
             let record = catalog.upsert(project, &id);
             record.remote.payload = json!({"deleted": deleted});
             record.remote.revision = tc.draw(gs::integers::<u64>().max_value(10));

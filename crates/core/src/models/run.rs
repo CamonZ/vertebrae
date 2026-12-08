@@ -6,6 +6,7 @@ use serde::{Deserialize, Serialize};
 
 /// Durable lifecycle status for a task workflow run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum TaskRunStatus {
     Queued,
@@ -76,6 +77,7 @@ impl std::fmt::Display for TaskRunStatus {
 
 /// A durable workflow run for a task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRun {
     /// Unique identifier.
     pub id: String,
@@ -198,6 +200,7 @@ impl From<&TaskRun> for TaskRunSummary {
 
 /// Server-derived controls for Run/Stop task actions.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRunControls {
     #[serde(default)]
     pub runnable: bool,
@@ -213,6 +216,7 @@ pub struct TaskRunControls {
 
 /// Trace tree for a root TaskRun, including child runs and related records.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRunTrace {
     pub root_task_run_id: String,
     #[serde(default)]

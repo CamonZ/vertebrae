@@ -1,4 +1,4 @@
-import type { GateField, StepExecution, TaskRun } from "../bindings";
+import type { StepExecution, TaskRun } from "../bindings";
 import { safeMs } from "./timeUtils";
 import { executionHumanInput } from "./stepConfig";
 
@@ -15,8 +15,6 @@ export interface HumanInputGateContext {
   /** Rendered gate question from the waiting execution's config. */
   question: string | null;
   outputSchema: unknown | null;
-  /** Top-level output schema properties, computed by the backend. */
-  fields?: GateField[];
   /** Logical name of the artifact that resolves the gate. */
   artifact: string | null;
   /** 1-based visit of this gate step in the run. */
@@ -75,7 +73,6 @@ export function resolveHumanInputGate(
     role: config?.role ?? null,
     question: config?.question ?? null,
     outputSchema: config?.output_schema ?? null,
-    fields: config?.fields ?? [],
     artifact: config?.artifact ?? null,
     attempt,
   };

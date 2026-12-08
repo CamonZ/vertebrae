@@ -18,6 +18,7 @@ pub const TASK_RUN_HISTORY_PAGE_MAX: usize = 200;
 /// Position in a project's run history, ordered by `updated_at` and then
 /// `id`, both descending. A page starts strictly after it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRunHistoryCursor {
     pub updated_at: DateTime<Utc>,
     pub id: String,
@@ -38,6 +39,7 @@ pub struct TaskRunHistoryQuery {
 
 /// The task fields needed to label and group a history run.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRunHistoryTask {
     pub id: String,
     pub title: String,
@@ -50,6 +52,7 @@ pub struct TaskRunHistoryTask {
 
 /// A history run with its task.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRunHistoryEntry {
     pub task_run: TaskRun,
     pub task: TaskRunHistoryTask,
@@ -57,12 +60,14 @@ pub struct TaskRunHistoryEntry {
 
 /// A page of project run history, most recently updated first.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRunHistoryPage {
     pub entries: Vec<TaskRunHistoryEntry>,
     /// True when more entries follow the last one returned.
     pub has_more: bool,
     /// Matching entries hidden only by the completed filter; zero when
     /// completed history is included.
+    #[cfg_attr(feature = "specta", specta(type = f64))]
     pub hidden_completed_count: u64,
 }
 

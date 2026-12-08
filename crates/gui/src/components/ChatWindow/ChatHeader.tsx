@@ -17,7 +17,7 @@ import { OverflowMenu } from "../molecules/OverflowMenu";
 import { FALLBACK_CHAT_PROJECT_LABEL } from "../../utils/localChatSessionGroups";
 import { CHAT_ATTENTION, type ChatAttention } from "../../utils/chatAttention";
 import { ChatAttentionDot } from "./ChatAttentionDot";
-import type { TaskLevel } from "../../bindings";
+import type { Level } from "../../bindings";
 import type { LinkedPr } from "../../stores/prLinks";
 import { IdChip } from "../shared/HearthPrimitives";
 import { ChatHeaderPrChip } from "./GithubPr";
@@ -51,7 +51,7 @@ interface ChatHeaderProps {
   projectLabel?: string;
   showProjectContext?: boolean;
   /** The Vertebrae entity this chat is associated with. */
-  entity?: { id: string; level: TaskLevel } | null;
+  entity?: { id: string; level: Level } | null;
   linkedPr?: LinkedPr | null;
   /** Check counts of the linked PR, from the same refresh as Changes. */
   linkedPrChecks?: PrCheckCounts | null;

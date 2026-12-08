@@ -186,9 +186,7 @@ function childNoun(node: TaskTreeNodeType): string {
       ? "epic"
       : childLevel === "ticket"
         ? "ticket"
-        : childLevel === "task"
-          ? "task"
-          : "item";
+        : "task";
   return node.children.length === 1 ? noun : `${noun}s`;
 }
 
@@ -360,7 +358,7 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
             <span
               className="t-glyph"
               data-testid="task-tree-node-level-glyph"
-              data-level={task.level ?? undefined}
+              data-level={task.level}
               data-accent={
                 isSelected || isActiveRunStatus(activeRunStatus) || undefined
               }

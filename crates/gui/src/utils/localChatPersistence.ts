@@ -18,6 +18,7 @@ import type {
   PermissionMode,
 } from "../bindings";
 import { commands } from "../bindings";
+import { parsePermissionMode } from "./permissionMode";
 
 const MODEL_STORAGE_KEY = "local-chat-model:last-used:v1";
 const CLEARED_KEY_PREFIX = "local-chat-session-cleared:v1:";
@@ -26,14 +27,6 @@ const VALID_LOCAL_CHAT_HARNESSES = new Set<LocalChatHarnessKind>([
   "claude",
   "codex",
   "acp",
-]);
-const VALID_PERMISSION_MODES = new Set<PermissionMode>([
-  "accept_edits",
-  "auto",
-  "bypass_permissions",
-  "default",
-  "dont_ask",
-  "plan",
 ]);
 const DURABLE_LIFECYCLES = new Set<LocalChatLifecycle>(["idle", "closed"]);
 const VALID_TITLE_STATUSES = new Set<ChatTitleStatus>([
@@ -335,12 +328,8 @@ export function normalizeLocalChatSession(value: unknown): ChatSession | null {
           ? null
           : undefined,
     permissionMode:
-      typeof candidate.permissionMode === "string" &&
-      VALID_PERMISSION_MODES.has(candidate.permissionMode as PermissionMode)
-        ? (candidate.permissionMode as PermissionMode)
-        : candidate.permissionMode === null
-          ? null
-          : "default",
+      parsePermissionMode(candidate.permissionMode) ??
+      (candidate.permissionMode === null ? null : "default"),
     model: typeof candidate.model === "string" ? candidate.model : undefined,
     tokenUsage:
       candidate.tokenUsage &&

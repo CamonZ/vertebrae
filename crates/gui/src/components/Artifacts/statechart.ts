@@ -2,7 +2,7 @@ import { createMachine, type StateNode } from "xstate";
 import type { ArtifactLinkMetadata } from "../../bindings";
 
 export function isStatechartMetadata(
-  metadata: ArtifactLinkMetadata | null
+  metadata?: ArtifactLinkMetadata | null
 ): boolean {
   return (
     metadata?.version === 1 &&

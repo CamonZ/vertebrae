@@ -15,7 +15,7 @@ export function taskMatchesFilter(
 
   if (
     filter.levels?.length &&
-    (!task.level || !filter.levels.includes(task.level))
+    !filter.levels.includes(task.level)
   ) {
     return false;
   }
@@ -59,8 +59,7 @@ export function mergeTask(existing: Task, task: Task): Task {
     ...existing,
     ...task,
     sections: task.sections !== undefined ? task.sections : existing.sections,
-    code_refs:
-      task.code_refs !== undefined ? task.code_refs : existing.code_refs,
+    refs: task.refs !== undefined ? task.refs : existing.refs,
     dependency_ids:
       task.dependency_ids !== undefined
         ? task.dependency_ids

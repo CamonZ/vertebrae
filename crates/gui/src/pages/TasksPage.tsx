@@ -5,7 +5,7 @@ import {
   useEffect,
 } from "react";
 import { useSearchParams } from "react-router-dom";
-import type { TaskFilterOptions, Task, TaskLevel } from "../bindings";
+import type { TaskFilterOptions, Task, Level } from "../bindings";
 import { useTasks } from "../hooks/useTasks";
 import { activeRunsFromTasks } from "../hooks/useTaskRuns";
 import {
@@ -112,7 +112,7 @@ export function TasksPage() {
 
   const handleLevelChange = useCallback(
     (value: string) => {
-      const levels = value ? [value as TaskLevel] : null;
+      const levels = value ? [value as Level] : null;
       setFilters((prev) => ({ ...prev, levels }));
     },
     []

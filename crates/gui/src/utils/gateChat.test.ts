@@ -77,7 +77,6 @@ describe("gateChatBinding", () => {
       question: "Ship v2?",
       output_schema: { type: "object" },
       revision: null,
-      fields: null,
     });
   });
 
@@ -220,11 +219,14 @@ describe("deriveGateChatStatus", () => {
   ): StepExecution {
     return {
       id,
+      task_id: "task-1",
       task_run_id: "run-1",
+      workflow_id: "workflow-1",
       step_name: stepName,
       step_type: stepType,
       started_at: at(startedAt),
       completed_at: completedAt === null ? null : at(completedAt),
+      status: completedAt === null ? "in_progress" : "completed",
     };
   }
 
@@ -246,7 +248,10 @@ describe("deriveGateChatStatus", () => {
   it("carries when the waiting attempt's draft last changed", () => {
     expect(
       deriveGateChatStatus(gate, run("waiting"), [
-        { ...firstAttempt, draft_updated_at: at(3) },
+        {
+          ...firstAttempt,
+          draft: { execution_id: "gate-1", complete: false, updated_at: at(3) },
+        },
       ])
     ).toMatchObject({ waitingSince: at(0), draftUpdatedAt: at(3) });
   });
