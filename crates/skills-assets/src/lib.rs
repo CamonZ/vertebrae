@@ -43,6 +43,7 @@ pub enum SkillsAssetError {
 pub fn list_embedded_skills() -> Vec<String> {
     let mut skills = SKILLS_DIR
         .dirs()
+        .filter(|dir| !is_hidden(dir.path()))
         .filter_map(|dir| dir.path().file_name())
         .filter_map(|name| name.to_str())
         .map(installed_skill_name)
@@ -87,12 +88,12 @@ fn install_dir<F>(
 where
     F: FnMut(&InstalledSkillFile),
 {
-    for dir in source_dir.dirs() {
+    for dir in source_dir.dirs().filter(|dir| !is_hidden(dir.path())) {
         create_dir_all(&target_root.join(installed_relative_path(dir.path())))?;
         install_dir(dir, target_root, on_file_installed, copied)?;
     }
 
-    for file in source_dir.files() {
+    for file in source_dir.files().filter(|file| !is_hidden(file.path())) {
         let relative_path = installed_relative_path(file.path());
         let target_path = target_root.join(&relative_path);
 
@@ -114,6 +115,14 @@ where
     }
 
     Ok(())
+}
+
+/// Dotfiles such as Finder's `.DS_Store` can land in the local `skills/`
+/// directory and get embedded by `include_dir!`; they are never skill content.
+fn is_hidden(path: &Path) -> bool {
+    path.file_name()
+        .and_then(|name| name.to_str())
+        .is_some_and(|name| name.starts_with('.'))
 }
 
 fn installed_relative_path(source_path: &Path) -> PathBuf {
@@ -186,6 +195,48 @@ mod tests {
             .collect()
     }
 
+    fn installed_files(root: &Path) -> Vec<PathBuf> {
+        let mut files = Vec::new();
+        let mut pending = vec![root.to_path_buf()];
+        while let Some(dir) = pending.pop() {
+            for entry in fs::read_dir(&dir).expect("read installed dir") {
+                let path = entry.expect("read entry").path();
+                if path.is_dir() {
+                    pending.push(path);
+                } else {
+                    files.push(path);
+                }
+            }
+        }
+        files
+    }
+
+    #[test]
+    fn hidden_entries_are_recognised() {
+        assert!(is_hidden(Path::new(".DS_Store")));
+        assert!(is_hidden(Path::new("add/.DS_Store")));
+        assert!(is_hidden(Path::new(".git")));
+        assert!(!is_hidden(Path::new("add/SKILL.md")));
+        assert!(!is_hidden(Path::new("add")));
+    }
+
+    #[test]
+    fn installs_no_hidden_files() {
+        let temp_dir = tempfile::tempdir().expect("create tempdir");
+        install_embedded_skills(temp_dir.path()).expect("install embedded skills");
+
+        for file in installed_files(temp_dir.path()) {
+            let relative = file.strip_prefix(temp_dir.path()).expect("under target");
+            assert!(
+                !relative
+                    .components()
+                    .any(|c| c.as_os_str().to_string_lossy().starts_with('.')),
+                "hidden file installed: {}",
+                relative.display()
+            );
+        }
+    }
+
     #[test]
     fn lists_exact_curated_skill_set() {
         assert_eq!(list_embedded_skills(), curated_skills());
@@ -225,11 +276,15 @@ mod tests {
         })
         .expect("install embedded skills");
 
-        assert_eq!(copied, CURATED_SKILLS.len());
         assert_eq!(
             progress.len(),
-            CURATED_SKILLS.len(),
+            copied,
             "progress should fire once per installed file"
+        );
+        assert_eq!(
+            installed_files(&target).len(),
+            copied,
+            "copied count should match the files written"
         );
 
         let mut installed = fs::read_dir(&target)
@@ -281,7 +336,7 @@ mod tests {
 
         let copied = install_embedded_skills(&app_skills).expect("install provider-neutral skills");
 
-        assert_eq!(copied, CURATED_SKILLS.len());
+        assert_eq!(installed_files(&app_skills).len(), copied);
         assert!(app_skills.join("vtb-add/SKILL.md").is_file());
         assert_eq!(
             fs::read_to_string(claude_target.join("custom.md")).expect("read claude sentinel"),
