@@ -1,0 +1,648 @@
+//! Step executions, their status and session logs.
+
+use super::agent::TokenUsage;
+use super::step::StepType;
+use super::step_config::{ExecuteConfig, HumanInputDraft, StepConfig};
+use chrono::{DateTime, Utc};
+use serde::{Deserialize, Serialize};
+
+/// Execution status for a workflow step
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum ExecutionStatus {
+    InProgress,
+    Completed,
+    Failed,
+}
+
+impl ExecutionStatus {
+    pub fn as_str(&self) -> &'static str {
+        match self {
+            ExecutionStatus::InProgress => "in_progress",
+            ExecutionStatus::Completed => "completed",
+            ExecutionStatus::Failed => "failed",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
+        match s {
+            "in_progress" => Some(ExecutionStatus::InProgress),
+            "completed" => Some(ExecutionStatus::Completed),
+            "failed" => Some(ExecutionStatus::Failed),
+            _ => None,
+        }
+    }
+
+    pub fn is_terminal(&self) -> bool {
+        matches!(self, ExecutionStatus::Completed | ExecutionStatus::Failed)
+    }
+}
+
+impl std::fmt::Display for ExecutionStatus {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+/// A record of a workflow step execution (domain model)
+///
+/// `config` is decoded by `step_type`, so deserialization goes through the
+/// manual [`Deserialize`] impl below.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(remote = "Self")]
+pub struct StepExecution {
+    /// Unique identifier
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+
+    /// Task ID
+    pub task_id: String,
+
+    /// Task run ID, when the execution belongs to a durable TaskRun.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub task_run_id: Option<String>,
+
+    /// Workflow ID
+    pub workflow_id: String,
+
+    /// Step name
+    pub step_name: String,
+
+    /// Semantic workflow step type, when provided by Sacrum.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub step_type: Option<String>,
+
+    /// When execution started
+    pub started_at: DateTime<Utc>,
+
+    /// When execution completed
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub completed_at: Option<DateTime<Utc>>,
+
+    /// Execution status
+    pub status: ExecutionStatus,
+
+    /// JSON context data
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub context: Option<String>,
+
+    /// The step config this execution ran with, templates rendered: the
+    /// rendered prompt for `llm_inference`, the resolved state for
+    /// `structured_inference`, the rendered question for `human_input`, and
+    /// the rendered script/typed context snapshot for `execute`. `None` for
+    /// stop and finish.
+    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    pub config: Option<StepConfig>,
+
+    /// Final text result
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
+
+    /// Transition decision result
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub transition_result: Option<String>,
+
+    /// Model used
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_used: Option<String>,
+
+    /// Claude session ID
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub session_id: Option<String>,
+
+    /// Token usage statistics
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub token_usage: Option<TokenUsage>,
+
+    /// Cost in USD
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub cost_usd: Option<f64>,
+
+    /// Duration in milliseconds
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub duration_ms: Option<u64>,
+
+    /// Model provider (e.g., "anthropic", "openai")
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub model_provider: Option<String>,
+
+    /// Handoff payload from a route step — JSON-encoded string mirroring the
+    /// sacrum `handoff` map field. Optional because most executions do not
+    /// emit a handoff.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub handoff: Option<String>,
+
+    /// The response being built on a draftable `human_input` execution;
+    /// `None` for every other execution.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub draft: Option<HumanInputDraft>,
+}
+
+impl Serialize for StepExecution {
+    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
+    where
+        S: serde::Serializer,
+    {
+        StepExecution::serialize(self, serializer)
+    }
+}
+
+impl<'de> Deserialize<'de> for StepExecution {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error;
+
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let config = value
+            .as_object_mut()
+            .and_then(|fields| fields.remove("config"))
+            .unwrap_or_default();
+        let mut execution = StepExecution::deserialize(value).map_err(D::Error::custom)?;
+        let step_type = StepType::from_wire_str(execution.step_type.as_deref().unwrap_or_default());
+        execution.config = StepConfig::from_value(&step_type, config).map_err(D::Error::custom)?;
+        Ok(execution)
+    }
+}
+
+impl StepExecution {
+    /// Create a new step execution
+    pub fn new(
+        task_id: impl Into<String>,
+        workflow_id: impl Into<String>,
+        step_name: impl Into<String>,
+    ) -> Self {
+        Self {
+            id: None,
+            task_id: task_id.into(),
+            task_run_id: None,
+            workflow_id: workflow_id.into(),
+            step_name: step_name.into(),
+            step_type: None,
+            started_at: Utc::now(),
+            completed_at: None,
+            status: ExecutionStatus::InProgress,
+            context: None,
+            config: None,
+            output: None,
+            transition_result: None,
+            model_used: None,
+            session_id: None,
+            token_usage: None,
+            cost_usd: None,
+            duration_ms: None,
+            model_provider: None,
+            handoff: None,
+            draft: None,
+        }
+    }
+
+    /// Set model provider
+    pub fn with_model_provider(mut self, provider: impl Into<String>) -> Self {
+        self.model_provider = Some(provider.into());
+        self
+    }
+
+    /// Set task run ID
+    pub fn with_task_run_id(mut self, task_run_id: impl Into<String>) -> Self {
+        self.task_run_id = Some(task_run_id.into());
+        self
+    }
+
+    /// Set handoff payload (JSON-encoded string)
+    pub fn with_handoff(mut self, handoff: impl Into<String>) -> Self {
+        self.handoff = Some(handoff.into());
+        self
+    }
+
+    /// Set started_at
+    pub fn with_started_at(mut self, started_at: DateTime<Utc>) -> Self {
+        self.started_at = started_at;
+        self
+    }
+
+    /// Set context
+    pub fn with_context(mut self, context: impl Into<String>) -> Self {
+        self.context = Some(context.into());
+        self
+    }
+
+    pub fn with_config(mut self, config: StepConfig) -> Self {
+        self.config = Some(config);
+        self
+    }
+
+    /// Rendered prompt of an `llm_inference` execution
+    pub fn prompt(&self) -> Option<&str> {
+        self.config.as_ref().and_then(StepConfig::prompt)
+    }
+
+    /// Rendered execute snapshot, including its resolved JSON input.
+    pub fn execute(&self) -> Option<&ExecuteConfig> {
+        self.config.as_ref().and_then(StepConfig::execute)
+    }
+
+    /// Set output
+    pub fn with_output(mut self, output: impl Into<String>) -> Self {
+        self.output = Some(output.into());
+        self
+    }
+
+    /// Set transition result
+    pub fn with_transition_result(mut self, result: impl Into<String>) -> Self {
+        self.transition_result = Some(result.into());
+        self
+    }
+
+    /// Set model used
+    pub fn with_model_used(mut self, model: impl Into<String>) -> Self {
+        self.model_used = Some(model.into());
+        self
+    }
+
+    /// Set session ID
+    pub fn with_session_id(mut self, session_id: impl Into<String>) -> Self {
+        self.session_id = Some(session_id.into());
+        self
+    }
+
+    /// Set token usage
+    pub fn with_token_usage(mut self, usage: TokenUsage) -> Self {
+        self.token_usage = Some(usage);
+        self
+    }
+
+    /// Set cost
+    pub fn with_cost_usd(mut self, cost: f64) -> Self {
+        self.cost_usd = Some(cost);
+        self
+    }
+
+    /// Set duration
+    pub fn with_duration_ms(mut self, duration: u64) -> Self {
+        self.duration_ms = Some(duration);
+        self
+    }
+
+    /// Mark as completed
+    pub fn complete(&mut self) {
+        self.status = ExecutionStatus::Completed;
+        self.completed_at = Some(Utc::now());
+    }
+
+    /// Mark as completed at specific time
+    pub fn complete_at(&mut self, completed_at: DateTime<Utc>) {
+        self.status = ExecutionStatus::Completed;
+        self.completed_at = Some(completed_at);
+    }
+
+    /// Mark as failed
+    pub fn fail(&mut self) {
+        self.status = ExecutionStatus::Failed;
+        self.completed_at = Some(Utc::now());
+    }
+
+    /// Mark as failed at specific time
+    pub fn fail_at(&mut self, completed_at: DateTime<Utc>) {
+        self.status = ExecutionStatus::Failed;
+        self.completed_at = Some(completed_at);
+    }
+
+    /// Check if finished
+    pub fn is_finished(&self) -> bool {
+        self.status.is_terminal()
+    }
+
+    /// Get duration
+    pub fn duration(&self) -> Option<chrono::Duration> {
+        self.completed_at.map(|end| end - self.started_at)
+    }
+}
+
+impl PartialEq for StepExecution {
+    fn eq(&self, other: &Self) -> bool {
+        self.task_id == other.task_id
+            && self.task_run_id == other.task_run_id
+            && self.workflow_id == other.workflow_id
+            && self.step_name == other.step_name
+            && self.step_type == other.step_type
+            && self.status == other.status
+    }
+}
+
+impl Eq for StepExecution {}
+
+/// A session log entry (domain model)
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct SessionLog {
+    /// Unique identifier
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub id: Option<String>,
+
+    /// Step execution ID
+    pub step_execution_id: String,
+
+    /// Log content
+    pub content: String,
+
+    /// Log format, e.g. stream-json or openai
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub format: Option<String>,
+
+    /// Stable key for log entries that should be updated in place.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical_key: Option<String>,
+
+    /// When created
+    #[serde(alias = "inserted_at")]
+    pub created_at: DateTime<Utc>,
+}
+
+impl SessionLog {
+    /// Create a new session log
+    pub fn new(step_execution_id: impl Into<String>, content: impl Into<String>) -> Self {
+        Self {
+            id: None,
+            step_execution_id: step_execution_id.into(),
+            content: content.into(),
+            format: None,
+            logical_key: None,
+            created_at: Utc::now(),
+        }
+    }
+
+    /// Set log format
+    pub fn with_format(mut self, format: impl Into<String>) -> Self {
+        self.format = Some(format.into());
+        self
+    }
+
+    /// Set logical key for upsertable session logs
+    pub fn with_logical_key(mut self, logical_key: impl Into<String>) -> Self {
+        self.logical_key = Some(logical_key.into());
+        self
+    }
+
+    /// Set creation time
+    pub fn with_created_at(mut self, created_at: DateTime<Utc>) -> Self {
+        self.created_at = created_at;
+        self
+    }
+}
+
+impl PartialEq for SessionLog {
+    fn eq(&self, other: &Self) -> bool {
+        self.step_execution_id == other.step_execution_id && self.content == other.content
+    }
+}
+
+impl Eq for SessionLog {}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::models::LlmInferenceConfig;
+
+    #[test]
+    fn step_execution_new_and_builders() {
+        let exec = StepExecution::new("task1", "wf1", "review")
+            .with_task_run_id("run1")
+            .with_context("ctx")
+            .with_config(StepConfig::LlmInference(Box::new(LlmInferenceConfig {
+                prompt: Some("do stuff".to_string()),
+                ..Default::default()
+            })))
+            .with_output("done")
+            .with_transition_result("next_step")
+            .with_model_used("claude-3")
+            .with_session_id("sess1")
+            .with_token_usage(TokenUsage {
+                input_tokens: 100,
+                output_tokens: 50,
+                cache_creation_input_tokens: Some(0),
+                cache_read_input_tokens: Some(0),
+            })
+            .with_cost_usd(0.05)
+            .with_duration_ms(1500);
+
+        assert_eq!(exec.task_id, "task1");
+        assert_eq!(exec.task_run_id.as_deref(), Some("run1"));
+        assert_eq!(exec.workflow_id, "wf1");
+        assert_eq!(exec.step_name, "review");
+        assert_eq!(exec.context.as_deref(), Some("ctx"));
+        assert_eq!(exec.prompt(), Some("do stuff"));
+        assert_eq!(exec.output.as_deref(), Some("done"));
+        assert_eq!(exec.transition_result.as_deref(), Some("next_step"));
+        assert_eq!(exec.model_used.as_deref(), Some("claude-3"));
+        assert_eq!(exec.session_id.as_deref(), Some("sess1"));
+        assert!(exec.token_usage.is_some());
+        assert_eq!(exec.cost_usd, Some(0.05));
+        assert_eq!(exec.duration_ms, Some(1500));
+        assert_eq!(exec.status, ExecutionStatus::InProgress);
+    }
+
+    #[test]
+    fn step_execution_handoff_and_model_provider_round_trip() {
+        let exec = StepExecution::new("t", "w", "route")
+            .with_model_provider("anthropic")
+            .with_handoff(r#"{"to":"impl_step","reason":"approved"}"#);
+        assert_eq!(exec.model_provider.as_deref(), Some("anthropic"));
+        assert_eq!(
+            exec.handoff.as_deref(),
+            Some(r#"{"to":"impl_step","reason":"approved"}"#)
+        );
+
+        let json = serde_json::to_string(&exec).expect("serialize");
+        assert!(json.contains("\"handoff\""));
+        assert!(json.contains("\"model_provider\""));
+        let back: StepExecution = serde_json::from_str(&json).expect("deserialize");
+        assert_eq!(back.handoff, exec.handoff);
+        assert_eq!(back.model_provider, exec.model_provider);
+
+        // When unset the fields should be omitted from the wire format.
+        let bare = StepExecution::new("t", "w", "s");
+        let bare_json = serde_json::to_string(&bare).expect("serialize bare");
+        assert!(!bare_json.contains("\"handoff\""));
+        assert!(!bare_json.contains("\"model_provider\""));
+        assert!(!bare_json.contains("\"task_run_id\""));
+    }
+
+    #[test]
+    fn step_execution_decodes_config_by_step_type() {
+        let json = serde_json::json!({
+            "task_id": "task-1",
+            "workflow_id": "workflow-1",
+            "step_name": "classify",
+            "step_type": "structured_inference",
+            "started_at": "2026-05-07T12:00:00Z",
+            "status": "completed",
+            "config": {
+                "__type__": "structured_inference",
+                "version": 1,
+                "provider": "typesafe",
+                "model": "jev",
+                "state": {"title": "Resolved title"},
+                "questions": {"is_urgent": {"type": "noul", "instructions": "urgent?", "criteria": "yes"}}
+            }
+        });
+
+        let exec: StepExecution = serde_json::from_value(json).expect("deserialize");
+        let config = exec
+            .config
+            .as_ref()
+            .and_then(StepConfig::structured_inference)
+            .expect("structured_inference config");
+        assert_eq!(config.provider.as_deref(), Some("typesafe"));
+        assert_eq!(
+            config.state,
+            Some(serde_json::json!({"title": "Resolved title"}))
+        );
+        assert_eq!(exec.prompt(), None);
+
+        let round_trip: StepExecution =
+            serde_json::from_value(serde_json::to_value(&exec).unwrap()).unwrap();
+        assert_eq!(round_trip.config, exec.config);
+
+        let human: StepExecution = serde_json::from_value(serde_json::json!({
+            "task_id": "task-1",
+            "workflow_id": "workflow-1",
+            "step_name": "approve",
+            "step_type": "human_input",
+            "started_at": "2026-05-07T12:00:00Z",
+            "status": "completed",
+            "config": null
+        }))
+        .unwrap();
+        assert_eq!(human.config, None);
+    }
+
+    #[test]
+    fn step_execution_legacy_payload_defaults_task_run_id() {
+        let json = r#"{
+            "task_id": "task-1",
+            "workflow_id": "workflow-1",
+            "step_name": "execute",
+            "started_at": "2026-05-07T12:00:00Z",
+            "status": "in_progress"
+        }"#;
+
+        let execution: StepExecution =
+            serde_json::from_str(json).expect("deserialize legacy step execution");
+
+        assert_eq!(execution.task_id, "task-1");
+        assert_eq!(execution.task_run_id, None);
+        assert_eq!(execution.status, ExecutionStatus::InProgress);
+    }
+
+    #[test]
+    fn step_execution_with_started_at() {
+        let t = Utc::now();
+        let exec = StepExecution::new("t", "w", "s").with_started_at(t);
+        assert_eq!(exec.started_at, t);
+    }
+
+    #[test]
+    fn step_execution_complete_and_fail() {
+        let mut exec = StepExecution::new("t", "w", "s");
+        assert!(!exec.is_finished());
+        assert!(exec.duration().is_none());
+
+        exec.complete();
+        assert_eq!(exec.status, ExecutionStatus::Completed);
+        assert!(exec.completed_at.is_some());
+        assert!(exec.is_finished());
+        assert!(exec.duration().is_some());
+
+        let mut exec2 = StepExecution::new("t", "w", "s");
+        let t = Utc::now();
+        exec2.complete_at(t);
+        assert_eq!(exec2.completed_at, Some(t));
+
+        let mut exec3 = StepExecution::new("t", "w", "s");
+        exec3.fail();
+        assert_eq!(exec3.status, ExecutionStatus::Failed);
+        assert!(exec3.is_finished());
+
+        let mut exec4 = StepExecution::new("t", "w", "s");
+        exec4.fail_at(t);
+        assert_eq!(exec4.completed_at, Some(t));
+        assert_eq!(exec4.status, ExecutionStatus::Failed);
+    }
+
+    #[test]
+    fn step_execution_partial_eq() {
+        let a = StepExecution::new("t", "w", "s");
+        let b = StepExecution::new("t", "w", "s");
+        assert_eq!(a, b);
+
+        let c = StepExecution::new("t2", "w", "s");
+        assert_ne!(a, c);
+    }
+
+    // ─── SessionLog ─────────────────────────────────────────────────
+
+    #[test]
+    fn session_log_new_and_builders() {
+        let t = Utc::now();
+        let log = SessionLog::new("exec1", "log content")
+            .with_format("anthropic")
+            .with_logical_key("thinking:sess-1")
+            .with_created_at(t);
+        assert_eq!(log.step_execution_id, "exec1");
+        assert_eq!(log.content, "log content");
+        assert_eq!(log.format.as_deref(), Some("anthropic"));
+        assert_eq!(log.logical_key.as_deref(), Some("thinking:sess-1"));
+        assert_eq!(log.created_at, t);
+    }
+
+    #[test]
+    fn session_log_partial_eq() {
+        let a = SessionLog::new("e1", "content");
+        let b = SessionLog::new("e1", "content");
+        assert_eq!(a, b);
+        let c = SessionLog::new("e2", "content");
+        assert_ne!(a, c);
+    }
+
+    // ─── ExecutionStatus Enum Tests ─────────────────────────────────
+
+    #[test]
+    fn execution_status_as_str() {
+        assert_eq!(ExecutionStatus::InProgress.as_str(), "in_progress");
+        assert_eq!(ExecutionStatus::Completed.as_str(), "completed");
+        assert_eq!(ExecutionStatus::Failed.as_str(), "failed");
+    }
+
+    #[test]
+    fn execution_status_display() {
+        assert_eq!(ExecutionStatus::InProgress.to_string(), "in_progress");
+        assert_eq!(ExecutionStatus::Completed.to_string(), "completed");
+        assert_eq!(ExecutionStatus::Failed.to_string(), "failed");
+    }
+
+    #[test]
+    fn execution_status_parse() {
+        assert_eq!(
+            ExecutionStatus::parse("in_progress"),
+            Some(ExecutionStatus::InProgress)
+        );
+        assert_eq!(
+            ExecutionStatus::parse("completed"),
+            Some(ExecutionStatus::Completed)
+        );
+        assert_eq!(
+            ExecutionStatus::parse("failed"),
+            Some(ExecutionStatus::Failed)
+        );
+        assert_eq!(ExecutionStatus::parse("invalid"), None);
+        assert_eq!(ExecutionStatus::parse(""), None);
+    }
+
+    #[test]
+    fn execution_status_is_terminal() {
+        assert!(!ExecutionStatus::InProgress.is_terminal());
+        assert!(ExecutionStatus::Completed.is_terminal());
+        assert!(ExecutionStatus::Failed.is_terminal());
+    }
+}
