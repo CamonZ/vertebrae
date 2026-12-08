@@ -1,9 +1,9 @@
 import type {
-  HumanInputStepConfig,
+  HumanInputConfig,
   JsonValue,
-  LlmInferenceStepConfig,
+  LlmInferenceConfig,
   StepExecution,
-  StructuredInferenceStepConfig,
+  StructuredInferenceConfig,
 } from "../bindings";
 
 /**
@@ -32,21 +32,21 @@ export function executionPrompt(
   execution: StepExecution | null | undefined
 ): string | null {
   if (execution?.step_type !== "llm_inference") return null;
-  return (execution.config as LlmInferenceStepConfig | null)?.prompt ?? null;
+  return (execution.config as LlmInferenceConfig | null)?.prompt ?? null;
 }
 
 export function executionHumanInput(
   execution: StepExecution | null | undefined
-): HumanInputStepConfig | null {
+): HumanInputConfig | null {
   if (execution?.step_type !== "human_input") return null;
-  return (execution.config as HumanInputStepConfig | null) ?? null;
+  return (execution.config as HumanInputConfig | null) ?? null;
 }
 
 export function executionStructuredInference(
   execution: StepExecution | null | undefined
-): StructuredInferenceStepConfig | null {
+): StructuredInferenceConfig | null {
   if (execution?.step_type !== "structured_inference") return null;
-  return (execution.config as StructuredInferenceStepConfig | null) ?? null;
+  return (execution.config as StructuredInferenceConfig | null) ?? null;
 }
 
 export function structuredInferenceMeta(
@@ -80,7 +80,7 @@ export const EMPTY_STRUCTURED_INPUT: StructuredInferenceInput = {
 };
 
 export function structuredInferenceInput(
-  config: StructuredInferenceStepConfig | null | undefined
+  config: StructuredInferenceConfig | null | undefined
 ): StructuredInferenceInput {
   return {
     provider: config?.provider ?? "",

@@ -339,9 +339,9 @@
       "@typescript-eslint/unbound-method": 2
     },
     "src/components/ChatWindow/LocalChatMiniPanel.runs.property.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 9,
+      "@typescript-eslint/no-non-null-assertion": 8,
       "@typescript-eslint/unbound-method": 6,
-      "@typescript-eslint/restrict-template-expressions": 6,
+      "@typescript-eslint/restrict-template-expressions": 5,
       "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/LocalChatMiniPanel.test.tsx": {
@@ -620,7 +620,6 @@
       "complexity": 1
     },
     "src/components/ChatWindow/run/HumanInputGate.test.tsx": {
-      "complexity": 1,
       "@typescript-eslint/no-non-null-assertion": 1,
       "@typescript-eslint/no-confusing-void-expression": 2,
       "max-lines": 1
@@ -643,8 +642,7 @@
       "max-lines": 1
     },
     "src/components/ChatWindow/run/RunHistoryRow.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/restrict-template-expressions": 3
+      "@typescript-eslint/no-confusing-void-expression": 3
     },
     "src/components/ChatWindow/run/runThreads.ts": {
       "@typescript-eslint/no-unnecessary-condition": 4,
@@ -2614,7 +2612,7 @@
     "src/components/TaskDetail/TaskDetailPanel.test.tsx": {
       "@typescript-eslint/no-unsafe-return": 1,
       "@typescript-eslint/require-await": 10,
-      "@typescript-eslint/restrict-template-expressions": 5,
+      "@typescript-eslint/restrict-template-expressions": 4,
       "max-lines": 1,
       "@typescript-eslint/unbound-method": 20,
       "@typescript-eslint/no-confusing-void-expression": 2,
@@ -2912,7 +2910,7 @@
     "src/components/WorkflowAtlas/inspector/StepInspector.tsx": {
       "@typescript-eslint/restrict-template-expressions": 1,
       "complexity": 4,
-      "@typescript-eslint/no-unnecessary-condition": 8,
+      "@typescript-eslint/no-unnecessary-condition": 5,
       "@typescript-eslint/no-confusing-void-expression": 17,
       "max-lines": 1,
       "@typescript-eslint/no-unnecessary-type-assertion": 1,
@@ -4562,9 +4560,6 @@
     "src/utils/computeExecutionRollups.test.ts": {
       "@typescript-eslint/restrict-template-expressions": 2
     },
-    "src/utils/computeExecutionRollups.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 1
-    },
     "src/utils/computeVisibleChildren.test.ts": {
       "@typescript-eslint/restrict-template-expressions": 1
     },
@@ -4638,7 +4633,7 @@
       "@typescript-eslint/no-invalid-void-type": 1,
       "@typescript-eslint/no-confusing-void-expression": 1,
       "complexity": 7,
-      "@typescript-eslint/no-unnecessary-type-assertion": 6,
+      "@typescript-eslint/no-unnecessary-type-assertion": 4,
       "max-lines": 1,
       "@typescript-eslint/no-unnecessary-condition": 17,
       "@typescript-eslint/no-redundant-type-constituents": 1,
@@ -4696,8 +4691,7 @@
       "@typescript-eslint/require-await": 1
     },
     "src/utils/openRunInChat.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/no-non-null-assertion": 2
+      "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/utils/preloadTaskDetailFont.test.ts": {
       "@typescript-eslint/no-confusing-void-expression": 1

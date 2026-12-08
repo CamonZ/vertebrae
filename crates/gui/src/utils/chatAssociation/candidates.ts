@@ -25,7 +25,7 @@ function isEligibleEntity(
   task: Task,
   generation: ReturnType<typeof getSelectedProjectScope>
 ): task is Task & { level: AssociationEntity["level"] } {
-  if (!task.level || task.archived || task.completed_at) return false;
+  if (task.archived || task.completed_at) return false;
 
   const step = task.current_step_id
     ? queryClient.getQueryData<Step>(

@@ -162,7 +162,7 @@ export function useLocalChatProjectHistory({
           (session) =>
             normalizeProjectPath(session.projectPath) === projectPath &&
             localChatSessionTaskId(session) === payload.task_id &&
-            (hidden?.has(session.id) ?? false) !== (task.completed_at !== null)
+            (hidden?.has(session.id) ?? false) !== (task.completed_at != null)
         );
         if (stale) void refresh();
       }),

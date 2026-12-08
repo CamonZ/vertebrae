@@ -69,7 +69,7 @@ function CachedRunBadge({ taskId }: { taskId: string }) {
   const activeRun = useActiveTaskRun(taskId);
   const chip = deriveRunStateChip(activeRun);
   return chip && activeRun ? (
-    <RunStateBadge chip={chip} stepName={null} startedAt={activeRun.started_at} />
+    <RunStateBadge chip={chip} stepName={null} startedAt={activeRun.started_at ?? null} />
   ) : null;
 }
 

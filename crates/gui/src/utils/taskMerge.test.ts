@@ -50,7 +50,7 @@ describe("taskMerge helpers", () => {
         id: "task-1",
         title: "Before",
         sections,
-        code_refs: codeRefs,
+        refs: codeRefs,
         dependency_ids: ["dep-1"],
         tags: ["frontend"],
       });
@@ -60,7 +60,7 @@ describe("taskMerge helpers", () => {
         description: "Updated description",
       });
       delete update.sections;
-      delete update.code_refs;
+      delete update.refs;
       delete update.dependency_ids;
       delete update.tags;
 
@@ -68,7 +68,7 @@ describe("taskMerge helpers", () => {
         ...existing,
         ...update,
         sections,
-        code_refs: codeRefs,
+        refs: codeRefs,
         dependency_ids: ["dep-1"],
         tags: ["frontend"],
       });
@@ -86,7 +86,7 @@ describe("taskMerge helpers", () => {
             done_at: null,
           },
         ],
-        code_refs: [
+        refs: [
           {
             path: "src/lib.rs",
             line_start: 1,
@@ -101,7 +101,7 @@ describe("taskMerge helpers", () => {
       const update = createMockTask({
         id: existing.id,
         sections: [],
-        code_refs: [],
+        refs: [],
         dependency_ids: [],
         tags: [],
       });
@@ -109,7 +109,7 @@ describe("taskMerge helpers", () => {
       expect(mergeTask(existing, update)).toMatchObject({
         id: existing.id,
         sections: [],
-        code_refs: [],
+        refs: [],
         dependency_ids: [],
         tags: [],
       });

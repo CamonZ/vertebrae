@@ -1,5 +1,5 @@
 use super::*;
-use crate::types::Artifact;
+use vertebrae_core::Artifact;
 
 /// List artifact files in the active project.
 #[tauri::command]
@@ -14,7 +14,6 @@ pub async fn list_project_artifacts(
         .artifacts()
         .list_artifacts()
         .await
-        .map(|artifacts| artifacts.into_iter().map(Into::into).collect())
         .map_err(Into::into)
 }
 
@@ -104,7 +103,6 @@ async fn save_chat_diagram(
         .artifacts()
         .create_artifact(input)
         .await
-        .map(Into::into)
         .map_err(Into::into)
 }
 
@@ -143,7 +141,6 @@ pub async fn list_task_artifacts(
         .artifacts()
         .list_task_artifacts(&task_id)
         .await
-        .map(|artifacts| artifacts.into_iter().map(Into::into).collect())
         .map_err(Into::into)
 }
 
@@ -243,7 +240,7 @@ async fn artifact_presentations(
 
             let converted = artifact.into_artifact();
 
-            converted.map(Into::into).map_err(Into::into)
+            converted.map_err(Into::into)
         })
         .collect()
 }

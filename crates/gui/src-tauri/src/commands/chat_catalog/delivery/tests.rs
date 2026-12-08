@@ -922,7 +922,7 @@ fn mixed_graph_waits_for_both_references(tc: TestCase) {
     let discussion = EntityKey::chat("discussion");
     let entries = [
         (
-            discussion.clone(),
+            discussion,
             linked_discussion("secondary", thread),
             vec![secondary.clone(), thread_key.clone()],
         ),

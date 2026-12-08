@@ -51,16 +51,6 @@ export interface ExecutionRollups {
   totalWallTimeMs: number;
 }
 
-/**
- * Parse a `StepExecution.cost` value (string-encoded Decimal from Sacrum)
- * into a finite number, or null when missing/unparseable.
- */
-export function parseCost(cost: string | null | undefined): number | null {
-  if (cost == null) return null;
-  const n = Number(cost);
-  return Number.isFinite(n) ? n : null;
-}
-
 function durationMs(execution: StepExecution): number {
   if (typeof execution.duration_ms === "number") return execution.duration_ms;
   if (execution.started_at && execution.completed_at) {
@@ -99,8 +89,7 @@ function cacheReadByLatestPerRun(executions: readonly StepExecution[]): number {
   }
   let sum = 0;
   for (const exec of latest.values()) {
-    if (typeof exec.cache_read_tokens === "number")
-      sum += exec.cache_read_tokens;
+    sum += exec.token_usage?.cache_read_input_tokens ?? 0;
   }
   return sum;
 }
@@ -123,7 +112,7 @@ export function costFromSessionLog(log: SessionLog): number {
 
   let type: unknown;
   try {
-    const payload: unknown = JSON.parse(log.content ?? "");
+    const payload: unknown = JSON.parse(log.content);
     if (payload && typeof payload === "object" && !Array.isArray(payload)) {
       type = (payload as { type?: unknown }).type;
     }
@@ -148,11 +137,24 @@ export function costFromSessionLogs(logs: SessionLog[] | undefined): number {
   return sum;
 }
 
+/** An execution's canonical cost, else its log bucket's fallback cost. */
+function executionCost(
+  exec: StepExecution,
+  logBucketsByExecutionId?: Readonly<Record<string, ExecutionLogBucket>>
+): number {
+  const cost = exec.cost_usd;
+  if (typeof cost === "number" && Number.isFinite(cost)) return cost;
+  const bucket: ExecutionLogBucket | undefined = exec.id
+    ? logBucketsByExecutionId?.[exec.id]
+    : undefined;
+  return bucket?.fallbackCost ?? 0;
+}
+
 /**
  * Compute rollup metrics across an execution set.
  *
  * Cost source preference:
- *   1. `StepExecution.cost` when present (canonical).
+ *   1. `StepExecution.cost_usd` when present (canonical).
  *   2. Otherwise, when a log bucket is provided, use its incrementally
  *      maintained fallback cost. Store and fetch paths populate that value
  *      before rollups run.
@@ -170,20 +172,9 @@ export function computeExecutionRollups(
   // than inflating the count once per attempt.
   const distinctRunIds = new Set<string | null>();
   for (const exec of executions) {
-    const execCost = parseCost(exec.cost);
-    if (execCost !== null) {
-      totalCost += execCost;
-    } else if (
-      logBucketsByExecutionId &&
-      exec.id &&
-      logBucketsByExecutionId[exec.id] !== undefined
-    ) {
-      totalCost += logBucketsByExecutionId[exec.id].fallbackCost;
-    }
-    if (typeof exec.input_tokens === "number")
-      rawInputTokens += exec.input_tokens;
-    if (typeof exec.output_tokens === "number")
-      outputTokens += exec.output_tokens;
+    totalCost += executionCost(exec, logBucketsByExecutionId);
+    rawInputTokens += exec.token_usage?.input_tokens ?? 0;
+    outputTokens += exec.token_usage?.output_tokens ?? 0;
     totalWallTimeMs += durationMs(exec);
     distinctRunIds.add(exec.task_run_id ?? null);
   }

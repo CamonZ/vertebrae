@@ -22,9 +22,9 @@ interface CodeRefFormData {
 /**
  * Format line range for display
  */
-function formatLineRange(lineStart: number | null, lineEnd: number | null): string {
-  if (lineStart === null) return '';
-  if (lineEnd === null || lineEnd === lineStart) return `L${lineStart}`;
+function formatLineRange(lineStart?: number | null, lineEnd?: number | null): string {
+  if (lineStart == null) return '';
+  if (lineEnd == null || lineEnd === lineStart) return `L${lineStart}`;
   return `L${lineStart}-${lineEnd}`;
 }
 

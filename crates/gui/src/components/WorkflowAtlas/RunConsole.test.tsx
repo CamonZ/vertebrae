@@ -97,7 +97,7 @@ function makeTask(id: string, run: TaskRun | null, title: string): Task {
     parent_id: null,
     dependency_ids: [],
     sections: [],
-    code_refs: [],
+    refs: [],
     created_at: null,
     updated_at: null,
     started_at: null,

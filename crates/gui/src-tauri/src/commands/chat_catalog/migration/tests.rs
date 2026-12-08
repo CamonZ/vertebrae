@@ -221,7 +221,7 @@ fn reconciliation_refuses_missing_stale_changed_and_pending_records() {
     let entry = Entry {
         id: EntityKey::chat("chat"),
         revision: 2,
-        payload: payload.clone(),
+        payload: payload,
     };
     let snapshot = BTreeMap::from([(EntityKey::chat("chat"), entry.clone())]);
 

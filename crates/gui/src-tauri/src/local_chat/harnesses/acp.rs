@@ -163,7 +163,7 @@ impl ChatSession {
                     model: settings.model_id,
                     reasoning_effort: settings.reasoning_effort,
                     speed_tier,
-                    permission_mode: settings.permission_mode.map(Into::into),
+                    permission_mode: settings.permission_mode,
                 },
             })
             .await
@@ -557,7 +557,7 @@ fn discovered_info(
         config
             .permission_modes()
             .map(|(mode, choice)| LocalChatPermissionModeOption {
-                id: mode.into(),
+                id: mode,
                 label: choice.name.clone(),
                 is_default: config.current("mode") == Some(&choice.value),
             })

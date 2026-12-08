@@ -91,44 +91,98 @@ fn try_deserialize<T: serde::de::DeserializeOwned>(
     }
 }
 
-/// Derive `started_at`/`completed_at` for a step execution WS payload.
-///
-/// Sacrum's `step_executions` table has no timing columns — the channel
-/// payload carries `inserted_at`/`updated_at` instead. Mirror the REST
-/// path (`sacrum-client::execution_service::response_to_execution`):
-/// `started_at := inserted_at`, and `completed_at := updated_at` once the
-/// status is terminal (`completed`/`failed`). Fields already present and
-/// non-empty are left untouched.
-fn normalize_step_execution_payload(payload: &serde_json::Value) -> serde_json::Value {
-    let mut normalized = payload.clone();
-    let Some(obj) = normalized.as_object_mut() else {
-        return normalized;
-    };
-
-    let is_blank = |value: Option<&serde_json::Value>| match value {
-        None => true,
-        Some(serde_json::Value::Null) => true,
-        Some(serde_json::Value::String(s)) => s.is_empty(),
-        Some(_) => false,
-    };
-
-    if is_blank(obj.get("started_at")) {
-        if let Some(inserted_at) = obj.get("inserted_at").cloned() {
-            obj.insert("started_at".to_string(), inserted_at);
+/// Decode a Sacrum channel payload through its sacrum-client wire type and
+/// convert it to the core model. Channel payloads share the GraphQL response
+/// shape, so the REST conversion applies unchanged.
+fn decode_wire<W, T, E>(
+    payload: &serde_json::Value,
+    type_name: &str,
+    convert: impl FnOnce(&W) -> Result<T, E>,
+) -> Option<T>
+where
+    W: serde::de::DeserializeOwned,
+    E: std::fmt::Display,
+{
+    let wire = try_deserialize::<W>(payload, type_name)?;
+    match convert(&wire) {
+        Ok(value) => Some(value),
+        Err(e) => {
+            log::warn!("[WebSocket] Failed to convert {type_name} payload: {e}");
+            None
         }
     }
+}
 
-    let is_terminal = matches!(
-        obj.get("status").and_then(|v| v.as_str()),
-        Some("completed") | Some("failed")
-    );
-    if is_terminal && is_blank(obj.get("completed_at")) {
-        if let Some(updated_at) = obj.get("updated_at").cloned() {
-            obj.insert("completed_at".to_string(), updated_at);
-        }
-    }
+fn task_from_payload(payload: &serde_json::Value) -> Option<vertebrae_core::Task> {
+    decode_wire(
+        payload,
+        "Task",
+        |task: &vertebrae_sacrum_client::TaskResponse| {
+            vertebrae_sacrum_client::SacrumTaskService::response_to_task_with_lookups(
+                task, None, None, None,
+            )
+        },
+    )
+}
 
-    normalized
+fn workflow_from_payload(payload: &serde_json::Value) -> Option<vertebrae_core::Workflow> {
+    decode_wire(
+        payload,
+        "Workflow",
+        |workflow: &vertebrae_sacrum_client::WorkflowResponse| {
+            Ok::<_, std::convert::Infallible>(
+                vertebrae_sacrum_client::SacrumWorkflowService::response_to_workflow(workflow),
+            )
+        },
+    )
+}
+
+fn step_from_payload(payload: &serde_json::Value) -> Option<vertebrae_core::Step> {
+    decode_wire(
+        payload,
+        "Step",
+        vertebrae_sacrum_client::SacrumStepService::response_to_step,
+    )
+}
+
+/// Status-only execution events carry just `id`, `task_run_id` and `status`,
+/// so they decode to `None`.
+fn step_execution_from_payload(
+    payload: &serde_json::Value,
+) -> Option<vertebrae_core::StepExecution> {
+    decode_wire(
+        &with_channel_draft(payload),
+        "StepExecution",
+        vertebrae_sacrum_client::SacrumExecutionService::response_to_execution,
+    )
+}
+
+/// The channel carries a draft as its raw `values` map (`{}` when unset) and
+/// `draft_updated_at`, where GraphQL carries the draft view. Reshape it into
+/// that view so the response decodes. `missing`, `invalid` and `complete` are
+/// Sacrum's to decide and are not on the channel: the GUI reads the full
+/// draft again whenever `updated_at` moves, so `complete` stays `false` here.
+fn with_channel_draft(payload: &serde_json::Value) -> serde_json::Value {
+    let mut payload = payload.clone();
+    let Some(row) = payload.as_object_mut() else {
+        return payload;
+    };
+    let values = row.remove("draft");
+    let draft = row
+        .remove("draft_updated_at")
+        .filter(|updated_at| !updated_at.is_null())
+        .map(|updated_at| {
+            serde_json::json!({
+                "execution_id": row.get("id").cloned().unwrap_or_default(),
+                "values": values
+                    .filter(serde_json::Value::is_object)
+                    .unwrap_or_else(|| serde_json::json!({})),
+                "complete": false,
+                "updated_at": updated_at,
+            })
+        });
+    row.insert("draft".into(), draft.unwrap_or_default());
+    payload
 }
 
 /// Default heartbeat interval (30 seconds as per Phoenix protocol)
@@ -832,7 +886,7 @@ impl SacrumSocket {
             "notification_deleted" => NotificationChangeType::Deleted,
             _ => return Err(format!("Unhandled notification event: {event}")),
         };
-        let notification = serde_json::from_value::<types::Notification>(payload.clone())
+        let notification = serde_json::from_value::<vertebrae_core::Notification>(payload.clone())
             .map_err(|e| format!("Invalid {event} payload: {e}"))?;
         Ok(NotificationChangedEvent {
             scope,
@@ -1096,14 +1150,7 @@ impl SacrumSocket {
         };
 
         let task = if !matches!(change_type, TaskChangeType::Deleted) {
-            let result = serde_json::from_value::<types::Task>(payload.clone());
-            match result {
-                Ok(t) => Some(t),
-                Err(e) => {
-                    log::warn!("[WebSocket] Failed to deserialize Task from payload: {}", e);
-                    None
-                }
-            }
+            task_from_payload(payload)
         } else {
             None
         };
@@ -1118,16 +1165,16 @@ impl SacrumSocket {
             .map(|s| s.to_string());
         let level = payload
             .get("level")
-            .and_then(|v| serde_json::from_value::<types::TaskLevel>(v.clone()).ok());
+            .and_then(|v| serde_json::from_value::<vertebrae_core::Level>(v.clone()).ok());
         let archived = payload.get("archived").and_then(|v| v.as_bool());
         let previous = payload
             .get("previous")
             .and_then(|value| value.as_object())
             .map(|previous| TaskPreviousBucketIdentity {
                 archived: previous.get("archived").and_then(|value| value.as_bool()),
-                level: previous
-                    .get("level")
-                    .map(|value| serde_json::from_value::<types::TaskLevel>(value.clone()).ok()),
+                level: previous.get("level").map(|value| {
+                    serde_json::from_value::<vertebrae_core::Level>(value.clone()).ok()
+                }),
                 current_step_id: previous
                     .get("current_step_id")
                     .map(|value| value.as_str().map(ToString::to_string)),
@@ -1183,17 +1230,7 @@ impl SacrumSocket {
         };
 
         let workflow = if !matches!(change_type, WorkflowChangeType::Deleted) {
-            let result = serde_json::from_value::<types::Workflow>(payload.clone());
-            match result {
-                Ok(w) => Some(w),
-                Err(e) => {
-                    log::warn!(
-                        "[WebSocket] Failed to deserialize Workflow from payload: {}",
-                        e
-                    );
-                    None
-                }
-            }
+            workflow_from_payload(payload)
         } else {
             None
         };
@@ -1245,14 +1282,7 @@ impl SacrumSocket {
         };
 
         let step = if !matches!(change_type, StepChangeType::Deleted) {
-            let result = serde_json::from_value::<types::Step>(payload.clone());
-            match result {
-                Ok(s) => Some(s),
-                Err(e) => {
-                    log::warn!("[WebSocket] Failed to deserialize Step from payload: {}", e);
-                    None
-                }
-            }
+            step_from_payload(payload)
         } else {
             None
         };
@@ -1308,7 +1338,7 @@ impl SacrumSocket {
         let session = match payload.get("session") {
             None | Some(serde_json::Value::Null) => None,
             Some(value) => Some(
-                serde_json::from_value::<types::SessionDirective>(value.clone())
+                serde_json::from_value::<vertebrae_core::SessionDirective>(value.clone())
                     .map_err(|e| format!("Invalid session in step transition payload: {}", e))?,
             ),
         };
@@ -1423,8 +1453,7 @@ impl SacrumSocket {
             .unwrap_or("")
             .to_string();
 
-        let normalized = normalize_step_execution_payload(payload);
-        let execution = try_deserialize::<types::StepExecution>(&normalized, "StepExecution");
+        let execution = step_execution_from_payload(payload);
 
         let task_run_id = payload
             .get("task_run_id")
@@ -1492,7 +1521,7 @@ impl SacrumSocket {
         event: &str,
         payload: &serde_json::Value,
     ) -> Result<TaskRunChangedEvent, String> {
-        let task_run = serde_json::from_value::<types::TaskRun>(payload.clone())
+        let task_run = serde_json::from_value::<vertebrae_core::TaskRun>(payload.clone())
             .map_err(|e| format!("Failed to parse TaskRun payload: {e}"))?;
         let change_type = match event {
             "task_run_created" => TaskRunChangeType::Created,
@@ -1500,13 +1529,15 @@ impl SacrumSocket {
         };
         let run_controls = match payload.get("run_controls") {
             Some(value) if value.is_null() => TaskRunControlsPayload::Deleted,
-            Some(value) => match serde_json::from_value::<types::TaskRunControls>(value.clone()) {
-                Ok(controls) => TaskRunControlsPayload::Present(Box::new(controls)),
-                Err(error) => {
-                    log::warn!("[WebSocket] Malformed TaskRunControls payload: {error}");
-                    TaskRunControlsPayload::Malformed
+            Some(value) => {
+                match serde_json::from_value::<vertebrae_core::TaskRunControls>(value.clone()) {
+                    Ok(controls) => TaskRunControlsPayload::Present(Box::new(controls)),
+                    Err(error) => {
+                        log::warn!("[WebSocket] Malformed TaskRunControls payload: {error}");
+                        TaskRunControlsPayload::Malformed
+                    }
                 }
-            },
+            }
             None => {
                 log::warn!("[WebSocket] Missing run_controls in task run payload");
                 TaskRunControlsPayload::Malformed
@@ -1588,14 +1619,14 @@ impl SacrumSocket {
             .get("status")
             .cloned()
             .ok_or("Missing status in task_run_step_changed payload")?;
-        let status: types::TaskRunStatus = serde_json::from_value(status_value)
+        let status: vertebrae_core::TaskRunStatus = serde_json::from_value(status_value)
             .map_err(|e| format!("Failed to parse task run status: {}", e))?;
 
         let level_value = payload
             .get("level")
             .cloned()
             .ok_or("Missing level in task_run_step_changed payload")?;
-        let level: types::TaskLevel = serde_json::from_value(level_value)
+        let level: vertebrae_core::Level = serde_json::from_value(level_value)
             .map_err(|e| format!("Failed to parse level: {}", e))?;
 
         let event = TaskRunStepChangedEvent {
@@ -1663,7 +1694,7 @@ impl SacrumSocket {
             .get("level")
             .cloned()
             .ok_or("Missing level in task_step_changed payload")?;
-        let level: types::TaskLevel = serde_json::from_value(level_value)
+        let level: vertebrae_core::Level = serde_json::from_value(level_value)
             .map_err(|e| format!("Failed to parse level: {}", e))?;
 
         let event = TaskStepChangedEvent {
@@ -1703,7 +1734,7 @@ impl SacrumSocket {
             .unwrap_or("")
             .to_string();
 
-        let session_log = try_deserialize::<types::SessionLog>(payload, "SessionLog");
+        let session_log = try_deserialize::<vertebrae_core::SessionLog>(payload, "SessionLog");
 
         match event_name {
             "session_log_created" => {
@@ -1768,7 +1799,7 @@ impl SacrumSocket {
         };
 
         let section = if !matches!(change_type, SectionChangeType::Deleted) {
-            try_deserialize::<types::Section>(payload, "Section")
+            try_deserialize::<vertebrae_core::Section>(payload, "Section")
         } else {
             None
         };
@@ -2184,10 +2215,13 @@ mod tests {
 
     // ===== WS Payload Deserialization Tests =====
 
-    /// A sacrum step_execution_status_changed payload should hydrate the full
-    /// StepExecution including config, output, context, transition_result,
-    /// model, model_provider, tokens, cost, duration_ms, handoff, and
-    /// session_id without dropping any fields on the way to the frontend.
+    fn utc(value: &str) -> chrono::DateTime<chrono::Utc> {
+        value.parse().expect("RFC 3339 timestamp")
+    }
+
+    /// A Sacrum step_execution payload hydrates the full core StepExecution:
+    /// config by step type, output, context, transition_result, model,
+    /// provider, token usage, decimal-string cost, duration and handoff.
     #[test]
     fn step_execution_ws_payload_preserves_full_field_set() {
         let payload = serde_json::json!({
@@ -2195,69 +2229,92 @@ mod tests {
             "task_id": "task-1",
             "workflow_id": "wf-1",
             "step_name": "review",
-            "started_at": "2024-01-01T00:00:00Z",
-            "completed_at": "2024-01-01T00:00:09Z",
             "status": "completed",
             "step_type": "llm_inference",
             "config": {"version": 1, "prompt": "ws prompt"},
             "output": "ws output",
-            "context": "{\"src\":\"ws\"}",
+            "context": {"src": "ws"},
             "transition_result": "approved",
             "model": "claude-opus",
             "model_provider": "anthropic",
-            "input_tokens": 200u32,
-            "output_tokens": 80u32,
+            "input_tokens": 200,
+            "output_tokens": 80,
             "cost": "0.0042",
-            "duration_ms": 9001u32,
-            "handoff": "{\"to\":\"next-step\"}",
-            "session_id": "ws-session-1",
+            "duration_ms": 9001,
+            "handoff": {"to": "next-step"},
+            "session_cache_read_input_tokens": 5000,
+            "draft": {},
+            "draft_updated_at": null,
+            "native_session_id": "native-1",
+            "inserted_at": "2024-01-01T00:00:00Z",
+            "updated_at": "2024-01-01T00:00:09Z",
         });
 
-        let exec = try_deserialize::<types::StepExecution>(&payload, "StepExecution")
-            .expect("WS payload must deserialize into StepExecution");
+        let exec = step_execution_from_payload(&payload)
+            .expect("WS payload must decode into StepExecution");
 
         assert_eq!(exec.id.as_deref(), Some("exec-ws-1"));
-        let Some(types::StepConfig::LlmInference(config)) = &exec.config else {
+        let Some(vertebrae_core::StepConfig::LlmInference(config)) = &exec.config else {
             panic!("expected llm_inference config");
         };
         assert_eq!(config.prompt.as_deref(), Some("ws prompt"));
         assert_eq!(exec.output.as_deref(), Some("ws output"));
         assert_eq!(exec.context.as_deref(), Some("{\"src\":\"ws\"}"));
         assert_eq!(exec.transition_result.as_deref(), Some("approved"));
-        assert_eq!(exec.model.as_deref(), Some("claude-opus"));
+        assert_eq!(exec.model_used.as_deref(), Some("claude-opus"));
         assert_eq!(exec.model_provider.as_deref(), Some("anthropic"));
-        assert_eq!(exec.input_tokens, Some(200));
-        assert_eq!(exec.output_tokens, Some(80));
-        assert_eq!(exec.cost.as_deref(), Some("0.0042"));
+        let usage = exec.token_usage.as_ref().expect("token usage");
+        assert_eq!(usage.input_tokens, 200);
+        assert_eq!(usage.output_tokens, 80);
+        assert_eq!(exec.cost_usd, Some(0.0042));
         assert_eq!(exec.duration_ms, Some(9001));
         assert_eq!(exec.handoff.as_deref(), Some("{\"to\":\"next-step\"}"));
-        assert_eq!(exec.session_id.as_deref(), Some("ws-session-1"));
+        assert_eq!(usage.cache_read_input_tokens, Some(5000));
+        assert!(exec.draft.is_none(), "an unchanged draft is no draft");
     }
 
-    /// Minimal payload (only the historical timeline fields) must still
-    /// deserialize successfully — the new fields are all optional.
+    /// A gate draft update carries the raw answers and when they changed;
+    /// the GUI keys its draft read on `updated_at`.
     #[test]
-    fn step_execution_ws_payload_minimal_still_deserializes() {
+    fn step_execution_ws_payload_carries_a_human_input_draft_update() {
         let payload = serde_json::json!({
-            "id": "exec-min",
+            "id": "exec-gate-1",
             "task_id": "task-1",
+            "task_run_id": "run-1",
             "workflow_id": "wf-1",
-            "step_name": "todo",
-            "started_at": "2024-01-01T00:00:00Z",
-            "status": "in_progress",
+            "step_name": "approve",
+            "step_type": "human_input",
+            "status": "started",
+            "config": null,
+            "draft": {"approved": true},
+            "draft_updated_at": "2026-10-19T12:00:03Z",
+            "inserted_at": "2026-10-19T12:00:00Z",
+            "updated_at": "2026-10-19T12:00:03Z",
         });
 
-        let exec = try_deserialize::<types::StepExecution>(&payload, "StepExecution")
-            .expect("minimal WS payload must deserialize");
-        assert_eq!(exec.id.as_deref(), Some("exec-min"));
-        assert!(exec.config.is_none());
-        assert!(exec.handoff.is_none());
-        assert!(exec.session_id.is_none());
+        let exec = step_execution_from_payload(&payload).expect("draft update must decode");
+
+        let draft = exec.draft.expect("a changed draft is carried");
+        assert_eq!(draft.execution_id, "exec-gate-1");
+        assert_eq!(draft.values.get("approved"), Some(&serde_json::json!(true)));
+        assert!(!draft.complete);
+        assert_eq!(draft.updated_at, Some(utc("2026-10-19T12:00:03Z")));
     }
 
-    /// Sacrum-shaped payload: no `started_at`/`completed_at`, only row
-    /// timestamps. A freshly created execution must derive `started_at`
-    /// from `inserted_at` and leave `completed_at` unset.
+    /// Status-only execution events carry no execution row.
+    #[test]
+    fn step_execution_status_projection_decodes_to_none() {
+        let payload = serde_json::json!({
+            "id": "exec-status",
+            "task_run_id": "run-1",
+            "status": "completed",
+        });
+
+        assert!(step_execution_from_payload(&payload).is_none());
+    }
+
+    /// Sacrum rows carry only `inserted_at`/`updated_at`: a fresh execution
+    /// starts at `inserted_at` and has no `completed_at`.
     #[test]
     fn step_execution_payload_derives_started_at_from_inserted_at() {
         let payload = serde_json::json!({
@@ -2270,16 +2327,15 @@ mod tests {
             "updated_at": "2026-05-09T10:00:00Z",
         });
 
-        let normalized = normalize_step_execution_payload(&payload);
-        let exec = try_deserialize::<types::StepExecution>(&normalized, "StepExecution")
-            .expect("created payload must deserialize");
+        let exec = step_execution_from_payload(&payload).expect("created payload must decode");
 
-        assert_eq!(exec.status, types::ExecutionStatus::InProgress);
-        assert_eq!(exec.started_at, "2026-05-09T10:00:00Z");
+        assert_eq!(exec.status, vertebrae_core::ExecutionStatus::InProgress);
+        assert_eq!(exec.started_at, utc("2026-05-09T10:00:00Z"));
         assert!(exec.completed_at.is_none());
+        assert!(exec.config.is_none());
     }
 
-    /// Terminal payload must derive `completed_at` from `updated_at`.
+    /// A terminal execution completes at `updated_at`.
     #[test]
     fn step_execution_payload_derives_completed_at_when_terminal() {
         let payload = serde_json::json!({
@@ -2292,17 +2348,14 @@ mod tests {
             "updated_at": "2026-05-09T10:05:00Z",
         });
 
-        let normalized = normalize_step_execution_payload(&payload);
-        let exec = try_deserialize::<types::StepExecution>(&normalized, "StepExecution")
-            .expect("terminal payload must deserialize");
+        let exec = step_execution_from_payload(&payload).expect("terminal payload must decode");
 
-        assert_eq!(exec.status, types::ExecutionStatus::Completed);
-        assert_eq!(exec.started_at, "2026-05-09T10:00:00Z");
-        assert_eq!(exec.completed_at.as_deref(), Some("2026-05-09T10:05:00Z"));
+        assert_eq!(exec.status, vertebrae_core::ExecutionStatus::Completed);
+        assert_eq!(exec.started_at, utc("2026-05-09T10:00:00Z"));
+        assert_eq!(exec.completed_at, Some(utc("2026-05-09T10:05:00Z")));
     }
 
-    /// Non-terminal updates (e.g. `waiting`) must NOT set `completed_at`,
-    /// matching `ExecutionStatus::is_terminal` on the REST path.
+    /// Non-terminal updates (e.g. `waiting`) leave `completed_at` unset.
     #[test]
     fn step_execution_payload_keeps_completed_at_unset_when_not_terminal() {
         let payload = serde_json::json!({
@@ -2315,36 +2368,105 @@ mod tests {
             "updated_at": "2026-05-09T10:03:00Z",
         });
 
-        let normalized = normalize_step_execution_payload(&payload);
-        let exec = try_deserialize::<types::StepExecution>(&normalized, "StepExecution")
-            .expect("waiting payload must deserialize");
+        let exec = step_execution_from_payload(&payload).expect("waiting payload must decode");
 
-        assert_eq!(exec.status, types::ExecutionStatus::InProgress);
-        assert_eq!(exec.started_at, "2026-05-09T10:00:00Z");
+        assert_eq!(exec.status, vertebrae_core::ExecutionStatus::InProgress);
+        assert_eq!(exec.started_at, utc("2026-05-09T10:00:00Z"));
         assert!(exec.completed_at.is_none());
     }
 
-    /// Explicit timing fields win over row timestamps when both are present.
     #[test]
-    fn step_execution_payload_prefers_explicit_timing_fields() {
+    fn task_ws_payload_decodes_into_core_task() {
         let payload = serde_json::json!({
-            "id": "exec-live-4",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
-            "step_name": "review",
-            "status": "completed",
-            "started_at": "2026-05-09T09:59:00Z",
-            "completed_at": "2026-05-09T10:04:00Z",
-            "inserted_at": "2026-05-09T10:00:00Z",
-            "updated_at": "2026-05-09T10:05:00Z",
+            "schema_version": 1,
+            "id": "abc12345-0000-4000-8000-000000000001",
+            "number": 7,
+            "title": "Implement feature X",
+            "description": "A task from Sacrum WS",
+            "level": "ticket",
+            "priority": "high",
+            "tags": ["rust", "gui"],
+            "workflow_id": "wf-001",
+            "current_step_id": "step-001",
+            "archived": false,
+            "parent_id": null,
+            "inserted_at": "2026-03-15T10:00:00.000000Z",
+            "updated_at": "2026-03-15T11:00:00.000000Z",
+            "started_at": "2026-03-15T10:30:00.000000Z",
+            "completed_at": null,
+            "project_id": "proj-001",
+            "run_controls": {"runnable": true, "stoppable": false}
         });
 
-        let normalized = normalize_step_execution_payload(&payload);
-        let exec = try_deserialize::<types::StepExecution>(&normalized, "StepExecution")
-            .expect("payload with explicit timing must deserialize");
+        let task = task_from_payload(&payload).expect("task payload must decode");
+        assert_eq!(task.id, "abc12345-0000-4000-8000-000000000001");
+        assert_eq!(task.level, vertebrae_core::Level::Ticket);
+        assert_eq!(task.priority, Some(vertebrae_core::Priority::High));
+        assert_eq!(task.tags, vec!["rust", "gui"]);
+        assert_eq!(task.created_at, Some(utc("2026-03-15T10:00:00Z")));
+        assert!(task.run_controls.expect("run controls").runnable);
+        assert!(task.sections.is_empty());
+    }
 
-        assert_eq!(exec.started_at, "2026-05-09T09:59:00Z");
-        assert_eq!(exec.completed_at.as_deref(), Some("2026-05-09T10:04:00Z"));
+    #[test]
+    fn workflow_ws_payload_accepts_non_string_metadata() {
+        // Shape of Sacrum's workflow_updated CDC payload.
+        let payload = serde_json::json!({
+            "id": "87eca190-3c79-4415-b17d-8eddad8a51e7",
+            "name": "Workflow",
+            "description": null,
+            "metadata": {"n": 1, "s": "x"},
+            "schema_version": 1,
+            "inserted_at": "2026-11-16T20:10:58.842115Z",
+            "updated_at": "2026-11-16T20:10:58.856669Z",
+            "project_id": "b52fe944-f4e6-48a0-88b4-7180eb6b1d00",
+            "display_order": 2,
+            "is_default": false,
+            "initial_step_id": "step-1",
+            "kanban_column": null,
+            "factory_name": "Factory"
+        });
+
+        let workflow = workflow_from_payload(&payload).expect("workflow payload must decode");
+        assert_eq!(workflow.order, 2);
+        assert_eq!(workflow.initial_step.as_deref(), Some("step-1"));
+        assert_eq!(workflow.metadata.get("s").map(String::as_str), Some("x"));
+        assert_eq!(workflow.factory_name.as_deref(), Some("Factory"));
+    }
+
+    #[test]
+    fn step_ws_payload_decodes_config_by_step_type() {
+        let step = step_from_payload(&serde_json::json!({
+            "id": "step-1",
+            "name": "Wait",
+            "workflow_id": "wf-1",
+            "step_type": "wait_children",
+            "harness": "codex",
+            "config": {"__type__": "wait_children", "version": 1, "output_schema": {"type": "object"}},
+            "step_order": 3,
+            "inserted_at": "2026-01-01T00:00:00Z"
+        }))
+        .expect("step payload must decode");
+        assert_eq!(step.step_type, vertebrae_core::StepType::WaitChildren);
+        assert_eq!(step.harness, Some(vertebrae_core::StepHarness::Codex));
+        assert_eq!(step.order, 3);
+        let Some(vertebrae_core::StepConfig::WaitChildren(config)) = step.config else {
+            panic!("expected wait_children config");
+        };
+        assert_eq!(
+            config.output_schema,
+            Some(serde_json::json!({"type": "object"}))
+        );
+
+        let step = step_from_payload(&serde_json::json!({
+            "id": "step-3",
+            "name": "Done",
+            "workflow_id": "wf-1",
+            "step_type": "finish",
+            "config": null
+        }))
+        .expect("finish payload must decode");
+        assert!(step.config.is_none());
     }
 
     #[test]
@@ -2400,12 +2522,12 @@ mod tests {
         assert_eq!(event.task_run_id, "run-ws-1");
         assert_eq!(event.task_id, "task-1");
         assert!(matches!(event.change_type, TaskRunChangeType::Updated));
-        assert_eq!(event.status, types::TaskRunStatus::Executing);
+        assert_eq!(event.status, vertebrae_core::TaskRunStatus::Executing);
 
         let task_run = event.task_run.expect("full TaskRun should hydrate");
         assert_eq!(task_run.id, "run-ws-1");
         assert_eq!(task_run.latest_step_execution_id.as_deref(), Some("exec-1"));
-        assert_eq!(task_run.status, types::TaskRunStatus::Executing);
+        assert_eq!(task_run.status, vertebrae_core::TaskRunStatus::Executing);
 
         let TaskRunControlsPayload::Present(controls) = event.run_controls else {
             panic!("run_controls should be copied from the channel payload");
@@ -2441,7 +2563,7 @@ mod tests {
         .expect("task_run_created payload should build a Tauri event");
 
         assert_eq!(event.task_run_id, "run-ws-null-controls");
-        assert_eq!(event.status, types::TaskRunStatus::Completed);
+        assert_eq!(event.status, vertebrae_core::TaskRunStatus::Completed);
         assert!(matches!(event.change_type, TaskRunChangeType::Created));
         assert!(event.task_run.is_some());
         assert!(matches!(
@@ -2493,7 +2615,7 @@ mod tests {
         .expect("a valid boundary must survive missing controls");
         let run = event.task_run.expect("terminal run projection");
         assert_eq!(run.id, "run-ws-missing-controls");
-        assert_eq!(run.status, types::TaskRunStatus::Stopped);
+        assert_eq!(run.status, vertebrae_core::TaskRunStatus::Stopped);
         assert!(run.ended_at.is_some());
         assert_eq!(run.outcome_kind.as_deref(), Some("run_boundary"));
         assert!(matches!(
@@ -3237,13 +3359,13 @@ mod tests {
             assert_eq!(event.notification.message, message);
             assert_eq!(
                 event.notification.severity,
-                types::NotificationSeverity::Success
+                vertebrae_core::NotificationSeverity::Success
             );
             assert_eq!(
                 event.notification.inserted_at,
-                "2026-10-14T20:37:02.698001Z"
+                utc("2026-10-14T20:37:02.698001Z")
             );
-            assert_eq!(event.notification.read_at.as_deref(), read_at);
+            assert_eq!(event.notification.read_at, read_at.map(utc));
         }
     }
 
@@ -4128,7 +4250,7 @@ mod tests {
         assert_eq!(event.task_run_id, "run-ws-1");
         assert_eq!(event.task_id, "task-1");
         assert!(matches!(event.change_type, TaskRunChangeType::Updated));
-        assert_eq!(event.status, types::TaskRunStatus::Executing);
+        assert_eq!(event.status, vertebrae_core::TaskRunStatus::Executing);
         assert_eq!(
             match event.run_controls {
                 TaskRunControlsPayload::Present(controls) => controls.active_run.map(|run| run.id),

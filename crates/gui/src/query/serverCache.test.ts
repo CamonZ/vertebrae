@@ -7,7 +7,7 @@ import type {
   TaskRunTrace,
   TaskFilterOptions,
   WorkflowWithTasks,
-  WorkflowTransition,
+  WorkflowTransitionDetails,
 } from "../bindings";
 import {
   createMockStepExecution,
@@ -373,7 +373,7 @@ describe("server cache helpers", () => {
           done_at: null,
         },
       ],
-      code_refs: [
+      refs: [
         {
           path: "src/main.rs",
           line_start: 1,
@@ -390,7 +390,7 @@ describe("server cache helpers", () => {
       step_name: "todo",
     });
     delete update.sections;
-    delete update.code_refs;
+    delete update.refs;
 
     queryClient.setQueryData(
       queryKeys.tasks.detail(generation, existingTask.id),
@@ -407,7 +407,7 @@ describe("server cache helpers", () => {
       ...existingTask,
       ...update,
       sections: existingTask.sections,
-      code_refs: existingTask.code_refs,
+      refs: existingTask.refs,
     });
   });
 
@@ -690,13 +690,13 @@ describe("server cache helpers", () => {
     ).toEqual([otherWorkflow]);
   });
 
-  it("scopes Step and WorkflowTransition cache writes by generation", () => {
+  it("scopes Step and WorkflowTransitionDetails cache writes by generation", () => {
     const generation = { connection_id: "account", project_id: "first" };
     const step = {
       ...createMockStep({ id: "step-1", workflow_id: "workflow-1" }),
       name: "Canonical step",
     } as Step;
-    const transition: WorkflowTransition = {
+    const transition: WorkflowTransitionDetails = {
       id: "transition-1",
       from_workflow_id: "workflow-1",
       from_workflow_name: "Workflow 1",

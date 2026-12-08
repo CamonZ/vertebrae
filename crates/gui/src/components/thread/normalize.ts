@@ -848,7 +848,7 @@ function eventsToTurns(
 
   // Resolve the per-execution speaker/model from the (first) session_start.
   let speaker: string | undefined;
-  let model: string | undefined = exec.model ?? undefined;
+  let model: string | undefined = exec.model_used ?? undefined;
   for (const ev of events) {
     if (ev.kind === "session_start") {
       model = model ?? ev.model;

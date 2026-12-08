@@ -398,11 +398,11 @@ describe("ChatComposer", () => {
     expect(picker).toBeInTheDocument();
     expect(dropdownOptionValues(picker)).toEqual([
       "default",
-      "accept_edits",
+      "acceptEdits",
       "plan",
       "auto",
-      "dont_ask",
-      "bypass_permissions",
+      "dontAsk",
+      "bypassPermissions",
     ]);
   });
 
@@ -451,7 +451,7 @@ describe("ChatComposer", () => {
     ).toEqual([
       ["Ask for approval", "default"],
       ["Approve for me", "auto"],
-      ["Full access", "bypass_permissions"],
+      ["Full access", "bypassPermissions"],
     ]);
   });
 

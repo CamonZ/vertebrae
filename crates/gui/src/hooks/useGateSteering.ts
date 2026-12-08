@@ -16,6 +16,7 @@ import {
   type GateSteeringTier,
 } from "../utils/gateDraft";
 import { sendGateHiddenTurn } from "./useGateChat";
+import { useGateFields } from "./useGateFields";
 
 export interface GateSteering {
   tier: GateSteeringTier;
@@ -67,9 +68,10 @@ export function useGateSteering(
     () => stalledUserTurns(messages ?? [], baseline, busy),
     [baseline, busy, messages]
   );
+  const fields = useGateFields(gate.output_schema);
   const remaining = useMemo(
-    () => remainingFields(gate.fields ?? [], draft),
-    [draft, gate.fields]
+    () => remainingFields(fields, draft),
+    [draft, fields]
   );
   const tier =
     draft && remaining.length > 0

@@ -4,7 +4,7 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import type { TaskLevel } from "../../bindings";
+import type { Level } from "../../bindings";
 import { levelTextColor } from "./TaskLevelLabel";
 
 export type EntityIdKind =
@@ -23,12 +23,12 @@ interface BaseEntityIdProps {
   testId?: string;
   emptyValue?: string;
   copyable?: boolean;
-  level?: TaskLevel | null;
+  level?: Level | null;
 }
 
 function taskLevelColor(
   kind: EntityIdKind | undefined,
-  level: TaskLevel | null | undefined
+  level: Level | null | undefined
 ): string | undefined {
   if (kind !== "task" || level == null) return undefined;
   return levelTextColor(level);

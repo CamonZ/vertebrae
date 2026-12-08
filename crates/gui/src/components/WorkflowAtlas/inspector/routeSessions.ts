@@ -159,7 +159,7 @@ export function transitionSessionEntriesFor(
         label: "transition",
         targetStepId: target,
         targetWorkflowId: null,
-        session: { mode: session.mode, stepId: session.step_id },
+        session: { mode: session.mode, stepId: session.step_id ?? null },
       };
       if (target === stepId) {
         entries.push({
@@ -200,7 +200,7 @@ export function childSessionEntriesFor(
               label: "children",
               targetStepId: null,
               targetWorkflowId: null,
-              session: { mode: session.mode, stepId: session.step_id },
+              session: { mode: session.mode, stepId: session.step_id ?? null },
             },
             role: "source" as const,
           },

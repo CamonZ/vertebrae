@@ -6,6 +6,7 @@ import type {
   LocalChatProviderInfo,
   PermissionMode,
 } from "../bindings";
+import { parsePermissionMode } from "./permissionMode";
 
 export const LOCAL_CHAT_DEFAULTS_STORAGE_KEY =
   "vertebrae.local-chat-provider-defaults.v2";
@@ -60,27 +61,12 @@ interface LocalChatDefaultsState {
 }
 
 const HARNESS_KINDS: LocalChatHarnessKind[] = ["claude", "codex", "acp"];
-const PERMISSION_MODES: PermissionMode[] = [
-  "accept_edits",
-  "auto",
-  "bypass_permissions",
-  "default",
-  "dont_ask",
-  "plan",
-];
 const SPEED_TIERS = ["default", "fast"] as const;
 
 function isHarnessKind(value: unknown): value is LocalChatHarnessKind {
   return (
     typeof value === "string" &&
     HARNESS_KINDS.includes(value as LocalChatHarnessKind)
-  );
-}
-
-function isPermissionMode(value: unknown): value is PermissionMode {
-  return (
-    typeof value === "string" &&
-    PERMISSION_MODES.includes(value as PermissionMode)
   );
 }
 
@@ -109,9 +95,7 @@ function readProviderDefaults(value: unknown): LocalChatHarnessDefaults | null {
     modelId: trimmed(value.modelId),
     reasoningEffort: trimmed(value.reasoningEffort),
     speedTier: isSpeedTier(value.speedTier) ? value.speedTier : undefined,
-    permissionMode: isPermissionMode(value.permissionMode)
-      ? value.permissionMode
-      : undefined,
+    permissionMode: parsePermissionMode(value.permissionMode),
     personality: trimmed(value.personality),
   };
   return Object.values(defaults).some(Boolean) ? defaults : null;
@@ -275,9 +259,10 @@ export const useLocalChatDefaultsStore = create<LocalChatDefaultsState>(
         isSpeedTier(value) ? value : undefined
       ),
       setPermissionDefault: (providerId, permissionMode) =>
-        setField("permissionMode", (value) =>
-          isPermissionMode(value) ? value : undefined
-        )(providerId, permissionMode),
+        setField("permissionMode", parsePermissionMode)(
+          providerId,
+          permissionMode
+        ),
       setPersonalityDefault: setField("personality", trimmed),
       resetProvider: (providerId) =>
         set((state) => {

@@ -11,11 +11,11 @@ interface CodeRefsSummaryProps {
 }
 
 function formatLineRange(
-  lineStart: number | null,
-  lineEnd: number | null
+  lineStart?: number | null,
+  lineEnd?: number | null
 ): string | null {
-  if (lineStart === null) return null;
-  if (lineEnd === null || lineEnd === lineStart) return `L${lineStart}`;
+  if (lineStart == null) return null;
+  if (lineEnd == null || lineEnd === lineStart) return `L${lineStart}`;
   return `L${lineStart}-${lineEnd}`;
 }
 

@@ -13,7 +13,7 @@ async fn run_workflow_inner(
         .executions()
         .run_workflow(task_id, max_concurrency)
         .await?;
-    Ok(run.into())
+    Ok(run)
 }
 
 async fn stop_run_inner(
@@ -21,7 +21,7 @@ async fn stop_run_inner(
     target: StopRunTarget,
 ) -> Result<Option<TaskRun>, CommandError> {
     let stopped = service.executions().stop_run(target).await?;
-    Ok(stopped.map(Into::into))
+    Ok(stopped)
 }
 
 /// Start or schedule a durable TaskRun workflow via Sacrum.
@@ -177,7 +177,7 @@ mod tests {
 
         assert_eq!(run.task_id, task_id);
         assert_eq!(run.project_id, "mock-project");
-        assert_eq!(run.status, crate::types::TaskRunStatus::Executing);
+        assert_eq!(run.status, vertebrae_core::TaskRunStatus::Executing);
         assert!(run.started_at.is_some());
         assert!(run.latest_step_execution_id.is_some());
 
@@ -224,7 +224,7 @@ mod tests {
         .expect("stopped run returned");
 
         assert_eq!(stopped.id, run.id);
-        assert_eq!(stopped.status, crate::types::TaskRunStatus::Stopping);
+        assert_eq!(stopped.status, vertebrae_core::TaskRunStatus::Stopping);
         assert!(stopped.stop_requested_at.is_some());
 
         let value = serde_json::to_value(&stopped).expect("serialize stopped run");
@@ -256,7 +256,7 @@ mod tests {
 
         assert_eq!(stopped.id, run.id);
         assert_eq!(stopped.task_id, task_id);
-        assert_eq!(stopped.status, crate::types::TaskRunStatus::Stopping);
+        assert_eq!(stopped.status, vertebrae_core::TaskRunStatus::Stopping);
     }
 
     #[tokio::test]
@@ -274,7 +274,7 @@ mod tests {
 
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].task_id, task_id);
-        assert_eq!(history[0].status, crate::types::TaskRunStatus::Executing);
+        assert_eq!(history[0].status, vertebrae_core::TaskRunStatus::Executing);
     }
 
     #[tokio::test]

@@ -153,8 +153,8 @@ describe("useTaskChangeListener realtime list membership", () => {
       task_id: task.id,
       change_type: "Created",
       task,
-      current_step_id: task.current_step_id,
-      workflow_id: task.workflow_id,
+      current_step_id: task.current_step_id ?? null,
+      workflow_id: task.workflow_id ?? null,
       level: task.level,
       archived: false,
     });
@@ -521,8 +521,8 @@ describe("useTaskChangeListener realtime list membership", () => {
       task_id: task.id,
       change_type: "Created",
       task,
-      current_step_id: task.current_step_id,
-      workflow_id: task.workflow_id,
+      current_step_id: task.current_step_id ?? null,
+      workflow_id: task.workflow_id ?? null,
       level: task.level,
       archived: false,
     });

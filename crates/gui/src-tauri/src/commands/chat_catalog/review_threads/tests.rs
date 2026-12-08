@@ -204,7 +204,7 @@ fn edits_only_live_thread_positions_and_notes() {
     assert!(edit_review_thread(Some(&record), add(vec![invalid])).is_err());
     let bad_comment = ReviewThreadLink {
         comment_id: Some("github-thread:PRRC".into()),
-        ..posted.clone()
+        ..posted
     };
     assert!(edit_review_thread(Some(&record), add(vec![bad_comment])).is_err());
     let mut tool_record = record.clone();

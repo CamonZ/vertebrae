@@ -535,7 +535,7 @@ mod tests {
         assert_eq!(Path::new(&touched[0].path), created);
         assert_eq!(touched[0].branch.as_deref(), Some("fix/f6f6bf5e"));
         assert!(!before.worktrees.contains(&touched[0]));
-        let from_worktree = scope_with_config(created.clone(), config).unwrap();
+        let from_worktree = scope_with_config(created, config).unwrap();
         assert_eq!(from_worktree.project, "tradebananas");
         assert!(from_worktree.owns_cache_root(&root));
         assert_eq!(from_worktree.worktrees, after.worktrees);

@@ -128,7 +128,6 @@ mod tests {
             revision: None,
             draftable: None,
             draft: None,
-            fields: None,
         };
 
         let plain = session_developer_instructions(None);

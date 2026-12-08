@@ -25,7 +25,7 @@ function createTask(overrides?: Partial<Task>): Task {
     parent_id: null,
     dependency_ids: [],
     sections: [],
-    code_refs: [],
+    refs: [],
     run_controls: null,
     created_at: "2025-01-01T00:00:00Z",
     updated_at: "2025-01-01T00:00:00Z",

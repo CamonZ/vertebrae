@@ -16,7 +16,7 @@ import {
 import { GlobalEntityPanelHost } from "../GlobalEntityPanelHost";
 import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { NO_FACTORY_SCOPE } from "../../utils/workflowFactory";
-import type { Task, Workflow, WorkflowTransition } from "../../bindings";
+import type { Task, Workflow, WorkflowTransitionDetails } from "../../bindings";
 import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
 import { chooseDropdownValue } from "../../test/dropdown";
 
@@ -37,7 +37,7 @@ function BoardWithEntityHost() {
 // Track the mock return values so tests can override them
 let mockTasks: Task[] = [];
 let mockWorkflows: Workflow[] = [];
-let mockTransitions: WorkflowTransition[] = [];
+let mockTransitions: WorkflowTransitionDetails[] = [];
 let mockTasksLoading = false;
 let mockWorkflowsLoading = false;
 let mockTasksError: string | null = null;
@@ -782,7 +782,7 @@ describe("KanbanBoard", () => {
   });
 });
 
-function makeTransition(fromId: string, toId: string): WorkflowTransition {
+function makeTransition(fromId: string, toId: string): WorkflowTransitionDetails {
   return {
     id: `${fromId}-${toId}`,
     from_workflow_id: fromId,

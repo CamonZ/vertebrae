@@ -63,7 +63,7 @@ const { mockTaskData } = vi.hoisted(() => {
     priority: "medium" as const,
     tags: ["tag1", "tag2"],
     sections: sections,
-    code_refs: [],
+    refs: [],
     workflow_id: null,
     current_step_id: null,
     workflow_name: null,

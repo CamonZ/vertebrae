@@ -13,6 +13,13 @@ import { useChatStore } from "./chatStore";
 import { resetProjectScopedStores, selectProjectScope } from "./projectScopedStores";
 import { getSelectedProjectScope } from "./projectSelection";
 import { useSessionLogStore } from "./sessionLogStore";
+
+const sessionLogFixture = (id: string, content: string): SessionLog => ({
+  id,
+  step_execution_id: "reused",
+  content,
+  created_at: "2026-01-01T00:00:00Z",
+});
 import { useEntityPanelStore } from "./entityPanelStore";
 
 describe("resetProjectScopedStores", () => {
@@ -33,7 +40,7 @@ describe("resetProjectScopedStores", () => {
     const taskRun = createMockTaskRun({ id: "run-1", task_id: task.id });
     const sessionLog: SessionLog = {
       id: "log-1",
-      step_execution_id: execution.id ?? undefined,
+      step_execution_id: execution.id ?? "",
       content: "old project log",
       created_at: new Date().toISOString(),
     };
@@ -105,14 +112,14 @@ describe("resetProjectScopedStores", () => {
     selectProjectScope({ scope: first, same_connection: false });
     useSessionLogStore
       .getState()
-      .appendLog("reused", { id: "a-log", content: "A" });
+      .appendLog("reused", sessionLogFixture("a-log", "A"));
     selectProjectScope({ scope: second, same_connection: true });
     expect(
       useSessionLogStore.getState().logsByExecutionId.reused
     ).toBeUndefined();
     useSessionLogStore
       .getState()
-      .appendLog("reused", { id: "b-log", content: "B" });
+      .appendLog("reused", sessionLogFixture("b-log", "B"));
     selectProjectScope({ scope: first, same_connection: true });
     expect(
       useSessionLogStore

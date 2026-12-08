@@ -28,6 +28,12 @@ const stopRun = vi.hoisted(() =>
 );
 vi.mock("../../bindings", () => ({ commands: { stopRun } }));
 
+// The Rust backend derives gate fields from the schema; the tests supply them.
+const gateFields = vi.hoisted(() => ({ value: [] as GateField[] }));
+vi.mock("../../hooks/useGateFields", () => ({
+  useGateFields: () => gateFields.value,
+}));
+
 const FIELDS: GateField[] = [
   {
     name: "approved",
@@ -67,8 +73,8 @@ const GATE: LocalChatGateBinding = {
   execution_id: "exec-1",
   artifact: "approval",
   draftable: true,
-  fields: FIELDS,
 };
+gateFields.value = FIELDS;
 
 const DRAFT: GateDraft = {
   execution_id: "exec-1",

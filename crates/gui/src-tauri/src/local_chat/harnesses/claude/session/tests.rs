@@ -24,7 +24,7 @@ use vertebrae_harness_core::{
 };
 
 use super::*;
-use crate::types::PermissionMode;
+use vertebrae_core::PermissionMode;
 
 #[derive(Clone, Default, Debug)]
 struct MemorySpanExporter(Arc<Mutex<Vec<SpanData>>>);
@@ -682,7 +682,6 @@ async fn start_request_appends_the_gate_protocol_for_gate_chats() {
         revision: None,
         draftable: None,
         draft: None,
-        fields: None,
     };
     let mut input = input("backend-gate", None);
     input.gate = Some(gate.clone());

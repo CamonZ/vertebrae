@@ -1,6 +1,5 @@
 use super::*;
-use crate::types::{Notification, NotificationPage};
-use vertebrae_core::{NotificationCursor, NotificationPageQuery};
+use vertebrae_core::{Notification, NotificationCursor, NotificationPage, NotificationPageQuery};
 
 /// Read one page of the active project's notification history, oldest first,
 /// starting strictly after the `(after_inserted_at, after_id)` cursor.
@@ -34,18 +33,15 @@ pub async fn list_project_notifications(
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
 
-    let page = service
+    service
         .notifications()
         .list_notifications(NotificationPageQuery {
             after,
             limit: limit.map(|limit| limit as usize),
             unread_only,
         })
-        .await?;
-    Ok(NotificationPage {
-        notifications: page.notifications.into_iter().map(Into::into).collect(),
-        has_more: page.has_more,
-    })
+        .await
+        .map_err(Into::into)
 }
 
 /// Mark notifications read in Sacrum and return the ones that are now read.
@@ -64,7 +60,6 @@ pub async fn mark_notifications_read(
         .notifications()
         .mark_notifications_read(&ids)
         .await
-        .map(|notifications| notifications.into_iter().map(Into::into).collect())
         .map_err(Into::into)
 }
 
@@ -74,8 +69,8 @@ mod tests {
     use crate::commands::test_support::{
         assert_no_project_error, build_app_with_services, build_app_without_services,
     };
-    use crate::types::NotificationSeverity;
     use tauri::Manager;
+    use vertebrae_core::NotificationSeverity;
 
     async fn publish(app: &tauri::App<tauri::test::MockRuntime>, messages: &[&str]) {
         let app_state = app.state::<AppState>();
@@ -121,7 +116,7 @@ mod tests {
         let last = &first.notifications[1];
         let rest = list_project_notifications(
             app.state(),
-            Some(last.inserted_at.clone()),
+            Some(last.inserted_at.to_rfc3339()),
             Some(last.id.clone()),
             None,
             false,

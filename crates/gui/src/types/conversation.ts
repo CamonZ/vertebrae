@@ -953,13 +953,13 @@ export function parseSessionLogs(
 
     let raw: unknown;
     try {
-      raw = JSON.parse(log.content ?? "");
+      raw = JSON.parse(log.content);
     } catch {
       continue;
     }
     if (!isHarnessRawEvent(raw)) continue;
 
-    const execId = log.step_execution_id ?? "";
+    const execId = log.step_execution_id;
     let state = harnessStateByExecution.get(execId);
     if (!state) {
       state = {
@@ -975,7 +975,7 @@ export function parseSessionLogs(
 
     const parsedHarnessEvents = parseHarnessEvent(
       raw,
-      log.created_at ?? "",
+      log.created_at,
       state,
       options
     );
@@ -1065,7 +1065,7 @@ export function parseHarnessJsonl(
       step_execution_id: "artifact-preview",
       format: "harness",
       content: line,
-      created_at: raw.timestamp,
+      created_at: raw.timestamp ?? "",
     });
   }
 

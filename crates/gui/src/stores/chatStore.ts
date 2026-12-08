@@ -1124,7 +1124,7 @@ function createProviderThreadSession(input: {
 const CODEX_PERMISSION_MODES = new Set<PermissionMode>([
   "default",
   "auto",
-  "bypass_permissions",
+  "bypassPermissions",
 ]);
 
 function hydrateLocalSession(session: ChatSession): ChatSession {

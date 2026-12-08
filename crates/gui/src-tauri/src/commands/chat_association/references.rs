@@ -200,7 +200,7 @@ pub(super) mod tests {
         AssociationEntity {
             id: id.into(),
             title: format!("Entity {}", &id[..8]),
-            level: crate::types::TaskLevel::Ticket,
+            level: vertebrae_core::Level::Ticket,
         }
     }
 
@@ -310,7 +310,7 @@ pub(super) mod tests {
             branch: None,
         };
 
-        let inventory = [main.clone(), spike.clone(), twin_a.clone(), twin_b];
+        let inventory = [main, spike.clone(), twin_a.clone(), twin_b];
         let named = |message: &str| named_worktree(message, &inventory);
         for message in [
             format!(
@@ -343,9 +343,9 @@ pub(super) mod tests {
     #[tokio::test]
     async fn every_level_resolves_full_and_short_ids() {
         for level in [
-            crate::types::TaskLevel::Epic,
-            crate::types::TaskLevel::Ticket,
-            crate::types::TaskLevel::Task,
+            vertebrae_core::Level::Epic,
+            vertebrae_core::Level::Ticket,
+            vertebrae_core::Level::Task,
         ] {
             let mut entity = entity(UNCACHED);
             entity.level = level;

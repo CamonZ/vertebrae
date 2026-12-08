@@ -18,11 +18,11 @@ use crate::commands::{require_active_ticket, AppState, CommandError};
 use crate::local_chat::{
     LocalChatHarnessKind, LocalChatSessionManager, RunProgress, RunStop, StructuredRunInput,
 };
-use crate::types::Artifact;
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use std::{path::PathBuf, time::Duration};
 use tauri::{AppHandle, Emitter, State};
+use vertebrae_core::Artifact;
 use vertebrae_core::{ArtifactLinkMetadata, GetArtifactByLogicalNameInput};
 
 pub use parts::ReviewStoryPhase;
@@ -487,7 +487,6 @@ pub async fn save_review_story(
             story_metadata(&pr, &meta),
         )
         .await
-        .map(Into::into)
         .map_err(Into::into)
 }
 

@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 
 /// Serving speed requested for one workflow execution.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum SpeedTier {
     /// Preserve the provider's normal serving behavior.
@@ -39,6 +40,7 @@ impl SpeedTier {
 
 /// Output-detail setting supported by the OpenAI Responses API and Codex.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "lowercase")]
 pub enum OutputVerbosity {
     Low,

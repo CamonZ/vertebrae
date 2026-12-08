@@ -115,6 +115,61 @@ impl<'de> serde::Deserialize<'de> for StepType {
     }
 }
 
+/// TypeScript shape of [`StepType`]: the known wire names. Unknown names
+/// still arrive as bare strings and decode as `Unsupported`.
+#[cfg(feature = "specta")]
+#[derive(specta::Type)]
+#[specta(rename = "StepType", rename_all = "snake_case")]
+enum StepTypeName {
+    LlmInference,
+    StructuredInference,
+    Execute,
+    Route,
+    WaitChildren,
+    HumanInput,
+    Stop,
+    Finish,
+}
+
+#[cfg(feature = "specta")]
+impl StepTypeName {
+    /// Exhaustive over [`StepType`], so a new step type cannot be added
+    /// without also extending the exported TypeScript union.
+    const fn of(step_type: &StepType) -> Option<Self> {
+        match step_type {
+            StepType::LlmInference => Some(Self::LlmInference),
+            StepType::StructuredInference => Some(Self::StructuredInference),
+            StepType::Execute => Some(Self::Execute),
+            StepType::Route => Some(Self::Route),
+            StepType::WaitChildren => Some(Self::WaitChildren),
+            StepType::HumanInput => Some(Self::HumanInput),
+            StepType::Stop => Some(Self::Stop),
+            StepType::Finish => Some(Self::Finish),
+            StepType::Unsupported(_) => None,
+        }
+    }
+}
+
+#[cfg(feature = "specta")]
+const _: () = assert!(StepTypeName::of(&StepType::Finish).is_some());
+
+#[cfg(feature = "specta")]
+impl specta::Type for StepType {
+    fn inline(
+        type_map: &mut specta::TypeCollection,
+        generics: specta::Generics,
+    ) -> specta::DataType {
+        StepTypeName::inline(type_map, generics)
+    }
+
+    fn reference(
+        type_map: &mut specta::TypeCollection,
+        generics: &[specta::DataType],
+    ) -> specta::datatype::reference::Reference {
+        StepTypeName::reference(type_map, generics)
+    }
+}
+
 impl std::fmt::Display for StepType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "{}", self.as_str())
@@ -123,6 +178,7 @@ impl std::fmt::Display for StepType {
 
 /// How a path into an `llm_inference` step enters a provider conversation.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum SessionMode {
     New,
@@ -166,6 +222,7 @@ impl std::str::FromStr for SessionMode {
 /// `step_id` names the step whose conversation is resumed or forked and
 /// defaults to the destination; Sacrum rejects it with `new`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SessionDirective {
     pub mode: SessionMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -184,6 +241,7 @@ impl std::fmt::Display for SessionDirective {
 
 /// A workflow step entity (domain model)
 #[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Step {
     /// Unique identifier
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -221,7 +279,8 @@ pub struct Step {
     /// Session directives of outgoing transitions, keyed by destination step
     /// ID. Transitions without one enter their destination in a new
     /// conversation.
-    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    // `default` last: specta reads it after `skip_serializing_if`, typing the field optional.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
     pub transition_sessions: BTreeMap<String, SessionDirective>,
 
     /// Ordering index
@@ -234,6 +293,51 @@ pub struct Step {
     /// Last update timestamp
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<DateTime<Utc>>,
+}
+
+/// Field decoder for [`Step`] without `config`, which the manual
+/// [`Deserialize`] impl decodes once `step_type` is known.
+#[derive(Deserialize)]
+#[serde(remote = "Step")]
+struct StepFields {
+    id: Option<String>,
+    name: String,
+    workflow_id: String,
+    goal: Option<String>,
+    #[serde(default)]
+    step_type: StepType,
+    #[serde(default)]
+    harness: Option<StepHarness>,
+    #[serde(skip)]
+    config: Option<StepConfig>,
+    persistence_options: Option<serde_json::Value>,
+    #[serde(default)]
+    transitions_to: Vec<String>,
+    #[serde(default)]
+    transition_sessions: BTreeMap<String, SessionDirective>,
+    #[serde(default)]
+    order: i32,
+    created_at: Option<DateTime<Utc>>,
+    updated_at: Option<DateTime<Utc>>,
+}
+
+/// Reads the serialized [`Step`] shape; `config` is decoded by `step_type`.
+impl<'de> Deserialize<'de> for Step {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        use serde::de::Error;
+
+        let mut value = serde_json::Value::deserialize(deserializer)?;
+        let config = value
+            .as_object_mut()
+            .and_then(|fields| fields.remove("config"))
+            .unwrap_or_default();
+        let mut step = StepFields::deserialize(value).map_err(D::Error::custom)?;
+        step.config = StepConfig::from_value(&step.step_type, config).map_err(D::Error::custom)?;
+        Ok(step)
+    }
 }
 
 impl Step {

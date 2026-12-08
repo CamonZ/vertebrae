@@ -22,6 +22,7 @@ fn human_input_config_version() -> i32 {
 
 /// Config of an `llm_inference` step.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LlmInferenceConfig {
     #[serde(default = "step_config_version")]
     pub version: i32,
@@ -58,6 +59,7 @@ impl Default for LlmInferenceConfig {
 /// Config of a `structured_inference` step. Sacrum requires every field on
 /// create; they stay optional here so partial payloads decode.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StructuredInferenceConfig {
     #[serde(default = "step_config_version")]
     pub version: i32,
@@ -90,6 +92,7 @@ impl Default for StructuredInferenceConfig {
 /// Definitions contain version, script, and output_schema. Context is a
 /// server-written execution snapshot and is never authored by clients.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(try_from = "ExecuteConfigFields")]
 pub struct ExecuteConfig {
     pub version: i32,
@@ -250,6 +253,7 @@ fn validate_execute_json_bounds(
 
 /// Config of a `route` step.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct RouteConfig {
     #[serde(default = "step_config_version")]
     pub version: i32,
@@ -269,6 +273,7 @@ impl Default for RouteConfig {
 
 /// Config of a `wait_children` step.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct WaitChildrenConfig {
     #[serde(default = "step_config_version")]
     pub version: i32,
@@ -296,6 +301,7 @@ impl Default for WaitChildrenConfig {
 /// already rendered (`role` is never rendered); attaching an artifact named
 /// `artifact` whose body satisfies `output_schema` resolves the gate.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct HumanInputConfig {
     #[serde(default = "human_input_config_version")]
     pub version: i32,
@@ -336,6 +342,7 @@ impl Default for HumanInputConfig {
 /// `human_input` execution. Sacrum decides what is `missing` and whether the
 /// draft is `complete`; clients only report it.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct HumanInputDraft {
     pub execution_id: String,
     /// Answered fields by `output_schema` property name.
@@ -356,6 +363,7 @@ pub struct HumanInputDraft {
 
 /// A draft value that violates the gate's `output_schema`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct HumanInputDraftViolation {
     /// JSON pointer to the offending value, such as `/approved`; empty for
     /// the whole draft.
@@ -376,6 +384,7 @@ where
 /// Serializes as the bare config object; the owning step's `step_type` is the
 /// discriminator, so deserialization goes through [`StepConfig::from_value`].
 #[derive(Debug, Clone, PartialEq, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(untagged)]
 pub enum StepConfig {
     LlmInference(Box<LlmInferenceConfig>),

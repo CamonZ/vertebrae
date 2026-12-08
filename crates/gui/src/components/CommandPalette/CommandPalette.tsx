@@ -373,7 +373,7 @@ function PaletteDialog({
       detail: task.id.slice(0, 8),
       keywords: [
         task.id,
-        task.level ?? "",
+        task.level,
         ...(task.tags ?? []),
         task.description ?? "",
       ].join(" "),

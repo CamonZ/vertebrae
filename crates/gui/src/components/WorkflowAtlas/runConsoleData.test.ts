@@ -55,7 +55,7 @@ function makeTask(overrides: Partial<Task> = {}): Task {
     parent_id: null,
     dependency_ids: [],
     sections: [],
-    code_refs: [],
+    refs: [],
     created_at: null,
     updated_at: null,
     started_at: null,

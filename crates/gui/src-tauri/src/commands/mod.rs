@@ -12,16 +12,18 @@ use crate::local_chat::{
 use crate::project_config::{ProjectConfig, SavedProject};
 use crate::types::{
     InitializeProjectResult, PermissionDecisionBehavior, ResolvePermissionRequestError,
-    ResolvePermissionRequestErrorKind, ResolvePermissionRequestInput, SacrumConfigStatus, Section,
-    SessionLog, Step, StepExecution, StopRunRequest, Task, TaskFilterOptions, TaskRun,
-    TaskRunHistoryCursor, TaskRunHistoryPage, TaskRunTrace, Workflow, WorkflowWithTasks,
+    ResolvePermissionRequestErrorKind, ResolvePermissionRequestInput, SacrumConfigStatus,
+    StopRunRequest, TaskFilterOptions, WorkflowWithTasks,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::path::{Path, PathBuf};
 use tauri::State;
 use tokio::sync::RwLock;
-use vertebrae_core::{StopRunTarget, VertebraeServices};
+use vertebrae_core::{
+    Section, SessionLog, Step, StepExecution, StopRunTarget, Task, TaskRun, TaskRunHistoryCursor,
+    TaskRunHistoryPage, TaskRunTrace, VertebraeServices, Workflow,
+};
 
 /// Application state holding the services
 pub struct AppState {

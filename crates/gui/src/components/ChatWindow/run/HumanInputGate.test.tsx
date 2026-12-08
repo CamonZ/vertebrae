@@ -1,7 +1,7 @@
 import { beforeEach, describe, it, expect, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import type { StepExecution, TaskRun } from "../../../bindings";
+import type { GateField, StepExecution, TaskRun } from "../../../bindings";
 import { HumanInputGate } from "./HumanInputGate";
 import { queryClient } from "../../../query";
 import type { HumanInputGateContext } from "../../../utils/humanInputGate";
@@ -16,6 +16,12 @@ const draftCommands = vi.hoisted(() => ({
   setHumanInputDraft: vi.fn(),
   submitHumanInputDraft: vi.fn(),
 }));
+// The Rust backend derives gate fields from the schema; the tests supply them.
+const gateFields = vi.hoisted(() => ({ value: [] as GateField[] }));
+vi.mock("../../../hooks/useGateFields", () => ({
+  useGateFields: () => gateFields.value,
+}));
+
 vi.mock("../../../bindings", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../../../bindings")>();
   return { ...actual, commands: { ...actual.commands, ...draftCommands } };
@@ -54,19 +60,19 @@ const EXEC: StepExecution = {
   output: null,
   context: null,
   transition_result: null,
-  model: null,
+  model_used: null,
   model_provider: null,
-  input_tokens: null,
-  output_tokens: null,
-  cost: null,
+  token_usage: null,
+  cost_usd: null,
   duration_ms: null,
   handoff: null,
   session_id: null,
 };
 
 function makeContext(
-  overrides: Partial<HumanInputGateContext> = {}
+  overrides: Partial<HumanInputGateContext> & { fields?: GateField[] } = {}
 ): HumanInputGateContext {
+  gateFields.value = overrides.fields ?? [];
   return {
     run: "run" in overrides ? (overrides.run as TaskRun) : RUN,
     execution:
@@ -76,14 +82,13 @@ function makeContext(
     stepName:
       "stepName" in overrides
         ? (overrides.stepName as string | null)
-        : (EXEC.step_name ?? null),
+        : EXEC.step_name,
     role: "role" in overrides ? (overrides.role as string | null) : null,
     question:
       "question" in overrides
         ? (overrides.question as string | null)
         : "**Approve** the change?",
     outputSchema: "outputSchema" in overrides ? overrides.outputSchema : null,
-    fields: overrides.fields ?? [],
     artifact:
       "artifact" in overrides ? (overrides.artifact as string | null) : null,
   };
@@ -343,7 +348,14 @@ describe("HumanInputGate", () => {
         <HumanInputGate
           context={{
             ...context,
-            execution: { ...EXEC, draft_updated_at: "2026-10-20T12:00:00Z" },
+            execution: {
+              ...EXEC,
+              draft: {
+                execution_id: EXEC.id ?? "",
+                complete: false,
+                updated_at: "2026-10-20T12:00:00Z",
+              },
+            },
           }}
         />
       );

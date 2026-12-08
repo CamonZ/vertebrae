@@ -130,7 +130,7 @@ mod tests {
         let _ = fs::create_dir_all(&config_dir);
         let config_path = config_dir.join("app-state.json");
         let config = ProjectConfig {
-            config_path: config_path.clone(),
+            config_path: config_path,
         };
         (config_dir, config)
     }

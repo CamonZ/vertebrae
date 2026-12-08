@@ -64,7 +64,7 @@ impl SacrumWorkflowService {
         Self { client }
     }
 
-    fn response_to_workflow(&self, response: &WorkflowResponse) -> Workflow {
+    pub fn response_to_workflow(response: &WorkflowResponse) -> Workflow {
         let metadata = response
             .metadata
             .as_ref()
@@ -301,7 +301,7 @@ impl WorkflowService for SacrumWorkflowService {
 
         let response: WorkflowWithSteps =
             self.client.execute(&query, variables, "workflow").await?;
-        Ok(self.response_to_workflow(&response.workflow))
+        Ok(Self::response_to_workflow(&response.workflow))
     }
 
     async fn get_workflow_with_tasks(
@@ -322,12 +322,11 @@ impl WorkflowService for SacrumWorkflowService {
             self.client.execute_compound(&query, variables).await?;
         let (workflow_names, step_names, step_types) =
             SacrumTaskService::lookups_from_workflows(&response.workflows);
-        let task_service = SacrumTaskService::new(self.client.clone());
         let tasks = response
             .tasks
             .iter()
             .map(|task| {
-                task_service.response_to_task_with_lookups(
+                SacrumTaskService::response_to_task_with_lookups(
                     task,
                     Some(&workflow_names),
                     Some(&step_names),
@@ -337,7 +336,7 @@ impl WorkflowService for SacrumWorkflowService {
             .collect::<ServiceResult<Vec<_>>>()?;
 
         Ok(WorkflowTasksBundle {
-            workflow: self.response_to_workflow(&response.workflow),
+            workflow: Self::response_to_workflow(&response.workflow),
             tasks,
         })
     }
@@ -380,10 +379,7 @@ impl WorkflowService for SacrumWorkflowService {
         let workflows: Vec<WorkflowResponse> =
             self.client.execute(&query, variables, "workflows").await?;
 
-        Ok(workflows
-            .iter()
-            .map(|w| self.response_to_workflow(w))
-            .collect())
+        Ok(workflows.iter().map(Self::response_to_workflow).collect())
     }
 
     async fn update_workflow(&self, id: &str, options: UpdateWorkflowOptions) -> ServiceResult<()> {
@@ -480,7 +476,7 @@ impl WorkflowService for SacrumWorkflowService {
         let response: WorkflowWithSteps =
             self.client.execute(&query, variables, "workflow").await?;
 
-        let workflow = self.response_to_workflow(&response.workflow);
+        let workflow = Self::response_to_workflow(&response.workflow);
         let steps = &response.workflow_steps;
         let total_steps = steps.len();
 
@@ -748,9 +744,7 @@ mod tests {
         response.display_order = Some(3);
         response.initial_step_id = Some("step-1".to_string());
 
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-        let workflow = service.response_to_workflow(&response);
+        let workflow = SacrumWorkflowService::response_to_workflow(&response);
 
         assert_eq!(workflow.id, Some("wf-4".to_string()));
         assert_eq!(workflow.name, "Domain Workflow");
@@ -763,9 +757,7 @@ mod tests {
     fn test_response_to_workflow_minimal() {
         let response = make_workflow_response("wf-5", "Minimal");
 
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-        let workflow = service.response_to_workflow(&response);
+        let workflow = SacrumWorkflowService::response_to_workflow(&response);
 
         assert_eq!(workflow.id, Some("wf-5".to_string()));
         assert_eq!(workflow.name, "Minimal");
@@ -779,9 +771,7 @@ mod tests {
         let mut response = make_workflow_response("wf-meta", "Metadata Workflow");
         response.metadata = Some(json!({"key1": "value1", "key2": "value2"}));
 
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-        let workflow = service.response_to_workflow(&response);
+        let workflow = SacrumWorkflowService::response_to_workflow(&response);
 
         assert_eq!(workflow.metadata.get("key1").unwrap(), "value1");
         assert_eq!(workflow.metadata.get("key2").unwrap(), "value2");
@@ -793,9 +783,7 @@ mod tests {
         response.inserted_at = Some("2024-01-01T00:00:00Z".to_string());
         response.updated_at = Some("2024-01-02T00:00:00Z".to_string());
 
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-        let workflow = service.response_to_workflow(&response);
+        let workflow = SacrumWorkflowService::response_to_workflow(&response);
 
         assert!(workflow.created_at.is_some());
         assert!(workflow.updated_at.is_some());
@@ -819,7 +807,7 @@ mod tests {
         let service = SacrumWorkflowService::new(client);
 
         let summary = service.response_to_summary(&response);
-        let workflow = service.response_to_workflow(&response);
+        let workflow = SacrumWorkflowService::response_to_workflow(&response);
 
         assert_eq!(summary.id, workflow.id.as_ref().unwrap().as_str());
         assert_eq!(summary.name, workflow.name);
@@ -2243,36 +2231,27 @@ mod tests {
 
     #[test]
     fn test_response_to_workflow_maps_kanban_column() {
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-
         let mut response = make_workflow_response("wf-kanban", "Kanban Workflow");
         response.kanban_column = Some("In Progress".to_string());
 
-        let workflow = service.response_to_workflow(&response);
+        let workflow = SacrumWorkflowService::response_to_workflow(&response);
         assert_eq!(workflow.kanban_column, Some("In Progress".to_string()));
     }
 
     #[test]
     fn test_response_to_workflow_maps_factory_name() {
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-
         let mut response = make_workflow_response("wf-factory", "Factory Workflow");
         response.factory_name = Some("Factory".to_string());
 
-        let workflow = service.response_to_workflow(&response);
+        let workflow = SacrumWorkflowService::response_to_workflow(&response);
         assert_eq!(workflow.factory_name, Some("Factory".to_string()));
     }
 
     #[test]
     fn test_response_to_workflow_maps_null_kanban_column() {
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-
         let response = make_workflow_response("wf-null", "No Kanban Workflow");
 
-        let workflow = service.response_to_workflow(&response);
+        let workflow = SacrumWorkflowService::response_to_workflow(&response);
         assert_eq!(workflow.kanban_column, None);
     }
 }

@@ -21,7 +21,7 @@ pub async fn list_tasks(
     match service.tasks().list_tasks_without_lookups(&db_filter).await {
         Ok(summaries) => {
             log::info!("list_tasks returned {} tasks", summaries.len());
-            Ok(summaries.into_iter().map(Into::into).collect())
+            Ok(summaries)
         }
         Err(e) => {
             log::error!("list_tasks error: {:?}", e);
@@ -47,7 +47,7 @@ pub async fn list_ready(state: State<'_, AppState>) -> Result<Vec<Task>, Command
         Ok(mut tasks) => {
             tasks.retain(|t| !t.archived);
             log::info!("list_ready returned {} tasks", tasks.len());
-            Ok(tasks.into_iter().map(Into::into).collect())
+            Ok(tasks)
         }
         Err(e) => {
             log::error!("list_ready error: {:?}", e);
@@ -76,7 +76,7 @@ pub async fn get_task(
     {
         return Err(CommandError::task_not_found(&id));
     }
-    Ok(task.into())
+    Ok(task)
 }
 
 // ============================================================================
@@ -433,7 +433,7 @@ pub async fn add_section(
     };
 
     log::info!("Successfully added section to task: {}", task_id);
-    Ok(created.into())
+    Ok(created)
 }
 
 /// Edit a section's content by its ordinal (position)
@@ -472,7 +472,7 @@ pub async fn edit_section(
         .await?;
 
     log::info!("Successfully edited section in task: {}", task_id);
-    Ok(updated.into())
+    Ok(updated)
 }
 
 /// Toggle the completion status of a checklist item
@@ -504,7 +504,7 @@ pub async fn toggle_checklist_item_done(
         "Successfully toggled checklist item done status for task: {}",
         task_id
     );
-    Ok(updated.into())
+    Ok(updated)
 }
 
 /// Remove a section from a task by its ordinal (position)
@@ -539,7 +539,7 @@ pub async fn remove_section(
         .await?;
 
     log::info!("Successfully removed section from task: {}", task_id);
-    Ok(removed.into())
+    Ok(removed)
 }
 
 /// Add a code reference to a testing criterion section
@@ -622,13 +622,10 @@ pub async fn add_code_ref(
     state: State<'_, AppState>,
     scope: crate::events::ProjectScope,
     task_id: String,
-    reference: crate::types::CodeRef,
+    reference: vertebrae_core::CodeRef,
 ) -> Result<(), CommandError> {
     let service = state.read_services(Some(&scope)).await?;
-    service
-        .tasks()
-        .add_code_ref(&task_id, reference.into())
-        .await?;
+    service.tasks().add_code_ref(&task_id, reference).await?;
     log::info!("Successfully added code_ref to task: {}", task_id);
     Ok(())
 }
@@ -679,7 +676,7 @@ pub async fn replace_code_refs(
     state: State<'_, AppState>,
     scope: crate::events::ProjectScope,
     task_id: String,
-    refs: Vec<crate::types::CodeRef>,
+    refs: Vec<vertebrae_core::CodeRef>,
 ) -> Result<(), CommandError> {
     let service = state.read_services(Some(&scope)).await?;
     log::info!(
@@ -688,9 +685,7 @@ pub async fn replace_code_refs(
         refs.len()
     );
 
-    let db_refs = refs.into_iter().map(Into::into).collect::<Vec<_>>();
-
-    service.tasks().set_code_refs(&task_id, &db_refs).await?;
+    service.tasks().set_code_refs(&task_id, &refs).await?;
 
     log::info!("Successfully replaced code refs for task: {}", task_id);
     Ok(())

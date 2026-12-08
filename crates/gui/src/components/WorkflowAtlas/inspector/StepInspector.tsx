@@ -33,13 +33,13 @@ import { useStep, useSteps } from "../../../hooks";
 import {
   commands,
   type JsonValue,
-  type ExecuteStepConfig,
-  type LlmInferenceStepConfig,
-  type RouteStepConfig,
+  type ExecuteConfig,
+  type LlmInferenceConfig,
+  type RouteConfig,
   type SessionMode,
   type StepHarness,
-  type StructuredInferenceStepConfig,
-  type WaitChildrenStepConfig,
+  type StructuredInferenceConfig,
+  type WaitChildrenConfig,
 } from "../../../bindings";
 import { unwrapCommand } from "../../../query";
 import { PanelCode } from "../../shared/PanelCode";
@@ -204,12 +204,12 @@ function StepInspectorContent({
     setHarness(cfg.harness ?? null);
     const inferenceConfig =
       cfg.step_type === "llm_inference"
-        ? (cfg.config as LlmInferenceStepConfig | null)
+        ? (cfg.config as LlmInferenceConfig | null)
         : null;
     setPrompt(inferenceConfig?.prompt ?? "");
     setScript(
       cfg.step_type === "execute"
-        ? ((cfg.config as ExecuteStepConfig | null)?.script ?? "")
+        ? ((cfg.config as ExecuteConfig | null)?.script ?? "")
         : ""
     );
     setAgentsText((inferenceConfig?.agents ?? []).join(", "));
@@ -240,7 +240,7 @@ function StepInspectorContent({
     setStructured(
       structuredInferenceInput(
         cfg.step_type === "structured_inference"
-          ? (cfg.config as StructuredInferenceStepConfig | null)
+          ? (cfg.config as StructuredInferenceConfig | null)
           : null
       )
     );
@@ -334,7 +334,7 @@ function StepInspectorContent({
                 routeStepId: sessionStepId,
                 routeConfig:
                   sessionStep?.step_type === "route"
-                    ? (sessionStep.config as RouteStepConfig | null)
+                    ? (sessionStep.config as RouteConfig | null)
                         ?.route_config
                     : null,
               };
@@ -348,7 +348,7 @@ function StepInspectorContent({
                 waitStepId,
                 session:
                   waitStep?.step_type === "wait_children"
-                    ? ((waitStep.config as WaitChildrenStepConfig | null)
+                    ? ((waitStep.config as WaitChildrenConfig | null)
                         ?.session ?? null)
                     : null,
               };
@@ -389,27 +389,27 @@ function StepInspectorContent({
   const isStop = step.kind === "stop";
   const inference =
     cfg?.step_type === "llm_inference"
-      ? (cfg.config as LlmInferenceStepConfig | null)
+      ? (cfg.config as LlmInferenceConfig | null)
       : null;
   const executeConfig =
     cfg?.step_type === "execute"
-      ? (cfg.config as ExecuteStepConfig | null)
+      ? (cfg.config as ExecuteConfig | null)
       : null;
   const isExecute = cfg?.step_type === "execute";
   const route =
-    cfg?.step_type === "route" ? (cfg.config as RouteStepConfig | null) : null;
+    cfg?.step_type === "route" ? (cfg.config as RouteConfig | null) : null;
   const structuredConfig =
     cfg?.step_type === "structured_inference"
-      ? (cfg.config as StructuredInferenceStepConfig | null)
+      ? (cfg.config as StructuredInferenceConfig | null)
       : null;
   const isStructured = cfg?.step_type === "structured_inference";
   const outputConfig =
     cfg?.step_type === "llm_inference" || cfg?.step_type === "wait_children"
-      ? (cfg.config as LlmInferenceStepConfig | WaitChildrenStepConfig | null)
+      ? (cfg.config as LlmInferenceConfig | WaitChildrenConfig | null)
       : null;
   const childrenSession =
     cfg?.step_type === "wait_children"
-      ? ((cfg.config as WaitChildrenStepConfig | null)?.session ?? null)
+      ? ((cfg.config as WaitChildrenConfig | null)?.session ?? null)
       : null;
   const agents = inference?.agents ?? [];
   const skills = inference?.skills ?? [];

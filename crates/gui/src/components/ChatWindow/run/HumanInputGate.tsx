@@ -12,6 +12,7 @@ import { MarkdownContent } from "../../shared/MarkdownContent";
 import { Spinner } from "../../Spinner";
 import type { HumanInputGateContext } from "../../../utils/humanInputGate";
 import { DiagnosticId } from "../../shared/EntityId";
+import { useGateFields } from "../../../hooks/useGateFields";
 
 interface HumanInputGateProps {
   context: HumanInputGateContext;
@@ -70,13 +71,13 @@ export function HumanInputGate({
   className,
 }: HumanInputGateProps): ReactNode {
   const { run, execution, stepName, role, question, outputSchema } = context;
-  const fields = context.fields ?? [];
+  const fields = useGateFields(outputSchema);
   const resolveGateInChat = useResolveGateInChat();
   const resolvable = gateChatBinding(context) !== null;
   // Only a draftable gate has a draft; it can be answered without a chat.
   const { draft } = useHumanInputDraft(
     execution?.id,
-    execution?.draft_updated_at
+    execution?.draft?.updated_at
   );
   const answerable =
     draft !== null && !!execution?.id && fields.length > 0 && resolvable;

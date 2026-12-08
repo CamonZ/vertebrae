@@ -1,4 +1,4 @@
-import type { TaskPriority } from "../bindings";
+import type { Priority } from "../bindings";
 
 export interface PriorityIndicator {
   glyph: string;
@@ -7,7 +7,7 @@ export interface PriorityIndicator {
 }
 
 export function getPriorityIndicator(
-  priority: TaskPriority | null | undefined
+  priority: Priority | null | undefined
 ): PriorityIndicator | null {
   switch (priority) {
     case "critical":

@@ -82,8 +82,8 @@ fn subject_decides_the_catalog_home_and_links(tc: hegel::TestCase) {
                 home,
                 CatalogHome {
                     home_kind,
-                    tool_use_id: tool_use_id.clone(),
-                    origin_ref: origin_ref.clone(),
+                    tool_use_id: tool_use_id,
+                    origin_ref: origin_ref,
                     links: unique.clone(),
                 }
             );

@@ -47,11 +47,6 @@ pub struct LocalChatGateBinding {
     #[serde(default)]
     #[specta(optional)]
     pub draft: Option<GateDraft>,
-    /// Top-level `output_schema` properties in schema order, for the
-    /// progress panel and the answer form.
-    #[serde(default)]
-    #[specta(optional)]
-    pub fields: Option<Vec<GateField>>,
 }
 
 /// The response being built on a draftable gate, as Sacrum reports it.
@@ -713,7 +708,6 @@ mod tests {
             revision: None,
             draftable: None,
             draft: None,
-            fields: None,
         }
     }
 

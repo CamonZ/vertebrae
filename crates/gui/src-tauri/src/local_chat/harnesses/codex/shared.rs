@@ -704,7 +704,7 @@ mod tests {
                 speed_tier: None,
                 model_id: Some("default".into()),
                 reasoning_effort: Some("default".into()),
-                permission_mode: Some(crate::types::PermissionMode::BypassPermissions),
+                permission_mode: Some(vertebrae_core::PermissionMode::BypassPermissions),
             },
         );
         assert_eq!(
@@ -754,7 +754,6 @@ mod tests {
             revision: None,
             draftable: None,
             draft: None,
-            fields: None,
         };
 
         let request = codex_start_request(

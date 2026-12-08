@@ -6,7 +6,7 @@ import type {
   MouseEvent,
   ReactNode,
 } from "react";
-import type { StepType, TaskLevel, TaskRunStatus } from "../../bindings";
+import type { StepType, Level, TaskRunStatus } from "../../bindings";
 import {
   deriveHearthRunChipState,
   type HearthRunChipState,
@@ -36,7 +36,7 @@ interface RunChipProps extends HTMLAttributes<HTMLSpanElement> {
 interface IdChipProps {
   id: string | null | undefined;
   kind?: EntityIdKind;
-  level?: TaskLevel | null;
+  level?: Level | null;
   className?: string;
   testId?: string;
 }
@@ -95,7 +95,7 @@ interface CompactTaskCardProps extends Omit<
 > {
   title: ReactNode;
   id?: string | null;
-  level?: TaskLevel | null;
+  level?: Level | null;
   stepType?: StepType | null;
   stepLabel?: ReactNode;
   priority?: "hi" | "md" | "lo";
@@ -483,7 +483,7 @@ export function Glyph({
   level = "task",
   accent = false,
 }: {
-  level?: TaskLevel | null;
+  level?: Level | null;
   accent?: boolean;
 }) {
   return (

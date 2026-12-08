@@ -28,7 +28,7 @@ pub async fn get_task_executions(
                 "get_task_executions returned {} executions",
                 executions.len()
             );
-            Ok(executions.into_iter().map(Into::into).collect())
+            Ok(executions)
         }
         Err(e) => {
             log::error!("get_task_executions error: {:?}", e);
@@ -60,7 +60,7 @@ pub async fn get_execution(
                 "get_execution returned {}",
                 if execution.is_some() { "Some" } else { "None" }
             );
-            Ok(execution.map(Into::into))
+            Ok(execution)
         }
         Err(e) => {
             log::error!("get_execution error: {:?}", e);
@@ -90,7 +90,7 @@ pub async fn get_execution_logs(
     {
         Ok(logs) => {
             log::info!("get_execution_logs returned {} logs", logs.len());
-            Ok(logs.into_iter().map(Into::into).collect())
+            Ok(logs)
         }
         Err(e) => {
             log::error!("get_execution_logs error: {:?}", e);
@@ -113,7 +113,7 @@ pub async fn get_active_run(
         .ok_or_else(CommandError::no_project_selected)?;
 
     let run = service.executions().active_run(&task_id).await?;
-    Ok(run.map(Into::into))
+    Ok(run)
 }
 
 /// List durable TaskRuns for a task.
@@ -128,7 +128,7 @@ pub async fn get_task_runs(
     let service = state.read_services(scope.as_ref()).await?;
 
     let runs = service.executions().task_runs(&task_id).await?;
-    Ok(runs.into_iter().map(Into::into).collect())
+    Ok(runs)
 }
 
 /// Page through the current project's run history in one request.
@@ -150,18 +150,6 @@ pub async fn get_task_run_history(
     limit: Option<u32>,
     scope: crate::events::ProjectScope,
 ) -> Result<TaskRunHistoryPage, CommandError> {
-    let after = after
-        .map(|cursor| {
-            chrono::DateTime::parse_from_rfc3339(&cursor.updated_at)
-                .map(|updated_at| vertebrae_core::TaskRunHistoryCursor {
-                    updated_at: updated_at.with_timezone(&chrono::Utc),
-                    id: cursor.id,
-                })
-                .map_err(|e| CommandError {
-                    message: format!("Invalid run history cursor: {e}"),
-                })
-        })
-        .transpose()?;
     let service = state.read_services(Some(&scope)).await?;
     let page = service
         .executions()
@@ -172,7 +160,7 @@ pub async fn get_task_run_history(
             search,
         })
         .await?;
-    Ok(page.into())
+    Ok(page)
 }
 
 /// Get the trace for a single TaskRun.
@@ -196,7 +184,7 @@ pub async fn get_task_run_trace(
         .executions()
         .task_run_trace(&root_task_run_id)
         .await?;
-    Ok(trace.into())
+    Ok(trace)
 }
 
 /// Read the draft of a waiting human_input gate. `None` when the gate is not
@@ -347,19 +335,20 @@ mod tests {
             .expect("execution found");
         assert_eq!(fetched.id.as_deref(), Some(exec_id.as_str()));
         assert_eq!(fetched.task_id, task_id);
-        let Some(crate::types::StepConfig::LlmInference(config)) = &fetched.config else {
+        let Some(vertebrae_core::StepConfig::LlmInference(config)) = &fetched.config else {
             panic!("expected llm_inference config");
         };
         assert_eq!(config.prompt.as_deref(), Some("mock prompt"));
         assert_eq!(fetched.output.as_deref(), Some("mock output"));
         assert_eq!(fetched.context.as_deref(), Some(r#"{"mock":"context"}"#));
         assert_eq!(fetched.transition_result.as_deref(), Some("mock_next_step"));
-        assert_eq!(fetched.model.as_deref(), Some("claude-opus-4"));
+        assert_eq!(fetched.model_used.as_deref(), Some("claude-opus-4"));
         assert_eq!(fetched.model_provider.as_deref(), Some("anthropic"));
         assert_eq!(fetched.session_id.as_deref(), Some("mock-session-id"));
-        assert_eq!(fetched.input_tokens, Some(123));
-        assert_eq!(fetched.output_tokens, Some(45));
-        assert_eq!(fetched.cost.as_deref(), Some("0.001"));
+        let usage = fetched.token_usage.as_ref().expect("token usage");
+        assert_eq!(usage.input_tokens, 123);
+        assert_eq!(usage.output_tokens, 45);
+        assert_eq!(fetched.cost_usd, Some(0.001));
         assert_eq!(fetched.duration_ms, Some(250));
         assert_eq!(
             fetched.handoff.as_deref(),

@@ -49,11 +49,10 @@ function makeExec(
     output: null,
     context: null,
     transition_result: null,
-    model: null,
+    model_used: null,
     model_provider: null,
-    input_tokens: null,
-    output_tokens: null,
-    cost: null,
+    token_usage: null,
+    cost_usd: null,
     duration_ms: null,
     handoff: null,
     session_id: null,
@@ -195,33 +194,9 @@ describe("resolveHumanInputGate", () => {
         question: "Ship v2?",
         artifact: "decision",
         output_schema: schema,
-        fields: [
-          {
-            name: "decision",
-            required: true,
-            type: "string",
-            question: null,
-            value_type: "string",
-            choices: null,
-            multiple: false,
-            format: null,
-          },
-        ],
       },
     });
     const gate = resolveHumanInputGate(run, [exec]);
-    expect(gate?.fields).toEqual([
-      {
-        name: "decision",
-        required: true,
-        type: "string",
-        question: null,
-        value_type: "string",
-        choices: null,
-        multiple: false,
-        format: null,
-      },
-    ]);
     expect(gate?.question).toBe("Ship v2?");
     expect(gate?.role).toBe("Release manager");
     expect(gate?.outputSchema).toEqual(schema);

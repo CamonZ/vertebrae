@@ -12,7 +12,7 @@ import type {
   TaskRunTrace,
   TaskRunControls,
   Workflow,
-  WorkflowTransition,
+  WorkflowTransitionDetails,
   WorkflowWithTasks,
   Daemon,
   DaemonMetrics,
@@ -441,7 +441,7 @@ export function upsertStepExecutionInQueryCache(
   options: UpsertStepExecutionOptions = {}
 ) {
   const scope = options.scope ?? getSelectedProjectScope();
-  const taskId = options.taskId ?? execution.task_id ?? null;
+  const taskId = options.taskId ?? execution.task_id;
   const taskRunId = options.taskRunId ?? execution.task_run_id ?? null;
 
   if (taskId) {
@@ -726,7 +726,7 @@ export function upsertStepInQueryCache(
   const next: Step = {
     ...step,
     transitions_to: existing.transitions_to,
-    transition_sessions: existing.transition_sessions,
+    transition_sessions: existing.transition_sessions ?? {},
   };
   queryClient.setQueryData<Step | null>(key, next);
 }
@@ -776,12 +776,12 @@ export function removeStepFromQueryCache(
 }
 
 export function upsertWorkflowTransitionInQueryCache(
-  transition: WorkflowTransition,
+  transition: WorkflowTransitionDetails,
   scope = getSelectedProjectScope()
 ) {
   if (!belongsToCurrentConnection(scope)) return;
   markListChanged(queryKeys.workflowTransitions.list(scope));
-  queryClient.setQueryData<WorkflowTransition[]>(
+  queryClient.setQueryData<WorkflowTransitionDetails[]>(
     queryKeys.workflowTransitions.list(scope),
     (transitions) => {
       if (!transitions) return transitions;
@@ -800,7 +800,7 @@ export function removeWorkflowTransitionFromQueryCache(
 ) {
   if (!belongsToCurrentConnection(scope)) return;
   markListChanged(queryKeys.workflowTransitions.list(scope));
-  queryClient.setQueryData<WorkflowTransition[]>(
+  queryClient.setQueryData<WorkflowTransitionDetails[]>(
     queryKeys.workflowTransitions.list(scope),
     (transitions) =>
       transitions?.filter((transition) => transition.id !== transitionId)

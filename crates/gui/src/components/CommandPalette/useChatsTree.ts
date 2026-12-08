@@ -94,7 +94,7 @@ export function useChatsTree(
           id: task.id,
           title: task.title,
           level: task.level,
-          parentId: task.parent_id,
+          parentId: task.parent_id ?? null,
         })),
         chats
       ),

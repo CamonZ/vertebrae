@@ -121,7 +121,7 @@ const catalog = withBuiltinProviders({
       permission_modes: [
         { id: "default" as const, label: "Default", is_default: true },
         {
-          id: "bypass_permissions" as const,
+          id: "bypassPermissions" as const,
           label: "Full access",
           is_default: false,
         },

@@ -124,7 +124,7 @@ function RunStepRows({
   const ordered = useMemo(
     () =>
       [...stepExecutions].sort((a, b) =>
-        (a.started_at ?? "").localeCompare(b.started_at ?? "")
+        a.started_at.localeCompare(b.started_at)
       ),
     [stepExecutions]
   );
@@ -143,11 +143,11 @@ function RunStepRows({
       data-working={execution.completed_at ? undefined : true}
       disabled={!execution.id}
       onClick={() => execution.id && onSelectStep(row, execution.id)}
-      title={`Jump to step ${execution.step_name ?? index + 1}`}
-      aria-label={`Jump to step ${execution.step_name ?? index + 1} in run ${row.id.slice(0, 8)}`}
+      title={`Jump to step ${execution.step_name}`}
+      aria-label={`Jump to step ${execution.step_name} in run ${row.id.slice(0, 8)}`}
     >
       <span className="label">
-        {execution.step_name ?? `Step ${index + 1}`}
+        {execution.step_name}
       </span>
       {execution.step_type && (
         <span className="meta">{execution.step_type}</span>

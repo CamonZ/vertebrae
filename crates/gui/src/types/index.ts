@@ -6,7 +6,7 @@
  *
  * @example
  * ```typescript
- * import type { Task, TaskLevel, LoadingState } from '@/types';
+ * import type { Task, Level, LoadingState } from '@/types';
  * ```
  */
 
@@ -17,8 +17,8 @@ export type {
   TaskFilterOptions,
 
   // Task enums
-  TaskLevel,
-  TaskPriority,
+  Level,
+  Priority,
 
   // Task components
   Section,

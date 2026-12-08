@@ -6507,6 +6507,7 @@ version = "2.0.0-rc.22"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "ab7f01e9310a820edd31c80fde3cae445295adde21a3f9416517d7d65015b971"
 dependencies = [
+ "chrono",
  "indexmap 2.13.0",
  "paste",
  "serde_json",
@@ -8357,6 +8358,7 @@ dependencies = [
  "serde_json",
  "serde_path_to_error",
  "sha2 0.10.9",
+ "specta",
  "thiserror 2.0.18",
  "tokio",
 ]

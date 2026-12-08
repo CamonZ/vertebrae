@@ -23,6 +23,7 @@ pub const NOTIFICATION_BATCH_MAX: usize = 200;
 
 /// How a notification is styled.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum NotificationSeverity {
     Info,
@@ -67,6 +68,7 @@ impl FromStr for NotificationSeverity {
 
 /// A published notification as Sacrum stores it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Notification {
     pub id: String,
     pub project_id: String,
@@ -111,7 +113,8 @@ pub struct NotificationPageQuery {
 }
 
 /// A page of history, oldest first.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct NotificationPage {
     pub notifications: Vec<Notification>,
     /// True when more notifications follow the last one returned.

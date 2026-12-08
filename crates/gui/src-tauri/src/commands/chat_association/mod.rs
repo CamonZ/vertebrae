@@ -6,23 +6,23 @@ mod inventory;
 mod references;
 
 use super::CommandError;
-use crate::types::TaskLevel;
 use serde::{Deserialize, Serialize};
 use specta::Type;
+use vertebrae_core::Level;
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 pub struct AssociationEntity {
     pub id: String,
     pub title: String,
-    pub level: TaskLevel,
+    pub level: Level,
 }
 
 impl AssociationEntity {
     fn level_label(&self) -> &'static str {
         match self.level {
-            TaskLevel::Epic => "epic",
-            TaskLevel::Ticket => "ticket",
-            TaskLevel::Task => "task",
+            Level::Epic => "epic",
+            Level::Ticket => "ticket",
+            Level::Task => "task",
         }
     }
 }
@@ -72,7 +72,7 @@ pub enum AssociationSelection {
     Entity {
         id: String,
         title: String,
-        level: TaskLevel,
+        level: Level,
     },
 }
 
@@ -274,7 +274,7 @@ async fn lookup_project_entity(
     .then(|| AssociationEntity {
         id: task.id,
         title: task.title.chars().take(160).collect(),
-        level: task.level.into(),
+        level: task.level,
     }))
 }
 

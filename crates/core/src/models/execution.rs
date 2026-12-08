@@ -8,6 +8,7 @@ use serde::{Deserialize, Serialize};
 
 /// Execution status for a workflow step
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionStatus {
     InProgress,
@@ -48,8 +49,8 @@ impl std::fmt::Display for ExecutionStatus {
 ///
 /// `config` is decoded by `step_type`, so deserialization goes through the
 /// manual [`Deserialize`] impl below.
-#[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(remote = "Self")]
+#[derive(Debug, Clone, Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct StepExecution {
     /// Unique identifier
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -91,7 +92,7 @@ pub struct StepExecution {
     /// `structured_inference`, the rendered question for `human_input`, and
     /// the rendered script/typed context snapshot for `execute`. `None` for
     /// stop and finish.
-    #[serde(default, skip_deserializing, skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none")]
     pub config: Option<StepConfig>,
 
     /// Final text result
@@ -120,6 +121,7 @@ pub struct StepExecution {
 
     /// Duration in milliseconds
     #[serde(skip_serializing_if = "Option::is_none")]
+    #[cfg_attr(feature = "specta", specta(type = Option<f64>))]
     pub duration_ms: Option<u64>,
 
     /// Model provider (e.g., "anthropic", "openai")
@@ -138,13 +140,36 @@ pub struct StepExecution {
     pub draft: Option<HumanInputDraft>,
 }
 
-impl Serialize for StepExecution {
-    fn serialize<S>(&self, serializer: S) -> Result<S::Ok, S::Error>
-    where
-        S: serde::Serializer,
-    {
-        StepExecution::serialize(self, serializer)
-    }
+/// Field decoder for [`StepExecution`] without `config`, which the manual
+/// [`Deserialize`] impl decodes once `step_type` is known.
+#[derive(Deserialize)]
+#[serde(remote = "StepExecution")]
+struct StepExecutionFields {
+    id: Option<String>,
+    task_id: String,
+    #[serde(default)]
+    task_run_id: Option<String>,
+    workflow_id: String,
+    step_name: String,
+    #[serde(default)]
+    step_type: Option<String>,
+    started_at: DateTime<Utc>,
+    completed_at: Option<DateTime<Utc>>,
+    status: ExecutionStatus,
+    context: Option<String>,
+    #[serde(skip)]
+    config: Option<StepConfig>,
+    output: Option<String>,
+    transition_result: Option<String>,
+    model_used: Option<String>,
+    session_id: Option<String>,
+    token_usage: Option<TokenUsage>,
+    cost_usd: Option<f64>,
+    duration_ms: Option<u64>,
+    model_provider: Option<String>,
+    handoff: Option<String>,
+    #[serde(default)]
+    draft: Option<HumanInputDraft>,
 }
 
 impl<'de> Deserialize<'de> for StepExecution {
@@ -159,7 +184,7 @@ impl<'de> Deserialize<'de> for StepExecution {
             .as_object_mut()
             .and_then(|fields| fields.remove("config"))
             .unwrap_or_default();
-        let mut execution = StepExecution::deserialize(value).map_err(D::Error::custom)?;
+        let mut execution = StepExecutionFields::deserialize(value).map_err(D::Error::custom)?;
         let step_type = StepType::from_wire_str(execution.step_type.as_deref().unwrap_or_default());
         execution.config = StepConfig::from_value(&step_type, config).map_err(D::Error::custom)?;
         Ok(execution)
@@ -335,6 +360,7 @@ impl Eq for StepExecution {}
 
 /// A session log entry (domain model)
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct SessionLog {
     /// Unique identifier
     #[serde(skip_serializing_if = "Option::is_none")]
