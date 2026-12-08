@@ -1,5 +1,9 @@
 use std::{env, path::Path, process::Command};
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
     if env::var("TARGET").as_deref() != Ok("aarch64-apple-darwin") {

@@ -216,6 +216,11 @@ struct InteractivePrompt<'a> {
     controls: &'a Arc<dyn ControlSink>,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) async fn start(
     process: Process,
     session_id: SessionId,
@@ -300,6 +305,11 @@ impl Actor {
         }
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn run(
         mut self,
         mut turns: mpsc::Receiver<Turn>,
@@ -379,6 +389,11 @@ impl Actor {
         closed.send_replace(Some(result));
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn run_turn(
         &mut self,
         mut turn: Turn,
@@ -604,6 +619,13 @@ impl SessionClient {
         Ok((outcome?, text.result()))
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::expect_used,
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn read_prompt(
         &mut self,
         mut latest: u64,
@@ -735,6 +757,10 @@ impl SessionClient {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn emit_updates(
         &self,
         events: Vec<(Event, UpdateSemantics)>,

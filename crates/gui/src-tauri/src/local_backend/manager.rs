@@ -79,6 +79,10 @@ impl<T: ContainerRuntime, H: HealthProbe> LocalBackendManager<T, H> {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn update_sacrum_image(
         &self,
         paths: &ManagedStackPaths,

@@ -91,7 +91,19 @@ async fn owned_entered() {
 }
 fn discarded() { let _ = std::future::ready(()); }
 fn debug_output() { dbg!(42); }
-'''
+fn unwrapped(value: Option<u8>) -> u8 { value.unwrap() }
+fn expected(value: Option<u8>) -> u8 { value.expect("fixture") }
+fn panicked() { panic!("fixture"); }
+enum Shape { Circle, Square, Triangle }
+fn wildcard(shape: &Shape) -> u8 { match shape { Shape::Circle => 1, _ => 0 } }
+fn shapes() -> [Shape; 3] { [Shape::Circle, Shape::Square, Shape::Triangle] }
+fn cloned() -> usize { let text = String::from("fixture"); let copy = text.clone(); copy.len() }
+fn many(a: u8, b: u8, c: u8, d: u8, e: u8, f: u8) -> u8 { a ^ b ^ c ^ d ^ e ^ f }
+''' + "fn long() -> u32 {\n    let mut total = 0;\n" + "    total += 1;\n" * 61 + "    total\n}\n" + (
+            "fn complex(values: &[u8]) -> u32 {\n    let mut found = 0;\n    for value in values {\n"
+            + "".join(f"        if *value == {n} {{ found += 1; }}\n"
+                      for n in range(20))
+            + "    }\n    found\n}\n")
         failed, codes = lint(negative)
         expected = set(audit["policy"]["clippy_lints"])
         assert failed.returncode != 0, "negative fixture unexpectedly compiled"
@@ -101,7 +113,7 @@ fn debug_output() { dbg!(42); }
         positive = '''#![allow(dead_code)]
 async fn scoped() {
     let lock = std::sync::Mutex::new(0);
-    { let guard = lock.lock().unwrap(); assert_eq!(*guard, 0); }
+    if let Ok(guard) = lock.lock() { assert_eq!(*guard, 0); }
     let cell = std::cell::RefCell::new(0);
     { let guard = cell.borrow(); assert_eq!(*guard, 0); }
     let span = tracing::info_span!("fixture");
@@ -111,11 +123,22 @@ async fn scoped() {
 }
 #[expect(clippy::dbg_macro, reason = "Intentional lint-policy exception fixture")]
 fn justified_exception() { dbg!(42); }
+#[expect(clippy::unwrap_used, reason = "RATCHET: grandfathered fixture violation")]
+fn ratchet_baseline(value: Option<u8>) -> u8 { value.unwrap() }
 '''
         passed, codes = lint(positive)
         assert passed.returncode == 0, (passed.stderr, passed.stdout)
         assert not (expected & set(codes)), codes
-    print("209 rule mappings and all workspace members validated; five lints rejected violations, both tracing guards detected, valid code and scoped exception passed.")
+
+        # A RATCHET expectation on fixed code is reported, so CI's -D warnings
+        # forces its removal and the grandfathered baseline only shrinks.
+        stale = '''#![allow(dead_code)]
+#[expect(clippy::unwrap_used, reason = "RATCHET: grandfathered fixture violation")]
+fn ratchet_fixed(value: Option<u8>) -> u8 { value.unwrap_or_default() }
+'''
+        _, codes = lint(stale)
+        assert "unfulfilled_lint_expectations" in codes, codes
+    print(f"209 rule mappings and all workspace members validated; {len(expected)} lints rejected violations, both tracing guards detected, valid code, scoped exception and RATCHET baseline passed, stale RATCHET expectation reported.")
 
 
 if __name__ == "__main__":

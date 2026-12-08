@@ -133,6 +133,10 @@ where
         sanitized_docker_request(action, &self.docker_cli, contextual_args, timeout)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn compose_request(
         &self,
         paths: &ManagedStackPaths,

@@ -138,6 +138,10 @@ pub async fn get_task_runs(
 /// out; `hidden_completed_count` counts only the finished runs of open tasks.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn get_task_run_history(
     state: State<'_, AppState>,
     include_completed: bool,

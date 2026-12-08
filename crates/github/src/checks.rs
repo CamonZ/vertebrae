@@ -37,6 +37,10 @@ query CheckRunSteps($ids: [ID!]!) {
 
 /// The query for a set of pull requests in one repository. Numbers are
 /// integers, so interpolating them as aliases and arguments is safe.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn checks_query(numbers: &[u64]) -> String {
     let pulls: String = numbers
         .iter()
@@ -492,6 +496,10 @@ impl GitHubClient {
     /// Every check reported for the head commit of each pull request, in
     /// one GraphQL request per [`PULL_REQUESTS_PER_QUERY`] pull requests,
     /// plus at most one request for the failing steps of newly failed jobs.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn pull_requests_checks(
         &self,
         token: &GitHubToken,

@@ -107,6 +107,10 @@ pub async fn list_workflow_transitions(
 /// project channel; clients refresh from the broadcast rather than this command.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn create_workflow_transition(
     state: State<'_, AppState>,
     scope: crate::events::ProjectScope,

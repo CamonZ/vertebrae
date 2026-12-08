@@ -205,6 +205,12 @@ pub(super) async fn decide(
     result
 }
 
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn decide_inner(
     config: &VertebraeConfigFile,
     message: &str,
@@ -387,6 +393,11 @@ async fn choose_entity(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn ask(
     instance: &HarnessRuntimeInstance,
     questions: BTreeMap<String, Value>,
@@ -463,6 +474,10 @@ async fn ask(
 }
 
 /// Fixed text only: never forward provider payloads, URLs or credentials into chat.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn diagnostic(error: &HarnessError) -> String {
     match error {
         HarnessError::Unavailable(_) => {

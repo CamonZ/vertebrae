@@ -477,6 +477,11 @@ struct AgentConfigOverrides<'a> {
 /// Built-in providers are checked against the built-in model catalog and must
 /// match the step harness. A custom provider's models are validated by the
 /// executing daemon against its `[providers.<id>]` profile.
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn build_overlayed_agent_config(
     base: AgentConfig,
     json: Option<&str>,
@@ -616,6 +621,10 @@ impl StepAddCommand {
         .collect()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn build_config(&self, step_type: &StepType) -> Result<Option<StepConfig>, ServiceError> {
         let output_schema = parse_json_flag(self.output_schema.as_deref(), "--output-schema")?;
         if *step_type == StepType::Execute {
@@ -689,6 +698,10 @@ impl StepAddCommand {
         Ok(config)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn execute_result(&self, service: &dyn StepService) -> Result<String, ServiceError> {
         let workflow_id = self.workflow.to_lowercase();
         let step_type: StepType = self.step_type.clone().into();
@@ -898,6 +911,10 @@ impl StepShowCommand {
     ///
     /// Returns `ServiceError::ValidationFailed` if the step doesn't exist.
     /// Returns `ServiceError` if service operations fail.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn execute(&self, service: &dyn StepService) -> Result<String, ServiceError> {
         let s = self.get_step(service).await?;
         let id =
@@ -1354,6 +1371,11 @@ impl StepUpdateCommand {
         .collect()
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn execute(&self, service: &dyn StepService) -> Result<String, ServiceError> {
         let existing = service
             .get_step(&self.id.to_lowercase())

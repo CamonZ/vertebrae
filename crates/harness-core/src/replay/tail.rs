@@ -45,6 +45,10 @@ pub struct TranscriptTailLines {
 impl TranscriptTailLines {
     /// Revision-keyed bounded discovery tails; at most eight 128-KiB windows.
     /// Replay itself retains its separate cursor/revision cache.
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn read_cached(
         path: &Path,
         budget: usize,
@@ -98,6 +102,10 @@ impl TranscriptTailLines {
     /// Read the last `budget` bytes of a JSONL transcript and split it into
     /// complete lines. The first partial line (cut by the window start) is
     /// discarded so only whole records are decoded.
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn read(path: &Path, budget: usize, provider: &str) -> Result<Self, HarnessError> {
         let mut file = File::open(path).map_err(|error| {
             HarnessError::Operation(format!(

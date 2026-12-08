@@ -62,6 +62,10 @@ struct ReconciliationDiagnostic<'a> {
     annotations_retained: &'a BTreeMap<String, migration::AnnotationInventory>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn build_diagnostic<'a>(
     root: &Path,
     state: &'a Catalog,

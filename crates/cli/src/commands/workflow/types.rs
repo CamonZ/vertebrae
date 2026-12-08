@@ -75,6 +75,10 @@ pub struct WorkflowDetail {
 }
 
 impl std::fmt::Display for WorkflowDetail {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Header with workflow ID and name
         writeln!(f, "Workflow: {} - {}", self.id, self.name)?;

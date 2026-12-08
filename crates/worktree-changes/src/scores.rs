@@ -253,6 +253,10 @@ impl<E: fmt::Display> fmt::Display for RunError<E> {
 /// `score` stops it. `emit` sees each scored unit as it comes, file by
 /// file in the order given. While the model reads one file, the next
 /// file's units are cut.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn score<F, E>(
     run: Run,
     previous: Option<&Document>,

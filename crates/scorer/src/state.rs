@@ -71,6 +71,10 @@ impl State {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn submit(
         &mut self,
         client: ClientId,

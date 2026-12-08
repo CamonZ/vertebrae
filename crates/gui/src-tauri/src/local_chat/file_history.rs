@@ -86,6 +86,10 @@ impl HistoryRecorder {
         Self::start_active(session, worktree, store, snapshot, limits, None)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn start_active(
         session: &str,
         worktree: &Path,
@@ -97,6 +101,11 @@ impl HistoryRecorder {
         Self::start_with_hook(session, worktree, store, snapshot, limits, gate, || {})
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn start_with_hook(
         session: &str,
         worktree: &Path,
@@ -312,6 +321,11 @@ impl HistoryRecorder {
         self.capture_with_hook(turn, store, snapshot, valid, || {});
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn capture_with_hook(
         &self,
         turn: &str,
@@ -580,6 +594,10 @@ fn read_file(
     reconstruct(&capture, &path)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn reconstruct(capture: &Capture, path: &str) -> Result<FileBody, HistoryFailure> {
     if capture.version != VERSION {
         return Err("Unsupported history format".into());

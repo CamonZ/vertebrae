@@ -139,6 +139,11 @@ pub(crate) struct SystemProcessRunner;
 
 #[async_trait]
 impl ProcessRunner for SystemProcessRunner {
+    #[expect(
+        clippy::expect_used,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn run(&self, request: CommandRequest) -> Result<CommandOutput, LocalBackendError> {
         let mut command = Command::new(&request.program);
         command

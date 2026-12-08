@@ -93,6 +93,12 @@ impl TransitionToCommand {
     /// Transitions are validated against the step's transitions_to graph unless
     /// `--skip-validation` is supplied.
     #[allow(deprecated)]
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::expect_used,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn execute(
         &self,
         services: &VertebraeServices,

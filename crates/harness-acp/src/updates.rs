@@ -160,6 +160,10 @@ struct ToolCall {
 }
 
 impl ToolCalls {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn update(&mut self, value: &Value) -> Option<Vec<(Event, UpdateSemantics)>> {
         match value["sessionUpdate"].as_str()? {
             "tool_call" | "tool_call_update" => {}
@@ -278,6 +282,10 @@ struct PermissionOption {
     metadata: Option<Value>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn permission(
     params: &Value,
     correlation: &EventCorrelation,

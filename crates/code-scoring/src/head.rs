@@ -74,6 +74,10 @@ impl Head {
         Self::TestPairQuality,
     ];
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) const fn spec(self) -> Spec {
         use Family::{Design, Neutral, Test};
         use UnitKind::{Block, Diff, File, Function, Hunk, TestPair};

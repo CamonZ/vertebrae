@@ -487,6 +487,11 @@ impl Command {
     ///
     /// Walks through all task ID fields in the command and resolves 8-character
     /// hex prefixes to full UUIDs via the `resolveShortId` backend query.
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn resolve_ids(&mut self, services: &VertebraeServices) -> Result<(), ServiceError> {
         match self {
             Command::Add(cmd) => {
@@ -624,6 +629,11 @@ impl Command {
     /// # Errors
     ///
     /// Returns `ServiceError` if the command execution fails.
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn execute(
         &self,
         services: &VertebraeServices,
@@ -783,6 +793,11 @@ impl Command {
     ///
     /// Every command has an explicit JSON contract. Human-readable prose stays
     /// on the normal `execute` path.
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn execute_json(
         &self,
         services: &VertebraeServices,

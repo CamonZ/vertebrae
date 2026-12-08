@@ -244,6 +244,10 @@ pub fn load(root: &Path, whole_branch: bool) -> Result<WorktreeChanges, GitError
     )
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn load_comparison(
     root: &Path,
     request: ComparisonRequest,
@@ -403,6 +407,10 @@ pub fn load_comparison(
 
 /// Count independently of the renderer's content and patch budgets. Libgit2
 /// owns line statistics and binary classification; no Git subprocess is used.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn file_totals(
     repo: &git2::Repository,
     base: &git2::Tree<'_>,

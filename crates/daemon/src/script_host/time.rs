@@ -40,6 +40,10 @@ pub(super) fn module() -> Module {
     module
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn parse_iso8601(value: Dynamic) -> Result<i64, HostError> {
     let value = string_argument(value, "Timestamp")?;
     if value.len() > MAX_TIMESTAMP_BYTES {

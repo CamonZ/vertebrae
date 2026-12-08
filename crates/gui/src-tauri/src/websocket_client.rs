@@ -414,6 +414,11 @@ impl SacrumSocket {
         }
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn run_actor<R: Runtime>(
         base_url: String,
         api_token: String,
@@ -545,6 +550,10 @@ impl SacrumSocket {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn open_connection(
         base_url: &str,
         api_token: &str,
@@ -654,6 +663,10 @@ impl SacrumSocket {
         Self::handle_phoenix_message_for_topic(text, app_handle, "test-connection").map(|_| ())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn handle_phoenix_message_for_topic<R: Runtime>(
         text: &str,
         app_handle: &tauri::AppHandle<R>,
@@ -1057,6 +1070,10 @@ impl SacrumSocket {
     }
 
     /// Handle task events and emit to Tauri
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn handle_task_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
@@ -1385,6 +1402,10 @@ impl SacrumSocket {
     }
 
     /// Handle step execution events and emit to Tauri
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn handle_step_execution_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,

@@ -559,6 +559,11 @@ impl<R: ProcessRunner> ContainerRuntime for PodmanRuntime<R> {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn start_services(
         &self,
         paths: &ManagedStackPaths,
@@ -721,6 +726,10 @@ impl<R: ProcessRunner> ContainerRuntime for PodmanRuntime<R> {
             .map(|_| ())
             .map_err(|e| redact_seed_error(e, account, token))
     }
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn replace_sacrum_image(
         &self,
         paths: &ManagedStackPaths,

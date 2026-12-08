@@ -292,6 +292,34 @@ base and modifiers sit in different cascade layers. jsdom does not apply
 cascade layers, so these checks do not use it. Add a case there when moving a
 rule between stylesheets or layers changes which rule wins.
 
+### Strict lint ratchet
+
+New code is held to strict lint rules while violations that predate them may
+only go down. Any `npm run` command below also works as `bun run`.
+
+- **ESLint:** `eslint.config.js` adds `strictTypeChecked`,
+  `switch-exhaustiveness-check`, `no-explicit-any`, `no-non-null-assertion`,
+  `complexity` ≤ 10, `max-depth` ≤ 3 and `max-lines` ≤ 300 on top of the
+  previous rules. `eslint-ratchet-baseline.json` records, per legacy file, each
+  strict rule's violation count; the config turns only those rules off for
+  those files so editors stay quiet on legacy code.
+- **tsc:** `tsconfig.strict.json` extends `tsconfig.json` with
+  `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`;
+  `tsc-ratchet-baseline.json` records error counts per legacy file. A tsconfig
+  `exclude` cannot grandfather files because imported files are still checked,
+  so the ratchet script filters by file instead. `npm run typecheck` still
+  checks the whole app under `tsconfig.json`.
+
+`npm run lint` and `npm run typecheck:strict` run
+`scripts/lint-ratchet.mjs`, which checks with the baseline ignored and fails
+when a file or rule outside the baseline violates, a recorded count grows, or a
+count drops without the baseline being lowered. After fixing legacy violations,
+run `npm run ratchet:update` and commit the smaller baseline; it refuses to
+record new violations. `npm run test:ratchet` covers the comparison logic.
+
+The Rust half of the ratchet is described in
+[Rust guideline enforcement](rust-guideline-enforcement.md#strict-ratchet).
+
 `npm run lint:css` also enforces the type scale: the
 `vertebrae/no-font-size-literals` Stylelint rule rejects px/rem font sizes
 outside `src/styles/tokens.css`, and `scripts/check-font-size-classes.mjs`

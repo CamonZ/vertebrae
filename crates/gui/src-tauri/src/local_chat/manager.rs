@@ -814,6 +814,10 @@ impl LocalChatSessionManager {
         self.close_all_sessions_locked(permission_message).await;
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn close_all_sessions_locked(&self, permission_message: &str) {
         for (stop, _) in self
             .structured_runs

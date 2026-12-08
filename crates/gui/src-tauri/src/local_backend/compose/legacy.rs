@@ -67,6 +67,10 @@ impl<R> super::DockerRuntime<R>
 where
     R: ProcessRunner,
 {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn detect_legacy_stack(&self) -> Result<LegacyStackDetection, LocalBackendError> {
         self.check_prerequisites().await?;
         let containers = self
@@ -141,6 +145,10 @@ where
         Ok(LegacyStackDetection::Compatible(candidate))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn adopt_legacy_stack(
         &self,
         paths: &ManagedStackPaths,
@@ -321,6 +329,10 @@ fn parse_legacy_inspection(output: &str) -> Result<Vec<LegacyContainerInspect>, 
         .collect()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn validate_legacy_containers(
     containers: &[LegacyContainerInspect],
 ) -> Result<LegacyStackCandidate, String> {

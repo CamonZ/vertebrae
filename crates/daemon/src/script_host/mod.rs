@@ -113,6 +113,10 @@ fn set_host_fn4(
 /// so whatever the service reports here is a backend failure rather than a
 /// script mistake: everything but cancellation surfaces as `transport`.
 /// Reads turn an absent target into `None` inside `request`.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn read<'a, T, F>(
     host: &'a HostContext,
     request: impl FnOnce(&'a VertebraeServices, &'a str) -> F,

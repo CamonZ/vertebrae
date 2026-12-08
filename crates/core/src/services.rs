@@ -82,6 +82,10 @@ impl VertebraeServices {
     /// # Returns
     ///
     /// A new VertebraeServices container with the provided services
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn from_services(
         tasks: Arc<dyn TaskService>,
         workflows: Arc<dyn WorkflowService>,

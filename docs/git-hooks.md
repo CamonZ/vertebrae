@@ -31,7 +31,8 @@ The `.githooks/pre-commit` script runs these checks:
 
 **GUI (React):**
 4. `npm run lint:css` (in `crates/gui`) runs Biome and verifies that CSS color literals and font sizes live in `src/styles/tokens.css`, and that TypeScript sources use the type-scale size classes.
-5. `npm run test` (in `crates/gui`) runs the React and TypeScript tests.
+5. `npm run lint`, `npm run typecheck` and `npm run typecheck:strict` (in `crates/gui`) run ESLint and tsc under the strict lint ratchet; see [Strict lint ratchet](testing.md#strict-lint-ratchet).
+6. `npm run test` (in `crates/gui`) runs the React and TypeScript tests.
 
 ## Bypassing Hooks
 

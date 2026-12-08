@@ -86,6 +86,11 @@ fn redacted_base_url(base_url: &Option<String>) -> Option<String> {
 impl DaemonCapabilities {
     /// Build the process-lifetime snapshot after shell PATH and provider
     /// discovery have completed.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn new(
         shell_path: String,
         provider_binaries: ProviderBinaries,

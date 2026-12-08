@@ -203,6 +203,10 @@ where
     }
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn classify_port_error(error: LocalBackendError, port: u16) -> LocalBackendError {
     match error {
         LocalBackendError::CommandFailed { output, .. } if port_conflict(&output) => {

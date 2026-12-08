@@ -423,6 +423,11 @@ pub(crate) struct Captures {
 
 impl Captures {
     /// Runs the facts query; `ids` maps tree-sitter node ids to arena ids.
+    #[expect(
+        clippy::too_many_lines,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn find(
         tree: &SyntaxTree,
         syntax: &Tree,
@@ -824,6 +829,10 @@ struct Seen {
 }
 
 /// The facts of one change.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn derive(sides: [&Touched; 2], apis: &ApiTable) -> Facts {
     let key = |tree: &SyntaxTree, c: &Captured| -> Key {
         let qualifier = c.qualifier.map_or(0, |(part, id)| {

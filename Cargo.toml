@@ -33,3 +33,14 @@ await_holding_refcell_ref = "deny"
 await_holding_invalid_type = "deny"
 let_underscore_future = "deny"
 dbg_macro = "deny"
+# Strict ratchet (d741a654): new code is held to these; pre-existing violations
+# carry item-level #[expect(..., reason = "RATCHET: ...")] attributes that fail
+# as unfulfilled once the item is fixed, so the baseline only shrinks.
+unwrap_used = "deny"
+expect_used = "deny"
+panic = "deny"
+wildcard_enum_match_arm = "deny"
+redundant_clone = "deny"
+too_many_lines = "deny"
+cognitive_complexity = "deny"
+too_many_arguments = "deny"

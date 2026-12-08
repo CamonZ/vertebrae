@@ -306,6 +306,10 @@ fn is_loopback_host(host: &str) -> bool {
     matches!(host, "localhost" | "127.0.0.1" | "::1")
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn current_backend_release_metadata(
     stored_version: Option<String>,
     stored_build: Option<String>,
@@ -636,6 +640,10 @@ fn adoption_ready_result(backend_url: String) -> LocalBackendAdoptionResult {
 /// connection settings before project initialization begins.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn setup_local_backend(
     app_handle: AppHandle,
     adopt_legacy: bool,

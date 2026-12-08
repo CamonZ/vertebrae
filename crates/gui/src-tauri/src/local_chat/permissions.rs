@@ -93,6 +93,10 @@ fn required_nonempty_string(
 }
 
 #[cfg(unix)]
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn parse_ask_user_question_input(input: &serde_json::Value) -> Result<Vec<UserQuestion>, String> {
     let questions = input
         .get("questions")
@@ -413,6 +417,10 @@ impl PermissionBridge {
     }
 
     #[cfg(unix)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn start_socket<R: tauri::Runtime>(
         &self,
         session_id: &str,
@@ -571,6 +579,10 @@ impl PermissionBridge {
     }
 
     #[cfg(unix)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn handle_permission_socket_connection<R: tauri::Runtime>(
         &self,
         mut stream: std::os::unix::net::UnixStream,
@@ -735,6 +747,10 @@ impl PermissionBridge {
     }
 
     #[cfg(unix)]
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn register_pending_request(
         &self,
         request_id: &str,
@@ -909,6 +925,10 @@ impl PermissionBridge {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn harness_permission_event(
     backend_session_id: &str,
     request: &ControlRequestEnvelope,
@@ -1131,6 +1151,10 @@ fn requested_command(request: &ControlRequestEnvelope) -> Option<&str> {
         .and_then(serde_json::Value::as_str)
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn local_decision_to_control_resolution(
     request: &ControlRequestEnvelope,
     decision: LocalPermissionDecision,

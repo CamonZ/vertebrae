@@ -8,6 +8,11 @@ use super::ClaudeStreamDecoder;
 use super::drafts::string;
 
 impl ClaudeStreamDecoder {
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn decode_result(
         &self,
         object: &Map<String, Value>,

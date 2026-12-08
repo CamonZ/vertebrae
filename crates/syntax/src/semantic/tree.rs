@@ -112,6 +112,10 @@ fn content(text: &str, literal: bool) -> impl Iterator<Item = u8> + '_ {
 
 impl<'s> SyntaxTree<'s> {
     #[allow(clippy::too_many_arguments, reason = "the profile's parts")]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn build(
         source: &'s str,
         syntax: &'s Tree,
@@ -242,6 +246,11 @@ impl<'s> SyntaxTree<'s> {
 
     /// Declarations by node: the tags query's `@definition.*` captures,
     /// the most specific kind winning where one node is captured twice.
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn find_scopes(
         &self,
         syntax: &Tree,

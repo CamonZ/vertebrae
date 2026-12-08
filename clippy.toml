@@ -4,3 +4,12 @@ await-holding-invalid-types = [
   { path = "tracing::span::Entered", reason = "Use Instrument or end the synchronous span guard before awaiting (OBS-003)." },
   { path = "tracing::span::EnteredSpan", reason = "Use Instrument or end the synchronous span guard before awaiting (OBS-003)." },
 ]
+
+# Strict ratchet thresholds (see Cargo.toml [workspace.lints.clippy]).
+too-many-lines-threshold = 60
+cognitive-complexity-threshold = 15
+too-many-arguments-threshold = 5
+# Tests may unwrap, expect and panic; production code may not.
+allow-unwrap-in-tests = true
+allow-expect-in-tests = true
+allow-panic-in-tests = true

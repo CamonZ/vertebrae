@@ -23,6 +23,10 @@ use vertebrae_code_scoring::pinned::{total_size, ModelFile, COMMIT, REPOSITORY};
 /// a redirect that leaves https fails the attempt.
 /// Where `file` is fetched from under `origin`: the pinned repository at
 /// its pinned commit.
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn download_url(origin: &Url, file: &ModelFile) -> Url {
     let mut url = origin.clone();
     url.path_segments_mut()
@@ -54,6 +58,10 @@ pub(crate) fn client() -> Result<reqwest::Client, ModelError> {
 /// Download every missing file into `cache`, reporting the model's bytes on
 /// disk as they grow. Refuses before writing anything when `available` free
 /// space cannot hold what is still missing.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) async fn download_all(
     client: &reqwest::Client,
     origin: &Url,
@@ -80,6 +88,10 @@ pub(crate) async fn download_all(
 }
 
 /// Bring one file to its final name, resuming its `.part` when present.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) async fn fetch_file(
     client: &reqwest::Client,
     origin: &Url,
@@ -112,6 +124,10 @@ pub(crate) async fn fetch_file(
 /// Stream the rest of `file` into `part`, starting at `have` bytes when the
 /// server honours the range. Whatever arrived is flushed to disk before the
 /// transfer's own outcome is returned, so a retry resumes after it.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn receive(
     client: &reqwest::Client,
     origin: &Url,

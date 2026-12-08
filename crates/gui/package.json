@@ -9,7 +9,9 @@
     "build": "tsc && vite build",
     "preview": "vite preview",
     "typecheck": "tsc --noEmit",
-    "lint": "eslint src --ext .ts,.tsx",
+    "typecheck:strict": "node scripts/lint-ratchet.mjs tsc",
+    "lint": "node scripts/lint-ratchet.mjs eslint",
+    "ratchet:update": "node scripts/lint-ratchet.mjs eslint --update && node scripts/lint-ratchet.mjs tsc --update",
     "format": "prettier --write src/**/*.{ts,tsx,css}",
     "test": "vitest run",
     "test:watch": "vitest",
@@ -28,6 +30,7 @@
     "test:selection": "node --test scripts/selection-style.test.mjs",
     "test:cascade": "node --test scripts/layer-cascade.test.mjs",
     "test:font-size": "node --test scripts/font-size-lint.test.mjs",
+    "test:ratchet": "node --test scripts/lint-ratchet.test.mjs",
     "build:flow-validator": "vite build --config vite.flow-validator.config.ts",
     "lint:css": "biome lint src && stylelint \"src/**/*.css\" && node scripts/check-font-size-classes.mjs"
   },

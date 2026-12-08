@@ -158,6 +158,10 @@ impl HarnessRuntime for ClaudeRuntime {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn start_session(
         &self,
         request: StartSessionRequest,

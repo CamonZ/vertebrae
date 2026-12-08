@@ -134,6 +134,10 @@ impl AcpLocalChatHarness {
 }
 
 impl ChatSession {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn send(
         self: Arc<Self>,
         content: &str,
@@ -209,6 +213,10 @@ impl LocalChatHarness for AcpLocalChatHarness {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn catalog_entries(
         &self,
     ) -> Result<(LocalChatHarnessInfo, Vec<LocalChatProviderInfo>), LocalChatSessionError> {
@@ -316,6 +324,10 @@ impl LocalChatHarness for AcpLocalChatHarness {
         Ok((info, providers))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn create_session(
         &self,
         input: HarnessCreateSessionInput,
@@ -467,6 +479,10 @@ impl LocalChatHarness for AcpLocalChatHarness {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn discovered_info(
     mut info: LocalChatHarnessInfo,
     discovery: AcpDiscovery,

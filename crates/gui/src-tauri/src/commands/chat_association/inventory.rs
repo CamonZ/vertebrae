@@ -249,6 +249,10 @@ fn scope_with_config(root: PathBuf, config: VertebraeConfigFile) -> Result<Scope
 }
 
 /// Collect every string, plus explicit `cwd`/`workdir` values, from tool JSON.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn collect(
     value: &serde_json::Value,
     strings: &mut Vec<String>,

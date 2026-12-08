@@ -127,6 +127,10 @@ pub async fn resolve_chat_association(
     outcome
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn resolve(
     input: AssociationInput,
     attempt: &str,

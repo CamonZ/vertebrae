@@ -264,6 +264,10 @@ fn program_name(word: &str) -> &str {
 /// more than quote removal: expansion, globbing, redirection, pipes,
 /// chaining, subshells or comments. Only that subset is safe to approve by
 /// inspecting the words.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn shell_words(command: &str) -> Option<Vec<String>> {
     enum Quote {
         None,

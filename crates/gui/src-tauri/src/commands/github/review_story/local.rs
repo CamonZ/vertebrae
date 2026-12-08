@@ -66,6 +66,10 @@ pub(super) fn load(root: &Path, pr: &ReviewStoryPr, head: &str) -> Option<String
 }
 
 /// Keep `body` as the PR's newest story, for `head`.
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn save(
     root: &Path,
     pr: &ReviewStoryPr,

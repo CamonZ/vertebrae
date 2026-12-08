@@ -95,6 +95,10 @@ pub async fn check_gui_update_channels(
     statuses
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn check_gui_update_channel(
     app_handle: &tauri::AppHandle,
     channel: &str,

@@ -416,6 +416,10 @@ impl Actor for DaemonSupervisor {
     type State = DaemonState;
     type Arguments = DaemonConfig;
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn pre_start(
         &self,
         myself: ActorRef<Self::Msg>,
@@ -534,6 +538,11 @@ impl Actor for DaemonSupervisor {
         })
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn handle(
         &self,
         myself: ActorRef<Self::Msg>,
@@ -920,6 +929,10 @@ impl DaemonSupervisor {
     }
 
     /// Handle connection loss: abort old reader pump, spawn a reconnection task.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn handle_connection_lost(
         &self,
         myself: ActorRef<DaemonMessage>,
@@ -1113,6 +1126,10 @@ fn spawn_credential_checks(
 }
 
 /// Socket errors that no reconnect attempt can fix.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn reenrollment_reason_for(error: &crate::phoenix::PhoenixError) -> Option<ReenrollmentReason> {
     match error {
         crate::phoenix::PhoenixError::AuthenticationRejected => {

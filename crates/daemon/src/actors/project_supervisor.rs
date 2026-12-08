@@ -31,6 +31,10 @@ use crate::startup_gate::HarnessStartups;
 
 const STEP_EXECUTOR_SHUTDOWN_TIMEOUT: Duration = Duration::from_secs(15);
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn build_failure_output_payload(
     error: &str,
     schema_errors: Option<&[SchemaValidationError]>,
@@ -340,6 +344,10 @@ where
 /// Keep step type authoritative for runtime capabilities. TypeSafe only
 /// supports structured inference, while Claude, Codex and ACP handle the regular
 /// `llm_inference` path.
+#[expect(
+    clippy::unwrap_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn validate_step_harness_compatibility(
     step_type: Option<&str>,
     harness: Option<StepHarness>,
@@ -409,6 +417,11 @@ pub fn parse_cancel_step_payload(payload: &serde_json::Value) -> Result<CancelSt
 /// - Carries the `prompt` only when Sacrum supplied it; structured inference has no prompt.
 /// - Parses `agent_config` JSON into an `AgentConfig` struct.
 /// - Carries `agents` and `skills` from the payload into the config.
+#[expect(
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn build_step_config_from_payload(payload: &RunStepPayload) -> Result<StepConfig, String> {
     if payload.step_type.as_deref() != Some("execute")
         && (payload.version.is_some() || payload.script.is_some())
@@ -665,6 +678,10 @@ impl Actor for ProjectSupervisor {
         })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn handle(
         &self,
         myself: ActorRef<Self::Msg>,
@@ -859,6 +876,11 @@ impl ProjectSupervisor {
     }
 
     /// Handle an incoming channel event by classifying and dispatching it.
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn handle_channel_event(
         &self,
         msg: PhoenixMessage,
@@ -1038,6 +1060,12 @@ impl ProjectSupervisor {
     /// 1. Updates the execution status to "running" in Sacrum
     /// 2. Spawns a StepExecutor actor to run Claude Code CLI
     /// 3. Tracks the executor in `running_executors` for cancel support
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn handle_execute_step(
         &self,
         myself: ActorRef<ProjectMessage>,

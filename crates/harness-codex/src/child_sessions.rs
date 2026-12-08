@@ -20,6 +20,10 @@ struct CodexChildren {
     initial_message: Option<String>,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn index_record(state: &mut CodexChildren, raw: &Value, ordinal: u64, own_id: &str) -> bool {
     if ordinal == 0 {
         state.parent = raw
@@ -127,6 +131,10 @@ fn looks_encrypted(text: &str) -> bool {
 
 // Assignment arguments are immutable for a provider call ID. Cache only that
 // lookup (including a known encrypted value), not every prompt in discovery.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn parent_assignment(
     path: &std::path::Path,
     call_id: &str,
@@ -325,6 +333,10 @@ impl CodexTranscriptReplay {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn child_sessions(
         &self,
         request: &TranscriptReplayRequest,

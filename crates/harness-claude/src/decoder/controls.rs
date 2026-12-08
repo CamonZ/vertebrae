@@ -64,6 +64,10 @@ pub(super) fn decode_control_request(
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn decode_user_questions(
     request: &Map<String, Value>,
 ) -> Result<Vec<UserQuestion>, ClaudeDecodeError> {

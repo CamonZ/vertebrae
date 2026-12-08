@@ -201,6 +201,10 @@ impl LocalChatProviderSelection {
 
     /// Use the requested model when the provider lists it; otherwise fall
     /// back to the provider's default model with a warning.
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn resolve_model(&self, requested: Option<&str>) -> (String, Option<String>) {
         let fallback = || {
             self.profile

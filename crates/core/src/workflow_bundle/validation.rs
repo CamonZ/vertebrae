@@ -9,6 +9,11 @@ use crate::models::{SessionMode, StepType};
 use super::route::validate_route_config;
 use super::{StepAddress, StepEdgeSession, WorkflowBundleManifest};
 
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn validate_bundle(
     bundle: &WorkflowBundleManifest,
 ) -> Result<(), ManifestValidationError> {
@@ -214,6 +219,12 @@ pub(super) fn validate_bundle(
     Ok(())
 }
 
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn validate_step_config(
     step: &super::StepManifest,
     step_path: &str,

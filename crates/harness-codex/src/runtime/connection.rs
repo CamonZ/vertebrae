@@ -88,6 +88,11 @@ pub(crate) struct CodexConnection {
 }
 
 impl CodexConnection {
+    #[expect(
+        clippy::too_many_lines,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) async fn connect(
         endpoint: &CodexAppServerEndpoint,
         control_sink: Arc<dyn ControlSink>,

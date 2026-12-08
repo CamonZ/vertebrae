@@ -136,6 +136,11 @@ fn edit_kind(declaration: &DeclarationDiff) -> EditKind {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn collect_symbols(files: Vec<ChangedFile<'_>>) -> Vec<ChangedSymbol> {
     let mut symbols = Vec::new();
     let mut removed: HashMap<MoveKey, Vec<usize>> = HashMap::new();
@@ -289,6 +294,10 @@ impl Projection<'_> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn calls(
         &mut self,
         snapshot: &dyn Snapshot,

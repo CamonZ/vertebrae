@@ -12,6 +12,10 @@ use super::{ClaudeDecodeError, ClaudeStreamDecoder, SpawnInfo};
 
 impl ClaudeStreamDecoder {
     #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn decode_message(
         &mut self,
         record: &Map<String, Value>,
@@ -227,6 +231,11 @@ impl ClaudeStreamDecoder {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[expect(
+        clippy::redundant_clone,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn decode_tool_use(
         &mut self,
         id: &str,

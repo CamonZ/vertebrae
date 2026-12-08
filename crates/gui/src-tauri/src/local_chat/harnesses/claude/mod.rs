@@ -58,6 +58,10 @@ impl Default for ClaudeLocalChatHarness {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn claude_local_chat_harness_info_from_resolution(
     resolution: Result<(), String>,
     output_styles: Vec<crate::local_chat::LocalChatPersonalityOption>,

@@ -213,6 +213,10 @@ impl ProviderProfile {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn validate(&self, id: &ProviderId) -> Result<(), String> {
         if let Some(builtin) = BuiltinProvider::parse_alias(id.as_str()) {
             return Err(format!(

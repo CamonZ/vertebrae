@@ -129,6 +129,11 @@ pub(super) struct Judgement {
 /// otherwise asks `judge` once when inference is allowed. A missing judge
 /// (disabled decision model) or a failed answer falls back to your-turn and
 /// is never stored.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn judge_turn(
     judge: Option<&dyn TurnJudge>,
     fingerprint: &str,
@@ -205,6 +210,10 @@ pub(super) async fn judge_turn(
 }
 
 /// Fixed categories only: never log provider payloads, URLs or credentials.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn failure(error: &HarnessError) -> &'static str {
     match error {
         HarnessError::Unavailable(_) => "decision_provider_unavailable",
@@ -301,6 +310,10 @@ fn invalid(message: &str) -> CommandError {
 /// with a diagnostic under the `chat_attention` log target.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn classify_chat_turn_attention(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,

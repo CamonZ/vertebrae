@@ -31,6 +31,10 @@ pub enum ActivityValue {
 }
 
 impl ActivityValue {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn as_str(&self) -> Option<&str> {
         match self {
             Self::String(value) => Some(value),
@@ -263,6 +267,10 @@ fn property_index(key: &str) -> u32 {
     u32::MAX
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn write_js_object(values: &IndexMap<String, ActivityValue>, output: &mut String) {
     output.push('{');
     let mut entries: Vec<_> = values.iter().collect();
@@ -278,6 +286,10 @@ fn write_js_object(values: &IndexMap<String, ActivityValue>, output: &mut String
     output.push('}');
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn write_js_json(value: &ActivityValue, output: &mut String) {
     match value {
         ActivityValue::Number(n) => output.push_str(&js_number(n)),
@@ -384,6 +396,11 @@ impl Analyzer {
         None
     }
 
+    #[expect(
+        clippy::expect_used,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn tool(&mut self, qualified: &str, input: &IndexMap<String, ActivityValue>, rel: &[String]) {
         let name = qualified.rsplit('.').next().unwrap_or(qualified);
         match name {
@@ -439,6 +456,12 @@ impl Analyzer {
         }
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        clippy::unwrap_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn javascript(&mut self, code: &str) {
         static TOOL: LazyLock<Regex> =
             LazyLock::new(|| Regex::new(r"^tools\.[A-Za-z_][A-Za-z_0-9]*$").unwrap());
@@ -592,6 +615,11 @@ impl Analyzer {
         true
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        clippy::unwrap_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn shell(&mut self, code: &str, inherited: &[String]) {
         let Some(tree) = self.parse(Grammar::Bash, code) else {
             return;
@@ -714,6 +742,11 @@ impl Analyzer {
         self.operations.push(merged);
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        clippy::unwrap_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn shell_evidence(&mut self, command: ShellCommand<'_, '_>) {
         let ShellCommand {
             source,

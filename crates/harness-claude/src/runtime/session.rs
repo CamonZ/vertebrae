@@ -30,6 +30,13 @@ use super::{
 };
 
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn run_persistent_process_v2(
     mut child: Child,
     mut stdin: ChildStdin,
@@ -867,6 +874,10 @@ async fn settle_turn(
     Ok(())
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn event_sink_message(error: &HarnessError) -> String {
     match error {
         HarnessError::EventSink(message) => message.clone(),
@@ -874,6 +885,11 @@ fn event_sink_message(error: &HarnessError) -> String {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn begin_persistent_turn(
     stdin: &mut ChildStdin,
     request: vertebrae_harness_core::SendTurnRequest,

@@ -34,6 +34,10 @@ fn too_large() -> io::Error {
     )
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) async fn save(session_id: String, messages: Vec<Value>) -> io::Result<()> {
     tokio::task::spawn_blocking(move || {
         let path = path(&session_id)?;

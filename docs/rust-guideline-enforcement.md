@@ -29,6 +29,33 @@ The lock checks do not cover every guard implementation or prove deadlock
 freedom. Prefer lexical guard scopes; explicit `drop` can still produce false
 positives in the await-holding analyses.
 
+## Strict ratchet
+
+A second set of lints locks the quality floor so new code cannot add panics,
+loose matches or oversized functions:
+
+| Check | Setting |
+| --- | --- |
+| `unwrap_used`, `expect_used`, `panic` | `deny`; allowed in `#[test]` functions and `#[cfg(test)]` modules via `clippy.toml` |
+| `wildcard_enum_match_arm` | `deny`; list the variants so a new one is a compile-time decision |
+| `redundant_clone` | `deny` |
+| `too_many_lines` | `deny` above 60 code lines per function |
+| `cognitive_complexity` | `deny` above 15 |
+| `too_many_arguments` | `deny` above 5 parameters |
+
+These are a code-shape ratchet, not guideline mappings; they are listed in the
+JSON `policy.clippy_lints` and `policy.ratchet` but add no rule coverage claims.
+
+Violations that predate the ratchet carry an item-level
+`#[expect(<lints>, reason = "RATCHET: ...")]` on the enclosing function or item.
+Everything else, including any new file, function or crate, is strict. The
+baseline only shrinks: once a grandfathered item no longer violates a listed
+lint, Rust reports an unfulfilled expectation and CI's `-D warnings` fails until
+that lint is removed from the attribute. Fixing code therefore means deleting
+its RATCHET entry, never adding one. Do not write new RATCHET attributes; a
+genuine exception follows the rules below with a real reason. Count what is
+left with `grep -rc 'RATCHET:' crates --include='*.rs'`.
+
 ## Scope and exceptions
 
 The ordinary CI command checks its default targets for the host configuration,
@@ -45,8 +72,8 @@ tests. A reason should explain the invariant or false positive, not say only
 "needed for Clippy". Exceptions are reviewed policy decisions, not automated
 proofs. Do not change runtime semantics merely to silence a diagnostic.
 
-Broad `unwrap`/`expect`, indexing, arithmetic/cast restrictions, unsafe-comment
-checks and API prohibition lists are recorded as deferred candidates. They need
+Indexing, arithmetic/cast restrictions, unsafe-comment checks and API
+prohibition lists are recorded as deferred candidates. They need
 scoped baselines and meaningful exceptions before enforcement. No entire
 `restriction`, `pedantic` or `nursery` group is enabled. Custom compiler plugins
 are not required for this rollout.
@@ -62,7 +89,8 @@ python3 scripts/check-rust-guidelines.py
 This Python 3.11+ script checks 209 unique rule IDs and consistency of explicit-policy mappings, checks
 that every declared workspace member inherits the policy, and builds isolated
 negative/positive fixtures with actual Clippy. It requires each selected lint to
-reject its violation, tests both tracing guards, and verifies a scoped exception.
+reject its violation, tests both tracing guards, verifies a scoped exception and
+a RATCHET baseline entry, and checks that a stale RATCHET expectation is reported.
 It does not fetch source artifacts or verify source hashes and default-lint classifications against the published catalog. Those are audit-time checks, not CI guarantees. It uses offline cached dependencies and does not run acceptance tests or access
 Sacrum. Build the workspace first so `tracing` is cached.
 

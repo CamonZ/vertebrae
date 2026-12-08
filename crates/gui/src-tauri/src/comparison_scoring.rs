@@ -158,6 +158,11 @@ async fn save(state: &AppState, ticket: &str, document: &scores::Document) -> Re
 
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn start_comparison_scoring(
     app: AppHandle,
     worktree_path: String,

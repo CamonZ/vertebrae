@@ -166,6 +166,10 @@ impl ShowCommand {
     /// Returns `ServiceError` if:
     /// - The task with the given ID does not exist
     /// - Database operations fail
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn execute(&self, services: &VertebraeServices) -> Result<TaskDetail, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
@@ -451,6 +455,11 @@ fn task_to_row(task: vertebrae_core::Task) -> TaskRow {
 
 /// Format a TaskDetail for display
 impl std::fmt::Display for TaskDetail {
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         // Header with task ID and title
         writeln!(f, "Task: {} - {}", self.id, self.title)?;

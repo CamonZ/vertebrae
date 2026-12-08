@@ -135,6 +135,10 @@ struct ArtifactManifest {
 /// The approval gate runs before any network or filesystem work.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn apply_approved_component_update(
     app_handle: AppHandle,
     approved: bool,
@@ -438,6 +442,10 @@ fn failed_result(
     result
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn validate_preflight(
     channel: &str,
     version: &str,

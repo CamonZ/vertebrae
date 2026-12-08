@@ -96,9 +96,17 @@ const VALUES: &[&str] = &[
     "let_declaration",
 ];
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 static ELIXIR_IMPORT: LazyLock<regex::Regex> =
     LazyLock::new(|| regex::Regex::new(r"^(alias|import|require|use)\b").unwrap());
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 static ELIXIR_FUNCTION: LazyLock<regex::Regex> = LazyLock::new(|| {
     regex::Regex::new(r"^\s*(?:defp?|defmacrop?|defguardp?)\s+([a-zA-Z_?!0-9]+)").unwrap()
 });

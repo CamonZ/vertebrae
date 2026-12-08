@@ -150,6 +150,10 @@ impl LocalChatHarness for CodexLocalChatHarness {
             .map_or_else(|unavailable| unavailable, Clone::clone)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn create_session(
         &self,
         input: HarnessCreateSessionInput,

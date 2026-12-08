@@ -54,6 +54,10 @@ impl ReplayState {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn finish(&self, drafts: &mut Vec<HarnessEventDraftV1>) {
         // Legacy rollouts may contain a raw user message followed by its
         // identity-bearing event. Keep the authoritative record if both exist.
@@ -179,6 +183,10 @@ impl ReplayState {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn read_rollout(
     path: &Path,
     request: &TranscriptReplayRequest,
@@ -292,6 +300,10 @@ pub(crate) fn read_rollout(
     Ok(prefix)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn read_rollout_tail(
     path: &Path,
     request: &TranscriptReplayRequest,
@@ -462,6 +474,10 @@ fn parse_rollout_line(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn parse_response_item(
     payload: Option<&Map<String, Value>>,
     timestamp: DateTime<Utc>,
@@ -567,6 +583,10 @@ fn parse_response_item(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn parse_event_msg(
     payload: Option<&Map<String, Value>>,
     timestamp: DateTime<Utc>,
@@ -732,6 +752,10 @@ fn steering_replay_draft(
     draft
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn completed_item_drafts(
     payload: &Map<String, Value>,
     timestamp: DateTime<Utc>,
@@ -857,6 +881,10 @@ fn completed_item_drafts(
         .collect()
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn parse_exec_item(
     raw: &Value,
     timestamp: DateTime<Utc>,
@@ -1153,6 +1181,10 @@ fn todo_list_draft(
     )]
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn file_change_draft(
     changes: Vec<FileChange>,
     tool_call_id: Option<ToolCallId>,

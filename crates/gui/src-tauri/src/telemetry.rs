@@ -123,6 +123,11 @@ impl ClaudeInferenceTrace {
         );
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn record_text_delta_with_capture(
         &mut self,
         delta: InferenceDelta<'_>,
@@ -258,6 +263,11 @@ pub(crate) struct TelemetryGuard {
 
 impl TelemetryGuard {
     // Keep exporter initialization fail-open so telemetry cannot block GUI startup.
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn initialize(config: ObservabilityConfig) -> Self {
         // TEMP: keep this summary while investigating missing GUI spans. Message bodies
         // and the configured endpoint are intentionally excluded from console output.
@@ -409,6 +419,10 @@ impl TelemetryGuard {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn record_message_received(
     origin: &'static str,
     session_id: &str,

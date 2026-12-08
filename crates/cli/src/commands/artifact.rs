@@ -162,6 +162,10 @@ fn format_artifact_list(artifacts: &[Artifact]) -> String {
         .join("\n")
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn format_artifact(artifact: &Artifact) -> String {
     let mut output = format!(
         "Artifact: {}\nFilename: {}\nProject: {}\nBody:\n{}",

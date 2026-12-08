@@ -37,6 +37,10 @@ struct CachedLegacyReplay {
 }
 
 impl LegacyReplayCache {
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn get_or_build(
         &self,
         revision: &str,
@@ -366,6 +370,10 @@ fn is_root(event: &HarnessEventV1, request: &TranscriptReplayRequest) -> bool {
     event.stream_id == request.stream_id && event.correlation.parent_tool_call_id.is_none()
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn is_reply(event: &HarnessEventV1) -> bool {
     match &event.payload {
         HarnessEventPayloadV1::Text(_) => true,

@@ -12,6 +12,10 @@ enum Target {
     Provider(ProviderId),
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn target(edit: &SettingsEdit) -> Result<Option<(Target, &SecretEdit)>, CommandError> {
     match edit {
         SettingsEdit::Typesafe { key, .. } => Ok(Some((Target::Typesafe, key))),
@@ -51,6 +55,10 @@ fn uses_reference(config: &VertebraeConfigFile, reference: &str) -> bool {
 /// `read_after_failure` distinguishes a failed pre-activation write from an
 /// uncertain post-activation result. In the latter case retain the new secret;
 /// an unreferenced orphan is safer than deleting a possibly active credential.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn apply_and_persist(
     config: &mut VertebraeConfigFile,
     edit: SettingsEdit,

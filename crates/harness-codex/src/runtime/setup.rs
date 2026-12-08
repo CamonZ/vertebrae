@@ -24,6 +24,11 @@ use crate::{
     optional_string, required_string,
 };
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) async fn setup_session(
     config: Arc<CodexProviderConfig>,
     stream_id: StreamId,

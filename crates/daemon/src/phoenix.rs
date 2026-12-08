@@ -147,6 +147,10 @@ impl PhoenixSocket {
         Self::connect_url(ws_url).await
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn connect_url(ws_url: url::Url) -> Result<Self, PhoenixError> {
         let mut safe_url = ws_url.clone();
         safe_url.set_query(None);
@@ -288,6 +292,10 @@ impl PhoenixSocket {
     }
 
     /// Close the WebSocket connection and stop the heartbeat.
+    #[expect(
+        clippy::unwrap_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn close(&self) {
         // Stop heartbeat (sync lock — safe because we only take the handle)
         if let Some(handle) = self.heartbeat_handle.lock().unwrap().take() {
@@ -395,6 +403,10 @@ pub(crate) fn endpoint_allows_cleartext(url: &url::Url) -> bool {
 }
 
 impl Drop for PhoenixSocket {
+    #[expect(
+        clippy::unwrap_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn drop(&mut self) {
         if let Some(handle) = self.heartbeat_handle.get_mut().unwrap().take() {
             handle.abort();

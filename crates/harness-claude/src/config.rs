@@ -429,6 +429,11 @@ impl ClaudeProviderConfig {
         )))
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn command_spec(
         &self,
         mode: ClaudeLaunchMode<'_>,

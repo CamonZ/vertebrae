@@ -227,6 +227,10 @@ fn precedence(change: &DeclarationChange) -> u8 {
 /// Node-level changes (in line order) by declaration, in order of each
 /// declaration's first change. Scopes are named as on the new side where
 /// a change was seen there.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn group(changes: Vec<SemanticChange>) -> Vec<DeclarationDiff> {
     struct Entry {
         diff: DeclarationDiff,

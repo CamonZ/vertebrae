@@ -286,6 +286,10 @@ impl HarnessProjection {
         false
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn ingest(&mut self, event: HarnessEventV1) -> Result<ProjectionUpdate, ProjectionError> {
         let mut update = ProjectionUpdate::default();
 
@@ -387,6 +391,12 @@ impl HarnessProjection {
         Ok(update)
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn validate_event_identity(
         &self,
         event: &HarnessEventV1,
@@ -671,6 +681,11 @@ impl HarnessProjection {
         update.ignored_event_ids.push(event.event_id);
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn apply(&mut self, event: HarnessEventV1, update: &mut ProjectionUpdate) {
         let event_id = event.event_id.clone();
         let stream_id = event.stream_id.clone();
@@ -865,6 +880,10 @@ impl HarnessProjection {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn settle_pending_controls(
     stream: &mut StreamProjection,
     turn_id: Option<&TurnId>,

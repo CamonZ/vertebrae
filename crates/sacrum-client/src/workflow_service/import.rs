@@ -101,6 +101,10 @@ fn map_import_client_error(error: SacrumClientError) -> ServiceError {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn validate_import_response(
     bundle: &WorkflowBundleManifest,
     response: WorkflowBundleImportResponse,

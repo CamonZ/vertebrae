@@ -409,6 +409,10 @@ fn remote_pr(metadata: &Value) -> Option<(String, String, String, u64)> {
 /// it names the same PR (it carries what was last read from GitHub);
 /// otherwise Sacrum's replaces it. Without one, a local link is dropped but a
 /// local unlink stays, since Sacrum does not keep unlinks.
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn hydrate_pr_link(association: &mut Value, metadata: &Value) {
     let local = linked_pr(association);
     match remote_pr(metadata) {
@@ -448,6 +452,11 @@ fn hydrate_pr_link(association: &mut Value, metadata: &Value) {
 }
 
 /// Keep this allowlist independent of the session struct's future fields.
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn projection(session: &LocalChatSessionIndexEntry) -> Value {
     let value = serde_json::to_value(session).expect("session serialization");
     let mut metadata = serde_json::Map::new();
@@ -820,6 +829,11 @@ async fn deliver_or_log(
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn apply_history_merge(
     store: &mut DurableCatalog,
     project_id: &str,
@@ -854,6 +868,10 @@ fn merge_history(
     merge_history_entries(catalog, project, project_path, snapshot, known).0
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn merge_history_entries(
     catalog: &mut Catalog,
     project: &str,
@@ -943,6 +961,10 @@ impl ProjectSync {
 
 /// Persist pending changes before attempting network IO. A failed exchange is
 /// recoverable on the next save/load and never discards the local snapshot.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn synchronize(
     state: &AppState,
     app: &tauri::AppHandle,
@@ -1129,6 +1151,10 @@ fn apply_local_projection(
 /// outbox, so write acknowledgements and unaffected projects never cause a
 /// catalog scan. Full reads are reserved for recovery (`SyncRequest::Recover`)
 /// and migration verification.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn sync_project(
     client: &GraphqlClient,
     project: &str,
@@ -1219,6 +1245,12 @@ enum Hydrated {
 
 /// Visible summary of one catalog record. Local-only association and gate
 /// details come from the previous visible session or the durable sidecar.
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::unwrap_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn hydrate_record(
     catalog: &Catalog,
     id: &str,
@@ -1373,6 +1405,10 @@ fn configured_project(
     projects.into_iter().find(|p| p.project_id == project_id)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn apply_chat_entry(
     store: &mut DurableCatalog,
     project_id: &str,
@@ -1420,6 +1456,10 @@ fn apply_chat_entry(
 }
 
 /// Merge a CDC row and report whether the visible payload changed.
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn apply_entry(
     store: &mut DurableCatalog,
     project: &str,
@@ -1565,6 +1605,10 @@ pub(super) async fn load_classifications(
     serde_json::from_value(payload["classifications"].clone()).map_err(|_| error())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn store_classifications(
     state: &AppState,
     app: &tauri::AppHandle,

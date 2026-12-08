@@ -57,6 +57,10 @@ impl TypeSafeClient {
         self.system_one_correlated(request, None).await
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) async fn system_one_correlated(
         &self,
         request: SystemOneRequest,

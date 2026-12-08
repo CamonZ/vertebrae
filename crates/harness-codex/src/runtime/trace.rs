@@ -10,6 +10,10 @@ pub(crate) fn raw_traffic_logging_enabled() -> bool {
     )
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn trace(
     session_id: Option<&str>,
     kind: &str,

@@ -17,6 +17,10 @@ pub(crate) enum Source {
     WorkingTree,
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn open_head(repo: &Repository) -> Result<Oid, AnchorError> {
     Ok(repo
         .head()
@@ -57,6 +61,10 @@ pub(crate) fn commit_file(
 
 /// `relative` (a normalized repository path) in the working tree; `None`
 /// when absent.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn working_file(
     repo: &Repository,
     relative: &str,

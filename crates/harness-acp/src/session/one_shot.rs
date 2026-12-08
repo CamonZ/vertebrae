@@ -42,6 +42,10 @@ impl Drop for Run {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn run_once(
     mut runtime: AcpRuntime,
     request: RunRequest,

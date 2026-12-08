@@ -85,7 +85,9 @@ npm run test:watch       # Run tests in watch mode
 npm run test:coverage    # Run tests with coverage report
 
 # Code Quality
-npm run lint             # Run ESLint
+npm run lint             # Run ESLint with the strict lint ratchet
+npm run typecheck:strict # Strict tsc ratchet (tsconfig.strict.json)
+npm run ratchet:update   # Lower ratchet baselines after fixing legacy violations
 npm run format           # Format with Prettier
 
 # Utilities

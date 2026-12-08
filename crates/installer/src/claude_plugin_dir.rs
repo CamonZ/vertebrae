@@ -81,6 +81,10 @@ fn query_claude_version(claude_binary: &Path, augmented_path: &str) -> Result<St
     query_claude_version_with_timeout(claude_binary, augmented_path, CLAUDE_VERSION_TIMEOUT)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn query_claude_version_with_timeout(
     claude_binary: &Path,
     augmented_path: &str,

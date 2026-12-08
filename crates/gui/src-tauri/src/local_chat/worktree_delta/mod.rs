@@ -43,6 +43,12 @@ impl RecordingTap {
     /// Forward the recording-relevant part of a projected harness event.
     /// Tools never wait. A terminal event waits at most five seconds for its
     /// capture before the UI may submit another turn.
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) async fn forward(
         &self,
         payload: &HarnessEventPayloadV1,
@@ -128,6 +134,10 @@ impl RecordingTap {
     }
 
     /// Start recording into `worktree`, replacing any current recorder.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn start(
         &self,
         chat_session_id: String,
@@ -188,6 +198,10 @@ impl RecordingTap {
 
 /// Root-stream tool boundaries open and close windows; any other tool or
 /// turn activity on a child stream marks the spawning window as aggregate.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn recorder_event(
     payload: &HarnessEventPayloadV1,
     semantics: UpdateSemantics,

@@ -84,6 +84,10 @@ fn probe_catalog_module() -> serde_json::Result<String> {
 }
 
 /// Create the tauri-specta builder with all commands and events registered.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn create_builder() -> Builder {
     Builder::<tauri::Wry>::new()
         .commands(collect_commands![
@@ -335,6 +339,12 @@ fn create_builder() -> Builder {
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn run() {
     let builder = create_builder();
     let tauri_app_builder = tauri::Builder::default()

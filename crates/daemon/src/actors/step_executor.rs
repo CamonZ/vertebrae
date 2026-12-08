@@ -282,6 +282,11 @@ struct DaemonHarnessEventSink {
 
 #[async_trait]
 impl EventSink for DaemonHarnessEventSink {
+    #[expect(
+        clippy::too_many_lines,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn emit(&self, event: HarnessEventV1) -> Result<(), HarnessError> {
         if self.verbose {
             match &event.payload {
@@ -561,6 +566,11 @@ impl Actor for StepExecutor {
         Ok(())
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn post_stop(
         &self,
         _myself: ActorRef<Self::Msg>,
@@ -648,6 +658,10 @@ impl Actor for StepExecutor {
 
 /// Map an output-schema validation error onto the failed `StepResult`
 /// variant -- preserving structured violation entries when available.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn step_result_for_schema_error(err: SchemaError) -> StepResult {
     let summary = err.summary();
     match err {
@@ -709,6 +723,11 @@ impl StepExecutor {
         }
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn handle_execute(
         &self,
         myself: ActorRef<StepExecutorMessage>,
@@ -970,6 +989,11 @@ impl StepExecutor {
         self.launch_harness(myself, state, launch, None).await
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn launch_harness(
         &self,
         myself: ActorRef<StepExecutorMessage>,
@@ -1304,6 +1328,10 @@ impl StepExecutor {
         myself.stop(Some("cancelled".to_string()));
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn handle_harness_settled(
         &self,
         result: Result<RunOutcome, String>,

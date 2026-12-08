@@ -38,6 +38,10 @@ struct Script<'a, 's> {
     deadline: &'a Deadline,
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn changes(
     old: &SyntaxTree,
     new: &SyntaxTree,
@@ -176,6 +180,10 @@ impl<'s> Script<'_, 's> {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn updates(&self, out: &mut Vec<SemanticChange>) -> Result<(), FallbackReason> {
         let mut renames: BTreeMap<(&str, &str), Vec<(NodeId, NodeId)>> = BTreeMap::new();
         for a in 0..self.old.len() {
@@ -307,6 +315,11 @@ impl<'s> Script<'_, 's> {
         0
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn moves(&self, out: &mut Vec<SemanticChange>) -> Result<(), FallbackReason> {
         let mut moved = Vec::new();
         for a in 0..self.old.len() {

@@ -189,6 +189,12 @@ impl Ctx<'_> {
         }
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn bare(
         &self,
         rules: &Rules,
@@ -345,6 +351,10 @@ impl Ctx<'_> {
     }
 
     /// Files whose top-level definitions `path` sees without importing.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn reach_files(&self, rules: &Rules, path: &str) -> Vec<String> {
         let dir = match rules.reach {
             Reach::File => return Vec::new(),
@@ -438,6 +448,10 @@ impl Ctx<'_> {
     /// that is a value (`mod.f()`) or an atom (`:ets`) is dynamic or
     /// external: unresolved.
     #[allow(clippy::too_many_arguments, reason = "the call site's parts")]
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn declared_call(
         &self,
         rules: &Rules,
@@ -508,6 +522,12 @@ impl Ctx<'_> {
     }
 
     #[allow(clippy::too_many_arguments, reason = "the call site's parts")]
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn qualified(
         &self,
         rules: &Rules,
@@ -661,6 +681,10 @@ impl Ctx<'_> {
     }
 
     /// `self.m()`: methods of the enclosing type, else members by name.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn self_member(
         &self,
         rules: &Rules,
@@ -721,6 +745,11 @@ impl Ctx<'_> {
 
     /// The module an import source names, as seen where the import is
     /// (Rust paths depend on the inline module it sits in).
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn import_module(
         &self,
         rules: &Rules,
@@ -740,6 +769,10 @@ impl Ctx<'_> {
 
     /// The definitions an import's target names (taking `arity`
     /// arguments, when given).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn import_targets(
         &self,
         rules: &Rules,
