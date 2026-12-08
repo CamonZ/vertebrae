@@ -636,8 +636,8 @@ fn bindings(
             });
             continue;
         }
-        let source_text = parts.get(&ImportCapture::Source).map(&text);
-        let alias = parts.get(&ImportCapture::Alias).map(&text);
+        let source_text = parts.get(&ImportCapture::Source).map(text);
+        let alias = parts.get(&ImportCapture::Alias).map(text);
         let (anchor, local, target) = if let Some(name) = parts.get(&ImportCapture::Name) {
             let name_text = compact(&text(name));
             match source_text {

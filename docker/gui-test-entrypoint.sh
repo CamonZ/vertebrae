@@ -56,7 +56,11 @@ fi
 # Start Vite dev server in the background — the debug Tauri binary connects to
 # localhost:1420 rather than serving embedded assets.
 echo "==> Starting Vite dev server on port 1420..."
-npm run dev &
+if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" = 1 ]; then
+    bun run dev &
+else
+    npm run dev &
+fi
 VITE_PID=$!
 
 # Wait for Vite to be ready

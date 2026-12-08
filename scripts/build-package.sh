@@ -170,8 +170,18 @@ retry_dmg_without_finder() {
 export SIDECAR_PROFILE="$PROFILE"
 export VERTEBRAE_BUNDLE_SIDECARS=1
 
+run_gui_script() (
+  cd "$REPO_ROOT/crates/gui"
+  local script=$1
+  shift
+  if [[ ${CI:-} == true || ${npm_config_user_agent:-} == npm/* ]]; then
+    exec npm run "$script" -- "$@"
+  fi
+  exec bun run "$script" "$@"
+)
+
 echo "==> Preparing $PROFILE Tauri sidecars..."
-(cd "$REPO_ROOT/crates/gui" && npm run tauri:prepare-sidecars -- --profile "$PROFILE")
+run_gui_script tauri:prepare-sidecars --profile "$PROFILE"
 
 echo "==> Building $PROFILE Tauri bundle..."
 TAURI_BUILD_ARGS=()
@@ -187,7 +197,7 @@ if [ "$(uname -s)" = "Darwin" ]; then
 fi
 echo "    Local bundle: updater artifacts disabled; platform signing disabled"
 set +e
-(cd "$REPO_ROOT/crates/gui" && npm run tauri:build -- "${TAURI_BUILD_ARGS[@]}")
+run_gui_script tauri:build "${TAURI_BUILD_ARGS[@]}"
 TAURI_BUILD_STATUS=$?
 set -e
 if [ "$TAURI_BUILD_STATUS" -ne 0 ]; then

@@ -12,15 +12,20 @@ scripts/validate.sh       # full completion profile
 
 CI runs `scripts/validate.sh rust-checks` and `scripts/validate.sh rust-coverage`
 in parallel. The checks job uses a digest-pinned Linux GUI runner for its Tauri
-system dependencies and restores a dependency build cache; pull requests that
-change `Cargo.lock` fall back to the newest cache for the same toolchain. The
-coverage job builds uncached, because restoring instrumented artifacts cost more
-than rebuilding them, and keeps the workspace-wide 75% line threshold. Both jobs
-must pass `Check & Test`. The local `rust` profile still runs both parts.
+system dependencies. It restores Cargo downloads and Forge's Rust and native
+object stores. It reuses compatible entries across lockfile changes and saves
+updated caches on `master`. The job summary records the restored key and store
+statistics. Compare the restore and Rust-check step durations together when
+evaluating the cache. GUI library tests and Clippy use the selected Rust
+driver. Formatting and instrumented coverage use Cargo. The coverage job
+caches C/C++ compilation with ccache and rebuilds instrumented Rust outputs.
+It keeps the workspace-wide 75% line threshold. Both jobs
+must pass `Check & Test`. The local `rust` profile runs both Rust jobs' checks.
 
 The script resolves paths from the repository root, fails on the first failed
 profile command, and does not run acceptance tests or mutate the local Sacrum
-database. GUI prerequisites are installed with `npm ci` in `crates/gui`.
+database. GUI prerequisites are installed with `bun install --frozen-lockfile` in `crates/gui`. GitHub
+acceptance producers build with Forge and use Bun for the GUI runtime dependencies.
 Acceptance suites remain Docker-only and are intentionally outside these
 profiles.
 
@@ -35,26 +40,27 @@ The workspace's focused Clippy policy and its limits are documented in
 into the shared lint table. CI denies warnings and checks policy fixtures:
 
 ```bash
-cargo clippy --locked --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
+forge clippy --locked --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
 python3 scripts/check-rust-guidelines.py
 ```
 
 The fixture script requires Python 3.11+ and cached `tracing` dependencies from
-the preceding Clippy build; its temporary Cargo project runs offline. GUI
-Clippy checks still require the documented Tauri sidecar preparation.
+the preceding Clippy build; its temporary Cargo project runs offline. The Rust
+checks compile the GUI without bundling sidecars. Acceptance and release
+workflows build and stage the sidecars for their bundles.
 
 ### Unit and Integration Tests
 
 ```bash
 # Run all workspace tests (excludes acceptance test crates)
-cargo test --quiet --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance
+forge test --quiet --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance
 
 # Run tests with output visible
-cargo test --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- --nocapture
+forge test --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- --nocapture
 
 # Run tests for a specific crate
-cargo test --quiet -p vertebrae-core
-cargo test --quiet -p vertebrae-cli
+forge test --quiet -p vertebrae-core
+forge test --quiet -p vertebrae-cli
 ```
 
 ### Property tests
@@ -271,19 +277,19 @@ restore/load timings with pulls in CI to verify the benefit.
 cd crates/gui
 
 # Run tests once
-npm run test
+bun run test
 
 # Run tests in watch mode
-npm run test:watch
+bun run test:watch
 
 # Run tests with coverage report
-npm run test:coverage
+bun run test:coverage
 
 # Resolve the layered stylesheet cascade for described elements
-npm run test:cascade
+bun run test:cascade
 
 # Check the font-size lint rules against known violations
-npm run test:font-size
+bun run test:font-size
 ```
 
 `test:cascade` loads `src/index.css` with its layered imports through
@@ -295,7 +301,7 @@ rule between stylesheets or layers changes which rule wins.
 ### Strict lint ratchet
 
 New code is held to strict lint rules while violations that predate them may
-only go down. Any `npm run` command below also works as `bun run`.
+only go down. Use `bun run` for local GUI checks.
 
 - **ESLint:** `eslint.config.js` adds `strictTypeChecked`,
   `switch-exhaustiveness-check`, `no-explicit-any`, `no-non-null-assertion`,
@@ -307,20 +313,20 @@ only go down. Any `npm run` command below also works as `bun run`.
   `noUncheckedIndexedAccess` and `exactOptionalPropertyTypes`;
   `tsc-ratchet-baseline.json` records error counts per legacy file. A tsconfig
   `exclude` cannot grandfather files because imported files are still checked,
-  so the ratchet script filters by file instead. `npm run typecheck` still
+  so the ratchet script filters by file instead. `bun run typecheck` still
   checks the whole app under `tsconfig.json`.
 
-`npm run lint` and `npm run typecheck:strict` run
+`bun run lint` and `bun run typecheck:strict` run
 `scripts/lint-ratchet.mjs`, which checks with the baseline ignored and fails
 when a file or rule outside the baseline violates, a recorded count grows, or a
 count drops without the baseline being lowered. After fixing legacy violations,
-run `npm run ratchet:update` and commit the smaller baseline; it refuses to
-record new violations. `npm run test:ratchet` covers the comparison logic.
+run `bun run ratchet:update` and commit the smaller baseline; it refuses to
+record new violations. `bun run test:ratchet` covers the comparison logic.
 
 The Rust half of the ratchet is described in
 [Rust guideline enforcement](rust-guideline-enforcement.md#strict-ratchet).
 
-`npm run lint:css` also enforces the type scale: the
+`bun run lint:css` also enforces the type scale: the
 `vertebrae/no-font-size-literals` Stylelint rule rejects px/rem font sizes
 outside `src/styles/tokens.css`, and `scripts/check-font-size-classes.mjs`
 rejects `text-[Npx]` classes, retired size utilities and literal inline font
@@ -517,7 +523,7 @@ Checks run in order:
 1. `cargo fmt --check` — formatting
 2. `cargo clippy --quiet -- -D warnings` — linting
 3. `cargo llvm-cov --quiet --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance --fail-under-lines 75` — tests + coverage >= 75%
-4. `npm run test` (in `crates/gui`) — React tests
+4. `bun run test` (in `crates/gui`) — React tests
 
 ### Timed acceptance runs with reusable caches
 
@@ -687,7 +693,7 @@ VTB_ACCEPTANCE_OUTPUT="$PWD/test-output/gui-runtime" python3 scripts/acceptance.
 python3 scripts/acceptance.py gui --prebuilt "$PWD/test-output/gui-runtime/runtime.tar.gz" --shard-index 1 --shard-count 8
 ```
 
-CI restores job-private Cargo, target and npm build caches in producer jobs and
+CI restores job-private Cargo, target and Bun download caches in producer jobs and
 saves them on pushes to `master`. `VTB_ACCEPTANCE_BUILD_CACHE_DIR` enables bind mounts
 for those caches. Cache keys include runner platform, suite, dependency/toolchain/
 image inputs and commit, with a compatible restore prefix; pull requests that

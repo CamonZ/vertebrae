@@ -23,9 +23,11 @@ Key entrypoints:
 
 ## Quick Start
 
+Run `scripts/setup.sh` after installing the [local development tools](docs/gui-development.md#local-toolchain).
+
 ```bash
 # Build the workspace
-cargo build --quiet
+forge build --quiet
 
 # Build the CLI, daemon, gate, and GUI bundle in dependency order
 scripts/build-package.sh --release
@@ -36,15 +38,15 @@ scripts/build-package.sh --release --bundles deb
 scripts/build-package.sh --release --bundles rpm
 
 # Run local Rust tests, excluding Docker-backed acceptance crates
-cargo test --quiet --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance
+forge test --quiet --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance
 
 # Run the CLI
 target/debug/vtb --help
 
 # Start GUI development
 cd crates/gui
-npm install
-npm run tauri:dev
+bun install --frozen-lockfile
+bun run tauri:dev
 ```
 
 `scripts/build-package.sh` stages the sidecars (`vtb`, `vtb-daemon`, and

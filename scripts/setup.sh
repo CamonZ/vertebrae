@@ -6,23 +6,32 @@ set -e
 
 echo "Setting up vertebrae development environment..."
 
-# Configure git to use project hooks
+root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
+cd "$root"
+
+bun_version=1.4.2
+if ! command -v bun >/dev/null || [[ $(bun --version) != "$bun_version" ]]; then
+    echo "Install Bun $bun_version from https://bun.sh/docs/installation and rerun setup." >&2
+    exit 1
+fi
+
+echo "==> Checking Node.js..."
+node --version
+
+echo "==> Checking Rust toolchain..."
+rustc --version
+
+if [[ ${VTB_RUST_DRIVER:-forge} == forge ]]; then
+    export FORGE_HOME="${FORGE_HOME:-$HOME/.forge}"
+    scripts/install-forge.sh
+    echo "    Add $FORGE_HOME/bin to your shell PATH for local builds."
+fi
+
+echo "==> Installing GUI dependencies..."
+(cd crates/gui && bun install --frozen-lockfile)
+
 echo "==> Configuring git hooks..."
 git config core.hooksPath .githooks
-echo "    Git hooks configured to use .githooks/"
-
-# Install GUI dependencies
-echo "==> Installing GUI dependencies..."
-(cd crates/gui && npm install)
-echo "    GUI dependencies installed"
-
-# Verify Rust toolchain
-echo "==> Checking Rust toolchain..."
-if command -v cargo &> /dev/null; then
-    echo "    Rust toolchain found: $(rustc --version)"
-else
-    echo "    WARNING: Rust toolchain not found. Please install from https://rustup.rs/"
-fi
 
 # Check for cargo-llvm-cov (optional but needed for coverage)
 echo "==> Checking for cargo-llvm-cov..."
@@ -35,6 +44,6 @@ fi
 
 echo ""
 echo "Setup complete! You can now:"
-echo "  - Run 'cargo build' to build the project"
-echo "  - Run 'cd crates/gui && npm run tauri:dev' to start the GUI"
+echo "  - Run '${VTB_RUST_DRIVER:-forge} build' to build the project"
+echo "  - Run 'cd crates/gui && bun run tauri:dev' to start the GUI"
 echo "  - Commits will automatically run tests and linting"

@@ -165,6 +165,8 @@ class RunnerTests(unittest.TestCase):
 
     @patch.object(runner.subprocess, "run")
     def test_producer_builds_once_and_packages_one_suite_without_a_backend(self, _docker):
+        self.env["VTB_RUST_DRIVER"] = "forge"
+
         def fake_build(args, env, output, phase):
             self.calls.append((phase, args))
 
@@ -187,6 +189,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual([phase for phase, _ in self.calls], ["build", "package"])
         self.assertEqual(manifest["suite"], "gui")
         self.assertEqual(manifest["source"], "same-checkout")
+        self.assertIn("VTB_RUST_DRIVER=forge", self.calls[0][1])
         self.assertEqual(self.calls[0][1][-2:], ["/app/docker/acceptance-build.sh", "gui"])
         self.assertEqual(self.calls[1][1][-2:], ["gui", "/app/target/debug/deps/gui_acceptance-fixture"])
 

@@ -122,6 +122,12 @@ test("needsRebuild compares source and staged sidecar mtimes", (t) => {
     utimesSync(dst, new Date(2000), new Date(2000));
   }
   assert.equal(needsRebuild(profile, target, suffix, dirs), false);
+  assert.equal(needsRebuild(profile, target, suffix, { ...dirs, driver: "forge" }), true);
+  writeFileSync(profileMarkerPath(target, stagingDir), `${profile}\nforge\n`);
+  assert.equal(needsRebuild(profile, target, suffix, { ...dirs, driver: "forge" }), false);
+  assert.equal(needsRebuild(profile, target, suffix, dirs), true);
+  writeFileSync(profileMarkerPath(target, stagingDir), `${profile}\n`);
+
 
   const staleDst = stagedPath("vtb", target, suffix, stagingDir);
   utimesSync(staleDst, new Date(500), new Date(500));
@@ -142,6 +148,7 @@ test("prebuilt hook stages identical executable bytes without invoking Cargo", (
   mkdirSync(scriptDir, { recursive: true });
   const script = join(scriptDir, "prepare-sidecars.mjs");
   copyFileSync(new URL("./prepare-sidecars.mjs", import.meta.url), script);
+  copyFileSync(new URL("./local-tools.mjs", import.meta.url), join(scriptDir, "local-tools.mjs"));
   for (const target of ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]) {
     const sourceDir = join(root, "target", target, "release");
     mkdirSync(sourceDir, { recursive: true });

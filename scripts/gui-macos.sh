@@ -64,11 +64,16 @@ PYTHON
         fi
         printf 'Worktree: %s\nBackend: http://%s\n' "$root" "$address"
         cd "$root/crates/gui"
+        # Forge's backend and store live in the host home even when Tauri
+        # and its subprocesses use the isolated application home.
+        export FORGE_HOME="${FORGE_HOME:-$HOME/.forge}"
+        export PATH="$FORGE_HOME/bin:$PATH"
         # Install dependencies with the normal host home. Scope app processes
-        # to the worktree home once npm starts Tauri.
-        npm ci --prefer-offline
+        # to the worktree home once Bun starts Tauri.
+        bun install --frozen-lockfile
         node_bin=$(node -p 'process.execPath')
-        export PATH="$(dirname "$node_bin"):$PATH"
+        bun_bin=$(bun -e 'console.log(process.execPath)')
+        export PATH="$(dirname "$node_bin"):$(dirname "$bun_bin"):$PATH"
         export CARGO_HOME="${CARGO_HOME:-$HOME/.cargo}" RUSTUP_HOME="${RUSTUP_HOME:-$HOME/.rustup}"
         # Claude and Codex keep their state, history and logins in the app
         # home by default. With --use-host-logins they share the host's:
@@ -99,11 +104,8 @@ PYTHON
         done
         export HOME="$app_home" VTB_URL="http://$address" VTB_TOKEN="$SEED_TOKEN"
         export SIDECAR_PROFILE=debug CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
-        if [[ $port == 1420 ]]; then
-            exec npm run tauri:dev
-        fi
-        export VERTEBRAE_BUNDLE_SIDECARS=1
-        exec npx tauri dev --config "{\"build\":{\"devUrl\":\"http://localhost:$port\",\"beforeDevCommand\":\"npm run tauri:prepare-sidecars && npx vite --port $port\"}}"
+        export GUI_DEV_PORT="$port"
+        exec bun run tauri:dev
         ;;
     status) compose ps --all ;;
     logs) compose logs --follow --tail 80 sacrum postgres ;;

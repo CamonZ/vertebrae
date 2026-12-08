@@ -8,11 +8,33 @@ The GUI is a Tauri 2 + React 19 desktop application located in `crates/gui/`.
 cd crates/gui
 
 # Install dependencies (first time only)
-npm install
+bun install --frozen-lockfile
 
 # Start development mode (hot reload enabled)
-npm run tauri:dev
+bun run tauri:dev
 ```
+
+## Local toolchain
+
+Install Rust through rustup, Node.js for the GUI's Node-based tooling, and
+[Bun 1.4.2](https://github.com/oven-sh/bun/releases/tag/bun-v1.4.2). Run
+`scripts/setup.sh` at the repository root. It installs Forge v0.1.8 using a
+pinned installer revision and verifies that Forge can load the workspace's
+Rust 1.99.1 backend. Add `${FORGE_HOME:-$HOME/.forge}/bin` to your shell's
+`PATH`.
+
+The Forge release supports Apple Silicon macOS and glibc Linux on x86-64 and
+ARM64. On other hosts, or to troubleshoot a local build, export
+`VTB_RUST_DRIVER=cargo` before setup and the local scripts. For shell commands,
+use `cargo build`, `cargo run`, or `cargo test` directly. Formatting, Clippy,
+and LLVM coverage continue to use Cargo.
+
+Use `bun install --frozen-lockfile` for local installs and `bun run <script>`
+for GUI commands. Keep Node available for scripts that invoke it explicitly.
+For dependency changes, update `package.json` and `bun.lock` with Bun. Refresh
+`package-lock.json` with `npm install --package-lock-only` for direct local
+Docker acceptance runs. GitHub CI, the acceptance build producer, and current
+release refs install GUI dependencies from `bun.lock`.
 
 ## Run the native macOS GUI from a worktree
 
@@ -70,37 +92,37 @@ acceptance lane for changes that affect its scenarios.
 
 ```bash
 # Development
-npm run dev              # Start Vite dev server only (port 1420)
-npm run tauri:dev        # Start Tauri + Vite with hot reload
+bun run dev              # Start Vite dev server only (port 1420)
+bun run tauri:dev        # Start Tauri + Vite with hot reload
 
 # Building
-npm run build            # Build frontend (TypeScript + Vite)
-npm run tauri:build      # Build production Tauri app
-npm run package          # Build sidecars, stage them, then build the GUI bundle
-npm run package:debug    # Same flow with debug sidecars and a debug GUI bundle
+bun run build            # Build frontend (TypeScript + Vite)
+bun run tauri:build      # Build production Tauri app
+bun run package          # Build sidecars, stage them, then build the GUI bundle
+bun run package:debug    # Same flow with debug sidecars and a debug GUI bundle
 
 # Testing
-npm run test             # Run tests once
-npm run test:watch       # Run tests in watch mode
-npm run test:coverage    # Run tests with coverage report
+bun run test             # Run tests once
+bun run test:watch       # Run tests in watch mode
+bun run test:coverage    # Run tests with coverage report
 
 # Code Quality
-npm run lint             # Run ESLint with the strict lint ratchet
-npm run typecheck:strict # Strict tsc ratchet (tsconfig.strict.json)
-npm run ratchet:update   # Lower ratchet baselines after fixing legacy violations
-npm run format           # Format with Prettier
+bun run lint             # Run ESLint with the strict lint ratchet
+bun run typecheck:strict # Strict tsc ratchet (tsconfig.strict.json)
+bun run ratchet:update   # Lower ratchet baselines after fixing legacy violations
+bun run format           # Format with Prettier
 
 # Utilities
-npm run tauri            # Run any Tauri CLI command
-npm run generate:types   # Generate TypeScript types from Rust
+bun run tauri            # Run any Tauri CLI command
+bun run generate:types   # Generate TypeScript types from Rust
 ```
 
 ## Development Workflow
 
-1. Run `npm run tauri:dev` to start the development environment
+1. Run `bun run tauri:dev` to start the development environment
 2. Edit React components in `src/` — changes hot reload automatically
 3. Edit Rust backend in `src-tauri/src/` — Tauri rebuilds automatically
-4. Run `npm run generate:types` after changing Rust command signatures
+4. Run `bun run generate:types` after changing Rust command signatures
 
 ### Keyboard focus in composers
 
@@ -164,11 +186,11 @@ with `FlowDrawingsContext` or `AttachmentRenderersContext`, including the built-
 table when extending it. Missing drawings use the frame fallback; missing
 evidence renderers show a diagnostic.
 
-After changing the spec language, run `npm run build:flow-validator` in
+After changing the spec language, run `bun run build:flow-validator` in
 `crates/gui` and include the regenerated `crates/cli/assets/flow-validator.js`.
 The bundle freshness test checks the complete dependency graph for presentation
 imports. Drawing-only changes do not require rebuilding this committed asset;
-Cargo continues to build the CLI without npm.
+CLI builds do not need a JavaScript package manager.
 
 ## Frontend Stack
 
@@ -346,7 +368,7 @@ filter and replaces the pan/zoom canvas; clearing the factory returns to the
 factory overview in Map view.
 
 After changing the Rust Tauri types, regenerate bindings with
-`npm run generate:types` and keep `src/bindings.ts` limited to the reviewed
+`bun run generate:types` and keep `src/bindings.ts` limited to the reviewed
 contract changes.
 
 ### Run history in local chat history
@@ -760,11 +782,11 @@ scripts/build-package.sh --release
 scripts/build-package.sh --debug
 ```
 
-From `crates/gui`, the equivalent npm affordances are:
+From `crates/gui`, the equivalent Bun commands are:
 
 ```bash
-npm run package
-npm run package:debug
+bun run package
+bun run package:debug
 ```
 
 The wrapper builds and stages the sidecars first, then invokes the Tauri bundle
@@ -774,12 +796,12 @@ runnable `.app` without requiring DMG tooling; set `TAURI_BUNDLES` or pass
 wrapper first uses Tauri's normal DMG path; if create-dmg fails during Finder
 window customization, it retries with Finder customization skipped. Sidecar
 staging itself is centralized in `scripts/prepare-sidecars.mjs`,
-which remains wired into Tauri's `beforeDevCommand` and `beforeBuildCommand` so
-direct `npm run tauri:dev` and `npm run tauri:build` commands continue to work:
-
-```json
-"beforeBuildCommand": "npm run tauri:prepare-sidecars && npm run build"
-```
+which runs before Tauri starts Vite or builds the frontend. The Bun launchers
+select the local Rust driver for Tauri and its sidecars. Local `tauri:dev`
+defaults to debug sidecars. On a cold checkout, you can stage them before
+launching Tauri with `SIDECAR_PROFILE=debug bun run tauri:prepare-sidecars`.
+The base Tauri config
+uses npm and Cargo when invoked directly through npm, including older release refs.
 
 The wrapper's local bundle build uses `src-tauri/tauri.local.conf.json` to skip
 updater artifact generation and, on macOS, passes Tauri's `--no-sign` option.
@@ -787,7 +809,7 @@ This keeps local packaging independent of release signing credentials. The
 release workflow invokes Tauri directly with the production configuration and
 continues to create signed updater artifacts.
 
-`prepare-sidecars.mjs` (run via `npm run tauri:prepare-sidecars`):
+`prepare-sidecars.mjs` (run via `bun run tauri:prepare-sidecars`):
 
 1. Detects the build target triple (honoring `TAURI_ENV_TARGET_TRIPLE`, else
    parsing `rustc -vV`). Supported triples: `aarch64-apple-darwin`,
@@ -795,18 +817,17 @@ continues to create signed updater artifacts.
    `x86_64-unknown-linux-gnu`.
 2. Removes staged sidecars for the other supported target triples so stale
    non-host binaries cannot be bundled accidentally.
-3. Runs `cargo build --release -p vertebrae-cli -p vertebrae-daemon -p vtb-gate
-   -p vertebrae-code-scoring-runtime` by default, or a debug build when
+3. Runs `forge build --release -p vertebrae-cli -p vertebrae-daemon -p vtb-gate
+   -p vertebrae-code-scoring-runtime` with Bun (Cargo is available through the fallback), or a debug build when
    `SIDECAR_PROFILE=debug`, `--debug`, or `--profile debug` is used.
 4. Copies the profile's binaries to
    `src-tauri/binaries/<bin>-<target-triple>` — the naming Tauri's
    `externalBin` expects.
 
-It is idempotent per profile: if the staged profile marker matches the
-requested profile and the staged copies are at least as new as the source
+It is idempotent per profile and Rust driver. If the marker matches both
+settings and the staged copies are at least as new as the source
 binaries in `target/<profile>/`, the rebuild and copy are skipped. Switching
-between debug and release forces a restage so bundles do not accidentally reuse
-sidecars from the other profile.
+between debug and release, or between Forge and Cargo, forces a restage.
 
 At bundle time `tauri-build` copies each staged sidecar next to the GUI
 executable, stripping the `-<triple>` suffix. At runtime
@@ -815,11 +836,11 @@ target triple baked in at build time, then hands them to
 `vertebrae_installer::install_binary`.
 
 Bare Rust builds and tests are intentionally separate from GUI bundling.
-`cargo build` uses the workspace's default members, which exclude the Tauri GUI
-crate. `cargo test --workspace --exclude acceptance --exclude gui-acceptance
+`forge build` uses the workspace's default members, which exclude the Tauri GUI
+crate. `forge test --workspace --exclude acceptance --exclude gui-acceptance
 --exclude daemon-acceptance` still compiles the GUI crate, but `build.rs`
 removes `externalBin` from Tauri's build configuration unless
-`VERTEBRAE_BUNDLE_SIDECARS=1` is set by the npm/Tauri packaging scripts.
+`VERTEBRAE_BUNDLE_SIDECARS=1` is set by the Tauri packaging scripts.
 
 ### When the welcome screen is shown
 
