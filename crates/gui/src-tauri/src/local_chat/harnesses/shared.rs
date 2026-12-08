@@ -68,6 +68,10 @@ pub(crate) struct LocalChatHarnessEventSink {
 }
 
 impl LocalChatHarnessEventSink {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn new(
         backend_session_id: String,
         harness: LocalChatHarnessKind,
@@ -105,6 +109,10 @@ impl LocalChatHarnessEventSink {
         stats.turns
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn value_text(value: &serde_json::Value) -> String {
         match value {
             serde_json::Value::String(value) => value.clone(),
@@ -132,6 +140,10 @@ impl LocalChatHarnessEventSink {
         event.stream_id.as_str() == format!("local-chat:{}", self.backend_session_id)
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn emit_end(
         &self,
         turn_id: String,
@@ -204,6 +216,11 @@ impl LocalChatHarnessEventSink {
 
 #[async_trait]
 impl EventSink for LocalChatHarnessEventSink {
+    #[expect(
+        clippy::too_many_lines,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn emit(&self, event: HarnessEventV1) -> Result<(), HarnessError> {
         let backend_session_id = self.backend_session_id.clone();
         let harness = self.harness;

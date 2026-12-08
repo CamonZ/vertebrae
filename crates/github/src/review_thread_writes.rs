@@ -348,6 +348,10 @@ impl GitHubClient {
 /// type to (its own failures, timeouts included, come back that way) all
 /// follow a request GitHub received: unconfirmed, so it is checked before
 /// it is sent again. Anything else says the write was not applied.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn unresolved_after_send(err: GitHubError) -> GitHubError {
     match err {
         GitHubError::Http { status, .. } if status >= 500 => GitHubError::Unconfirmed {

@@ -214,6 +214,10 @@ pub fn target_snapshot(
 }
 
 /// Build the comparison graph on a blocking worker, reusing saved semantic diffs.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn changed_symbols(
     worktree: &Path,
     comparison: &ComparisonSnapshot,

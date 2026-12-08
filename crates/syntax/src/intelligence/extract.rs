@@ -273,6 +273,11 @@ pub(crate) fn extract(grammar: Grammar, text: Arc<str>, deadline: Instant) -> Op
     Some(file)
 }
 
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn definitions(
     file: &mut FileSymbols,
     tree: &Tree,
@@ -564,6 +569,12 @@ fn rust_pattern_bindings(pattern: Node<'_>, mut record: impl FnMut(Node<'_>)) {
 }
 
 /// Imports and locals; returns the spans they cover (not plain uses).
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn bindings(
     file: &mut FileSymbols,
     tree: &Tree,
@@ -761,6 +772,10 @@ fn prefixed(node: Node, text: &str, rules: &Rules, source: &str) -> String {
     segments.join(separator)
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn uses(
     file: &mut FileSymbols,
     tree: &Tree,

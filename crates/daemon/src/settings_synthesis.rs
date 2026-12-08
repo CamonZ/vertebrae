@@ -50,6 +50,10 @@ impl SyntheticSettings {
 /// Layers two independent defenses: `permissions.deny` blocks the common
 /// forms statically, and the PreToolUse hook catches wrapped/chained variants
 /// (`sh -c '...'`, `foo && vtb transition-to ...`) with an actionable reason.
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn build_settings_json(hook_script: &Path) -> String {
     let settings = json!({
         "permissions": {

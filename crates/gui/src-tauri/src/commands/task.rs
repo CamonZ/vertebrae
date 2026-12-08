@@ -219,6 +219,10 @@ pub async fn sync_dependencies(
 /// Validates that parent task exists if specified.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn create_task(
     state: State<'_, AppState>,
     scope: crate::events::ProjectScope,
@@ -437,6 +441,10 @@ pub async fn add_section(
 /// Updates the content of an existing section identified by its type and ordinal.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn edit_section(
     state: State<'_, AppState>,
     scope: crate::events::ProjectScope,
@@ -539,6 +547,10 @@ pub async fn remove_section(
 /// Appends a code reference to an existing testing criterion section.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn add_criterion_ref(
     state: State<'_, AppState>,
     scope: crate::events::ProjectScope,

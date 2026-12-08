@@ -240,6 +240,10 @@ pub trait TranscriptReplayAdapter: Send + Sync {
 /// instance, and two provider-owned closures: a bounded tail reader and a full
 /// normalizer. This function owns every branching decision, cursor check, and
 /// cache interaction so both adapters share one implementation of the flow.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn load_transcript_page(
     page: &TranscriptReplayPageRequest,
     cache: &TranscriptReplayCache,

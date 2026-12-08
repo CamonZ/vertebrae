@@ -367,6 +367,11 @@ impl HeightQueue {
     }
 }
 
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn top_down(
     ta: &SyntaxTree,
     tb: &SyntaxTree,
@@ -519,6 +524,11 @@ type Indexed = Vec<(usize, NodeId)>;
 
 /// Pairs the unmatched children of every matched pair, parents first, so
 /// newly matched children are recovered in turn.
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn recover(
     ta: &SyntaxTree,
     tb: &SyntaxTree,

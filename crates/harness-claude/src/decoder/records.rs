@@ -17,6 +17,13 @@ use super::{ClaudeDecodeError, ClaudeStreamDecoder};
 use crate::config::claude_model_supports_fast_mode;
 
 impl ClaudeStreamDecoder {
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::expect_used,
+        clippy::redundant_clone,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn decode_canonical_value(
         &mut self,
         value: Value,
@@ -478,6 +485,10 @@ impl ClaudeStreamDecoder {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn decode_compaction_status(
         &mut self,
         object: &Map<String, Value>,
@@ -520,6 +531,10 @@ impl ClaudeStreamDecoder {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn decode_tool_progress(
         &self,
         object: &Map<String, Value>,
@@ -579,6 +594,11 @@ impl ClaudeStreamDecoder {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn decode_stream_event(
         &mut self,
         event: &Map<String, Value>,
@@ -654,6 +674,10 @@ impl ClaudeStreamDecoder {
         Ok(())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn decode_delta(
         &mut self,
         delta: Option<&Map<String, Value>>,

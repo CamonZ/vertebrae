@@ -31,6 +31,10 @@ pub(super) fn requested_reasoning_effort(reasoning_effort: Option<&str>) -> Opti
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn local_chat_harness_info_from_capabilities(
     mut capabilities: HarnessCapabilities,
 ) -> LocalChatHarnessInfo {

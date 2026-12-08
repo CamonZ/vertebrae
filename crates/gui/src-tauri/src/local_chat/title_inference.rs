@@ -416,6 +416,10 @@ fn parse_title_from_text(text: &str) -> Result<InferLocalChatSessionTitleOutput,
         .ok_or_else(|| "Title inference did not include a usable title.".to_string())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn title_from_value(value: &Value) -> Result<InferLocalChatSessionTitleOutput, String> {
     // Claude's harness can persist these native title records alongside the
     // normal transcript. Prefer them whenever they reach this boundary.

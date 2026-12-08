@@ -450,6 +450,10 @@ fn runtime_context(
         .ok_or_else(|| "execute requires a resolved context JSON object".into())
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn evaluate_with(
     config: ExecuteConfig,
     cancellation: Arc<AtomicBool>,
@@ -546,6 +550,10 @@ fn evaluate_with(
 /// Convert the context without serde's unsigned-to-float
 /// fallback. Rhai integers are signed 64-bit; reject larger JSON integers
 /// with their JSON pointer rather than persisting a rounded successful result.
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn json_to_rhai(value: &serde_json::Value, path: &str) -> Result<Dynamic, String> {
     use serde_json::Value;
 

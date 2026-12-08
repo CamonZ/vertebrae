@@ -80,6 +80,10 @@ impl InstallerError {
     /// Whether a service-manager status query failed because the manager is
     /// unavailable in the current environment (for example, a GUI test
     /// container without a systemd user bus).
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn is_service_manager_unavailable(&self) -> bool {
         let reason = match self {
             Self::Launchctl { reason, .. } | Self::Systemctl { reason, .. } => reason,

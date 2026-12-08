@@ -25,6 +25,10 @@ static INDEX_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 /// gaps before invoking the opener plugin.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn open_local_file(
     app_handle: tauri::AppHandle,
     project_root: String,
@@ -407,6 +411,10 @@ async fn validate_gate_binding(
     canonical_gate_binding(trace, supplied)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn canonical_gate_binding(
     trace: vertebrae_core::TaskRunTrace,
     supplied: crate::local_chat::LocalChatGateBinding,
@@ -670,6 +678,12 @@ pub async fn infer_local_chat_session_title(
 
 /// Read the session index at `path`. Annotation files are swept only after
 /// the index was read and decoded successfully.
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn read_session_index(path: &Path) -> Result<LocalChatSessionIndex, CommandError> {
     let raw = match fs::read_to_string(path) {
         Ok(raw) => raw,
@@ -1117,6 +1131,10 @@ pub async fn discover_local_chat_child_sessions(
 /// JSON and never needs to know the Claude or Codex file layout.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn load_local_chat_session_replay(
     annotation_store: State<'_, LocalChatAnnotationStore>,
     input: LoadLocalChatSessionReplayInput,

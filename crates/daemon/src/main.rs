@@ -78,6 +78,10 @@ async fn main() {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = DaemonCli::parse();
     if let Some(DaemonCommand::Enroll(args)) = cli.command {
@@ -359,6 +363,10 @@ async fn enroll(args: EnrollArgs) -> Result<(), Box<dyn std::error::Error>> {
 /// Wait for either SIGTERM or SIGINT (Ctrl+C).
 ///
 /// On Unix, listens for both signals. On other platforms, only Ctrl+C.
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn wait_for_shutdown_signal() {
     #[cfg(unix)]
     {

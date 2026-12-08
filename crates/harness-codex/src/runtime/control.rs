@@ -76,6 +76,10 @@ impl RootTurnIdentity {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn finish_turn(&self, turn_id: &TurnId) {
         let mut state = self
             .state

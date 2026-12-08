@@ -136,6 +136,10 @@ pub fn worktree_root(worktree: &Path) -> Result<PathBuf, FilesError> {
 }
 
 /// Validate a worktree-relative path, returning it with `/` separators.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn relative(path: &str) -> Result<String, FilesError> {
     let mut parts = Vec::new();
     for component in Path::new(path).components() {
@@ -203,6 +207,10 @@ fn read_bounded(target: &Path) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 /// List one directory; `""` is the worktree root. `.git` is never listed.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn list_directory(worktree: &Path, path: &str) -> Result<DirectoryListing, FilesError> {
     let root = worktree_root(worktree)?;
     let path = if path.is_empty() {
@@ -340,6 +348,10 @@ pub fn read_commit(worktree: &Path, path: &str, commit: &str) -> Result<FileBody
 }
 
 /// Replace a text file only if it still holds `expected_revision`.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn save_file(
     worktree: &Path,
     path: &str,

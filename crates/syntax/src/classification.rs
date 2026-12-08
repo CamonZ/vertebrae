@@ -91,6 +91,10 @@ fn github_api(mut args: &[Option<String>]) -> Option<&'static str> {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn git(name: &str, args: &[Option<String>]) -> Option<&'static str> {
     let parsed = match name {
         "git" => command(

@@ -354,6 +354,10 @@ impl RecentThreadRevisions {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) async fn apply_review_thread_change<R: Runtime>(
     state: &AppState,
     app: &AppHandle<R>,
@@ -494,6 +498,10 @@ pub struct ReviewThreadPosition {
     line: Option<u32>,
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn edit_review_thread(
     current: Option<&Record>,
     update: ReviewThreadUpdate,

@@ -139,6 +139,10 @@ impl SacrumWorkflowService {
         Ok(workflow)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn validate_export_snapshot(snapshot: &WorkflowExportSnapshot) -> ServiceResult<()> {
         let workflow_ids: HashSet<&str> = snapshot
             .workflows
@@ -270,6 +274,11 @@ impl ReferenceMaps {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<WorkflowBundleManifest> {
     let mut refs = ReferenceMaps::default();
     let workflow_order = ordered_workflows(&snapshot.workflows);

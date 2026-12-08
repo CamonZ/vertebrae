@@ -41,9 +41,11 @@ run_gui() {
   (cd crates/gui && npm run test:sidecars)
   (cd crates/gui && npm run test:cascade)
   (cd crates/gui && npm run test:font-size)
+  (cd crates/gui && npm run test:ratchet)
   (cd crates/gui && npm run lint)
   (cd crates/gui && npm run lint:css)
   (cd crates/gui && npm run typecheck)
+  (cd crates/gui && npm run typecheck:strict)
   (cd crates/gui && npm test)
 }
 

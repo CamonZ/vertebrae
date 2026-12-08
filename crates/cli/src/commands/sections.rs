@@ -202,6 +202,10 @@ impl SectionsCommand {
     /// Returns `ServiceError` if:
     /// - The task with the given ID does not exist
     /// - Service operations fail
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn execute(
         &self,
         services: &VertebraeServices,

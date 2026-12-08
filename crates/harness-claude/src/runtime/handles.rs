@@ -39,6 +39,10 @@ pub(super) struct ClaudeSessionHandle {
 impl ClaudeSessionHandle {
     /// Why the session can no longer accept commands, preferring the
     /// process's recorded close reason (for example an unknown resume id).
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn not_running_error(&self) -> HarnessError {
         match &*self.close_rx.borrow() {
             OutcomeState::SessionNotFound(error) => HarnessError::SessionNotFound(error.clone()),
@@ -49,6 +53,10 @@ impl ClaudeSessionHandle {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn session_not_found(&self) -> Option<HarnessError> {
         match &*self.close_rx.borrow() {
             OutcomeState::SessionNotFound(error) => {

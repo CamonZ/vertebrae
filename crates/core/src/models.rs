@@ -205,6 +205,10 @@ impl StepType {
     }
 
     /// Version of the config this step type carries.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn config_version(&self) -> i32 {
         match self {
             StepType::HumanInput => HUMAN_INPUT_CONFIG_VERSION,
@@ -927,6 +931,10 @@ impl AgentConfig {
             && self.json_schema.is_none()
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn merge(mut self, other: AgentConfig) -> Self {
         if other.provider.is_some() {
             self.provider = other.provider;
@@ -1840,6 +1848,10 @@ impl ExecuteConfig {
     }
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn validate_execute_json_bounds(
     value: &serde_json::Value,
     label: &str,
@@ -2023,6 +2035,10 @@ pub enum StepConfig {
 impl StepConfig {
     /// Default config for a new step of `step_type`, or `None` for types
     /// without config or requiring an explicitly supplied execute config.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn default_for(step_type: &StepType) -> Option<Self> {
         match step_type {
             StepType::LlmInference => Some(Self::LlmInference(Box::default())),
@@ -2037,6 +2053,10 @@ impl StepConfig {
     }
 
     /// Decode a config object using the owning step's type.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn from_value(
         step_type: &StepType,
         value: serde_json::Value,
@@ -2059,6 +2079,10 @@ impl StepConfig {
         })
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn prompt(&self) -> Option<&str> {
         match self {
             Self::LlmInference(config) => config.prompt.as_deref(),
@@ -2076,6 +2100,10 @@ impl StepConfig {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn structured_inference(&self) -> Option<&StructuredInferenceConfig> {
         match self {
             Self::StructuredInference(config) => Some(config),
@@ -2083,6 +2111,10 @@ impl StepConfig {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn execute(&self) -> Option<&ExecuteConfig> {
         match self {
             Self::Execute(config) => Some(config),
@@ -2090,6 +2122,10 @@ impl StepConfig {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn agents(&self) -> &[String] {
         match self {
             Self::LlmInference(config) => &config.agents,
@@ -2097,6 +2133,10 @@ impl StepConfig {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn skills(&self) -> &[String] {
         match self {
             Self::LlmInference(config) => &config.skills,
@@ -2104,6 +2144,10 @@ impl StepConfig {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn agent_config(&self) -> Option<&AgentConfig> {
         match self {
             Self::LlmInference(config) => Some(&config.agent_config),
@@ -2111,6 +2155,10 @@ impl StepConfig {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn route_config(&self) -> Option<&serde_json::Value> {
         match self {
             Self::Route(config) => config.route_config.as_ref(),
@@ -2289,6 +2337,10 @@ impl Step {
         self.config.as_ref().and_then(StepConfig::execute)
     }
 
+    #[expect(
+        clippy::panic,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn llm_inference_config(&mut self) -> &mut LlmInferenceConfig {
         match &mut self.config {
             Some(StepConfig::LlmInference(config)) => config,
@@ -2353,6 +2405,10 @@ impl Step {
 
     /// Set the output schema of an inference, execute, wait_children, or
     /// human_input step.
+    #[expect(
+        clippy::panic,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn with_output_schema(mut self, schema: serde_json::Value) -> Self {
         match &mut self.config {
             Some(StepConfig::LlmInference(config)) => config.output_schema = Some(schema),
@@ -2365,6 +2421,10 @@ impl Step {
     }
 
     /// Set the deterministic route configuration of a `route` step.
+    #[expect(
+        clippy::panic,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn with_route_config(mut self, route_config: serde_json::Value) -> Self {
         match &mut self.config {
             Some(StepConfig::Route(config)) => config.route_config = Some(route_config),

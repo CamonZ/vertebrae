@@ -188,6 +188,10 @@ impl InitCommand {
     /// 5. Checks if project exists in Sacrum, creates if not
     /// 6. Registers project in global config
     /// 7. Copies skills from source to target directory
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn execute(&self) -> Result<InitResult, InitError> {
         // Load existing global config (or default if none exists)
         let mut config_file = load_config_file().map_err(|e| InitError::ConfigError {

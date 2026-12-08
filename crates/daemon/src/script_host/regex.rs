@@ -69,6 +69,10 @@ fn captures(text: Dynamic, pattern: Dynamic) -> Result<Dynamic, HostError> {
         .into())
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn replace_all(
     text: Dynamic,
     pattern: Dynamic,

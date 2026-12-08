@@ -194,6 +194,10 @@ pub(super) fn can_retire(catalog: &Catalog, session: &LocalChatSessionIndexEntry
         })
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn finish(
     client: &GraphqlClient,
     project: &str,
@@ -234,6 +238,10 @@ pub(super) async fn finish(
     cleanup_index(root, store.catalog())
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn cleanup_index(root: &Path, catalog: &Catalog) -> Result<(), CommandError> {
     let path = root.join("local-chat-session-index.json");
     let bytes = match fs::read(&path) {

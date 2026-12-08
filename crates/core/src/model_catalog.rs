@@ -56,6 +56,10 @@ impl BuiltinProvider {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn id(self) -> ProviderId {
         ProviderId::new(self.as_str()).expect("built-in provider IDs are valid")
     }
@@ -190,6 +194,10 @@ pub fn validate_provider_model(
 /// Validate a built-in `(provider, model)` pair, allowing arbitrary Codex
 /// upstream model IDs only when the built-in provider is OpenAI/Codex and an
 /// explicit Codex model provider override is configured.
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn validate_provider_model_with_codex_provider(
     provider: BuiltinProvider,
     model: Option<&str>,

@@ -165,6 +165,10 @@ impl Model {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn ready_directory(&self, cache: &Path) -> Option<PathBuf> {
         match self.state {
             State::Ready(VertebraeModelSource::Download) => Some(cache.to_path_buf()),
@@ -222,6 +226,10 @@ impl VertebraeModel {
     }
 
     /// Starts by checking what is already on disk.
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn new(config: Config) -> Result<Self, ModelError> {
         let location = pinned::read_location(&config.root);
         let inner = Arc::new(Inner {
@@ -293,6 +301,10 @@ impl VertebraeModel {
     }
 
     /// Remove the downloaded files.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) async fn delete(&self) -> Result<(), ModelError> {
         let mut model = self.inner.model.lock().await;
         if model.local_path.is_some() {

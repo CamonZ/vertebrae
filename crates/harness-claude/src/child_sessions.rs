@@ -27,6 +27,10 @@ fn tag<'a>(text: &'a str, name: &str) -> Option<&'a str> {
         .map(|(value, _)| value)
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn index_record(state: &mut ClaudeChildren, raw: &Value, ordinal: u64) -> bool {
     let mut changed = false;
     let content = raw.pointer("/message/content");
@@ -168,6 +172,10 @@ fn child_has_finished(path: &std::path::Path) -> bool {
 }
 
 impl ClaudeTranscriptReplay {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn child_sessions(
         &self,
         request: &TranscriptReplayRequest,

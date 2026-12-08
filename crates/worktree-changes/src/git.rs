@@ -305,6 +305,10 @@ impl CacheBudget {
 
 /// Read a path from disk. Content is kept when the side cap and the budget
 /// allow it; otherwise only size and digest are recorded.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn read_side(worktree: &Path, path: &str, limits: &Limits, budget: &mut CacheBudget) -> Side {
     let full = worktree.join(path);
     let metadata = match fs::symlink_metadata(&full) {

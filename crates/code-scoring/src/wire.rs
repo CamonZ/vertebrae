@@ -290,6 +290,10 @@ pub fn encode_response(response: &Response) -> Result<Vec<u8>, FrameTooLarge> {
     frame(response)
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn frame<T: Serialize>(body: &T) -> Result<Vec<u8>, FrameTooLarge> {
     let json = serde_json::to_vec(&FrameOut {
         version: VERSION,

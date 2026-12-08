@@ -80,6 +80,10 @@ impl TranscriptReplayCache {
         })
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn get(
         &self,
         transcript_path: &Path,
@@ -193,6 +197,10 @@ impl TranscriptReplayCache {
     /// cannot serve this cursor, so the caller normalizes the full transcript
     /// instead. A cursor naming a foreign revision is an error: it cannot be
     /// served by any window of this transcript state.
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn page(
         &self,
         transcript_path: &Path,
@@ -257,6 +265,10 @@ impl TranscriptReplayCache {
 
     /// Coordinates per-revision single-flight loading without holding the cache
     /// lock during provider decoding.
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn get_or_try_insert_with<F>(
         &self,
         transcript_path: &Path,

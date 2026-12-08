@@ -91,6 +91,11 @@ async fn elapsed(timer: &mut IdleTimer) {
 /// on its own thread and owns the model: it reads each unit from its
 /// receiver, one at a time, and reports its outcome through `Done` before
 /// the next arrives; it returns once the receiver ends.
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn run<W>(config: Config, worker: W) -> io::Result<Exit>
 where
     W: FnOnce(sync_mpsc::Receiver<Job>, Done) + Send + 'static,

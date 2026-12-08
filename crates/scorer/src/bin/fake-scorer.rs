@@ -11,6 +11,11 @@ use vertebrae_code_scoring::{
 };
 
 #[tokio::main(flavor = "current_thread")]
+#[expect(
+    clippy::expect_used,
+    clippy::unwrap_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn main() {
     let data_dir = vertebrae_scorer::data_dir_argument(std::env::args_os().skip(1))
         .unwrap()
@@ -39,6 +44,10 @@ async fn main() {
     .unwrap();
 }
 
+#[expect(
+    clippy::unwrap_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn record_serving(served: &Path) {
     let mut log = std::fs::OpenOptions::new()
         .create(true)
@@ -51,6 +60,10 @@ fn record_serving(served: &Path) {
 
 /// Searches the job as the wire carries it, so the marker is found in any
 /// of its prompts.
+#[expect(
+    clippy::unwrap_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn sleep_marker(job: &Job) -> Option<Duration> {
     let submit = Request::Submit {
         job: "fake".into(),

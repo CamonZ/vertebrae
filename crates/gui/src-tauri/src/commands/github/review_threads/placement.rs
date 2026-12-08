@@ -160,6 +160,10 @@ fn placed(
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn map_threads(
     repo: &Repository,
     request: &GithubThreadMappingRequest,

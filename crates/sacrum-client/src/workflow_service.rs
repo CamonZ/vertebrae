@@ -204,6 +204,10 @@ impl WorkflowService for SacrumWorkflowService {
         SacrumWorkflowService::import_workflow_bundle(self, bundle).await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn create_workflow(&self, options: CreateWorkflowOptions) -> ServiceResult<String> {
         if options.name.trim().is_empty() {
             return Err(ServiceError::validation_failed("Name cannot be empty"));

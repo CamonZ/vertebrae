@@ -1,0 +1,1622 @@
+{
+  "description": "Strict tsc ratchet baseline (tsconfig.strict.json): legacy file -> error count. Counts may only go down; see scripts/lint-ratchet.mjs.",
+  "files": {
+    "src/background/client.test.ts": {
+      "tsc": 20
+    },
+    "src/background/client.ts": {
+      "tsc": 2
+    },
+    "src/background/useBackgroundTask.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/Artifacts/ArtifactInspectorPanel.tsx": {
+      "tsc": 1
+    },
+    "src/components/Artifacts/StatechartViewer.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/Artifacts/StatechartViewer.tsx": {
+      "tsc": 2
+    },
+    "src/components/Artifacts/statechart.test.ts": {
+      "tsc": 8
+    },
+    "src/components/Artifacts/statechart.ts": {
+      "tsc": 4
+    },
+    "src/components/Artifacts/statechartLayout.ts": {
+      "tsc": 3
+    },
+    "src/components/Artifacts/useStatechartZoom.test.tsx": {
+      "tsc": 10
+    },
+    "src/components/ChatAssociationDrivers.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/AskUserQuestion.integration.test.tsx": {
+      "tsc": 4
+    },
+    "src/components/ChatWindow/BackgroundActivityPanel.test.tsx": {
+      "tsc": 15
+    },
+    "src/components/ChatWindow/ChatComposer.test.tsx": {
+      "tsc": 93
+    },
+    "src/components/ChatWindow/ChatComposer.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/ChatHeader.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/ChatMessages.scroll.test.tsx": {
+      "tsc": 4
+    },
+    "src/components/ChatWindow/ChatMessages.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/ChatMessages.tsx": {
+      "tsc": 7
+    },
+    "src/components/ChatWindow/ChatPaneList.test.tsx": {
+      "tsc": 5
+    },
+    "src/components/ChatWindow/ChatPaneList.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/ChatShortcutHints.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/ChatTabStrip.test.tsx": {
+      "tsc": 18
+    },
+    "src/components/ChatWindow/ChatWindow.diffReview.test.tsx": {
+      "tsc": 17
+    },
+    "src/components/ChatWindow/ChatWindow.test.tsx": {
+      "tsc": 41
+    },
+    "src/components/ChatWindow/ChatWindow.tsx": {
+      "tsc": 10
+    },
+    "src/components/ChatWindow/ChatWindowManager.test.tsx": {
+      "tsc": 32
+    },
+    "src/components/ChatWindow/ChatWindowManager.tsx": {
+      "tsc": 6
+    },
+    "src/components/ChatWindow/CommentHighlightMarkers.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/FloatingChatLauncher.test.tsx": {
+      "tsc": 4
+    },
+    "src/components/ChatWindow/GateDraftProgress.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/GateSteering.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/GithubPr.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/GithubThreadWrites.test.tsx": {
+      "tsc": 24
+    },
+    "src/components/ChatWindow/LocalChatMiniPanel.runs.property.test.tsx": {
+      "tsc": 14
+    },
+    "src/components/ChatWindow/LocalChatMiniPanel.runs.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/LocalChatMiniPanel.test.tsx": {
+      "tsc": 11
+    },
+    "src/components/ChatWindow/LocalChatMiniPanel.tsx": {
+      "tsc": 9
+    },
+    "src/components/ChatWindow/PaneFindBar.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/PermissionRequestTurn.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/SelectionDiscussionContext.test.tsx": {
+      "tsc": 58
+    },
+    "src/components/ChatWindow/SelectionDiscussionContext.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/SelectionDiscussionThread.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/SentComments.test.tsx": {
+      "tsc": 5
+    },
+    "src/components/ChatWindow/SessionGroupList.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/SideDiscussions.test.tsx": {
+      "tsc": 26
+    },
+    "src/components/ChatWindow/ThinkingIndicator.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/UserQuestionTurn.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/WorktreeChanges.bands.model.test.tsx": {
+      "tsc": 4
+    },
+    "src/components/ChatWindow/WorktreeChanges.hunkWalk.model.test.tsx": {
+      "tsc": 18
+    },
+    "src/components/ChatWindow/WorktreeChanges.prAssociation.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/WorktreeChanges.prView.model.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/WorktreeChanges.reviewRail.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/WorktreeChanges.test.tsx": {
+      "tsc": 10
+    },
+    "src/components/ChatWindow/WorktreeChanges.tsx": {
+      "tsc": 5
+    },
+    "src/components/ChatWindow/assistantTextComments.property.test.tsx": {
+      "tsc": 10
+    },
+    "src/components/ChatWindow/assistantTextComments.test.ts": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/assistantTextComments.ts": {
+      "tsc": 7
+    },
+    "src/components/ChatWindow/chatAreas.ts": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/chatMessagesToThread.test.ts": {
+      "tsc": 58
+    },
+    "src/components/ChatWindow/chatMessagesToThread.ts": {
+      "tsc": 9
+    },
+    "src/components/ChatWindow/chatPaletteCommands.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/commentHighlight.property.test.tsx": {
+      "tsc": 19
+    },
+    "src/components/ChatWindow/commentHighlight.ts": {
+      "tsc": 5
+    },
+    "src/components/ChatWindow/discussionList.property.test.ts": {
+      "tsc": 4
+    },
+    "src/components/ChatWindow/keyedLiveIsolation.test.tsx": {
+      "tsc": 14
+    },
+    "src/components/ChatWindow/restoreSelectionDiscussions.test.ts": {
+      "tsc": 9
+    },
+    "src/components/ChatWindow/restoreSelectionDiscussions.ts": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/run/HumanInputGate.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/run/RunChatPane.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/run/RunHistoryRow.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/selectionDiscussionCatalogRows.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/selectionDiscussionPositions.ts": {
+      "tsc": 5
+    },
+    "src/components/ChatWindow/selectionDiscussions.test.ts": {
+      "tsc": 22
+    },
+    "src/components/ChatWindow/selectionDiscussions.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/sentCommentSet.property.test.ts": {
+      "tsc": 45
+    },
+    "src/components/ChatWindow/sentCommentSet.ts": {
+      "tsc": 7
+    },
+    "src/components/ChatWindow/sessionListUtils.test.ts": {
+      "tsc": 5
+    },
+    "src/components/ChatWindow/sessionListUtils.ts": {
+      "tsc": 7
+    },
+    "src/components/ChatWindow/thinkingPhrases.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/transcriptLines.test.ts": {
+      "tsc": 7
+    },
+    "src/components/ChatWindow/transcriptLines.ts": {
+      "tsc": 19
+    },
+    "src/components/ChatWindow/useChatTabStripInput.ts": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/useChatTabs.test.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/useChatTabs.ts": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/useHistorySidebarModel.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/useSelectionDiscussionCatalog.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/AllChangesView.github.test.tsx": {
+      "tsc": 6
+    },
+    "src/components/ChatWindow/workspace/AllChangesView.semantic.test.tsx": {
+      "tsc": 6
+    },
+    "src/components/ChatWindow/workspace/AllChangesView.test.tsx": {
+      "tsc": 23
+    },
+    "src/components/ChatWindow/workspace/AllChangesView.tsx": {
+      "tsc": 11
+    },
+    "src/components/ChatWindow/workspace/ComparisonSelect.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/workspace/DocumentEditor.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/DocumentPane.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/workspace/HistoricalDocument.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/LocalLinesBadge.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/PrAssociationBar.test.tsx": {
+      "tsc": 6
+    },
+    "src/components/ChatWindow/workspace/PrAssociationBar.tsx": {
+      "tsc": 7
+    },
+    "src/components/ChatWindow/workspace/PrChecks.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/SemanticLabel.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/SourceEvidence.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/workspace/SourceEvidenceCode.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/workspace/TurnDocument.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/workspace/changesPalette.ts": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/workspace/changesQuery.property.test.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/changesQuery.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/comparisonScores.model.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/workspace/diffReview.test.tsx": {
+      "tsc": 27
+    },
+    "src/components/ChatWindow/workspace/functionHeads.test.ts": {
+      "tsc": 16
+    },
+    "src/components/ChatWindow/workspace/functionHeads.ts": {
+      "tsc": 10
+    },
+    "src/components/ChatWindow/workspace/githubReview/DiscussionGithub.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/githubReview/GithubThreadCard.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/workspace/githubReview/includeThreads.property.test.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/githubReview/model.property.test.ts": {
+      "tsc": 11
+    },
+    "src/components/ChatWindow/workspace/githubReview/model.test.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/githubReview/threadWrites.model.test.ts": {
+      "tsc": 16
+    },
+    "src/components/ChatWindow/workspace/githubReview/threadWritesContext.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/hunkWalk/HunkRead.tsx": {
+      "tsc": 4
+    },
+    "src/components/ChatWindow/workspace/hunkWalk/reviewedSteps.property.test.ts": {
+      "tsc": 14
+    },
+    "src/components/ChatWindow/workspace/hunkWalk/useHunkWalk.ts": {
+      "tsc": 7
+    },
+    "src/components/ChatWindow/workspace/hunkWalk/walkSteps.property.test.ts": {
+      "tsc": 6
+    },
+    "src/components/ChatWindow/workspace/hunkWalk/walkSteps.ts": {
+      "tsc": 8
+    },
+    "src/components/ChatWindow/workspace/hydrateChange.test.ts": {
+      "tsc": 7
+    },
+    "src/components/ChatWindow/workspace/prChecksView.property.test.tsx": {
+      "tsc": 6
+    },
+    "src/components/ChatWindow/workspace/prReference.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/relatedSymbols.ts": {
+      "tsc": 9
+    },
+    "src/components/ChatWindow/workspace/resolveSource.test.ts": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/workspace/reviewStory/StoryQueue.property.test.tsx": {
+      "tsc": 16
+    },
+    "src/components/ChatWindow/workspace/reviewStory/StoryStepLead.tsx": {
+      "tsc": 9
+    },
+    "src/components/ChatWindow/workspace/reviewStory/reviewStory.property.test.ts": {
+      "tsc": 26
+    },
+    "src/components/ChatWindow/workspace/reviewStory/reviewStory.ts": {
+      "tsc": 4
+    },
+    "src/components/ChatWindow/workspace/reviewStory/storyWalkOrder.model.test.tsx": {
+      "tsc": 12
+    },
+    "src/components/ChatWindow/workspace/reviewStory/useReviewStory.test.tsx": {
+      "tsc": 9
+    },
+    "src/components/ChatWindow/workspace/scopeSignals.model.test.ts": {
+      "tsc": 6
+    },
+    "src/components/ChatWindow/workspace/scopeSignals.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/scoreStream.property.test.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/semanticHunks.test.ts": {
+      "tsc": 34
+    },
+    "src/components/ChatWindow/workspace/semanticHunks.ts": {
+      "tsc": 9
+    },
+    "src/components/ChatWindow/workspace/signals/ScopeSignals.tsx": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/signals/SignalChip.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/ChatWindow/workspace/signals/SignalChip.tsx": {
+      "tsc": 5
+    },
+    "src/components/ChatWindow/workspace/signals/digDeeper.property.test.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/signals/digDeeper.ts": {
+      "tsc": 4
+    },
+    "src/components/ChatWindow/workspace/sourceRoute.property.test.ts": {
+      "tsc": 2
+    },
+    "src/components/ChatWindow/workspace/useChangeGaps.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/useSidebarResize.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/useWorktreeChangesLoad.test.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/workspace/useWorktreeWatch.test.ts": {
+      "tsc": 1
+    },
+    "src/components/ChatWindow/worktreePreparation.test.tsx": {
+      "tsc": 6
+    },
+    "src/components/CommandPalette/CommandPalette.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/CommandPalette/CommandPalette.tsx": {
+      "tsc": 3
+    },
+    "src/components/CommandPalette/paletteModel.ts": {
+      "tsc": 1
+    },
+    "src/components/CommandPalette/useChatsTree.ts": {
+      "tsc": 1
+    },
+    "src/components/FilteredTasks/FilteredTasksPanel.tsx": {
+      "tsc": 1
+    },
+    "src/components/KanbanBoard/KanbanColumn.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/MachineDiagram.test.tsx": {
+      "tsc": 19
+    },
+    "src/components/MachineDiagram/MachinePart.tsx": {
+      "tsc": 4
+    },
+    "src/components/MachineDiagram/Rail.tsx": {
+      "tsc": 24
+    },
+    "src/components/MachineDiagram/fixtures.test.tsx": {
+      "tsc": 8
+    },
+    "src/components/MachineDiagram/flow/AttachmentPanel.tsx": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/flow/FlowBand.tsx": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/flow/FlowDiagram.tsx": {
+      "tsc": 12
+    },
+    "src/components/MachineDiagram/flow/FlowPlayer.arrangements.test.tsx": {
+      "tsc": 18
+    },
+    "src/components/MachineDiagram/flow/FlowPlayer.phases.test.tsx": {
+      "tsc": 7
+    },
+    "src/components/MachineDiagram/flow/FlowPlayer.test.tsx": {
+      "tsc": 37
+    },
+    "src/components/MachineDiagram/flow/FlowPlayer.tsx": {
+      "tsc": 36
+    },
+    "src/components/MachineDiagram/flow/FlowScene.oracle.test.tsx": {
+      "tsc": 9
+    },
+    "src/components/MachineDiagram/flow/FlowScene.presentation.test.tsx": {
+      "tsc": 9
+    },
+    "src/components/MachineDiagram/flow/FlowScene.presentationGeometry.test.tsx": {
+      "tsc": 15
+    },
+    "src/components/MachineDiagram/flow/RegionHeader.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/flow/StoryNavigator.tsx": {
+      "tsc": 6
+    },
+    "src/components/MachineDiagram/flow/WorkingPart.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/flow/WorkingPart.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/flow/arrangementWorlds.ts": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/flow/arrangements.property.test.ts": {
+      "tsc": 12
+    },
+    "src/components/MachineDiagram/flow/arrangements.test.ts": {
+      "tsc": 46
+    },
+    "src/components/MachineDiagram/flow/arrangements.ts": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/flow/attachmentRenderers.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/flow/band.model.test.tsx": {
+      "tsc": 4
+    },
+    "src/components/MachineDiagram/flow/band.test.tsx": {
+      "tsc": 24
+    },
+    "src/components/MachineDiagram/flow/band.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/bus.model.test.ts": {
+      "tsc": 33
+    },
+    "src/components/MachineDiagram/flow/bus.ts": {
+      "tsc": 24
+    },
+    "src/components/MachineDiagram/flow/clockModel.property.test.ts": {
+      "tsc": 11
+    },
+    "src/components/MachineDiagram/flow/clockModel.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/compile.ts": {
+      "tsc": 28
+    },
+    "src/components/MachineDiagram/flow/composite.property.test.ts": {
+      "tsc": 77
+    },
+    "src/components/MachineDiagram/flow/composite.test.ts": {
+      "tsc": 13
+    },
+    "src/components/MachineDiagram/flow/composite.ts": {
+      "tsc": 29
+    },
+    "src/components/MachineDiagram/flow/crossings.test.ts": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/flow/crossings.ts": {
+      "tsc": 19
+    },
+    "src/components/MachineDiagram/flow/direction.test.tsx": {
+      "tsc": 69
+    },
+    "src/components/MachineDiagram/flow/drawings.test.tsx": {
+      "tsc": 45
+    },
+    "src/components/MachineDiagram/flow/drawings.ts": {
+      "tsc": 38
+    },
+    "src/components/MachineDiagram/flow/errors.ts": {
+      "tsc": 14
+    },
+    "src/components/MachineDiagram/flow/extent.ts": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/flow/faceRouter.probe.property.test.ts": {
+      "tsc": 4
+    },
+    "src/components/MachineDiagram/flow/faceRouter.test.ts": {
+      "tsc": 6
+    },
+    "src/components/MachineDiagram/flow/faceRouter.ts": {
+      "tsc": 147
+    },
+    "src/components/MachineDiagram/flow/flow.test.ts": {
+      "tsc": 44
+    },
+    "src/components/MachineDiagram/flow/flowValidator.bundle.test.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/hoverPreview.test.tsx": {
+      "tsc": 4
+    },
+    "src/components/MachineDiagram/flow/hoverPreview.tsx": {
+      "tsc": 12
+    },
+    "src/components/MachineDiagram/flow/labelPlacement.ts": {
+      "tsc": 7
+    },
+    "src/components/MachineDiagram/flow/labels.test.tsx": {
+      "tsc": 22
+    },
+    "src/components/MachineDiagram/flow/lanePlanner.model.test.ts": {
+      "tsc": 27
+    },
+    "src/components/MachineDiagram/flow/lanePlanner.ts": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/flow/layout.census.test.ts": {
+      "tsc": 11
+    },
+    "src/components/MachineDiagram/flow/layout.oracle.test.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/layout.property.test.ts": {
+      "tsc": 66
+    },
+    "src/components/MachineDiagram/flow/layout.test.ts": {
+      "tsc": 155
+    },
+    "src/components/MachineDiagram/flow/layout.ts": {
+      "tsc": 209
+    },
+    "src/components/MachineDiagram/flow/layoutClient.model.test.ts": {
+      "tsc": 18
+    },
+    "src/components/MachineDiagram/flow/layoutClient.test.ts": {
+      "tsc": 22
+    },
+    "src/components/MachineDiagram/flow/layoutClient.ts": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/flow/layoutPlanarityOracle.test.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/layoutPlanarityOracle.ts": {
+      "tsc": 6
+    },
+    "src/components/MachineDiagram/flow/layoutTestHelpers.ts": {
+      "tsc": 24
+    },
+    "src/components/MachineDiagram/flow/morph.arrangements.test.tsx": {
+      "tsc": 8
+    },
+    "src/components/MachineDiagram/flow/morph.test.tsx": {
+      "tsc": 6
+    },
+    "src/components/MachineDiagram/flow/partWork.test.ts": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/flow/partWork.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/parts/distributed.test.tsx": {
+      "tsc": 7
+    },
+    "src/components/MachineDiagram/flow/parts/factory.ts": {
+      "tsc": 13
+    },
+    "src/components/MachineDiagram/flow/parts/fencingToken.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/parts/gossip.ts": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/flow/parts/leaderElection.ts": {
+      "tsc": 7
+    },
+    "src/components/MachineDiagram/flow/parts/pool.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/parts/queue.ts": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/flow/parts/quorum.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/parts/replication.ts": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/flow/parts/saga.ts": {
+      "tsc": 15
+    },
+    "src/components/MachineDiagram/flow/parts/serviceRegistry.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/parts/shardRing.ts": {
+      "tsc": 15
+    },
+    "src/components/MachineDiagram/flow/parts/taskRun.ts": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/flow/parts/trace.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/parts/transaction.ts": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/flow/parts/twoPhaseCommit.ts": {
+      "tsc": 6
+    },
+    "src/components/MachineDiagram/flow/parts/workflow.ts": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/flow/phases.test.ts": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/flow/playerKeys.ts": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/flow/portTopology.model.test.ts": {
+      "tsc": 32
+    },
+    "src/components/MachineDiagram/flow/portTopology.ts": {
+      "tsc": 31
+    },
+    "src/components/MachineDiagram/flow/routing.planar.test.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/routing.test.tsx": {
+      "tsc": 40
+    },
+    "src/components/MachineDiagram/flow/story.test.ts": {
+      "tsc": 10
+    },
+    "src/components/MachineDiagram/flow/topology.test.tsx": {
+      "tsc": 46
+    },
+    "src/components/MachineDiagram/flow/topologyEndpoint.test.tsx": {
+      "tsc": 14
+    },
+    "src/components/MachineDiagram/flow/turn.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/useFlowClock.model.test.tsx": {
+      "tsc": 9
+    },
+    "src/components/MachineDiagram/flow/useLaidOutFlow.budget.property.test.ts": {
+      "tsc": 8
+    },
+    "src/components/MachineDiagram/flow/useLaidOutFlow.budget.test.ts": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/flow/useLaidOutFlow.model.test.ts": {
+      "tsc": 4
+    },
+    "src/components/MachineDiagram/flow/useLaidOutFlow.ts": {
+      "tsc": 4
+    },
+    "src/components/MachineDiagram/flow/validate.ts": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/flow/whereabouts.oracle.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/flow/whereabouts.ts": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/flow/workingOverlays.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/galleryParity.test.ts": {
+      "tsc": 21
+    },
+    "src/components/MachineDiagram/motion.ts": {
+      "tsc": 6
+    },
+    "src/components/MachineDiagram/orientation.ts": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/parts/cache.tsx": {
+      "tsc": 3
+    },
+    "src/components/MachineDiagram/parts/consumerOffset.tsx": {
+      "tsc": 7
+    },
+    "src/components/MachineDiagram/parts/decider.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/parts/eventRail.tsx": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/parts/eventStore.tsx": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/parts/eventTiles.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/parts/factory.test.tsx": {
+      "tsc": 28
+    },
+    "src/components/MachineDiagram/parts/factory.tsx": {
+      "tsc": 12
+    },
+    "src/components/MachineDiagram/parts/failureDetector.tsx": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/parts/fencingToken.tsx": {
+      "tsc": 10
+    },
+    "src/components/MachineDiagram/parts/frames.test.tsx": {
+      "tsc": 11
+    },
+    "src/components/MachineDiagram/parts/frames.tsx": {
+      "tsc": 7
+    },
+    "src/components/MachineDiagram/parts/gossip.tsx": {
+      "tsc": 19
+    },
+    "src/components/MachineDiagram/parts/index.tsx": {
+      "tsc": 6
+    },
+    "src/components/MachineDiagram/parts/kit.tsx": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/parts/leaderElection.tsx": {
+      "tsc": 24
+    },
+    "src/components/MachineDiagram/parts/lock.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/parts/metric.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/parts/outbox.tsx": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/parts/parts.test.tsx": {
+      "tsc": 8
+    },
+    "src/components/MachineDiagram/parts/projection.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/parts/queue.tsx": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/parts/quorum.tsx": {
+      "tsc": 12
+    },
+    "src/components/MachineDiagram/parts/reactiveCell.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/parts/replay.tsx": {
+      "tsc": 4
+    },
+    "src/components/MachineDiagram/parts/replication.tsx": {
+      "tsc": 25
+    },
+    "src/components/MachineDiagram/parts/retry.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/parts/routeStep.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/parts/router.tsx": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/parts/saga.tsx": {
+      "tsc": 12
+    },
+    "src/components/MachineDiagram/parts/serviceRegistry.tsx": {
+      "tsc": 7
+    },
+    "src/components/MachineDiagram/parts/shardRing.tsx": {
+      "tsc": 9
+    },
+    "src/components/MachineDiagram/parts/snapshot.tsx": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/parts/taskRun.tsx": {
+      "tsc": 19
+    },
+    "src/components/MachineDiagram/parts/twoPhaseCommit.tsx": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/parts/versionVector.tsx": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/parts/workflow.test.tsx": {
+      "tsc": 28
+    },
+    "src/components/MachineDiagram/parts/workflow.tsx": {
+      "tsc": 12
+    },
+    "src/components/MachineDiagram/parts/workflowSpec.ts": {
+      "tsc": 2
+    },
+    "src/components/MachineDiagram/route.bus.test.ts": {
+      "tsc": 1
+    },
+    "src/components/MachineDiagram/route.ts": {
+      "tsc": 83
+    },
+    "src/components/MachineDiagram/strip.test.ts": {
+      "tsc": 11
+    },
+    "src/components/MachineDiagram/timeline.test.ts": {
+      "tsc": 8
+    },
+    "src/components/MachineDiagram/timeline.ts": {
+      "tsc": 17
+    },
+    "src/components/MachineDiagram/universalStates.test.ts": {
+      "tsc": 5
+    },
+    "src/components/MachineDiagram/universalStates.ts": {
+      "tsc": 1
+    },
+    "src/components/Notifications/NotificationsPanel.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/Notifications/NotificationsPanel.tsx": {
+      "tsc": 1
+    },
+    "src/components/TaskDetail/AcceptanceCriteria.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/TaskDetail/ConversationLogViewer.tsx": {
+      "tsc": 1
+    },
+    "src/components/TaskDetail/DependenciesSummary.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/TaskDetail/DependenciesSummary.tsx": {
+      "tsc": 4
+    },
+    "src/components/TaskDetail/TaskCodeRefs.tsx": {
+      "tsc": 2
+    },
+    "src/components/TaskDetail/TaskDetailPanel.integration.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/TaskDetail/TaskDetailPanel.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/TaskDetail/TaskDetailPanel.tsx": {
+      "tsc": 3
+    },
+    "src/components/TaskDetail/TaskRelations.test.tsx": {
+      "tsc": 8
+    },
+    "src/components/TaskDetail/TaskRelations.tsx": {
+      "tsc": 5
+    },
+    "src/components/TaskDetail/TaskSections.test.tsx": {
+      "tsc": 4
+    },
+    "src/components/TaskDetail/TaskSections.tsx": {
+      "tsc": 1
+    },
+    "src/components/TaskDetail/conversation/EventGlyph.tsx": {
+      "tsc": 1
+    },
+    "src/components/TaskList/TaskFilters.tsx": {
+      "tsc": 2
+    },
+    "src/components/TaskList/TaskTreeNode.test.tsx": {
+      "tsc": 5
+    },
+    "src/components/TaskList/TaskTreeNode.tsx": {
+      "tsc": 1
+    },
+    "src/components/TaskList/TaskTreeView.tsx": {
+      "tsc": 5
+    },
+    "src/components/ThemeToggle.tsx": {
+      "tsc": 4
+    },
+    "src/components/ThinkingLine/ThinkingLine.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/ThinkingLine/ThinkingLine.tsx": {
+      "tsc": 2
+    },
+    "src/components/ThinkingLine/glyphLines.ts": {
+      "tsc": 1
+    },
+    "src/components/ThinkingLine/machineGlyphs.ts": {
+      "tsc": 27
+    },
+    "src/components/ThinkingLine/renderer.ts": {
+      "tsc": 3
+    },
+    "src/components/WorkflowAtlas/FollowRun.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/WorkflowAtlas/FollowRun.tsx": {
+      "tsc": 2
+    },
+    "src/components/WorkflowAtlas/RunConsole.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/WorkflowAtlas/ScopedMachineGraph.tsx": {
+      "tsc": 5
+    },
+    "src/components/WorkflowAtlas/WorkflowAtlas.machine.test.tsx": {
+      "tsc": 39
+    },
+    "src/components/WorkflowAtlas/WorkflowAtlas.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/WorkflowAtlas/WorkflowAtlas.tsx": {
+      "tsc": 1
+    },
+    "src/components/WorkflowAtlas/WorkflowIndex.tsx": {
+      "tsc": 1
+    },
+    "src/components/WorkflowAtlas/adapter/AtlasMachineScene.test.tsx": {
+      "tsc": 18
+    },
+    "src/components/WorkflowAtlas/adapter/TaskRunMotion.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/WorkflowAtlas/adapter/atlasWork.ts": {
+      "tsc": 2
+    },
+    "src/components/WorkflowAtlas/adapter/buildAtlasModel.test.ts": {
+      "tsc": 3
+    },
+    "src/components/WorkflowAtlas/adapter/buildMachineFlow.test.tsx": {
+      "tsc": 41
+    },
+    "src/components/WorkflowAtlas/adapter/buildMachineFlow.ts": {
+      "tsc": 11
+    },
+    "src/components/WorkflowAtlas/adapter/flowView.test.ts": {
+      "tsc": 2
+    },
+    "src/components/WorkflowAtlas/adapter/machineFlow.fixture.ts": {
+      "tsc": 3
+    },
+    "src/components/WorkflowAtlas/adapter/taskRunMotionModel.ts": {
+      "tsc": 13
+    },
+    "src/components/WorkflowAtlas/adapter/useAtlasMachineFlow.test.ts": {
+      "tsc": 13
+    },
+    "src/components/WorkflowAtlas/adapter/useAtlasMachineFlow.ts": {
+      "tsc": 1
+    },
+    "src/components/WorkflowAtlas/adapter/useAtlasPresentation.model.test.tsx": {
+      "tsc": 18
+    },
+    "src/components/WorkflowAtlas/adapter/useAtlasPresentation.ts": {
+      "tsc": 3
+    },
+    "src/components/WorkflowAtlas/adapter/useAtlasWork.ts": {
+      "tsc": 1
+    },
+    "src/components/WorkflowAtlas/followState.test.ts": {
+      "tsc": 1
+    },
+    "src/components/WorkflowAtlas/hooks/useRunConsoleTasks.test.ts": {
+      "tsc": 3
+    },
+    "src/components/WorkflowAtlas/inspector/Inspector.test.tsx": {
+      "tsc": 5
+    },
+    "src/components/WorkflowAtlas/inspector/RhaiScript.tsx": {
+      "tsc": 5
+    },
+    "src/components/WorkflowAtlas/inspector/StepInspector.tsx": {
+      "tsc": 7
+    },
+    "src/components/WorkflowAtlas/inspector/StructuredInferenceQuestions.tsx": {
+      "tsc": 2
+    },
+    "src/components/WorkflowAtlas/inspector/WorkflowInspector.tsx": {
+      "tsc": 3
+    },
+    "src/components/atoms/NumberInput.tsx": {
+      "tsc": 1
+    },
+    "src/components/atoms/Select.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/atoms/Select.tsx": {
+      "tsc": 1
+    },
+    "src/components/forms/BooleanField.tsx": {
+      "tsc": 2
+    },
+    "src/components/forms/SelectField.tsx": {
+      "tsc": 2
+    },
+    "src/components/forms/TagField.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/forms/TagField.tsx": {
+      "tsc": 1
+    },
+    "src/components/forms/TextField.tsx": {
+      "tsc": 1
+    },
+    "src/components/forms/TextareaField.tsx": {
+      "tsc": 1
+    },
+    "src/components/molecules/Dropdown.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/molecules/Dropdown.tsx": {
+      "tsc": 3
+    },
+    "src/components/molecules/FilterBar.tsx": {
+      "tsc": 1
+    },
+    "src/components/molecules/Modal.tsx": {
+      "tsc": 1
+    },
+    "src/components/panels/FloatingDetailPanel.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/panels/FloatingDetailPanel.tsx": {
+      "tsc": 1
+    },
+    "src/components/settings/InlineDiscussionSettings.tsx": {
+      "tsc": 1
+    },
+    "src/components/settings/SettingsFields.tsx": {
+      "tsc": 2
+    },
+    "src/components/settings/SettingsNavTree.tsx": {
+      "tsc": 2
+    },
+    "src/components/settings/SharedConfigSettings.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/settings/SharedConfigSettings.tsx": {
+      "tsc": 2
+    },
+    "src/components/shared/ArtifactEntityEmbed.test.tsx": {
+      "tsc": 9
+    },
+    "src/components/shared/CallDiagramBlock.tsx": {
+      "tsc": 4
+    },
+    "src/components/shared/ChatDiagramBlock.tsx": {
+      "tsc": 1
+    },
+    "src/components/shared/ChatFileReferenceLink.test.tsx": {
+      "tsc": 11
+    },
+    "src/components/shared/DiagramFrame.tsx": {
+      "tsc": 1
+    },
+    "src/components/shared/EntityId.tsx": {
+      "tsc": 5
+    },
+    "src/components/shared/FlowBlock.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/shared/FlowBlock.tsx": {
+      "tsc": 1
+    },
+    "src/components/shared/FlowBlockSave.test.tsx": {
+      "tsc": 6
+    },
+    "src/components/shared/FlowSpecView.tsx": {
+      "tsc": 2
+    },
+    "src/components/shared/GateAnswerForm.tsx": {
+      "tsc": 1
+    },
+    "src/components/shared/HearthPrimitives.tsx": {
+      "tsc": 4
+    },
+    "src/components/shared/MarkdownContent.test.tsx": {
+      "tsc": 7
+    },
+    "src/components/shared/MarkdownContent.tsx": {
+      "tsc": 15
+    },
+    "src/components/shared/MarkdownFileReferences.tsx": {
+      "tsc": 2
+    },
+    "src/components/shared/StatechartDiagramBlock.test.tsx": {
+      "tsc": 1
+    },
+    "src/components/shared/callDiagramSpec.ts": {
+      "tsc": 4
+    },
+    "src/components/shared/vtbEntityLinkTarget.ts": {
+      "tsc": 3
+    },
+    "src/components/thread/EventRow.tsx": {
+      "tsc": 15
+    },
+    "src/components/thread/Thread.tsx": {
+      "tsc": 6
+    },
+    "src/components/thread/agentProseMarkdown.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/thread/completedMarkdownStability.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/thread/inlineCodeStyles.test.ts": {
+      "tsc": 6
+    },
+    "src/components/thread/normalize.test.ts": {
+      "tsc": 65
+    },
+    "src/components/thread/normalize.ts": {
+      "tsc": 26
+    },
+    "src/components/thread/toolActivity/ToolActivityGroup.property.test.tsx": {
+      "tsc": 9
+    },
+    "src/components/thread/toolActivity/ToolActivityGroup.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/thread/toolActivity/ToolActivityGroup.tsx": {
+      "tsc": 1
+    },
+    "src/components/thread/toolActivity/grouping.property.test.ts": {
+      "tsc": 5
+    },
+    "src/components/thread/toolActivity/types.ts": {
+      "tsc": 2
+    },
+    "src/components/thread/toolActivity/useActivities.property.test.tsx": {
+      "tsc": 5
+    },
+    "src/components/thread/toolActivity/useActivities.test.tsx": {
+      "tsc": 9
+    },
+    "src/components/thread/toolActivity/useActivities.ts": {
+      "tsc": 3
+    },
+    "src/components/thread/toolActivity/useDecisionActivities.test.tsx": {
+      "tsc": 21
+    },
+    "src/components/thread/toolActivity/useDecisionActivities.ts": {
+      "tsc": 1
+    },
+    "src/components/thread/toolChange/DiffCommentThread.test.tsx": {
+      "tsc": 3
+    },
+    "src/components/thread/toolChange/DiffCommentThread.tsx": {
+      "tsc": 2
+    },
+    "src/components/thread/toolChange/InlinePatchView.tsx": {
+      "tsc": 2
+    },
+    "src/components/thread/toolChange/PatchFiles.tsx": {
+      "tsc": 3
+    },
+    "src/components/thread/toolChange/ToolChangeBlock.review.test.tsx": {
+      "tsc": 2
+    },
+    "src/components/thread/toolChange/ToolChangeBlock.tsx": {
+      "tsc": 2
+    },
+    "src/components/thread/toolChange/diffComments.property.test.ts": {
+      "tsc": 9
+    },
+    "src/components/thread/toolChange/diffComments.test.ts": {
+      "tsc": 8
+    },
+    "src/components/thread/toolChange/diffComments.ts": {
+      "tsc": 3
+    },
+    "src/components/thread/toolChange/diffCursor.test.ts": {
+      "tsc": 51
+    },
+    "src/components/thread/toolChange/diffCursor.ts": {
+      "tsc": 4
+    },
+    "src/components/thread/toolChange/diffGaps.test.ts": {
+      "tsc": 22
+    },
+    "src/components/thread/toolChange/diffGaps.ts": {
+      "tsc": 2
+    },
+    "src/components/thread/toolChange/diffLineMapper.property.test.ts": {
+      "tsc": 25
+    },
+    "src/components/thread/toolChange/diffLineMapper.test.ts": {
+      "tsc": 59
+    },
+    "src/components/thread/toolChange/diffLineMapper.ts": {
+      "tsc": 41
+    },
+    "src/components/thread/toolChange/diffPatchBuilder.test.helpers.ts": {
+      "tsc": 17
+    },
+    "src/components/thread/toolChange/diffScenario.test.helpers.ts": {
+      "tsc": 2
+    },
+    "src/components/thread/toolChange/diffSelection.property.test.ts": {
+      "tsc": 1
+    },
+    "src/components/thread/toolChange/worktreeDelta.property.test.ts": {
+      "tsc": 1
+    },
+    "src/components/thread/toolChange/worktreeDelta.test.ts": {
+      "tsc": 3
+    },
+    "src/components/thread/toolChange/worktreeDelta.ts": {
+      "tsc": 1
+    },
+    "src/focusHalo.test.ts": {
+      "tsc": 4
+    },
+    "src/hooks/backgroundWork.integration.test.tsx": {
+      "tsc": 13
+    },
+    "src/hooks/localChatLaunch.test.ts": {
+      "tsc": 10
+    },
+    "src/hooks/localChatPublication.test.ts": {
+      "tsc": 6
+    },
+    "src/hooks/pipelineSummaryReducer.test.ts": {
+      "tsc": 45
+    },
+    "src/hooks/pipelineSummaryReducer.ts": {
+      "tsc": 47
+    },
+    "src/hooks/useChatAssociation.test.ts": {
+      "tsc": 12
+    },
+    "src/hooks/useChatAssociation.ts": {
+      "tsc": 19
+    },
+    "src/hooks/useChatAttentionDriver.test.tsx": {
+      "tsc": 1
+    },
+    "src/hooks/useChatCatalogSync.test.ts": {
+      "tsc": 1
+    },
+    "src/hooks/useChatHistoryPanelLayout.test.ts": {
+      "tsc": 1
+    },
+    "src/hooks/useChatPaneManagement.ts": {
+      "tsc": 2
+    },
+    "src/hooks/useChatSession.test.ts": {
+      "tsc": 2
+    },
+    "src/hooks/useChatSession.ts": {
+      "tsc": 1
+    },
+    "src/hooks/useChildChatSessions.test.ts": {
+      "tsc": 11
+    },
+    "src/hooks/useChildChatSessions.ts": {
+      "tsc": 4
+    },
+    "src/hooks/useDaemonChangeListener.test.ts": {
+      "tsc": 3
+    },
+    "src/hooks/useDiffComments.tsx": {
+      "tsc": 3
+    },
+    "src/hooks/useDiscussionModel.ts": {
+      "tsc": 1
+    },
+    "src/hooks/useElkLayout.ts": {
+      "tsc": 9
+    },
+    "src/hooks/useGateChat.test.ts": {
+      "tsc": 20
+    },
+    "src/hooks/useGateChatSync.test.ts": {
+      "tsc": 7
+    },
+    "src/hooks/useGlassPanel.test.tsx": {
+      "tsc": 1
+    },
+    "src/hooks/useHistoryRuns.test.ts": {
+      "tsc": 18
+    },
+    "src/hooks/useLocalChat.test.ts": {
+      "tsc": 37
+    },
+    "src/hooks/useLocalChat.ts": {
+      "tsc": 9
+    },
+    "src/hooks/useLocalChatEventRouter.test.ts": {
+      "tsc": 122
+    },
+    "src/hooks/useLocalChatEventRouter.ts": {
+      "tsc": 4
+    },
+    "src/hooks/useNearViewport.test.tsx": {
+      "tsc": 1
+    },
+    "src/hooks/useNotificationChangeListener.test.ts": {
+      "tsc": 3
+    },
+    "src/hooks/usePipelineSummary.test.tsx": {
+      "tsc": 43
+    },
+    "src/hooks/useRunTrace.test.ts": {
+      "tsc": 5
+    },
+    "src/hooks/useScopedSessionLogs.test.ts": {
+      "tsc": 2
+    },
+    "src/hooks/useSessionLogChangeListener.test.ts": {
+      "tsc": 9
+    },
+    "src/hooks/useStepExecutionChangeListener.ts": {
+      "tsc": 1
+    },
+    "src/hooks/useStepTransitionChangeListener.test.ts": {
+      "tsc": 2
+    },
+    "src/hooks/useTaskChangeListener.projectScope.test.ts": {
+      "tsc": 2
+    },
+    "src/hooks/useTaskChangeListener.realtimeMembership.test.tsx": {
+      "tsc": 2
+    },
+    "src/hooks/useTasks.test.ts": {
+      "tsc": 3
+    },
+    "src/hooks/useWorkflowTransitionChangeListener.test.ts": {
+      "tsc": 2
+    },
+    "src/hooks/useWorkflows.test.ts": {
+      "tsc": 6
+    },
+    "src/pages/ArtifactsPage.tsx": {
+      "tsc": 2
+    },
+    "src/pages/SettingsPage.test.tsx": {
+      "tsc": 1
+    },
+    "src/pages/SettingsPage.tsx": {
+      "tsc": 2
+    },
+    "src/pages/TasksPage.concurrentRealtime.test.tsx": {
+      "tsc": 7
+    },
+    "src/pages/TasksPage.test.tsx": {
+      "tsc": 1
+    },
+    "src/pages/TasksPage.tsx": {
+      "tsc": 2
+    },
+    "src/pages/tasksScope.property.test.ts": {
+      "tsc": 2
+    },
+    "src/query/serverCache.test.ts": {
+      "tsc": 2
+    },
+    "src/query/serverCache.ts": {
+      "tsc": 3
+    },
+    "src/query/taskListOptions.test.ts": {
+      "tsc": 9
+    },
+    "src/query/taskListSharing.test.ts": {
+      "tsc": 2
+    },
+    "src/query/taskRunHistoryQueries.ts": {
+      "tsc": 9
+    },
+    "src/stores/backgroundWork.property.test.ts": {
+      "tsc": 9
+    },
+    "src/stores/chatSideColumnStore.ts": {
+      "tsc": 2
+    },
+    "src/stores/chatStore.replay.model.test.ts": {
+      "tsc": 8
+    },
+    "src/stores/chatStore.runPanes.test.ts": {
+      "tsc": 2
+    },
+    "src/stores/chatStore.test.ts": {
+      "tsc": 228
+    },
+    "src/stores/chatStore.ts": {
+      "tsc": 37
+    },
+    "src/stores/chatWorkspace.ts": {
+      "tsc": 3
+    },
+    "src/stores/liveAssistantMessages.ts": {
+      "tsc": 1
+    },
+    "src/stores/notificationStore.test.ts": {
+      "tsc": 2
+    },
+    "src/stores/notificationStore.ts": {
+      "tsc": 1
+    },
+    "src/stores/prLinks.ts": {
+      "tsc": 2
+    },
+    "src/stores/prPoller.model.test.ts": {
+      "tsc": 5
+    },
+    "src/stores/prPoller.test.ts": {
+      "tsc": 1
+    },
+    "src/stores/prSync.reviewThreads.test.ts": {
+      "tsc": 11
+    },
+    "src/stores/prSync.test.ts": {
+      "tsc": 1
+    },
+    "src/stores/prepareProviderReplay.ts": {
+      "tsc": 1
+    },
+    "src/stores/projectScopedStores.test.ts": {
+      "tsc": 3
+    },
+    "src/stores/providerReplayMerge.ts": {
+      "tsc": 14
+    },
+    "src/stores/providerReplayWorker.test.ts": {
+      "tsc": 18
+    },
+    "src/stores/reviewThreadNotices.ts": {
+      "tsc": 1
+    },
+    "src/stores/sessionLogStore.test.ts": {
+      "tsc": 35
+    },
+    "src/stores/sessionLogStore.ts": {
+      "tsc": 4
+    },
+    "src/stores/toolAnnotations.test.ts": {
+      "tsc": 18
+    },
+    "src/stores/uiStore.test.ts": {
+      "tsc": 1
+    },
+    "src/stores/worktreePrStore.ts": {
+      "tsc": 2
+    },
+    "src/test/prBar.tsx": {
+      "tsc": 1
+    },
+    "src/types/conversation.ts": {
+      "tsc": 5
+    },
+    "src/update.test.ts": {
+      "tsc": 1
+    },
+    "src/utils/buildTreeFromTasks.test.ts": {
+      "tsc": 10
+    },
+    "src/utils/chatAssociation/creation.ts": {
+      "tsc": 7
+    },
+    "src/utils/chatAttention.ts": {
+      "tsc": 7
+    },
+    "src/utils/computeExecutionRollups.test.ts": {
+      "tsc": 1
+    },
+    "src/utils/computeExecutionRollups.ts": {
+      "tsc": 1
+    },
+    "src/utils/fileReferenceReplyIds.test.ts": {
+      "tsc": 3
+    },
+    "src/utils/focusTrace.ts": {
+      "tsc": 3
+    },
+    "src/utils/gateChat.ts": {
+      "tsc": 14
+    },
+    "src/utils/groupTasksByStep.test.ts": {
+      "tsc": 13
+    },
+    "src/utils/humanInputGate.test.ts": {
+      "tsc": 3
+    },
+    "src/utils/localChatDefaults.ts": {
+      "tsc": 1
+    },
+    "src/utils/localChatPersistence.test.ts": {
+      "tsc": 10
+    },
+    "src/utils/localChatPersistence.ts": {
+      "tsc": 6
+    },
+    "src/utils/localChatQueue.property.test.ts": {
+      "tsc": 1
+    },
+    "src/utils/localChatSessionGroups.runs.test.ts": {
+      "tsc": 5
+    },
+    "src/utils/localChatSessionGroups.test.ts": {
+      "tsc": 29
+    },
+    "src/utils/localChatSessionHierarchy.property.test.ts": {
+      "tsc": 1
+    },
+    "src/utils/localChatSpeedTier.ts": {
+      "tsc": 1
+    },
+    "src/utils/sessionLogRealtimeRegression.test.ts": {
+      "tsc": 2
+    },
+    "src/utils/taskMerge.ts": {
+      "tsc": 1
+    }
+  }
+}

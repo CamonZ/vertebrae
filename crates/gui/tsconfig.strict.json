@@ -1,0 +1,9 @@
+{
+  // Strict tsc ratchet: run via `npm run typecheck:strict`, which grandfathers
+  // the files in tsc-ratchet-baseline.json (see scripts/lint-ratchet.mjs).
+  "extends": "./tsconfig.json",
+  "compilerOptions": {
+    "noUncheckedIndexedAccess": true,
+    "exactOptionalPropertyTypes": true
+  }
+}

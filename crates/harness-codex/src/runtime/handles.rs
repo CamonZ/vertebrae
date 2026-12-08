@@ -42,6 +42,10 @@ pub(super) enum OutcomeFailure {
 }
 
 impl From<HarnessError> for OutcomeFailure {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn from(error: HarnessError) -> Self {
         match error {
             HarnessError::EventSink(message) => Self::EventSink(message),

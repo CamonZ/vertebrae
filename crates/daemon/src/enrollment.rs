@@ -63,6 +63,10 @@ pub struct DaemonEnrollmentClient {
 }
 
 impl Default for DaemonEnrollmentClient {
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn default() -> Self {
         Self::new().expect("default enrollment client must have valid settings")
     }
@@ -78,6 +82,10 @@ impl DaemonEnrollmentClient {
         Ok(Self { client })
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn exchange(
         &self,
         endpoint: &str,

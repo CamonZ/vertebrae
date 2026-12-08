@@ -362,6 +362,10 @@ struct ClosingSession {
 }
 
 impl ClosingSession {
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn session(&self) -> &ActiveSession {
         self.session.as_ref().expect("closing session is present")
     }
@@ -458,6 +462,11 @@ impl ClaudeGuiEventSink {
 
 #[async_trait]
 impl EventSink for ClaudeGuiEventSink {
+    #[expect(
+        clippy::too_many_lines,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn emit(&self, event: HarnessEventV1) -> Result<(), HarnessError> {
         let HarnessEventV1 {
             event_id,
@@ -832,6 +841,11 @@ impl ClaudeSessionRuntime {
             .await
     }
 
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn create_reserved_prepared_session(
         &self,
         input: HarnessCreateSessionInput,
@@ -1232,6 +1246,10 @@ struct PreparedSession {
 }
 
 impl PreparedSession {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn new(
         input: &HarnessCreateSessionInput,
         runtime: &LocalChatRuntime,
@@ -1417,6 +1435,11 @@ fn claude_turn_settings(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn send_turn(
     session_id: &str,
     handle: &Arc<dyn SessionHandle>,
@@ -1576,6 +1599,10 @@ async fn send_turn(
     Ok(())
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn start_error(error: HarnessError) -> LocalChatSessionError {
     match error {
         HarnessError::Unavailable(message) => LocalChatSessionError::SpawnFailed(message),

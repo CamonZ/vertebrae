@@ -11,6 +11,10 @@ use super::ClaudeDecodeContext;
 /// Emit a structured, debug-console-only trace record. The GUI logger parses
 /// this prefix into its in-memory local-harness inspector; it is deliberately
 /// not part of the provider-neutral harness event stream or chat persistence.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn trace(
     session_id: &str,
     kind: &str,
@@ -71,6 +75,10 @@ pub(super) async fn emit_runtime_event(
     .map(|_| ())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn emit_diagnostic(
     sink: &SequencedEventSink,
     stream_id: StreamId,
@@ -106,6 +114,10 @@ pub(super) fn correlation(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn emit_run_input(
     sink: &SequencedEventSink,
     stream_id: StreamId,

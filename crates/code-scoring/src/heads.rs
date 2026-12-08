@@ -169,6 +169,10 @@ impl Heads {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn heads(dir: &Path) -> Result<Heads> {
     let mut manifest: Manifest =
         serde_json::from_slice(&fs::read(dir.join("heads_manifest.json"))?)?;

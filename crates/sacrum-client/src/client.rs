@@ -111,6 +111,10 @@ impl GraphqlClient {
     ///
     /// Sacrum requires the daemon identity header when the bearer token is a
     /// daemon access credential rather than an account API token.
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn new_with_daemon_id(config: SacrumConfig, daemon_id: Option<&str>) -> Self {
         use reqwest::header::{AUTHORIZATION, CONTENT_TYPE, HeaderMap, HeaderValue};
 
@@ -188,6 +192,10 @@ impl GraphqlClient {
         &self.connection_identity
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn send_request<T: DeserializeOwned>(
         &self,
         query: &str,

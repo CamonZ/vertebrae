@@ -136,6 +136,10 @@ enum Failure {
 }
 
 impl From<LocalChatSessionError> for Failure {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn from(error: LocalChatSessionError) -> Self {
         let message = CommandError {
             message: error.to_string(),
@@ -395,6 +399,10 @@ where
         })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn read_parts<'o, A: Answer>(
         &self,
         parts: &[Vec<usize>],
@@ -458,6 +466,10 @@ where
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn read_part<A: Answer>(
         &self,
         part: &[usize],

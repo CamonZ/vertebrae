@@ -151,6 +151,10 @@ impl Spec {
 
 /// Run the command to completion or cancellation. On cancel the group is
 /// terminated and the leader reaped before `cancelled` is returned.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn supervise(
     spec: Spec,
     mut cancel: CancelSignal,

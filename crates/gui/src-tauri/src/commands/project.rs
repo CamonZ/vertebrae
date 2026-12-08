@@ -453,6 +453,11 @@ pub async fn get_current_project_scope(
 /// Select a project and report whether it shares the previous authenticated connection.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn set_current_project(
     app_handle: tauri::AppHandle,
     state: State<'_, AppState>,

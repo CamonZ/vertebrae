@@ -62,6 +62,11 @@ pub fn units(
 
 /// [`units`] over already-loaded sides; `target` opens the revision a test
 /// file's subject is read from.
+#[expect(
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn units_for_sides(
     change: &WorktreeChange,
     title: &str,

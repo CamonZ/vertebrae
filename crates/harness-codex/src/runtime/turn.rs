@@ -15,6 +15,10 @@ use super::trace::trace;
 use crate::{decode_notification, required_string};
 
 impl SessionState {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) async fn execute_turn(
         &self,
         request: vertebrae_harness_core::SendTurnRequest,
@@ -363,6 +367,10 @@ impl SessionState {
         Ok(turn_id.clone())
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) async fn next_provider_notification(
         &self,
         provider_turn: &str,
@@ -401,6 +409,10 @@ impl SessionState {
         }
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) async fn wait_for_provider_terminal(
         &self,
         provider_turn: &str,

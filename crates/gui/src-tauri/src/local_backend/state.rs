@@ -102,6 +102,10 @@ pub enum LocalBackendError {
 
 impl LocalBackendError {
     /// Build a stable, redacted diagnostic for GUI display.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn diagnostic(&self) -> LocalBackendDiagnostic {
         let detail = redact_diagnostic_detail(&self.to_string());
         let (code, retryable, hint) = match self {
@@ -751,6 +755,10 @@ impl ManagedStackState {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn validate(&self) -> Result<(), LocalBackendError> {
         if self.schema_version != 1 && self.schema_version != 2 {
             return Err(LocalBackendError::InvalidState(format!(
@@ -1282,6 +1290,10 @@ fn sync_parent(_path: &Path) -> Result<(), LocalBackendError> {
     Ok(())
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn to_hex(bytes: &[u8]) -> String {
     use fmt::Write as _;
 

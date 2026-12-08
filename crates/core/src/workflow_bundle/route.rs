@@ -205,6 +205,11 @@ fn rewrite_target(
     Ok(())
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn validate_route_config(
     route_config: &Value,
     workflow_ref: &str,
@@ -338,6 +343,11 @@ fn validate_route_session(
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn validate_route_transition(
     transition: Option<&Value>,
     workflow_ref: &str,

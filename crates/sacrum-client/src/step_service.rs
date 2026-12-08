@@ -156,6 +156,10 @@ impl SacrumStepService {
 
 #[async_trait]
 impl StepService for SacrumStepService {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn create_step(&self, step: &Step) -> ServiceResult<Step> {
         Self::validate_stop_transitions(&step.step_type, &step.transitions_to)?;
         Self::validate_transition_sessions(&step.transitions_to, step.transition_sessions.keys())?;
@@ -254,6 +258,10 @@ impl StepService for SacrumStepService {
         Ok(self.get_step(id).await?.is_some())
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn resolve_short_id(
         &self,
         prefix: &str,
@@ -317,6 +325,10 @@ impl StepService for SacrumStepService {
         responses.iter().map(Self::response_to_step).collect()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn update_step(&self, id: &str, updates: &StepUpdate) -> ServiceResult<String> {
         // Resolve the outgoing set before writing anything so a directive for
         // a missing transition fails without a partial update.

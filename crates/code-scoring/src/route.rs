@@ -152,6 +152,10 @@ impl Source {
     }
 
     /// Hunks are read whatever the file is.
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn hunk(
         &self,
         title: String,
@@ -166,6 +170,10 @@ impl Source {
         .expect("hunk heads always apply")
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn diff(&self, patch: String) -> Option<Job> {
         let heads = match self.kind {
             FileKind::Production(_) => BTreeSet::from([Head::AposdDiff]),
@@ -178,6 +186,10 @@ impl Source {
         self.job(unit, |unit| vec![(unit, heads)])
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn block(&self, lines: LineSpan) -> Option<Job> {
         let heads = match self.kind {
             FileKind::Other => BTreeSet::new(),
@@ -189,6 +201,10 @@ impl Source {
     /// A function or test case: test cases get the test-case head,
     /// production functions the function design head, helpers in test
     /// code neither.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn function(&self, lines: LineSpan) -> Option<Job> {
         let within = |spans: &[LineSpan]| {
             spans
@@ -308,6 +324,10 @@ impl Source {
 /// File design heads for production code in `language`: shell scripts have
 /// no types, domain model or actors; the concurrency and actor heads read
 /// only code that uses them (any Elixir code is actor code).
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn design_file_heads(language: Language, code: &str) -> BTreeSet<Head> {
     let mut heads = BTreeSet::from([Head::AposdFile, Head::ResilienceAndObservability]);
     if language != Language::Shell {

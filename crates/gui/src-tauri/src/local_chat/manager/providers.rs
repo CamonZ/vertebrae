@@ -80,6 +80,10 @@ fn local_chat_harness(harness: StepHarness) -> Option<LocalChatHarnessKind> {
 
 /// Built-in Anthropic/OpenAI choices followed by custom Claude/Codex
 /// providers. TypeSafe providers are step-only and never listed.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn provider_catalog(
     harnesses: &[LocalChatHarnessInfo],
     profiles: &BTreeMap<ProviderId, ProviderProfile>,

@@ -28,6 +28,10 @@ pub enum TypeSafeError {
 }
 
 impl TypeSafeError {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn status(&self) -> Option<u16> {
         match self {
             Self::ApiError { status, .. } => Some(*status),
@@ -35,6 +39,10 @@ impl TypeSafeError {
         }
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn request_id(&self) -> Option<&str> {
         match self {
             Self::ApiError { request_id, .. } if !request_id.is_empty() => Some(request_id),

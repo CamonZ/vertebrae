@@ -107,6 +107,10 @@ impl StandbyPool {
     /// whether one stands by: none is started under an id that `is_live`,
     /// which is asked only once no other early start of this chat is under
     /// way, nor while every place is taken by standbys still starting.
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) async fn stand_by(
         self: &Arc<Self>,
         launch: CreateLocalChatSessionInput,

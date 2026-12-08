@@ -82,6 +82,10 @@ pub(super) async fn write_review_thread<L: PrLookup>(
 /// to GitHub.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn get_github_pr_review_threads(
     cache: State<'_, ReviewThreadsCache>,
     worktree_path: String,
@@ -112,6 +116,10 @@ pub async fn get_github_pr_review_threads(
 /// for a reply, its comment. Posts to GitHub, once.
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn write_github_pr_review_thread(
     cache: State<'_, ReviewThreadsCache>,
     worktree_path: String,

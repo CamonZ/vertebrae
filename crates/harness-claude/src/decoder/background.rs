@@ -65,6 +65,10 @@ fn epoch_millis(value: Option<&Value>) -> Option<DateTime<Utc>> {
 }
 
 impl ClaudeStreamDecoder {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn decode_background_record(
         &mut self,
         subtype: &str,

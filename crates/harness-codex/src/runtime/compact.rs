@@ -9,6 +9,10 @@ use super::{outcome::TurnAccumulator, session::SessionState};
 use crate::{decode_notification, optional_string};
 
 impl SessionState {
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) async fn compact(&self) -> Result<(), HarnessError> {
         if *self.closed_rx.borrow() {
             return Err(HarnessError::Operation("Codex session is closed".into()));

@@ -524,6 +524,10 @@ impl CodeIntelligence for EmbeddedProvider {
         self.answer(&ctx, items)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn references(
         &self,
         snapshot: &dyn Snapshot,
@@ -720,6 +724,10 @@ fn local_names(file: &FileSymbols, name: &str) -> BTreeSet<String> {
 }
 
 /// Whether an import names `name` (rather than only binding it locally).
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn import_names(target: &super::extract::ImportTarget, name: &str) -> bool {
     use super::extract::ImportTarget;
     match target {

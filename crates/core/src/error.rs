@@ -233,6 +233,11 @@ impl ServiceError {
     /// Get a user-friendly hint message for this error
     ///
     /// Returns an optional string with actionable advice for the user.
+    #[expect(
+        clippy::too_many_lines,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn hint(&self) -> Option<String> {
         match self {
             ServiceError::TaskNotFound { task_id } => Some(format!(

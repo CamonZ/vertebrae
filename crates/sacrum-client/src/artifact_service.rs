@@ -82,6 +82,10 @@ impl SacrumArtifactService {
     /// input value, then decodes it server-side. Sending the object directly
     /// causes Absinthe to treat each metadata key as an unknown GraphQL input
     /// field.
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn metadata_variable(metadata: vertebrae_core::ArtifactLinkMetadata) -> Value {
         Value::String(
             serde_json::to_string(&metadata)

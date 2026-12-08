@@ -158,6 +158,10 @@ impl ClaudeStreamDecoder {
         Ok(drafts)
     }
 
+    #[expect(
+        clippy::unwrap_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn flush_agent(
         &mut self,
         agent_id: &str,
@@ -232,6 +236,10 @@ impl ClaudeStreamDecoder {
         )
     }
 
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn resolve_thread(
         &mut self,
         object: &Map<String, Value>,

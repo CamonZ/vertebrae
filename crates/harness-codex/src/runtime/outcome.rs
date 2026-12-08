@@ -27,6 +27,10 @@ pub(crate) fn failed_outcome(error: HarnessError) -> TurnOutcome {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn validate_structured_output(
     mut outcome: TurnOutcome,
     schema: Option<&Value>,
@@ -172,6 +176,10 @@ pub(crate) fn completion_status(status: &str) -> CompletionStatus {
     }
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(crate) fn outcome_from_completion(
     params: &Value,
     status: String,

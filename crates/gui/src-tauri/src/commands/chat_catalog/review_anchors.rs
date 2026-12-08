@@ -271,6 +271,10 @@ pub(super) fn release(repo: &Repository, thread: Uuid) -> Result<(), git2::Error
     }
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn content(
     repo: &Repository,
     head: Oid,
@@ -315,6 +319,10 @@ fn content(
         .map(|text| text.as_bytes().to_vec()))
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn worktree_content(
     repo: &Repository,
     head: Oid,
@@ -389,6 +397,10 @@ pub async fn check_review_anchor_worktree(worktree: String) -> Result<(), Review
 
 #[tauri::command]
 #[specta::specta]
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub async fn capture_review_anchor(
     app: AppHandle,
     state: State<'_, AppState>,

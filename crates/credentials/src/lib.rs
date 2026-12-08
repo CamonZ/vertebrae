@@ -68,6 +68,10 @@ fn entry(reference: &str) -> Result<keyring::Entry, SecretError> {
 
 #[cfg(any(target_os = "macos", target_os = "linux", target_os = "windows"))]
 impl SecretStore for OsSecretStore {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn read(&self, reference: &str) -> Result<String, SecretError> {
         entry(reference)?
             .get_password()

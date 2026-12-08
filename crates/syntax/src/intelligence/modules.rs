@@ -109,6 +109,10 @@ impl Ctx<'_> {
 
     /// The module a qualifier's segments name at byte `at` of `from`
     /// (imports already substituted).
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn module_at(
         &self,
         rules: &Rules,
@@ -296,6 +300,11 @@ impl Ctx<'_> {
         Some(module)
     }
 
+    #[expect(
+        clippy::redundant_clone,
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn crate_path(
         &self,
         rules: &Rules,

@@ -18,6 +18,10 @@ pub struct SessionLogEventSink {
 }
 
 impl SessionLogEventSink {
+    #[expect(
+        clippy::redundant_clone,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn new(
         step_execution_id: impl Into<String>,
         execution_service: Arc<dyn ExecutionService>,

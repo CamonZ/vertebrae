@@ -44,6 +44,10 @@ struct Connection {
     default: bool,
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn inspect_machine<R: ProcessRunner>(
     runner: &R,
     cli: &std::path::Path,

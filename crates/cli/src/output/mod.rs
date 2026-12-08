@@ -175,6 +175,10 @@ pub struct TreeNode {
 /// # Returns
 ///
 /// A formatted string containing the tree, or an empty result message if no tasks.
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn format_task_tree(tasks: &[TaskSummary], parent_map: &HashMap<String, String>) -> String {
     if tasks.is_empty() {
         return "No tasks found.".to_string();
@@ -273,6 +277,10 @@ fn level_priority(level: &str) -> u8 {
 }
 
 /// Render a node and its children recursively.
+#[expect(
+    clippy::too_many_arguments,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn render_node(
     output: &mut String,
     task_id: &str,

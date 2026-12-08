@@ -18,17 +18,43 @@
       "clippy::await_holding_refcell_ref",
       "clippy::await_holding_invalid_type",
       "clippy::let_underscore_future",
-      "clippy::dbg_macro"
+      "clippy::dbg_macro",
+      "clippy::unwrap_used",
+      "clippy::expect_used",
+      "clippy::panic",
+      "clippy::wildcard_enum_match_arm",
+      "clippy::redundant_clone",
+      "clippy::too_many_lines",
+      "clippy::cognitive_complexity",
+      "clippy::too_many_arguments"
     ],
     "level": "deny",
     "exception_policy": "Use the smallest justified #[expect(..., reason = \"...\")] where supported; do not blanket-allow the workspace or tests. Review the full rule despite partial lint coverage.",
     "deferred": [
-      "unwrap_used / expect_used: recoverable errors versus explained invariants and tests require a scoped baseline.",
       "indexing_slicing / arithmetic_side_effects / casting restrictions: valid checked-domain operations need context; broad enablement would create unrelated churn.",
       "undocumented_unsafe_blocks: audit unsafe sites separately; a comment-presence lint cannot validate the safety proof.",
       "disallowed_methods / disallowed_types: useful for a concrete API prohibition, but no universal ban selected; e.g. thread::sleep is legitimate in synchronous code.",
       "Custom lint plugins: not introduced; maintenance/toolchain cost requires a demonstrated recurring gap."
-    ]
+    ],
+    "ratchet": {
+      "lints": [
+        "clippy::unwrap_used",
+        "clippy::expect_used",
+        "clippy::panic",
+        "clippy::wildcard_enum_match_arm",
+        "clippy::redundant_clone",
+        "clippy::too_many_lines",
+        "clippy::cognitive_complexity",
+        "clippy::too_many_arguments"
+      ],
+      "thresholds": {
+        "too-many-lines-threshold": 60,
+        "cognitive-complexity-threshold": 15,
+        "too-many-arguments-threshold": 5
+      },
+      "tests": "clippy.toml allows unwrap_used, expect_used and panic in #[test] functions and #[cfg(test)] modules.",
+      "baseline": "Violations that predate the ratchet carry item-level #[expect(..., reason = \"RATCHET: ...\")] attributes. A fixed item leaves an unfulfilled expectation, which -D warnings rejects, so the attribute must be removed and the baseline only shrinks. New RATCHET attributes are not an exception mechanism."
+    }
   },
   "rules": [
     {

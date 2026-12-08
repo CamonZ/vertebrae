@@ -207,6 +207,10 @@ fn decision_factory(config: &VertebraeConfigFile) -> vertebrae_harness::HarnessR
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn snapshot(config: &VertebraeConfigFile) -> Result<SharedSettings, CommandError> {
     let obs = serde_json::to_value(&config.observability)
         .map_err(|_| invalid("Could not read observability settings."))?;
@@ -323,6 +327,10 @@ fn snapshot(config: &VertebraeConfigFile) -> Result<SharedSettings, CommandError
     })
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn apply(config: &mut VertebraeConfigFile, edit: SettingsEdit) -> Result<(), CommandError> {
     match edit {
         SettingsEdit::AcpAgent { create, settings } => {

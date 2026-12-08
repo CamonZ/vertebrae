@@ -202,6 +202,11 @@ fn apply_mappings(report: &mut WorkflowImportReport, result: WorkflowBundleImpor
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn render_human(report: &WorkflowImportReport) -> String {
     let mut output = String::new();
     let title = match report.status {

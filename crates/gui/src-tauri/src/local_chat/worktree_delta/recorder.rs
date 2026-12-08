@@ -288,6 +288,12 @@ pub(crate) struct Recorder {
 }
 
 impl Recorder {
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) async fn run(self, mut events: mpsc::Receiver<RecorderEvent>) {
         // Capture the pre-tool baseline before potentially slow native watch
         // registration. Tool boundaries can already be queued during startup.

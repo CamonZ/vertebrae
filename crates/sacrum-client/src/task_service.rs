@@ -116,6 +116,10 @@ impl SacrumTaskService {
     }
 
     /// Convert Sacrum TaskResponse to vertebrae_core Task model with optional lookups
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) fn response_to_task_with_lookups(
         &self,
         response: &TaskResponse,
@@ -539,6 +543,10 @@ impl TaskService for SacrumTaskService {
             .collect()
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn get_task_show_bundle(&self, id: &str) -> ServiceResult<Option<TaskShowBundle>> {
         let task_response = self.fetch_task_response(id).await?;
         let include_parent = task_response.parent_id.is_some();

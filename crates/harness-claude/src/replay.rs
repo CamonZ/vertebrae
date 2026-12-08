@@ -145,6 +145,10 @@ impl ClaudeTranscriptReplay {
         Ok(home.join(".claude"))
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn read_drafts(
         &self,
         path: &Path,
@@ -364,6 +368,10 @@ fn decode_claude_line(
 
 // Some durable records include the final answer a second time in the result.
 // Only compare text from the same stream and an observed, still-open turn.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn result_repeats_reply(
     drafts: &[HarnessEventDraftV1],
     stream: &vertebrae_harness_core::StreamId,

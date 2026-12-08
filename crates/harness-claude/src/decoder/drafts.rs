@@ -14,6 +14,10 @@ impl ClaudeStreamDecoder {
             .map(|message_id| ItemId::new(format!("{}:block:{block_index}", message_id.as_str())))
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn draft(
         &self,
         stream_id: StreamId,

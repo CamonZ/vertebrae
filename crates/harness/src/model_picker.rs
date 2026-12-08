@@ -48,12 +48,20 @@ pub fn curate_local_chat_models(
         .collect()
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn metadata_key(model: &ModelCapability) -> String {
     // ModelCapability contains ordered sets, so this is deterministic even for
     // duplicate IDs with conflicting metadata. Never merge capabilities.
     serde_json::to_string(model).expect("model capability serialization")
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn model_version(provider: BuiltinProvider, id: &str) -> Option<(usize, Vec<u64>, Option<u64>)> {
     let normalized = id.to_ascii_lowercase();
     let mut parts = normalized.split('-').collect::<Vec<_>>();

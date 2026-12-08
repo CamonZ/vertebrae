@@ -30,6 +30,10 @@ pub struct FileEntry {
     pub marker: Option<FileMarker>,
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn marker(side: &Side) -> Option<MarkerReason> {
     match side {
         Side::Unreadable => Some(MarkerReason::Unreadable),
@@ -80,6 +84,11 @@ fn tree<'repo>(
 
 /// Shared recorder/Changes renderer. Libgit2 owns rename matching, modes,
 /// symlinks, path quoting, binary classification and patch/hunk formatting.
+#[expect(
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn compare(
     before: &BTreeMap<String, Side>,
     after: &BTreeMap<String, Side>,

@@ -20,7 +20,7 @@ echo "==> Staging Tauri sidecars..."
 (cd crates/gui && SIDECAR_PROFILE=debug npm run tauri:prepare-sidecars)
 
 echo "==> Testing Tauri sidecar staging..."
-(cd crates/gui && npm run test:sidecars)
+(cd crates/gui && npm run test:sidecars && npm run test:ratchet)
 
 # Phase 1: Rust checks. Keep coverage isolated so concurrent cargo builds do
 # not pollute the llvm-cov report with unexecuted binaries from other crates.
@@ -38,7 +38,7 @@ echo "==> Running GUI linting and type checking in parallel..."
 (cd crates/gui && npm run lint) &
 LINT_PID=$!
 
-(cd crates/gui && npm run typecheck) &
+(cd crates/gui && npm run typecheck && npm run typecheck:strict) &
 TYPECHECK_PID=$!
 
 LINT_EXIT=0

@@ -65,6 +65,10 @@ impl LocalChatAnnotationStore {
         self.publish_record_inner(annotation, expired, valid, true)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn publish_record_inner(
         &self,
         annotation: LocalChatAnnotation,

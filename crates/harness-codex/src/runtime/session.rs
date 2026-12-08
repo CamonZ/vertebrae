@@ -194,6 +194,10 @@ impl SessionState {
     /// Reattach, then reconcile the provider turn from thread history: a
     /// restart drains in-flight turns, but `turn/completed` may not have been
     /// delivered before the connection closed.
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) async fn recover_turn(
         &self,
         provider_turn: &str,
@@ -313,6 +317,10 @@ impl SessionState {
         }
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) async fn declare_child(
         &self,
         params: &Value,
@@ -438,6 +446,10 @@ impl SessionState {
         wait_cleanup(rx).await
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn close_inner(
         &self,
         status: SessionCloseStatus,

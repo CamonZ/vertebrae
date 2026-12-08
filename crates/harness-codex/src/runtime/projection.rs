@@ -11,6 +11,11 @@ use super::session::SessionState;
 use crate::{CodexNotification, optional_string, required_string};
 
 impl SessionState {
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) async fn process_notification(
         &self,
         notification: CodexNotification,

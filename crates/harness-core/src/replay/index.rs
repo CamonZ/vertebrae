@@ -56,6 +56,10 @@ impl<T> Default for TranscriptDiscoveryIndex<T> {
 }
 
 impl<T: Default + Clone + Serialize> TranscriptDiscoveryIndex<T> {
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn read(
         &self,
         path: &Path,
@@ -91,6 +95,10 @@ impl<T: Default + Clone + Serialize> TranscriptDiscoveryIndex<T> {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn read_index<T: Default + Clone + Serialize>(
     index: &mut FileIndex<T>,
     path: &Path,

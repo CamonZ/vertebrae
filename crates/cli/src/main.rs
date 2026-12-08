@@ -118,6 +118,10 @@ fn print_json<T: Serialize>(value: &T) -> Result<(), ServiceError> {
     Ok(())
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn print_command_result(result: CommandResult) {
     match result {
         CommandResult::Raw(value) => print!("{value}"),

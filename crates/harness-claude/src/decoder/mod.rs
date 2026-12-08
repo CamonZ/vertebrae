@@ -288,6 +288,12 @@ impl ClaudeStreamDecoder {
         }
     }
 
+    #[expect(
+        clippy::expect_used,
+        clippy::redundant_clone,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn decode_value(
         &mut self,
         value: Value,

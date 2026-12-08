@@ -25,6 +25,12 @@ use super::{
 };
 
 #[allow(clippy::too_many_arguments)]
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn run_one_shot_process_v2(
     mut child: Child,
     mut stdin: ChildStdin,

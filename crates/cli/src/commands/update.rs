@@ -87,6 +87,11 @@ impl UpdateCommand {
     /// - The parent task doesn't exist (if specified)
     /// - Attempting to set self as parent
     /// - Service operations fail
+    #[expect(
+        clippy::cognitive_complexity,
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();

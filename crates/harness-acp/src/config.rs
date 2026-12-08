@@ -129,6 +129,10 @@ impl SessionConfig {
             })
     }
 
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(crate) async fn set(
         &mut self,
         process: &mut Process,

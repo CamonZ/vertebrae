@@ -196,6 +196,10 @@ async fn discover_from_bundled_catalog(
     Ok(capabilities_from_catalog(catalog))
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn capabilities_from_app_server(catalog: Vec<CodexAppServerModel>) -> HarnessCapabilities {
     let mut visible_models: Vec<_> = catalog.into_iter().filter(|model| !model.hidden).collect();
     visible_models.sort_by_key(|model| (!model.is_default, model.model.clone()));
@@ -319,6 +323,10 @@ fn supported_app_server_speed_tiers(model: &CodexAppServerModel) -> BTreeSet<Spe
     tiers
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn capabilities_from_catalog(mut catalog: CodexModelCatalog) -> HarnessCapabilities {
     catalog.models.sort_by_key(|model| model.priority);
 

@@ -235,6 +235,10 @@ impl<'de> Deserialize<'de> for Record {
 }
 
 impl Record {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn from_wire_parts(
         remote: Remote,
         desired: Option<Value>,
@@ -306,6 +310,10 @@ impl Record {
         )
     }
 
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub(super) fn rejection_code(&self) -> Option<RejectionCode> {
         match self.outbox {
             Outbox::Pending {

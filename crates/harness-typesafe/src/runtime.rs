@@ -60,6 +60,10 @@ enum OutcomeFailure {
 }
 
 impl From<HarnessError> for OutcomeFailure {
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn from(error: HarnessError) -> Self {
         match error {
             HarnessError::EventSink(message) => Self::EventSink(message),
@@ -175,6 +179,10 @@ impl HarnessRuntime for TypeSafeRuntime {
 }
 
 impl TypeSafeRuntime {
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn start_judgment(
         &self,
         run_id: RunId,
@@ -207,6 +215,12 @@ impl TypeSafeRuntime {
     }
 }
 
+#[expect(
+    clippy::cognitive_complexity,
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn execute_run(
     client: TypeSafeClient,
     request: RunRequest,

@@ -30,6 +30,10 @@ enum AckStatus {
     Conflict,
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn rejection_code(error: &SacrumClientError) -> Option<RejectionCode> {
     match error {
         SacrumClientError::GraphqlError { items, .. } => items
@@ -98,6 +102,10 @@ fn priority(id: &EntityKey, desired: &Value) -> u8 {
     }
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn pending_order(catalog: &Catalog, project: &str) -> Vec<EntityKey> {
     let mut pending: BTreeMap<_, _> = catalog
         .records(project)
@@ -276,6 +284,11 @@ pub(super) async fn deliver(
     result
 }
 
+#[expect(
+    clippy::expect_used,
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 async fn deliver_entries(
     client: &GraphqlClient,
     project: &str,

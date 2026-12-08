@@ -68,6 +68,10 @@ fn uuid_arg(id: &str, field: &str) -> ServiceResult<String> {
         .map_err(|e| ServiceError::InvalidInput(format!("invalid {field}: {e}")))
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn json_value_to_string(v: &serde_json::Value) -> String {
     match v {
         serde_json::Value::String(s) => s.clone(),
@@ -377,6 +381,10 @@ impl ExecutionService for SacrumExecutionService {
         Ok(responses.iter().map(Self::response_to_task_run).collect())
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn task_run_history(
         &self,
         query: TaskRunHistoryQuery,

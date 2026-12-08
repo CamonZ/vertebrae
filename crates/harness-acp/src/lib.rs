@@ -170,6 +170,10 @@ impl AcpRuntime {
         Ok(messages)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     async fn open(
         &self,
         directory: Option<PathBuf>,

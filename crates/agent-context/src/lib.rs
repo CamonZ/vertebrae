@@ -23,6 +23,10 @@ pub enum AgentContextError {
     Replace { path: PathBuf, reason: String },
 }
 
+#[expect(
+    clippy::expect_used,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub fn root_index() -> &'static str {
     doc(ROOT_INDEX).expect("docs/agent-context/index.md is embedded")
 }

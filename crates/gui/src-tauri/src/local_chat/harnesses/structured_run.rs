@@ -54,6 +54,10 @@ impl ProgressEvents {
 }
 
 /// The progress after `payload`, when it changes any.
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn progressed(last: &RunProgress, payload: &HarnessEventPayloadV1) -> Option<RunProgress> {
     let next = match payload {
         HarnessEventPayloadV1::ToolCall(call) if call.status == ToolStatus::Started => {

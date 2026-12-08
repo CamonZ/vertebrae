@@ -38,6 +38,12 @@ fn timeout_resolution(request: &ControlRequestEnvelope, timeout_ms: u64) -> Cont
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) async fn dispatch_provider_draft(
     sink: &SequencedEventSink,
     control_sink: Arc<dyn ControlSink>,
@@ -128,6 +134,10 @@ pub(super) async fn dispatch_provider_draft(
     Ok(())
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn provider_control_input(
     decoder: &mut ClaudeStreamDecoder,
     draft: &HarnessEventDraftV1,
@@ -182,6 +192,12 @@ pub(super) async fn settle_pending_controls(
     }
 }
 
+#[expect(
+    clippy::redundant_clone,
+    clippy::too_many_lines,
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 pub(super) fn encode_control_response(
     request: &ControlRequestEnvelope,
     provider_input: Option<&serde_json::Value>,

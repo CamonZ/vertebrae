@@ -159,6 +159,10 @@ impl HarnessFactoryConfig {
     /// Freeze the selected request's credential into this owned factory
     /// config. Call while holding the shared config read guard when using live
     /// file settings. No session is started, and unused providers are untouched.
+    #[expect(
+        clippy::expect_used,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn resolve_request_credentials(
         &mut self,
         harness: Option<StepHarness>,
@@ -652,6 +656,10 @@ impl HarnessRuntimeFactory {
     }
 
     /// Provider-owned parent identity for history classification, without replay.
+    #[expect(
+        clippy::wildcard_enum_match_arm,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     pub fn transcript_parent_session(
         &self,
         harness: StepHarness,
@@ -716,6 +724,10 @@ impl HarnessRuntimeFactory {
             .map(ClaudeRuntime::new)
     }
 
+    #[expect(
+        clippy::too_many_lines,
+        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    )]
     fn claude_provider_config(
         &self,
         resolved: &ResolvedProvider,
@@ -954,6 +966,10 @@ impl HarnessRuntimeFactory {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn normalized_request_config(
     resolved: &ResolvedProvider,
     agent_config: &AgentConfig,
@@ -1091,6 +1107,10 @@ fn resolve_typesafe_api_key(
         .or_else(|| configured_api_key.and_then(nonblank))
 }
 
+#[expect(
+    clippy::wildcard_enum_match_arm,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn map_typesafe_configuration_error(error: TypeSafeError) -> HarnessError {
     match error {
         TypeSafeError::InvalidConfiguration(message) => HarnessError::InvalidRequest(message),
