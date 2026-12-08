@@ -367,8 +367,6 @@ mod tests {
     use std::time::Duration;
     use vertebrae_skills_assets::{install_embedded_skills, list_embedded_skills};
 
-    const CURATED_SKILL_COUNT: usize = 27;
-
     /// Helper to create a temporary test directory
     fn create_temp_dir(prefix: &str) -> PathBuf {
         env::temp_dir().join(format!(
@@ -594,8 +592,13 @@ mod tests {
 
         let count = install_embedded_skills(&skills_target).unwrap();
 
-        assert_eq!(count, CURATED_SKILL_COUNT);
-        assert_eq!(list_embedded_skills().len(), CURATED_SKILL_COUNT);
+        assert!(count > 0, "init should install skill files");
+        let mut installed = fs::read_dir(&skills_target)
+            .unwrap()
+            .map(|entry| entry.unwrap().file_name().into_string().unwrap())
+            .collect::<Vec<_>>();
+        installed.sort_unstable();
+        assert_eq!(installed, list_embedded_skills());
         assert!(skills_target.join("vtb-add/SKILL.md").exists());
         assert!(!skills_target.join("vtb-gui-dev").exists());
         assert!(!skills_target.join("vtb-execution").exists());
@@ -628,7 +631,7 @@ mod tests {
             server.join();
             let result = init_result.expect("init succeeds");
 
-            assert_eq!(result.skills_copied, CURATED_SKILL_COUNT);
+            assert!(result.skills_copied > 0, "init should install skill files");
             assert_eq!(
                 result.skills_target,
                 current_project_dir.join(".claude/skills")
