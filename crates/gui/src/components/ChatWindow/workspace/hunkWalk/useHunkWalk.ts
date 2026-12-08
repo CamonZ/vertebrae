@@ -10,35 +10,34 @@ import { fnv1a64 } from "../../../../utils/fnv1a64";
 import { useReviewedSteps, type ReviewScope } from "./reviewedSteps";
 import {
   newFileHunk,
-  newFileSource,
   stepAt,
   walkSteps,
   type WalkPlace,
   type WalkStep,
 } from "./walkSteps";
 
-/** A new file's text, to cut into blocks; `key` changes with the text. */
+/** A new file's patch, to cut into pieces; `key` changes with the patch. */
 interface NewFile {
   path: string;
-  source: string;
+  patch: string;
   key: string;
 }
 
-/** Each new file's last cut, by path: the text it was cut from and its blocks. */
+/** Each new file's last cut, by path: the patch it was cut from and its pieces. */
 type Cuts = ReadonlyMap<
   string,
-  { key: string; blocks: readonly LineSpan[] | null }
+  { key: string; pieces: readonly LineSpan[] | null }
 >;
 
 const NO_CUTS: Cuts = new Map();
 
 /**
- * New files cut into code blocks (in Rust, at declarations). A file the
+ * New files cut into pieces by the backend (at declarations). A file the
  * request fails for stays one step.
  */
 function cutNewFiles(files: readonly NewFile[]) {
   return commands
-    .splitCodeBlocks(files.map(({ path, source }) => ({ path, source })))
+    .walkPieces(files.map(({ path, patch }) => ({ path, patch })))
     .then((result) => {
       if (result.status === "error") throw new Error(result.error.message);
       return result.data;
@@ -112,12 +111,11 @@ export function useWalkSteps(
   const newFiles = useMemo(
     () =>
       patches &&
-      files.flatMap((file, index): NewFile[] => {
-        const hunk = file.marker ? null : newFileHunk(patches[index]);
-        if (!hunk) return [];
-        const source = newFileSource(hunk);
-        return [{ path: file.path, source, key: fnv1a64(source) }];
-      }),
+      files.flatMap((file, index): NewFile[] =>
+        !file.marker && newFileHunk(patches[index])
+          ? [{ path: file.path, patch: file.patch, key: fnv1a64(file.patch) }]
+          : []
+      ),
     [files, patches]
   );
   // A refresh keeps showing a file's last cut while its new text is cut.
@@ -128,12 +126,12 @@ export function useWalkSteps(
     );
     if (!newFiles || !stale?.length) return;
     let current = true;
-    void cutNewFiles(stale).then((blocks) => {
+    void cutNewFiles(stale).then((pieces) => {
       if (!current) return;
       const cut = new Map(
         stale.map((file, i) => [
           file.path,
-          { key: file.key, blocks: blocks[i] },
+          { key: file.key, pieces: pieces[i] },
         ])
       );
       setCuts(
@@ -154,7 +152,7 @@ export function useWalkSteps(
   const uncut = newFiles?.some((file) => !cuts.has(file.path)) ?? true;
   return useMemo(() => {
     if (!patches || uncut) return null;
-    return walkSteps(files, patches, (path) => cuts.get(path)?.blocks ?? null);
+    return walkSteps(files, patches, (path) => cuts.get(path)?.pieces ?? null);
   }, [files, patches, uncut, cuts]);
 }
 

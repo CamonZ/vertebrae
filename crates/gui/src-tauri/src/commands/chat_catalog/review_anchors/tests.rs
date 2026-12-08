@@ -1,6 +1,6 @@
 use super::*;
-use crate::local_chat::worktree_delta::git::Limits;
 use std::{path::Path, process::Command};
+use vertebrae_worktree_changes::git::Limits;
 
 fn git(path: &Path, args: &[&str]) {
     let output = Command::new("git")

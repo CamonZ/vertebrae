@@ -14,7 +14,22 @@ use vertebrae_harness_core::{
     TurnOutcome, UpdateSemantics,
 };
 
-use super::git::Limits;
+use super::delta;
+use vertebrae_worktree_changes::comparison::{
+    load_comparison, ComparisonEndpoint, ComparisonRequest, WorktreeChanges,
+};
+
+/// What the Changes view loads for uncommitted work.
+fn uncommitted(root: &Path) -> Result<WorktreeChanges, git::GitError> {
+    load_comparison(
+        root,
+        ComparisonRequest {
+            base: Some(ComparisonEndpoint::Head),
+            target: ComparisonEndpoint::WorkingTree,
+            merge_base: false,
+        },
+    )
+}
 use super::*;
 use crate::local_chat::annotations::MAX_ANNOTATION_LINE_BYTES;
 use crate::local_chat::harnesses::shared::LocalChatHarnessEventSink;
@@ -23,6 +38,8 @@ use crate::local_chat::{
     LocalChatEventSink, LocalChatHarness, LocalChatHarnessInfo, LocalChatHarnessKind,
     LocalChatRuntime, LocalChatSessionError, LocalChatSessionManager,
 };
+use vertebrae_worktree_changes::git::{self, Limits};
+use vertebrae_worktree_changes::patch::FileStatus;
 
 const CHAT: &str = "chat-1";
 const WAIT: Duration = Duration::from_secs(10);
@@ -467,7 +484,7 @@ async fn existing_changes_idle_edits_and_ignored_files_are_never_attributed() {
         loop {
             let observed = gate.idle_snapshot.lock().unwrap().as_ref().is_some_and(|snapshot| {
                 snapshot.files.contains_key("idle.txt") && matches!(snapshot.files.get("edit.txt"),
-                    Some(super::git::Side::Content { bytes, .. }) if bytes.as_ref() == b"edited while idle\n")
+                    Some(git::Side::Content { bytes, .. }) if bytes.as_ref() == b"edited while idle\n")
             });
             if observed { break; }
             tokio::time::sleep(Duration::from_millis(10)).await;
@@ -750,7 +767,7 @@ async fn tools_and_changes_never_write_the_index_refs_objects_or_worktree_after_
         session.annotation("toolu_2").await;
 
         // The Changes view shares the observer and must also stay read-only.
-        crate::local_chat::changes::load(worktree, false).unwrap();
+        uncommitted(worktree).unwrap();
 
         let expected = if worktree == &root {
             &mut expected_root
@@ -838,7 +855,7 @@ async fn unreadable_files_are_marked_and_later_tools_record_normally() {
                 .is_some_and(|snapshot| {
                     matches!(
                         snapshot.files.get("secret.txt"),
-                        Some(super::git::Side::Content { .. })
+                        Some(git::Side::Content { .. })
                     )
                 });
             if readable {
@@ -1032,7 +1049,7 @@ fn input(
         backend_session_id: backend.into(),
         chat_session_id: chat.into(),
         recording_worktree: worktree.map(|path| path.to_string_lossy().into_owned()),
-        recording_branch: worktree.and_then(|path| super::git::branch(path).unwrap()),
+        recording_branch: worktree.and_then(|path| git::branch(path).unwrap()),
         working_dir: Some(project.to_string_lossy().into_owned()),
         initial_prompt: None,
         provider_resume_id: None,
@@ -1363,7 +1380,7 @@ async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
     let body =
         crate::local_chat::file_history::read(&store, CHAT, "history-turn", "edit.txt").unwrap();
     assert!(
-        matches!(body, crate::local_chat::worktree_files::FileBody::Text { contents, .. }
+        matches!(body, vertebrae_worktree_changes::files::FileBody::Text { contents, .. }
         if contents == "edited externally during turn\n")
     );
     let entries = store.load(CHAT).unwrap();
@@ -1389,7 +1406,7 @@ async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
     let body =
         crate::local_chat::file_history::read(&store, CHAT, "history-turn", "edit.txt").unwrap();
     assert!(
-        matches!(body, crate::local_chat::worktree_files::FileBody::Text { contents, .. }
+        matches!(body, vertebrae_worktree_changes::files::FileBody::Text { contents, .. }
         if contents == "edited externally during turn\n")
     );
 }

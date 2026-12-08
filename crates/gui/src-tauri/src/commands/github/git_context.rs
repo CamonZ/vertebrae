@@ -2,10 +2,10 @@
 //! the one new PRs target, and every GitHub remote, read from git config.
 
 use super::GithubFailure;
-use crate::local_chat::{changes::default_branch_name, worktree_delta::git};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use vertebrae_github::{parse_github_remote_url, RepoRef};
+use vertebrae_worktree_changes::{comparison::default_branch_name, git};
 
 /// Where a worktree branch's pull requests live. Read from git config only;
 /// GitHub is never asked.

@@ -8,7 +8,6 @@ import {
   type WorktreeChange,
 } from "../../../bindings";
 import { useComparisonScores, ComparisonScores } from "./comparisonScores";
-import type { WalkStep } from "./hunkWalk/walkSteps";
 
 vi.mock("@tauri-apps/api/core", () => ({ Channel: class {} }));
 vi.mock("../../../bindings", () => ({
@@ -51,17 +50,6 @@ it("matches the selected comparison while results and job acknowledgements arriv
     marker: null,
     totals: { additions: 0, deletions: 0, binary_files: 0 },
   }));
-  const steps: WalkStep[] = files.map((change) => ({
-    id: change.path,
-    path: change.path,
-    change,
-    piece: null,
-    rows: [],
-    anchor: { path: change.path },
-    added: 0,
-    deleted: 0,
-    fingerprint: "",
-  }));
   const snapshot = (target: string): ComparisonSnapshot => ({
     base_commit: "base",
     selected_base_commit: "base",
@@ -83,11 +71,9 @@ it("matches the selected comparison while results and job acknowledgements arriv
     <ComparisonScoreProvider
       comparison={comparison}
       directory={directory}
-      steps={steps}
       files={files}
       activePath="visible"
       root="/worktree"
-      title=""
     >
       <Probe />
     </ComparisonScoreProvider>
@@ -110,7 +96,7 @@ it("matches the selected comparison while results and job acknowledgements arriv
       scores: { gguf_sha256: "model", heads: {}, ui_hidden_probes: [] },
       signals: [],
     };
-    ready.mock.calls[job][4].onmessage(score);
+    ready.mock.calls[job][3].onmessage(score);
   };
   act(() => emit(0, "one"));
   expect(screen.getByRole("status")).toHaveTextContent("one");
@@ -148,12 +134,10 @@ it.each(["command", "transport"])(
       <ComparisonScoreProvider
         comparison={comparison}
         directory="model"
-        steps={[]}
         files={[]}
         activePath={null}
         root="/worktree"
-        title=""
-      >
+        >
         <Probe />
       </ComparisonScoreProvider>
     );

@@ -8,10 +8,11 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::annotations::{AnnotationSubject, PublishOutcome};
+use super::worktree_delta::delta;
 use super::worktree_delta::recorder::RecorderGate;
-use super::worktree_delta::{git, patch};
-use super::worktree_files::{self, FileBody};
 use super::{LocalChatAnnotation, LocalChatAnnotationStore};
+use vertebrae_worktree_changes::files::{self as worktree_files, FileBody};
+use vertebrae_worktree_changes::{git, patch};
 
 pub(crate) const HISTORY_KIND: &str = "worktree_history";
 const VERSION: u32 = 1;
@@ -194,7 +195,7 @@ impl HistoryRecorder {
             dirty: BTreeSet::new(),
             files: BTreeMap::new(),
         };
-        match patch::compute(&self.capture.worktree, &base, snapshot, &self.limits) {
+        match delta::compute(&self.capture.worktree, &base, snapshot, &self.limits) {
             Ok(delta) => match unsafe_clean_paths(&self.capture.worktree) {
                 Ok(unsafe_paths) => {
                     if !git::snapshot(&self.capture.worktree, &self.limits, &snapshot.branch)

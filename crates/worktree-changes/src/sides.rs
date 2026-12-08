@@ -7,8 +7,8 @@
 //! deterministic, so the same engine, grammar and two texts always give the
 //! same answer, whichever comparison asked.
 
-use super::changes::ComparisonSnapshot;
-use super::worktree_files::{self, FileBody, FilesError};
+use crate::comparison::ComparisonSnapshot;
+use crate::files::{self as worktree_files, FileBody, FilesError};
 use std::collections::{BTreeMap, VecDeque};
 use std::path::Path;
 use std::sync::{Arc, Mutex};
@@ -111,7 +111,7 @@ fn diff(path: &str, old: &FileBody, new: &FileBody) -> Arc<SemanticOutcome> {
 /// Both sides of `path` in `comparison` (`old_path` on the base side of a
 /// rename), plus their semantic diff when asked. Errors when a path is
 /// refused or the repository cannot be read.
-pub(crate) fn load(
+pub fn load(
     worktree: &Path,
     comparison: &ComparisonSnapshot,
     path: &str,
@@ -135,7 +135,7 @@ pub struct ChangedPath {
     pub old_path: Option<String>,
 }
 
-pub(crate) const GRAPH_TIME: std::time::Duration = std::time::Duration::from_secs(6);
+pub const GRAPH_TIME: std::time::Duration = std::time::Duration::from_secs(6);
 
 struct GraphSnapshot<'a> {
     snapshot: &'a dyn vertebrae_syntax::intelligence::Snapshot,
@@ -201,10 +201,10 @@ impl vertebrae_syntax::intelligence::Snapshot for GraphSnapshot<'_> {
     }
 }
 
-pub(crate) fn target_snapshot(
+pub fn target_snapshot(
     comparison: &ComparisonSnapshot,
-) -> super::code_intelligence::IntelligenceSnapshot {
-    use super::code_intelligence::IntelligenceSnapshot;
+) -> crate::intelligence::IntelligenceSnapshot {
+    use crate::intelligence::IntelligenceSnapshot;
     match comparison.working_tree {
         true => IntelligenceSnapshot::WorkingTree,
         false => IntelligenceSnapshot::Commit {
@@ -214,15 +214,17 @@ pub(crate) fn target_snapshot(
 }
 
 /// Build the comparison graph on a blocking worker, reusing saved semantic diffs.
-pub(crate) fn changed_symbols(
+pub fn changed_symbols(
     worktree: &Path,
     comparison: &ComparisonSnapshot,
     paths: Vec<ChangedPath>,
 ) -> Result<
     vertebrae_syntax::changed_symbols::ChangedSymbols,
-    super::code_intelligence::CodeIntelligenceError,
+    crate::intelligence::CodeIntelligenceError,
 > {
-    use super::code_intelligence::{self, CodeIntelligenceError, IntelligenceSnapshot};
+    use crate::intelligence::{
+        self as code_intelligence, CodeIntelligenceError, IntelligenceSnapshot,
+    };
     use vertebrae_syntax::changed_symbols::{self, ChangedFile};
 
     let start = std::time::Instant::now();
@@ -316,11 +318,11 @@ pub(crate) fn changed_symbols(
 mod tests {
     use super::*;
     use std::fs;
-    use std::process::Command;
+
     use vertebrae_syntax::semantic::{DeclarationChange, DeclarationDiff};
 
     fn git(root: &Path, args: &[&str]) -> String {
-        let output = Command::new("git")
+        let output = crate::fixture_git()
             .current_dir(root)
             .args(args)
             .output()

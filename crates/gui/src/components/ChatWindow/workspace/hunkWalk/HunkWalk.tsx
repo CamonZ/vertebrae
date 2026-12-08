@@ -136,8 +136,8 @@ export default function HunkWalk({
         <div className="hunk-walk-progress">
           <p role="status" className="hunk-walk-position">
             Hunk {index + 1} of {steps.length} · {reviewed.size} reviewed
-            {step.piece &&
-              ` · piece ${step.piece.index} of ${step.piece.count} of a new file`}
+            {step.kind === "piece" &&
+              ` · piece ${step.index} of ${step.count} of a new file`}
           </p>
           <Button
             size="sm"

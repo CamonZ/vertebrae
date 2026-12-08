@@ -14,11 +14,11 @@ fn unborn_detached_conflicts_and_literal_paths_have_explicit_outcomes() {
 
     write(&root, "space and\nnewline.txt", "new\n");
     let end = git::snapshot(&root, &limits, "main").unwrap();
-    let delta = patch::compute(&root, &start, &end, &limits).unwrap();
+    let delta = delta::compute(&root, &start, &end, &limits).unwrap();
 
     assert_eq!(delta.files[0].path, "space and\nnewline.txt");
     assert!(delta.patch.contains("+new"));
-    assert!(crate::local_chat::changes::load(&root, false).is_err());
+    assert!(uncommitted(&root).is_err());
 
     git(&root, &["config", "user.email", "test@example.com"]);
     git(&root, &["config", "user.name", "Test"]);
@@ -26,7 +26,7 @@ fn unborn_detached_conflicts_and_literal_paths_have_explicit_outcomes() {
     git(&root, &["commit", "-m", "first commit during tool"]);
 
     let committed = git::snapshot_since(&root, &limits, "main", Some(&start)).unwrap();
-    let delta = patch::compute(&root, &start, &committed, &limits).unwrap();
+    let delta = delta::compute(&root, &start, &committed, &limits).unwrap();
 
     assert!(delta.head_changed);
     assert_eq!(delta.files.len(), 1);
@@ -34,7 +34,7 @@ fn unborn_detached_conflicts_and_literal_paths_have_explicit_outcomes() {
 
     let (_repo, root) = repo();
     git(&root, &["checkout", "--detach"]);
-    assert!(crate::local_chat::changes::load(&root, false).is_ok());
+    assert!(uncommitted(&root).is_ok());
 
     git(&root, &["checkout", "main"]);
     git(&root, &["checkout", "-b", "conflict"]);
@@ -55,7 +55,7 @@ fn unborn_detached_conflicts_and_literal_paths_have_explicit_outcomes() {
         .unwrap()
         .dirty
         .contains("edit.txt"));
-    assert!(crate::local_chat::changes::load(&root, false)
+    assert!(uncommitted(&root)
         .unwrap()
         .files
         .iter()
@@ -74,7 +74,7 @@ fn invalid_utf8_paths_are_rejected_without_lossy_attribution() {
         git::snapshot(&root, &git::Limits::default(), "main"),
         Err(git::GitError::Malformed(_))
     ));
-    assert!(crate::local_chat::changes::load(&root, false).is_err());
+    assert!(uncommitted(&root).is_err());
 }
 
 #[test]
@@ -93,7 +93,7 @@ fn crlf_and_attributes_use_physical_captured_bytes_without_executing_filters() {
     let start = git::snapshot(&root, &limits, "main").unwrap();
     write(&root, "edit.txt", "after\r\n");
     let end = git::snapshot_since(&root, &limits, "main", Some(&start)).unwrap();
-    let delta = patch::compute(&root, &start, &end, &limits).unwrap();
+    let delta = delta::compute(&root, &start, &end, &limits).unwrap();
 
     assert!(delta.patch.contains("-before\r\n+after\r\n"));
 }
@@ -115,7 +115,7 @@ fn edited_rename_is_library_detected_and_budget_exhaustion_is_explicit() {
         numbered(100).replace("line 50\n", "line fifty\n"),
     );
     let end = git::snapshot_since(&root, &limits, "main", Some(&start)).unwrap();
-    let delta = patch::compute(&root, &start, &end, &limits).unwrap();
+    let delta = delta::compute(&root, &start, &end, &limits).unwrap();
 
     assert_eq!(delta.files.len(), 1);
     assert_eq!(delta.files[0].status, FileStatus::Renamed);
@@ -151,7 +151,7 @@ fn symlink_patches_change_the_link_without_following_its_target() {
     std::fs::remove_file(root.join("link")).unwrap();
     symlink("missing.txt", root.join("link")).unwrap();
     let end = git::snapshot_since(&root, &limits, "main", Some(&start)).unwrap();
-    let delta = patch::compute(&root, &start, &end, &limits).unwrap();
+    let delta = delta::compute(&root, &start, &end, &limits).unwrap();
 
     assert_eq!(delta.files.len(), 1);
     assert_eq!(delta.files[0].path, "link");

@@ -4,12 +4,12 @@ use git2::{ErrorCode, Oid, Repository};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, State};
 use uuid::Uuid;
+use vertebrae_worktree_changes::files as worktree_files;
 
 use crate::{
     local_chat::{
         annotations::LocalChatAnnotationStore,
         file_history::{self, HistoryRead},
-        worktree_files,
     },
     review_anchors::{self as anchors, AnchorError},
 };

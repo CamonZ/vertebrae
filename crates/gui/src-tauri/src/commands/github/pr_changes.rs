@@ -9,15 +9,15 @@
 mod local_lines;
 
 use super::{git_context::remote_name, require_git_context, GithubFailure};
-use crate::local_chat::{
-    changes::{self, ComparisonEndpoint, ComparisonRequest, WorktreeChanges},
-    worktree_delta::git::{self, GitError, Limits},
-};
 pub use local_lines::{LineRange, LocalLines};
 use serde::{Deserialize, Serialize};
 use std::{
     path::{Path, PathBuf},
     time::Duration,
+};
+use vertebrae_worktree_changes::{
+    comparison::{self as changes, ComparisonEndpoint, ComparisonRequest, WorktreeChanges},
+    git::{self, GitError, Limits},
 };
 
 const FETCH_TIMEOUT: Duration = Duration::from_secs(90);

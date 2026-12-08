@@ -11,9 +11,10 @@ use std::time::Duration;
 use serde::Serialize;
 use tokio::sync::{mpsc, Notify};
 
-use super::git::{self, GitError, Limits, Snapshot};
-use super::patch::{self, FileEntry};
+use super::delta;
 use crate::local_chat::{LocalChatAnnotation, LocalChatAnnotationStore};
+use vertebrae_worktree_changes::git::{self, GitError, Limits, Snapshot};
+use vertebrae_worktree_changes::patch::FileEntry;
 
 pub(crate) const WORKTREE_DELTA_KIND: &str = "worktree_delta";
 
@@ -709,7 +710,7 @@ impl Recorder {
             {
                 return Ok(None);
             }
-            let delta = patch::compute(&worktree, &start, &end, &limits)?;
+            let delta = delta::compute(&worktree, &start, &end, &limits)?;
             if delta.files.is_empty() {
                 return Ok(None);
             }

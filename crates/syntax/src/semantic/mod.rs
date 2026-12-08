@@ -36,7 +36,7 @@ pub(crate) use facts::{
     inside as facts_inside, ApiTable,
 };
 pub use facts::{EffectKind, Fact, FactCategory, FactChange, FactKind, Facts};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use std::cell::Cell;
 use std::time::{Duration, Instant};
 pub use test_code::{test_code, TestCode};
@@ -53,7 +53,7 @@ pub const ENGINE_VERSION: u32 = 4;
 pub(crate) const ENGINE_INPUTS: (u32, u64) = (ENGINE_VERSION, 0x5610_3b3d_9c91_eed6);
 
 /// 1-based inclusive line range.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct LineSpan {
     pub start: u32,

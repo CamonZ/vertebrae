@@ -15,19 +15,19 @@ const REGULAR_MODE: u32 = 0o100644;
 
 /// Bounds for one session's checkpoints and annotations.
 #[derive(Debug, Clone, Copy)]
-pub(crate) struct Limits {
+pub struct Limits {
     /// Largest file side kept as content; larger files become markers.
-    pub(crate) side_bytes: u64,
+    pub side_bytes: u64,
     /// Dirty paths whose content a checkpoint may cache.
-    pub(crate) cache_paths: usize,
+    pub cache_paths: usize,
     /// Total content bytes a checkpoint may cache.
-    pub(crate) cache_bytes: u64,
+    pub cache_bytes: u64,
     /// Status entries beyond which a segment is skipped.
-    pub(crate) status_entries: usize,
+    pub status_entries: usize,
     /// Largest patch text of one annotation.
-    pub(crate) patch_bytes: usize,
+    pub patch_bytes: usize,
     /// Optional per-file patch cap used by the Changes view.
-    pub(crate) file_patch_bytes: Option<usize>,
+    pub file_patch_bytes: Option<usize>,
 }
 
 impl Default for Limits {
@@ -44,7 +44,7 @@ impl Default for Limits {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum GitError {
+pub enum GitError {
     /// A blocking task panicked or was cancelled.
     Task(String),
     Failed(String),
@@ -68,7 +68,7 @@ impl std::fmt::Display for GitError {
 /// Why a changed file is listed without hunks.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize, serde::Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
-pub(crate) enum MarkerReason {
+pub enum MarkerReason {
     Binary,
     TooLarge,
     BaselineUnavailable,
@@ -78,7 +78,7 @@ pub(crate) enum MarkerReason {
 
 /// One side of a path: its content when cached, otherwise only its identity.
 #[derive(Debug, Clone)]
-pub(crate) enum Side {
+pub enum Side {
     Absent,
     Content {
         mode: u32,
@@ -111,7 +111,7 @@ impl Side {
 
     /// Whether both sides certainly hold the same file. Unknown identities
     /// and unreadable files compare as different.
-    pub(crate) fn same_as(&self, other: &Side) -> bool {
+    pub fn same_as(&self, other: &Side) -> bool {
         match (self, other) {
             (Self::Absent, Self::Absent) => true,
             (Self::Content { mode: a, bytes: x }, Self::Content { mode: b, bytes: y }) => {
@@ -129,16 +129,16 @@ impl Side {
 
 /// HEAD plus every dirty path and its on-disk state when the snapshot ran.
 #[derive(Debug, Clone)]
-pub(crate) struct Snapshot {
-    pub(crate) head: Option<String>,
-    pub(crate) branch: String,
-    pub(crate) dirty: BTreeSet<String>,
-    pub(crate) files: BTreeMap<String, Side>,
+pub struct Snapshot {
+    pub head: Option<String>,
+    pub branch: String,
+    pub dirty: BTreeSet<String>,
+    pub files: BTreeMap<String, Side>,
 }
 
 impl Snapshot {
     /// Whether two snapshots observed the same worktree state; used to settle.
-    pub(crate) fn agrees_with(&self, other: &Snapshot) -> bool {
+    pub fn agrees_with(&self, other: &Snapshot) -> bool {
         self.branch == other.branch
             && self.head == other.head
             && self.dirty == other.dirty
@@ -159,7 +159,7 @@ impl From<git2::Error> for GitError {
 
 /// Open precisely this worktree, without consulting process GIT_* variables.
 /// No index write/refresh API is used. Status explicitly disables index updates.
-pub(crate) fn repository(worktree: &Path) -> Result<git2::Repository, GitError> {
+pub fn repository(worktree: &Path) -> Result<git2::Repository, GitError> {
     let repo = git2::Repository::open(worktree)?;
     let root = repo
         .workdir()
@@ -173,7 +173,7 @@ pub(crate) fn repository(worktree: &Path) -> Result<git2::Repository, GitError> 
 }
 
 /// Primary checkout identity comes from Git's common repository, not cwd.
-pub(crate) fn main_worktree(repo: &git2::Repository) -> Result<Option<PathBuf>, GitError> {
+pub fn main_worktree(repo: &git2::Repository) -> Result<Option<PathBuf>, GitError> {
     Ok(git2::Repository::open(repo.commondir())?
         .workdir()
         .map(Path::to_path_buf))
@@ -181,7 +181,7 @@ pub(crate) fn main_worktree(repo: &git2::Repository) -> Result<Option<PathBuf>, 
 
 /// Registered primary and linked worktrees, shared by Changes and recording target validation.
 /// Paths may be stale; each consumer decides whether availability is required.
-pub(crate) fn worktree_roots(repo: &git2::Repository) -> Result<Vec<PathBuf>, GitError> {
+pub fn worktree_roots(repo: &git2::Repository) -> Result<Vec<PathBuf>, GitError> {
     let mut roots: Vec<_> = main_worktree(repo)?.into_iter().collect();
 
     for name in repo.worktrees()?.iter() {
@@ -198,7 +198,7 @@ pub(crate) fn worktree_roots(repo: &git2::Repository) -> Result<Vec<PathBuf>, Gi
     Ok(roots)
 }
 
-pub(crate) fn head_id(repo: &git2::Repository) -> Result<Option<String>, GitError> {
+pub fn head_id(repo: &git2::Repository) -> Result<Option<String>, GitError> {
     match repo.head() {
         Ok(head) => Ok(Some(head.peel_to_commit()?.id().to_string())),
         Err(error) if error.code() == git2::ErrorCode::UnbornBranch => Ok(None),
@@ -206,7 +206,7 @@ pub(crate) fn head_id(repo: &git2::Repository) -> Result<Option<String>, GitErro
     }
 }
 
-pub(crate) fn branch(worktree: &Path) -> Result<Option<String>, GitError> {
+pub fn branch(worktree: &Path) -> Result<Option<String>, GitError> {
     let repo = repository(worktree)?;
     let head = repo.find_reference("HEAD")?;
 
@@ -218,12 +218,12 @@ pub(crate) fn branch(worktree: &Path) -> Result<Option<String>, GitError> {
 
 /// String annotation paths must round-trip; never replace invalid bytes with
 /// U+FFFD and risk attributing a different file.
-pub(crate) fn utf8_path(path: &[u8]) -> Result<String, GitError> {
+pub fn utf8_path(path: &[u8]) -> Result<String, GitError> {
     String::from_utf8(path.to_vec())
         .map_err(|_| GitError::Malformed("non-UTF-8 path is unsupported".into()))
 }
 
-pub(crate) fn status(worktree: &Path, limits: &Limits) -> Result<BTreeSet<String>, GitError> {
+pub fn status(worktree: &Path, limits: &Limits) -> Result<BTreeSet<String>, GitError> {
     let repo = repository(worktree)?;
     let mut options = git2::StatusOptions::new();
     options
@@ -246,7 +246,7 @@ pub(crate) fn status(worktree: &Path, limits: &Limits) -> Result<BTreeSet<String
         .collect()
 }
 
-pub(crate) fn changed_between(
+pub fn changed_between(
     worktree: &Path,
     from: Option<&str>,
     to: &str,
@@ -280,13 +280,13 @@ pub(crate) fn changed_between(
 }
 
 /// Running budget for content kept by one checkpoint.
-pub(crate) struct CacheBudget {
+pub struct CacheBudget {
     paths: usize,
     bytes: u64,
 }
 
 impl CacheBudget {
-    pub(crate) fn new(limits: &Limits) -> Self {
+    pub fn new(limits: &Limits) -> Self {
         Self {
             paths: limits.cache_paths,
             bytes: limits.cache_bytes,
@@ -305,12 +305,7 @@ impl CacheBudget {
 
 /// Read a path from disk. Content is kept when the side cap and the budget
 /// allow it; otherwise only size and digest are recorded.
-pub(crate) fn read_side(
-    worktree: &Path,
-    path: &str,
-    limits: &Limits,
-    budget: &mut CacheBudget,
-) -> Side {
+pub fn read_side(worktree: &Path, path: &str, limits: &Limits, budget: &mut CacheBudget) -> Side {
     let full = worktree.join(path);
     let metadata = match fs::symlink_metadata(&full) {
         Ok(metadata) => metadata,
@@ -430,7 +425,7 @@ fn file_mode(_metadata: &fs::Metadata) -> u32 {
 }
 
 /// Checkpoint the worktree: HEAD, dirty paths and their on-disk state.
-pub(crate) fn snapshot(
+pub fn snapshot(
     worktree: &Path,
     limits: &Limits,
     intended_branch: &str,
@@ -465,7 +460,7 @@ pub(crate) fn snapshot(
 /// Capture end candidates, including paths which became clean (or were
 /// committed) during a tool. Physical end bytes must be observed here, even
 /// when attributes make a file compare clean against its commit blob.
-pub(crate) fn snapshot_since(
+pub fn snapshot_since(
     worktree: &Path,
     limits: &Limits,
     intended_branch: &str,
@@ -518,7 +513,7 @@ pub(crate) fn snapshot_since(
 /// Blob contents of `paths` at `commit`. Paths absent from the commit map to
 /// `Side::Absent`; blobs over the side cap keep only their size. `modes`
 /// supplies the commit's file mode where it is known.
-pub(crate) fn commit_sides(
+pub fn commit_sides(
     worktree: &Path,
     commit: &str,
     paths: &[(String, u32)],
@@ -562,4 +557,4 @@ pub(crate) fn commit_sides(
     Ok(sides)
 }
 
-pub(crate) const DEFAULT_MODE: u32 = REGULAR_MODE;
+pub const DEFAULT_MODE: u32 = REGULAR_MODE;

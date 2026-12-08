@@ -2,9 +2,9 @@
 //! PR head. Classified by absolute line numbers in each file, so the three
 //! comparisons involved never need to agree on hunk boundaries.
 
-use crate::local_chat::changes::{WorktreeChange, WorktreeChanges};
 use serde::Serialize;
 use std::collections::{BTreeMap, BTreeSet};
+use vertebrae_worktree_changes::comparison::{WorktreeChange, WorktreeChanges};
 
 /// An inclusive run of line numbers on one side of a file's diff.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, specta::Type)]

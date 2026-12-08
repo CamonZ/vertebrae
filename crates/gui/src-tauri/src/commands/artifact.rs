@@ -114,7 +114,7 @@ pub(crate) async fn require_active_ticket(
     project_id: &str,
     ticket_id: &str,
     what: &str,
-) -> Result<(), CommandError> {
+) -> Result<vertebrae_core::Task, CommandError> {
     let ticket = service.tasks().get_task_without_lookups(ticket_id).await?;
     if ticket.level != vertebrae_core::Level::Ticket
         || ticket
@@ -126,7 +126,7 @@ pub(crate) async fn require_active_ticket(
             message: format!("{what} must be saved to a ticket in the active project."),
         });
     }
-    Ok(())
+    Ok(ticket)
 }
 
 /// List artifact files attached to one task.

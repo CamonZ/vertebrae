@@ -1,0 +1,1031 @@
+{
+  "title": "Track stock and ledger entries",
+  "units": [
+    {
+      "comparison": "working_tree",
+      "path": "docs/manual.md",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 4,
+      "hunk": "docs/manual.md#1:1",
+      "key": "97fb00b05f53f5da7f93671d2a917f8563d9de4a3e4f458364a3d4a2404c9006"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/notes.py",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 2,
+      "hunk": "lib/notes.py#1:1",
+      "key": "2d199e50299ab8b5a75b3a630b08acc5857003ecd9a6f6b9df9bfa0571104534"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/notes.py",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 1,
+      "hunk": null,
+      "key": "aa21549c249754113df8d77ae55fd55a2c16c427d1724197c4f250eb5ebcb5dc"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/accounts.ex",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 19,
+      "hunk": "lib/shop/accounts.ex#1:1",
+      "key": "da2041df1a19f0201d11821198d9359ebeb26a0508d1ff6ed0d9129d4cdca257"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/accounts.ex",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 19,
+      "hunk": null,
+      "key": "4552139046c11c87878a37a7473c15d89f0c70b071fec13d2671041f369f0fbe"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/accounts.ex",
+      "kind": "block",
+      "line": 1,
+      "end_line": 19,
+      "hunk": null,
+      "key": "dc8647fd6809a6591eb4bfce96d523124b71305846475b4c254101dd7f97ecf1"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/accounts.ex",
+      "kind": "function",
+      "line": 7,
+      "end_line": 9,
+      "hunk": null,
+      "key": "461e4bfebbff0ea65466c6bc0e795d040a2cfa85db6c8ce160b0c70b5ed80972"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/accounts.ex",
+      "kind": "function",
+      "line": 12,
+      "end_line": 14,
+      "hunk": null,
+      "key": "ba4b208b066df638e89b2920a0bceffbc778d5c92414fafda5d704f4c729d818"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/accounts.ex",
+      "kind": "function",
+      "line": 16,
+      "end_line": 18,
+      "hunk": null,
+      "key": "fef8fed54c4b948825f10cb9925a0317cf12e395f85997516d4da900e33a0745"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/accounts.ex",
+      "kind": "file",
+      "line": 1,
+      "end_line": 19,
+      "hunk": null,
+      "key": "0243bc4ef473cfc58778ad4de67e45df5c75bfa299727cbcd1d49b4f4fd0840f"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 19,
+      "hunk": "lib/shop/ledger.ex#1:1",
+      "key": "b598326041fa2fde37abde4cbe18e34a754952b74a0ffd378ca37efebe703500"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "hunk",
+      "line": 20,
+      "end_line": 33,
+      "hunk": "lib/shop/ledger.ex#20:1",
+      "key": "29438e60fa7c670852c9e69e2084cf355eeef6609f8925021b24b411c45cb92a"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "hunk",
+      "line": 34,
+      "end_line": 47,
+      "hunk": "lib/shop/ledger.ex#34:1",
+      "key": "d6922d788b07039f419a26d01e7bc390b2633f15f2c4871b8656fa2c400cf81b"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "hunk",
+      "line": 48,
+      "end_line": 61,
+      "hunk": "lib/shop/ledger.ex#48:1",
+      "key": "1e9f06f4e0a88cb463e860b286d9036f72fd3b05e4d8e596022708684def1759"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 61,
+      "hunk": null,
+      "key": "8c055402d34e06eece0cdd3270925a6a7fd6c3fc2bda8a3cfe3e4e762324b91a"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "block",
+      "line": 1,
+      "end_line": 18,
+      "hunk": null,
+      "key": "3ec11a3a5ec791e0f1d194ed34a3538a0fa5945a601701712d6cbfdf4983e42f"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "block",
+      "line": 20,
+      "end_line": 32,
+      "hunk": null,
+      "key": "8ad2124635f9d0956adc913e9bcb69088e1ee3a3eaabc35b0385161f3e8aebad"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "block",
+      "line": 34,
+      "end_line": 46,
+      "hunk": null,
+      "key": "f14bdea2b900fad2ceae46882c02178741f3575c0279e7a8ad5e406b68cb90b3"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "block",
+      "line": 48,
+      "end_line": 61,
+      "hunk": null,
+      "key": "ce1b565bfa1fcc654f628fc6a2afaab7d2f71c7ae254e463635050ffae21232c"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "function",
+      "line": 7,
+      "end_line": 18,
+      "hunk": null,
+      "key": "916c76c02e7f22cf51ceba02d2cccef150da4eaa05c7fcd869b5bc54e58c20fc"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "function",
+      "line": 21,
+      "end_line": 32,
+      "hunk": null,
+      "key": "3628d87b4fa40914dcc36923e050fe206c683eb02b671a716bcc4cc9618d4136"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "function",
+      "line": 35,
+      "end_line": 46,
+      "hunk": null,
+      "key": "f5c14e8dbd7022494e4cc8075293969c337c33301f6873c1633b297341cf0306"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "function",
+      "line": 49,
+      "end_line": 60,
+      "hunk": null,
+      "key": "65c72434ca0f310ab07cd2808af3c1886a06ae8a8edb3167e8403173f6dd36c3"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "lib/shop/ledger.ex",
+      "kind": "file",
+      "line": 1,
+      "end_line": 61,
+      "hunk": null,
+      "key": "d75b0e6ed06b8c66a614a2a4a052703c24606fc857566902b88d12158bfd2f2a"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "notes/todo.md",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 2,
+      "hunk": "notes/todo.md#1:1",
+      "key": "1b339c58daaadd2861229a960dcbfc6f0639ca375569713800396ef2418a6170"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 16,
+      "hunk": "src/inventory.rs#1:1",
+      "key": "419ece19c06e523d198069d5198fc6107841ddcfbf752f6c6e86e31ac4a6683e"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "hunk",
+      "line": 17,
+      "end_line": 97,
+      "hunk": "src/inventory.rs#17:1",
+      "key": "81b9a3854e569088dc365b2856a6c88a29443ee522e403d0b64a40e05606aa8e"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "hunk",
+      "line": 98,
+      "end_line": 119,
+      "hunk": "src/inventory.rs#98:1",
+      "key": "cc195d58d2d6c7feaf922a78dffc883e7aec86142dffbef99108f826496da337"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 119,
+      "hunk": null,
+      "key": "09f89a4ddb93a5c6c87c5dd3997e5f22faf88c3e9a644eb347590f6482139b30"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "block",
+      "line": 1,
+      "end_line": 15,
+      "hunk": null,
+      "key": "248014a51114f68e46f96ca30b7cdf60090904412ce8245f78c7eea6a29d604e"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "block",
+      "line": 17,
+      "end_line": 96,
+      "hunk": null,
+      "key": "c4c55c69b8444237236444fb74d5bca29c1a7531c788af643a07e8fd4a222e7a"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "block",
+      "line": 98,
+      "end_line": 119,
+      "hunk": null,
+      "key": "62281351c0a029205326dfe5a24673812368ccf05751dcc17b0e720ce18365d5"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "function",
+      "line": 18,
+      "end_line": 21,
+      "hunk": null,
+      "key": "06dfe66548c410f19b17ed4a1fe203fcb6f86f665e12025fbf842432b0edb028"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "function",
+      "line": 23,
+      "end_line": 96,
+      "hunk": null,
+      "key": "d2e7d6f71e6912cac6f7774bf457620aca15f369ffa3ed7f45f3bc8672d39c58"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "function",
+      "line": 98,
+      "end_line": 100,
+      "hunk": null,
+      "key": "a9a729437d0c4a237264f8c9d61f5fdbf2ee9cbcded40f477ef2e33c463da0d5"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "function",
+      "line": 104,
+      "end_line": 106,
+      "hunk": null,
+      "key": "4718785e2c8ddb4d8d3283dcc68acd948f37d9823d26efed078c833e1b8236f1"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "function",
+      "line": 114,
+      "end_line": 118,
+      "hunk": null,
+      "key": "8456b8f22b7b822ba257c5003bed8412bda1e54053e6157d2378bb8649c4d930"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/inventory.rs",
+      "kind": "file",
+      "line": 1,
+      "end_line": 119,
+      "hunk": null,
+      "key": "b37dc4cd7951babb604c017b6d7e5259a03b3450fa17bd0c2c5536036fe7dc1d"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/ledger.rs",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 6,
+      "hunk": "src/ledger.rs#1:1",
+      "key": "41493e30330e78382e22257f88ff46cf582ebdee39d0b4f7c0e7b47185d1e9b3"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/ledger.rs",
+      "kind": "hunk",
+      "line": 15,
+      "end_line": 20,
+      "hunk": "src/ledger.rs#15:15",
+      "key": "e9a8a82031fb4b6da7b819f80de99020092840ecdeeecf60f4e3c36ed5613a9d"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/ledger.rs",
+      "kind": "hunk",
+      "line": 27,
+      "end_line": 34,
+      "hunk": "src/ledger.rs#27:29",
+      "key": "0aeab3c033e1f248bd4c324997544a135088e0eebb2896d6e558a3710499447f"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/ledger.rs",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 41,
+      "hunk": null,
+      "key": "4abd8d474ef5b95e2601bcfa06ea2926b3428f0bf20a68434a97b066da0cc5cf"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/ledger.rs",
+      "kind": "block",
+      "line": 1,
+      "end_line": 41,
+      "hunk": null,
+      "key": "14449bd0333ca79ffafdcee326519189b9a0db03ea911db7aee54f5ce414489c"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/ledger.rs",
+      "kind": "function",
+      "line": 1,
+      "end_line": 41,
+      "hunk": null,
+      "key": "a0c04ecccbde80b17dfbe9f11633c5b948a4347d822fbb620bb71c8021efc2df"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/ledger.rs",
+      "kind": "file",
+      "line": 1,
+      "end_line": 41,
+      "hunk": null,
+      "key": "a75fe9e272916a14b49fe19d9e9c27515901366c6cbe7ce4d7651eebd14b5e9e"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/tiny.rs",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 1,
+      "hunk": "src/tiny.rs#1:1",
+      "key": "b4794a32013c45edf0a14a3ee451671dd29fad6c476b30ea1d2c9893a3ca074d"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/tiny.rs",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 1,
+      "hunk": null,
+      "key": "a46d8483f59282620ee2a97d38e22522a0be0193a2b364b170a1a2d51b793012"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/tiny.rs",
+      "kind": "block",
+      "line": 1,
+      "end_line": 1,
+      "hunk": null,
+      "key": "c96ff45d8bc32c6582c418ad14635650697b3c16d75b0fcbbfe0f2823212c391"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/tiny.rs",
+      "kind": "function",
+      "line": 1,
+      "end_line": 1,
+      "hunk": null,
+      "key": "23400494058f10cfb5458909fce41ac3a09660c4a68e9876f9de0efac4dd7ae0"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "src/tiny.rs",
+      "kind": "file",
+      "line": 1,
+      "end_line": 1,
+      "hunk": null,
+      "key": "be1fac161008935b51f0de3fbf4d34a72cf00b6c5842fbd42457ca11870ff517"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 20,
+      "hunk": "tools/filters.py#1:1",
+      "key": "62fc7501a572848e2f5e6cbbbb2beff6b97fd35e18d009ff1e9b14d196108002"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "hunk",
+      "line": 21,
+      "end_line": 36,
+      "hunk": "tools/filters.py#21:1",
+      "key": "06dabd6ba509afbcec4bbeb84531fea25e779fe5aecb443c5140214841145027"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "hunk",
+      "line": 37,
+      "end_line": 54,
+      "hunk": "tools/filters.py#37:1",
+      "key": "4a5bf4c5cefaf2f9a973c228891c203cac9c6838314027ca8191027cfd60f4c9"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 54,
+      "hunk": null,
+      "key": "362294459eb861de168f2c03fcccc5adff806bc0dd1c1df77ed975d7629787e0"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "block",
+      "line": 1,
+      "end_line": 18,
+      "hunk": null,
+      "key": "cf2aa404f921a711f88a99b9aac41d7ec88cf0096cd44cb2ed47b64ecc8ef162"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "block",
+      "line": 21,
+      "end_line": 34,
+      "hunk": null,
+      "key": "5173a15a384163569dc452fa11fa42c75d21986f206dcfb8bd628c76d9035649"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "block",
+      "line": 37,
+      "end_line": 54,
+      "hunk": null,
+      "key": "4573e6247f928b7e9137eda65c300d4019f34cbe0b3b6c2ab1246e80e11db4f1"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "function",
+      "line": 5,
+      "end_line": 18,
+      "hunk": null,
+      "key": "b84aab966ab271af9d9ff300934af0642dcbd37f473b9a91435cfd90d2deaeec"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "function",
+      "line": 21,
+      "end_line": 34,
+      "hunk": null,
+      "key": "07fd417bb7810c31df6ef12fead97f215ef8361ed155d48fb334fc53f45ea481"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "function",
+      "line": 37,
+      "end_line": 50,
+      "hunk": null,
+      "key": "2e087b363f7ced0c5db0cbf9e5d2757f88a80c96f061e54ef20f8d4040222e4f"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/filters.py",
+      "kind": "file",
+      "line": 1,
+      "end_line": 54,
+      "hunk": null,
+      "key": "027776b4c576ad4610594dcd62f40592c62b8427b5da58a5456b32f043804f4b"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/report.py",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 24,
+      "hunk": "tools/report.py#1:1",
+      "key": "d1d4adb989f03f514698d681cdb866de1068e3eb6a842df328fd7873d1c93233"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/report.py",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 24,
+      "hunk": null,
+      "key": "ff1ac02554b2433d4affba8a561a04d7449a5ff3a250040153847adca16c5bfa"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/report.py",
+      "kind": "block",
+      "line": 1,
+      "end_line": 24,
+      "hunk": null,
+      "key": "aa5aeef82fbd867c9b215f2203ba3f642f3f6fcf87a411dc634a98f445c9a70d"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/report.py",
+      "kind": "function",
+      "line": 5,
+      "end_line": 7,
+      "hunk": null,
+      "key": "eed52891f864461a6dd5c9a9064df33485c662190a1b75bbaca021aa96b9cc45"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/report.py",
+      "kind": "function",
+      "line": 10,
+      "end_line": 14,
+      "hunk": null,
+      "key": "355b3337471d8717013d9db2166310674545b6941b014cbc0600a7a5657cf70d"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/report.py",
+      "kind": "function",
+      "line": 17,
+      "end_line": 20,
+      "hunk": null,
+      "key": "0d8109c5344438e824ba844500980b6cf84e342f1705fe254c7754b3ed9ee81c"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "tools/report.py",
+      "kind": "file",
+      "line": 1,
+      "end_line": 24,
+      "hunk": null,
+      "key": "707e9b09855cdde839b7e7e5f5492e0777b63e54094a6355a6571c7c5632508f"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "web/cart.ts",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 8,
+      "hunk": "web/cart.ts#1:1",
+      "key": "4d1776a17c361e0eefa231e94fb20c6550168f86eb7d85650570be303b7dca40"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "web/cart.ts",
+      "kind": "hunk",
+      "line": 9,
+      "end_line": 29,
+      "hunk": "web/cart.ts#9:1",
+      "key": "a4c93664c97767dc018dc5e5adc646a03839f479c448abe8204f06321d7f1d9d"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "web/cart.ts",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 29,
+      "hunk": null,
+      "key": "04a1bda24acbdb119980d42edf091bc5ec5a48f52203c8a2d8371f72d55f5d5f"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "web/cart.ts",
+      "kind": "block",
+      "line": 1,
+      "end_line": 7,
+      "hunk": null,
+      "key": "3b5e8f553aa7edb53a25c095cb90f932786a3924266c8235752e194427f437d2"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "web/cart.ts",
+      "kind": "block",
+      "line": 9,
+      "end_line": 29,
+      "hunk": null,
+      "key": "95122034c9e92b43accc0f9d61171985693cc9837a2e9fdc2b172d3b225abd6d"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "web/cart.ts",
+      "kind": "function",
+      "line": 12,
+      "end_line": 16,
+      "hunk": null,
+      "key": "3c27e987e203cf87b68d514356e23020c207767731bd08025fe671ea569e0738"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "web/cart.ts",
+      "kind": "function",
+      "line": 18,
+      "end_line": 20,
+      "hunk": null,
+      "key": "2921727ebf27339fe64c6d25a8c41765c97ccea0ff412960b83ec260f5c733d7"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "web/cart.ts",
+      "kind": "function",
+      "line": 22,
+      "end_line": 24,
+      "hunk": null,
+      "key": "adb749f9f2fc3bf16f4b682acdbe595ddcd69691c5b1a38cc0472f41bf25000f"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "web/cart.ts",
+      "kind": "function",
+      "line": 27,
+      "end_line": 29,
+      "hunk": null,
+      "key": "f5e9b2d7294cae3539e89f8df8ed1b4cdf63ebadc49cf0d0f7e9cf30ca80fb37"
+    },
+    {
+      "comparison": "working_tree",
+      "path": "web/cart.ts",
+      "kind": "file",
+      "line": 1,
+      "end_line": 29,
+      "hunk": null,
+      "key": "9547251219bac0dfdbdad3364203a602552a8c3c28f3d1524035c2394d931666"
+    },
+    {
+      "comparison": "commits",
+      "path": "README.md",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 3,
+      "hunk": "README.md#1:1",
+      "key": "260e8d0f60cdb83f710d7a017e4a3848cdae135d6ff43f7c5ec74037b92258a8"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/one_line.py",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 1,
+      "hunk": "src/one_line.py#1:1",
+      "key": "14f01391bbb72ad9c96c54029052a5a2da867c3992d82fbe8f13c7880a95781b"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/one_line.py",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 1,
+      "hunk": null,
+      "key": "8b65db340317cfb26df2a19b887e54ff2781846386546e8a7f7878c68682039e"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/one_line.py",
+      "kind": "block",
+      "line": 1,
+      "end_line": 1,
+      "hunk": null,
+      "key": "d572d9976f2df8cfb2a9c301ba1247a5c623cc48583c359f3edc8dc25e487aae"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/one_line.py",
+      "kind": "file",
+      "line": 1,
+      "end_line": 1,
+      "hunk": null,
+      "key": "9a30368084ea5ad8cfc8a5d420cf0242f2ab536ff31f11f07be6be740cc63ce1"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/rows.py",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 38,
+      "hunk": "src/rows.py#1:1",
+      "key": "d2ccbee291d497d0ebc14f9fd8e69ad430a5faba04a15d45d8be2bf697baac1f"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/rows.py",
+      "kind": "hunk",
+      "line": 39,
+      "end_line": 74,
+      "hunk": "src/rows.py#39:1",
+      "key": "a50380aa7d35165c35abae19e6007e4f957b7dbbe8d6d39d81819277c44c45cd"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/rows.py",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 74,
+      "hunk": null,
+      "key": "007d1f7db5b4beb93bf80a677de4bbbadac8666165a652ebe857f69537bc13eb"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/rows.py",
+      "kind": "block",
+      "line": 1,
+      "end_line": 36,
+      "hunk": null,
+      "key": "d2de0ed6aa85e8d25197fa4b4cfdbb7e3c9763bc2011a886323518afc7457f8c"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/rows.py",
+      "kind": "block",
+      "line": 39,
+      "end_line": 74,
+      "hunk": null,
+      "key": "31d2a5062a2511e96e57e011559643d91966647a5d7cfc87f14418a39c31684d"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/rows.py",
+      "kind": "function",
+      "line": 5,
+      "end_line": 36,
+      "hunk": null,
+      "key": "1537c4c33f0071e2103cdad9f34946b8ea6ac575333b7db10e52dc1ff34503bc"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/rows.py",
+      "kind": "function",
+      "line": 39,
+      "end_line": 70,
+      "hunk": null,
+      "key": "4a6b556f1e30c2e99157a170bfa42edfc538608f042a6d1e8c82eee7ca48abec"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/rows.py",
+      "kind": "file",
+      "line": 1,
+      "end_line": 74,
+      "hunk": null,
+      "key": "8995656f87bd7fbb80c06929c5fbc52f3fcc2e013c929b42ab1669ec734328c8"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 21,
+      "hunk": "src/scale.js#1:1",
+      "key": "3f60d149eee11eaa7ef0e55493e8ccc5751a9c18b5ce3e0415a67d81cc395b6a"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "hunk",
+      "line": 22,
+      "end_line": 39,
+      "hunk": "src/scale.js#22:1",
+      "key": "05c95e430d554355e4dad4eaf765248f34a377e36a6c737575fd70c774a99b87"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "hunk",
+      "line": 40,
+      "end_line": 57,
+      "hunk": "src/scale.js#40:1",
+      "key": "effd1e92accb8bebabfd660d6ebdbfdf5dc1142d21e623d21d222001d9d717e8"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "hunk",
+      "line": 58,
+      "end_line": 75,
+      "hunk": "src/scale.js#58:1",
+      "key": "fbded63fa9268f0fc225b1ee1ef9c3b86956a59272628fbc9b5c253ce35746ae"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "hunk",
+      "line": 76,
+      "end_line": 92,
+      "hunk": "src/scale.js#76:1",
+      "key": "61e819ffa83fe298d04f45ad3c64ba8ba74954372ef14fb3eb8be9805be60d86"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 92,
+      "hunk": null,
+      "key": "4ae656fb3f9944f87c5ebcff1089f7d1c3f623c54c049a892265a334d36125f8"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "block",
+      "line": 1,
+      "end_line": 20,
+      "hunk": null,
+      "key": "045c2f8a5cef8f88c2583531698efef1738df373caff0ec51787d3e483345e0f"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "block",
+      "line": 22,
+      "end_line": 38,
+      "hunk": null,
+      "key": "b0a453f78bd848af592730f4712057bf05c79cbd4e93d43e83a4c790042a8c1b"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "block",
+      "line": 40,
+      "end_line": 56,
+      "hunk": null,
+      "key": "fe231d409e8b3aac88b658d5b446eff2fd7167d5c09e02a410d977593833ca88"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "block",
+      "line": 58,
+      "end_line": 74,
+      "hunk": null,
+      "key": "7cd25eff2a8c5474ef72782c9c5ded4e21dfcf88cee5d9bfe86018900119dcc0"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "block",
+      "line": 76,
+      "end_line": 92,
+      "hunk": null,
+      "key": "5a6a482f41d597b6f86cf662b4f7e91e1d89735a1de1ac0029aeca5e443be738"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "function",
+      "line": 4,
+      "end_line": 20,
+      "hunk": null,
+      "key": "b61c0165a02ad276b2be54bda89ac4918f567adf64844b5f609bd43811ea9025"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "function",
+      "line": 22,
+      "end_line": 38,
+      "hunk": null,
+      "key": "c8c4213eeb3e370e2daa2e00757cd86796243acf511ee4dea27f2be6f4b466df"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "function",
+      "line": 40,
+      "end_line": 56,
+      "hunk": null,
+      "key": "7413cbbd5cc537a350a7b3c79531b5f1640e5a27a0069b26a29df1f8c841b751"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "function",
+      "line": 58,
+      "end_line": 74,
+      "hunk": null,
+      "key": "110c33aec3df5b4c3fa426722cee58a02e5bdf70e8a6f5b7741da26fec8cdefa"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "function",
+      "line": 76,
+      "end_line": 92,
+      "hunk": null,
+      "key": "599ebbf7424db66ca03c0a4e109f5bdefb59e21d1c85050b2da711148cc452f3"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/scale.js",
+      "kind": "file",
+      "line": 1,
+      "end_line": 92,
+      "hunk": null,
+      "key": "763b218284da891aff4f7c887e09883abf461c5357c72d550a8b4f0ac7add9d5"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/widgets.js",
+      "kind": "hunk",
+      "line": 1,
+      "end_line": 10,
+      "hunk": "src/widgets.js#1:1",
+      "key": "741ffcf0e4b81e48c28c16fda4a35a3c93814f17ff82445c6c7b89818e065333"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/widgets.js",
+      "kind": "diff",
+      "line": 1,
+      "end_line": 10,
+      "hunk": null,
+      "key": "ba85045da77ac19c55ada7c88f0fd5e7b8b921f72236b8b061969eeae55f8593"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/widgets.js",
+      "kind": "block",
+      "line": 1,
+      "end_line": 10,
+      "hunk": null,
+      "key": "9ccc8c2b0ff46adc2cc8a25687aad73200acc6de34a71fa9d34f72b38bd5b0cc"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/widgets.js",
+      "kind": "function",
+      "line": 4,
+      "end_line": 6,
+      "hunk": null,
+      "key": "cf3e9028c616f25c06d6013650f3d31e09083e29ce436bff5b5b18519ffcea3f"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/widgets.js",
+      "kind": "function",
+      "line": 8,
+      "end_line": 10,
+      "hunk": null,
+      "key": "5fbe2ad23a513a3ec2edd8151911d58d4559940aa8345430f970499ea18fe981"
+    },
+    {
+      "comparison": "commits",
+      "path": "src/widgets.js",
+      "kind": "file",
+      "line": 1,
+      "end_line": 10,
+      "hunk": null,
+      "key": "3526795817ee512a2fa5071a331f60df1ec0a1752572046340203353b3ab07a5"
+    }
+  ]
+}

@@ -100,8 +100,8 @@ pub async fn worktree_file_exists(
     path: String,
 ) -> Result<bool, CommandError> {
     worktree_files_task(move || {
-        let root = crate::local_chat::worktree_files::worktree_root(Path::new(&worktree_path))?;
-        crate::local_chat::worktree_files::existing_file(&root, &path).map(|file| file.is_some())
+        let root = vertebrae_worktree_changes::files::worktree_root(Path::new(&worktree_path))?;
+        vertebrae_worktree_changes::files::existing_file(&root, &path).map(|file| file.is_some())
     })
     .await
 }
@@ -1826,10 +1826,10 @@ mod tests {
 #[specta::specta]
 pub async fn load_worktree_changes(
     worktree_path: String,
-    request: crate::local_chat::changes::ComparisonRequest,
-) -> Result<crate::local_chat::changes::WorktreeChanges, CommandError> {
+    request: vertebrae_worktree_changes::comparison::ComparisonRequest,
+) -> Result<vertebrae_worktree_changes::comparison::WorktreeChanges, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::local_chat::changes::load_comparison(Path::new(&worktree_path), request)
+        vertebrae_worktree_changes::comparison::load_comparison(Path::new(&worktree_path), request)
     })
     .await
     .map_err(|error| CommandError {
@@ -1850,11 +1850,11 @@ static SEMANTIC_IN_FLIGHT: tokio::sync::Semaphore = tokio::sync::Semaphore::cons
 #[specta::specta]
 pub async fn load_change_sides(
     worktree_path: String,
-    comparison: crate::local_chat::changes::ComparisonSnapshot,
+    comparison: vertebrae_worktree_changes::comparison::ComparisonSnapshot,
     path: String,
     old_path: Option<String>,
     semantic: bool,
-) -> Result<crate::local_chat::change_sides::ChangeSides, CommandError> {
+) -> Result<vertebrae_worktree_changes::sides::ChangeSides, CommandError> {
     let _permit = SEMANTIC_IN_FLIGHT
         .acquire()
         .await
@@ -1862,7 +1862,7 @@ pub async fn load_change_sides(
             message: error.to_string(),
         })?;
     worktree_files_task(move || {
-        crate::local_chat::change_sides::load(
+        vertebrae_worktree_changes::sides::load(
             Path::new(&worktree_path),
             &comparison,
             &path,
@@ -1873,25 +1873,25 @@ pub async fn load_change_sides(
     .await
 }
 
-/// A new file's text, to cut into code blocks.
-#[derive(Debug, serde::Deserialize, specta::Type)]
-pub struct CodeBlocksSource {
+/// A changed file's patch, to cut into walk pieces when it is new.
+#[derive(serde::Deserialize, specta::Type)]
+pub struct NewFilePatch {
     pub path: String,
-    pub source: String,
+    pub patch: String,
 }
 
-/// Each source's code blocks, the steps a hunk walk reads a new file in;
-/// `None` for a file it does not cut (another language, or too slow to
-/// parse).
+/// The pieces a hunk walk reads each new file in: line spans covering it
+/// from its first line to its last, one per code block. `None` for a file
+/// that is not new or not cut (another language, or too slow to parse).
 #[tauri::command]
 #[specta::specta]
-pub async fn split_code_blocks(
-    files: Vec<CodeBlocksSource>,
+pub async fn walk_pieces(
+    files: Vec<NewFilePatch>,
 ) -> Result<Vec<Option<Vec<vertebrae_syntax::semantic::LineSpan>>>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
         files
             .iter()
-            .map(|file| vertebrae_syntax::code_blocks::code_blocks(&file.path, &file.source))
+            .map(|file| vertebrae_worktree_changes::walk::pieces(&file.path, &file.patch))
             .collect()
     })
     .await
@@ -1909,13 +1909,13 @@ static INTELLIGENCE_IN_FLIGHT: tokio::sync::Semaphore = tokio::sync::Semaphore::
 #[specta::specta]
 pub async fn compare_changed_symbols(
     worktree_path: String,
-    comparison: crate::local_chat::changes::ComparisonSnapshot,
-    paths: Vec<crate::local_chat::change_sides::ChangedPath>,
+    comparison: vertebrae_worktree_changes::comparison::ComparisonSnapshot,
+    paths: Vec<vertebrae_worktree_changes::sides::ChangedPath>,
 ) -> Result<
     vertebrae_syntax::changed_symbols::ChangedSymbols,
-    crate::local_chat::code_intelligence::CodeIntelligenceError,
+    vertebrae_worktree_changes::intelligence::CodeIntelligenceError,
 > {
-    use crate::local_chat::{change_sides, code_intelligence as intelligence};
+    use vertebrae_worktree_changes::{intelligence, sides as change_sides};
     let limit = change_sides::GRAPH_TIME + std::time::Duration::from_secs(1);
     intelligence::bounded(&INTELLIGENCE_IN_FLIGHT, limit, move || {
         change_sides::changed_symbols(Path::new(&worktree_path), &comparison, paths)
@@ -1931,13 +1931,13 @@ pub async fn compare_changed_symbols(
 #[specta::specta]
 pub async fn code_intelligence(
     worktree_path: String,
-    snapshot: crate::local_chat::code_intelligence::IntelligenceSnapshot,
-    request: crate::local_chat::code_intelligence::IntelligenceRequest,
+    snapshot: vertebrae_worktree_changes::intelligence::IntelligenceSnapshot,
+    request: vertebrae_worktree_changes::intelligence::IntelligenceRequest,
 ) -> Result<
-    crate::local_chat::code_intelligence::IntelligenceAnswer,
-    crate::local_chat::code_intelligence::CodeIntelligenceError,
+    vertebrae_worktree_changes::intelligence::IntelligenceAnswer,
+    vertebrae_worktree_changes::intelligence::CodeIntelligenceError,
 > {
-    use crate::local_chat::code_intelligence as intelligence;
+    use vertebrae_worktree_changes::intelligence;
     let limit = intelligence::budget().time + std::time::Duration::from_secs(1);
     intelligence::bounded(&INTELLIGENCE_IN_FLIGHT, limit, move || {
         intelligence::answer(Path::new(&worktree_path), &snapshot, &request)
@@ -1949,9 +1949,9 @@ pub async fn code_intelligence(
 #[specta::specta]
 pub async fn list_comparison_choices(
     worktree_path: String,
-) -> Result<Vec<crate::local_chat::changes::ComparisonChoice>, CommandError> {
+) -> Result<Vec<vertebrae_worktree_changes::comparison::ComparisonChoice>, CommandError> {
     tauri::async_runtime::spawn_blocking(move || {
-        crate::local_chat::changes::choices(Path::new(&worktree_path))
+        vertebrae_worktree_changes::comparison::choices(Path::new(&worktree_path))
     })
     .await
     .map_err(|error| CommandError {
@@ -1963,7 +1963,7 @@ pub async fn list_comparison_choices(
 }
 
 async fn worktree_files_task<T: Send + 'static>(
-    task: impl FnOnce() -> Result<T, crate::local_chat::worktree_files::FilesError> + Send + 'static,
+    task: impl FnOnce() -> Result<T, vertebrae_worktree_changes::files::FilesError> + Send + 'static,
 ) -> Result<T, CommandError> {
     tauri::async_runtime::spawn_blocking(task)
         .await
@@ -1981,9 +1981,9 @@ async fn worktree_files_task<T: Send + 'static>(
 pub async fn list_worktree_directory(
     worktree_path: String,
     path: String,
-) -> Result<crate::local_chat::worktree_files::DirectoryListing, CommandError> {
+) -> Result<vertebrae_worktree_changes::files::DirectoryListing, CommandError> {
     worktree_files_task(move || {
-        crate::local_chat::worktree_files::list_directory(Path::new(&worktree_path), &path)
+        vertebrae_worktree_changes::files::list_directory(Path::new(&worktree_path), &path)
     })
     .await
 }
@@ -1994,9 +1994,9 @@ pub async fn list_worktree_directory(
 pub async fn read_worktree_file(
     worktree_path: String,
     path: String,
-) -> Result<crate::local_chat::worktree_files::FileBody, CommandError> {
+) -> Result<vertebrae_worktree_changes::files::FileBody, CommandError> {
     worktree_files_task(move || {
-        crate::local_chat::worktree_files::read_file(Path::new(&worktree_path), &path)
+        vertebrae_worktree_changes::files::read_file(Path::new(&worktree_path), &path)
     })
     .await
 }
@@ -2008,9 +2008,9 @@ pub async fn read_worktree_baseline_file(
     worktree_path: String,
     path: String,
     commit: String,
-) -> Result<crate::local_chat::worktree_files::FileBody, CommandError> {
+) -> Result<vertebrae_worktree_changes::files::FileBody, CommandError> {
     worktree_files_task(move || {
-        crate::local_chat::worktree_files::read_commit(Path::new(&worktree_path), &path, &commit)
+        vertebrae_worktree_changes::files::read_commit(Path::new(&worktree_path), &path, &commit)
     })
     .await
 }
@@ -2023,9 +2023,9 @@ pub async fn save_worktree_file(
     path: String,
     contents: String,
     expected_revision: String,
-) -> Result<crate::local_chat::worktree_files::SaveOutcome, CommandError> {
+) -> Result<vertebrae_worktree_changes::files::SaveOutcome, CommandError> {
     worktree_files_task(move || {
-        crate::local_chat::worktree_files::save_file(
+        vertebrae_worktree_changes::files::save_file(
             Path::new(&worktree_path),
             &path,
             &contents,

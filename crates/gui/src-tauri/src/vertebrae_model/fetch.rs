@@ -15,12 +15,24 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use super::files::{self, final_path, part_path};
-use super::pinned::{download_url, total_size, ModelFile};
 use super::ModelError;
 use crate::disk::sha256_file;
+use vertebrae_code_scoring::pinned::{total_size, ModelFile, COMMIT, REPOSITORY};
 
 /// The download client. Hugging Face redirects file downloads to its CDN;
 /// a redirect that leaves https fails the attempt.
+/// Where `file` is fetched from under `origin`: the pinned repository at
+/// its pinned commit.
+pub(crate) fn download_url(origin: &Url, file: &ModelFile) -> Url {
+    let mut url = origin.clone();
+    url.path_segments_mut()
+        .expect("http(s) URLs have path segments")
+        .pop_if_empty()
+        .extend(REPOSITORY.split('/'))
+        .extend(["resolve", COMMIT, file.name]);
+    url
+}
+
 pub(crate) fn client() -> Result<reqwest::Client, ModelError> {
     reqwest::Client::builder()
         .connect_timeout(Duration::from_secs(15))
@@ -76,7 +88,7 @@ pub(crate) async fn fetch_file(
     cancel: &CancellationToken,
     progress: &mut (dyn FnMut(u64) + Send),
 ) -> Result<(), ModelError> {
-    if files::cache_is_complete(cache, std::slice::from_ref(file)) {
+    if vertebrae_code_scoring::pinned::complete(cache, std::slice::from_ref(file)) {
         return Ok(());
     }
     let part = part_path(cache, file);
@@ -214,8 +226,18 @@ pub(crate) mod tests {
     use tokio::net::{TcpListener, TcpStream};
 
     use super::super::files::tests::{fixture_bytes, fixture_files};
-    use super::super::pinned::COMMIT;
     use super::*;
+    use vertebrae_code_scoring::pinned::{FILES, HUGGING_FACE};
+
+    #[test]
+    fn urls_resolve_each_file_at_the_pinned_commit() {
+        assert_eq!(
+            download_url(&Url::parse(HUGGING_FACE).unwrap(), &FILES[2]).as_str(),
+            "https://huggingface.co/CamonZ/vertebrae/resolve/\
+             412288c1a642cc2367ff901210cb06f85c086679/vertebrae-q4_k_m.gguf"
+        );
+        assert_eq!(total_size(FILES), 529_953_902);
+    }
 
     /// How the test server answers one request.
     #[derive(Debug, Clone, Copy, PartialEq, Eq)]

@@ -25,6 +25,8 @@ tauri-build = { version = "2.5.3", features = [] }
 
 [dependencies]
 vertebrae-code-scoring = { path = "../../code-scoring" }
+vertebrae-code-scoring-runtime = { path = "../../code-scoring-runtime" }
+vertebrae-worktree-changes = { path = "../../worktree-changes" }
 vertebrae-syntax = { path = "../../syntax", features = ["specta"] }
 vertebrae-credentials = { path = "../../credentials" }
 serde_json = { version = "1.0", features = ["preserve_order"] }

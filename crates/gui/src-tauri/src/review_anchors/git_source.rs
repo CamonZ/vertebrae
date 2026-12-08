@@ -5,9 +5,9 @@ use git2::{ErrorCode, Oid, Repository};
 use std::path::Path;
 
 use super::AnchorError;
-use crate::local_chat::{
-    worktree_delta::git::{self, CacheBudget, Limits, Side},
-    worktree_files,
+use vertebrae_worktree_changes::{
+    files as worktree_files,
+    git::{self, CacheBudget, Limits, Side},
 };
 
 /// One side of a comparison.

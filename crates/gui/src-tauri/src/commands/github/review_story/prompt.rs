@@ -132,7 +132,7 @@ pub struct TicketContext {
 
 pub(super) struct Brief<'a> {
     pub(super) request: &'a ReviewStoryRequest,
-    pub(super) scores: Option<&'a crate::comparison_scoring::artifact::Index>,
+    pub(super) scores: Option<&'a vertebrae_worktree_changes::scores::Document>,
     pub(super) ticket: Option<&'a TicketContext>,
 }
 
@@ -169,8 +169,7 @@ impl Brief<'_> {
         }
         if let Some(hints) = self
             .scores
-            .and_then(|files| files.get(&hunk.path))
-            .and_then(|file| file.hints(hunk.walk_id.as_deref()?))
+            .and_then(|document| document.hints(&hunk.path, hunk.walk_id.as_deref()?))
         {
             out.push_str(&format!(
                 "Classifier hints (group plumbing last and check flagged concerns): {hints}\n"

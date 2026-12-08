@@ -667,13 +667,10 @@ export function WorktreeChanges({
   const scores = useComparisonScores({
     target: scoreTarget,
     root: worktreePath,
-    steps,
     directory,
     comparison: showingChanges ? comparison : null,
     files,
     activePath,
-    title:
-      (shownPr !== null ? linkedPr?.title : null) || storyTicket?.title || "",
   });
   usePaletteScope(sectionRef, () => [
     contextScope(

@@ -20,18 +20,18 @@ use std::path::{Component, Path, PathBuf};
 use sha2::{Digest, Sha256};
 
 #[cfg(test)]
-use super::changes::baseline;
-use super::worktree_delta::git::{self, GitError};
+use crate::comparison::baseline;
+use crate::git::{self, GitError};
 
 /// Largest file opened as an editable text document or saved.
-pub(crate) const EDIT_LIMIT: u64 = 2 * 1024 * 1024;
+pub const EDIT_LIMIT: u64 = 2 * 1024 * 1024;
 /// Entries read for one directory; the rest are reported as truncated.
 const DIRECTORY_LIMIT: usize = 5_000;
 /// Leading bytes searched for NUL when classifying text.
 const BINARY_SNIFF: usize = 8_000;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
-pub(crate) enum FilesError {
+pub enum FilesError {
     /// The path is malformed or names the wrong kind of entry.
     Invalid(String),
     /// The path resolves outside the worktree.
@@ -119,7 +119,7 @@ fn is_git_dir(component: &std::ffi::OsStr) -> bool {
 
 /// Canonicalize the worktree, which must be a Git worktree's top level so a
 /// subdirectory or an unrelated directory is never treated as one.
-pub(crate) fn worktree_root(worktree: &Path) -> Result<PathBuf, FilesError> {
+pub fn worktree_root(worktree: &Path) -> Result<PathBuf, FilesError> {
     let root = fs::canonicalize(worktree).map_err(io)?;
     let not_worktree =
         || FilesError::Invalid(format!("{} is not a Git worktree", worktree.display()));
@@ -136,7 +136,7 @@ pub(crate) fn worktree_root(worktree: &Path) -> Result<PathBuf, FilesError> {
 }
 
 /// Validate a worktree-relative path, returning it with `/` separators.
-pub(crate) fn relative(path: &str) -> Result<String, FilesError> {
+pub fn relative(path: &str) -> Result<String, FilesError> {
     let mut parts = Vec::new();
     for component in Path::new(path).components() {
         match component {
@@ -179,11 +179,11 @@ fn resolve(root: &Path, path: &str) -> Result<Option<PathBuf>, FilesError> {
 
 /// Resolve a file under an already validated canonical worktree root.
 /// Inventory callers share the same lexical and symlink policy as file reads.
-pub(crate) fn existing_file(root: &Path, path: &str) -> Result<Option<PathBuf>, FilesError> {
+pub fn existing_file(root: &Path, path: &str) -> Result<Option<PathBuf>, FilesError> {
     Ok(resolve(root, &relative(path)?)?.filter(|target| target.is_file()))
 }
 
-pub(crate) fn classify(bytes: Vec<u8>) -> FileBody {
+pub fn classify(bytes: Vec<u8>) -> FileBody {
     if bytes[..bytes.len().min(BINARY_SNIFF)].contains(&0) {
         return FileBody::Binary;
     }
@@ -203,7 +203,7 @@ fn read_bounded(target: &Path) -> std::io::Result<Option<Vec<u8>>> {
 }
 
 /// List one directory; `""` is the worktree root. `.git` is never listed.
-pub(crate) fn list_directory(worktree: &Path, path: &str) -> Result<DirectoryListing, FilesError> {
+pub fn list_directory(worktree: &Path, path: &str) -> Result<DirectoryListing, FilesError> {
     let root = worktree_root(worktree)?;
     let path = if path.is_empty() {
         String::new()
@@ -276,7 +276,7 @@ pub(crate) fn list_directory(worktree: &Path, path: &str) -> Result<DirectoryLis
 }
 
 /// Read the working copy of one file.
-pub(crate) fn read_file(worktree: &Path, path: &str) -> Result<FileBody, FilesError> {
+pub fn read_file(worktree: &Path, path: &str) -> Result<FileBody, FilesError> {
     let root = worktree_root(worktree)?;
     let path = relative(path)?;
     let Some(target) = resolve(&root, &path)? else {
@@ -301,14 +301,10 @@ fn read_baseline(worktree: &Path, path: &str, whole_branch: bool) -> Result<File
 }
 
 /// Read one file at the selected baseline: `HEAD`, or the branch merge-base.
-pub(crate) fn read_commit(
-    worktree: &Path,
-    path: &str,
-    commit: &str,
-) -> Result<FileBody, FilesError> {
+pub fn read_commit(worktree: &Path, path: &str, commit: &str) -> Result<FileBody, FilesError> {
     let root = worktree_root(worktree)?;
     let path = relative(path)?;
-    let commit = super::changes::resolve_commit(&root, commit).map_err(FilesError::Git)?;
+    let commit = crate::comparison::resolve_commit(&root, commit).map_err(FilesError::Git)?;
 
     let repo = git::repository(&root).map_err(FilesError::Git)?;
     let tree = repo
@@ -344,7 +340,7 @@ pub(crate) fn read_commit(
 }
 
 /// Replace a text file only if it still holds `expected_revision`.
-pub(crate) fn save_file(
+pub fn save_file(
     worktree: &Path,
     path: &str,
     contents: &str,
@@ -411,10 +407,9 @@ fn write_atomic(target: &Path, bytes: &[u8]) -> Result<(), FilesError> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::process::Command;
 
     fn command(root: &Path, args: &[&str]) {
-        assert!(Command::new("git")
+        assert!(crate::fixture_git()
             .arg("-C")
             .arg(root)
             .args(args)
