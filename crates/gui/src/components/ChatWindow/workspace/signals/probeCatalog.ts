@@ -4,6 +4,7 @@ import type {
   ProbeScope,
   Review,
   Scores,
+  Signal,
 } from "../../../../bindings";
 import { PROBE_CATALOG } from "../../../../probeCatalog.generated";
 
@@ -55,6 +56,10 @@ export function reviewEntry(
 ): ReviewEntry | undefined {
   const entry = catalogEntry(head, probe);
   return entry?.probe.review ? (entry as ReviewEntry) : undefined;
+}
+
+export function firesAny(signals: readonly Signal[]): boolean {
+  return signals.some((signal) => reviewEntry(signal.head, signal.probe));
 }
 
 export interface Descriptor {

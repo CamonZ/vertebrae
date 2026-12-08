@@ -102,7 +102,11 @@ PYTHON
         for tool in claude:CLAUDE_CODE_PATH codex:CODEX_PATH; do
             if path=$(command -v "${tool%%:*}"); then export "${tool#*:}=$path"; fi
         done
-        export HOME="$app_home" VTB_URL="http://$address" VTB_TOKEN="$SEED_TOKEN"
+        # The scorer's socket lives under the app's data directory; reach
+        # the app home through a short link so it fits the socket length limit.
+        short_home="/tmp/vtb-home-$key"
+        ln -sfn "$app_home" "$short_home"
+        export HOME="$short_home" VTB_URL="http://$address" VTB_TOKEN="$SEED_TOKEN"
         export SIDECAR_PROFILE=debug CARGO_PROFILE_DEV_DEBUG=0 CARGO_INCREMENTAL=0
         export GUI_DEV_PORT="$port"
         exec bun run tauri:dev

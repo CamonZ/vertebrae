@@ -3,13 +3,9 @@ import { parsePatch } from "../../../thread/toolChange/diffLineMapper";
 import { ComparisonScores } from "../comparisonScores";
 import { CATALOG, descriptors } from "../signals/probeCatalog";
 import { ScopedSignalChips } from "../signals/ScopeSignals";
+import { HunkDoing, HunkImportance } from "./HunkClassification";
+import { hunkClass, hunkScore } from "./hunkClass";
 import { stepLines, type WalkStep } from "./walkSteps";
-
-const IMPORTANCE = ["low", "medium", "high"] as const;
-
-function sentenceCase(text: string): string {
-  return text ? text[0].toUpperCase() + text.slice(1) : text;
-}
 
 /**
  * What the model reads in a step: quiet descriptors of what the hunk does,
@@ -28,20 +24,10 @@ export function HunkRead({
   const scores = useContext(ComparisonScores);
   const file = useMemo(() => parsePatch(step.change.patch)[0], [step]);
   if (!scores.length) return null;
-  // The scorer keys hunks by the first new line, or first old line for a deletion.
   const newLines = stepLines(step, "new");
-  const line = (newLines ?? stepLines(step, "old"))?.start;
-  const hunk = scores.find(
-    (s) => s.kind === "hunk" && s.path === step.path && s.line === line
-  )?.scores;
+  const { doing, importance } =
+    hunkClass(hunkScore(scores, step)?.scores) ?? {};
   const diff = scores.find((s) => s.kind === "diff" && s.path === step.path);
-  // Say what the hunk does only when the model finds it likelier than not.
-  const doing = descriptors(hunk, "hunk_doing").find(
-    (descriptor) => descriptor.probability >= CATALOG.bands.fires_at
-  );
-  const [importance] = descriptors(hunk, "hunk_importance");
-  const filled =
-    IMPORTANCE.indexOf(importance?.id as (typeof IMPORTANCE)[number]) + 1;
   const signals = opensFile ? (diff?.signals ?? []) : [];
   // Blocks and functions are scored on the new side only.
   const touched = (kind: "block" | "function") =>
@@ -82,7 +68,7 @@ export function HunkRead({
 
   if (
     !doing &&
-    !filled &&
+    !importance &&
     !signals.length &&
     !facts.length &&
     !functions.length
@@ -94,11 +80,7 @@ export function HunkRead({
       aria-label="Model’s hunk read"
       className="hunk-walk-read hunk-walk-meta"
     >
-      {doing && (
-        <span className="hunk-read-doing" title={doing.meaning}>
-          {sentenceCase(doing.label)}
-        </span>
-      )}
+      {doing && <HunkDoing doing={doing} />}
       {facts.map((fact) => (
         <span
           key={fact.name + fact.id}
@@ -111,23 +93,7 @@ export function HunkRead({
           {fact.label}
         </span>
       ))}
-      {filled > 0 && (
-        <span
-          className="hunk-read-importance"
-          data-importance={importance.id}
-          title={importance.meaning}
-        >
-          <span className="hunk-read-importance-label">Importance</span>
-          <span
-            className="hunk-read-dots"
-            role="img"
-            aria-label={importance.label}
-          >
-            {"●".repeat(filled)}
-            {"○".repeat(3 - filled)}
-          </span>
-        </span>
-      )}
+      {importance && <HunkImportance importance={importance} />}
       <ScopedSignalChips
         signals={signals}
         scope={newLines ?? { start: 0, end: -1 }}

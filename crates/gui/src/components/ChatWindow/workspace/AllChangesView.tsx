@@ -1,6 +1,3 @@
-import { scoredScopes } from "./scopeSignals";
-import { ComparisonScores } from "./comparisonScores";
-import { ScopeSignalRows, ScopedSignalChips } from "./signals/ScopeSignals";
 import { CHANGES_COMMANDS } from "../chatShortcuts";
 import type { SourceLocation } from "../../shared/EvidenceNavigationContext";
 import type { DiffPreferences } from "../../../utils/codeAppearance";
@@ -22,11 +19,7 @@ import {
   type CodeViewHandle,
 } from "@pierre/diffs/react";
 import type { CodeViewRenderedItem, SelectedLineRange } from "@pierre/diffs";
-import type {
-  ComparisonScore,
-  LocalLines,
-  WorktreeChange,
-} from "../../../bindings";
+import type { LocalLines, WorktreeChange } from "../../../bindings";
 import { usePierreDiffOptions } from "../../../hooks/useCodeAppearance";
 import { useDiffComments } from "../../../hooks/useDiffComments";
 import {
@@ -75,7 +68,6 @@ import {
   type ChangeFile,
 } from "./useChangeFiles";
 import { useSemanticMode } from "./useSemanticMode";
-import type { SemanticHunks } from "./semanticHunks";
 import { GITHUB_MARKERS_CSS } from "./githubReview/markers";
 import {
   GithubAnnotationThreads,
@@ -91,6 +83,8 @@ import type { LineShown } from "./githubReview/model";
 import { exposeViewportAnchor, type ViewportAnchor } from "./viewportAnchor";
 import type { GithubDiffThreads } from "./githubReview/useReviewController";
 import { GithubReviewModelContext } from "./githubReview/includeThreads";
+import { SCORE_DOTS_CSS } from "./scoreDots/scoreDot";
+import { useScoreDots } from "./scoreDots/useScoreDots";
 
 export interface JumpTarget extends SourceLocation {
   /** Distinguishes repeated jumps to the same file. */
@@ -137,29 +131,6 @@ export interface AllChangesViewProps {
   onLinesShown?(shown: LineShown): void;
   /** Set to read the line at the top of the view (kept across remounts). */
   viewportRef?: RefObject<(() => ViewportAnchor | null) | null>;
-}
-
-/**
- * The name of the function declared within new lines `start`–`end`, from the
- * scopes of the file's changed lines; undefined when none of them names it.
- */
-function functionName(
-  view: SemanticHunks | undefined,
-  start: number,
-  end: number
-): string | undefined {
-  let found: { name: string; line: number } | undefined;
-  for (const label of view?.labels ?? [])
-    for (const { kind, name, new_line: line } of label.scope)
-      if (
-        (kind === "function" || kind === "method") &&
-        line !== null &&
-        line >= start &&
-        line <= end &&
-        (!found || line < found.line)
-      )
-        found = { name, line };
-  return found?.name;
 }
 
 type ParsedPatch = BackgroundOutputs["patch"][number];
@@ -496,31 +467,19 @@ export default function AllChangesView({
   });
   const { annotationsFor, openComposer, onSelectionChange, selectedLinesFor } =
     review;
-  const scores = useContext(ComparisonScores);
-  // Signals of a file's own code, and of its change as a whole.
-  const fileScores = useMemo(() => {
-    const byPath = new Map<
-      string,
-      { file?: ComparisonScore; diff?: ComparisonScore }
-    >();
-    for (const score of scores) {
-      if (score.kind !== "file" && score.kind !== "diff") continue;
-      byPath.set(score.path, {
-        ...byPath.get(score.path),
-        [score.kind]: score,
-      });
-    }
-    return byPath;
-  }, [scores]);
-  const scopes = useMemo(
-    () =>
-      scoredScopes(scores, patchesByPath, gaps.context, (path, start, end) =>
-        functionName(viewFor(path), start, end)
-      ),
-    [scores, patchesByPath, gaps.context, viewFor]
+  const scoreSources = useMemo(
+    () => sourcePatches.map((patch) => patch.reviewFiles[0]),
+    [sourcePatches]
   );
-  const gutterState = useRef({ itemPaths, github });
-  gutterState.current = { itemPaths, github };
+  const dots = useScoreDots({
+    files,
+    sources: scoreSources,
+    shown: patchesByPath,
+    context: gaps.context,
+    viewFor,
+  });
+  const gutterState = useRef({ itemPaths, github, dots });
+  gutterState.current = { itemPaths, github, dots };
   const paintGutter = useCallback(
     (
       item: CodeViewRenderedItem<ReviewAnnotation, undefined>,
@@ -540,6 +499,8 @@ export default function AllChangesView({
         path === item.id,
         rendered
       );
+      if (path === item.id)
+        state.dots.paint(root, item.instance, path, rendered);
     },
     []
   );
@@ -548,7 +509,7 @@ export default function AllChangesView({
       []) {
       paintGutter(item);
     }
-  }, [itemPaths, paintGutter, github]);
+  }, [itemPaths, paintGutter, github, dots]);
   // A view's first render can finish before Pierre lists the items it drew,
   // so `onPostRender` misses them: load what it shows once it is laid out
   // (else a view that never re-renders stays partial).
@@ -600,8 +561,7 @@ export default function AllChangesView({
                 : null
             )
           : undefined;
-        const annotations =
-          review && semantic.annotate(item.id, review, scopes.get(item.id));
+        const annotations = review && dots.annotate(item.id, review);
         const signature = JSON.stringify(annotations ?? []);
         const path = itemPaths.get(item.id) ?? item.id;
         const file = semantic.fileFor(path);
@@ -627,7 +587,7 @@ export default function AllChangesView({
       items,
       itemPaths,
       annotationsFor,
-      scopes,
+      dots,
       collapsedPaths,
       fileDiffFor,
       semantic,
@@ -722,7 +682,7 @@ export default function AllChangesView({
       // No top padding: the focus halo sits flush on the first file.
       layout: CODE_VIEW_LAYOUT,
       expansionLineCount: GAP_BATCH,
-      unsafeCSS: `${options.unsafeCSS}\n${GAP_CSS}\n${CHANGES_CURSOR_CSS}\n${COMMENTED_LINES_CSS}\n${LOCAL_LINES_CSS}\n${GITHUB_MARKERS_CSS}\n${LINE_FOCUS_CSS}\n${semanticOn ? GUTTER_SLOT_CSS : ""}`,
+      unsafeCSS: `${options.unsafeCSS}\n${GAP_CSS}\n${CHANGES_CURSOR_CSS}\n${COMMENTED_LINES_CSS}\n${LOCAL_LINES_CSS}\n${GITHUB_MARKERS_CSS}\n${LINE_FOCUS_CSS}\n${SCORE_DOTS_CSS}\n${semanticOn || dots.any ? GUTTER_SLOT_CSS : ""}`,
       onPostRender: (...args: Parameters<typeof onGapsPostRender>) => {
         onGapsPostRender(...args);
         // Pierre renders an item before adding it to its rendered range, so
@@ -773,6 +733,7 @@ export default function AllChangesView({
       scheduleFocusPaint,
       requestFile,
       semanticOn,
+      dots.any,
       paintGutter,
     ]
   );
@@ -912,7 +873,7 @@ export default function AllChangesView({
                 : undefined
             }
             renderAnnotation={
-              review.enabled || semanticOn || github || scopes.size > 0
+              review.enabled || semanticOn || github || dots.any
                 ? (...args: CodeViewAnnotationArgs<ReviewAnnotation>) => {
                     const [annotation, , item] = args;
                     const path = itemPaths.get(item.id) ?? item.id;
@@ -922,13 +883,9 @@ export default function AllChangesView({
                         : null;
                     return (
                       <>
-                        {"side" in annotation && (
-                          <ScopeSignalRows
-                            scopes={scopes.get(item.id)}
-                            at={annotation}
-                            file={patchesByPath.get(path)}
-                          />
-                        )}
+                        {"side" in annotation &&
+                          path === item.id &&
+                          dots.readsAt(path, annotation)}
                         {thread}
                         {github && "side" in annotation && (
                           <GithubAnnotationThreads
@@ -950,7 +907,6 @@ export default function AllChangesView({
               const viewed = viewedPaths.has(path);
               const fileDiff = item.type === "diff" ? item.fileDiff : undefined;
               const semanticView = semantic.viewFor(path);
-              const fileScore = fileScores.get(path);
               return (
                 <div
                   className="changes-diff-heading"
@@ -988,6 +944,7 @@ export default function AllChangesView({
                       {fileDiff?.name ?? path}
                     </span>
                   </button>
+                  {dots.fileDot(path)}
                   <FormattingBadge file={semantic.fileFor(path)} />
                   {github && path === item.id && (
                     <GithubOutdatedPill
@@ -1027,30 +984,7 @@ export default function AllChangesView({
                   >
                     Open
                   </button>
-                  {(fileScore?.file || fileScore?.diff) && (
-                    <div className="signal-header-row">
-                      {fileScore.file && (
-                        <ScopedSignalChips
-                          signals={fileScore.file.signals}
-                          scope={{ start: 1, end: fileScore.file.end_line }}
-                          file={patchesByPath.get(path)}
-                          label="Whole file signals"
-                          tag="Whole file"
-                          moderateVisible={0}
-                        />
-                      )}
-                      {fileScore.diff && (
-                        <ScopedSignalChips
-                          signals={fileScore.diff.signals}
-                          scope={{ start: 1 }}
-                          file={patchesByPath.get(path)}
-                          label="Change signals"
-                          tag="This change"
-                          moderateVisible={0}
-                        />
-                      )}
-                    </div>
-                  )}
+                  {dots.headerRow(path)}
                 </div>
               );
             }}

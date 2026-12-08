@@ -349,9 +349,6 @@
     "src/components/ChatWindow/workspace/githubReview/threadWritesContext.ts": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/hunkWalk/HunkRead.tsx": {
-      "tsc": 4
-    },
     "src/components/ChatWindow/workspace/hunkWalk/reviewedSteps.property.test.ts": {
       "tsc": 14
     },

@@ -40,32 +40,7 @@ export function ScopedSignalChips({
 
 const SCOPE_TITLES = { block: "Block", function: "Function" } as const;
 
-/**
- * The signal rows of the blocks and functions whose first shown line is
- * `at`, each under that line.
- */
-export function ScopeSignalRows({
-  scopes = [],
-  at,
-  file,
-}: {
-  scopes: readonly ScopeSignals[] | undefined;
-  at: { side: string; lineNumber: number };
-  file: FilePatch | undefined;
-}) {
-  if (at.side !== "additions") return null;
-  return scopes
-    .filter((scope) => scope.anchor === at.lineNumber)
-    .map((scope) => (
-      <ScopeSignalRow
-        key={scope.scope + ":" + scope.start}
-        scope={scope}
-        file={file}
-      />
-    ));
-}
-
-function ScopeSignalRow({
+export function ScopeSignalRow({
   scope,
   file,
 }: {

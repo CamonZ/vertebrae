@@ -412,7 +412,7 @@ it("matches the navigation model across generated jump, fold, refresh and reopen
     { testCases: 60 }
   ));
 
-it("tags header signals with the scope they apply to: the file or its change", () => {
+it("tags header signals with the scope they apply to: the file, behind its dot, or its change", () => {
   const unit = (
     kind: "file" | "diff",
     head: string,
@@ -439,6 +439,9 @@ it("tags header signals with the scope they apply to: the file or its change", (
       <AllChangesView files={files} jumpTarget={null} onOpen={vi.fn()} />
     </ComparisonScores.Provider>
   );
+  fireEvent.click(
+    screen.getByRole("button", { name: "Model’s read of this file" })
+  );
   expect(
     screen.getByRole("group", { name: "Whole file signals" }).firstElementChild
   ).toHaveTextContent(/^Whole file$/);
@@ -447,13 +450,15 @@ it("tags header signals with the scope they apply to: the file or its change", (
   ).toHaveTextContent(/^This change$/);
 });
 
-it("shows a file's fired signals as chips in its header as scores arrive", () => {
+it("gives a file a header dot as its signals arrive, opening them as chips", () => {
   const view = render(
     <AllChangesView files={files} jumpTarget={null} onOpen={vi.fn()} />
   );
+  const dot = () =>
+    screen.queryByRole("button", { name: "Model’s read of this file" });
   const group = () =>
     screen.queryByRole("group", { name: "Whole file signals" });
-  expect(group()).toBeNull();
+  expect(dot()).toBeNull();
   const score = (signals: ComparisonScore["signals"]): ComparisonScore => ({
     kind: "file",
     path: "a.ts",
@@ -492,6 +497,10 @@ it("shows a file's fired signals as chips in its header as scores arrive", () =>
         <AllChangesView files={files} jumpTarget={null} onOpen={vi.fn()} />
       </ComparisonScores.Provider>
     );
+    const shown = dot();
+    expect(shown !== null).toBe(expected.length > 0);
+    if (shown?.getAttribute("aria-expanded") === "false")
+      fireEvent.click(shown);
     const chips = group()?.querySelectorAll("button") ?? [];
     expect(
       Array.from(chips, (chip) => [chip.textContent, chip.dataset.band])
