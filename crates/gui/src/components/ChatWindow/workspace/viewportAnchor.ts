@@ -13,6 +13,7 @@ export interface ViewportAnchor {
  * The topmost line of the diff that is in view in `container`: Pierre's
  * rendered rows are read where they are drawn (rows carry `data-line`; a
  * split diff's old side is `[data-deletions]`, a unified row says its type).
+ * Rows mostly under a file's pinned heading are out of view.
  */
 export function viewportAnchor(
   view: CodeViewHandle<ReviewAnnotation, undefined> | null,
@@ -21,16 +22,22 @@ export function viewportAnchor(
 ): ViewportAnchor | null {
   const items = view?.getInstance()?.getRenderedItems() ?? [];
   if (!container || items.length === 0) return null;
-  const top = container.getBoundingClientRect().top;
+  const viewTop = container.getBoundingClientRect().top;
   let best: { at: number; anchor: ViewportAnchor } | null = null;
   for (const item of items) {
     const root = item.element.shadowRoot;
     if (!root) continue;
+
+    const heading = root.querySelector("[data-diffs-header]");
+    const top = Math.max(
+      viewTop,
+      heading?.getBoundingClientRect().bottom ?? viewTop
+    );
     for (const row of root.querySelectorAll<HTMLElement>(
       "[data-code] [data-content] [data-line]"
     )) {
       const rect = row.getBoundingClientRect();
-      if (rect.bottom <= top || rect.height === 0) continue;
+      if (rect.top + rect.height / 2 <= top || rect.height === 0) continue;
       if (best && rect.top >= best.at) break;
       const line = Number.parseInt(row.getAttribute("data-line") ?? "", 10);
       if (!Number.isFinite(line)) continue;

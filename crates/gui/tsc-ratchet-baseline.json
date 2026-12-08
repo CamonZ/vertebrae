@@ -149,7 +149,7 @@
       "tsc": 4
     },
     "src/components/ChatWindow/WorktreeChanges.hunkWalk.model.test.tsx": {
-      "tsc": 18
+      "tsc": 17
     },
     "src/components/ChatWindow/WorktreeChanges.prAssociation.test.tsx": {
       "tsc": 3
@@ -284,9 +284,6 @@
       "tsc": 3
     },
     "src/components/ChatWindow/workspace/HistoricalDocument.tsx": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/LocalLinesBadge.tsx": {
       "tsc": 1
     },
     "src/components/ChatWindow/workspace/PrAssociationBar.test.tsx": {

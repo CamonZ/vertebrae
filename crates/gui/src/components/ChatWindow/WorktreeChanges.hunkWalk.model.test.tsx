@@ -26,13 +26,15 @@ import { useReviewedStore } from "./workspace/hunkWalk/reviewedSteps";
 
 /*
  * The hunk walk in Changes against a model of the walk: a list of steps
- * (file, range, place), the current one and the reviewed ones. Generated
- * sequences of its keys (⌥↑/↓, ⌥⇧↑/↓, v, from the diff's line cursor or
- * the pane), clicks in the queue, references into the comparison and
- * switches to the line diff and back must leave Changes where the model
- * says: the position and reviewed count, the queue's current and reviewed
- * entries, the step's own diff, the line cursor on the step a move went to,
- * and the keys with that cursor whenever they were with it before.
+ * (file, range, place, top, lines), the current one and the reviewed ones.
+ * Generated sequences of its keys (⌥↑/↓, ⌥⇧↑/↓, v, from the diff's line
+ * cursor or the pane), clicks in the queue, references into the comparison
+ * and switches to the line diff and back must leave Changes where the
+ * model says: the position and reviewed count, the queue's current and
+ * reviewed entries, one diff of every file focused on the step's lines (and
+ * on none outside the walk), a move's jump to the step's top, the line
+ * cursor on the step a move went to, and the keys with that cursor
+ * whenever they were with it before.
  */
 
 vi.mock("@tauri-apps/api/core", () => ({ invoke: vi.fn(), Channel: class {} }));
@@ -64,10 +66,16 @@ vi.mock("../../bindings", () => ({
     worktreeFileExists: vi.fn().mockResolvedValue({ status: "ok", data: true }),
   },
 }));
-// Pierre stand-in: the files it is given, the jump it is asked for, a line
-// cursor host, and the top line in view (where a jump with `keep` put it).
+// Pierre stand-in: the files it is given, the jump it is asked for, the
+// lines it focuses, a line cursor host, and the top line in view (where a
+// jump with `keep` put it).
 vi.mock("./workspace/AllChangesView", () => ({
-  default: ({ files, jumpTarget, viewportRef }: AllChangesViewProps) => {
+  default: ({
+    files,
+    jumpTarget,
+    lineFocus,
+    viewportRef,
+  }: AllChangesViewProps) => {
     if (viewportRef)
       viewportRef.current = () =>
         jumpTarget?.line === undefined
@@ -92,7 +100,12 @@ vi.mock("./workspace/AllChangesView", () => ({
         ))}
         <output aria-label="Jump target">
           {jumpTarget
-            ? `${jumpTarget.path}:${jumpTarget.line ?? ""}:${jumpTarget.side ?? ""}`
+            ? `${jumpTarget.path}:${String(jumpTarget.line ?? "")}:${jumpTarget.side ?? ""}${jumpTarget.keep ? ":keep" : ""}`
+            : ""}
+        </output>
+        <output aria-label="Focused lines">
+          {lineFocus
+            ? `${lineFocus.path} ${lineFocus.lines.map((l) => `${l.side}:${String(l.start)}-${String(l.end)}`).join(" ")}`
             : ""}
         </output>
       </div>
@@ -167,23 +180,54 @@ const changes: Changes = {
   ],
 } as Changes;
 
-/** The walk's steps: file, queue label, place, and text only its diff has. */
+/**
+ * The walk's steps: file, queue label, place (first change), top (first
+ * row), the lines it focuses, and text only its hunk has.
+ */
 const STEPS = [
-  { path: "src/a.ts", range: "L1–2", line: 2, side: "old", text: "+TWO" },
-  { path: "src/a.ts", range: "L10–11", line: 11, side: "old", text: "+ELEVEN" },
+  {
+    path: "src/a.ts",
+    range: "L1–2",
+    line: 2,
+    side: "old",
+    top: "1:new",
+    focus: "additions:1-2 deletions:1-2",
+    text: "+TWO",
+  },
+  {
+    path: "src/a.ts",
+    range: "L10–11",
+    line: 11,
+    side: "old",
+    top: "10:new",
+    focus: "additions:10-11 deletions:10-11",
+    text: "+ELEVEN",
+  },
   {
     path: "src/a.ts",
     range: "L20–22",
     line: 22,
     side: "new",
+    top: "20:new",
+    focus: "additions:20-22 deletions:20-21",
     text: "+twentytwo",
   },
-  { path: "src/b.ts", range: "L5", line: 5, side: "old", text: "+FIVE" },
+  {
+    path: "src/b.ts",
+    range: "L5",
+    line: 5,
+    side: "old",
+    top: "5:old",
+    focus: "additions:5-5 deletions:5-5",
+    text: "+FIVE",
+  },
   {
     path: "src/new.ts",
     range: "L1–6",
     line: 1,
     side: "new",
+    top: "1:new",
+    focus: "additions:1-6",
     text: "+const n1 ",
   },
   {
@@ -191,9 +235,19 @@ const STEPS = [
     range: "L7–12",
     line: 7,
     side: "new",
+    top: "7:new",
+    focus: "additions:7-12",
     text: "+const n7 ",
   },
-  { path: "gone.txt", range: "L1", line: 1, side: "old", text: "-bye" },
+  {
+    path: "gone.txt",
+    range: "L1",
+    line: 1,
+    side: "old",
+    top: "1:old",
+    focus: "deletions:1-1",
+    text: "-bye",
+  },
 ] as const;
 type Step = (typeof STEPS)[number];
 
@@ -214,6 +268,8 @@ interface Model {
   cursor: Step | null;
   /** The step's line cursor has the keys; null where the model doesn't say. */
   focused: boolean | null;
+  /** The diff's jump target; null where the model doesn't say. */
+  jump: string | null;
   filesOpen: boolean;
   nonce: number;
   trace: string[];
@@ -233,11 +289,17 @@ function expectModel(m: Model) {
     `Hunk ${m.index + 1} of ${STEPS.length} · ${m.reviewed.size} reviewed`
   );
   const step = STEPS[m.index];
-  const diff = within(walk).getByLabelText(`Diff for ${step.path}`);
-  expect(diff).toHaveTextContent(step.text);
-  for (const other of STEPS)
-    if (other.path === step.path && other !== step)
-      expect(diff).not.toHaveTextContent(other.text);
+  for (const each of STEPS)
+    expect(
+      within(walk).getByLabelText(`Diff for ${each.path}`)
+    ).toHaveTextContent(each.text);
+  expect(within(walk).getByLabelText("Focused lines")).toHaveTextContent(
+    `${step.path} ${step.focus}`
+  );
+  if (m.jump !== null)
+    expect(within(walk).getByLabelText("Jump target")).toHaveTextContent(
+      m.jump
+    );
   expect(
     within(walk).getByRole("button", { name: /Mark reviewed|Reviewed ✓/ })
   ).toHaveAttribute("aria-pressed", String(m.reviewed.has(m.index)));
@@ -319,9 +381,17 @@ function press(tc: hegel.TestCase, m: Model, init: KeyboardEventInit) {
   fireEvent.keyDown(target, init);
 }
 
-/** The walk went from `from` to the model's step: the cursor went with it. */
+/** Where a move to a step jumps: the step's top, kept at the top of the view. */
+const topOf = (step: Step) => `${step.path}:${step.top}:keep`;
+
+/**
+ * The walk went from `from` to the model's step: the diff jumped to its
+ * top and the cursor went with it.
+ */
 function moved(m: Model, from: number) {
-  if (m.index !== from) m.cursor = STEPS[m.index];
+  if (m.index === from) return;
+  m.cursor = STEPS[m.index];
+  m.jump = topOf(STEPS[m.index]);
 }
 
 const machine: hegel.stateful.StateMachine<Model> = {
@@ -387,6 +457,7 @@ const machine: hegel.stateful.StateMachine<Model> = {
       );
       m.index = target;
       m.cursor = STEPS[target];
+      m.jump = topOf(STEPS[target]);
       await settle(m, "pickInQueue");
     },
     async reference(tc, m) {
@@ -396,9 +467,8 @@ const machine: hegel.stateful.StateMachine<Model> = {
         line: reference.line,
         nonce: ++m.nonce,
       });
-      // Another step's diff replaces the one that had the keys.
-      if (reference.step !== m.index && m.focused) m.focused = false;
       m.index = reference.step;
+      m.jump = `${STEPS[reference.step].path}:${reference.line}:`;
       // References open beside a collapsed explorer.
       m.filesOpen = false;
       await settle(m, "reference");
@@ -419,22 +489,27 @@ const machine: hegel.stateful.StateMachine<Model> = {
         choice.focus();
         fireEvent.click(choice);
       };
+      const jump = screen.getByLabelText("Jump target").textContent;
+      const diff = screen.getByTestId("all-diffs");
       choose("Line diff");
-      // The line diff opens at the step's file and first changed line, with
-      // its line cursor holding the keys.
-      const step = STEPS[m.index];
+      // The line diff is the walk's own diff, where it was, every line at
+      // full strength, with its line cursor holding the keys.
       await waitFor(() => {
         expect(screen.queryByRole("region", { name: "Hunk walk" })).toBeNull();
-        expect(screen.getByLabelText("Jump target")).toHaveTextContent(
-          `${step.path}:${step.line}:${step.side}`
-        );
+        expect(screen.getByTestId("all-diffs")).toBe(diff);
+        expect(screen.getByLabelText("Jump target").textContent).toBe(jump);
+        expect(screen.getByLabelText("Focused lines")).toHaveTextContent(/^$/);
         expect(
           document.activeElement?.closest("[data-diff-cursor-host]")
         ).not.toBeNull();
       });
+      // Back in the walk, the line at the top of the view keeps the step.
       choose("Hunk walk");
       await screen.findByRole("region", { name: "Hunk walk" });
+      expect(screen.getByTestId("all-diffs")).toBe(diff);
       m.focused = true;
+      const [path, line, side] = jump.split(":");
+      m.jump = line ? `${path}:${line}:${side || "new"}:keep` : null;
       await settle(m, "lineDiffAndBack");
     },
   },
@@ -483,6 +558,7 @@ test(
           reviewed: new Set(),
           cursor: null,
           focused: null,
+          jump: null,
           filesOpen: true,
           nonce: 0,
           trace: [],
@@ -648,8 +724,23 @@ test.each(["diff", "hunk"] as const)(
         },
       });
     };
+    const scope = (
+      kind: "block" | "function",
+      heads: ComparisonScore["scores"]["heads"],
+      signals: ComparisonScore["signals"] = []
+    ) =>
+      deliver({
+        path: "src/a.ts",
+        kind,
+        line: 1,
+        end_line: 3,
+        signals,
+        scores: { gguf_sha256: "model", ui_hidden_probes: [], heads },
+      });
     emit("hunk", 10);
     emit("diff", 1, "other");
+    expect(within(walk).queryByLabelText("Model’s hunk read")).toBeNull();
+    scope("function", { aposd_fn: {} });
     expect(within(walk).queryByLabelText("Model’s hunk read")).toBeNull();
     for (const kind of [first, first === "diff" ? "hunk" : "diff"] as const) {
       emit(kind);
@@ -680,28 +771,15 @@ test.each(["diff", "hunk"] as const)(
 
     // The block the step sits in says its kind and area, and a function it
     // touches shows its own signals; the unlikely subject stays out.
-    const scope = (
-      kind: "block" | "function",
-      heads: ComparisonScore["scores"]["heads"],
-      signals: ComparisonScore["signals"] = []
-    ) =>
-      deliver({
-        path: "src/a.ts",
-        kind,
-        line: 1,
-        end_line: 3,
-        signals,
-        scores: { gguf_sha256: "model", ui_hidden_probes: [], heads },
-      });
     scope("block", {
       block_form: { checks: 0.7, wiring: 0.3 },
       block_subject: { storage: 0.4, none: 0.6 },
       block_flags: { generated: 0.9, example: 0.1 },
     });
     scope("function", { aposd_fn: {} });
-    expect(within(walk).getByLabelText("Model’s hunk read")).toHaveTextContent(
-      "Function L1–3no signals"
-    );
+    expect(
+      within(walk).getByLabelText("Model’s hunk read")
+    ).not.toHaveTextContent("Function");
     scope(
       "function",
       { aposd_fn: { s2_4_long_function_grown_over_time: 0.9 } },

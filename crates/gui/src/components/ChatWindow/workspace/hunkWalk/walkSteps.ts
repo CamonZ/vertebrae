@@ -8,6 +8,7 @@ import {
   type HunkRow,
 } from "../../../thread/toolChange/diffLineMapper";
 import { fnv1a64 } from "../../../../utils/fnv1a64";
+import type { LineFocus } from "../lineFocus";
 
 /** A place in a comparison: a file, and a line on one side of it. */
 export type WalkPlace = Pick<SourceLocation, "path" | "line" | "side">;
@@ -30,7 +31,7 @@ interface StepFacts {
   /** Unique in a comparison: the path and where the step starts. */
   id: string;
   path: string;
-  /** The file's change narrowed to this step, for the Changes diff. */
+  /** The file's change narrowed to this step. */
   change: WorktreeChange;
   /** The step's patch rows; empty for a whole file. */
   rows: readonly HunkRow[];
@@ -62,6 +63,34 @@ export function stepLines(
   return lines.length
     ? { start: lines[0], end: lines[lines.length - 1] }
     : null;
+}
+
+/** Where a step's rows start, context included: the place a walk scrolls to. */
+export function stepStart(step: WalkStep): WalkPlace {
+  const first = step.rows.at(0);
+  if (!first) return step.anchor;
+
+  const side: DiffSide = first.newLine === null ? "old" : "new";
+  const line = lineOn(first, side);
+  return line === null
+    ? { path: step.path, side }
+    : { path: step.path, side, line };
+}
+
+/** A step's rows on each side, for the diff to show at full strength. */
+export function stepFocus(step: WalkStep): LineFocus {
+  const sides = [
+    ["new", "additions"],
+    ["old", "deletions"],
+  ] as const;
+
+  return {
+    path: step.path,
+    lines: sides.flatMap(([side, column]) => {
+      const lines = stepLines(step, side);
+      return lines ? [{ side: column, ...lines }] : [];
+    }),
+  };
 }
 
 /** A step's lines for its label (`L12–40`): new lines, else old; null without rows. */

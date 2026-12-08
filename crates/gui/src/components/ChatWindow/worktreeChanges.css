@@ -785,6 +785,12 @@
   --changes-number-strength: 100%;
 }
 
+/* A hunk walk's step at full strength, the code around it faded but
+   readable. Read by the rows in each file's shadow root. */
+.changes-line-focus {
+  --changes-unfocused-opacity: 0.75;
+}
+
 .changes-cursor-overlay {
   position: absolute;
   inset: 0;

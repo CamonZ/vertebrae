@@ -37,7 +37,7 @@ export function useStoryWalk({
   worktreePath: string;
   symbols: (() => Promise<ChangedSymbols>) | undefined;
   place: WalkPlace | null;
-  goTo(place: WalkPlace): void;
+  goTo(step: WalkStep): void;
   scope: ReviewScope;
 }): {
   walk: HunkWalk;
