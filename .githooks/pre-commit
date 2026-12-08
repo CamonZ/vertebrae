@@ -11,16 +11,16 @@ echo "==> Checking Rust code formatting..."
 cargo fmt --check
 
 echo "==> Checking GUI CSS with Biome and Stylelint..."
-(cd crates/gui && npm run lint:css)
+(cd crates/gui && bun run lint:css)
 
 # The gui crate declares vtb/vtb-daemon/vtb-gate/vtb-scorer as Tauri externalBin sidecars;
 # Tauri's build script fails if those files are missing for the host triple.
 # Stage them before any cargo command that compiles the gui crate.
 echo "==> Staging Tauri sidecars..."
-(cd crates/gui && SIDECAR_PROFILE=debug npm run tauri:prepare-sidecars)
+(cd crates/gui && SIDECAR_PROFILE=debug bun run tauri:prepare-sidecars)
 
 echo "==> Testing Tauri sidecar staging..."
-(cd crates/gui && npm run test:sidecars && npm run test:ratchet)
+(cd crates/gui && bun run test:sidecars && bun run test:ratchet)
 
 # Phase 1: Rust checks. Keep coverage isolated so concurrent cargo builds do
 # not pollute the llvm-cov report with unexecuted binaries from other crates.
@@ -35,10 +35,10 @@ cargo llvm-cov --quiet --workspace --exclude gui --exclude acceptance --exclude 
 # developer machines and turn otherwise passing tests into startup timeouts.
 echo "==> Running GUI linting and type checking in parallel..."
 
-(cd crates/gui && npm run lint) &
+(cd crates/gui && bun run lint) &
 LINT_PID=$!
 
-(cd crates/gui && npm run typecheck && npm run typecheck:strict) &
+(cd crates/gui && bun run typecheck && bun run typecheck:strict) &
 TYPECHECK_PID=$!
 
 LINT_EXIT=0
@@ -59,6 +59,6 @@ if [ $LINT_EXIT -ne 0 ] || [ $TYPECHECK_EXIT -ne 0 ]; then
 fi
 
 echo "==> Running GUI tests..."
-(cd crates/gui && npx vitest run --maxWorkers=2)
+(cd crates/gui && bun run test --maxWorkers=2)
 
 echo "All pre-commit checks passed!"

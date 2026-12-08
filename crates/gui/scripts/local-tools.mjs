@@ -1,0 +1,51 @@
+import { spawn } from "node:child_process";
+import { fileURLToPath } from "node:url";
+
+const usingBun = process.env.npm_config_user_agent?.startsWith("bun/");
+
+export function rustDriver() {
+  return process.env.VTB_RUST_DRIVER || (usingBun ? "forge" : "cargo");
+}
+
+if (process.argv[1] === fileURLToPath(import.meta.url)) {
+  const [, , command, ...args] = process.argv;
+  let executable;
+  let commandArgs;
+  const env = { ...process.env };
+
+  if (command === "generate-types") {
+    executable = rustDriver();
+    commandArgs = ["run", "--bin", "generate-types", ...args];
+  } else {
+    executable = "tauri";
+    commandArgs = [command];
+    env.VERTEBRAE_BUNDLE_SIDECARS = "1";
+    if (usingBun) {
+      const prepare = "bun run tauri:prepare-sidecars";
+      const build = { beforeBuildCommand: `${prepare} && bun run build` };
+      if (command === "dev") {
+        const port = process.env.GUI_DEV_PORT || "1420";
+        if (!/^\d+$/.test(port)) throw new Error("GUI_DEV_PORT must be a port number");
+        env.SIDECAR_PROFILE ||= "debug";
+        build.devUrl = `http://localhost:${port}`;
+        build.beforeDevCommand = `${prepare} && bun run vite --port ${port}`;
+      }
+      commandArgs.push("--runner", rustDriver(), "--config", JSON.stringify({ build }));
+    }
+    commandArgs.push(...args);
+  }
+
+  const child = spawn(executable, commandArgs, {
+    cwd: command === "generate-types" ? "src-tauri" : undefined,
+    env,
+    stdio: "inherit",
+  });
+  child.on("error", (error) => {
+    console.error(error.message);
+    process.exitCode = 1;
+  });
+  child.on("exit", (code, signal) => {
+    if (signal) process.kill(process.pid, signal);
+    else process.exitCode = code;
+  });
+}

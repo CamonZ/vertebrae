@@ -18,10 +18,10 @@
     "test:coverage": "vitest run --coverage",
     "test:ui": "vitest --ui",
     "test:mutate": "stryker run",
-    "generate:types": "cd src-tauri && cargo run --bin generate-types",
+    "generate:types": "node scripts/local-tools.mjs generate-types",
     "tauri": "tauri",
-    "tauri:dev": "VERTEBRAE_BUNDLE_SIDECARS=1 tauri dev",
-    "tauri:build": "VERTEBRAE_BUNDLE_SIDECARS=1 tauri build",
+    "tauri:dev": "node scripts/local-tools.mjs dev",
+    "tauri:build": "node scripts/local-tools.mjs build",
     "tauri:prepare-sidecars": "node scripts/prepare-sidecars.mjs",
     "package": "../../scripts/build-package.sh",
     "package:debug": "../../scripts/build-package.sh --debug",
@@ -87,6 +87,7 @@
     "vite": "^6.4.5",
     "vitest": "^4.1.12"
   },
+  "trustedDependencies": ["koffi"],
   "overrides": {
     "mermaid": {
       "katex": "0.18.2"

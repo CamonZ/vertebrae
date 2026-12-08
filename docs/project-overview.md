@@ -43,10 +43,10 @@ vertebrae/
 
 ```bash
 # Build the default Rust workspace members (excludes the GUI and acceptance crates)
-cargo build --quiet
+forge build --quiet
 
 # Build the default Rust workspace members in release mode
-cargo build --release --quiet
+forge build --release --quiet
 
 # Build/package everything in dependency order:
 # vtb, vtb-daemon, vtb-gate, staged Tauri sidecars, then the GUI bundle
@@ -59,11 +59,11 @@ scripts/build-package.sh --debug
 target/debug/vtb <args>
 ```
 
-The root `Cargo.toml` uses `default-members` so bare `cargo build` does not
+The root `Cargo.toml` uses `default-members` so bare `forge build` does not
 compile the Tauri GUI crate. This keeps a clean checkout buildable without
 pre-staged sidecars. Commands that explicitly use `--workspace` still compile
 the GUI crate, but the GUI build script disables Tauri `externalBin` copying for
-non-bundling Cargo builds so Rust tests and linting do not depend on
+non-bundling Rust builds so Rust tests and linting do not depend on
 `crates/gui/src-tauri/binaries/`.
 
 Use `scripts/build-package.sh` when you need a runnable desktop bundle. It

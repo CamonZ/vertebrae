@@ -21,66 +21,83 @@ jobs:
       # Reuse the published Linux GUI environment for the Tauri system packages.
       # Update the digest when changing the system dependency baseline.
       image: ghcr.io/camonz/vtb-acceptance-gui@sha256:ef33ca07e2cc413d5912c9a18dd7efc2c039aff9683fe70af81b03eef2ca3ef8
+    env:
+      FORGE_HOME: /home/podmantest/.forge
+      FORGE_NATIVE_CACHE: '1'
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust 1.97.0
-        uses: dtolnay/rust-toolchain@1.97.0
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: rustfmt, clippy, llvm-tools-preview
 
-      - name: Install Node.js
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
-          cache: npm
-          cache-dependency-path: crates/gui/package-lock.json
+      - name: Install runner dependencies
+        run: apt-get update -qq && apt-get install -y --no-install-recommends build-essential cmake libclang-dev zstd
 
-      - name: Restore Rust checks cache
+      - name: Restore Cargo downloads and Forge objects
         id: rust-checks-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             /usr/local/cargo/registry
             /usr/local/cargo/git
-            target/debug/deps
-            target/debug/build
-            target/debug/.fingerprint
-          key: rust-checks-v2-${{ runner.arch }}-ef33ca07-${{ hashFiles('rust-toolchain.toml', '.cargo/config*') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          # Pull requests that change Cargo.lock fall back to the newest cache
-          # for the same toolchain. Master only reuses an exact lockfile match,
-          # so the caches it saves never accumulate stale dependency artifacts.
+            /home/podmantest/.forge/store
+            /home/podmantest/.forge/native-cache
+          key: rust-forge-store-v1-${{ runner.arch }}-ef33ca07-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          # Forge validates compilation inputs on each hit, including after a lockfile change.
           restore-keys: |
-            rust-checks-v2-${{ runner.arch }}-ef33ca07-${{ hashFiles('rust-toolchain.toml', '.cargo/config*') }}-${{ hashFiles('Cargo.lock') }}-
-            ${{ github.event_name == 'pull_request' && format('rust-checks-v2-{0}-ef33ca07-{1}-', runner.arch, hashFiles('rust-toolchain.toml', '.cargo/config*')) || '' }}
-
-      # The pinned GUI runner predates the in-process llama.cpp dependency.
-      - name: Install native scoring build dependencies
-        run: apt-get update -qq && apt-get install -y --no-install-recommends build-essential cmake libclang-dev
+            rust-forge-store-v1-${{ runner.arch }}-ef33ca07-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-
+            rust-forge-store-v1-${{ runner.arch }}-ef33ca07-${{ hashFiles('rust-toolchain.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-
 
       - name: Allow the unprivileged build user to write build outputs
-        run: chown -R podmantest:podmantest "$GITHUB_WORKSPACE" "$CARGO_HOME"
+        run: |
+          mkdir -p "$FORGE_HOME"
+          chown -R podmantest:podmantest "$GITHUB_WORKSPACE" "$CARGO_HOME" "${RUSTUP_HOME:-$HOME/.rustup}" "$FORGE_HOME"
 
-      - name: Stage Tauri sidecars
+      - name: Install Forge as the build user
         run: |
           runuser --preserve-environment -u podmantest -- env HOME=/home/podmantest \
-            SIDECAR_PROFILE=debug npm --prefix crates/gui run tauri:prepare-sidecars
+            scripts/install-forge.sh
+          echo "$FORGE_HOME/bin" >> "$GITHUB_PATH"
 
       - name: Run Rust checks
         run: |
           runuser --preserve-environment -u podmantest -- env HOME=/home/podmantest \
             scripts/validate.sh rust-checks
 
-      - name: Save Rust checks cache on master
+      - name: Record Forge cache use
+        if: always() && steps.rust-checks-cache.outcome == 'success'
+        env:
+          RESTORED_KEY: ${{ steps.rust-checks-cache.outputs.cache-matched-key }}
+        run: |
+          {
+            echo '### Rust checks cache'
+            printf 'Restored key: %s\n' "${RESTORED_KEY:-none}"
+            if [ -x "$FORGE_HOME/bin/forge" ]; then
+              echo
+              echo '```text'
+              runuser --preserve-environment -u podmantest -- env HOME=/home/podmantest \
+                "$FORGE_HOME/bin/forge" store status
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prune Forge cache on master
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.rust-checks-cache.outputs.cache-hit != 'true'
+        run: |
+          runuser --preserve-environment -u podmantest -- env HOME=/home/podmantest \
+            forge store gc --max-size 2G
+
+      - name: Save Cargo downloads and Forge objects on master
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.rust-checks-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: |
             /usr/local/cargo/registry
             /usr/local/cargo/git
-            target/debug/deps
-            target/debug/build
-            target/debug/.fingerprint
+            /home/podmantest/.forge/store
+            /home/podmantest/.forge/native-cache
           key: ${{ steps.rust-checks-cache.outputs.cache-primary-key }}
 
   rust-coverage:
@@ -89,18 +106,54 @@ jobs:
     steps:
       - uses: actions/checkout@v4
 
-      - name: Install Rust 1.97.0
-        uses: dtolnay/rust-toolchain@1.97.0
+      - name: Install Rust 1.99.1
+        uses: dtolnay/rust-toolchain@1.99.1
         with:
           components: llvm-tools-preview
 
       - name: Install cargo-llvm-cov
         uses: taiki-e/install-action@cargo-llvm-cov
 
-      # No build cache: restoring instrumented dependency artifacts took longer
-      # than rebuilding them, and workspace crates always rebuild.
+      - name: Set up native compiler cache
+        run: |
+          if ! command -v ccache >/dev/null; then
+            sudo apt-get update -qq
+            sudo apt-get install -y --no-install-recommends ccache
+          fi
+          {
+            echo "CCACHE_DIR=$RUNNER_TEMP/llvm-cov-ccache"
+            echo 'CCACHE_MAXSIZE=500M'
+            echo 'CCACHE_COMPILERCHECK=content'
+            echo 'CMAKE_C_COMPILER_LAUNCHER=ccache'
+            echo 'CMAKE_CXX_COMPILER_LAUNCHER=ccache'
+          } >> "$GITHUB_ENV"
+
+      - name: Restore native coverage build cache
+        id: coverage-native-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: ${{ runner.temp }}/llvm-cov-ccache
+          key: coverage-ccache-v1-ubuntu24.04-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          restore-keys: |
+            coverage-ccache-v1-ubuntu24.04-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
+            coverage-ccache-v1-ubuntu24.04-${{ runner.arch }}-
+
+      # Instrumented Rust output is rebuilt. ccache only reuses native C/C++ objects.
       - name: Run instrumented tests and require 75% line coverage
-        run: scripts/validate.sh rust-coverage
+        run: |
+          ccache --zero-stats
+          scripts/validate.sh rust-coverage
+
+      - name: Record native coverage cache use
+        if: always() && steps.coverage-native-cache.outcome == 'success'
+        run: ccache --show-stats >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save native coverage build cache on master
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.coverage-native-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: ${{ runner.temp }}/llvm-cov-ccache
+          key: ${{ steps.coverage-native-cache.outputs.cache-primary-key }}
 
   gui-static:
     name: GUI static checks
@@ -110,11 +163,16 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
-          cache-dependency-path: crates/gui/package-lock.json
-      - run: npm ci
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ci-bun-1.4.2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/gui/bun.lock') }}
+      - run: bun install --frozen-lockfile
         working-directory: crates/gui
-      - run: npm run test:sidecars && npm run test:cascade && npm run test:ratchet && npm run lint && npm run lint:css && npm run typecheck && npm run typecheck:strict
+      - run: bun run test:sidecars && bun run test:cascade && bun run test:ratchet && bun run lint && bun run lint:css && bun run typecheck && bun run typecheck:strict
         working-directory: crates/gui
       - name: Test acceptance orchestration contracts
         run: python3 -m unittest discover -s scripts/tests -p 'test_acceptance*.py'
@@ -131,12 +189,17 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-          cache: npm
-          cache-dependency-path: crates/gui/package-lock.json
-      - run: npm ci
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.2
+      - uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: ci-bun-1.4.2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/gui/bun.lock') }}
+      - run: bun install --frozen-lockfile
         working-directory: crates/gui
       - name: Run GUI test shard
-        run: npx vitest run --shard=${{ matrix.shard }}/4 --maxWorkers=2
+        run: bun run test --shard=${{ matrix.shard }}/4 --maxWorkers=2
         working-directory: crates/gui
 
   ci:

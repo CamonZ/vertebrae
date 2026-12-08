@@ -4,6 +4,8 @@ set -euo pipefail
 repo_root=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 cd "$repo_root"
 
+rust_driver=${VTB_RUST_DRIVER:-forge}
+
 usage() {
   cat <<'EOF'
 Usage: scripts/validate.sh [rust|gui|full]
@@ -19,12 +21,12 @@ EOF
 run_rust_checks() {
   cargo fmt --check
   echo "==> Clippy"
-  time cargo clippy --locked --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
+  time "$rust_driver" clippy --locked --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
   python3 scripts/check-rust-guidelines.py
   # The GUI crate is outside coverage; its lib tests, including the Hegel
   # property tests, run here in one invocation so the crate builds once.
   echo "==> GUI Rust tests"
-  time cargo test --locked -p gui --lib
+  time "$rust_driver" test --locked -p gui --lib
 }
 
 run_rust_coverage() {
@@ -37,16 +39,16 @@ run_rust() {
 }
 
 run_gui() {
-  (cd crates/gui && SIDECAR_PROFILE=debug npm run tauri:prepare-sidecars)
-  (cd crates/gui && npm run test:sidecars)
-  (cd crates/gui && npm run test:cascade)
-  (cd crates/gui && npm run test:font-size)
-  (cd crates/gui && npm run test:ratchet)
-  (cd crates/gui && npm run lint)
-  (cd crates/gui && npm run lint:css)
-  (cd crates/gui && npm run typecheck)
-  (cd crates/gui && npm run typecheck:strict)
-  (cd crates/gui && npm test)
+  (cd crates/gui && SIDECAR_PROFILE=debug bun run tauri:prepare-sidecars)
+  (cd crates/gui && bun run test:sidecars)
+  (cd crates/gui && bun run test:cascade)
+  (cd crates/gui && bun run test:font-size)
+  (cd crates/gui && bun run test:ratchet)
+  (cd crates/gui && bun run lint)
+  (cd crates/gui && bun run lint:css)
+  (cd crates/gui && bun run typecheck)
+  (cd crates/gui && bun run typecheck:strict)
+  (cd crates/gui && bun run test)
 }
 
 mode=${1:-full}

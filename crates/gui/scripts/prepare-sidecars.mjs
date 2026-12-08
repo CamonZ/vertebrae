@@ -12,10 +12,10 @@
 // stage debug binaries instead — used by the GUI acceptance Docker build,
 // which compiles everything in debug for speed.
 //
-// Idempotency: if the staged profile marker matches and the staged copies are
+// Idempotency: if the staged profile and Rust driver match and the copies are
 // at least as new as the source binaries in `target/<profile>/`, the script
 // skips the rebuild and copy. That keeps `tauri:dev` fast for engineers who
-// run it manually while still forcing a restage when switching debug/release.
+// run it manually while still forcing a restage when switching profiles or drivers.
 
 import { spawnSync } from "node:child_process";
 import {
@@ -31,6 +31,7 @@ import {
 } from "node:fs";
 import { dirname, join, resolve } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
+import { rustDriver } from "./local-tools.mjs";
 
 const SUPPORTED_TARGETS = new Set([
   "aarch64-apple-darwin",
@@ -122,16 +123,19 @@ function profileMarkerPath(target, dir = stagingDir) {
   return join(dir, `.sidecar-profile-${target}`);
 }
 
-function stagedProfileMatches(profile, target, dir = stagingDir) {
+function stagedProfileMatches(profile, target, dir = stagingDir, driver = "cargo") {
   const marker = profileMarkerPath(target, dir);
-  return existsSync(marker) && readFileSync(marker, "utf8").trim() === profile;
+  if (!existsSync(marker)) return false;
+  const lines = readFileSync(marker, "utf8").trim().split("\n");
+  // Older markers and prebuilt Cargo sidecars record only the profile.
+  return lines.length <= 2 && lines[0] === profile && (lines[1] ?? "cargo") === driver;
 }
 
 function needsRebuild(profile, target, suffix, dirs = {}) {
   const sourceRoot = dirs.workspaceRoot ?? workspaceRoot;
   const stagedDir = dirs.stagingDir ?? stagingDir;
 
-  if (!stagedProfileMatches(profile, target, stagedDir)) {
+  if (!stagedProfileMatches(profile, target, stagedDir, dirs.driver)) {
     return true;
   }
 
@@ -190,7 +194,7 @@ function cleanStaleSidecars(target, dir = stagingDir) {
   }
 }
 
-function runCargoBuild(profile) {
+function buildSidecars(profile, driver) {
   const args = [
     "build",
     "-p",
@@ -205,20 +209,20 @@ function runCargoBuild(profile) {
   if (profile === "release") {
     args.splice(1, 0, "--release");
   }
-  console.log(`[prepare-sidecars] cargo ${args.join(" ")}`);
-  const result = spawnSync("cargo", args, {
+  console.log(`[prepare-sidecars] ${driver} ${args.join(" ")}`);
+  const result = spawnSync(driver, args, {
     cwd: workspaceRoot,
     stdio: "inherit",
   });
   if (result.error) {
-    throw new Error(`failed to run cargo build: ${result.error.message}`);
+    throw new Error(`failed to run ${driver} build: ${result.error.message}`);
   }
   if (result.status !== 0) {
-    throw new Error(`cargo build failed with status ${result.status}`);
+    throw new Error(`${driver} build failed with status ${result.status}`);
   }
 }
 
-function stageBinaries(profile, target, suffix) {
+function stageBinaries(profile, target, suffix, driver) {
   mkdirSync(stagingDir, { recursive: true });
   for (const { binName } of BINARIES) {
     const src = sourcePath(profile, binName, suffix);
@@ -226,13 +230,13 @@ function stageBinaries(profile, target, suffix) {
     if (!existsSync(src)) {
       throw new Error(
         `expected built binary not found: ${src}. ` +
-          "cargo build must produce vtb, vtb-daemon, vtb-gate, and vtb-scorer.",
+          "the build must produce vtb, vtb-daemon, vtb-gate, and vtb-scorer.",
       );
     }
     copyFileSync(src, dst);
     console.log(`[prepare-sidecars] staged ${src} -> ${dst}`);
   }
-  writeFileSync(profileMarkerPath(target), `${profile}\n`);
+  writeFileSync(profileMarkerPath(target), `${profile}\n${driver}\n`);
 }
 
 // CI builds all three components once before Tauri. An explicit prebuilt
@@ -279,9 +283,10 @@ function main() {
     return;
   }
 
+  const driver = rustDriver();
   if (
     stagedBinariesPresent(target, suffix) &&
-    !needsRebuild(profile, target, suffix)
+    !needsRebuild(profile, target, suffix, { driver })
   ) {
     console.log(
       `[prepare-sidecars] ${profile} sidecars for ${target} are up to date; skipping rebuild`,
@@ -289,8 +294,8 @@ function main() {
     return;
   }
 
-  runCargoBuild(profile);
-  stageBinaries(profile, target, suffix);
+  buildSidecars(profile, driver);
+  stageBinaries(profile, target, suffix, driver);
   console.log(`[prepare-sidecars] done for ${target} (${profile})`);
 }
 

@@ -143,7 +143,7 @@ Provisioned.
   token: configured in the app config (not printed)
   app config now points at $SACRUM_URL
 
-  - Launch the GUI (cd crates/gui && npm run tauri:dev) and create your project
+  - Launch the GUI (cd crates/gui && bun run tauri:dev) and create your project
     via the first-run wizard, or run 'vtb init' inside a repo.
   - Restore your previous config later: scripts/dev-backend.sh restore
 EOF

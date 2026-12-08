@@ -204,10 +204,8 @@ fn heads(dir: &Path) -> Result<Heads> {
                 t.shape() == shape && t.dtype() == Dtype::F32,
                 "invalid {name}.{suffix} dimensions or dtype"
             );
-            Ok(t.data()
-                .chunks_exact(4)
-                .map(|b| f32::from_le_bytes([b[0], b[1], b[2], b[3]]))
-                .collect())
+            let (values, _) = t.data().as_chunks::<4>();
+            Ok(values.iter().copied().map(f32::from_le_bytes).collect())
         };
         heads.push(LinearHead {
             head,

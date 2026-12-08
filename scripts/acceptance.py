@@ -405,9 +405,11 @@ def build_runtime(suite, env, output):
         mounts.extend(["-v", f"{node_volume}:/app/crates/gui/node_modules"])
 
     build_container = f"{env['COMPOSE_PROJECT_NAME']}-build"
+    build_tools = ["-e", "VTB_RUST_DRIVER=forge"] if env.get("VTB_RUST_DRIVER") == "forge" else []
     container = ["docker", "run", "--rm", "--name", build_container, "--entrypoint", "/bin/bash", "-w", "/app",
                  "-e", "CARGO_HOME=/cargo", "-e", "npm_config_cache=/npm-cache",
-                 *mounts, env[image_env(suite)]]
+                 *build_tools, *mounts, env[image_env(suite)]]
+
     status = prepare_images([suite], env, output)
 
     try:
