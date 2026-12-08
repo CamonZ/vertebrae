@@ -457,6 +457,7 @@ beforeEach(() => {
   }));
 });
 afterEach(() => {
+  vi.useRealTimers();
   model.ready = false;
   useChatSideColumnStore.getState().forget();
   useDocumentStore.setState({ workspaces: {} });
@@ -585,61 +586,67 @@ test.each(["diff", "hunk"] as const)(
     button.focus();
     const channel = vi.mocked(commands.startComparisonScoring).mock
       .lastCall![3];
+    vi.useFakeTimers({
+      toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
+    });
+    const deliver = (score: ComparisonScore) =>
+      act(() => {
+        channel.onmessage(score);
+        vi.advanceTimersToNextFrame();
+      });
     const emit = (
       kind: ComparisonScore["kind"],
       line = 1,
       path = "src/a.ts",
       importance = "medium"
     ) => {
-      act(() =>
-        channel.onmessage({
-          path,
-          // A hunk unit is named by its walk step.
-          ...(kind === "hunk"
-            ? { kind, hunk: `${path}#${line}:${line}` }
-            : { kind }),
-          line,
-          end_line: line,
-          // The scorer reads its signals from these heads; see code-scoring.
-          signals:
+      deliver({
+        path,
+        // A hunk unit is named by its walk step.
+        ...(kind === "hunk"
+          ? { kind, hunk: `${path}#${line}:${line}` }
+          : { kind }),
+        line,
+        end_line: line,
+        // The scorer reads its signals from these heads; see code-scoring.
+        signals:
+          kind === "diff"
+            ? [
+                {
+                  head: "aposd_diff",
+                  probe: "s2_4_diff_adds_special_case",
+                  confidence: 0.5,
+                  band: "moderate",
+                },
+              ]
+            : [],
+        scores: {
+          gguf_sha256: "model",
+          ui_hidden_probes: ["hidden"],
+          heads:
             kind === "diff"
-              ? [
-                  {
-                    head: "aposd_diff",
-                    probe: "s2_4_diff_adds_special_case",
-                    confidence: 0.5,
-                    band: "moderate",
+              ? {
+                  aposd_diff: {
+                    hidden: 1,
+                    s2_4_diff_adds_special_case: 0.5,
+                    weak: 0.499,
                   },
-                ]
-              : [],
-          scores: {
-            gguf_sha256: "model",
-            ui_hidden_probes: ["hidden"],
-            heads:
-              kind === "diff"
-                ? {
-                    aposd_diff: {
-                      hidden: 1,
-                      s2_4_diff_adds_special_case: 0.5,
-                      weak: 0.499,
-                    },
-                  }
-                : {
-                    hunk_doing: {
-                      behaviour_change: 0.1,
-                      fix: 0.3,
-                      new_behaviour: 0.6,
-                    },
-                    hunk_importance: {
-                      low: 0.05,
-                      medium: 0.05,
-                      high: 0.05,
-                      [importance]: 0.9,
-                    },
+                }
+              : {
+                  hunk_doing: {
+                    behaviour_change: 0.1,
+                    fix: 0.3,
+                    new_behaviour: 0.6,
                   },
-          },
-        })
-      );
+                  hunk_importance: {
+                    low: 0.05,
+                    medium: 0.05,
+                    high: 0.05,
+                    [importance]: 0.9,
+                  },
+                },
+        },
+      });
     };
     emit("hunk", 10);
     emit("diff", 1, "other");
@@ -678,16 +685,14 @@ test.each(["diff", "hunk"] as const)(
       heads: ComparisonScore["scores"]["heads"],
       signals: ComparisonScore["signals"] = []
     ) =>
-      act(() =>
-        channel.onmessage({
-          path: "src/a.ts",
-          kind,
-          line: 1,
-          end_line: 3,
-          signals,
-          scores: { gguf_sha256: "model", ui_hidden_probes: [], heads },
-        })
-      );
+      deliver({
+        path: "src/a.ts",
+        kind,
+        line: 1,
+        end_line: 3,
+        signals,
+        scores: { gguf_sha256: "model", ui_hidden_probes: [], heads },
+      });
     scope("block", {
       block_form: { checks: 0.7, wiring: 0.3 },
       block_subject: { storage: 0.4, none: 0.6 },
