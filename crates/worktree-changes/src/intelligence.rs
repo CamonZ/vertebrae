@@ -10,8 +10,8 @@
 //! recent, a working copy's for [`LISTING_TTL`] (a file created within
 //! that time may be missed until it expires; reads are always live).
 
-use super::worktree_delta::git::{self, GitError};
-use super::worktree_files::{self, FilesError};
+use crate::files::{self as worktree_files, FilesError};
+use crate::git::{self, GitError};
 use std::collections::VecDeque;
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -73,7 +73,7 @@ pub enum CodeIntelligenceError {
 }
 
 impl CodeIntelligenceError {
-    pub(super) fn files(error: impl std::fmt::Display) -> Self {
+    pub fn files(error: impl std::fmt::Display) -> Self {
         Self::Files {
             message: error.to_string(),
         }
@@ -83,12 +83,12 @@ impl CodeIntelligenceError {
 static EMBEDDED: LazyLock<EmbeddedProvider> = LazyLock::new(EmbeddedProvider::new);
 
 /// The budget of one request; the command's timeout adds a margin to it.
-pub(crate) fn budget() -> Budget {
+pub fn budget() -> Budget {
     Budget::default()
 }
 
 /// Answers one request. Blocks for about the budget's time at most.
-pub(crate) fn answer(
+pub fn answer(
     worktree: &Path,
     snapshot: &IntelligenceSnapshot,
     request: &IntelligenceRequest,
@@ -122,11 +122,11 @@ fn answer_with(
     provided.map_err(|error| CodeIntelligenceError::Provider { error })
 }
 
-pub(crate) fn embedded() -> &'static EmbeddedProvider {
+pub fn embedded() -> &'static EmbeddedProvider {
     &EMBEDDED
 }
 
-pub(crate) fn open_snapshot(
+pub fn open_snapshot(
     worktree: &Path,
     snapshot: &IntelligenceSnapshot,
 ) -> Result<Box<dyn Snapshot>, CodeIntelligenceError> {
@@ -143,7 +143,7 @@ pub(crate) fn open_snapshot(
 /// Runs `work` on a blocking worker under one of `permits`, waiting at
 /// most `limit`. The worker holds its permit until it returns, so work
 /// that outlives the wait still counts against the bound.
-pub(crate) async fn bounded<T: Send + 'static>(
+pub async fn bounded<T: Send + 'static>(
     permits: &'static tokio::sync::Semaphore,
     limit: Duration,
     work: impl FnOnce() -> Result<T, CodeIntelligenceError> + Send + 'static,
@@ -353,11 +353,11 @@ impl CommitTree {
 mod tests {
     use super::*;
     use std::fs;
-    use std::process::Command;
+
     use vertebrae_syntax::intelligence::Resolution;
 
     fn git(dir: &Path, args: &[&str]) {
-        let status = Command::new("git")
+        let status = crate::fixture_git()
             .args(args)
             .current_dir(dir)
             .env("GIT_AUTHOR_NAME", "t")

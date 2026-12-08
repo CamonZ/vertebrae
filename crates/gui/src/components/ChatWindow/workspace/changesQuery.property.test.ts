@@ -191,7 +191,7 @@ test("the left-out local work is described exactly when there is some", () =>
     { testCases: 100 }
   ));
 
-test("only the linked ticket's published comparison is eligible for score persistence", () => {
+test("scores go to the linked ticket, naming the PR only for its published snapshot", () => {
   const pr = {
     repo: "owner/repo",
     number: 7,
@@ -207,9 +207,11 @@ test("only the linked ticket's published comparison is eligible for score persis
     merge_base: true,
   };
   expect(scoreTargetFor(query, snapshot, "ticket")).toEqual({
+    kind: "pull_request",
     ticket_id: "ticket",
     pr: { owner: "owner", repo: "repo", number: 7 },
   });
+  const unnamed = { kind: "ticket", ticket_id: "ticket" };
   for (const mismatch of [
     { working_tree: true },
     { selected_base_commit: "old" },
@@ -217,9 +219,9 @@ test("only the linked ticket's published comparison is eligible for score persis
   ]) {
     expect(
       scoreTargetFor(query, { ...snapshot, ...mismatch }, "ticket")
-    ).toBeNull();
+    ).toEqual(unnamed);
   }
-  expect(scoreTargetFor(null, snapshot, "ticket")).toBeNull();
-  expect(scoreTargetFor(query, null, "ticket")).toBeNull();
+  expect(scoreTargetFor(null, snapshot, "ticket")).toEqual(unnamed);
+  expect(scoreTargetFor(query, null, "ticket")).toEqual(unnamed);
   expect(scoreTargetFor(query, snapshot, null)).toBeNull();
 });

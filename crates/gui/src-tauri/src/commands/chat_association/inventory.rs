@@ -168,7 +168,7 @@ fn project_worktrees(
 }
 
 pub(super) fn main_chat_worktree(root: &str) -> Option<AssociationWorktree> {
-    use crate::local_chat::worktree_delta::git;
+    use vertebrae_worktree_changes::git;
 
     let root = std::fs::canonicalize(root).ok()?;
     if let Ok(repo) = git::repository(&root) {

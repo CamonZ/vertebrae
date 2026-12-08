@@ -53,7 +53,7 @@ vi.mock("../../bindings", () => ({
       .fn()
       .mockResolvedValue({ status: "ok", data: null }),
     loadWorktreeChanges: vi.fn(),
-    splitCodeBlocks: vi.fn(),
+    walkPieces: vi.fn(),
     listComparisonChoices: vi
       .fn()
       .mockResolvedValue({ status: "ok", data: [] }),
@@ -101,7 +101,7 @@ vi.mock("./workspace/AllChangesView", () => ({
 }));
 
 const load = vi.mocked(commands.loadWorktreeChanges);
-const split = vi.mocked(commands.splitCodeBlocks);
+const split = vi.mocked(commands.walkPieces);
 
 function change(
   path: string,
@@ -449,7 +449,7 @@ beforeEach(() => {
     data: files.map((file) =>
       file.path === "src/new.ts"
         ? [
-            { start: 1, end: 5 },
+            { start: 1, end: 6 },
             { start: 7, end: 12 },
           ]
         : null
@@ -531,7 +531,7 @@ test(
   DEADLINE_MS + 30_000
 );
 
-test("new files are cut once per text, not on every refresh", async () => {
+test("new files are cut once per patch, not on every refresh", async () => {
   const view = render(
     <WorktreeChanges sessionId="chat" worktreePath="/worktree" />
   );
@@ -544,7 +544,7 @@ test("new files are cut once per text, not on every refresh", async () => {
   expect(split.mock.calls[0][0]).toEqual([
     {
       path: "src/new.ts",
-      source: NEW_LINES.map((line) => line.slice(1)).join("\n"),
+      patch: changes.files.find((file) => file.path === "src/new.ts")!.patch,
     },
   ]);
   // Back to the line diff and into the walk again: the cut is kept.
@@ -584,7 +584,7 @@ test.each(["diff", "hunk"] as const)(
     const button = within(walk).getByRole("button", { name: /Mark reviewed/ });
     button.focus();
     const channel = vi.mocked(commands.startComparisonScoring).mock
-      .lastCall![4];
+      .lastCall![3];
     const emit = (
       kind: ComparisonScore["kind"],
       line = 1,
@@ -594,7 +594,10 @@ test.each(["diff", "hunk"] as const)(
       act(() =>
         channel.onmessage({
           path,
-          kind,
+          // A hunk unit is named by its walk step.
+          ...(kind === "hunk"
+            ? { kind, hunk: `${path}#${line}:${line}` }
+            : { kind }),
           line,
           end_line: line,
           // The scorer reads its signals from these heads; see code-scoring.

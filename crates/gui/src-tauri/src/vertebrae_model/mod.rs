@@ -23,14 +23,13 @@
 
 mod fetch;
 mod files;
-mod pinned;
 
 use std::future::Future;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
-use serde::{Deserialize, Serialize};
+use serde::Serialize;
 use tauri::{AppHandle, State as TauriState};
 use tauri_specta::Event;
 use tokio::sync::Mutex;
@@ -39,7 +38,7 @@ use tokio_util::sync::CancellationToken;
 use url::Url;
 
 use crate::commands::CommandError;
-use pinned::ModelFile;
+use vertebrae_code_scoring::pinned::{self, Location, ModelFile};
 
 /// Everything that can go wrong with the model, worded for the section.
 #[derive(Debug, thiserror::Error)]
@@ -81,14 +80,6 @@ impl From<ModelError> for CommandError {
             message: error.to_string(),
         }
     }
-}
-
-pub(crate) fn scoring_sha() -> &'static str {
-    pinned::FILES
-        .iter()
-        .find(|f| f.name.ends_with(".gguf"))
-        .expect("pinned scoring backbone")
-        .sha256
 }
 
 fn gigabytes(bytes: u64) -> String {
@@ -183,12 +174,6 @@ impl Model {
     }
 }
 
-/// The machine-local choice of folder, kept beside the download cache.
-#[derive(Debug, Default, Serialize, Deserialize)]
-struct Location {
-    local_path: Option<PathBuf>,
-}
-
 type Publish = Box<dyn Fn(VertebraeModelSnapshot) + Send + Sync>;
 type FreeSpace = Box<dyn Fn(&Path) -> io::Result<u64> + Send + Sync>;
 
@@ -217,10 +202,9 @@ struct Inner {
 
 impl VertebraeModel {
     pub fn for_app(app: AppHandle) -> Result<Self, String> {
-        let root = vertebrae_installer::data_dir()
-            .map_err(|error| error.to_string())?
-            .join("models")
-            .join("vertebrae");
+        let root = pinned::models_root(
+            &vertebrae_installer::data_dir().map_err(|error| error.to_string())?,
+        );
         let origin = Url::parse(pinned::HUGGING_FACE).map_err(|error| error.to_string())?;
         Self::new(Config {
             root,
@@ -239,9 +223,9 @@ impl VertebraeModel {
 
     /// Starts by checking what is already on disk.
     pub(crate) fn new(config: Config) -> Result<Self, ModelError> {
-        let location = read_location(&config.root);
+        let location = pinned::read_location(&config.root);
         let inner = Arc::new(Inner {
-            cache: config.root.join(pinned::COMMIT),
+            cache: pinned::download_cache(&config.root),
             client: fetch::client()?,
             config,
             model: Mutex::new(Model {
@@ -465,9 +449,7 @@ impl Inner {
                 Ok(()) => State::Ready(VertebraeModelSource::LocalPath),
                 Err(problem) => State::Failed(problem.to_string()),
             },
-            None if files::cache_is_complete(&cache, files) => {
-                State::Ready(VertebraeModelSource::Download)
-            }
+            None if pinned::complete(&cache, files) => State::Ready(VertebraeModelSource::Download),
             None => State::NotDownloaded,
         })
         .await
@@ -512,19 +494,8 @@ impl Inner {
     }
 }
 
-fn location_file(root: &Path) -> PathBuf {
-    root.join("location.json")
-}
-
-fn read_location(root: &Path) -> Location {
-    std::fs::read(location_file(root))
-        .ok()
-        .and_then(|bytes| serde_json::from_slice(&bytes).ok())
-        .unwrap_or_default()
-}
-
 fn write_location(root: &Path, local_path: Option<&Path>) -> io::Result<()> {
-    let file = location_file(root);
+    let file = pinned::location_file(root);
     let Some(local_path) = local_path else {
         return crate::private_file::remove(&file);
     };
@@ -886,7 +857,7 @@ mod tests {
                         VertebraeModelStatus::NotDownloaded | VertebraeModelStatus::Failed { .. },
                         None,
                     ) => {
-                        assert!(!files::cache_is_complete(&h.cache(), fixture_files()));
+                        assert!(!pinned::complete(&h.cache(), fixture_files()));
                     }
                     (other, _) => panic!("unsettled {other:?}"),
                 }

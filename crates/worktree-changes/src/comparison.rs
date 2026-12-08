@@ -1,9 +1,7 @@
 //! On-demand worktree comparisons using the shared libgit2 observation engine.
 
-use super::worktree_delta::{
-    git::{self, GitError, Limits, MarkerReason, Side},
-    patch, FileStatus,
-};
+use crate::git::{self, GitError, Limits, MarkerReason, Side};
+use crate::patch::{self, FileStatus};
 use std::{collections::BTreeMap, path::Path};
 
 const FILE_LIMIT: usize = 512 * 1024;
@@ -44,7 +42,7 @@ pub struct ComparisonSnapshot {
     pub merge_base: bool,
 }
 
-#[derive(Default, serde::Serialize, specta::Type)]
+#[derive(Default, serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct DiffTotals {
     pub additions: u32,
     pub deletions: u32,
@@ -86,7 +84,7 @@ pub fn choices(root: &Path) -> Result<Vec<ComparisonChoice>, GitError> {
     Ok(choices)
 }
 
-pub(crate) fn resolve_commit(root: &Path, reference: &str) -> Result<String, GitError> {
+pub fn resolve_commit(root: &Path, reference: &str) -> Result<String, GitError> {
     let repo = git::repository(root)?;
     let object = repo.revparse_single(reference)?;
     let commit = object.peel_to_commit()?;
@@ -129,14 +127,14 @@ pub struct WorktreeChanges {
     pub totals: DiffTotals,
 }
 
-#[derive(serde::Serialize, specta::Type)]
+#[derive(serde::Serialize, serde::Deserialize, specta::Type)]
 pub struct WorktreeChange {
     pub path: String,
     pub old_path: Option<String>,
-    pub(crate) status: FileStatus,
+    pub status: FileStatus,
     pub patch: String,
     pub totals: DiffTotals,
-    pub(crate) marker: Option<MarkerReason>,
+    pub marker: Option<MarkerReason>,
 }
 
 fn default_base_candidates(repo: &git2::Repository) -> Result<Vec<String>, GitError> {
@@ -151,7 +149,7 @@ fn default_base_candidates(repo: &git2::Repository) -> Result<Vec<String>, GitEr
         .collect())
 }
 
-pub(crate) fn default_branch_name(repo: &git2::Repository) -> Result<Option<String>, GitError> {
+pub fn default_branch_name(repo: &git2::Repository) -> Result<Option<String>, GitError> {
     for candidate in default_base_candidates(repo)? {
         match repo
             .revparse_single(&candidate)
@@ -208,7 +206,7 @@ fn branch_base(repo: &git2::Repository) -> Result<Option<(String, String)>, GitE
 }
 
 #[cfg(test)]
-pub(crate) fn baseline(
+pub fn baseline(
     root: &Path,
     whole_branch: bool,
 ) -> Result<(Option<(String, String)>, String), GitError> {
@@ -231,7 +229,7 @@ pub(crate) fn baseline(
 }
 
 #[cfg(test)]
-pub(crate) fn load(root: &Path, whole_branch: bool) -> Result<WorktreeChanges, GitError> {
+pub fn load(root: &Path, whole_branch: bool) -> Result<WorktreeChanges, GitError> {
     load_comparison(
         root,
         ComparisonRequest {
@@ -465,10 +463,10 @@ fn file_totals(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::{fs, process::Command};
+    use std::fs;
 
     fn git(root: &Path, args: &[&str], _limit: usize) -> Result<Vec<u8>, GitError> {
-        let output = Command::new("git")
+        let output = crate::fixture_git()
             .arg("--no-optional-locks")
             .arg("-C")
             .arg(root)
@@ -484,7 +482,7 @@ mod tests {
     }
 
     fn command(root: &Path, args: &[&str]) {
-        assert!(Command::new("git")
+        assert!(crate::fixture_git()
             .arg("-C")
             .arg(root)
             .args(args)
@@ -691,10 +689,10 @@ fn parse_numstat(bytes: &[u8]) -> Result<DiffTotals, GitError> {
 #[cfg(test)]
 mod comparison_tests {
     use super::*;
-    use std::{fs, process::Command};
+    use std::fs;
 
     fn git(root: &Path, args: &[&str], _limit: usize) -> Result<Vec<u8>, GitError> {
-        let output = Command::new("git")
+        let output = crate::fixture_git()
             .arg("--no-optional-locks")
             .arg("-C")
             .arg(root)
@@ -709,7 +707,7 @@ mod comparison_tests {
     }
 
     fn git_ok(root: &Path, args: &[&str]) {
-        let output = Command::new("git")
+        let output = crate::fixture_git()
             .arg("-C")
             .arg(root)
             .args(args)
@@ -798,8 +796,8 @@ mod comparison_tests {
         let selected = merged.comparison.target_commit;
         git_ok(root, &["update-ref", "refs/heads/feature-B", "feature-A"]);
         assert!(matches!(
-            super::super::worktree_files::read_commit(root, "b", &selected).unwrap(),
-            super::super::worktree_files::FileBody::Text { contents, .. }
+            crate::files::read_commit(root, "b", &selected).unwrap(),
+            crate::files::FileBody::Text { contents, .. }
                 if contents == "b\n"
         ));
         fs::remove_dir_all(&linked).unwrap();

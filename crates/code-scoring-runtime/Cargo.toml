@@ -1,0 +1,26 @@
+[package]
+name = "vertebrae-code-scoring-runtime"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The code-scoring model runtime: the llama.cpp backbone and the scoring queue"
+
+[dependencies]
+vertebrae-code-scoring = { path = "../code-scoring" }
+anyhow = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["sync", "rt", "time"] }
+tracing = "0.1"
+llama-cpp-2 = { version = "=0.1.161", default-features = false }
+
+[target.'cfg(target_os = "macos")'.dependencies]
+llama-cpp-2 = { version = "=0.1.161", default-features = false, features = ["metal"] }
+
+[lints]
+workspace = true
+
+[dev-dependencies]
+serde_json = "1"
+tempfile = "3"
+tokio = { version = "1", features = ["macros"] }
+vertebrae-syntax = { path = "../syntax" }

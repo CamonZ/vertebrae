@@ -80,26 +80,24 @@ function drawFile(tc: hegel.TestCase, index: number): ModelFile {
     kind: "add" as const,
     text: words(),
   }));
-  // Blocks as the cut returns them: in order, apart, maybe with gaps;
-  // or cut from an older, longer text, starting past the end.
+  // Pieces as the backend cuts them: from the first line to the last,
+  // each starting where the previous one ended.
   const starts = [
+    1,
     ...new Set(
       Array.from(
         { length: tc.draw(gs.integers({ minValue: 0, maxValue: 5 })) },
-        () => tc.draw(gs.integers({ minValue: 1, maxValue: size + 3 }))
+        () => tc.draw(gs.integers({ minValue: 2, maxValue: Math.max(2, size) }))
       )
     ),
-  ].sort((a, b) => a - b);
+  ]
+    .filter((start) => start <= size)
+    .sort((a, b) => a - b);
   const blocks = tc.draw(gs.booleans())
     ? null
     : starts.map((start, i) => ({
         start,
-        end: Math.max(
-          start,
-          (starts[i + 1] ?? size + 1) -
-            1 -
-            tc.draw(gs.integers({ minValue: 0, maxValue: 1 }))
-        ),
+        end: (starts[i + 1] ?? size + 1) - 1,
       }));
   return {
     path,
@@ -198,11 +196,8 @@ test("every changed line is in exactly one step, in source order", () =>
       expect(new Set(steps.map((step) => step.id)).size).toBe(steps.length);
       for (const file of model) {
         const own = steps.filter((step) => step.path === file.path);
-        const size = file.hunks[0].rows.length;
-        const kept = (
-          file.status === "added" ? (file.blocks ?? []) : []
-        ).filter((block, i) => i === 0 || block.start <= size);
-        expect(own.length).toBe(kept.length || file.hunks.length);
+        const pieces = file.status === "added" ? (file.blocks ?? []) : [];
+        expect(own.length).toBe(pieces.length || file.hunks.length);
       }
     },
     { testCases: 300 }

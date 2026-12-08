@@ -76,7 +76,7 @@ async fn has_visible_path(root: &Path, paths: &[PathBuf]) -> std::io::Result<boo
     let paths = paths.to_vec();
 
     tokio::task::spawn_blocking(move || {
-        let repo = crate::local_chat::worktree_delta::git::repository(&root)
+        let repo = vertebrae_worktree_changes::git::repository(&root)
             .map_err(|error| std::io::Error::other(error.to_string()))?;
         let index = repo.index().map_err(std::io::Error::other)?;
 

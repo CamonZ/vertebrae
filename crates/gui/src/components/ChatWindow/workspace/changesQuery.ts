@@ -98,21 +98,26 @@ export const storyPr = (repo: string, number: number): ReviewStoryPr | null => {
   return owner && name && !rest.length ? { owner, repo: name, number } : null;
 };
 
+/**
+ * Where a comparison's scores are kept: the linked ticket's one artifact,
+ * whatever is shown. It is the PR's only while the shown snapshot is the
+ * PR's published base and head.
+ */
 export function scoreTargetFor(
   query: ChangesQuery | null,
   comparison: ComparisonSnapshot | null,
   ticketId: string | null | undefined
 ): ScoreTarget | null {
-  if (
-    !ticketId ||
-    query?.kind !== "pr" ||
-    !comparison ||
-    comparison.working_tree ||
-    comparison.selected_base_commit !== query.pr.baseOid ||
-    comparison.target_commit !== query.pr.headOid ||
-    !query.pr.number
-  )
-    return null;
-  const pr = storyPr(query.pr.repo, query.pr.number);
-  return pr && { ticket_id: ticketId, pr };
+  if (!ticketId) return null;
+  const published =
+    query?.kind === "pr" &&
+    comparison &&
+    !comparison.working_tree &&
+    comparison.selected_base_commit === query.pr.baseOid &&
+    comparison.target_commit === query.pr.headOid &&
+    query.pr.number;
+  const pr = published ? storyPr(query.pr.repo, query.pr.number) : null;
+  return pr
+    ? { kind: "pull_request", ticket_id: ticketId, pr }
+    : { kind: "ticket", ticket_id: ticketId };
 }

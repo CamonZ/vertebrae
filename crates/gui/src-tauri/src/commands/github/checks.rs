@@ -3,7 +3,6 @@
 //! cancelling a running workflow run, each re-checked against GitHub first.
 
 use super::{push_remote_candidates, GitHubLookup, GithubFailure, GithubPullRequest};
-use crate::local_chat::worktree_delta::git;
 use serde::{Deserialize, Serialize};
 use std::{future::Future, path::Path};
 use vertebrae_github::{
@@ -11,6 +10,7 @@ use vertebrae_github::{
     PullRequestCheck, PullRequestChecks, PullRequestChecksBatch, PullRequestReviewThreads,
     PullRequestSummary, RateLimitStatus, RepoRef, ReviewThreadWrite, WrittenReviewThread,
 };
+use vertebrae_worktree_changes::git;
 
 /// Below this many remaining points, polling waits for the window to reset.
 pub(super) const LOW_RATE_LIMIT_REMAINING: u32 = 50;

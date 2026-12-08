@@ -276,25 +276,39 @@ fn asking<'a>(
     })
 }
 
+/// The ticket's code scores when they were read from this story's PR at
+/// its published base and head (and by the pinned model), never from a
+/// working tree over that head.
 async fn story_scores(
     state: &AppState,
     request: &ReviewStoryRequest,
-) -> Option<crate::comparison_scoring::artifact::Index> {
-    crate::comparison_scoring::artifact::load(
-        state,
-        request.ticket_id.as_deref()?,
-        &request.pr,
+) -> Option<vertebrae_worktree_changes::scores::Document> {
+    let ticket = request.ticket_id.as_deref()?;
+    let services = state.services.read().await;
+    let document = vertebrae_worktree_changes::scores::Store {
+        artifacts: services.as_ref()?.artifacts(),
+        ticket,
+    }
+    .load()
+    .await
+    .inspect_err(|error| tracing::warn!(%error, %ticket, "Could not load code scores"))
+    .ok()??;
+    let same = document.scored.is_pull_request(
+        &(&request.pr).into(),
         request.base.as_deref()?,
         request.head.as_deref()?,
-    )
-    .await
+    );
+    if !same {
+        tracing::debug!(%ticket, "Code scores are from another snapshot");
+    }
+    same.then_some(document)
 }
 
 async fn context(
     state: &AppState,
     request: &ReviewStoryRequest,
 ) -> (
-    Option<crate::comparison_scoring::artifact::Index>,
+    Option<vertebrae_worktree_changes::scores::Document>,
     Option<TicketContext>,
 ) {
     tokio::join!(
@@ -594,11 +608,9 @@ mod tests {
 
     #[test]
     fn classifier_hints_belong_only_to_the_matching_walk_hunk() {
-        let scores = serde_json::from_value(json!({"src/lib.rs":{
-            "by_sha":{"digest":["walk"]}, "units":[],
-            "hunks":{"walk":{"kind":"hunk","line":1,"end_line":2,"hunk_sha":"digest",
-            "scores":{"gguf_sha256":"model","heads":{"hunk_importance":{"low":1.0}},"ui_hidden_probes":[]}}}
-        }})).unwrap();
+        let scores = serde_json::from_value(json!({"version":4,"model":"m","target":"commit","base":"b","head":"h",
+            "worktree":"/w","units":[{"path":"src/lib.rs","kind":"hunk","lines":{"start":1,"end":2},"hunk":"walk","key":"k",
+            "scores":{"gguf_sha256":"model","heads":{"hunk_importance":{"low":1.0}},"ui_hidden_probes":[]}}]})).unwrap();
         let mut matched = hunk("h1", "+one");
         matched.walk_id = Some("walk".into());
         let mut other = hunk("h2", "+two");

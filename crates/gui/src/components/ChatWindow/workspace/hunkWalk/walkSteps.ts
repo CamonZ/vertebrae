@@ -13,19 +13,26 @@ import { fnv1a64 } from "../../../../utils/fnv1a64";
 export type WalkPlace = Pick<SourceLocation, "path" | "line" | "side">;
 
 /**
- * One step of a hunk walk: a modified file's diff hunk with its context,
- * one code block of a new file (a declaration, a run of like ones, or
- * part of a long one), or a whole file without text hunks.
+ * One step of a hunk walk: a modified file's diff hunk with its context
+ * (`hunk`), one code block of a new file (`piece`: a declaration, a run of
+ * like ones, or part of a long one), or a whole file without text hunks
+ * (`whole_file`).
  */
-export interface WalkStep {
+export type WalkStep = StepFacts &
+  (
+    | { kind: "whole_file" }
+    | { kind: "hunk" }
+    /** Piece `index` (from 1) of `count` of a new file. */
+    | { kind: "piece"; index: number; count: number }
+  );
+
+interface StepFacts {
   /** Unique in a comparison: the path and where the step starts. */
   id: string;
   path: string;
   /** The file's change narrowed to this step, for the Changes diff. */
   change: WorktreeChange;
-  /** Block `index` (from 1) of `count` of a new file; null otherwise. */
-  piece: { index: number; count: number } | null;
-  /** The step's patch rows; empty for a whole file without text hunks. */
+  /** The step's patch rows; empty for a whole file. */
   rows: readonly HunkRow[];
   /** The step's place: its file and first changed line. */
   anchor: WalkPlace;
@@ -35,8 +42,11 @@ export interface WalkStep {
   fingerprint: string;
 }
 
-/** A new file's code blocks, or null to keep it one step. */
-export type BlocksFor = (path: string) => readonly LineSpan[] | null;
+/**
+ * A new file's pieces as the backend cuts them (`walkPieces`): spans
+ * covering it from its first line to its last, or null to keep it one step.
+ */
+export type PiecesFor = (path: string) => readonly LineSpan[] | null;
 
 const lineOn = (row: HunkRow, side: DiffSide) =>
   side === "old" ? row.oldLine : row.newLine;
@@ -72,68 +82,65 @@ export function newFileHunk(patch: FilePatch | undefined): Hunk | null {
   return hunk && hunk.oldCount === 0 && hunk.newStart === 1 ? hunk : null;
 }
 
-/** A new file's text, read from its patch. */
-export function newFileSource(hunk: Hunk): string {
-  return hunk.rows.map((row) => row.text).join("\n");
-}
-
 /**
  * The walk's steps in source order: file by file, each file's hunks (or
- * its new code's blocks) top to bottom. Every changed line belongs to
- * exactly one step; blank lines between blocks go to the block above.
- * `patches[i]` is `files[i]`'s parsed patch.
+ * its new code's pieces) top to bottom. Every changed line belongs to
+ * exactly one step. `patches[i]` is `files[i]`'s parsed patch.
  */
 export function walkSteps(
   files: readonly WorktreeChange[],
   patches: readonly (FilePatch | undefined)[],
-  blocksFor: BlocksFor
+  piecesFor: PiecesFor
 ): WalkStep[] {
   return files.flatMap((change, index) => {
     const patch = patches[index];
     if (change.marker || !patch || patch.hunks.length === 0)
       return [wholeFile(change)];
     const created = newFileHunk(patch);
-    // Blocks cut from an older text may start past the end; they go.
-    const blocks = created
-      ? blocksFor(change.path)?.filter(
-          (block, i) => i === 0 || block.start <= created.newCount
+    // A refresh may still hold the cut of the file's previous text: it is
+    // fitted to the current length until the new cut arrives.
+    const pieces = created
+      ? piecesFor(change.path)?.filter(
+          (piece, i) => i === 0 || piece.start <= created.newCount
         )
       : null;
-    if (created && blocks && blocks.length > 0) {
-      return blocks.map((block, index) => {
-        const start = index === 0 ? 1 : block.start;
-        const next = blocks[index + 1];
-        const end = next ? next.start - 1 : created.newCount;
+    if (created && pieces && pieces.length > 0) {
+      return pieces.map(({ start }, index) => {
+        const end = pieces[index + 1]
+          ? pieces[index + 1].start - 1
+          : created.newCount;
         const rows = created.rows.filter(
           (row) =>
             row.newLine !== null && start <= row.newLine && row.newLine <= end
         );
-        return step(change, patch, rows, start, 1, {
+        return {
+          ...step(change, patch, rows, start, 1),
+          kind: "piece",
           index: index + 1,
-          count: blocks.length,
-        });
+          count: pieces.length,
+        };
       });
     }
-    return patch.hunks.map((hunk) =>
-      step(
+    return patch.hunks.map((hunk) => ({
+      ...step(
         change,
         patch,
         hunk.rows,
         // An empty side names the line before it; its rows start after.
         hunk.newCount ? hunk.newStart : hunk.newStart + 1,
-        hunk.oldCount ? hunk.oldStart : hunk.oldStart + 1,
-        null
-      )
-    );
+        hunk.oldCount ? hunk.oldStart : hunk.oldStart + 1
+      ),
+      kind: "hunk",
+    }));
   });
 }
 
 function wholeFile(change: WorktreeChange): WalkStep {
   return {
+    kind: "whole_file",
     id: change.path,
     path: change.path,
     change,
-    piece: null,
     rows: [],
     anchor: { path: change.path },
     added: change.totals.additions,
@@ -147,9 +154,8 @@ function step(
   patch: FilePatch,
   rows: readonly HunkRow[],
   newStart: number,
-  oldStart: number,
-  piece: WalkStep["piece"]
-): WalkStep {
+  oldStart: number
+): StepFacts {
   const changed = rows.filter((row) => row.kind !== "context");
   const first = changed[0] ?? rows[0];
   const side: DiffSide = first.kind === "del" ? "old" : "new";
@@ -165,7 +171,6 @@ function step(
     id: `${change.path}#${newStart}:${oldStart}`,
     path: change.path,
     change: { ...change, patch: patchText },
-    piece,
     rows,
     anchor: { path: change.path, side, line: lineOn(first, side) ?? undefined },
     added: changed.filter((row) => row.kind === "add").length,

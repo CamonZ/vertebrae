@@ -10,9 +10,9 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use super::pinned::ModelFile;
 use super::ModelError;
 use crate::disk::sha256_file;
+use vertebrae_code_scoring::pinned::ModelFile;
 
 /// Check each file's size, then its sha256, in download order, naming the
 /// first file that is missing or different. The size check rejects a wrong
@@ -37,13 +37,6 @@ pub(crate) fn verify_directory(directory: &Path, files: &[ModelFile]) -> Result<
         }
     }
     Ok(())
-}
-
-/// Whether the app-owned cache holds every file (see the cache invariant).
-pub(crate) fn cache_is_complete(cache: &Path, files: &[ModelFile]) -> bool {
-    files.iter().all(|file| {
-        fs::metadata(final_path(cache, file)).is_ok_and(|m| m.is_file() && m.len() == file.size)
-    })
 }
 
 /// Bytes of the model already in the cache: complete files plus the usable

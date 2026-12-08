@@ -14,11 +14,11 @@ pub use cache::ReviewThreadsCache;
 pub use types::*;
 
 use super::{require_git_context, GitHubLookup, GithubFailure, PrLookup};
-use crate::local_chat::worktree_delta::git;
 use cache::ThreadsKey;
 use std::path::PathBuf;
 use tauri::State;
 use vertebrae_github::{GitHubError, RepoRef};
+use vertebrae_worktree_changes::git;
 
 pub(super) async fn review_threads<L: PrLookup>(
     cache: &ReviewThreadsCache,

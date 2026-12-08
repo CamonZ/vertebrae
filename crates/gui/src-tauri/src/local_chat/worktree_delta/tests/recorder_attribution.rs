@@ -76,7 +76,7 @@ fn captured_end_excludes_later_writes_even_when_a_path_reverted_to_head() {
     let worker_root = root.clone();
     let worker = std::thread::spawn(move || {
         wait.recv().unwrap();
-        patch::compute(&worker_root, &start, &end, &limits).unwrap()
+        delta::compute(&worker_root, &start, &end, &limits).unwrap()
     });
 
     write(&root, "edit.txt", "later edit\n");

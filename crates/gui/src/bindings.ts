@@ -1713,9 +1713,9 @@ async compareChangedSymbols(worktreePath: string, comparison: ComparisonSnapshot
     else return { status: "error", error: e  as any };
 }
 },
-async startComparisonScoring(worktreePath: string, comparison: ComparisonSnapshot, files: ScoreFile[], title: string, results: TAURI_CHANNEL<ComparisonScore>, target: ScoreTarget | null) : Promise<Result<string | null, string>> {
+async startComparisonScoring(worktreePath: string, comparison: ComparisonSnapshot, files: WorktreeChange[], results: TAURI_CHANNEL<ComparisonScore>, target: ScoreTarget | null) : Promise<Result<string | null, string>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("start_comparison_scoring", { worktreePath, comparison, files, title, results, target }) };
+    return { status: "ok", data: await TAURI_INVOKE("start_comparison_scoring", { worktreePath, comparison, files, results, target }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -1725,13 +1725,13 @@ async stopComparisonScoring(id: string) : Promise<void> {
     await TAURI_INVOKE("stop_comparison_scoring", { id });
 },
 /**
- * Each source's code blocks, the steps a hunk walk reads a new file in;
- * `None` for a file it does not cut (another language, or too slow to
- * parse).
+ * The pieces a hunk walk reads each new file in: line spans covering it
+ * from its first line to its last, one per code block. `None` for a file
+ * that is not new or not cut (another language, or too slow to parse).
  */
-async splitCodeBlocks(files: CodeBlocksSource[]) : Promise<Result<(LineSpan[] | null)[], CommandError>> {
+async walkPieces(files: NewFilePatch[]) : Promise<Result<(LineSpan[] | null)[], CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("split_code_blocks", { files }) };
+    return { status: "ok", data: await TAURI_INVOKE("walk_pieces", { files }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2358,10 +2358,6 @@ export type ChangedSymbols = { symbols: ChangedSymbol[]; calls: ComparisonCall[]
  */
 export type ChapterOutline = { title: string; summary: string }
 /**
- * A new file's text, to cut into code blocks.
- */
-export type CodeBlocksSource = { path: string; source: string }
-/**
  * Why a request has no answer. `Provider` keeps the provider's reason,
  * so a caller can tell a stale symbol key (`unknown_symbol`: fetch the
  * file's definitions again) from an unsupported language.
@@ -2444,12 +2440,11 @@ export type ComparisonChoice = { label: string; endpoint: ComparisonEndpoint }
  */
 export type ComparisonEndpoint = { kind: "working_tree" } | { kind: "head" } | { kind: "ref"; value: string } | { kind: "worktree"; value: string }
 export type ComparisonRequest = { base: ComparisonEndpoint | null; target: ComparisonEndpoint; merge_base: boolean }
-export type ComparisonScore = { path: string; kind: ComparisonScoreKind; line: number; end_line: number;
+export type ComparisonScore = ({ kind: "hunk"; hunk: string } | { kind: "diff" } | { kind: "block" } | { kind: "function" } | { kind: "file" }) & { path: string; line: number; end_line: number;
 /**
  * The review signals `scores` fire, strongest first.
  */
 signals: Signal[]; scores: Scores }
-export type ComparisonScoreKind = "hunk" | "diff" | "block" | "function" | "file"
 export type ComparisonSnapshot = { base_commit: string; selected_base_commit: string; target_commit: string; working_tree: boolean; merge_base: boolean }
 /**
  * State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`) on this machine.
@@ -3410,6 +3405,10 @@ export type MappedReviewThread = { threadId: string; startLine: number | null; l
 export type MarkerReason = "binary" | "too_large" | "baseline_unavailable" | "patch_limit" | "unreadable"
 export type NewChapter = { title: string; summary: string }
 /**
+ * A changed file's patch, to cut into walk pieces when it is new.
+ */
+export type NewFilePatch = { path: string; patch: string }
+/**
  * A durable project notification. `message` is Markdown exactly as
  * published; timestamps are RFC 3339 with microseconds so they can be sent
  * back as a history cursor.
@@ -3788,8 +3787,18 @@ export type ScopeSegment = { kind: DeclarationKind;
  * a word for the kind where there is none.
  */
 keyword: string; name: string; old_line: number | null; new_line: number | null }
-export type ScoreFile = { path: string; old_path: string | null; patch: string; pieces: string[] }
-export type ScoreTarget = { ticket_id: string; pr: ReviewStoryPr }
+/**
+ * The ticket whose artifact keeps a comparison's scores.
+ */
+export type ScoreTarget =
+/**
+ * Whatever snapshot is shown.
+ */
+{ kind: "ticket"; ticket_id: string } |
+/**
+ * The shown snapshot is `pr`'s published base and head.
+ */
+{ kind: "pull_request"; ticket_id: string; pr: ReviewStoryPr }
 export type Scores = { gguf_sha256: string; heads: Partial<{ [key in string]: Partial<{ [key in string]: number }> }>; ui_hidden_probes: string[] }
 export type SecretEdit = { action: "keep" } | { action: "replace"; value: string } | { action: "clear" } | { action: "migrate" }
 /**

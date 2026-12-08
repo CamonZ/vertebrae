@@ -4,9 +4,7 @@
 //! blocks tool event delivery. Terminal events briefly await a durable turn
 //! capture before the UI can dispatch the next turn.
 
-pub(crate) mod git;
-pub(crate) mod patch;
-pub(crate) use patch::FileStatus;
+pub(crate) mod delta;
 pub(super) mod recorder;
 
 use std::fs;
@@ -15,6 +13,7 @@ use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
 use vertebrae_harness_core::{HarnessEventPayloadV1, ToolStatus, UpdateSemantics};
+use vertebrae_worktree_changes::git;
 
 use crate::local_chat::{file_history::reply_key, LocalChatAnnotationStore};
 pub(crate) use recorder::RecorderConfig;

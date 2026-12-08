@@ -2619,6 +2619,7 @@ dependencies = [
  "uuid",
  "vertebrae-agent-context",
  "vertebrae-code-scoring",
+ "vertebrae-code-scoring-runtime",
  "vertebrae-core",
  "vertebrae-credentials",
  "vertebrae-github",
@@ -2628,6 +2629,7 @@ dependencies = [
  "vertebrae-sacrum-client",
  "vertebrae-skills-assets",
  "vertebrae-syntax",
+ "vertebrae-worktree-changes",
  "wiremock",
  "zeroize",
 ]
@@ -8315,15 +8317,27 @@ dependencies = [
  "anyhow",
  "hegeltest",
  "indexmap 2.13.0",
- "llama-cpp-2",
  "safetensors",
  "serde",
  "serde_json",
  "sha2 0.10.9",
  "specta",
  "tempfile",
+ "vertebrae-syntax",
+]
+
+[[package]]
+name = "vertebrae-code-scoring-runtime"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "llama-cpp-2",
+ "serde_json",
+ "sha2 0.10.9",
+ "tempfile",
  "tokio",
  "tracing",
+ "vertebrae-code-scoring",
  "vertebrae-syntax",
 ]
 
@@ -8572,6 +8586,25 @@ dependencies = [
  "tree-sitter-python",
  "tree-sitter-rust",
  "tree-sitter-typescript",
+]
+
+[[package]]
+name = "vertebrae-worktree-changes"
+version = "0.1.0"
+dependencies = [
+ "async-trait",
+ "git2",
+ "hegeltest",
+ "serde",
+ "serde_json",
+ "sha2 0.10.9",
+ "specta",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "vertebrae-code-scoring",
+ "vertebrae-core",
+ "vertebrae-syntax",
 ]
 
 [[package]]
