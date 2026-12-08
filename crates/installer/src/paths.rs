@@ -16,7 +16,7 @@
 //!   `~/.local/state/vertebrae/logs` on Linux.
 
 use std::fs;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use crate::error::InstallerError;
 
@@ -52,7 +52,12 @@ pub fn data_dir() -> Result<PathBuf, InstallerError> {
 /// Return the directory where we stage Vertebrae binaries before symlinking
 /// them into `~/.local/bin`. Always `data_dir()/bin`.
 pub fn data_bin_dir() -> Result<PathBuf, InstallerError> {
-    Ok(data_dir()?.join("bin"))
+    Ok(bin_dir_in(&data_dir()?))
+}
+
+/// The staged binary directory of the data directory `data_dir`.
+pub fn bin_dir_in(data_dir: &Path) -> PathBuf {
+    data_dir.join("bin")
 }
 
 /// Return the provider-neutral root for Vertebrae-installed skills.

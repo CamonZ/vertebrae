@@ -8395,11 +8395,14 @@ dependencies = [
  "tracing-subscriber",
  "url",
  "uuid",
+ "vertebrae-code-scoring",
  "vertebrae-core",
  "vertebrae-harness",
  "vertebrae-harness-core",
  "vertebrae-installer",
  "vertebrae-sacrum-client",
+ "vertebrae-syntax",
+ "vertebrae-worktree-changes",
  "wiremock",
 ]
 
@@ -8612,6 +8615,7 @@ dependencies = [
  "async-trait",
  "git2",
  "hegeltest",
+ "indexmap 2.13.0",
  "serde",
  "serde_json",
  "sha2 0.10.9",

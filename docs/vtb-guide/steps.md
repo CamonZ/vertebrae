@@ -460,7 +460,8 @@ that reads tasks and artifacts,
 [plan children created once per key](../agent-context/workflows/steps/execute/host-writes.md),
 [content and relationship edits](../agent-context/workflows/steps/execute/host-edits.md),
 [artifact writes](../agent-context/workflows/steps/execute/host-artifact-writes.md),
-[notifications](../agent-context/workflows/steps/execute/host-notifications.md), and
+[notifications](../agent-context/workflows/steps/execute/host-notifications.md),
+[worktree splitting and scoring](../agent-context/workflows/steps/execute/host-code.md), and
 [the Docker-only demo](../testing.md#rhai-execute-demo) for isolated verification.
 
 ### Deterministic route configuration

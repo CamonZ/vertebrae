@@ -243,7 +243,7 @@ fn the_ticket_artifact_reuses_scores_by_key(tc: TestCase) {
                 |job| {
                     let key = job.key();
                     calls.lock().unwrap().push(key.clone());
-                    async move { Outcome::Scored(fake(&key)) }
+                    async move { Ok::<_, std::convert::Infallible>(Outcome::Scored(fake(&key))) }
                 },
                 |_| {
                     *emitted.lock().unwrap() += 1;

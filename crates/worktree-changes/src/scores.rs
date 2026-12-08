@@ -15,6 +15,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use std::{
     collections::{BTreeSet, HashMap},
+    fmt,
     future::Future,
     path::PathBuf,
     sync::Arc,
@@ -228,18 +229,38 @@ pub enum RunOutcome {
     Incomplete(Vec<UnitScore>),
 }
 
+/// Why a run stopped before it could end.
+#[derive(Debug, PartialEq, Eq)]
+pub enum RunError<E> {
+    /// The model call failed in a way no later unit could avoid.
+    Scorer(E),
+    /// Cutting units or emitting one failed.
+    Stopped(String),
+}
+
+impl<E: fmt::Display> fmt::Display for RunError<E> {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Scorer(error) => error.fmt(f),
+            Self::Stopped(reason) => f.write_str(reason),
+        }
+    }
+}
+
 /// Scores `run`'s units, reusing `previous`'s scores for every key it
-/// holds and asking `score` once per other key. `emit` sees each scored
-/// unit as it comes, file by file in the order given. While the model reads
-/// one file, the next file's units are cut.
-pub async fn score<F>(
+/// holds and asking `score` once per other key. A unit `score` reports
+/// [`Outcome::Unavailable`] leaves the run incomplete; an error from
+/// `score` stops it. `emit` sees each scored unit as it comes, file by
+/// file in the order given. While the model reads one file, the next
+/// file's units are cut.
+pub async fn score<F, E>(
     run: Run,
     previous: Option<&Document>,
     score: impl Fn(Job) -> F,
     emit: impl Fn(&UnitScore) -> Result<(), String>,
-) -> Result<RunOutcome, String>
+) -> Result<RunOutcome, RunError<E>>
 where
-    F: Future<Output = Outcome>,
+    F: Future<Output = Result<Outcome, E>>,
 {
     let Run {
         root,
@@ -267,30 +288,33 @@ where
                 units::units(root, comparison, &file, title)
             })
             .await
-            .map_err(|e| e.to_string())?;
+            .map_err(|error| RunError::Stopped(error.to_string()))?;
             match cut {
                 Ok(units) => sender
                     .send((path, units))
                     .await
-                    .map_err(|_| "scorer stopped".to_string())?,
+                    .map_err(|_| RunError::Stopped("scorer stopped".into()))?,
                 Err(error) => {
                     complete = false;
                     tracing::warn!(%path, %error, "could not cut scoring units");
                 }
             }
         }
-        Ok::<bool, String>(complete)
+        Ok(complete)
     };
     let read = async {
         let mut units = Vec::new();
         let mut complete = true;
         while let Some((path, cut)) = receiver.recv().await {
-            for ScoringUnit { scope, lines, job } in cut {
+            for ScoringUnit {
+                scope, lines, job, ..
+            } in cut
+            {
                 let key = job.key();
                 // A previous run, or an earlier unit of this one, may have read the same input.
                 let scores = match known.get(&key).cloned() {
                     Some(scores) => scores,
-                    None => match score(job).await {
+                    None => match score(job).await.map_err(RunError::Scorer)? {
                         Outcome::Scored(scores) => {
                             known.insert(key.clone(), scores.clone());
                             scores
@@ -309,11 +333,11 @@ where
                     key,
                     scores,
                 };
-                emit(&unit)?;
+                emit(&unit).map_err(RunError::Stopped)?;
                 units.push(unit);
             }
         }
-        Ok::<_, String>((units, complete))
+        Ok((units, complete))
     };
     let (cut_all, (units, read_all)) = tokio::try_join!(cut, read)?;
     Ok(if cut_all && read_all {

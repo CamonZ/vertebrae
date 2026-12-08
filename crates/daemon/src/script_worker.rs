@@ -108,6 +108,12 @@ impl HostContext {
         &self.scope.working_dir
     }
 
+    /// Whether the attempt is cancelled, so long local work can stop between
+    /// steps.
+    pub fn is_cancelled(&self) -> bool {
+        *self.cancellation.borrow()
+    }
+
     /// The PATH local commands run with unless a script overrides it.
     pub fn search_path(&self) -> &str {
         &self.scope.search_path
@@ -137,13 +143,32 @@ impl HostContext {
     where
         F: Future<Output = ServiceResult<T>>,
     {
+        self.race(|services, project| {
+            let request = request(services, project);
+            async move { request.await.map_err(HostError::from) }
+        })
+    }
+
+    /// Block the worker thread on `work`, which may make several service
+    /// calls and await other local work. Like [`Self::call`], it races only
+    /// the attempt's cancellation and is dropped on cancel, so everything it
+    /// holds must be safe to drop mid-flight.
+    ///
+    /// Must only run on the script's blocking worker thread.
+    pub fn race<'a, T, F>(
+        &'a self,
+        work: impl FnOnce(&'a VertebraeServices, &'a str) -> F,
+    ) -> Result<T, HostError>
+    where
+        F: Future<Output = Result<T, HostError>>,
+    {
         let mut cancellation = self.cancellation.clone();
-        let request = request(&self.scope.services, &self.scope.project_id);
+        let work = work(&self.scope.services, &self.scope.project_id);
         self.runtime.block_on(async move {
             tokio::select! {
                 biased;
                 () = cancelled(&mut cancellation) => Err(HostError::cancelled()),
-                result = request => result.map_err(HostError::from),
+                result = work => result,
             }
         })
     }
@@ -183,6 +208,7 @@ pub enum HostErrorKind {
     Invalid,
     Cancelled,
     Transport,
+    Unavailable,
 }
 
 impl HostErrorKind {
@@ -192,6 +218,7 @@ impl HostErrorKind {
             Self::Invalid => "invalid",
             Self::Cancelled => "cancelled",
             Self::Transport => "transport",
+            Self::Unavailable => "unavailable",
         }
     }
 }

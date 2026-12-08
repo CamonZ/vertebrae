@@ -34,11 +34,14 @@ tracing-subscriber = { version = "0.3", features = ["env-filter", "fmt"] }
 url = "2.5"
 uuid = { version = "1", features = ["v4"] }
 chrono = { version = "0.4", features = ["serde"] }
+vertebrae-code-scoring = { path = "../code-scoring" }
 vertebrae-core = { path = "../core" }
 vertebrae-harness = { path = "../harness" }
 vertebrae-harness-core = { path = "../harness-core" }
 vertebrae-installer = { path = "../installer" }
 vertebrae-sacrum-client = { path = "../sacrum-client" }
+vertebrae-syntax = { path = "../syntax" }
+vertebrae-worktree-changes = { path = "../worktree-changes" }
 
 [dev-dependencies]
 proptest = { version = "1", default-features = false, features = ["std"] }

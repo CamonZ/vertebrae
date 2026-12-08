@@ -217,10 +217,11 @@ pub async fn start_comparison_scoring(
                 let outcome = scores::score(
                     run,
                     previous.as_ref(),
-                    |job| scorer.score(job),
+                    |job| scorer.try_score(job),
                     |unit| results.send(unit.into()).map_err(|e| e.to_string()),
                 )
-                .await?;
+                .await
+                .map_err(|error| error.to_string())?;
                 let Some(ticket) = ticket else {
                     return Ok(());
                 };

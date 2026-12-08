@@ -17,7 +17,7 @@ pub mod wire;
 pub use catalog::{Signal, CATALOG};
 pub use heads::{Embed, Gates, Heads};
 pub use route::{Job, Source};
-pub use unit::{HunkLines, Unit};
+pub use unit::{ChangeKind, HunkLines, Touched, Unit};
 
 #[derive(Debug, Clone, PartialEq, serde::Deserialize, serde::Serialize, specta::Type)]
 pub struct Scores {

@@ -1,0 +1,858 @@
+//! `vtb::code` through a real Rhai attempt: a git fixture worktree named
+//! `vertebrae-<short id>`, a mocked Sacrum holding the ticket and its
+//! `code-scores` artifact, and an in-process fake scorer listening on the
+//! data directory's socket as if another client had started it.
+
+use std::path::{Path, PathBuf};
+use std::process::Command;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use proptest::prelude::*;
+use serde_json::{Value, json};
+use tokio::io::AsyncWriteExt;
+use tokio::net::{UnixListener, UnixStream};
+use tokio::sync::mpsc;
+use vertebrae_code_scoring::wire::{self, Priority, Rejection, Request, Response};
+use vertebrae_code_scoring::{Outcome, Scores, pinned, scorer};
+use vertebrae_core::models::ExecuteConfig;
+use vertebrae_worktree_changes::comparison::{self, ComparisonEndpoint, ComparisonRequest};
+use vertebrae_worktree_changes::units::{self, UnitScope};
+use wiremock::{MockServer, Request as HttpRequest, Respond, ResponseTemplate};
+
+use super::super::test_support::{self, PROJECT, sacrum_requests};
+use super::{Installation, NAMESPACE};
+use crate::actors::step_executor::StepResult;
+use crate::script_worker::{ScriptAttempt, ScriptScope, ScriptWorker};
+
+const TICKET: &str = "c6d936e5-0000-4000-8000-000000000001";
+const SHORT: &str = "c6d936e5";
+const TITLE: &str = "Expose worktree splitting to workflows";
+const SECRET: &str = "CONTENTS_NEVER_LEAVE_THE_HOST";
+const STRONG: &str = "s9_7_method_does_unrelated_tasks";
+const MODERATE: &str = "s5_2_shared_global_state";
+const LIMIT: Duration = Duration::from_secs(20);
+
+/// A worktree on branch `ticket` whose uncommitted edits change a Rust and
+/// a TypeScript file against `master`.
+struct Fixture {
+    _temp: tempfile::TempDir,
+    root: PathBuf,
+}
+
+impl Fixture {
+    fn new(rust_edits: &[bool], typescript_edits: &[bool]) -> Self {
+        let temp = tempfile::tempdir().unwrap();
+        let root = temp.path().join(format!("vertebrae-{SHORT}"));
+        std::fs::create_dir(&root).unwrap();
+
+        let fixture = Self { _temp: temp, root };
+        fixture.git(&["init", "-q", "-b", "master"]);
+        fixture.write("src/lib.rs", &rust(rust_edits.len(), &[]));
+        fixture.write("web/app.ts", &typescript(typescript_edits.len(), &[]));
+        fixture.write("README.md", "unchanged\n");
+        fixture.git(&["add", "."]);
+        fixture.git(&["commit", "-q", "-m", "initial"]);
+        fixture.git(&["checkout", "-q", "-b", "ticket"]);
+        fixture.write("src/lib.rs", &rust(rust_edits.len(), rust_edits));
+        fixture.write(
+            "web/app.ts",
+            &typescript(typescript_edits.len(), typescript_edits),
+        );
+        fixture
+    }
+
+    fn write(&self, path: &str, contents: &str) {
+        let path = self.root.join(path);
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        std::fs::write(path, contents).unwrap();
+    }
+
+    fn git(&self, args: &[&str]) {
+        let mut command = Command::new("git");
+        for variable in [
+            "GIT_DIR",
+            "GIT_WORK_TREE",
+            "GIT_INDEX_FILE",
+            "GIT_COMMON_DIR",
+        ] {
+            command.env_remove(variable);
+        }
+        let status = command
+            .args(["-c", "user.name=t", "-c", "user.email=t@example.com"])
+            .args(args)
+            .current_dir(&self.root)
+            .status()
+            .unwrap();
+        assert!(status.success(), "git {args:?}");
+    }
+
+    fn path(&self) -> String {
+        self.root.display().to_string()
+    }
+}
+
+fn rust(functions: usize, edits: &[bool]) -> String {
+    (0..functions)
+        .map(|index| {
+            let body = if edits.get(index) == Some(&true) {
+                format!("    let value = {index} * 2;\n    value + 1\n")
+            } else {
+                format!("    {index}\n")
+            };
+            format!("pub fn function_{index}() -> u32 {{\n    // {SECRET}\n{body}}}\n\n")
+        })
+        .collect()
+}
+
+fn typescript(functions: usize, edits: &[bool]) -> String {
+    (0..functions)
+        .map(|index| {
+            let body = if edits.get(index) == Some(&true) {
+                format!("  const value = {index} * 2;\n  return value + 1;\n")
+            } else {
+                format!("  return {index};\n")
+            };
+            format!("export function handler{index}(): number {{\n  // {SECRET}\n{body}}}\n\n")
+        })
+        .collect()
+}
+
+/// The units the GUI's path produces for the fixture's whole-branch
+/// comparison with the ticket's title.
+fn crate_units(root: &Path) -> Vec<Value> {
+    let changes = comparison::load_comparison(
+        root,
+        ComparisonRequest {
+            base: None,
+            target: ComparisonEndpoint::WorkingTree,
+            merge_base: true,
+        },
+    )
+    .unwrap();
+
+    changes
+        .files
+        .iter()
+        .flat_map(|change| {
+            units::units(root, &changes.comparison, change, TITLE)
+                .unwrap()
+                .into_iter()
+                .map(|unit| {
+                    let (kind, hunk) = match &unit.scope {
+                        UnitScope::Hunk { id } => ("hunk", Some(id.clone())),
+                        UnitScope::Diff => ("diff", None),
+                        UnitScope::Block => ("block", None),
+                        UnitScope::Function => ("function", None),
+                        UnitScope::File => ("file", None),
+                    };
+                    json!({
+                        "path": change.path, "kind": kind, "hunk": hunk,
+                        "start": unit.lines.start, "end": unit.lines.end,
+                        "key": unit.job.key(),
+                        "declarations": unit.declarations.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                    })
+                })
+                .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn split_units(split: &Value) -> Vec<Value> {
+    split["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| {
+            file["units"].as_array().unwrap().iter().map(|unit| {
+                json!({
+                    "path": file["path"], "kind": unit["kind"], "hunk": unit.get("hunk"),
+                    "start": unit["lines"]["start"], "end": unit["lines"]["end"],
+                    "key": unit["key"], "declarations": unit["declarations"],
+                })
+            })
+        })
+        .collect()
+}
+
+/// Sacrum with the ticket and at most one artifact attached to it.
+#[derive(Clone, Default)]
+struct Sacrum {
+    artifact: Arc<Mutex<Option<Value>>>,
+}
+
+impl Sacrum {
+    fn document(&self) -> Option<Value> {
+        let artifact = self.artifact.lock().unwrap();
+        artifact
+            .as_ref()
+            .map(|artifact| serde_json::from_str(artifact["body"].as_str().unwrap()).unwrap())
+    }
+
+    fn stored_keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .document()
+            .map(|document| {
+                document["units"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .map(|unit| unit["key"].as_str().unwrap().to_owned())
+                    .collect()
+            })
+            .unwrap_or_default();
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+}
+
+impl Respond for Sacrum {
+    fn respond(&self, request: &HttpRequest) -> ResponseTemplate {
+        let body: Value = serde_json::from_slice(&request.body).unwrap();
+        let query = body["query"].as_str().unwrap();
+        let vars = &body["variables"];
+        let mut artifact = self.artifact.lock().unwrap();
+        let not_found = || {
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"data": null, "errors": [{"message": "not_found"}]}))
+        };
+        let stored = |vars: &Value, id: &str| {
+            json!({
+                "id": id, "filename": vars["filename"], "body": vars["body"],
+                "logical_name": "code-scores",
+                "metadata": serde_json::from_str::<Value>(vars["metadata"].as_str().unwrap()).unwrap(),
+                "inserted_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z"
+            })
+        };
+
+        let data = if query.contains("query ResolveShortId(") {
+            if vars["prefix"] != SHORT {
+                return not_found();
+            }
+            json!({"resolveShortId": {"id": TICKET}})
+        } else if query.contains("query GetTask(") {
+            if vars["id"] != TICKET {
+                return not_found();
+            }
+            json!({"task": {
+                "id": TICKET, "project_id": PROJECT, "title": TITLE, "level": "ticket",
+                "tags": [], "archived": false, "sections": [], "code_refs": [],
+                "inserted_at": "2026-10-01T10:00:00Z"
+            }})
+        } else if query.contains("query GetArtifactByLogicalName(") {
+            match artifact.as_ref() {
+                Some(stored) if vars["subject_id"] == TICKET => {
+                    json!({"artifactByLogicalName": stored})
+                }
+                _ => return not_found(),
+            }
+        } else if query.contains("mutation CreateArtifact(") {
+            assert_eq!(vars["subject_id"], TICKET);
+            let created = stored(vars, "d0000000-0000-4000-8000-000000000001");
+            *artifact = Some(created.clone());
+            json!({"createArtifact": created})
+        } else if query.contains("mutation UpdateArtifact(") {
+            let updated = stored(vars, vars["id"].as_str().unwrap());
+            *artifact = Some(updated.clone());
+            json!({"updateArtifact": updated})
+        } else {
+            panic!("unexpected Sacrum request: {query}");
+        };
+
+        ResponseTemplate::new(200).set_body_json(json!({ "data": data }))
+    }
+}
+
+async fn writes(server: &MockServer) -> usize {
+    sacrum_requests(server, "mutation CreateArtifact(")
+        .await
+        .len()
+        + sacrum_requests(server, "mutation UpdateArtifact(")
+            .await
+            .len()
+}
+
+#[derive(Clone, Copy)]
+enum Behaviour {
+    Answer,
+    Refuse(fn() -> Rejection),
+    Hang,
+}
+
+/// What the fake scorer saw: each submitted unit's priority and key, and
+/// each connection that hung up while its job was unanswered.
+#[derive(Clone, Default)]
+struct Seen {
+    submits: Arc<Mutex<Vec<(Priority, String)>>>,
+}
+
+impl Seen {
+    fn keys(&self) -> Vec<String> {
+        let mut keys: Vec<String> = self
+            .submits
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(_, key)| key.clone())
+            .collect();
+        keys.sort();
+        keys
+    }
+
+    fn priorities(&self) -> Vec<Priority> {
+        self.submits
+            .lock()
+            .unwrap()
+            .iter()
+            .map(|(priority, _)| *priority)
+            .collect()
+    }
+
+    fn clear(&self) {
+        self.submits.lock().unwrap().clear();
+    }
+}
+
+/// A data directory with an installed scorer program and model, unless
+/// told otherwise. The program never serves: it records that it was
+/// started, so a test can tell a reused scorer from a started one.
+struct DataDir {
+    temp: tempfile::TempDir,
+}
+
+impl DataDir {
+    fn new(program: bool, model: bool) -> Self {
+        use std::os::unix::fs::PermissionsExt;
+
+        let data = Self {
+            temp: tempfile::tempdir().unwrap(),
+        };
+
+        if program {
+            let bin = vertebrae_installer::bin_dir_in(data.path());
+            std::fs::create_dir_all(&bin).unwrap();
+            let program = bin.join("vtb-scorer");
+            std::fs::write(&program, "#!/bin/sh\ntouch \"$2/started\"\nexit 1\n").unwrap();
+            std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        }
+
+        if model {
+            let root = pinned::models_root(data.path());
+            std::fs::create_dir_all(&root).unwrap();
+            let location = pinned::Location {
+                local_path: Some(data.path().join("model")),
+            };
+            std::fs::write(
+                pinned::location_file(&root),
+                serde_json::to_vec(&location).unwrap(),
+            )
+            .unwrap();
+        }
+
+        data
+    }
+
+    fn path(&self) -> &Path {
+        self.temp.path()
+    }
+
+    fn started_a_scorer(&self) -> bool {
+        self.path().join("started").exists()
+    }
+
+    /// Listen as the scorer another client already started.
+    fn serve(&self, behaviour: Behaviour) -> (Seen, mpsc::UnboundedReceiver<()>) {
+        let directory = scorer::directory(self.path());
+        std::fs::create_dir_all(&directory).unwrap();
+        let listener = UnixListener::bind(scorer::socket_path(self.path())).unwrap();
+        let seen = Seen::default();
+        let (hung_up, hang_ups) = mpsc::unbounded_channel();
+
+        let recorded = seen.clone();
+        tokio::spawn(async move {
+            while let Ok((stream, _)) = listener.accept().await {
+                tokio::spawn(connection(
+                    stream,
+                    behaviour,
+                    recorded.clone(),
+                    hung_up.clone(),
+                ));
+            }
+        });
+
+        (seen, hang_ups)
+    }
+}
+
+async fn connection(
+    mut stream: UnixStream,
+    behaviour: Behaviour,
+    seen: Seen,
+    hung_up: mpsc::UnboundedSender<()>,
+) {
+    while let Ok(Some(frame)) = wire::read_frame(&mut stream).await {
+        let Ok(Request::Submit {
+            job,
+            priority,
+            units,
+            ..
+        }) = wire::decode_request(&frame)
+        else {
+            continue;
+        };
+
+        seen.submits
+            .lock()
+            .unwrap()
+            .extend(units.as_slice().iter().map(|unit| (priority, unit.key())));
+
+        let responses = match behaviour {
+            Behaviour::Answer => units
+                .as_slice()
+                .iter()
+                .enumerate()
+                .map(|(unit, scored)| Response::Result {
+                    job: job.clone(),
+                    unit,
+                    outcome: Outcome::Scored(scores(&scored.key())),
+                })
+                .collect(),
+            Behaviour::Refuse(rejection) => vec![Response::Error(rejection())],
+            Behaviour::Hang => Vec::new(),
+        };
+
+        for response in responses {
+            let frame = wire::encode_response(&response).unwrap();
+            if stream.write_all(&frame).await.is_err() {
+                return;
+            }
+        }
+    }
+
+    if matches!(behaviour, Behaviour::Hang) {
+        let _ = hung_up.send(());
+    }
+}
+
+/// One strong and one moderate review signal, whatever the unit.
+fn scores(key: &str) -> Scores {
+    let heads = [("aposd_fn", STRONG, 0.93), ("aposd_file", MODERATE, 0.6)]
+        .into_iter()
+        .map(|(head, probe, probability)| (head.into(), [(probe.into(), probability)].into()))
+        .collect();
+
+    Scores {
+        gguf_sha256: key.into(),
+        heads,
+        ui_hidden_probes: vec![],
+    }
+}
+
+fn admit(server: &MockServer, data: &DataDir, script: &str) -> ScriptAttempt {
+    admit_in(server, data, script, std::env::temp_dir())
+}
+
+fn admit_in(
+    server: &MockServer,
+    data: &DataDir,
+    script: &str,
+    working_dir: PathBuf,
+) -> ScriptAttempt {
+    let installation = Installation::At(data.path().to_path_buf());
+    let worker = ScriptWorker::with_host_api(Arc::new(move |engine, host| {
+        engine.register_static_module(NAMESPACE, super::module(host, installation.clone()).into());
+    }));
+    let config = ExecuteConfig {
+        version: 1,
+        script: script.into(),
+        context: Some(json!({
+            "task": {"id": TICKET}, "execution": {}, "inputs": {},
+            "steps": {}, "workflow": {}, "artifacts": {}
+        })),
+        output_schema: json!({}),
+    };
+
+    let scope = ScriptScope {
+        working_dir,
+        ..test_support::scope_for(server, TICKET)
+    };
+
+    worker.admit(config, scope, |_| {}).unwrap()
+}
+
+async fn run(server: &MockServer, data: &DataDir, script: &str) -> Value {
+    let settled = tokio::time::timeout(LIMIT, admit(server, data, script).settle())
+        .await
+        .expect("script settles");
+
+    test_support::completed(settled, script)
+}
+
+fn script(fixture: &Fixture, body: &str) -> String {
+    body.replace("$WORKTREE", &format!("{:?}", fixture.path()))
+}
+
+fn runtime() -> tokio::runtime::Runtime {
+    tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap()
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(12))]
+
+    /// Whatever functions change, a script's split is the GUI's: the same
+    /// files, units, lines, hunk identities, touched declarations and
+    /// `Job::key`s cut with the ticket's title, which the worktree's
+    /// directory names.
+    #[test]
+    fn split_changes_matches_the_guis_units_for_the_ticket(
+        rust_edits in prop::collection::vec(any::<bool>(), 1..5)
+            .prop_filter("one edit", |edits| edits.contains(&true)),
+        typescript_edits in prop::collection::vec(any::<bool>(), 1..5)
+            .prop_filter("one edit", |edits| edits.contains(&true)),
+    ) {
+        let fixture = Fixture::new(&rust_edits, &typescript_edits);
+        let split = runtime().block_on(async {
+            let server = test_support::sacrum(Sacrum::default()).await;
+            let data = DataDir::new(false, false);
+            run(&server, &data, &script(&fixture, "vtb::code::split_changes(#{ worktree: $WORKTREE })")).await
+        });
+
+        let mut expected = crate_units(&fixture.root);
+        let mut actual = split_units(&split);
+        expected.sort_by_key(ToString::to_string);
+        actual.sort_by_key(ToString::to_string);
+
+        prop_assert!(actual.iter().any(|unit| unit["kind"] == "hunk"));
+        prop_assert_eq!(actual, expected);
+        prop_assert!(!split.to_string().contains(SECRET));
+    }
+}
+
+/// The first score reads every unit; a rerun with every key stored asks
+/// the scorer nothing; after an edit only the new keys are read, and the
+/// artifact holds the whole comparison. Every submit is background
+/// priority on the scorer that was already listening, and findings carry
+/// catalog guidance without probabilities or contents.
+#[tokio::test(flavor = "multi_thread")]
+async fn score_reads_only_misses_and_returns_catalog_findings() {
+    let fixture = Fixture::new(&[true, false], &[false, true]);
+    let sacrum = Sacrum::default();
+    let server = test_support::sacrum(sacrum.clone()).await;
+    let data = DataDir::new(true, true);
+    let (seen, _) = data.serve(Behaviour::Answer);
+    let score = script(
+        &fixture,
+        "vtb::code::score(#{ worktree: $WORKTREE, limit: 200 })",
+    );
+
+    let first = run(&server, &data, &score).await;
+    let keys = |units: Vec<Value>| {
+        let mut keys: Vec<String> = units
+            .iter()
+            .map(|unit| unit["key"].as_str().unwrap().to_owned())
+            .collect();
+        keys.sort();
+        keys.dedup();
+        keys
+    };
+    let all = keys(crate_units(&fixture.root));
+
+    assert_eq!(first["complete"], true);
+    assert_eq!(first["ticket"], TICKET);
+    assert_eq!(seen.keys(), all);
+    assert_eq!(sacrum.stored_keys(), all);
+
+    seen.clear();
+    let rerun = run(&server, &data, &score).await;
+    assert_eq!(rerun["complete"], true);
+    assert!(seen.keys().is_empty(), "rescored {:?}", seen.keys());
+
+    let before = sacrum.stored_keys();
+    fixture.write("src/lib.rs", &rust(3, &[true, true, true]));
+    run(&server, &data, &score).await;
+    let after = keys(crate_units(&fixture.root));
+    let misses: Vec<String> = after
+        .iter()
+        .filter(|key| !before.contains(key))
+        .cloned()
+        .collect();
+
+    assert!(!misses.is_empty());
+    assert_eq!(seen.keys(), misses);
+    assert_eq!(sacrum.stored_keys(), after);
+
+    assert!(
+        seen.priorities()
+            .iter()
+            .all(|priority| *priority == Priority::Background)
+    );
+    assert!(!data.started_a_scorer(), "a second scorer was started");
+
+    let findings = first["findings"].as_array().unwrap();
+    assert!(!findings.is_empty());
+    for finding in findings {
+        let mut fields: Vec<&str> = finding
+            .as_object()
+            .unwrap()
+            .keys()
+            .map(String::as_str)
+            .collect();
+        fields.sort_unstable();
+        let expected: &[&str] = if finding["kind"] == "hunk" {
+            &[
+                "guidance", "hunk", "kind", "lines", "meaning", "path", "signal", "verify",
+            ]
+        } else {
+            &[
+                "guidance", "kind", "lines", "meaning", "path", "signal", "verify",
+            ]
+        };
+        assert_eq!(fields, expected);
+        assert!(!finding["verify"].as_array().unwrap().is_empty());
+    }
+    assert!(first["preamble"].as_str().unwrap().contains("heuristics"));
+    assert!(!first.to_string().contains(SECRET));
+    assert!(!first.to_string().contains("\"heads\""));
+}
+
+/// `min_confidence` keeps only the strong signal and `paths` only the
+/// TypeScript file; `limit` caps the list and counts the rest as omitted.
+#[tokio::test(flavor = "multi_thread")]
+async fn score_filters_findings_by_confidence_and_path() {
+    let fixture = Fixture::new(&[true], &[true]);
+    let server = test_support::sacrum(Sacrum::default()).await;
+    let data = DataDir::new(true, true);
+    data.serve(Behaviour::Answer);
+
+    let filtered = run(
+        &server,
+        &data,
+        &script(
+            &fixture,
+            r#"vtb::code::score(#{ worktree: $WORKTREE, min_confidence: 0.9, paths: ["web/"], limit: 200 })"#,
+        ),
+    )
+    .await;
+    let findings = filtered["findings"].as_array().unwrap();
+
+    assert!(!findings.is_empty());
+    assert_eq!(filtered["omitted"], 0);
+    for finding in findings {
+        assert_eq!(finding["path"], "web/app.ts");
+        assert_eq!(finding["signal"]["id"], STRONG);
+        assert_eq!(finding["signal"]["band"], "strong");
+        assert_eq!(finding["signal"]["confidence"], 0.93);
+    }
+
+    let capped = run(
+        &server,
+        &data,
+        &script(
+            &fixture,
+            "vtb::code::score(#{ worktree: $WORKTREE, limit: 1 })",
+        ),
+    )
+    .await;
+    assert_eq!(capped["findings"].as_array().unwrap().len(), 1);
+    assert!(capped["omitted"].as_i64().unwrap() > 0);
+    assert_eq!(capped["findings"][0]["signal"]["band"], "strong");
+}
+
+/// Cancelling while the scorer holds the job hangs up its connection (which
+/// cancels the job on a real scorer), settles promptly as cancelled, and
+/// writes nothing.
+#[tokio::test(flavor = "multi_thread")]
+async fn cancelling_a_waiting_score_hangs_up_and_writes_nothing() {
+    let fixture = Fixture::new(&[true], &[true]);
+    let server = test_support::sacrum(Sacrum::default()).await;
+    let data = DataDir::new(true, true);
+    let (seen, mut hang_ups) = data.serve(Behaviour::Hang);
+
+    let attempt = admit(
+        &server,
+        &data,
+        &script(&fixture, "vtb::code::score(#{ worktree: $WORKTREE })"),
+    );
+    tokio::time::timeout(LIMIT, async {
+        while seen.keys().is_empty() {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+    })
+    .await
+    .expect("the scorer received a job");
+
+    attempt.cancel();
+    let settled = tokio::time::timeout(Duration::from_secs(5), attempt.settle())
+        .await
+        .expect("a cancelled score settles promptly");
+
+    assert!(
+        matches!(&settled, StepResult::Failed { error, .. } if error.contains("Cancelled")),
+        "{settled:?}"
+    );
+    tokio::time::timeout(LIMIT, hang_ups.recv())
+        .await
+        .expect("the scorer saw the hang-up");
+    assert_eq!(writes(&server).await, 0);
+}
+
+/// Without the installed program, without a model, or with a scorer that
+/// speaks another protocol or scores with another model, `score` raises
+/// `unavailable` naming the cause and writes nothing, while
+/// `split_changes` still cuts units.
+#[tokio::test(flavor = "multi_thread")]
+async fn score_is_unavailable_without_a_usable_scorer_but_split_still_works() {
+    let model_mismatch = || Rejection::ModelMismatch {
+        job: "0".into(),
+        expected: "other-model".into(),
+        actual: pinned::version().into(),
+    };
+    let unsupported_version = || Rejection::UnsupportedVersion {
+        found: 1,
+        supported: 2,
+    };
+    let cases: [(&str, bool, bool, Option<Behaviour>, &str); 4] = [
+        ("no program", false, true, None, "not installed"),
+        ("no model", true, false, None, "model"),
+        (
+            "model mismatch",
+            true,
+            true,
+            Some(Behaviour::Refuse(model_mismatch)),
+            "model other-model",
+        ),
+        (
+            "version",
+            true,
+            true,
+            Some(Behaviour::Refuse(unsupported_version)),
+            "protocol version",
+        ),
+    ];
+    let fixture = Fixture::new(&[true], &[true]);
+
+    for (case, program, model, behaviour, cause) in cases {
+        let server = test_support::sacrum(Sacrum::default()).await;
+        let data = DataDir::new(program, model);
+        let seen = behaviour.map(|behaviour| data.serve(behaviour).0);
+
+        let result = run(
+            &server,
+            &data,
+            &script(
+                &fixture,
+                r#"
+                let caught = ();
+                try { vtb::code::score(#{ worktree: $WORKTREE }); } catch (error) { caught = error; }
+                #{ error: caught, units: vtb::code::split_changes(#{ worktree: $WORKTREE }).files.map(|file| file.units.len()) }
+                "#,
+            ),
+        )
+        .await;
+
+        assert_eq!(result["error"]["kind"], "unavailable", "{case}: {result}");
+        assert_eq!(result["error"]["function"], "vtb::code::score", "{case}");
+        let message = result["error"]["message"].as_str().unwrap();
+        assert!(message.contains(cause), "{case}: {message}");
+        assert!(
+            result["units"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .all(|count| count.as_i64() > Some(0)),
+            "{case}"
+        );
+        assert_eq!(writes(&server).await, 0, "{case}");
+
+        if seen.is_none() {
+            assert!(!data.started_a_scorer(), "{case}: no unit may be submitted");
+        }
+    }
+}
+
+/// Bad options are refused before any read: unknown keys (including score
+/// options on a split), a worktree that does not exist, a malformed ticket,
+/// paths that are not relative to the worktree and out-of-range numbers.
+#[tokio::test(flavor = "multi_thread")]
+async fn invalid_options_are_refused_before_any_read() {
+    let fixture = Fixture::new(&[true], &[true]);
+    let server = test_support::sacrum(Sacrum::default()).await;
+    let data = DataDir::new(true, true);
+
+    for call in [
+        "vtb::code::split_changes(#{ worktree: $WORKTREE, limit: 3 })",
+        "vtb::code::split_changes(#{ worktree: \"/no/such/worktree\" })",
+        "vtb::code::split_changes(#{ worktree: $WORKTREE, ticket: \"c6d9\" })",
+        "vtb::code::score(#{ worktree: $WORKTREE, min_confidence: 1.5 })",
+        "vtb::code::score(#{ worktree: $WORKTREE, limit: 0 })",
+        "vtb::code::score(#{ worktree: $WORKTREE, paths: [\"\"] })",
+        "vtb::code::split_changes(#{ worktree: $WORKTREE, paths: [\"/\"] })",
+        "vtb::code::split_changes(#{ worktree: $WORKTREE, paths: [\"/etc\"] })",
+        "vtb::code::split_changes(#{ worktree: $WORKTREE, paths: [\"./web\"] })",
+        "vtb::code::split_changes(#{ worktree: $WORKTREE, paths: [\"web/../src\"] })",
+        "vtb::code::score(#{ worktree: $WORKTREE, colour: \"red\" })",
+    ] {
+        let result = run(
+            &server,
+            &data,
+            &script(
+                &fixture,
+                &format!(
+                    "let caught = (); try {{ {call}; }} catch (error) {{ caught = error; }} caught"
+                ),
+            ),
+        )
+        .await;
+
+        assert_eq!(result["kind"], "invalid", "{call}: {result}");
+    }
+
+    assert!(server.received_requests().await.unwrap().is_empty());
+}
+
+/// The documented self-review example runs as written in a ticket
+/// worktree: it scores with every default, and falls back to the split
+/// alone when scoring is unavailable.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_documented_self_review_example_runs() {
+    const DOC: &str =
+        include_str!("../../../../../docs/agent-context/workflows/steps/execute/host-code.md");
+    let example = DOC
+        .split("```rhai\n")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .unwrap();
+    let fixture = Fixture::new(&[true], &[true]);
+    let server = test_support::sacrum(Sacrum::default()).await;
+
+    for scorer in [true, false] {
+        let data = DataDir::new(scorer, true);
+        if scorer {
+            data.serve(Behaviour::Answer);
+        }
+
+        let attempt = admit_in(&server, &data, example, fixture.root.clone());
+        let settled = tokio::time::timeout(LIMIT, attempt.settle()).await.unwrap();
+        let review = test_support::completed(settled, example);
+
+        assert_eq!(review["units"].as_array().unwrap().len(), 2, "{review}");
+        if scorer {
+            assert!(
+                !review["findings"].as_array().unwrap().is_empty(),
+                "{review}"
+            );
+            assert!(review["note"].as_str().unwrap().contains("heuristics"));
+        } else {
+            assert!(
+                review["note"]
+                    .as_str()
+                    .unwrap()
+                    .starts_with("Scoring skipped")
+            );
+        }
+    }
+}

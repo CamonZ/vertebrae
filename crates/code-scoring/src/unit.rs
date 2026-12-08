@@ -1,5 +1,6 @@
 use crate::head::UnitKind;
-use vertebrae_syntax::semantic::{DeclarationChange, DeclarationDiff, LineSpan};
+use std::fmt;
+use vertebrae_syntax::semantic::{DeclarationChange, DeclarationDiff, DeclarationKind, LineSpan};
 
 /// What the model reads: one prompt task over some code.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -28,7 +29,87 @@ pub struct HunkLines {
     pub new: Option<LineSpan>,
 }
 
+/// How a hunk changes a declaration it touches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ChangeKind {
+    Added,
+    Removed,
+    Renamed,
+    Moved,
+    Modified,
+}
+
+impl ChangeKind {
+    fn of(change: &DeclarationChange) -> Self {
+        match change {
+            DeclarationChange::Added { .. } => Self::Added,
+            DeclarationChange::Removed { .. } => Self::Removed,
+            DeclarationChange::Renamed { .. } => Self::Renamed,
+            DeclarationChange::Moved { .. } => Self::Moved,
+            DeclarationChange::Modified => Self::Modified,
+        }
+    }
+
+    pub const fn as_str(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Removed => "removed",
+            Self::Renamed => "renamed",
+            Self::Moved => "moved",
+            Self::Modified => "modified",
+        }
+    }
+}
+
+/// A named declaration a hunk touches, displayed as its prompt names it:
+/// `function modified run`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Touched {
+    pub kind: DeclarationKind,
+    pub change: ChangeKind,
+    pub name: String,
+}
+
+impl fmt::Display for Touched {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(
+            f,
+            "{} {} {}",
+            self.kind.as_str(),
+            self.change.as_str(),
+            self.name
+        )
+    }
+}
+
 impl HunkLines {
+    /// The named declarations these lines touch, top to bottom.
+    pub fn touched(&self, declarations: &[DeclarationDiff]) -> Vec<Touched> {
+        let mut subjects: Vec<_> = declarations
+            .iter()
+            .filter(|declaration| self.touches(declaration))
+            .filter_map(|declaration| {
+                Some((
+                    declaration
+                        .subject
+                        .as_ref()
+                        .filter(|s| !s.name.is_empty())?,
+                    &declaration.change,
+                ))
+            })
+            .collect();
+        subjects.sort_by_key(|(subject, _)| subject.new_line.or(subject.old_line));
+
+        subjects
+            .into_iter()
+            .map(|(subject, change)| Touched {
+                kind: subject.kind,
+                change: ChangeKind::of(change),
+                name: subject.name.clone(),
+            })
+            .collect()
+    }
+
     fn touches(&self, declaration: &DeclarationDiff) -> bool {
         let overlaps = |side: Option<LineSpan>, span: LineSpan| {
             side.is_some_and(|range| range.overlaps(span.start, span.end))
@@ -66,35 +147,13 @@ impl Unit {
         lines: HunkLines,
         hunk: &str,
     ) -> Self {
-        let mut subjects: Vec<_> = declarations
+        let meta = lines
+            .touched(declarations)
             .iter()
-            .filter(|d| lines.touches(d))
-            .filter_map(|d| {
-                Some((
-                    d.subject.as_ref().filter(|s| !s.name.is_empty())?,
-                    &d.change,
-                ))
-            })
-            .collect();
-        subjects.sort_by_key(|(s, _)| s.new_line.or(s.old_line));
-        let meta = subjects
-            .into_iter()
-            .map(|(s, change)| {
-                let change = match change {
-                    DeclarationChange::Added { .. } => "added",
-                    DeclarationChange::Removed { .. } => "removed",
-                    DeclarationChange::Renamed { .. } => "renamed",
-                    DeclarationChange::Moved { .. } => "moved",
-                    DeclarationChange::Modified => "modified",
-                };
-                format!(
-                    "{} {change} {}",
-                    format!("{:?}", s.kind).to_lowercase(),
-                    s.name
-                )
-            })
+            .map(Touched::to_string)
             .collect::<Vec<_>>()
             .join(" ");
+
         Self::Hunk {
             title,
             meta: format!("{path} {meta}"),

@@ -54,7 +54,8 @@ pub struct Client {
     start_timeout: Duration,
 }
 
-/// Why a score went unanswered; it becomes [`Outcome::Unavailable`].
+/// Why a score went unanswered; it becomes [`Outcome::Unavailable`], or
+/// [`Incompatible`] when no job of this client could be answered.
 #[derive(Debug)]
 enum ClientError {
     Spawn { program: PathBuf, source: io::Error },
@@ -90,6 +91,30 @@ impl fmt::Display for ClientError {
     }
 }
 
+impl ClientError {
+    fn incompatible(&self) -> bool {
+        matches!(
+            self,
+            Self::Refused(Rejection::UnsupportedVersion { .. } | Rejection::ModelMismatch { .. })
+                | Self::Protocol(ResponseError::UnsupportedVersion(_))
+        )
+    }
+}
+
+/// The listening scorer cannot score for this client at all: it speaks
+/// another protocol version or scores with another model, so every job
+/// would fail alike until a matching scorer runs.
+#[derive(Debug)]
+pub struct Incompatible(ClientError);
+
+impl fmt::Display for Incompatible {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        self.0.fmt(f)
+    }
+}
+
+impl std::error::Error for Incompatible {}
+
 enum Exchange {
     Answered(Outcome),
     /// The scorer closed the connection first; another may answer.
@@ -112,13 +137,23 @@ impl Client {
     }
 
     pub async fn score(&self, job: Job) -> Outcome {
-        match self.try_score(job).await {
-            Ok(outcome) => outcome,
-            Err(error) => Outcome::Unavailable(error.to_string()),
+        self.try_score(job)
+            .await
+            .unwrap_or_else(|error| Outcome::Unavailable(error.to_string()))
+    }
+
+    /// [`Self::score`], failing instead when the scorer could answer no job
+    /// of this client; any other failure is the job's
+    /// [`Outcome::Unavailable`].
+    pub async fn try_score(&self, job: Job) -> Result<Outcome, Incompatible> {
+        match self.submit(job).await {
+            Ok(outcome) => Ok(outcome),
+            Err(error) if error.incompatible() => Err(Incompatible(error)),
+            Err(error) => Ok(Outcome::Unavailable(error.to_string())),
         }
     }
 
-    async fn try_score(&self, job: Job) -> Result<Outcome, ClientError> {
+    async fn submit(&self, job: Job) -> Result<Outcome, ClientError> {
         static NEXT: AtomicU64 = AtomicU64::new(0);
 
         let frame = wire::encode_request(&Request::Submit {

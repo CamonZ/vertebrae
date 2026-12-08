@@ -8,6 +8,7 @@
 //! neither llama.cpp nor tauri: callers bring the model runtime.
 pub mod comparison;
 pub mod files;
+pub mod findings;
 pub mod git;
 pub mod intelligence;
 pub mod patch;
