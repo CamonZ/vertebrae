@@ -1,0 +1,30 @@
+[package]
+name = "vertebrae-scorer"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "The scorer process without its model: the socket, the shared queue and the lifecycle vtb-scorer runs the model behind"
+
+# Must not link llama.cpp: vertebrae-code-scoring-runtime supplies the model
+# to the vtb-scorer binary it builds.
+[dependencies]
+vertebrae-code-scoring = { path = "../code-scoring" }
+fs2 = "0.4"
+tokio = { version = "1", features = ["net", "io-util", "sync", "rt", "time", "macros"] }
+tracing = "0.1"
+
+[[bin]]
+# Test fixture: the scorer with a fake model, for lifecycle tests.
+name = "fake-scorer"
+path = "src/bin/fake-scorer.rs"
+test = false
+doc = false
+
+[dev-dependencies]
+hegeltest = "0.50.3"
+tempfile = "3"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "process"] }
+vertebrae-syntax = { path = "../syntax" }
+
+[lints]
+workspace = true

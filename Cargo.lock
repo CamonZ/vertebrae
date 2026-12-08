@@ -2619,7 +2619,6 @@ dependencies = [
  "uuid",
  "vertebrae-agent-context",
  "vertebrae-code-scoring",
- "vertebrae-code-scoring-runtime",
  "vertebrae-core",
  "vertebrae-credentials",
  "vertebrae-github",
@@ -8323,6 +8322,8 @@ dependencies = [
  "sha2 0.10.9",
  "specta",
  "tempfile",
+ "tokio",
+ "tracing",
  "vertebrae-syntax",
 ]
 
@@ -8337,7 +8338,10 @@ dependencies = [
  "tempfile",
  "tokio",
  "tracing",
+ "tracing-subscriber",
  "vertebrae-code-scoring",
+ "vertebrae-installer",
+ "vertebrae-scorer",
  "vertebrae-syntax",
 ]
 
@@ -8555,6 +8559,19 @@ dependencies = [
  "uuid",
  "vertebrae-core",
  "wiremock",
+]
+
+[[package]]
+name = "vertebrae-scorer"
+version = "0.1.0"
+dependencies = [
+ "fs2",
+ "hegeltest",
+ "tempfile",
+ "tokio",
+ "tracing",
+ "vertebrae-code-scoring",
+ "vertebrae-syntax",
 ]
 
 [[package]]

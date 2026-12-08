@@ -339,7 +339,6 @@ pub fn run() {
     let builder = create_builder();
     let tauri_app_builder = tauri::Builder::default()
         .manage(comparison_scoring::Jobs::default())
-        .manage(vertebrae_code_scoring_runtime::Scorer::default())
         .manage(worktree_watch::WorktreeWatches::default())
         .manage(commands::chat_catalog::ReviewThreadObservations::default())
         .manage(commands::ReviewThreadsCache::default())
@@ -542,8 +541,6 @@ pub fn run() {
         .expect("error while building Tauri application")
         .run(|app_handle, event| {
             if matches!(event, RunEvent::ExitRequested { .. }) {
-                app_handle.state::<vertebrae_code_scoring_runtime::Scorer>().shutdown();
-
                 log::info!("[SHUTDOWN] Closing active local chat harness sessions");
                 let local_chat_manager = app_handle.state::<LocalChatSessionManager>();
                 tauri::async_runtime::block_on(local_chat_manager.shutdown());

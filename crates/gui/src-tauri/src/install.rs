@@ -2,7 +2,8 @@
 //!
 //! These commands are consumed by the React welcome screen to:
 //! 1. Probe the current installation state (`installation_status`).
-//! 2. Stage the bundled `vtb`, `vtb-daemon`, and `vtb-gate` sidecars into `~/.local/bin`
+//! 2. Stage the bundled `vtb`, `vtb-daemon`, `vtb-gate`, and `vtb-scorer` sidecars into
+//!    `~/.local/bin`
 //!    and (optionally) register the daemon with the OS service manager
 //!    (`install_components`).
 //!
@@ -43,12 +44,14 @@ const TARGET_TRIPLE: &str = env!("TAURI_ENV_TARGET_TRIPLE");
 const CLI_BIN: &str = "vtb";
 const DAEMON_BIN: &str = "vtb-daemon";
 const GATE_BIN: &str = "vtb-gate";
+pub(crate) const SCORER_BIN: &str = "vtb-scorer";
 
 // ---------------------------------------------------------------------------
 // Response types — these are auto-exported to TypeScript via tauri-specta.
 // ---------------------------------------------------------------------------
 
-/// State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`) on this machine.
+/// State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`, `vtb-scorer`) on
+/// this machine.
 ///
 /// The welcome screen renders different copy depending on whether the user
 /// already has the binary available from a previous `cargo install`,
@@ -106,6 +109,8 @@ pub struct InstallationStatus {
     pub cli: ComponentStatus,
     pub daemon: ComponentStatus,
     pub gate: ComponentStatus,
+    /// The local scorer, which other tools start on demand; optional.
+    pub scorer: ComponentStatus,
     pub service: ServiceState,
 }
 
@@ -123,45 +128,54 @@ pub async fn installation_status() -> Result<InstallationStatus, CommandError> {
     compute_status()
 }
 
+/// Which bundled components to install; the welcome screen's checkboxes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+pub struct InstallSelection {
+    pub cli: bool,
+    pub daemon: bool,
+    pub gate: bool,
+    pub scorer: bool,
+}
+
 /// Install the selected components from the bundled sidecars.
 ///
-/// Steps for each component the caller asked for:
-///
-/// 1. Resolve the sidecar binary path next to the GUI executable
-///    (`<exe_dir>/<name>-<target-triple>`).
-/// 2. Hand it to `vertebrae_installer::install_binary`, which copies it into
-///    the per-OS data dir, sets `0o755`, and creates a symlink in
-///    `~/.local/bin`.
-///
-/// If the daemon was installed, we then call
-/// `vertebrae_installer::install_service` to register it with launchd /
-/// systemd `--user`. The CLI does not need a service.
+/// Each selected component's sidecar (`<exe_dir>/<name>`) is handed to
+/// `vertebrae_installer::install_binary`, which copies it into the per-OS
+/// data dir, sets `0o755`, and symlinks it into `~/.local/bin`. The daemon
+/// is also registered with launchd / systemd `--user` so it starts at
+/// login; the scorer needs no service, since its clients start it.
 ///
 /// Returns the post-install [`InstallationStatus`] so the caller can refresh
 /// its UI without a follow-up `installation_status()` round-trip.
 #[tauri::command]
 #[specta::specta]
 pub async fn install_components(
-    install_cli: bool,
-    install_daemon: bool,
-    install_gate: bool,
+    selection: InstallSelection,
 ) -> Result<InstallationStatus, CommandError> {
-    if install_cli {
-        let source = resolve_sidecar_path(CLI_BIN)?;
-        install_binary(CLI_BIN, &source).map_err(installer_error)?;
-    }
+    let InstallSelection {
+        cli,
+        daemon,
+        gate,
+        scorer,
+    } = selection;
 
-    if install_daemon {
-        let source = resolve_sidecar_path(DAEMON_BIN)?;
-        let staged = install_binary(DAEMON_BIN, &source).map_err(installer_error)?;
-        // Register the staged daemon binary with the OS service manager so
-        // it starts at login. `install_service` is idempotent across reruns.
-        install_service(&staged).map_err(installer_error)?;
-    }
+    for (selected, name) in [
+        (cli, CLI_BIN),
+        (daemon, DAEMON_BIN),
+        (gate, GATE_BIN),
+        (scorer, SCORER_BIN),
+    ] {
+        if !selected {
+            continue;
+        }
 
-    if install_gate {
-        let source = resolve_sidecar_path(GATE_BIN)?;
-        install_binary(GATE_BIN, &source).map_err(installer_error)?;
+        let source = resolve_sidecar_path(name)?;
+        let staged = install_binary(name, &source).map_err(installer_error)?;
+
+        if name == DAEMON_BIN {
+            // Idempotent across reruns.
+            install_service(&staged).map_err(installer_error)?;
+        }
     }
 
     compute_status()
@@ -175,6 +189,7 @@ fn compute_status() -> Result<InstallationStatus, CommandError> {
     let cli = component_status(CLI_BIN)?;
     let daemon = component_status(DAEMON_BIN)?;
     let gate = component_status(GATE_BIN)?;
+    let scorer = component_status(SCORER_BIN)?;
     let service = service_status_for_installation()
         .map_err(installer_error)?
         .into();
@@ -182,6 +197,7 @@ fn compute_status() -> Result<InstallationStatus, CommandError> {
         cli,
         daemon,
         gate,
+        scorer,
         service,
     })
 }
@@ -337,7 +353,7 @@ fn is_executable_file(path: &Path) -> bool {
 ///
 /// On Windows the bundled file keeps its `.exe` extension; everywhere else
 /// it does not.
-fn resolve_sidecar_path(name: &str) -> Result<PathBuf, CommandError> {
+pub(crate) fn resolve_sidecar_path(name: &str) -> Result<PathBuf, CommandError> {
     let exe = env::current_exe().map_err(|e| CommandError {
         message: format!("Failed to locate current executable: {e}"),
     })?;

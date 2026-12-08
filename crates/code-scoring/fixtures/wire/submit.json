@@ -1,0 +1,1 @@
+{"version":1,"body":{"type":"submit","job":"7","priority":"interactive","model":"m","units":[{"passes":[{"prompt":"[TASK:FN lang=rust]\nfn a() {}\n","heads":["aposd_fn"]}],"gate":"[TASK:BLOCK lang=rust]\nfn a() {}\n"}]}}

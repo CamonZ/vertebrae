@@ -165,6 +165,10 @@ impl Head {
         self.spec().name
     }
 
+    pub(crate) fn from_name(name: &str) -> Option<Self> {
+        Self::ALL.into_iter().find(|head| head.name() == name)
+    }
+
     pub(crate) const fn family(self) -> Family {
         self.spec().family
     }

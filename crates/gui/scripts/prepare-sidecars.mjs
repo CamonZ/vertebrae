@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // Prepare Tauri sidecar binaries for the Vertebrae GUI bundle.
 //
-// Builds `vtb`, `vtb-daemon`, and `vtb-gate` from the workspace and stages them under
+// Builds `vtb`, `vtb-daemon`, `vtb-gate`, and `vtb-scorer` from the workspace and stages them under
 // `crates/gui/src-tauri/binaries/<bin>-<target-triple>` using the naming
 // convention Tauri's `externalBin` expects.
 //
@@ -43,6 +43,7 @@ const BINARIES = [
   { cargoPkg: "vertebrae-cli", binName: "vtb" },
   { cargoPkg: "vertebrae-daemon", binName: "vtb-daemon" },
   { cargoPkg: "vtb-gate", binName: "vtb-gate" },
+  { cargoPkg: "vertebrae-code-scoring-runtime", binName: "vtb-scorer" },
 ];
 
 const scriptDir = dirname(fileURLToPath(import.meta.url));
@@ -198,6 +199,8 @@ function runCargoBuild(profile) {
     "vertebrae-daemon",
     "-p",
     "vtb-gate",
+    "-p",
+    "vertebrae-code-scoring-runtime",
   ];
   if (profile === "release") {
     args.splice(1, 0, "--release");
@@ -223,7 +226,7 @@ function stageBinaries(profile, target, suffix) {
     if (!existsSync(src)) {
       throw new Error(
         `expected built binary not found: ${src}. ` +
-          "cargo build must produce vtb, vtb-daemon, and vtb-gate.",
+          "cargo build must produce vtb, vtb-daemon, vtb-gate, and vtb-scorer.",
       );
     }
     copyFileSync(src, dst);

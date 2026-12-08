@@ -82,17 +82,17 @@ pub struct Source {
 }
 
 /// What one scoring request runs: one backbone pass per distinct prompt,
-/// each read by its own heads.
-#[derive(Debug)]
+/// each read by its own heads. It holds only what the model reads, so it
+/// crosses the scorer's socket whole (see [`crate::wire`]).
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Job {
-    unit: Unit,
     passes: Vec<Pass>,
     /// The block prompt whose `block_flags` decide whether the design
     /// heads read generated code; set when the job has design heads.
     gate: Option<String>,
 }
 
-#[derive(Debug)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Pass {
     pub(crate) prompt: String,
     pub(crate) heads: BTreeSet<Head>,
@@ -260,7 +260,6 @@ impl Source {
         unit: Unit,
         passes: impl FnOnce(Unit) -> Vec<(Unit, BTreeSet<Head>)>,
     ) -> Option<Job> {
-        let shown = unit.clone();
         let passes: Vec<_> = passes(unit)
             .into_iter()
             .filter(|(_, heads)| !heads.is_empty())
@@ -283,11 +282,7 @@ impl Source {
             let lines: String = self.text.split_inclusive('\n').take(MAX_LINES).collect();
             Unit::Block(lines).prompt(self.lang)
         });
-        Some(Job {
-            unit: shown,
-            passes,
-            gate,
-        })
+        Some(Job { passes, gate })
     }
 
     fn cut(&self, span: LineSpan) -> Option<String> {
@@ -348,8 +343,19 @@ fn mentions(code: &str, words: &[&str]) -> bool {
 }
 
 impl Job {
-    pub fn unit(&self) -> &Unit {
-        &self.unit
+    /// A job from its parts, as the wire carries them. `None` unless they
+    /// hold what routing guarantees: at least one pass, each read by some
+    /// head, and a gate exactly when a design head reads.
+    pub(crate) fn from_parts(passes: Vec<Pass>, gate: Option<String>) -> Option<Self> {
+        let design = passes
+            .iter()
+            .flat_map(|pass| &pass.heads)
+            .any(|head| head.family() == Family::Design);
+        let routed = !passes.is_empty()
+            && passes.iter().all(|pass| !pass.heads.is_empty())
+            && design == gate.is_some();
+
+        routed.then_some(Self { passes, gate })
     }
 
     /// Identifies everything the model reads and every routing decision

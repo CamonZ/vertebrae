@@ -26,7 +26,7 @@ const COMPONENT_MANIFEST_BASE: &str =
     "https://github.com/CamonZ/vertebrae/releases/download/channel-";
 const GUI_MANIFEST_BASE: &str = "https://github.com/CamonZ/vertebrae/releases/download/channel-";
 const TARGET_TRIPLE: &str = env!("TAURI_ENV_TARGET_TRIPLE");
-const COMPONENT_ORDER: [ComponentSpec; 3] = [
+const COMPONENT_ORDER: [ComponentSpec; 4] = [
     ComponentSpec {
         manifest_key: "cli",
         binary_name: "vtb",
@@ -39,8 +39,16 @@ const COMPONENT_ORDER: [ComponentSpec; 3] = [
         manifest_key: "gate",
         binary_name: "vtb-gate",
     },
+    ComponentSpec {
+        manifest_key: "scorer",
+        binary_name: "vtb-scorer",
+    },
 ];
+const SIGNED_COMPONENTS: [&str; 5] = ["gui", "cli", "daemon", "gate", "scorer"];
 const GUI_COMPONENT_KEY: &str = "gui";
+/// The GUI's progress entry follows every managed component's.
+const GUI_PROGRESS: usize = COMPONENT_ORDER.len();
+const DAEMON_PROGRESS: usize = 1;
 const MIN_FREE_SPACE: u64 = 1024 * 1024;
 
 #[derive(Debug, Clone, Copy)]
@@ -172,8 +180,8 @@ pub async fn apply_approved_component_update(
         Ok(update) => update,
         Err(error) => return Ok(failed_result(result, error, true)),
     };
-    result.progress[3].state = UpdateComponentState::Verified;
-    result.progress[3].message = "Signed GUI updater metadata verified".to_string();
+    result.progress[GUI_PROGRESS].state = UpdateComponentState::Verified;
+    result.progress[GUI_PROGRESS].message = "Signed GUI updater metadata verified".to_string();
     emit_progress(&app_handle, &result);
 
     let gui_bytes = match download_gui_artifact(&gui_update, &manifest).await {
@@ -200,8 +208,9 @@ pub async fn apply_approved_component_update(
         return Ok(failed_result(result, error, true));
     }
 
-    result.progress[3].state = UpdateComponentState::Downloaded;
-    result.progress[3].message = "GUI artifact downloaded and Tauri signature verified".to_string();
+    result.progress[GUI_PROGRESS].state = UpdateComponentState::Downloaded;
+    result.progress[GUI_PROGRESS].message =
+        "GUI artifact downloaded and Tauri signature verified".to_string();
     emit_progress(&app_handle, &result);
 
     result.state = UpdateTransactionState::Activating;
@@ -280,7 +289,7 @@ pub async fn apply_approved_component_update(
         result.progress[index].state = UpdateComponentState::HealthChecked;
         result.progress[index].message = "Managed symlink verified".to_string();
     }
-    result.progress[1].message = daemon_lifecycle.message.clone();
+    result.progress[DAEMON_PROGRESS].message = daemon_lifecycle.message.clone();
     emit_progress(&app_handle, &result);
 
     // The Tauri updater has already verified the GUI archive before install.
@@ -298,8 +307,8 @@ pub async fn apply_approved_component_update(
     transaction.commit();
     remove_staging_dir(&staging_dir);
 
-    result.progress[3].state = UpdateComponentState::PendingRelaunch;
-    result.progress[3].message = "Installed; GUI relaunch remains deferred".to_string();
+    result.progress[GUI_PROGRESS].state = UpdateComponentState::PendingRelaunch;
+    result.progress[GUI_PROGRESS].message = "Installed; GUI relaunch remains deferred".to_string();
     result.state = UpdateTransactionState::DeferredRelaunch;
     result.recovery_action = Some(
         "Update completed without a forced restart. Relaunch the GUI later to use the new GUI build.".to_string(),
@@ -560,7 +569,7 @@ fn verify_manifest_signature(manifest: &ReleaseManifest) -> Result<(), CommandEr
         "vertebrae-manifest-v1\nschema={}\nchannel={}\ngenerated_at={}\n",
         manifest.schema, manifest.channel, manifest.generated_at
     );
-    for component in ["gui", "cli", "daemon", "gate"] {
+    for component in SIGNED_COMPONENTS {
         if let Some(artifact) = manifest.components.get(component) {
             payload.push_str(&signature_payload(component, artifact));
         }
@@ -1022,7 +1031,7 @@ mod tests {
             "vertebrae-manifest-v1\nschema={}\nchannel={}\ngenerated_at={}\n",
             manifest.schema, manifest.channel, manifest.generated_at
         );
-        for component in ["gui", "cli", "daemon", "gate"] {
+        for component in SIGNED_COMPONENTS {
             if let Some(artifact) = manifest.components.get(component) {
                 payload.push_str(&signature_payload(component, artifact));
             }
@@ -1041,6 +1050,7 @@ mod tests {
             ("cli", b"cli".as_slice()),
             ("daemon", b"daemon".as_slice()),
             ("gate", b"gate".as_slice()),
+            ("scorer", b"scorer".as_slice()),
             ("gui", b"gui".as_slice()),
         ] {
             verify_artifact(component, &manifest.components[component], bytes).unwrap();
@@ -1087,7 +1097,8 @@ mod tests {
             vec![
                 ("cli", "vtb"),
                 ("daemon", "vtb-daemon"),
-                ("gate", "vtb-gate")
+                ("gate", "vtb-gate"),
+                ("scorer", "vtb-scorer")
             ]
         );
     }

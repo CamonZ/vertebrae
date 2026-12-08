@@ -716,15 +716,17 @@ It:
 
 - Calls `installation_status` to pre-check the boxes and show each
   component's symlink target path.
-- Offers three components — **vtb CLI**, **vtb-daemon** (background workflow
-  runner), and **vtb-gate** (Claude permission bridge) — each as an opt-out
-  checkbox. A component already installed at our symlink path and current with
+- Offers four components — **vtb CLI**, **vtb-daemon** (background workflow
+  runner), **vtb-gate** (Claude permission bridge), and **vtb-scorer** (local
+  code scorer) — each as an opt-out checkbox. The scorer is tagged "optional":
+  a missing scorer never routes to `/welcome`. A component already installed at our symlink path and current with
   the bundled sidecar is shown as "already installed" and its checkbox is
   disabled; a managed component whose staged binary differs from the bundled
   sidecar stays checked and is tagged "update available"; a component found
   elsewhere on `$PATH` is tagged "found on PATH".
 - **Install** calls
-  `install_components(install_cli, install_daemon, install_gate)`, which stages
+  `install_components(selection)` with an `InstallSelection` of the checked
+  components, which stages
   the chosen sidecars and (if the daemon was selected) registers the daemon
   service. The user then proceeds to `/setup` (or `/` if a project was already
   selected).
@@ -738,6 +740,7 @@ It:
 | `vtb` | CLI for managing tasks and workflows | No |
 | `vtb-daemon` | Background workflow runner that executes agents | Yes — launchd (macOS) / systemd `--user` (Linux) |
 | `vtb-gate` | Claude MCP permission prompt bridge for GUI chat sessions | No |
+| `vtb-scorer` | Local code scorer; the only process that loads the scoring model. Clients start it on demand over its socket and it exits when idle | No |
 
 Each binary is copied into a per-OS data dir, set to `0o755`, and symlinked
 into `~/.local/bin`. Installing the daemon additionally writes a service
@@ -746,8 +749,8 @@ definition and loads it so it starts at login. See
 
 ### Sidecar bundling
 
-`vtb`, `vtb-daemon`, and `vtb-gate` ship inside the GUI bundle as Tauri
-`externalBin` sidecars (declared in `src-tauri/tauri.conf.json`). The supported
+`vtb`, `vtb-daemon`, `vtb-gate`, and `vtb-scorer` ship inside the GUI bundle as
+Tauri `externalBin` sidecars (declared in `src-tauri/tauri.conf.json`). The supported
 packaging entry point is the root wrapper:
 
 ```bash
@@ -790,9 +793,9 @@ continues to create signed updater artifacts.
    `x86_64-unknown-linux-gnu`.
 2. Removes staged sidecars for the other supported target triples so stale
    non-host binaries cannot be bundled accidentally.
-3. Runs `cargo build --release -p vertebrae-cli -p vertebrae-daemon -p vtb-gate`
-   by default, or a debug build when `SIDECAR_PROFILE=debug`, `--debug`, or
-   `--profile debug` is used.
+3. Runs `cargo build --release -p vertebrae-cli -p vertebrae-daemon -p vtb-gate
+   -p vertebrae-code-scoring-runtime` by default, or a debug build when
+   `SIDECAR_PROFILE=debug`, `--debug`, or `--profile debug` is used.
 4. Copies the profile's binaries to
    `src-tauri/binaries/<bin>-<target-triple>` — the naming Tauri's
    `externalBin` expects.
@@ -908,7 +911,8 @@ There is no GUI uninstall flow. Undo an install from the terminal:
 
    ```bash
    # symlinks
-   rm -f ~/.local/bin/vtb ~/.local/bin/vtb-daemon ~/.local/bin/vtb-gate
+   rm -f ~/.local/bin/vtb ~/.local/bin/vtb-daemon ~/.local/bin/vtb-gate \
+     ~/.local/bin/vtb-scorer
 
    # staged binaries (macOS)
    rm -rf "~/Library/Application Support/Vertebrae/bin"

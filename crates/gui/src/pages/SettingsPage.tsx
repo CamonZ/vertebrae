@@ -1023,6 +1023,7 @@ const UPDATE_COMPONENTS: ReadonlyArray<{
     aliases: ["daemon", "vtb-daemon"],
   },
   { key: "gate", label: "vtb-gate", aliases: ["gate", "vtb-gate"] },
+  { key: "scorer", label: "vtb-scorer", aliases: ["scorer", "vtb-scorer"] },
 ];
 
 const NOT_PROVIDED = "Not provided";

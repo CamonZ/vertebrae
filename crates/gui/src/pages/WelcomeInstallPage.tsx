@@ -4,20 +4,74 @@ import {
   commands,
   type ComponentStatus,
   type InstallationStatus,
+  type InstallSelection,
 } from "../bindings";
 
 type Phase = "loading" | "ready" | "installing" | "success" | "error";
 
+type ComponentKey = keyof InstallSelection;
+
 const SUCCESS_REDIRECT_DELAY_MS = 1500;
+
+const COMPONENTS: ReadonlyArray<{
+  key: ComponentKey;
+  label: string;
+  description: string;
+  /** Not needed to continue: its absence never routes to this page. */
+  optional?: boolean;
+}> = [
+  {
+    key: "cli",
+    label: "vtb CLI",
+    description:
+      "The vertebrae command-line tool used to manage tasks and workflows.",
+  },
+  {
+    key: "daemon",
+    label: "vtb-daemon",
+    description: "The background workflow runner that executes agents.",
+  },
+  {
+    key: "gate",
+    label: "vtb-gate",
+    description: "The local MCP permission bridge used by Claude chat.",
+  },
+  {
+    key: "scorer",
+    label: "vtb-scorer",
+    description:
+      "The local code scorer, started on demand by the tools that score code.",
+    optional: true,
+  },
+];
+
+const NOTHING_SELECTED: InstallSelection = {
+  cli: false,
+  daemon: false,
+  gate: false,
+  scorer: false,
+};
 
 function shouldInstallByDefault(component: ComponentStatus): boolean {
   return component.needs_refresh || !component.installed_at_symlink;
 }
 
+/** Pre-check missing and stale managed components; leave current ones. */
+function defaultSelection(status: InstallationStatus): InstallSelection {
+  return {
+    cli: shouldInstallByDefault(status.cli),
+    daemon: shouldInstallByDefault(status.daemon),
+    gate: shouldInstallByDefault(status.gate),
+    scorer: shouldInstallByDefault(status.scorer),
+  };
+}
+
 /**
  * First-run welcome screen. Asks the user for permission to install the
- * bundled `vtb` (CLI), `vtb-daemon` (background workflow runner), and
- * `vtb-gate` (Claude permission bridge) sidecars into `~/.local/bin`.
+ * bundled `vtb` (CLI), `vtb-daemon` (background workflow runner),
+ * `vtb-gate` (Claude permission bridge), and `vtb-scorer` (local code
+ * scorer) sidecars into `~/.local/bin`. The scorer is optional: it is
+ * offered here but its absence never routes to this page.
  *
  * This page is intentionally rendered OUTSIDE both `InstallationGuard` and
  * `ProjectGuard` — `InstallationGuard` would otherwise create a redirect
@@ -27,9 +81,7 @@ export function WelcomeInstallPage() {
   const navigate = useNavigate();
   const [phase, setPhase] = useState<Phase>("loading");
   const [status, setStatus] = useState<InstallationStatus | null>(null);
-  const [installCli, setInstallCli] = useState(true);
-  const [installDaemon, setInstallDaemon] = useState(true);
-  const [installGate, setInstallGate] = useState(true);
+  const [selection, setSelection] = useState<InstallSelection>(NOTHING_SELECTED);
   const [error, setError] = useState<string | null>(null);
 
   // Compute "where do we go after the user decides?" — if they already
@@ -58,11 +110,7 @@ export function WelcomeInstallPage() {
         if (cancelled) return;
         if (result.status === "ok") {
           setStatus(result.data);
-          // Pre-check OFF for current managed installs, but ON for stale
-          // managed installs so the bundled sidecar refresh runs.
-          setInstallCli(shouldInstallByDefault(result.data.cli));
-          setInstallDaemon(shouldInstallByDefault(result.data.daemon));
-          setInstallGate(shouldInstallByDefault(result.data.gate));
+          setSelection(defaultSelection(result.data));
           setPhase("ready");
         } else {
           setError(result.error.message);
@@ -84,11 +132,7 @@ export function WelcomeInstallPage() {
     setPhase("installing");
     setError(null);
     try {
-      const result = await commands.installComponents(
-        installCli,
-        installDaemon,
-        installGate
-      );
+      const result = await commands.installComponents(selection);
       if (result.status === "ok") {
         setStatus(result.data);
         setPhase("success");
@@ -118,11 +162,11 @@ export function WelcomeInstallPage() {
 
   const isBusy = phase === "installing" || phase === "loading";
   const installButtonDisabled =
-    isBusy || (!installCli && !installDaemon && !installGate);
+    isBusy || COMPONENTS.every(({ key }) => !selection[key]);
   const nothingToInstall =
     status !== null &&
-    [status.cli, status.daemon, status.gate].every(
-      (component) => component.installed_at_symlink && !component.needs_refresh
+    COMPONENTS.every(
+      ({ key }) => status[key].installed_at_symlink && !status[key].needs_refresh
     );
 
   return (
@@ -162,42 +206,24 @@ export function WelcomeInstallPage() {
 
         {status !== null && phase !== "loading" && (
           <div className="mb-6 space-y-3">
-            <ComponentRow
-              testId="welcome-cli"
-              label="vtb CLI"
-              description="The vertebrae command-line tool used to manage tasks and workflows."
-              targetPath={status.cli.symlink_path}
-              alreadyInstalled={status.cli.installed_at_symlink}
-              needsRefresh={status.cli.needs_refresh}
-              onPath={status.cli.on_path}
-              checked={installCli}
-              disabled={isBusy}
-              onChange={setInstallCli}
-            />
-            <ComponentRow
-              testId="welcome-daemon"
-              label="vtb-daemon"
-              description="The background workflow runner that executes agents."
-              targetPath={status.daemon.symlink_path}
-              alreadyInstalled={status.daemon.installed_at_symlink}
-              needsRefresh={status.daemon.needs_refresh}
-              onPath={status.daemon.on_path}
-              checked={installDaemon}
-              disabled={isBusy}
-              onChange={setInstallDaemon}
-            />
-            <ComponentRow
-              testId="welcome-gate"
-              label="vtb-gate"
-              description="The local MCP permission bridge used by Claude chat."
-              targetPath={status.gate.symlink_path}
-              alreadyInstalled={status.gate.installed_at_symlink}
-              needsRefresh={status.gate.needs_refresh}
-              onPath={status.gate.on_path}
-              checked={installGate}
-              disabled={isBusy}
-              onChange={setInstallGate}
-            />
+            {COMPONENTS.map(({ key, label, description, optional }) => (
+              <ComponentRow
+                key={key}
+                testId={`welcome-${key}`}
+                label={label}
+                description={description}
+                optional={optional ?? false}
+                targetPath={status[key].symlink_path}
+                alreadyInstalled={status[key].installed_at_symlink}
+                needsRefresh={status[key].needs_refresh}
+                onPath={status[key].on_path}
+                checked={selection[key]}
+                disabled={isBusy}
+                onChange={(checked) =>
+                  setSelection((current) => ({ ...current, [key]: checked }))
+                }
+              />
+            ))}
           </div>
         )}
 
@@ -255,6 +281,7 @@ interface ComponentRowProps {
   testId: string;
   label: string;
   description: string;
+  optional: boolean;
   targetPath: string;
   alreadyInstalled: boolean;
   needsRefresh: boolean;
@@ -268,6 +295,7 @@ function ComponentRow({
   testId,
   label,
   description,
+  optional,
   targetPath,
   alreadyInstalled,
   needsRefresh,
@@ -292,6 +320,14 @@ function ComponentRow({
       <div className="min-w-0 flex-1">
         <div className="flex items-center gap-2">
           <span className="font-medium text-fg">{label}</span>
+          {optional && (
+            <span
+              className="rounded bg-bg px-2 py-0.5 text-secondary text-fg-mute"
+              data-testid={`${testId}-optional`}
+            >
+              optional
+            </span>
+          )}
           {needsRefresh && (
             <span
               className="rounded bg-accent-wash px-2 py-0.5 text-secondary text-accent"

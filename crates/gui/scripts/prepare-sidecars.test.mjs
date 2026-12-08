@@ -56,11 +56,13 @@ test("staleSidecarPaths identifies only supported non-host sidecars", (t) => {
     "vtb-x86_64-apple-darwin",
     "vtb-daemon-x86_64-apple-darwin",
     "vtb-gate-x86_64-apple-darwin",
+    "vtb-scorer-x86_64-apple-darwin",
   ];
   const current = [
     "vtb-aarch64-apple-darwin",
     "vtb-daemon-aarch64-apple-darwin",
     "vtb-gate-aarch64-apple-darwin",
+    "vtb-scorer-aarch64-apple-darwin",
   ];
   const unrelated = ["notes.txt", "vtb-unsupported-target"];
   const created = [...stale, ...current, ...unrelated].map((name) =>
@@ -111,7 +113,7 @@ test("needsRebuild compares source and staged sidecar mtimes", (t) => {
   mkdirSync(sourceDir, { recursive: true });
   writeFileSync(profileMarkerPath(target, stagingDir), `${profile}\n`);
 
-  for (const binName of ["vtb", "vtb-daemon", "vtb-gate"]) {
+  for (const binName of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
     const src = join(sourceDir, binName);
     const dst = stagedPath(binName, target, suffix, stagingDir);
     writeFileSync(src, "source");
@@ -125,7 +127,7 @@ test("needsRebuild compares source and staged sidecar mtimes", (t) => {
   utimesSync(staleDst, new Date(500), new Date(500));
   assert.equal(needsRebuild(profile, target, suffix, dirs), true);
 
-  for (const binName of ["vtb", "vtb-daemon", "vtb-gate"]) {
+  for (const binName of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
     const dst = stagedPath(binName, target, suffix, stagingDir);
     utimesSync(dst, new Date(2000), new Date(2000));
   }
@@ -143,7 +145,7 @@ test("prebuilt hook stages identical executable bytes without invoking Cargo", (
   for (const target of ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "aarch64-unknown-linux-gnu"]) {
     const sourceDir = join(root, "target", target, "release");
     mkdirSync(sourceDir, { recursive: true });
-    for (const name of ["vtb", "vtb-daemon", "vtb-gate"]) {
+    for (const name of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
       writeFileSync(join(sourceDir, name), `${target}:${name}:release-identity`);
     }
     const result = spawnSync(process.execPath, [script], {
@@ -153,7 +155,7 @@ test("prebuilt hook stages identical executable bytes without invoking Cargo", (
     });
     assert.equal(result.status, 0, result.stderr);
     assert.doesNotMatch(result.stdout, /cargo build/);
-    for (const name of ["vtb", "vtb-daemon", "vtb-gate"]) {
+    for (const name of ["vtb", "vtb-daemon", "vtb-gate", "vtb-scorer"]) {
       const staged = join(root, "crates/gui/src-tauri/binaries", `${name}-${target}`);
       assert.deepEqual(readFileSync(staged), readFileSync(join(sourceDir, name)));
       assert.equal(statSync(staged).mode & 0o777, 0o755);

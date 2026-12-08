@@ -13,7 +13,7 @@ cargo fmt --check
 echo "==> Checking GUI CSS with Biome and Stylelint..."
 (cd crates/gui && npm run lint:css)
 
-# The gui crate declares vtb/vtb-daemon/vtb-gate as Tauri externalBin sidecars;
+# The gui crate declares vtb/vtb-daemon/vtb-gate/vtb-scorer as Tauri externalBin sidecars;
 # Tauri's build script fails if those files are missing for the host triple.
 # Stage them before any cargo command that compiles the gui crate.
 echo "==> Staging Tauri sidecars..."

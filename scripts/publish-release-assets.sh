@@ -165,6 +165,7 @@ for target in \
     --cli "$(find "release-input/binaries-$target" -name "vtb-$UPDATE_VERSION-*" -type f | head -1)" \
     --daemon "$(find "release-input/binaries-$target" -name 'vtb-daemon-*' -type f | head -1)" \
     --gate "$(find "release-input/binaries-$target" -name 'vtb-gate-*' -type f | head -1)" \
+    --scorer "$(find "release-input/binaries-$target" -name 'vtb-scorer-*' -type f | head -1)" \
     --output "manifests/latest-$target.json"
   )
   node scripts/create-release-manifest.mjs "${manifest_args[@]}"

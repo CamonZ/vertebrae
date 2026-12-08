@@ -18,6 +18,7 @@ if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" = 1 ]; then
     if [ "$ACCEPTANCE_SUITE" = gui ]; then
         test -x /app/target/debug/gui
         test -x /app/target/debug/vtb-gate
+        test -x /app/target/debug/vtb-scorer
         test -x /app/crates/gui/node_modules/.bin/vite
     fi
 fi

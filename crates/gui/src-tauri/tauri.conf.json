@@ -53,7 +53,8 @@
     "externalBin": [
       "binaries/vtb",
       "binaries/vtb-daemon",
-      "binaries/vtb-gate"
+      "binaries/vtb-gate",
+      "binaries/vtb-scorer"
     ]
   }
 }

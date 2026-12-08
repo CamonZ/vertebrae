@@ -497,9 +497,9 @@ fn source_extension_configs_are_not_code_but_nested_setup_py_is() {
 
 #[test]
 fn keys_change_with_routing_not_only_with_text() {
+    // The same text, routed as production and as test code.
     let production = Source::new("src/a.rs", BODY).file().unwrap();
     let test = Source::new("tests/a.rs", BODY).file().unwrap();
-    assert_eq!(production.unit(), test.unit());
     assert_ne!(production.key(), test.key());
     assert_eq!(
         production.key(),

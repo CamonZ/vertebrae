@@ -3,13 +3,13 @@
 //! ticket's `code-scores` artifact by key, and replaces it once a run is
 //! complete. Each caller owns its job and channel.
 use crate::commands::{require_active_ticket, AppState, ReviewStoryPr};
+use crate::install::SCORER_BIN;
 use crate::vertebrae_model::VertebraeModel;
 use serde::Deserialize;
 use std::{collections::HashMap, path::PathBuf, sync::Mutex};
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio_util::sync::CancellationToken;
-use vertebrae_code_scoring::{Scores, Signal};
-use vertebrae_code_scoring_runtime::Scorer;
+use vertebrae_code_scoring::{scorer::Client, wire::Priority, Scores, Signal};
 use vertebrae_worktree_changes::{
     comparison::{ComparisonSnapshot, WorktreeChange},
     scores::{self, PullRequest, Run, RunOutcome, Scored, Store, UnitScore},
@@ -166,9 +166,19 @@ pub async fn start_comparison_scoring(
     results: Channel<ComparisonScore>,
     target: Option<ScoreTarget>,
 ) -> Result<Option<String>, String> {
-    let Some(directory) = app.state::<VertebraeModel>().ready_directory().await else {
+    // The scorer resolves the model itself; this only skips the run when
+    // no model is installed.
+    if app
+        .state::<VertebraeModel>()
+        .ready_directory()
+        .await
+        .is_none()
+    {
         return Ok(None);
-    };
+    }
+
+    let scorer = scorer()?;
+
     if let Some(pr) = target.as_ref().and_then(ScoreTarget::pr) {
         pr.validate().map_err(|e| e.message)?;
     }
@@ -182,7 +192,6 @@ pub async fn start_comparison_scoring(
     let job = id.clone();
     tauri::async_runtime::spawn(async move {
         let state = app.state::<AppState>();
-        let scorer = app.state::<Scorer>();
         let scored = Scored::new(
             &comparison,
             target
@@ -208,7 +217,7 @@ pub async fn start_comparison_scoring(
                 let outcome = scores::score(
                     run,
                     previous.as_ref(),
-                    |job| scorer.score(Some(directory.clone()), job),
+                    |job| scorer.score(job),
                     |unit| results.send(unit.into()).map_err(|e| e.to_string()),
                 )
                 .await?;
@@ -225,6 +234,15 @@ pub async fn start_comparison_scoring(
             .await;
     });
     Ok(Some(id))
+}
+
+/// A client of the `vtb-scorer` bundled with this GUI, so the wire it speaks
+/// always matches; it starts the scorer when none is listening.
+fn scorer() -> Result<Client, String> {
+    let data_dir = vertebrae_installer::data_dir().map_err(|e| e.to_string())?;
+    let program = crate::install::resolve_sidecar_path(SCORER_BIN).map_err(|e| e.message)?;
+
+    Ok(Client::new(data_dir, program, Priority::Interactive))
 }
 
 #[tauri::command]

@@ -55,6 +55,12 @@ function makeStatus(overrides?: Partial<InstallationStatus>): InstallationStatus
       symlink_path: "/home/user/.local/bin/vtb-gate",
       on_path: false,
     },
+    scorer: {
+      installed_at_symlink: false,
+      needs_refresh: false,
+      symlink_path: "/home/user/.local/bin/vtb-scorer",
+      on_path: false,
+    },
     service: { kind: "not_loaded" },
     ...overrides,
   };
@@ -95,6 +101,16 @@ describe("WelcomeInstallPage", () => {
     expect(screen.getByTestId("welcome-gate")).toHaveTextContent(
       "/home/user/.local/bin/vtb-gate"
     );
+    expect(screen.getByTestId("welcome-scorer")).toHaveTextContent(
+      "/home/user/.local/bin/vtb-scorer"
+    );
+
+    expect(screen.getByTestId("welcome-scorer-optional")).toHaveTextContent(
+      "optional"
+    );
+    for (const required of ["cli", "daemon", "gate"]) {
+      expect(screen.queryByTestId(`welcome-${required}-optional`)).toBeNull();
+    }
   });
 
   it("defaults all checkboxes ON when nothing is installed", async () => {
@@ -106,6 +122,7 @@ describe("WelcomeInstallPage", () => {
     expect(screen.getByTestId("welcome-cli-checkbox")).toBeChecked();
     expect(screen.getByTestId("welcome-daemon-checkbox")).toBeChecked();
     expect(screen.getByTestId("welcome-gate-checkbox")).toBeChecked();
+    expect(screen.getByTestId("welcome-scorer-checkbox")).toBeChecked();
   });
 
   it("pre-checks OFF and disables a component already installed at the symlink", async () => {
@@ -164,6 +181,41 @@ describe("WelcomeInstallPage", () => {
     expect(screen.queryByTestId("welcome-cli-already-installed")).toBeNull();
   });
 
+  it("offers a stale scorer for refresh even when every other component is current", async () => {
+    const current = (name: string) => ({
+      installed_at_symlink: true,
+      needs_refresh: false,
+      symlink_path: `/home/user/.local/bin/${name}`,
+      on_path: true,
+    });
+    const status = makeStatus({
+      cli: current("vtb"),
+      daemon: current("vtb-daemon"),
+      gate: current("vtb-gate"),
+      scorer: { ...current("vtb-scorer"), needs_refresh: true },
+    });
+    mockInstallationStatus.mockResolvedValue({ status: "ok", data: status });
+    const user = userEvent.setup();
+
+    render(<WelcomeInstallPage />);
+
+    await waitFor(() => {
+      expect(screen.getByTestId("welcome-scorer-checkbox")).toBeChecked();
+    });
+    expect(screen.getByTestId("welcome-gate-checkbox")).not.toBeChecked();
+    expect(screen.getByTestId("welcome-install")).not.toBeDisabled();
+
+    await user.click(screen.getByTestId("welcome-install"));
+    await waitFor(() => {
+      expect(mockInstallComponents).toHaveBeenCalledWith({
+        cli: false,
+        daemon: false,
+        gate: false,
+        scorer: true,
+      });
+    });
+  });
+
   it("calls installComponents with the selected checkbox state and proceeds to /setup", async () => {
     const user = userEvent.setup();
     render(<WelcomeInstallPage />);
@@ -176,7 +228,12 @@ describe("WelcomeInstallPage", () => {
     await user.click(screen.getByTestId("welcome-install"));
 
     await waitFor(() => {
-      expect(mockInstallComponents).toHaveBeenCalledWith(true, false, true);
+      expect(mockInstallComponents).toHaveBeenCalledWith({
+        cli: true,
+        daemon: false,
+        gate: true,
+        scorer: true,
+      });
     });
     expect(screen.getByTestId("welcome-success")).toBeInTheDocument();
 

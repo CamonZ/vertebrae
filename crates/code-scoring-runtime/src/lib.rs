@@ -1,158 +1,81 @@
-//! The code-scoring model runtime. Each application owns one [`Scorer`];
-//! all its callers share its queue, and one worker thread holds the model
-//! (llama.cpp and the heads) while requests keep arriving.
+//! The code-scoring model runtime: llama.cpp and the heads. Only the
+//! `vtb-scorer` process (`src/main.rs`) runs it, so one loaded model serves
+//! every caller through the scorer's queue (see `vertebrae-scorer`).
+
 mod backbone;
-use std::{
-    path::PathBuf,
-    sync::{mpsc, Arc, Mutex},
-    thread::{self, JoinHandle},
-    time::Duration,
-};
-use tokio::sync::{oneshot, OwnedSemaphorePermit, Semaphore};
+
+use std::path::{Path, PathBuf};
 use vertebrae_code_scoring::{Gates, Job, Outcome, Scores};
 
-struct Request {
-    dir: PathBuf,
-    job: Job,
-    reply: oneshot::Sender<Outcome>,
-    _permit: OwnedSemaphorePermit,
-}
+/// Scores each job of `jobs` in order, reporting its outcome to `done`
+/// before taking the next. The model loads from `directory()` when a job
+/// arrives and stays loaded while the directory stays the same; a job with
+/// no directory, or whose model does not load, is unavailable with the
+/// reason.
+pub fn serve(
+    jobs: impl IntoIterator<Item = Job>,
+    directory: impl Fn() -> Option<PathBuf>,
+    mut done: impl FnMut(Outcome),
+) {
+    let mut jobs = jobs.into_iter();
+    let mut next = jobs.next();
 
-struct Worker {
-    sender: mpsc::Sender<Request>,
-    thread: JoinHandle<()>,
-}
-
-pub struct Scorer {
-    gate: Arc<Semaphore>,
-    worker: Mutex<Option<Result<Worker, String>>>,
-    idle: Duration,
-}
-
-impl Default for Scorer {
-    fn default() -> Self {
-        Self {
-            gate: Arc::new(Semaphore::new(1)),
-            worker: Mutex::new(None),
-            idle: Duration::from_secs(300),
-        }
-    }
-}
-
-impl Scorer {
-    pub async fn score(&self, dir: Option<PathBuf>, job: Job) -> Outcome {
-        let Some(dir) = dir else {
-            return Outcome::Unavailable("no model directory configured".into());
-        };
-
-        // The FIFO semaphore is the cancellable queue. Only the running request owns a permit.
-        let Ok(permit) = self.gate.clone().acquire_owned().await else {
-            return Outcome::Unavailable("scorer closed".into());
-        };
-
-        let (reply, result) = oneshot::channel();
-        if let Err(reason) = self.submit(Request {
-            dir,
-            job,
-            reply,
-            _permit: permit,
-        }) {
-            return Outcome::Unavailable(reason);
-        }
-
-        result
-            .await
-            .unwrap_or_else(|_| Outcome::Unavailable("scoring worker stopped".into()))
-    }
-
-    fn submit(&self, job: Request) -> Result<(), String> {
-        let mut slot = self.worker.lock().unwrap();
-        if self.gate.is_closed() {
-            return Err("scorer closed".into());
-        }
-
-        let worker = slot.get_or_insert_with(|| {
-            let (sender, receiver) = mpsc::channel();
-            let idle = self.idle;
-            thread::Builder::new()
-                .name("code-scoring".into())
-                .spawn(move || worker(receiver, idle))
-                .map(|thread| Worker { sender, thread })
-                .map_err(|error| error.to_string())
-        });
-
-        worker
-            .as_ref()
-            .map_err(Clone::clone)?
-            .sender
-            .send(job)
-            .map_err(|_| "scoring worker stopped".into())
-    }
-
-    /// Stop accepting requests and wait for the worker to release native resources.
-    pub fn shutdown(&self) {
-        self.gate.close();
-        let mut slot = self.worker.lock().unwrap();
-        if let Some(Ok(Worker { sender, thread })) = slot.take() {
-            drop(sender);
-            if thread.join().is_err() {
-                tracing::warn!("code scoring worker panicked");
-            }
-        }
-    }
-}
-
-impl Request {
-    fn complete(self, result: anyhow::Result<Scores>) {
-        let outcome = match result {
-            Ok(scores) => Outcome::Scored(scores),
-            Err(error) => {
-                tracing::warn!(directory=?self.dir,%error,"code scoring unavailable");
-                Outcome::Unavailable(format!("{error:#}"))
-            }
-        };
-
-        let _ = self.reply.send(outcome);
-    }
-}
-
-fn worker(rx: mpsc::Receiver<Request>, idle: Duration) {
-    let mut pending = None;
-
-    while let Ok(job) = pending.take().map_or_else(|| rx.recv(), Ok) {
-        if job.reply.is_closed() {
+    while let Some(job) = next.take() {
+        let Some(dir) = directory() else {
+            done(Outcome::Unavailable(
+                "no code-scoring model is installed".into(),
+            ));
+            next = jobs.next();
             continue;
+        };
+
+        next = serve_from(&dir, job, &mut jobs, &directory, &mut done);
+    }
+}
+
+/// Scores `first` and the jobs after it with the model in `dir`, until the
+/// jobs end or `directory()` names another; returns the job that found it
+/// changed.
+fn serve_from(
+    dir: &Path,
+    first: Job,
+    jobs: &mut impl Iterator<Item = Job>,
+    directory: &impl Fn() -> Option<PathBuf>,
+    done: &mut impl FnMut(Outcome),
+) -> Option<Job> {
+    let model = match backbone::Model::load(dir) {
+        Ok(model) => model,
+        Err(error) => {
+            done(outcome(dir, Err(error)));
+            return jobs.next();
         }
+    };
+    let mut context = match model.new_context() {
+        Ok(context) => context,
+        Err(error) => {
+            done(outcome(dir, Err(error)));
+            return jobs.next();
+        }
+    };
 
-        let model = match backbone::Model::load(&job.dir) {
-            Ok(model) => model,
-            Err(error) => {
-                job.complete(Err(error));
-                continue;
-            }
-        };
-        let mut gates = Gates::default();
-        let mut context = match model.new_context() {
-            Ok(context) => context,
-            Err(error) => {
-                job.complete(Err(error));
-                continue;
-            }
-        };
+    let mut gates = Gates::default();
+    let mut job = first;
+    loop {
+        done(outcome(dir, model.score(&mut context, &job, &mut gates)));
 
-        let dir = job.dir.clone();
-        let jobs = std::iter::once(job).chain(std::iter::from_fn(|| rx.recv_timeout(idle).ok()));
-        for job in jobs {
-            if job.reply.is_closed() {
-                continue;
-            }
-            if job.dir != dir {
-                pending = Some(job);
-                break;
-            }
+        job = jobs.next()?;
+        if directory().as_deref() != Some(dir) {
+            return Some(job);
+        }
+    }
+}
 
-            let result = model.score(&mut context, &job.job, &mut gates);
-            job.complete(result);
+fn outcome(dir: &Path, result: anyhow::Result<Scores>) -> Outcome {
+    match result {
+        Ok(scores) => Outcome::Scored(scores),
+        Err(error) => {
+            tracing::warn!(directory = ?dir, %error, "code scoring unavailable");
+            Outcome::Unavailable(format!("{error:#}"))
         }
     }
 }

@@ -72,6 +72,10 @@ test("publishes a Tauri Linux AppImage and keeps the GUI manifest compatible", a
       componentManifest.components.cli.url,
       "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-1.2.3-build-x86_64-unknown-linux-gnu",
     );
+    assert.equal(
+      componentManifest.components.scorer.url,
+      "https://github.com/CamonZ/vertebrae/releases/download/channel-master/vtb-scorer-1.2.3-build-x86_64-unknown-linux-gnu",
+    );
 
     const masterGhLog = await readFile(logPath, "utf8");
     assert.match(masterGhLog, /release create channel-master/);
@@ -197,6 +201,7 @@ async function writeReleaseInputs(releaseInput) {
     await writeFile(join(targetDirectory, `vtb-1.2.3-build-${target}`), "cli");
     await writeFile(join(targetDirectory, `vtb-daemon-1.2.3-build-${target}`), "daemon");
     await writeFile(join(targetDirectory, `vtb-gate-1.2.3-build-${target}`), "gate");
+    await writeFile(join(targetDirectory, `vtb-scorer-1.2.3-build-${target}`), "scorer");
   }
 }
 
