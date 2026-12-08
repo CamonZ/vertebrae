@@ -6,7 +6,13 @@ import {
   parsePatch,
   type HunkRow,
 } from "../../../thread/toolChange/diffLineMapper";
-import { stepAt, walkSteps, type WalkStep } from "./walkSteps";
+import {
+  stepAt,
+  stepFocus,
+  stepStart,
+  walkSteps,
+  type WalkStep,
+} from "./walkSteps";
 
 /*
  * The walk's steps against a model of the comparison: files written as
@@ -17,6 +23,8 @@ import { stepAt, walkSteps, type WalkStep } from "./walkSteps";
  * - a step's own patch parses back to exactly its rows, at their lines;
  * - a step's anchor (its file and first changed line) leads back to it, so
  *   the walk and the line diff can hand a position to each other;
+ * - a step's start is its first row and leads back to it, and its focus
+ *   names exactly its rows' lines on each side, none of another step's;
  * - a reviewed mark is tied to content: a step's fingerprint changes when
  *   its changed lines do, and not when another hunk moves it.
  */
@@ -223,6 +231,46 @@ test("a step's patch is exactly its rows, and its anchor leads back to it", () =
     },
     { testCases: 300 }
   ));
+
+test("a step's start and focus are its own rows", () => {
+  hegel.test(
+    (tc) => {
+      const steps = stepsOf(drawModel(tc));
+      const linesOf = (step: WalkStep, column: "additions" | "deletions") =>
+        step.rows.flatMap((row) => {
+          const line = column === "additions" ? row.newLine : row.oldLine;
+          return line === null ? [] : [line];
+        });
+
+      steps.forEach((step, index) => {
+        const start = stepStart(step);
+        const first = step.rows.at(0);
+        if (first)
+          expect(start.line).toBe(
+            start.side === "old" ? first.oldLine : first.newLine
+          );
+        expect(stepAt(steps, start)).toBe(index);
+
+        const focus = stepFocus(step);
+        expect(focus.path).toBe(step.path);
+        for (const column of ["additions", "deletions"] as const) {
+          const focused = focus.lines
+            .filter((lines) => lines.side === column)
+            .flatMap(({ start, end }) =>
+              Array.from({ length: end - start + 1 }, (_, i) => start + i)
+            );
+          expect(focused).toEqual(linesOf(step, column));
+          for (const other of steps)
+            if (other !== step && other.path === step.path)
+              expect(
+                linesOf(other, column).filter((line) => focused.includes(line))
+              ).toEqual([]);
+        }
+      });
+    },
+    { testCases: 300 }
+  );
+});
 
 test("a fingerprint follows the changed lines, not where they sit", () =>
   hegel.test(

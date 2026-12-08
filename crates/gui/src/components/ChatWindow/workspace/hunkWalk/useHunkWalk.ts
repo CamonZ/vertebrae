@@ -160,10 +160,10 @@ export function useWalkSteps(
  * A walk of a comparison hunk by hunk. The current step is wherever
  * Changes' place is (`place`, its jump target), so a jump made anywhere
  * (a reference, a GitHub thread, the file list) lands on the step holding
- * it, and leaving the walk keeps the step's place. Moving calls `goTo`
- * with the next step's place. A place finds its step in source order, so
- * changing the order keeps the current step, and reviewed marks are the
- * steps' own whatever the order.
+ * it. Moving calls `goTo` with the next step, for Changes to take its
+ * place there. A place finds its step in source order, so changing the
+ * order keeps the current step, and reviewed marks are the steps' own
+ * whatever the order.
  */
 export function useHunkWalk({
   steps: source,
@@ -176,7 +176,7 @@ export function useHunkWalk({
   /** Source order unless given. */
   order?: WalkOrder | null;
   place: WalkPlace | null;
-  goTo(place: WalkPlace): void;
+  goTo(step: WalkStep): void;
   scope: ReviewScope;
 }): HunkWalk {
   const order = useMemo(
@@ -197,7 +197,7 @@ export function useHunkWalk({
   const go = (to: number) => {
     if (!steps?.length) return;
     const target = steps[Math.min(Math.max(to, 0), steps.length - 1)];
-    if (target !== step) goTo(target.anchor);
+    if (target !== step) goTo(target);
   };
   const groupStart = (from: number) => {
     let start = from;
@@ -212,7 +212,7 @@ export function useHunkWalk({
     step,
     reviewed,
     go,
-    goToStep: (target) => goTo(target.anchor),
+    goToStep: goTo,
     move: (direction) => go(index + direction),
     moveGroup: (direction) => {
       if (!order || !steps?.length) return;

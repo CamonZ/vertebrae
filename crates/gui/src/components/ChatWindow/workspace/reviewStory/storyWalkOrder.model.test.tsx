@@ -11,7 +11,11 @@ import {
   savedState,
   useReviewedStore,
 } from "../hunkWalk/reviewedSteps";
-import type { WalkPlace, WalkStep } from "../hunkWalk/walkSteps";
+import {
+  stepStart,
+  type WalkPlace,
+  type WalkStep,
+} from "../hunkWalk/walkSteps";
 import type { ReviewStory } from "./reviewStory";
 import { saveLocalStory } from "./storyStorage";
 
@@ -158,7 +162,9 @@ test("orders keep the step and its marks; moves follow the order's groups", () =
           worktreePath: "/tmp",
           symbols: undefined,
           place,
-          goTo: setPlace,
+          goTo: (step) => {
+            setPlace(stepStart(step));
+          },
           scope: SCOPE,
         });
       });

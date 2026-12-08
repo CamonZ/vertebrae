@@ -14,9 +14,9 @@ function sentenceCase(text: string): string {
 /**
  * What the model reads in a step: quiet descriptors of what the hunk does,
  * the kind and area of the code block it sits in, and its importance; then
- * the signals of each function the step touches. The signals of the file's
- * whole change are not the hunk's own, so they show once, on the file's
- * first step (`opensFile`).
+ * the signals of each function the step touches that fires any. The
+ * signals of the file's whole change are not the hunk's own, so they show
+ * once, on the file's first step (`opensFile`).
  */
 export function HunkRead({
   step,
@@ -78,9 +78,7 @@ export function HunkRead({
       .map((d) => ({ name: "Area", ...d })),
     ...likely("block_flags").map((d) => ({ name: "", ...d })),
   ];
-  // Every scored function shows, so one the model read and found nothing
-  // in is told apart from one it never read.
-  const functions = touched("function");
+  const functions = touched("function").filter((fn) => fn.signals.length);
 
   if (
     !doing &&
@@ -138,30 +136,17 @@ export function HunkRead({
         tag="This file’s change"
         moderateVisible={0}
       />
-      {functions.map((fn) =>
-        fn.signals.length ? (
-          <ScopedSignalChips
-            key={fn.line}
-            signals={fn.signals}
-            scope={{ start: fn.line, end: fn.end_line }}
-            file={file}
-            label={`Function signals, lines ${fn.line}–${fn.end_line}`}
-            tag={`Function L${fn.line}–${fn.end_line}`}
-            moderateVisible={0}
-          />
-        ) : (
-          <span
-            key={fn.line}
-            className="hunk-read-fact"
-            title="The model read this function and no quality signal reached the firing threshold."
-          >
-            <span className="hunk-read-fact-label">
-              Function L{fn.line}–{fn.end_line}
-            </span>
-            no signals
-          </span>
-        )
-      )}
+      {functions.map((fn) => (
+        <ScopedSignalChips
+          key={fn.line}
+          signals={fn.signals}
+          scope={{ start: fn.line, end: fn.end_line }}
+          file={file}
+          label={`Function signals, lines ${fn.line}–${fn.end_line}`}
+          tag={`Function L${fn.line}–${fn.end_line}`}
+          moderateVisible={0}
+        />
+      ))}
     </div>
   );
 }

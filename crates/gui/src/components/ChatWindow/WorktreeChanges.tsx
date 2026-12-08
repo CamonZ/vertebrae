@@ -122,12 +122,12 @@ import {
   type StoryTicket,
 } from "./workspace/reviewStory/useStoryWalk";
 import { reviewScope } from "./workspace/hunkWalk/reviewedSteps";
-import type { StepDiffProps } from "./workspace/hunkWalk/HunkWalk";
+import { stepFocus, stepStart } from "./workspace/hunkWalk/walkSteps";
+import StoryHunkWalk from "./workspace/reviewStory/StoryHunkWalk";
 import "./workspaceTabs.css";
 import "./worktreeChanges.css";
 
 const AllChangesView = lazy(() => import("./workspace/AllChangesView"));
-const HunkWalk = lazy(() => import("./workspace/reviewStory/StoryHunkWalk"));
 
 const NO_PATHS: readonly string[] = [];
 const NO_FILES: readonly WorktreeChange[] = [];
@@ -477,10 +477,12 @@ export function WorktreeChanges({
   /**
    * A new comparison remounts the diff: bring it back to the line at the top
    * of the view (else the line cursor, else the active file) rather than to
-   * the top or an older jump. A walk's place is its step.
+   * the top or an older jump. A walk's place is its step's top.
    */
   const keepPlace = () => {
-    const shown = walk ? hunkWalk.step?.anchor : viewport.current?.();
+    const shown = walk
+      ? hunkWalk.step && stepStart(hunkWalk.step)
+      : viewport.current?.();
     if (shown) {
       setJumpTarget({ ...shown, nonce: --nextLocalJump.current, keep: true });
       return;
@@ -502,11 +504,12 @@ export function WorktreeChanges({
     });
   };
   /**
-   * Walk the changes, or read them as one diff, at the same place, reading
-   * on in the diff (↑/↓ move its line cursor, not the reading choice).
+   * Walk the changes from the step at the top of the view, or leave the
+   * walk where the diff is, reading on in the diff (↑/↓ move its line
+   * cursor, not the reading choice).
    */
   const setWalk = (on: boolean) => {
-    keepPlace();
+    if (on) keepPlace();
     saveView({ walk: on });
     resumeLineCursorSoon(sectionRef);
   };
@@ -531,7 +534,7 @@ export function WorktreeChanges({
   const jumpToFile = (
     path: string,
     focusHeader = false,
-    location?: Pick<JumpTarget, "line" | "side" | "keep">
+    location?: Pick<JumpTarget, "line" | "side" | "keep" | "smooth">
   ) => {
     dismissTurn();
     setReveal(null);
@@ -565,8 +568,8 @@ export function WorktreeChanges({
   useThreadRevealRequests(review, discussion);
 
   // A walk follows the jump target, so jumps from anywhere move it. A move
-  // puts the line cursor on the step's first change; a move made from the
-  // cursor keeps the keys there, in the step's new diff.
+  // scrolls the step's top into view and puts the line cursor on its first
+  // change; a move made from the cursor keeps the keys there.
   const {
     walk: hunkWalk,
     story,
@@ -579,18 +582,24 @@ export function WorktreeChanges({
     worktreePath,
     symbols: symbolGraphRequest?.load,
     place: effectiveJumpTarget,
-    goTo: (place) => {
-      const { line } = place;
-      if (line !== undefined) {
-        const side = place.side === "old" ? "deletions" : "additions";
+    goTo: (step) => {
+      const { line, side } = step.anchor;
+      if (line !== undefined)
         setLineCursor({
-          path: place.path,
-          range: { start: line, end: line, side },
+          path: step.path,
+          range: {
+            start: line,
+            end: line,
+            side: side === "old" ? "deletions" : "additions",
+          },
         });
-      }
       if (document.activeElement?.closest(`[${DIFF_CURSOR_HOST_ATTRIBUTE}]`))
         resumeLineCursorSoon(sectionRef);
-      jumpToFile(place.path, false, { ...place, keep: true });
+      jumpToFile(step.path, false, {
+        ...stepStart(step),
+        keep: true,
+        smooth: true,
+      });
     },
     scope: reviewScope(
       shownPr === null ? null : (linkedPr?.url ?? null),
@@ -598,6 +607,11 @@ export function WorktreeChanges({
       queryKey
     ),
   });
+
+  const walkFocus = useMemo(
+    () => (walk && hunkWalk.step ? stepFocus(hunkWalk.step) : null),
+    [walk, hunkWalk.step]
+  );
 
   const open = (path: string, view: "file" | "diff") => {
     dismissTurn();
@@ -739,25 +753,6 @@ export function WorktreeChanges({
 
   const jumpIn = (path: string) =>
     effectiveJumpTarget?.path === path ? effectiveJumpTarget : null;
-  const diffProps: StepDiffProps = {
-    onOpen: (path) => open(path, "diff"),
-    renderExternalEditor: (path) => (
-      <OpenInExternalEditor
-        root={worktreePath}
-        path={path}
-        line={jumpIn(path)?.line}
-        column={jumpIn(path)?.column}
-      />
-    ),
-    diffStyle,
-    onCursorFile: setActivePath,
-    chatChanges: changesKey,
-    onExit,
-    loadSides,
-    github: review.diff,
-    localLines: state.status === "ready" ? state.localLines : null,
-  };
-
   // Loading, failure and an empty comparison share the side column's
   // empty-state pattern.
   const changesBody =
@@ -790,37 +785,45 @@ export function WorktreeChanges({
         />
       </div>
     ) : (
-      <div aria-label="All file diffs" className="changes-viewport">
-        <Suspense
-          fallback={
-            <p role="status" className="changes-notice">
-              Loading diffs…
-            </p>
-          }
-        >
-          {walk ? (
-            <HunkWalk
-              key={queryKey}
-              walk={hunkWalk}
-              story={story}
-              jumpTarget={effectiveJumpTarget}
-              diff={diffProps}
-            />
-          ) : (
+      <StoryHunkWalk walk={walk ? hunkWalk : null} story={story}>
+        <div aria-label="All file diffs" className="changes-viewport">
+          <Suspense
+            fallback={
+              <p role="status" className="changes-notice">
+                Loading diffs…
+              </p>
+            }
+          >
             <AllChangesView
-              {...diffProps}
               key={queryKey}
               files={state.data.files}
               parsedPatches={state.parsed}
               jumpTarget={effectiveJumpTarget}
+              lineFocus={walkFocus}
+              onOpen={(path) => open(path, "diff")}
+              renderExternalEditor={(path) => (
+                <OpenInExternalEditor
+                  root={worktreePath}
+                  path={path}
+                  line={jumpIn(path)?.line}
+                  column={jumpIn(path)?.column}
+                />
+              )}
+              diffStyle={diffStyle}
+              onCursorFile={setActivePath}
+              chatChanges={changesKey}
+              onExit={onExit}
+              loadSides={loadSides}
+              github={review.diff}
+              localLines={state.localLines}
               viewedPaths={viewedPaths}
               onViewedChange={setViewed}
               onLinesShown={review.onLinesShown}
               viewportRef={viewport}
             />
-          )}
-        </Suspense>
-      </div>
+          </Suspense>
+        </div>
+      </StoryHunkWalk>
     );
 
   const workspace = (

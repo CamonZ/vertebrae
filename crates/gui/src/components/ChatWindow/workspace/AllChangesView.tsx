@@ -60,7 +60,8 @@ import {
 } from "../../thread/toolChange/commentedLines";
 import { diffWorkerPool } from "../../thread/toolChange/diffWorkerPool";
 import { LOCAL_LINES_CSS, localLineCount, useLocalLines } from "./localLines";
-import { HeaderCounts } from "./LocalLinesBadge";
+import { LocalLinesBadge } from "./LocalLinesBadge";
+import { LINE_FOCUS_CSS, useLineFocus, type LineFocus } from "./lineFocus";
 import {
   clickedCodeLine,
   pageChanges,
@@ -97,6 +98,8 @@ export interface JumpTarget extends SourceLocation {
   focusHeader?: boolean;
   /** Put the line back at the top of the view, selecting nothing. */
   keep?: true;
+  /** Glide there when it is near, as a step of a walk does. */
+  smooth?: true;
 }
 
 export interface AllChangesViewProps {
@@ -119,8 +122,8 @@ export interface AllChangesViewProps {
    * revealed), and in semantic mode its semantic diff.
    */
   loadSides?: LoadSides;
-  /** Just the code and these +/−: no declaration counts or review signals. */
-  plain?: { added: number; deleted: number };
+  /** Lines shown at full strength; the rest of the diff is dimmed. */
+  lineFocus?: LineFocus | null;
   /**
    * The chat's Changes this view shows: its line cursor lives in the store,
    * read here so a cursor move re-renders only this view.
@@ -293,7 +296,7 @@ export default function AllChangesView({
   viewedPaths = NO_PATHS,
   onViewedChange,
   loadSides,
-  plain,
+  lineFocus = null,
   chatChanges,
   github = null,
   localLines = null,
@@ -319,8 +322,7 @@ export default function AllChangesView({
     [sourcePatches]
   );
   // The line diff, with declaration counts wherever the sides can be read.
-  const isPlain = !!plain;
-  const semanticOn = !!loadSides && !isPlain;
+  const semanticOn = !!loadSides;
   const gapsEnabled =
     !!loadSides && LINE_INFO_SEPARATORS.has(options.hunkSeparators);
   const changeFiles = useChangeFiles(
@@ -512,13 +514,10 @@ export default function AllChangesView({
   }, [scores]);
   const scopes = useMemo(
     () =>
-      scoredScopes(
-        isPlain ? [] : scores,
-        patchesByPath,
-        gaps.context,
-        (path, start, end) => functionName(viewFor(path), start, end)
+      scoredScopes(scores, patchesByPath, gaps.context, (path, start, end) =>
+        functionName(viewFor(path), start, end)
       ),
-    [scores, isPlain, patchesByPath, gaps.context, viewFor]
+    [scores, patchesByPath, gaps.context, viewFor]
   );
   const gutterState = useRef({ itemPaths, github });
   gutterState.current = { itemPaths, github };
@@ -552,7 +551,7 @@ export default function AllChangesView({
   }, [itemPaths, paintGutter, github]);
   // A view's first render can finish before Pierre lists the items it drew,
   // so `onPostRender` misses them: load what it shows once it is laid out
-  // (else a view that never re-renders, like a walk's step, stays partial).
+  // (else a view that never re-renders stays partial).
   useEffect(() => {
     const frame = requestAnimationFrame(() => {
       for (const item of viewRef.current?.getInstance()?.getRenderedItems() ??
@@ -701,11 +700,12 @@ export default function AllChangesView({
       ),
     [localLines]
   );
-  const scheduleLocalPaint = useLocalLines(
-    viewRef,
-    localLines,
-    useCallback((id: string) => itemPaths.get(id) ?? id, [itemPaths])
+  const pathOf = useCallback(
+    (id: string) => itemPaths.get(id) ?? id,
+    [itemPaths]
   );
+  const scheduleLocalPaint = useLocalLines(viewRef, localLines, pathOf);
+  const scheduleFocusPaint = useLineFocus(viewRef, lineFocus, pathOf);
   const { overlayRef, schedule: scheduleCursorPaint } = useChangesCursorOverlay(
     viewRef,
     containerRef,
@@ -722,7 +722,7 @@ export default function AllChangesView({
       // No top padding: the focus halo sits flush on the first file.
       layout: CODE_VIEW_LAYOUT,
       expansionLineCount: GAP_BATCH,
-      unsafeCSS: `${options.unsafeCSS}\n${GAP_CSS}\n${CHANGES_CURSOR_CSS}\n${COMMENTED_LINES_CSS}\n${LOCAL_LINES_CSS}\n${GITHUB_MARKERS_CSS}\n${semanticOn ? GUTTER_SLOT_CSS : ""}`,
+      unsafeCSS: `${options.unsafeCSS}\n${GAP_CSS}\n${CHANGES_CURSOR_CSS}\n${COMMENTED_LINES_CSS}\n${LOCAL_LINES_CSS}\n${GITHUB_MARKERS_CSS}\n${LINE_FOCUS_CSS}\n${semanticOn ? GUTTER_SLOT_CSS : ""}`,
       onPostRender: (...args: Parameters<typeof onGapsPostRender>) => {
         onGapsPostRender(...args);
         // Pierre renders an item before adding it to its rendered range, so
@@ -741,6 +741,7 @@ export default function AllChangesView({
         scheduleCursorPaint();
         scheduleCommentPaint();
         scheduleLocalPaint();
+        scheduleFocusPaint();
       },
       ...(review.enabled
         ? {
@@ -769,6 +770,7 @@ export default function AllChangesView({
       scheduleCursorPaint,
       scheduleCommentPaint,
       scheduleLocalPaint,
+      scheduleFocusPaint,
       requestFile,
       semanticOn,
       paintGutter,
@@ -832,6 +834,7 @@ export default function AllChangesView({
                 lineNumber: target.line,
                 side: target.side === "old" ? "deletions" : "additions",
                 align: target.keep ? "start" : "center",
+                ...(target.smooth && { behavior: "smooth-auto" as const }),
               }
             : { type: "item", id: path, align: "start" }
         );
@@ -878,7 +881,7 @@ export default function AllChangesView({
             const clicked = clickedCodeLine(event.nativeEvent, viewRef.current);
             if (clicked) placeCursor(clicked, false);
           }}
-          className="diff-line-cursor-host diff-line-cursor-host--changes flex min-h-0 flex-1 flex-col"
+          className={`diff-line-cursor-host diff-line-cursor-host--changes flex min-h-0 flex-1 flex-col${lineFocus ? " changes-line-focus" : ""}`}
         >
           <div
             ref={overlayRef}
@@ -995,7 +998,7 @@ export default function AllChangesView({
                       }}
                     />
                   )}
-                  <HeaderCounts step={plain} local={localCounts.get(path)} />
+                  <LocalLinesBadge count={localCounts.get(path)} />
                   {semanticView && (
                     <DeclarationCounts summary={semanticView.summary} />
                   )}
@@ -1024,7 +1027,7 @@ export default function AllChangesView({
                   >
                     Open
                   </button>
-                  {!plain && (fileScore?.file || fileScore?.diff) && (
+                  {(fileScore?.file || fileScore?.diff) && (
                     <div className="signal-header-row">
                       {fileScore.file && (
                         <ScopedSignalChips

@@ -1,6 +1,6 @@
-import HunkWalk, { type StepDiffProps } from "../hunkWalk/HunkWalk";
+import type { ReactNode } from "react";
+import HunkWalk from "../hunkWalk/HunkWalk";
 import type { HunkWalk as Walk } from "../hunkWalk/useHunkWalk";
-import type { JumpTarget } from "../AllChangesView";
 import { StoryControls } from "./StoryControls";
 import { StoryStepLead, StoryStepWhy } from "./StoryStepLead";
 import type { ReviewStoryState } from "./useReviewStory";
@@ -10,20 +10,17 @@ import "./reviewStory.css";
 export default function StoryHunkWalk({
   walk,
   story,
-  jumpTarget,
-  diff,
+  children,
 }: {
-  walk: Walk;
+  walk: Walk | null;
   story: ReviewStoryState | null;
-  jumpTarget: JumpTarget | null;
-  diff: StepDiffProps;
+  children: ReactNode;
 }) {
   const told = story?.orderKey === "story" ? story : null;
+
   return (
     <HunkWalk
       walk={walk}
-      jumpTarget={jumpTarget}
-      diff={diff}
       controls={story && <StoryControls key={story.scopeKey} story={story} />}
       renderStepLead={(step, index) =>
         told?.story &&
@@ -39,6 +36,8 @@ export default function StoryHunkWalk({
       renderStepNote={(step) =>
         told?.walk && <StoryStepWhy walk={told.walk} step={step} />
       }
-    />
+    >
+      {children}
+    </HunkWalk>
   );
 }

@@ -394,29 +394,6 @@ describe("AllChangesView semantic data", () => {
     expect(screen.queryByText("function")).toBeNull();
   });
 
-  it("reads sides without semantics and labels nothing in a plain diff", async () => {
-    render(
-      <AllChangesView
-        files={files}
-        loadSides={load}
-        plain={{ added: 1, deleted: 0 }}
-      />
-    );
-    await act(async () => {});
-    expect(load.mock.calls.every(([, semantic]) => semantic === false)).toBe(
-      true
-    );
-    expect(
-      document.querySelector('[data-changes-path="f.ts"]')
-    ).toHaveAttribute("data-semantic", "off");
-    expect(
-      screen
-        .getByRole("region", { name: "diff f.ts" })
-        .querySelector("[data-test-gutter]")
-        ?.shadowRoot?.querySelector("button")
-    ).toBeFalsy();
-  });
-
   it("shows the opening line of a changed function as context above the change", async () => {
     const starts = (path: string) =>
       screen
@@ -427,16 +404,6 @@ describe("AllChangesView semantic data", () => {
     expect(starts("f.ts")).toBe("10,12");
     expect(starts("fmt.rs")).toBe("1");
     view.unmount();
-
-    render(
-      <AllChangesView
-        files={files}
-        loadSides={load}
-        plain={{ added: 1, deleted: 1 }}
-      />
-    );
-    await act(async () => {});
-    expect(starts("f.ts")).toBe("12");
   });
 
   it("counts a moved declaration in the file header", async () => {

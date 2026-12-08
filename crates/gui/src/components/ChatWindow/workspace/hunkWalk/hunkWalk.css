@@ -1,6 +1,6 @@
-/* The hunk walk: what is said about the step, its diff, then the moves
-   with its place. The header and footer are quiet; the diff takes the
-   height. */
+/* The hunk walk: what is said about the step, Changes' diff, then the
+   moves with its place. The header and footer are quiet; the diff takes
+   the height. */
 .hunk-walk {
   display: flex;
   flex: 1;
@@ -31,14 +31,6 @@
   display: flex;
   align-items: center;
   gap: 4px 12px;
-}
-
-/* A step's +/−, beside its file's name in the step's diff. */
-.changes-step-totals {
-  display: inline-flex;
-  gap: 6px;
-  font: 500 var(--text-meta) / 1.4 var(--font-mono);
-  font-variant-numeric: tabular-nums;
 }
 
 .hunk-walk-footer {
