@@ -227,7 +227,7 @@ pub struct Budget {
 impl Default for Budget {
     fn default() -> Self {
         Self {
-            time: Duration::from_secs(2),
+            time: Duration::from_secs(60),
             max_files: 4_000,
             max_results: 2_000,
             max_depth: 8,
