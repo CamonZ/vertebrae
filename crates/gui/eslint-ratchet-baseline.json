@@ -773,8 +773,8 @@
       "max-depth": 2
     },
     "src/components/ChatWindow/workspace/AllChangesView.tsx": {
-      "complexity": 6,
-      "@typescript-eslint/unbound-method": 23,
+      "complexity": 5,
+      "@typescript-eslint/unbound-method": 22,
       "@typescript-eslint/no-confusing-void-expression": 7,
       "@typescript-eslint/no-unnecessary-condition": 4,
       "max-lines": 1,
@@ -1115,7 +1115,6 @@
     },
     "src/components/ChatWindow/workspace/hunkWalk/HunkRead.tsx": {
       "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1,
       "@typescript-eslint/restrict-template-expressions": 4
     },
     "src/components/ChatWindow/workspace/hunkWalk/HunkWalk.tsx": {
@@ -1294,7 +1293,6 @@
       "@typescript-eslint/no-confusing-void-expression": 1
     },
     "src/components/ChatWindow/workspace/signals/ScopeSignals.tsx": {
-      "@typescript-eslint/restrict-plus-operands": 1,
       "@typescript-eslint/restrict-template-expressions": 2
     },
     "src/components/ChatWindow/workspace/signals/SignalChip.test.tsx": {
@@ -1357,8 +1355,7 @@
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/workspace/useSemanticMode.ts": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/restrict-plus-operands": 2
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/useSidebarResize.test.tsx": {
       "@typescript-eslint/no-confusing-void-expression": 16,

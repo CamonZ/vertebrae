@@ -1,6 +1,7 @@
 import type { ComparisonScore, Signal } from "../../../bindings";
 import { fileRows, type FileContext } from "../../thread/toolChange/diffGaps";
 import type { FilePatch } from "../../thread/toolChange/diffLineMapper";
+import { firesAny } from "./signals/probeCatalog";
 
 type ScopeScore = ComparisonScore & { kind: ScopeSignals["scope"] };
 const isScope = (score: ComparisonScore): score is ScopeScore =>
@@ -22,7 +23,7 @@ export function scoredScopes(
   const result = new Map<string, ScopeSignals[]>();
   const byPath = new Map<string, ScopeScore[]>();
   for (const score of scores) {
-    if (!isScope(score) || !score.signals.length) continue;
+    if (!isScope(score) || !firesAny(score.signals)) continue;
     const entries = byPath.get(score.path) ?? [];
     entries.push(score);
     byPath.set(score.path, entries);

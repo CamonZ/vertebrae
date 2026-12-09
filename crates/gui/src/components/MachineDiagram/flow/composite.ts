@@ -28,6 +28,7 @@ import {
   railLabelText,
   regionBox,
   regionLabels,
+  textWidth,
   union,
   type Box,
 } from "./extent";
@@ -334,7 +335,13 @@ async function layoutComposite(
   };
   const allExtents = first.parts.map((p) => extentOf(p.id));
   const routedCross: DiagramRail[] = [];
-  for (const r of cross) {
+  const labelWidth = (r: DiagramRail) =>
+    textWidth(labelOf(r.id) ?? "", CROSS_LABEL_SIZE);
+  const longestLabelFirst = [...cross].sort(
+    (a, b) => labelWidth(b) - labelWidth(a)
+  );
+
+  for (const r of longestLabelFirst) {
     const near = [groupOf.get(r.from.part)!, groupOf.get(r.to.part)!];
     const obstacles: Box[] = [];
     const reservedRails: DiagramRail[] = [...routedCross];

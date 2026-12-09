@@ -1,0 +1,57 @@
+[data-score-dot] {
+  appearance: none;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  inline-size: 16px;
+  block-size: 1lh;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm, 3px);
+  background: transparent;
+  color: var(--color-fg-mute, var(--diffs-fg));
+  cursor: pointer;
+}
+
+[data-score-dot]::before {
+  content: "";
+  inline-size: 6px;
+  block-size: 6px;
+  border: 1px solid currentcolor;
+  border-radius: var(--radius-full, 9999px);
+}
+
+[data-score-dot]:hover,
+[data-score-dot][aria-expanded="true"] {
+  color: var(--color-fg, var(--diffs-fg));
+}
+
+[data-score-dot][aria-expanded="true"]::before {
+  background: currentcolor;
+}
+
+[data-score-dot]:focus-visible {
+  outline: 1px solid transparent;
+  box-shadow: var(--focus-shadow);
+}
+
+[data-column-number] > [data-score-dot] {
+  position: absolute;
+  inset-inline-start: 2px;
+  inset-block-start: 0;
+  z-index: 2;
+}
+
+[data-column-number][data-review-comment-end]:has(> [data-score-dot])::after {
+  inset-inline-start: 18px;
+}
+
+.score-dot-read {
+  display: flex;
+  flex-direction: column;
+}
+
+.score-dot-read--file {
+  display: inline-flex;
+  flex-direction: row;
+}

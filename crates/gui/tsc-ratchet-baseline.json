@@ -349,9 +349,6 @@
     "src/components/ChatWindow/workspace/githubReview/threadWritesContext.ts": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/hunkWalk/HunkRead.tsx": {
-      "tsc": 4
-    },
     "src/components/ChatWindow/workspace/hunkWalk/reviewedSteps.property.test.ts": {
       "tsc": 14
     },
@@ -557,7 +554,7 @@
       "tsc": 28
     },
     "src/components/MachineDiagram/flow/composite.property.test.ts": {
-      "tsc": 77
+      "tsc": 71
     },
     "src/components/MachineDiagram/flow/composite.test.ts": {
       "tsc": 13

@@ -212,6 +212,12 @@
   color: var(--color-fg-soft);
 }
 
+.hunk-read-band,
+.hunk-read-meaning {
+  margin-inline-start: 8px;
+  color: var(--color-fg-mute);
+}
+
 .hunk-read-fact {
   display: inline-flex;
   gap: 4px;
