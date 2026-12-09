@@ -1,20 +1,41 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, type LocalChatHarnessCatalog } from "../bindings";
 import { useUIStore } from "../stores/uiStore";
 import { useProviderSettingsStore } from "../stores/providerSettingsStore";
 import {
   resolveDiscussionModel,
+  type DiscussionModel,
   type DiscussionModelChoice,
   type MainDiscussionSelection,
 } from "../utils/inlineDiscussionModel";
 
+const CATALOG_FAILED =
+  "Could not load providers. Check Settings → Providers & Models, then reopen this conversation.";
+
+const LOADING: DiscussionModelChoice = {
+  label: "Loading inline discussion model…",
+  error: "Wait for the provider catalog to load before asking.",
+  loading: true,
+};
+
+const CLOSED: DiscussionModelChoice = {
+  label: "Inline discussion unavailable",
+  error: "The conversation closed before the provider catalog loaded.",
+};
+
+const isLoading = (choice: DiscussionModelChoice) =>
+  choice.error !== null && choice.loading === true;
+
+type Waiter = (choice: DiscussionModelChoice) => void;
+
 export function useDiscussionModel(
   main: MainDiscussionSelection,
   enabled: boolean
-): DiscussionModelChoice {
+): DiscussionModel {
   const preference = useUIStore((state) => state.inlineDiscussionPreference);
   const revision = useProviderSettingsStore((state) => state.revision);
 
+  const [wanted, setWanted] = useState(false);
   const [loaded, setLoaded] = useState<{
     revision: number;
     catalog?: LocalChatHarnessCatalog;
@@ -22,42 +43,28 @@ export function useDiscussionModel(
   } | null>(null);
 
   useEffect(() => {
-    if (!enabled || loaded?.revision === revision) return;
+    if (!(enabled || wanted) || loaded?.revision === revision) return;
 
     let retired = false;
+    const settle = (next: NonNullable<typeof loaded>) => {
+      if (!retired) setLoaded(next);
+    };
 
     void commands
       .getSupportedLocalChatHarnesses()
-      .then((result) => {
-        if (retired) return;
-
-        const nextCatalog =
+      .then(
+        (result) =>
           result.status === "ok"
             ? { revision, catalog: result.data }
-            : {
-                revision,
-                error:
-                  "Could not load providers. Check Settings → Providers & Models, then reopen this conversation.",
-              };
-
-        setLoaded(nextCatalog);
-      })
-      .catch(() => {
-        if (retired) return;
-
-        const failedCatalog = {
-          revision,
-          error:
-            "Could not load providers. Check Settings → Providers & Models, then reopen this conversation.",
-        };
-
-        setLoaded(failedCatalog);
-      });
+            : { revision, error: CATALOG_FAILED },
+        () => ({ revision, error: CATALOG_FAILED })
+      )
+      .then(settle);
 
     return () => {
       retired = true;
     };
-  }, [revision, enabled, loaded]);
+  }, [revision, enabled, wanted, loaded]);
 
   const {
     harness,
@@ -68,12 +75,8 @@ export function useDiscussionModel(
     personality,
   } = main;
 
-  return useMemo(() => {
-    if (!loaded || loaded.revision !== revision)
-      return {
-        label: "Loading inline discussion model…",
-        error: "Wait for the provider catalog to load before asking.",
-      };
+  const choice = useMemo((): DiscussionModelChoice => {
+    if (!loaded || loaded.revision !== revision) return LOADING;
 
     if (!loaded.catalog)
       return {
@@ -104,4 +107,37 @@ export function useDiscussionModel(
     speedTier,
     personality,
   ]);
+
+  const latest = useRef(choice);
+  const waiting = useRef<Waiter[]>([]);
+
+  useEffect(() => {
+    latest.current = choice;
+    if (isLoading(choice)) return;
+
+    for (const settle of waiting.current.splice(0)) settle(choice);
+  }, [choice]);
+
+  useEffect(() => {
+    const queue = waiting.current;
+
+    return () => {
+      for (const settle of queue.splice(0)) settle(CLOSED);
+    };
+  }, []);
+
+  const want = useCallback(() => {
+    setWanted(true);
+  }, []);
+
+  const ready = useCallback(() => {
+    if (!isLoading(latest.current)) return Promise.resolve(latest.current);
+
+    setWanted(true);
+    return new Promise<DiscussionModelChoice>((resolve) => {
+      waiting.current.push(resolve);
+    });
+  }, []);
+
+  return useMemo(() => ({ ...choice, want, ready }), [choice, want, ready]);
 }

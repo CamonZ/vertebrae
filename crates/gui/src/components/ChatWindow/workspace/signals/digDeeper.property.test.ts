@@ -10,7 +10,7 @@ function check(condition: boolean, message: string): void {
 
 const ROW = gs.sampledFrom([" ", "+", "-"] as const);
 
-test("Dig deeper anchors to the first hunk's new lines inside the scope", () =>
+test("Dig deeper anchors to the first hunk's new lines inside the scope, a whole file to its first", () =>
   hegel.test((tc) => {
     // Hunks separated by gaps, each with generated context, added and removed rows.
     const hunks = tc.draw(
@@ -40,11 +40,18 @@ test("Dig deeper anchors to the first hunk's new lines inside the scope", () =>
       "diff --git a/a b/a\n--- a/a\n+++ b/a\n" + text.join("")
     );
     const start = tc.draw(gs.integers({ minValue: 0, maxValue: newLine + 1 }));
-    const end = start + tc.draw(gs.integers({ minValue: -1, maxValue: 8 }));
+    const whole = tc.draw(gs.booleans());
+    const end = whole
+      ? undefined
+      : start + tc.draw(gs.integers({ minValue: -1, maxValue: 8 }));
 
     // Reference: the first hunk with a new line in the scope, clipped to it.
     const inScope = shown
-      .map((lines) => lines.filter((line) => line >= start && line <= end))
+      .map((lines) =>
+        lines.filter(
+          (line) => line >= start && (end === undefined || line <= end)
+        )
+      )
       .find((lines) => lines.length);
     const range = signalLines(file, { start, end });
     if (!inScope) {
@@ -55,7 +62,7 @@ test("Dig deeper anchors to the first hunk's new lines inside the scope", () =>
       range !== null &&
         range.side === "additions" &&
         range.start === inScope[0] &&
-        range.end === inScope[inScope.length - 1],
-      `expected ${inScope[0]}–${inScope.at(-1)}, got ${JSON.stringify(range)}`
+        range.end === (whole ? inScope[0] : inScope[inScope.length - 1]),
+      `expected ${inScope[0]}–${whole ? inScope[0] : inScope.at(-1)}, got ${JSON.stringify(range)}`
     );
   }));

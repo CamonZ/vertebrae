@@ -76,7 +76,9 @@ export function InlineSelectionDiscussion({
       aria-label="Reopen selection discussion"
       title={`Open discussion (${DISCUSSION_OPEN_KEY.toUpperCase()} on its line)`}
       aria-keyshortcuts={DISCUSSION_OPEN_KEY}
-      onClick={() => discussion.reopen(thread.id, { focus: true })}
+      onClick={() =>
+        discussion.reopen(thread.id, { focus: true, inPlace: true })
+      }
     >
       Discussion · {selectionLabel(thread.anchor)}
       {notice && ` · ${notice.marker}`}

@@ -20,10 +20,10 @@ const signal: Signal = {
   band: "strong",
 };
 const { probe } = reviewEntry(signal.head, signal.probe)!;
-const discuss = vi.fn(async () => true);
-const actions = { canAsk: true, discuss } as unknown as DiscussionActions;
+const openDiscussion = vi.fn(async () => undefined);
+const actions = { canAsk: true, openDiscussion } as unknown as DiscussionActions;
 
-afterEach(() => discuss.mockClear());
+afterEach(() => openDiscussion.mockClear());
 
 function renderChips(discussion: DiscussionActions | null = actions) {
   render(
@@ -61,8 +61,8 @@ it("explains a pinned signal and digs deeper into the scope's changed lines", as
   expect(hint).toHaveTextContent(probe.review!.guidance);
 
   await user.click(within(hint).getByRole("button", { name: "Dig deeper" }));
-  expect(discuss).toHaveBeenCalledTimes(1);
-  const [anchor, question] = discuss.mock.calls[0] as unknown as [
+  expect(openDiscussion).toHaveBeenCalledTimes(1);
+  const [anchor, question] = openDiscussion.mock.calls[0] as unknown as [
     { path: string; side: string; startLine: number; endLine: number },
     string,
   ];

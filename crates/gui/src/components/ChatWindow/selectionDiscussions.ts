@@ -281,11 +281,15 @@ export interface DiscussionState {
   activeId: string | null;
   /**
    * A GitHub thread to bring into view (a discussion's "reads thread" chip,
-   * a sent thread): Changes shows it, in the diff or the Review rail, and
-   * reports it taken.
+   * a sent thread), or a discussion anchored in Changes: Changes shows it
+   * and reports it taken.
    */
-  reveal: { githubThreadId: string; nonce: number } | null;
+  reveal: RevealRequest | null;
 }
+
+export type RevealRequest =
+  | { kind: "github"; githubThreadId: string; nonce: number }
+  | { kind: "discussion"; id: string; nonce: number };
 
 export function captureCodeSelection(
   file: FilePatch,
@@ -312,10 +316,14 @@ function sameSelection(
   right: CodeSelection | null
 ) {
   if (left === right) return true;
+
+  return (
+    !!left && !!right && left.file === right.file && sameAnchor(left, right)
+  );
+}
+
+function sameAnchor(left: CodeSelection, right: CodeSelection) {
   if (
-    !left ||
-    !right ||
-    left.file !== right.file ||
     left.path !== right.path ||
     left.side !== right.side ||
     left.startLine !== right.startLine ||
@@ -560,25 +568,35 @@ export class SelectionDiscussions {
     return thread;
   }
 
-  reopen(id: string | null) {
+  reopen(id: string | null, reveal = false) {
     const thread = this.state.threads.find((thread) => thread.id === id);
+    if (id !== null && !thread) return;
 
-    if (id === null || thread)
-      this.publish({
-        ...this.state,
-        activeId: id,
-        selection:
-          thread?.status.kind === "inline"
-            ? thread.anchor
-            : this.state.selection,
-      });
+    const shown = reveal && thread && anchorsInChanges(thread.anchor);
+
+    this.publish({
+      ...this.state,
+      activeId: id,
+      selection:
+        thread?.status.kind === "inline" ? thread.anchor : this.state.selection,
+      reveal: shown
+        ? { kind: "discussion", id: thread.id, nonce: ++this.revealNonce }
+        : this.state.reveal,
+    });
+  }
+
+  threadAt(anchor: CodeSelection): SelectionThread | undefined {
+    return this.state.threads.find(
+      (thread) =>
+        thread.status.kind === "inline" && sameAnchor(thread.anchor, anchor)
+    );
   }
 
   /** Ask Changes to show a GitHub thread (a chip's, or a sent one). */
   revealGithub(githubThreadId: string) {
     this.publish({
       ...this.state,
-      reveal: { githubThreadId, nonce: ++this.revealNonce },
+      reveal: { kind: "github", githubThreadId, nonce: ++this.revealNonce },
     });
   }
 

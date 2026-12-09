@@ -2,10 +2,8 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { commands, type PublishedPr } from "../../../../bindings";
-import {
-  SelectionDiscussionModelContext,
-  type DiscussionModelValue,
-} from "../../selectionDiscussionState";
+import { SelectionDiscussionModelContext } from "../../selectionDiscussionState";
+import type { DiscussionModel } from "../../../../utils/inlineDiscussionModel";
 import type { WalkStep } from "../hunkWalk/walkSteps";
 import { parseReviewStory } from "./reviewStory";
 import { useReviewStory } from "./useReviewStory";
@@ -105,7 +103,7 @@ const steps = ["a", "b", "c"].map(
     }) as unknown as WalkStep
 );
 
-const model: DiscussionModelValue = {
+const model: DiscussionModel = {
   label: "Sonnet",
   error: null,
   harness: "claude",
@@ -115,6 +113,7 @@ const model: DiscussionModelValue = {
   speedTier: null,
   personality: null,
   want: () => undefined,
+  ready: () => Promise.resolve(model),
 };
 
 const wrapper = ({ children }: { children: ReactNode }) => (
