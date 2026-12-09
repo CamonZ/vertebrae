@@ -62,7 +62,7 @@ impl CheckItemCommand {
 
         services
             .tasks()
-            .mark_checklist_item_done(&item.id, item.section_order)
+            .mark_checklist_item_done(crate::commands::id(&item.id)?, item.section_order)
             .await?;
 
         Ok(CheckItemResult {

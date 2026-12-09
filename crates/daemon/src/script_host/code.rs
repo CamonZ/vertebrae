@@ -176,14 +176,14 @@ fn score(
     };
 
     let scoring =
-        host.race(|services, _| scoring(services.artifacts(), &ticket.id, run, &scorer))?;
+        host.race(|services, _| scoring(services.artifacts(), ticket.id, run, &scorer))?;
 
     let found = findings::findings(&scoring.units, options.min_confidence.get(), |path| {
         worktree.keeps(path)
     });
 
     values::to_dynamic(Report::new(
-        &ticket.id,
+        ticket.id,
         scoring.complete,
         &found,
         options.limit.get(),
@@ -206,7 +206,7 @@ async fn ticket(
     };
 
     let id = match &reference {
-        TicketRef::Id(id) => id.clone(),
+        TicketRef::Id(id) => *id,
         TicketRef::Short(prefix) => match services.tasks().resolve_short_id(prefix).await {
             Ok(id) => id,
             Err(ServiceError::TaskNotFound { .. }) => return Err(missing(&reference)),
@@ -214,7 +214,7 @@ async fn ticket(
         },
     };
 
-    scoped_task(services, project, &id)
+    scoped_task(services, project, id)
         .await
         .map_err(transport)?
         .map(Some)
@@ -244,11 +244,15 @@ struct Scoring {
 /// stops the run before anything is saved.
 async fn scoring(
     artifacts: &dyn ArtifactService,
-    ticket: &str,
+    ticket: vertebrae_core::TaskId,
     run: Run,
     scorer: &Client,
 ) -> Result<Scoring, HostError> {
-    let store = Store { artifacts, ticket };
+    let ticket = ticket.to_string();
+    let store = Store {
+        artifacts,
+        ticket: &ticket,
+    };
     let previous = store.load().await.map_err(transport)?;
 
     let outcome = scores::score(

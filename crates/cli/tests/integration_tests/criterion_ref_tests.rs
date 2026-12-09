@@ -5,6 +5,7 @@
 //! the criteria they verify.
 
 use super::mock::mock_services;
+use crate::mock::id as tid;
 use vertebrae_cli::commands::*;
 use vertebrae_core::{Section, SectionType};
 
@@ -44,7 +45,7 @@ async fn test_criterion_ref_happy_path() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -73,7 +74,7 @@ async fn test_criterion_ref_happy_path() {
     );
 
     // Verify the code ref was actually added to the section
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.sections.len(), 1);
     assert_eq!(task.sections[0].refs.len(), 1);
 
@@ -112,12 +113,12 @@ async fn test_criterion_ref_with_line_range() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion1)
+        .add_section(tid(&task_id), criterion1)
         .await
         .unwrap();
     services
         .tasks()
-        .add_section(&task_id, criterion2)
+        .add_section(tid(&task_id), criterion2)
         .await
         .unwrap();
 
@@ -140,7 +141,7 @@ async fn test_criterion_ref_with_line_range() {
     assert_eq!(result.name, Some("test_function".to_string()));
 
     // Verify the code ref was added to the second section (index 1)
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.sections.len(), 2);
     assert_eq!(task.sections[1].refs.len(), 1);
 
@@ -165,7 +166,7 @@ async fn test_criterion_ref_without_line_numbers() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -183,7 +184,7 @@ async fn test_criterion_ref_without_line_numbers() {
     assert_eq!(result.line_start, None);
     assert_eq!(result.line_end, None);
 
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let code_ref = &task.sections[0].refs[0];
     assert_eq!(code_ref.path, "Cargo.toml");
     assert_eq!(code_ref.line_start, None);
@@ -206,7 +207,7 @@ async fn test_criterion_ref_case_insensitive_task_id() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -244,7 +245,7 @@ async fn test_criterion_ref_multiple_criteria() {
         };
         services
             .tasks()
-            .add_section(&task_id, criterion)
+            .add_section(tid(&task_id), criterion)
             .await
             .unwrap();
     }
@@ -269,7 +270,7 @@ async fn test_criterion_ref_multiple_criteria() {
     cmd3.execute(&services).await.unwrap();
 
     // Verify refs were added to correct sections
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.sections[0].refs.len(), 1);
     assert_eq!(task.sections[0].refs[0].path, "tests/test1.rs");
     assert_eq!(task.sections[0].refs[0].line_start, Some(10));
@@ -311,15 +312,19 @@ async fn test_criterion_ref_mixed_with_other_sections() {
         refs: vec![],
     };
 
-    services.tasks().add_section(&task_id, step).await.unwrap();
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), step)
         .await
         .unwrap();
     services
         .tasks()
-        .add_section(&task_id, constraint)
+        .add_section(tid(&task_id), criterion)
+        .await
+        .unwrap();
+    services
+        .tasks()
+        .add_section(tid(&task_id), constraint)
         .await
         .unwrap();
 
@@ -336,7 +341,7 @@ async fn test_criterion_ref_mixed_with_other_sections() {
     assert_eq!(result.criterion_content, "Verify something");
 
     // Verify ref was added only to the criterion section
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.sections[1].refs.len(), 1);
     assert_eq!(task.sections[1].refs[0].path, "tests/verify.rs");
 }
@@ -350,7 +355,7 @@ async fn test_criterion_ref_task_not_found() {
     let services = mock_services();
 
     let cmd = CriterionRefCommand {
-        id: "nonexistent".to_string(),
+        id: vertebrae_core::fixture_id("nonexistent"),
         index: 1,
         file_spec: "src/main.rs:L1".to_string(),
         name: None,
@@ -382,7 +387,7 @@ async fn test_criterion_ref_index_zero_fails() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -419,7 +424,7 @@ async fn test_criterion_ref_index_out_of_bounds() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -455,7 +460,11 @@ async fn test_criterion_ref_no_testing_criteria() {
         done_at: None,
         refs: vec![],
     };
-    services.tasks().add_section(&task_id, step).await.unwrap();
+    services
+        .tasks()
+        .add_section(tid(&task_id), step)
+        .await
+        .unwrap();
 
     let cmd = CriterionRefCommand {
         id: task_id.clone(),
@@ -489,7 +498,7 @@ async fn test_criterion_ref_invalid_file_spec_range() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -526,7 +535,7 @@ async fn test_criterion_ref_invalid_file_spec_format() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -560,7 +569,7 @@ async fn test_criterion_ref_empty_file_spec() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -592,7 +601,7 @@ async fn test_criterion_ref_only_line_spec_fails() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -628,7 +637,7 @@ async fn test_criterion_ref_multiple_refs_same_criterion() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -653,7 +662,7 @@ async fn test_criterion_ref_multiple_refs_same_criterion() {
     cmd2.execute(&services).await.unwrap();
 
     // Verify both refs are present
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.sections[0].refs.len(), 2);
 
     let ref1 = &task.sections[0].refs[0];
@@ -686,7 +695,7 @@ async fn test_criterion_ref_display_with_line_range() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -725,7 +734,7 @@ async fn test_criterion_ref_display_with_single_line() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 
@@ -760,7 +769,7 @@ async fn test_criterion_ref_display_file_only() {
     };
     services
         .tasks()
-        .add_section(&task_id, criterion)
+        .add_section(tid(&task_id), criterion)
         .await
         .unwrap();
 

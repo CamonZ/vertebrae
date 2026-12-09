@@ -73,21 +73,24 @@ impl UndependCommand {
         let task_id = self.id.to_lowercase();
         let blocker_id = self.blocker_id.to_lowercase();
 
+        let task_key = crate::commands::id(&task_id)?;
+        let blocker_key = crate::commands::id(&blocker_id)?;
+
         // Fetch the task - validates it exists and gives us dependency_ids
         let task = services
             .tasks()
-            .get_task(&task_id)
+            .get_task(task_key)
             .await
             .map_err(|_| ServiceError::task_not_found(&self.id))?;
 
         // Check if dependency exists using dependency_ids from task
-        let existed = task.dependency_ids.contains(&blocker_id);
+        let existed = task.dependency_ids.contains(&blocker_key);
 
         if existed {
             // Remove the dependency using the service layer (fires mutation callback)
             services
                 .tasks()
-                .remove_dependency(&task_id, &blocker_id)
+                .remove_dependency(task_key, blocker_key)
                 .await?;
         }
 

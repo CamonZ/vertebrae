@@ -22,6 +22,10 @@ use vertebrae_core::service::*;
 use vertebrae_core::step_service::StepService;
 use vertebrae_core::workflow_service::*;
 use vertebrae_core::VertebraeServices;
+use vertebrae_core::{
+    ArtifactId, Id, NotificationId, SessionLogId, StepExecutionId, StepId, TaskId, TaskRunId,
+    WorkflowId,
+};
 
 // ============================================================================
 // Internal state shared across mock services
@@ -29,28 +33,30 @@ use vertebrae_core::VertebraeServices;
 
 #[derive(Default)]
 struct MockState {
-    tasks: HashMap<String, Task>,
-    parents: HashMap<String, String>,
-    dependencies: HashMap<String, HashSet<String>>,
-    workflows: HashMap<String, Workflow>,
-    executions: HashMap<String, StepExecution>,
-    task_runs: HashMap<String, TaskRun>,
-    logs: HashMap<String, SessionLog>,
-    steps: HashMap<String, Step>,
-    artifacts: HashMap<String, Artifact>,
-    artifact_subjects: HashMap<String, (String, String)>,
-    next_section_orders: HashMap<(String, SectionType), u32>,
+    tasks: HashMap<TaskId, Task>,
+    parents: HashMap<TaskId, TaskId>,
+    dependencies: HashMap<TaskId, HashSet<TaskId>>,
+    workflows: HashMap<WorkflowId, Workflow>,
+    executions: HashMap<StepExecutionId, StepExecution>,
+    task_runs: HashMap<TaskRunId, TaskRun>,
+    logs: HashMap<SessionLogId, SessionLog>,
+    steps: HashMap<StepId, Step>,
+    artifacts: HashMap<ArtifactId, Artifact>,
+    artifact_subjects: HashMap<ArtifactId, (String, String)>,
+    next_section_orders: HashMap<(TaskId, SectionType), u32>,
     next_id: u64,
 }
 
 impl MockState {
-    fn gen_id(&mut self) -> String {
+    fn gen_id<K>(&mut self) -> vertebrae_core::Id<K> {
         self.next_id += 1;
-        format!("mock{:04}", self.next_id)
+        uuid::Uuid::from_u128(MOCK_ID_BASE | u128::from(self.next_id)).into()
     }
 }
 
 type State = Arc<Mutex<MockState>>;
+
+const MOCK_ID_BASE: u128 = 0x6d6f_636b_u128 << 96;
 
 // ============================================================================
 // MockTaskService
@@ -68,11 +74,11 @@ impl MockTaskService {
 
 #[async_trait]
 impl TaskService for MockTaskService {
-    async fn create_task(&self, options: CreateTaskOptions) -> ServiceResult<String> {
+    async fn create_task(&self, options: CreateTaskOptions) -> ServiceResult<TaskId> {
         let mut s = self.state.lock().unwrap();
-        let id = options.id.clone().unwrap_or_else(|| s.gen_id());
+        let id = options.id.unwrap_or_else(|| s.gen_id());
         let task = Task {
-            id: id.clone(),
+            id,
             title: options.title.clone(),
             description: options.description.clone(),
             level: options.level.clone().unwrap_or(Level::Task),
@@ -91,7 +97,9 @@ impl TaskService for MockTaskService {
             worktree: None,
             rejection_reason: None,
             project_id: None,
-            workflow_id: options.workflow_id.clone(),
+            number: None,
+            key: None,
+            workflow_id: options.workflow_id,
             current_step_id: None,
             parent_id: None,
             dependency_ids: vec![],
@@ -100,14 +108,14 @@ impl TaskService for MockTaskService {
             step_type: None,
             run_controls: None,
         };
-        s.tasks.insert(id.clone(), task);
+        s.tasks.insert(id, task);
 
         if let Some(parent_id) = &options.parent_id {
             if !s.tasks.contains_key(parent_id) {
                 s.tasks.remove(&id);
                 return Err(ServiceError::task_not_found(parent_id));
             }
-            s.parents.insert(id.clone(), parent_id.clone());
+            s.parents.insert(id, *parent_id);
         }
 
         for dep_id in &options.depends_on {
@@ -115,20 +123,17 @@ impl TaskService for MockTaskService {
                 s.tasks.remove(&id);
                 return Err(ServiceError::task_not_found(dep_id));
             }
-            s.dependencies
-                .entry(id.clone())
-                .or_default()
-                .insert(dep_id.clone());
+            s.dependencies.entry(id).or_default().insert(*dep_id);
         }
 
         Ok(id)
     }
 
-    async fn get_task(&self, id: &str) -> ServiceResult<Task> {
+    async fn get_task(&self, id: TaskId) -> ServiceResult<Task> {
         let s = self.state.lock().unwrap();
         let mut task = s
             .tasks
-            .get(id)
+            .get(&id)
             .cloned()
             .ok_or_else(|| ServiceError::task_not_found(id))?;
 
@@ -136,12 +141,12 @@ impl TaskService for MockTaskService {
         task.children = s
             .parents
             .iter()
-            .filter(|(_, p)| *p == id)
+            .filter(|(_, p)| **p == id)
             .filter_map(|(c, _)| s.tasks.get(c).cloned())
             .collect();
 
         // Populate blockers from dependencies
-        if let Some(blocker_ids) = s.dependencies.get(id) {
+        if let Some(blocker_ids) = s.dependencies.get(&id) {
             task.blockers = blocker_ids
                 .iter()
                 .filter_map(|bid| s.tasks.get(bid).cloned())
@@ -152,19 +157,23 @@ impl TaskService for MockTaskService {
         task.dependents = s
             .dependencies
             .iter()
-            .filter(|(_, blockers)| blockers.contains(id))
+            .filter(|(_, blockers)| blockers.contains(&id))
             .filter_map(|(tid, _)| s.tasks.get(tid).cloned())
             .collect();
 
         Ok(task)
     }
 
-    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<String> {
+    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<TaskId> {
         let s = self.state.lock().unwrap();
-        let matches: Vec<&String> = s.tasks.keys().filter(|id| id.starts_with(prefix)).collect();
+        let matches: Vec<&TaskId> = s
+            .tasks
+            .keys()
+            .filter(|id| id.to_string().starts_with(prefix))
+            .collect();
         match matches.len() {
             0 => Err(ServiceError::task_not_found(prefix)),
-            1 => Ok(matches[0].clone()),
+            1 => Ok(*matches[0]),
             _ => Err(ServiceError::validation_failed(format!(
                 "Prefix '{}' matches multiple tasks",
                 prefix
@@ -172,11 +181,11 @@ impl TaskService for MockTaskService {
         }
     }
 
-    async fn update_task(&self, id: &str, options: UpdateTaskOptions) -> ServiceResult<()> {
+    async fn update_task(&self, id: TaskId, options: UpdateTaskOptions) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
         if let Some(title) = &options.title {
             task.title = title.clone();
@@ -197,31 +206,31 @@ impl TaskService for MockTaskService {
         Ok(())
     }
 
-    async fn set_current_step(&self, task_id: &str, step_id: &str) -> ServiceResult<()> {
+    async fn set_current_step(&self, task_id: TaskId, step_id: StepId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(task_id)
+            .get_mut(&task_id)
             .ok_or_else(|| ServiceError::task_not_found(task_id))?;
-        task.current_step_id = Some(step_id.to_string());
+        task.current_step_id = Some(step_id);
         Ok(())
     }
 
-    async fn advance_to_step(&self, task_id: &str, step_id: &str) -> ServiceResult<()> {
+    async fn advance_to_step(&self, task_id: TaskId, step_id: StepId) -> ServiceResult<()> {
         self.set_current_step(task_id, step_id).await
     }
 
-    async fn delete_task(&self, id: &str, cascade: bool) -> ServiceResult<()> {
+    async fn delete_task(&self, id: TaskId, cascade: bool) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        if !s.tasks.contains_key(id) {
+        if !s.tasks.contains_key(&id) {
             return Err(ServiceError::task_not_found(id));
         }
         if cascade {
-            let children: Vec<String> = s
+            let children: Vec<TaskId> = s
                 .parents
                 .iter()
-                .filter(|(_, p)| *p == id)
-                .map(|(c, _)| c.clone())
+                .filter(|(_, p)| **p == id)
+                .map(|(c, _)| *c)
                 .collect();
             for child_id in children {
                 s.tasks.remove(&child_id);
@@ -229,18 +238,18 @@ impl TaskService for MockTaskService {
                 s.dependencies.remove(&child_id);
             }
         }
-        s.tasks.remove(id);
-        s.parents.remove(id);
-        s.dependencies.remove(id);
+        s.tasks.remove(&id);
+        s.parents.remove(&id);
+        s.dependencies.remove(&id);
         for deps in s.dependencies.values_mut() {
-            deps.remove(id);
+            deps.remove(&id);
         }
         Ok(())
     }
 
-    async fn task_exists(&self, id: &str) -> ServiceResult<bool> {
+    async fn task_exists(&self, id: TaskId) -> ServiceResult<bool> {
         let s = self.state.lock().unwrap();
-        Ok(s.tasks.contains_key(id))
+        Ok(s.tasks.contains_key(&id))
     }
 
     async fn list_tasks(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
@@ -252,10 +261,8 @@ impl TaskService for MockTaskService {
                 if !filter.levels.is_empty() && !filter.levels.contains(&t.level) {
                     return false;
                 }
-                if let Some(workflow_id) = &filter.workflow_id {
-                    if t.workflow_id.as_deref() != Some(workflow_id.as_str()) {
-                        return false;
-                    }
+                if filter.workflow_id.is_some() && t.workflow_id != filter.workflow_id {
+                    return false;
                 }
                 true
             })
@@ -278,75 +285,74 @@ impl TaskService for MockTaskService {
             .collect())
     }
 
-    async fn set_parent(&self, child_id: &str, parent_id: &str) -> ServiceResult<()> {
+    async fn set_parent(&self, child_id: TaskId, parent_id: TaskId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        if !s.tasks.contains_key(child_id) {
+        if !s.tasks.contains_key(&child_id) {
             return Err(ServiceError::task_not_found(child_id));
         }
-        if !s.tasks.contains_key(parent_id) {
+        if !s.tasks.contains_key(&parent_id) {
             return Err(ServiceError::task_not_found(parent_id));
         }
-        s.parents
-            .insert(child_id.to_string(), parent_id.to_string());
-        if let Some(task) = s.tasks.get_mut(child_id) {
-            task.parent_id = Some(parent_id.to_string());
+        s.parents.insert(child_id, parent_id);
+        if let Some(task) = s.tasks.get_mut(&child_id) {
+            task.parent_id = Some(parent_id);
         }
         Ok(())
     }
 
-    async fn remove_parent(&self, child_id: &str) -> ServiceResult<()> {
+    async fn remove_parent(&self, child_id: TaskId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        s.parents.remove(child_id);
-        if let Some(task) = s.tasks.get_mut(child_id) {
+        s.parents.remove(&child_id);
+        if let Some(task) = s.tasks.get_mut(&child_id) {
             task.parent_id = None;
         }
         Ok(())
     }
 
-    async fn add_dependency(&self, task_id: &str, depends_on_id: &str) -> ServiceResult<()> {
+    async fn add_dependency(&self, task_id: TaskId, depends_on_id: TaskId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        if !s.tasks.contains_key(task_id) {
+        if !s.tasks.contains_key(&task_id) {
             return Err(ServiceError::task_not_found(task_id));
         }
-        if !s.tasks.contains_key(depends_on_id) {
+        if !s.tasks.contains_key(&depends_on_id) {
             return Err(ServiceError::task_not_found(depends_on_id));
         }
         s.dependencies
-            .entry(task_id.to_string())
+            .entry(task_id)
             .or_default()
-            .insert(depends_on_id.to_string());
-        if let Some(task) = s.tasks.get_mut(task_id) {
-            if !task.dependency_ids.contains(&depends_on_id.to_string()) {
-                task.dependency_ids.push(depends_on_id.to_string());
+            .insert(depends_on_id);
+        if let Some(task) = s.tasks.get_mut(&task_id) {
+            if !task.dependency_ids.contains(&depends_on_id) {
+                task.dependency_ids.push(depends_on_id);
             }
         }
         Ok(())
     }
 
-    async fn remove_dependency(&self, task_id: &str, depends_on_id: &str) -> ServiceResult<()> {
+    async fn remove_dependency(&self, task_id: TaskId, depends_on_id: TaskId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        if let Some(deps) = s.dependencies.get_mut(task_id) {
-            deps.remove(depends_on_id);
+        if let Some(deps) = s.dependencies.get_mut(&task_id) {
+            deps.remove(&depends_on_id);
         }
-        if let Some(task) = s.tasks.get_mut(task_id) {
-            task.dependency_ids.retain(|d| d != depends_on_id);
+        if let Some(task) = s.tasks.get_mut(&task_id) {
+            task.dependency_ids.retain(|d| *d != depends_on_id);
         }
         Ok(())
     }
 
-    async fn get_blockers(&self, id: &str) -> ServiceResult<Vec<BlockerNode>> {
+    async fn get_blockers(&self, id: TaskId) -> ServiceResult<Vec<BlockerNode>> {
         let s = self.state.lock().unwrap();
-        if !s.tasks.contains_key(id) {
+        if !s.tasks.contains_key(&id) {
             return Err(ServiceError::task_not_found(id));
         }
         let blockers = s
             .dependencies
-            .get(id)
+            .get(&id)
             .map(|deps| {
                 deps.iter()
                     .filter_map(|dep_id| {
                         s.tasks.get(dep_id).map(|t| BlockerNode {
-                            id: dep_id.clone(),
+                            id: *dep_id,
                             title: t.title.clone(),
                             level: t.level.as_str().to_string(),
                             step_name: None,
@@ -359,7 +365,7 @@ impl TaskService for MockTaskService {
         Ok(blockers)
     }
 
-    async fn get_incomplete_blockers_with_details(&self, id: &str) -> ServiceResult<Vec<Task>> {
+    async fn get_incomplete_blockers_with_details(&self, id: TaskId) -> ServiceResult<Vec<Task>> {
         let blockers = self.get_blockers(id).await?;
         let s = self.state.lock().unwrap();
         Ok(blockers
@@ -368,58 +374,62 @@ impl TaskService for MockTaskService {
             .collect())
     }
 
-    async fn find_path(&self, from_id: &str, to_id: &str) -> ServiceResult<Option<Vec<String>>> {
+    async fn find_path(
+        &self,
+        from_id: TaskId,
+        to_id: TaskId,
+    ) -> ServiceResult<Option<Vec<TaskId>>> {
         let s = self.state.lock().unwrap();
-        if !s.tasks.contains_key(from_id) {
+        if !s.tasks.contains_key(&from_id) {
             return Err(ServiceError::task_not_found(from_id));
         }
-        if !s.tasks.contains_key(to_id) {
+        if !s.tasks.contains_key(&to_id) {
             return Err(ServiceError::task_not_found(to_id));
         }
         if from_id == to_id {
-            return Ok(Some(vec![from_id.to_string()]));
+            return Ok(Some(vec![from_id]));
         }
         Ok(None)
     }
 
-    async fn get_parent(&self, task_id: &str) -> ServiceResult<Option<String>> {
+    async fn get_parent(&self, task_id: TaskId) -> ServiceResult<Option<TaskId>> {
         let s = self.state.lock().unwrap();
-        Ok(s.parents.get(task_id).cloned())
+        Ok(s.parents.get(&task_id).cloned())
     }
 
-    async fn get_children(&self, task_id: &str) -> ServiceResult<Vec<String>> {
+    async fn get_children(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
         let s = self.state.lock().unwrap();
         Ok(s.parents
             .iter()
-            .filter(|(_, p)| *p == task_id)
-            .map(|(c, _)| c.clone())
+            .filter(|(_, p)| **p == task_id)
+            .map(|(c, _)| *c)
             .collect())
     }
 
-    async fn get_dependencies(&self, task_id: &str) -> ServiceResult<Vec<String>> {
+    async fn get_dependencies(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
         let s = self.state.lock().unwrap();
         Ok(s.dependencies
-            .get(task_id)
+            .get(&task_id)
             .map(|d| d.iter().cloned().collect())
             .unwrap_or_default())
     }
 
-    async fn get_dependents(&self, task_id: &str) -> ServiceResult<Vec<String>> {
+    async fn get_dependents(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
         let s = self.state.lock().unwrap();
         Ok(s.dependencies
             .iter()
-            .filter(|(_, blockers)| blockers.contains(task_id))
-            .map(|(tid, _)| tid.clone())
+            .filter(|(_, blockers)| blockers.contains(&task_id))
+            .map(|(tid, _)| *tid)
             .collect())
     }
 
-    async fn add_section(&self, id: &str, mut section: Section) -> ServiceResult<Section> {
+    async fn add_section(&self, id: TaskId, mut section: Section) -> ServiceResult<Section> {
         let mut s = self.state.lock().unwrap();
-        if !s.tasks.contains_key(id) {
+        if !s.tasks.contains_key(&id) {
             return Err(ServiceError::task_not_found(id));
         }
 
-        let key = (id.to_string(), section.section_type.clone());
+        let key = (id, section.section_type.clone());
         let assigned_order = match section.order {
             Some(order) => {
                 let next_order = s.next_section_orders.entry(key).or_insert(0);
@@ -437,7 +447,7 @@ impl TaskService for MockTaskService {
 
         let task = s
             .tasks
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
         task.sections.push(section.clone());
         Ok(section)
@@ -445,14 +455,14 @@ impl TaskService for MockTaskService {
 
     async fn remove_sections(
         &self,
-        id: &str,
+        id: TaskId,
         section_type: SectionType,
         _indices: Option<Vec<usize>>,
     ) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
         task.sections.retain(|s| s.section_type != section_type);
         Ok(())
@@ -460,7 +470,7 @@ impl TaskService for MockTaskService {
 
     async fn edit_section_by_ordinal(
         &self,
-        id: &str,
+        id: TaskId,
         section_type: SectionType,
         ordinal: u32,
         new_content: &str,
@@ -468,7 +478,7 @@ impl TaskService for MockTaskService {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
         for sec in &mut task.sections {
             if sec.section_type == section_type && sec.order == Some(ordinal) {
@@ -481,14 +491,14 @@ impl TaskService for MockTaskService {
 
     async fn remove_section_by_ordinal(
         &self,
-        id: &str,
+        id: TaskId,
         section_type: SectionType,
         ordinal: u32,
     ) -> ServiceResult<Section> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
         let index = task
             .sections
@@ -500,13 +510,13 @@ impl TaskService for MockTaskService {
 
     async fn mark_checklist_item_done(
         &self,
-        id: &str,
+        id: TaskId,
         section_order: u32,
     ) -> ServiceResult<Section> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
         for sec in &mut task.sections {
             if sec.section_type == SectionType::ChecklistItem && sec.order == Some(section_order) {
@@ -517,11 +527,11 @@ impl TaskService for MockTaskService {
         Err(ServiceError::validation_failed("Checklist item not found"))
     }
 
-    async fn toggle_checklist_item_done(&self, id: &str, ordinal: u32) -> ServiceResult<Section> {
+    async fn toggle_checklist_item_done(&self, id: TaskId, ordinal: u32) -> ServiceResult<Section> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
         for sec in &mut task.sections {
             if sec.section_type == SectionType::ChecklistItem && sec.order == Some(ordinal) {
@@ -538,21 +548,21 @@ impl TaskService for MockTaskService {
         Err(ServiceError::validation_failed("Checklist item not found"))
     }
 
-    async fn add_code_ref(&self, id: &str, code_ref: CodeRef) -> ServiceResult<()> {
+    async fn add_code_ref(&self, id: TaskId, code_ref: CodeRef) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
         task.code_refs.push(code_ref);
         Ok(())
     }
 
-    async fn remove_code_refs(&self, id: &str, indices: Option<Vec<usize>>) -> ServiceResult<()> {
+    async fn remove_code_refs(&self, id: TaskId, indices: Option<Vec<usize>>) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
         if let Some(indices) = indices {
             let mut sorted_indices = indices;
@@ -568,20 +578,20 @@ impl TaskService for MockTaskService {
         Ok(())
     }
 
-    async fn append_ref(&self, id: &str, code_ref: &CodeRef) -> ServiceResult<()> {
+    async fn append_ref(&self, id: TaskId, code_ref: &CodeRef) -> ServiceResult<()> {
         self.add_code_ref(id, code_ref.clone()).await
     }
 
     async fn append_section_ref(
         &self,
-        id: &str,
+        id: TaskId,
         section_index: usize,
         code_ref: &CodeRef,
     ) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
         if section_index < task.sections.len() {
             task.sections[section_index].refs.push(code_ref.clone());
@@ -589,21 +599,21 @@ impl TaskService for MockTaskService {
         Ok(())
     }
 
-    async fn assign_workflow(&self, task_id: &str, workflow_id: &str) -> ServiceResult<()> {
+    async fn assign_workflow(&self, task_id: TaskId, workflow_id: WorkflowId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(task_id)
+            .get_mut(&task_id)
             .ok_or_else(|| ServiceError::task_not_found(task_id))?;
-        task.workflow_id = Some(workflow_id.to_string());
+        task.workflow_id = Some(workflow_id);
         Ok(())
     }
 
-    async fn unassign_workflow(&self, task_id: &str) -> ServiceResult<()> {
+    async fn unassign_workflow(&self, task_id: TaskId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(task_id)
+            .get_mut(&task_id)
             .ok_or_else(|| ServiceError::task_not_found(task_id))?;
         task.workflow_id = None;
         task.current_step_id = None;
@@ -629,16 +639,16 @@ impl MockWorkflowService {
 impl WorkflowService for MockWorkflowService {
     async fn export_workflow_bundle(
         &self,
-        _workflow_id: Option<&str>,
+        _workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<vertebrae_core::WorkflowBundleManifest> {
         Ok(vertebrae_core::WorkflowBundleManifest::empty())
     }
 
-    async fn create_workflow(&self, options: CreateWorkflowOptions) -> ServiceResult<String> {
+    async fn create_workflow(&self, options: CreateWorkflowOptions) -> ServiceResult<WorkflowId> {
         let mut s = self.state.lock().unwrap();
         let id = s.gen_id();
         let wf = Workflow {
-            id: Some(id.clone()),
+            id: Some(id),
             name: options.name.clone(),
             description: options.description.clone(),
             initial_step: None,
@@ -651,26 +661,26 @@ impl WorkflowService for MockWorkflowService {
             created_at: Some(Utc::now()),
             updated_at: Some(Utc::now()),
         };
-        s.workflows.insert(id.clone(), wf);
+        s.workflows.insert(id, wf);
         Ok(id)
     }
 
-    async fn get_workflow(&self, id: &str) -> ServiceResult<Workflow> {
+    async fn get_workflow(&self, id: WorkflowId) -> ServiceResult<Workflow> {
         let s = self.state.lock().unwrap();
         s.workflows
-            .get(id)
+            .get(&id)
             .cloned()
             .ok_or_else(|| ServiceError::validation_failed(format!("Workflow not found: {}", id)))
     }
 
-    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<String> {
+    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<WorkflowId> {
         let s = self.state.lock().unwrap();
         let prefix_lower = prefix.to_lowercase();
-        let matches: Vec<String> = s
+        let matches: Vec<WorkflowId> = s
             .workflows
             .keys()
-            .filter(|id| id.to_lowercase().starts_with(&prefix_lower))
-            .cloned()
+            .filter(|id| id.to_string().starts_with(&prefix_lower))
+            .copied()
             .collect();
         match matches.len() {
             0 => Err(ServiceError::validation_failed(format!(
@@ -681,7 +691,11 @@ impl WorkflowService for MockWorkflowService {
             _ => Err(ServiceError::validation_failed(format!(
                 "ambiguous prefix '{}': multiple workflows match: {}",
                 prefix,
-                matches.join(", ")
+                matches
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))),
         }
     }
@@ -689,9 +703,9 @@ impl WorkflowService for MockWorkflowService {
     async fn list_workflows(&self) -> ServiceResult<Vec<WorkflowSummary>> {
         let s = self.state.lock().unwrap();
         Ok(s.workflows
-            .values()
-            .map(|w| WorkflowSummary {
-                id: w.id.clone().unwrap_or_default(),
+            .iter()
+            .map(|(id, w)| WorkflowSummary {
+                id: w.id.unwrap_or(*id),
                 name: w.name.clone(),
                 description: w.description.clone(),
                 step_count: 0,
@@ -705,9 +719,13 @@ impl WorkflowService for MockWorkflowService {
         Ok(s.workflows.values().cloned().collect())
     }
 
-    async fn update_workflow(&self, id: &str, options: UpdateWorkflowOptions) -> ServiceResult<()> {
+    async fn update_workflow(
+        &self,
+        id: WorkflowId,
+        options: UpdateWorkflowOptions,
+    ) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        let wf = s.workflows.get_mut(id).ok_or_else(|| {
+        let wf = s.workflows.get_mut(&id).ok_or_else(|| {
             ServiceError::validation_failed(format!("Workflow not found: {}", id))
         })?;
         if let Some(name) = &options.name {
@@ -728,40 +746,40 @@ impl WorkflowService for MockWorkflowService {
         Ok(())
     }
 
-    async fn delete_workflow(&self, id: &str) -> ServiceResult<()> {
+    async fn delete_workflow(&self, id: WorkflowId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        s.workflows.remove(id);
+        s.workflows.remove(&id);
         Ok(())
     }
 
-    async fn workflow_exists(&self, id: &str) -> ServiceResult<bool> {
+    async fn workflow_exists(&self, id: WorkflowId) -> ServiceResult<bool> {
         let s = self.state.lock().unwrap();
-        Ok(s.workflows.contains_key(id))
+        Ok(s.workflows.contains_key(&id))
     }
 
     async fn assign_workflow(
         &self,
-        task_id: &str,
-        workflow_id: &str,
+        task_id: TaskId,
+        workflow_id: WorkflowId,
     ) -> ServiceResult<AssignResult> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(task_id)
+            .get_mut(&task_id)
             .ok_or_else(|| ServiceError::task_not_found(task_id))?;
-        task.workflow_id = Some(workflow_id.to_string());
+        task.workflow_id = Some(workflow_id);
         Ok(AssignResult {
-            task_id: task_id.to_string(),
-            workflow_id: workflow_id.to_string(),
+            task_id: task_id,
+            workflow_id: workflow_id,
             first_step_name: "step1".to_string(),
         })
     }
 
-    async fn unassign_workflow(&self, task_id: &str) -> ServiceResult<()> {
+    async fn unassign_workflow(&self, task_id: TaskId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
         let task = s
             .tasks
-            .get_mut(task_id)
+            .get_mut(&task_id)
             .ok_or_else(|| ServiceError::task_not_found(task_id))?;
         task.workflow_id = None;
         task.current_step_id = None;
@@ -770,13 +788,13 @@ impl WorkflowService for MockWorkflowService {
 
     async fn get_workflow_info(
         &self,
-        workflow_id: &str,
-        _current_step_id: Option<&str>,
+        workflow_id: WorkflowId,
+        _current_step_id: Option<StepId>,
     ) -> ServiceResult<WorkflowInfo> {
         let s = self.state.lock().unwrap();
-        let wf = s.workflows.get(workflow_id);
+        let wf = s.workflows.get(&workflow_id);
         Ok(WorkflowInfo {
-            id: workflow_id.to_string(),
+            id: workflow_id,
             name: wf.map(|w| w.name.clone()).unwrap_or_default(),
             current_step_id: None,
             current_step_name: "step1".to_string(),
@@ -789,15 +807,15 @@ impl WorkflowService for MockWorkflowService {
 
     async fn create_workflow_transition(
         &self,
-        _from_workflow_id: &str,
-        _to_workflow_id: &str,
+        _from_workflow_id: WorkflowId,
+        _to_workflow_id: WorkflowId,
         _label: &str,
-        _target_step_id: Option<&str>,
+        _target_step_id: Option<StepId>,
     ) -> ServiceResult<WorkflowTransition> {
         Ok(WorkflowTransition {
-            id: Some("mock-transition".to_string()),
-            from_workflow: "a".to_string(),
-            to_workflow: "b".to_string(),
+            id: Some(vertebrae_core::Id::fixture("mock-transition")),
+            from_workflow: vertebrae_core::Id::fixture("a"),
+            to_workflow: vertebrae_core::Id::fixture("b"),
             label: "test".to_string(),
             target_step: None,
             created_at: Some(Utc::now()),
@@ -806,17 +824,17 @@ impl WorkflowService for MockWorkflowService {
 
     async fn list_workflow_transitions(
         &self,
-        _from_workflow_id: Option<&str>,
+        _from_workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<Vec<WorkflowTransition>> {
         Ok(vec![])
     }
 
     async fn list_workflow_transitions_with_names(
         &self,
-        from_workflow_id: Option<&str>,
+        from_workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<(
         Vec<WorkflowTransition>,
-        std::collections::HashMap<String, String>,
+        std::collections::HashMap<WorkflowId, String>,
     )> {
         let transitions = self.list_workflow_transitions(from_workflow_id).await?;
         let workflow_names = self
@@ -830,30 +848,30 @@ impl WorkflowService for MockWorkflowService {
 
     async fn get_transitions_from_workflow(
         &self,
-        _workflow_id: &str,
+        _workflow_id: WorkflowId,
     ) -> ServiceResult<Vec<WorkflowTransition>> {
         Ok(vec![])
     }
 
     async fn get_transitions_to_workflow(
         &self,
-        _workflow_id: &str,
+        _workflow_id: WorkflowId,
     ) -> ServiceResult<Vec<WorkflowTransition>> {
         Ok(vec![])
     }
 
     async fn delete_workflow_transition(
         &self,
-        _from_workflow_id: &str,
-        _to_workflow_id: &str,
+        _from_workflow_id: WorkflowId,
+        _to_workflow_id: WorkflowId,
     ) -> ServiceResult<()> {
         Ok(())
     }
 
     async fn workflow_transition_exists(
         &self,
-        _from_workflow_id: &str,
-        _to_workflow_id: &str,
+        _from_workflow_id: WorkflowId,
+        _to_workflow_id: WorkflowId,
     ) -> ServiceResult<bool> {
         Ok(false)
     }
@@ -899,7 +917,7 @@ fn task_run_controls(active_run: Option<TaskRun>, has_workflow: bool) -> TaskRun
     }
 }
 
-fn active_run_for_task(s: &MockState, task_id: &str) -> Option<TaskRun> {
+fn active_run_for_task(s: &MockState, task_id: TaskId) -> Option<TaskRun> {
     s.task_runs
         .values()
         .filter(|run| run.task_id == task_id && run.is_active())
@@ -907,21 +925,21 @@ fn active_run_for_task(s: &MockState, task_id: &str) -> Option<TaskRun> {
         .cloned()
 }
 
-fn sync_task_run_controls(s: &mut MockState, task_id: &str) {
+fn sync_task_run_controls(s: &mut MockState, task_id: TaskId) {
     let active_run = active_run_for_task(s, task_id);
-    if let Some(task) = s.tasks.get_mut(task_id) {
+    if let Some(task) = s.tasks.get_mut(&task_id) {
         task.run_controls = Some(task_run_controls(active_run, task.workflow_id.is_some()));
     }
 }
 
 #[async_trait]
 impl ExecutionService for MockExecutionService {
-    async fn get_execution(&self, id: &str) -> ServiceResult<Option<StepExecution>> {
+    async fn get_execution(&self, id: StepExecutionId) -> ServiceResult<Option<StepExecution>> {
         let s = self.state.lock().unwrap();
-        Ok(s.executions.get(id).cloned())
+        Ok(s.executions.get(&id).cloned())
     }
 
-    async fn list_executions_for_task(&self, task_id: &str) -> ServiceResult<Vec<StepExecution>> {
+    async fn list_executions_for_task(&self, task_id: TaskId) -> ServiceResult<Vec<StepExecution>> {
         let s = self.state.lock().unwrap();
         let mut executions: Vec<StepExecution> = s
             .executions
@@ -933,15 +951,18 @@ impl ExecutionService for MockExecutionService {
         Ok(executions)
     }
 
-    async fn add_log(&self, mut log: SessionLog) -> ServiceResult<String> {
+    async fn add_log(&self, mut log: SessionLog) -> ServiceResult<SessionLogId> {
         let mut s = self.state.lock().unwrap();
         let id = s.gen_id();
-        log.id = Some(id.clone());
-        s.logs.insert(id.clone(), log);
+        log.id = Some(id);
+        s.logs.insert(id, log);
         Ok(id)
     }
 
-    async fn list_logs_for_execution(&self, execution_id: &str) -> ServiceResult<Vec<SessionLog>> {
+    async fn list_logs_for_execution(
+        &self,
+        execution_id: StepExecutionId,
+    ) -> ServiceResult<Vec<SessionLog>> {
         let s = self.state.lock().unwrap();
         let mut logs: Vec<SessionLog> = s
             .logs
@@ -959,7 +980,7 @@ impl ExecutionService for MockExecutionService {
 
     async fn get_latest_execution_for_task(
         &self,
-        task_id: &str,
+        task_id: TaskId,
     ) -> ServiceResult<Option<StepExecution>> {
         let s = self.state.lock().unwrap();
         let mut executions: Vec<StepExecution> = s
@@ -974,12 +995,12 @@ impl ExecutionService for MockExecutionService {
 
     async fn update_execution(
         &self,
-        execution_id: &str,
+        execution_id: StepExecutionId,
         output: Option<String>,
         transition_result: Option<String>,
     ) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        let execution = s.executions.get_mut(execution_id).ok_or_else(|| {
+        let execution = s.executions.get_mut(&execution_id).ok_or_else(|| {
             ServiceError::validation_failed(format!("execution not found: {}", execution_id))
         })?;
         if let Some(out) = output {
@@ -993,11 +1014,11 @@ impl ExecutionService for MockExecutionService {
 
     async fn update_execution_status(
         &self,
-        execution_id: &str,
+        execution_id: StepExecutionId,
         params: vertebrae_core::execution_service::UpdateExecutionStatusParams,
     ) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        let execution = s.executions.get_mut(execution_id).ok_or_else(|| {
+        let execution = s.executions.get_mut(&execution_id).ok_or_else(|| {
             ServiceError::validation_failed(format!("execution not found: {}", execution_id))
         })?;
         execution.status = params.status;
@@ -1013,7 +1034,7 @@ impl ExecutionService for MockExecutionService {
         Ok(())
     }
 
-    async fn orchestrate_task(&self, task_id: &str) -> ServiceResult<()> {
+    async fn orchestrate_task(&self, task_id: TaskId) -> ServiceResult<()> {
         let s = self.state.lock().unwrap();
         let task = s.tasks.values().find(|t| t.id == task_id).ok_or_else(|| {
             ServiceError::validation_failed(format!("task not found: {}", task_id))
@@ -1027,16 +1048,16 @@ impl ExecutionService for MockExecutionService {
         Ok(())
     }
 
-    async fn stop_orchestrator(&self, _task_id: &str) -> ServiceResult<()> {
+    async fn stop_orchestrator(&self, _task_id: TaskId) -> ServiceResult<()> {
         Ok(())
     }
 
-    async fn active_run(&self, task_id: &str) -> ServiceResult<Option<TaskRun>> {
+    async fn active_run(&self, task_id: TaskId) -> ServiceResult<Option<TaskRun>> {
         let s = self.state.lock().unwrap();
         Ok(active_run_for_task(&s, task_id))
     }
 
-    async fn task_runs(&self, task_id: &str) -> ServiceResult<Vec<TaskRun>> {
+    async fn task_runs(&self, task_id: TaskId) -> ServiceResult<Vec<TaskRun>> {
         let s = self.state.lock().unwrap();
         let mut runs: Vec<TaskRun> = s
             .task_runs
@@ -1072,8 +1093,8 @@ impl ExecutionService for MockExecutionService {
             .filter(|(_, task)| task.workflow_id.is_some() && !task.archived)
             .filter(|(run, task)| {
                 search.is_empty()
-                    || run.id.to_lowercase().starts_with(&search)
-                    || task.id.to_lowercase().starts_with(&search)
+                    || run.id.to_string().starts_with(&search)
+                    || task.id.to_string().starts_with(&search)
                     || task.title.to_lowercase().contains(&search)
             })
             .collect();
@@ -1102,11 +1123,11 @@ impl ExecutionService for MockExecutionService {
             .map(|(run, task)| TaskRunHistoryEntry {
                 task_run: run.clone(),
                 task: TaskRunHistoryTask {
-                    id: task.id.clone(),
+                    id: task.id,
                     title: task.title.clone(),
                     level: task.level.clone(),
-                    parent_id: task.parent_id.clone(),
-                    workflow_id: task.workflow_id.clone(),
+                    parent_id: task.parent_id,
+                    workflow_id: task.workflow_id,
                     workflow_name: task.workflow_name.clone(),
                     completed_at: task.completed_at,
                 },
@@ -1119,14 +1140,14 @@ impl ExecutionService for MockExecutionService {
         })
     }
 
-    async fn task_run(&self, task_run_id: &str) -> ServiceResult<Option<TaskRun>> {
+    async fn task_run(&self, task_run_id: TaskRunId) -> ServiceResult<Option<TaskRun>> {
         let s = self.state.lock().unwrap();
-        Ok(s.task_runs.get(task_run_id).cloned())
+        Ok(s.task_runs.get(&task_run_id).cloned())
     }
 
-    async fn task_run_trace(&self, root_task_run_id: &str) -> ServiceResult<TaskRunTrace> {
+    async fn task_run_trace(&self, root_task_run_id: TaskRunId) -> ServiceResult<TaskRunTrace> {
         let s = self.state.lock().unwrap();
-        let run = s.task_runs.get(root_task_run_id).cloned().ok_or_else(|| {
+        let run = s.task_runs.get(&root_task_run_id).cloned().ok_or_else(|| {
             ServiceError::validation_failed(format!("task run not found: {}", root_task_run_id))
         })?;
         let step_executions: Vec<StepExecution> = s
@@ -1135,25 +1156,24 @@ impl ExecutionService for MockExecutionService {
             .filter(|execution| {
                 execution
                     .task_run_id
-                    .as_ref()
                     .is_some_and(|id| id == root_task_run_id)
             })
             .cloned()
             .collect();
         let session_logs = {
-            let execution_ids: HashSet<&str> = step_executions
+            let execution_ids: HashSet<StepExecutionId> = step_executions
                 .iter()
-                .filter_map(|execution| execution.id.as_deref())
+                .filter_map(|execution| execution.id)
                 .collect();
             s.logs
                 .values()
-                .filter(|log| execution_ids.contains(log.step_execution_id.as_str()))
+                .filter(|log| execution_ids.contains(&log.step_execution_id))
                 .cloned()
                 .collect()
         };
 
         Ok(TaskRunTrace {
-            root_task_run_id: root_task_run_id.to_string(),
+            root_task_run_id,
             task_runs: vec![run],
             step_executions,
             session_logs,
@@ -1162,28 +1182,27 @@ impl ExecutionService for MockExecutionService {
 
     async fn run_workflow(
         &self,
-        task_id: &str,
+        task_id: TaskId,
         max_concurrency: Option<i32>,
     ) -> ServiceResult<TaskRun> {
         let mut s = self.state.lock().unwrap();
-        let has_workflow = s
+        let Some(workflow_id) = s
             .tasks
-            .get(task_id)
+            .get(&task_id)
             .ok_or_else(|| ServiceError::task_not_found(task_id))?
             .workflow_id
-            .is_some();
-        if !has_workflow {
+        else {
             return Err(ServiceError::validation_failed(format!(
                 "Task {} has no assigned workflow",
                 task_id
             )));
-        }
+        };
 
         let run_id = s.gen_id();
         let execution_id = s.gen_id();
         let now = Utc::now();
-        let mut execution = StepExecution::new(task_id, "mock_workflow", "mock_step")
-            .with_task_run_id(run_id.clone())
+        let mut execution = StepExecution::new(task_id, workflow_id, "mock_step")
+            .with_task_run_id(run_id)
             .with_config(vertebrae_core::StepConfig::LlmInference(Box::new(
                 vertebrae_core::LlmInferenceConfig {
                     prompt: Some("mock prompt".to_string()),
@@ -1200,13 +1219,13 @@ impl ExecutionService for MockExecutionService {
             .with_cost_usd(0.001)
             .with_duration_ms(250)
             .with_handoff(r#"{"to":"mock_next_step"}"#);
-        execution.id = Some(execution_id.clone());
-        s.executions.insert(execution_id.clone(), execution);
+        execution.id = Some(execution_id);
+        s.executions.insert(execution_id, execution);
 
         let run = TaskRun {
-            id: run_id.clone(),
-            task_id: task_id.to_string(),
-            project_id: "mock-project".to_string(),
+            id: run_id,
+            task_id,
+            project_id: vertebrae_core::Id::fixture("mock-project"),
             user_id: None,
             status: TaskRunStatus::Executing,
             max_concurrency,
@@ -1231,7 +1250,7 @@ impl ExecutionService for MockExecutionService {
         let mut s = self.state.lock().unwrap();
         let run_id = match target {
             StopRunTarget::TaskRunId(task_run_id) => Some(task_run_id),
-            StopRunTarget::TaskId(task_id) => active_run_for_task(&s, &task_id).map(|run| run.id),
+            StopRunTarget::TaskId(task_id) => active_run_for_task(&s, task_id).map(|run| run.id),
         };
 
         let Some(run_id) = run_id else {
@@ -1248,13 +1267,13 @@ impl ExecutionService for MockExecutionService {
             run.updated_at = Some(now);
             run.clone()
         };
-        sync_task_run_controls(&mut s, &stopped.task_id);
+        sync_task_run_controls(&mut s, stopped.task_id);
         Ok(Some(stopped))
     }
 
     async fn human_input_draft(
         &self,
-        _execution_id: &str,
+        _execution_id: StepExecutionId,
     ) -> ServiceResult<vertebrae_core::HumanInputDraft> {
         Err(ServiceError::validation_failed(
             "human_input drafts are not supported by the mock backend",
@@ -1263,7 +1282,7 @@ impl ExecutionService for MockExecutionService {
 
     async fn set_human_input_draft(
         &self,
-        _execution_id: &str,
+        _execution_id: StepExecutionId,
         _values: serde_json::Map<String, serde_json::Value>,
     ) -> ServiceResult<vertebrae_core::HumanInputDraft> {
         Err(ServiceError::validation_failed(
@@ -1273,7 +1292,7 @@ impl ExecutionService for MockExecutionService {
 
     async fn submit_human_input_draft(
         &self,
-        _execution_id: &str,
+        _execution_id: StepExecutionId,
     ) -> ServiceResult<vertebrae_core::HumanInputDraft> {
         Err(ServiceError::validation_failed(
             "human_input drafts are not supported by the mock backend",
@@ -1300,44 +1319,44 @@ impl StepService for MockStepService {
     async fn create_step(&self, step: &Step) -> ServiceResult<Step> {
         vertebrae_core::validate_step_config(step)?;
         let mut s = self.state.lock().unwrap();
-        let id = step.id.clone().unwrap_or_else(|| s.gen_id());
+        let id = step.id.unwrap_or_else(|| s.gen_id());
         let mut stored = step.clone();
-        stored.id = Some(id.clone());
+        stored.id = Some(id);
         s.steps.insert(id, stored.clone());
         Ok(stored)
     }
-    async fn create_step_with_id(&self, id: &str, step: &Step) -> ServiceResult<Step> {
+    async fn create_step_with_id(&self, id: StepId, step: &Step) -> ServiceResult<Step> {
         vertebrae_core::validate_step_config(step)?;
         let mut s = self.state.lock().unwrap();
         let mut stored = step.clone();
-        stored.id = Some(id.to_string());
-        s.steps.insert(id.to_string(), stored.clone());
+        stored.id = Some(id);
+        s.steps.insert(id, stored.clone());
         Ok(stored)
     }
-    async fn get_step(&self, id: &str) -> ServiceResult<Option<Step>> {
+    async fn get_step(&self, id: StepId) -> ServiceResult<Option<Step>> {
         let s = self.state.lock().unwrap();
-        Ok(s.steps.get(id).cloned())
+        Ok(s.steps.get(&id).cloned())
     }
-    async fn step_exists(&self, id: &str) -> ServiceResult<bool> {
+    async fn step_exists(&self, id: StepId) -> ServiceResult<bool> {
         let s = self.state.lock().unwrap();
-        Ok(s.steps.contains_key(id))
+        Ok(s.steps.contains_key(&id))
     }
     async fn resolve_short_id(
         &self,
         prefix: &str,
-        workflow_id: Option<&str>,
-    ) -> ServiceResult<String> {
+        workflow_id: Option<WorkflowId>,
+    ) -> ServiceResult<StepId> {
         let s = self.state.lock().unwrap();
         let prefix_lower = prefix.to_lowercase();
-        let matches: Vec<String> = s
+        let matches: Vec<StepId> = s
             .steps
             .iter()
             .filter(|(_, step)| match workflow_id {
                 Some(wf) => step.workflow_id == wf,
                 None => true,
             })
-            .filter(|(id, _)| id.to_lowercase().starts_with(&prefix_lower))
-            .map(|(id, _)| id.clone())
+            .filter(|(id, _)| id.to_string().starts_with(&prefix_lower))
+            .map(|(id, _)| *id)
             .collect();
         match matches.len() {
             0 => Err(ServiceError::validation_failed(format!(
@@ -1348,15 +1367,19 @@ impl StepService for MockStepService {
             _ => Err(ServiceError::validation_failed(format!(
                 "ambiguous prefix '{}': multiple steps match: {}",
                 prefix,
-                matches.join(", ")
+                matches
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))),
         }
     }
-    async fn get_step_by_id(&self, id: &str) -> ServiceResult<Option<Step>> {
+    async fn get_step_by_id(&self, id: StepId) -> ServiceResult<Option<Step>> {
         let s = self.state.lock().unwrap();
-        Ok(s.steps.get(id).cloned())
+        Ok(s.steps.get(&id).cloned())
     }
-    async fn list_steps_for_workflow(&self, workflow_id: &str) -> ServiceResult<Vec<Step>> {
+    async fn list_steps_for_workflow(&self, workflow_id: WorkflowId) -> ServiceResult<Vec<Step>> {
         let s = self.state.lock().unwrap();
         Ok(s.steps
             .values()
@@ -1364,7 +1387,7 @@ impl StepService for MockStepService {
             .cloned()
             .collect())
     }
-    async fn update_step(&self, id: &str, updates: &StepUpdate) -> ServiceResult<String> {
+    async fn update_step(&self, id: StepId, updates: &StepUpdate) -> ServiceResult<WorkflowId> {
         let existing = self
             .get_step(id)
             .await?
@@ -1377,7 +1400,7 @@ impl StepService for MockStepService {
         let mut s = self.state.lock().unwrap();
         let step = s
             .steps
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::validation_failed(format!("Step not found: {}", id)))?;
         if let Some(name) = &updates.name {
             step.name = name.clone();
@@ -1388,7 +1411,7 @@ impl StepService for MockStepService {
         if let Some(harness) = updates.harness {
             step.harness = Some(harness);
         }
-        step.config = updated.config;
+        step.kind = updated.kind;
         if let Some(order) = updates.order {
             step.order = order;
         }
@@ -1398,14 +1421,14 @@ impl StepService for MockStepService {
         if let Some(persistence_update) = &updates.persistence_options {
             step.persistence_options = persistence_update.clone();
         }
-        Ok(step.workflow_id.clone())
+        Ok(step.workflow_id)
     }
-    async fn delete_step(&self, id: &str) -> ServiceResult<()> {
+    async fn delete_step(&self, id: StepId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        s.steps.remove(id);
+        s.steps.remove(&id);
         Ok(())
     }
-    async fn get_initial_step(&self, workflow_id: &str) -> ServiceResult<Option<Step>> {
+    async fn get_initial_step(&self, workflow_id: WorkflowId) -> ServiceResult<Option<Step>> {
         let s = self.state.lock().unwrap();
         Ok(s.steps
             .values()
@@ -1413,14 +1436,14 @@ impl StepService for MockStepService {
             .min_by_key(|step| step.order)
             .cloned())
     }
-    async fn get_transitions(&self, _step_id: &str) -> ServiceResult<Vec<Step>> {
+    async fn get_transitions(&self, _step_id: StepId) -> ServiceResult<Vec<Step>> {
         Ok(vec![])
     }
-    async fn get_finish_steps(&self, workflow_id: &str) -> ServiceResult<Vec<Step>> {
+    async fn get_finish_steps(&self, workflow_id: WorkflowId) -> ServiceResult<Vec<Step>> {
         let s = self.state.lock().unwrap();
         Ok(s.steps
             .values()
-            .filter(|step| step.workflow_id == workflow_id && step.step_type == StepType::Finish)
+            .filter(|step| step.workflow_id == workflow_id && step.step_type() == StepType::Finish)
             .cloned()
             .collect())
     }
@@ -1453,8 +1476,8 @@ impl ArtifactService for MockArtifactService {
         let id = state.gen_id();
         let now = Utc::now();
         let artifact = Artifact {
-            id: id.clone(),
-            project_id: Some("mock-project".to_string()),
+            id,
+            project_id: Some(vertebrae_core::Id::fixture("mock-project")),
             filename: input.filename,
             body: input.body,
             logical_name: input.logical_name,
@@ -1463,7 +1486,7 @@ impl ArtifactService for MockArtifactService {
             updated_at: Some(now),
         };
         state.artifact_subjects.insert(
-            id.clone(),
+            id,
             input
                 .subject_type
                 .zip(input.subject_id)
@@ -1480,7 +1503,7 @@ impl ArtifactService for MockArtifactService {
         Ok(artifacts)
     }
 
-    async fn list_task_artifacts(&self, task_id: &str) -> ServiceResult<Vec<Artifact>> {
+    async fn list_task_artifacts(&self, task_id: TaskId) -> ServiceResult<Vec<Artifact>> {
         let state = self.state.lock().unwrap();
         let subject = ("task".to_string(), task_id.to_string());
         let mut artifacts: Vec<_> = state
@@ -1493,12 +1516,12 @@ impl ArtifactService for MockArtifactService {
         Ok(artifacts)
     }
 
-    async fn get_artifact(&self, id: &str) -> ServiceResult<Artifact> {
+    async fn get_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact> {
         self.state
             .lock()
             .unwrap()
             .artifacts
-            .get(id)
+            .get(&id)
             .cloned()
             .ok_or_else(|| ServiceError::artifact_not_found(id))
     }
@@ -1523,7 +1546,7 @@ impl ArtifactService for MockArtifactService {
 
     async fn update_artifact(
         &self,
-        id: &str,
+        id: ArtifactId,
         input: UpdateArtifactInput,
     ) -> ServiceResult<Artifact> {
         input.validate().map_err(ServiceError::validation_failed)?;
@@ -1536,7 +1559,7 @@ impl ArtifactService for MockArtifactService {
         let mut state = self.state.lock().unwrap();
         let artifact = state
             .artifacts
-            .get_mut(id)
+            .get_mut(&id)
             .ok_or_else(|| ServiceError::artifact_not_found(id))?;
         if let Some(filename) = input.filename {
             artifact.filename = filename;
@@ -1553,17 +1576,17 @@ impl ArtifactService for MockArtifactService {
         artifact.updated_at = Some(Utc::now());
         let updated = artifact.clone();
         if let Some(subject) = input.subject_type.zip(input.subject_id) {
-            state.artifact_subjects.insert(id.to_string(), subject);
+            state.artifact_subjects.insert(id, subject);
         }
         Ok(updated)
     }
 
-    async fn delete_artifact(&self, id: &str) -> ServiceResult<Artifact> {
+    async fn delete_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact> {
         self.state
             .lock()
             .unwrap()
             .artifacts
-            .remove(id)
+            .remove(&id)
             .ok_or_else(|| ServiceError::artifact_not_found(id))
     }
 }
@@ -1593,8 +1616,8 @@ impl NotificationService for MockNotificationService {
             now.max(last.inserted_at + chrono::Duration::microseconds(1))
         });
         let notification = Notification {
-            id: uuid::Uuid::new_v4().to_string(),
-            project_id: "mock-project".into(),
+            id: uuid::Uuid::new_v4().into(),
+            project_id: Id::fixture("mock-project"),
             message: message.into(),
             severity,
             inserted_at,
@@ -1617,8 +1640,7 @@ impl NotificationService for MockNotificationService {
             .filter(|notification| !query.unread_only || notification.read_at.is_none())
             .filter(|notification| {
                 query.after.as_ref().is_none_or(|cursor| {
-                    (notification.inserted_at, notification.id.as_str())
-                        > (cursor.inserted_at, cursor.id.as_str())
+                    (notification.inserted_at, notification.id) > (cursor.inserted_at, cursor.id)
                 })
             })
             .cloned()
@@ -1632,7 +1654,10 @@ impl NotificationService for MockNotificationService {
         })
     }
 
-    async fn mark_notifications_read(&self, ids: &[String]) -> ServiceResult<Vec<Notification>> {
+    async fn mark_notifications_read(
+        &self,
+        ids: &[NotificationId],
+    ) -> ServiceResult<Vec<Notification>> {
         let now = Utc::now();
         Ok(self
             .notifications

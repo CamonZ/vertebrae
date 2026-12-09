@@ -9,8 +9,8 @@
 use std::collections::HashSet;
 
 use rhai::{Dynamic, Module};
-use vertebrae_core::ServiceError;
 use vertebrae_core::models::{CodeRef, Section, SectionType, Task};
+use vertebrae_core::{ServiceError, TaskId};
 
 use super::task_writes::{clearable, require_task};
 use super::tasks::{nonblank, scoped_task, section_value};
@@ -46,7 +46,7 @@ pub(super) fn register(module: &mut Module, host: &HostContext) {
 fn add_section(host: &HostContext, id: Dynamic, section: Dynamic) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
     let section = section_input(section)?;
-    let task = require_task(host, &id, ServiceError::task_not_found)?;
+    let task = require_task(host, id, ServiceError::task_not_found)?;
     let single = section.section_type.is_single_instance();
     if single
         && let Some(stored) = task.sections.iter().find(|stored| {
@@ -57,9 +57,9 @@ fn add_section(host: &HostContext, id: Dynamic, section: Dynamic) -> Result<Dyna
     }
     let stored = host.call(|services, _| async move {
         if single {
-            services.tasks().upsert_section(&id, section).await
+            services.tasks().upsert_section(id, section).await
         } else {
-            services.tasks().add_section(&id, section).await
+            services.tasks().add_section(id, section).await
         }
     })?;
     Ok(section_value(&stored))
@@ -76,7 +76,7 @@ fn edit_section(
     let section_type = section_type_argument(section_type)?;
     let order = ordinal_argument(order)?;
     let content = nonblank(string_argument(content, "Content")?, "Content")?;
-    let task = require_task(host, &id, ServiceError::task_not_found)?;
+    let task = require_task(host, id, ServiceError::task_not_found)?;
     let stored = stored_section(&task, &section_type, order)?;
     if stored.content == content {
         return Ok(section_value(stored));
@@ -84,7 +84,7 @@ fn edit_section(
     let edited = host.call(|services, _| {
         services
             .tasks()
-            .edit_section_by_ordinal(&id, section_type, order, &content)
+            .edit_section_by_ordinal(id, section_type, order, &content)
     })?;
     Ok(section_value(&edited))
 }
@@ -107,19 +107,16 @@ fn set_item_done(
 ) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
     let order = ordinal_argument(order)?;
-    let task = require_task(host, &id, ServiceError::task_not_found)?;
+    let task = require_task(host, id, ServiceError::task_not_found)?;
     let stored = stored_section(&task, &SectionType::ChecklistItem, order)?;
     if stored.done.unwrap_or(false) == done {
         return Ok(section_value(stored));
     }
     let updated = host.call(|services, _| async move {
         if done {
-            services.tasks().mark_checklist_item_done(&id, order).await
+            services.tasks().mark_checklist_item_done(id, order).await
         } else {
-            services
-                .tasks()
-                .toggle_checklist_item_done(&id, order)
-                .await
+            services.tasks().toggle_checklist_item_done(id, order).await
         }
     })?;
     Ok(section_value(&updated))
@@ -128,9 +125,9 @@ fn set_item_done(
 fn add_code_ref(host: &HostContext, id: Dynamic, code_ref: Dynamic) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
     let code_ref = code_ref_input(code_ref)?;
-    let task = require_task(host, &id, ServiceError::task_not_found)?;
+    let task = require_task(host, id, ServiceError::task_not_found)?;
     if !task.code_refs.contains(&code_ref) {
-        host.call(|services, _| services.tasks().add_code_ref(&id, code_ref))?;
+        host.call(|services, _| services.tasks().add_code_ref(id, code_ref))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -144,7 +141,7 @@ fn remove_code_ref(
 ) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
     let code_ref = code_ref_input(code_ref)?;
-    let task = require_task(host, &id, ServiceError::task_not_found)?;
+    let task = require_task(host, id, ServiceError::task_not_found)?;
     let matches: Vec<usize> = task
         .code_refs
         .iter()
@@ -152,7 +149,7 @@ fn remove_code_ref(
         .filter_map(|(index, stored)| (*stored == code_ref).then_some(index))
         .collect();
     if !matches.is_empty() {
-        host.call(|services, _| services.tasks().remove_code_refs(&id, Some(matches)))?;
+        host.call(|services, _| services.tasks().remove_code_refs(id, Some(matches)))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -167,33 +164,37 @@ fn set_parent(host: &HostContext, id: Dynamic, parent_id: Dynamic) -> Result<Dyn
             "Task {id} cannot be its own parent"
         )));
     }
-    let task = require_task(host, &id, ServiceError::task_not_found)?;
-    let parent = require_task(host, &parent_id, ServiceError::parent_not_found)?;
-    if task.parent_id.as_deref() == Some(parent_id.as_str()) {
+    let task = require_task(host, id, ServiceError::task_not_found)?;
+    let parent = require_task(host, parent_id, ServiceError::parent_not_found)?;
+    if task.parent_id == Some(parent_id) {
         return Ok(Dynamic::UNIT);
     }
-    if is_ancestor(host, &id, parent.parent_id)? {
+    if is_ancestor(host, id, parent.parent_id)? {
         return Err(HostError::invalid(format!(
             "Task {parent_id} is a descendant of {id}, so it cannot become its parent"
         )));
     }
-    host.call(|services, _| services.tasks().set_parent(&id, &parent_id))?;
+    host.call(|services, _| services.tasks().set_parent(id, parent_id))?;
     Ok(Dynamic::UNIT)
 }
 
 /// Whether `id` appears on the parent chain that starts at `next`. The walk
 /// stops at a task outside the project or one it has already seen.
-fn is_ancestor(host: &HostContext, id: &str, mut next: Option<String>) -> Result<bool, HostError> {
+fn is_ancestor(
+    host: &HostContext,
+    id: TaskId,
+    mut next: Option<TaskId>,
+) -> Result<bool, HostError> {
     read(host, |services, project| async move {
         let mut seen = HashSet::new();
         while let Some(ancestor) = next {
             if ancestor == id {
                 return Ok(true);
             }
-            if !seen.insert(ancestor.clone()) {
+            if !seen.insert(ancestor) {
                 break;
             }
-            next = scoped_task(services, project, &ancestor)
+            next = scoped_task(services, project, ancestor)
                 .await?
                 .and_then(|task| task.parent_id);
         }
@@ -203,11 +204,11 @@ fn is_ancestor(host: &HostContext, id: &str, mut next: Option<String>) -> Result
 
 fn remove_parent(host: &HostContext, id: Dynamic) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
-    if require_task(host, &id, ServiceError::task_not_found)?
+    if require_task(host, id, ServiceError::task_not_found)?
         .parent_id
         .is_some()
     {
-        host.call(|services, _| services.tasks().remove_parent(&id))?;
+        host.call(|services, _| services.tasks().remove_parent(id))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -220,7 +221,7 @@ fn add_dependency(
 ) -> Result<Dynamic, HostError> {
     let (id, depends_on, present) = dependency_edge(host, id, depends_on)?;
     if !present {
-        host.call(|services, _| services.tasks().add_dependency(&id, &depends_on))?;
+        host.call(|services, _| services.tasks().add_dependency(id, depends_on))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -232,7 +233,7 @@ fn remove_dependency(
 ) -> Result<Dynamic, HostError> {
     let (id, depends_on, present) = dependency_edge(host, id, depends_on)?;
     if present {
-        host.call(|services, _| services.tasks().remove_dependency(&id, &depends_on))?;
+        host.call(|services, _| services.tasks().remove_dependency(id, depends_on))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -243,7 +244,7 @@ fn dependency_edge(
     host: &HostContext,
     id: Dynamic,
     depends_on: Dynamic,
-) -> Result<(String, String, bool), HostError> {
+) -> Result<(TaskId, TaskId, bool), HostError> {
     let id = uuid_argument(id, "Task ID")?;
     let depends_on = uuid_argument(depends_on, "Dependency ID")?;
     if id == depends_on {
@@ -251,8 +252,8 @@ fn dependency_edge(
             "Task {id} cannot depend on itself"
         )));
     }
-    let task = require_task(host, &id, ServiceError::task_not_found)?;
-    require_task(host, &depends_on, ServiceError::dependency_not_found)?;
+    let task = require_task(host, id, ServiceError::task_not_found)?;
+    require_task(host, depends_on, ServiceError::dependency_not_found)?;
     let present = task.blockers.iter().any(|blocker| blocker.id == depends_on);
     Ok((id, depends_on, present))
 }

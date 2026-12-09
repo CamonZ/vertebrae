@@ -106,7 +106,7 @@ impl SectionCommand {
         // The write below is still atomic; Sacrum does not currently return
         // whether the upsert replaced an existing section.
         let replaced = if is_single_instance {
-            let task = services.tasks().get_task(&id).await?;
+            let task = services.tasks().get_task(crate::commands::id(&id)?).await?;
             task.sections
                 .iter()
                 .any(|s| s.section_type == self.section_type)
@@ -125,9 +125,15 @@ impl SectionCommand {
         };
 
         let created = if is_single_instance {
-            services.tasks().upsert_section(&id, section).await?
+            services
+                .tasks()
+                .upsert_section(crate::commands::id(&id)?, section)
+                .await?
         } else {
-            services.tasks().add_section(&id, section).await?
+            services
+                .tasks()
+                .add_section(crate::commands::id(&id)?, section)
+                .await?
         };
         let ordinal = if is_single_instance {
             None

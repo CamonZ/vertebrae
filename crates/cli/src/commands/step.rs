@@ -6,7 +6,7 @@ use clap::{Args, Subcommand, ValueEnum};
 use vertebrae_core::{
     AgentConfig, BuiltinProvider, ExecuteConfig, OutputVerbosity, ProviderId, STEP_CONFIG_VERSION,
     ServiceError, SessionDirective, SessionMode, SpeedTier, Step, StepConfig, StepHarness,
-    StepService, StepType, StepUpdate, VertebraeServices, apply_config_patch,
+    StepKind, StepService, StepType, StepUpdate, VertebraeServices, apply_config_patch,
     normalize_harness_personality, normalize_harness_reasoning_effort, normalize_personality,
     validate_config_fields, validate_harness_agent_config,
     validate_provider_model_with_codex_provider,
@@ -65,8 +65,9 @@ impl From<CliHarness> for StepHarness {
 }
 
 /// CLI representation of step types, maps to `vertebrae_core::StepType`.
-#[derive(Debug, Clone, ValueEnum)]
+#[derive(Debug, Clone, Default, ValueEnum)]
 pub enum CliStepType {
+    #[default]
     #[value(name = "llm_inference")]
     LlmInference,
     #[value(name = "structured_inference")]
@@ -121,7 +122,26 @@ fn validate_step_transitions(
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct TransitionSessionArg {
     pub to: String,
-    pub session: Option<SessionDirective>,
+    pub session: Option<SessionArg>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SessionArg {
+    pub mode: SessionMode,
+    pub step_id: Option<String>,
+}
+
+impl SessionArg {
+    pub fn directive(&self) -> Result<SessionDirective, ServiceError> {
+        Ok(SessionDirective {
+            mode: self.mode,
+            step_id: self
+                .step_id
+                .as_deref()
+                .map(crate::commands::id)
+                .transpose()?,
+        })
+    }
 }
 
 fn parse_step_id_arg(value: &str, field: &str) -> Result<String, String> {
@@ -145,13 +165,29 @@ pub fn parse_transition_session(value: &str) -> Result<TransitionSessionArg, Str
     }
     Ok(TransitionSessionArg {
         to,
-        session: Some(parse_session_directive(directive)?),
+        session: Some(parse_session_arg(directive)?),
+    })
+}
+
+pub fn parse_session_directive(directive: &str) -> Result<SessionDirective, String> {
+    let arg = parse_session_arg(directive)?;
+    let step_id = arg
+        .step_id
+        .map(|step_id| {
+            step_id
+                .parse()
+                .map_err(|_| format!("session step ID '{step_id}' must be a full UUID"))
+        })
+        .transpose()?;
+    Ok(SessionDirective {
+        mode: arg.mode,
+        step_id,
     })
 }
 
 /// Parses `<MODE>[:<STEP>]`. Sacrum decides which modes and steps a surface
 /// accepts; only a step with mode new is rejected here.
-pub fn parse_session_directive(directive: &str) -> Result<SessionDirective, String> {
+pub fn parse_session_arg(directive: &str) -> Result<SessionArg, String> {
     let (mode, step_id) = match directive.split_once(':') {
         Some((mode, step_id)) => (mode, Some(parse_step_id_arg(step_id, "session step ID")?)),
         None => (directive, None),
@@ -160,7 +196,7 @@ pub fn parse_session_directive(directive: &str) -> Result<SessionDirective, Stri
     if mode == SessionMode::New && step_id.is_some() {
         return Err("a session step is not allowed with mode new".to_string());
     }
-    Ok(SessionDirective { mode, step_id })
+    Ok(SessionArg { mode, step_id })
 }
 
 fn validate_transition_sessions(
@@ -299,7 +335,7 @@ impl StepCommand {
 }
 
 /// Create a new step for a workflow
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct StepAddCommand {
     /// Name of the step
     #[arg(required = true)]
@@ -426,8 +462,8 @@ pub struct StepAddCommand {
     /// Session every child run of a wait_children step enters with:
     /// `fork:<STEP>`, where STEP is an llm_inference step of this workflow
     /// whose conversation in the parent run each child forks
-    #[arg(long, value_name = "fork:STEP", value_parser = parse_session_directive)]
-    pub children_session: Option<SessionDirective>,
+    #[arg(long, value_name = "fork:STEP", value_parser = parse_session_arg)]
+    pub children_session: Option<SessionArg>,
 
     /// Role of the agent that resolves a human_input step, inline or
     /// `@path`; stored verbatim, never rendered
@@ -625,7 +661,7 @@ impl StepAddCommand {
         clippy::too_many_lines,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    fn build_config(&self, step_type: &StepType) -> Result<Option<StepConfig>, ServiceError> {
+    fn build_kind(&self, step_type: &StepType) -> Result<StepKind, ServiceError> {
         let output_schema = parse_json_flag(self.output_schema.as_deref(), "--output-schema")?;
         if *step_type == StepType::Execute {
             let script = self
@@ -642,12 +678,18 @@ impl StepAddCommand {
                 output_schema,
             };
             config.validate()?;
-            return Ok(Some(StepConfig::Execute(config)));
+            return Ok(StepConfig::Execute(config).into());
         }
         let route_config = parse_json_flag(self.route_config.as_deref(), "--route-config")?;
 
-        let mut config = StepConfig::default_for(step_type);
-        match &mut config {
+        let mut kind = StepKind::default_for(step_type).ok_or_else(|| {
+            ServiceError::validation_failed(format!("{step_type} steps require a config"))
+        })?;
+        let config = match &mut kind {
+            StepKind::Configured(config) => Some(config),
+            StepKind::Stop | StepKind::Finish | StepKind::Unsupported(_) => None,
+        };
+        match config {
             Some(StepConfig::LlmInference(config)) => {
                 config.prompt = self.prompt.clone();
                 config.output_schema = output_schema;
@@ -677,7 +719,11 @@ impl StepAddCommand {
             Some(StepConfig::Route(config)) => config.route_config = route_config,
             Some(StepConfig::WaitChildren(config)) => {
                 config.output_schema = output_schema;
-                config.session = self.children_session.clone();
+                config.session = self
+                    .children_session
+                    .as_ref()
+                    .map(SessionArg::directive)
+                    .transpose()?;
             }
             Some(StepConfig::HumanInput(config)) => {
                 config.role = self
@@ -695,7 +741,7 @@ impl StepAddCommand {
             }
             Some(StepConfig::Execute(_)) | None => {}
         }
-        Ok(config)
+        Ok(kind)
     }
 
     #[expect(
@@ -731,22 +777,26 @@ impl StepAddCommand {
 
         let persistence_options =
             parse_json_flag(self.persistence_options.as_deref(), "--persistence-options")?;
-        let config = self.build_config(&step_type)?;
+        let kind = self.build_kind(&step_type)?;
 
-        let mut step = Step::new(&self.name, workflow_id)
-            .with_step_type(step_type)
-            .with_config(config)
+        let mut step = Step::new(&self.name, crate::commands::id(&workflow_id)?)
+            .with_kind(kind)
             .with_order(self.order)
-            .with_transitions_to(transitions_to);
+            .with_transitions_to(crate::commands::ids(&transitions_to)?);
 
         for arg in &self.transition_sessions {
-            let session = arg.session.clone().ok_or_else(|| {
-                ServiceError::validation_failed(format!(
-                    "--transition-session {}=none only applies to vtb step update",
-                    arg.to
-                ))
-            })?;
-            step = step.with_transition_session(&arg.to, session);
+            let session = arg
+                .session
+                .as_ref()
+                .map(SessionArg::directive)
+                .transpose()?
+                .ok_or_else(|| {
+                    ServiceError::validation_failed(format!(
+                        "--transition-session {}=none only applies to vtb step update",
+                        arg.to
+                    ))
+                })?;
+            step = step.with_transition_session(crate::commands::id(&arg.to)?, session);
         }
 
         if let Some(harness) = self.harness {
@@ -762,7 +812,7 @@ impl StepAddCommand {
 
         let created = if let Some(id) = &self.id {
             service
-                .create_step_with_id(&id.to_lowercase(), &step)
+                .create_step_with_id(crate::commands::id(&id.to_lowercase())?, &step)
                 .await?
         } else {
             service.create_step(&step).await?
@@ -807,7 +857,9 @@ impl StepListCommand {
     /// Fetch steps for the workflow, returning the raw Step objects.
     pub async fn list_steps(&self, service: &dyn StepService) -> Result<Vec<Step>, ServiceError> {
         let workflow_id = self.workflow.to_lowercase();
-        service.list_steps_for_workflow(&workflow_id).await
+        service
+            .list_steps_for_workflow(crate::commands::id(&workflow_id)?)
+            .await
     }
 
     /// Execute the list steps command.
@@ -835,15 +887,15 @@ impl StepListCommand {
                     s.id.as_ref()
                         .map(|t| t.to_string())
                         .unwrap_or_else(|| "?".to_string());
-                let step_type = s.step_type.to_string();
+                let step_type = s.step_type().to_string();
                 let harness = s.harness.map(StepHarness::as_str).unwrap_or(
-                    if s.step_type == StepType::Execute {
+                    if s.step_type() == StepType::Execute {
                         "(none)"
                     } else {
                         "server-default"
                     },
                 );
-                let model = match &s.config {
+                let model = match &s.config() {
                     Some(StepConfig::LlmInference(config)) => {
                         Some(config.agent_config.model.as_deref().unwrap_or("default"))
                     }
@@ -894,7 +946,7 @@ impl StepShowCommand {
     /// Fetch the step for structured output.
     pub async fn get_step(&self, service: &dyn StepService) -> Result<Step, ServiceError> {
         service
-            .get_step(&self.id.to_lowercase())
+            .get_step(crate::commands::id(&self.id.to_lowercase())?)
             .await?
             .ok_or_else(|| ServiceError::validation_failed(format!("Step not found: {}", self.id)))
     }
@@ -927,7 +979,11 @@ impl StepShowCommand {
         let transitions = if s.transitions_to.is_empty() {
             "(none)".to_string()
         } else {
-            s.transitions_to.join(", ")
+            s.transitions_to
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+                .join(", ")
         };
         let transition_sessions = transition_sessions(&s);
 
@@ -947,9 +1003,9 @@ Goal:          {}
             s.name,
             workflow_id,
             s.order,
-            s.step_type,
+            s.step_type(),
             s.harness.map(StepHarness::as_str).unwrap_or(
-                if matches!(s.step_type, StepType::Execute) {
+                if matches!(s.step_type(), StepType::Execute) {
                     "(none)"
                 } else {
                     "server-default"
@@ -958,7 +1014,7 @@ Goal:          {}
             goal,
         );
 
-        match &s.config {
+        match &s.config() {
             Some(StepConfig::LlmInference(config)) => {
                 output.push_str(&format!(
                     "Agents:        {}\nSkills:        {}\nModel:         {}\nPrompt:        {}\nOutput Schema: {}\n",
@@ -1113,7 +1169,7 @@ fn pretty_json(value: Option<&serde_json::Value>) -> String {
 }
 
 /// Update a step's properties
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct StepUpdateCommand {
     /// Step ID to update (case-insensitive)
     #[arg(required = true, value_parser = crate::commands::parse_uuid("step ID"))]
@@ -1251,8 +1307,8 @@ pub struct StepUpdateCommand {
 
     /// Set the session every child run of a wait_children step enters with:
     /// `fork:<STEP>`, where STEP is an llm_inference step of this workflow
-    #[arg(long, value_name = "fork:STEP", value_parser = parse_session_directive)]
-    pub children_session: Option<SessionDirective>,
+    #[arg(long, value_name = "fork:STEP", value_parser = parse_session_arg)]
+    pub children_session: Option<SessionArg>,
 
     /// Clear the wait_children session; children start new conversations
     #[arg(long)]
@@ -1378,18 +1434,20 @@ impl StepUpdateCommand {
     )]
     pub async fn execute(&self, service: &dyn StepService) -> Result<String, ServiceError> {
         let existing = service
-            .get_step(&self.id.to_lowercase())
+            .get_step(crate::commands::id(&self.id.to_lowercase())?)
             .await?
             .ok_or_else(|| {
                 ServiceError::validation_failed(format!("Step not found: {}", self.id))
             })?;
 
-        if existing.step_type == StepType::Execute && self.harness.is_some() {
+        if existing.step_type() == StepType::Execute && self.harness.is_some() {
             return Err(ServiceError::validation_failed(
                 "--harness is not supported for execute steps",
             ));
         }
-        if existing.step_type != StepType::Execute && self.harness.is_none() && self.sets_provider()
+        if existing.step_type() != StepType::Execute
+            && self.harness.is_none()
+            && self.sets_provider()
         {
             return Err(ServiceError::validation_failed(
                 "--harness is required when setting the provider",
@@ -1440,9 +1498,12 @@ impl StepUpdateCommand {
             }
         }
 
-        validate_config_fields(&existing.step_type, self.config_fields(&existing.step_type))?;
+        validate_config_fields(
+            &existing.step_type(),
+            self.config_fields(&existing.step_type()),
+        )?;
 
-        if existing.step_type == StepType::Execute && self.clear_output_schema {
+        if existing.step_type() == StepType::Execute && self.clear_output_schema {
             return Err(ServiceError::validation_failed(
                 "execute steps require --output-schema; it cannot be cleared",
             ));
@@ -1453,9 +1514,13 @@ impl StepUpdateCommand {
         } else if !self.transitions_to.is_empty() {
             self.transitions_to.clone()
         } else {
-            existing.transitions_to.clone()
+            existing
+                .transitions_to
+                .iter()
+                .map(ToString::to_string)
+                .collect()
         };
-        validate_step_transitions(&existing.step_type, &resulting_transitions)?;
+        validate_step_transitions(&existing.step_type(), &resulting_transitions)?;
         let resulting_transitions: Vec<String> = resulting_transitions
             .iter()
             .map(|id| id.to_lowercase())
@@ -1526,7 +1591,8 @@ impl StepUpdateCommand {
         if self.clear_children_session {
             updates = updates.with_config_field("session", serde_json::Value::Null);
         } else if let Some(session) = &self.children_session {
-            let session = serde_json::to_value(session).map_err(|e| {
+            let directive = session.directive()?;
+            let session = serde_json::to_value(directive).map_err(|e| {
                 ServiceError::validation_failed(format!("Invalid --children-session: {e}"))
             })?;
             updates = updates.with_config_field("session", session);
@@ -1555,7 +1621,7 @@ impl StepUpdateCommand {
             updates = updates.with_order(order);
         }
 
-        if existing.step_type == StepType::StructuredInference {
+        if existing.step_type() == StepType::StructuredInference {
             if let Some(provider) = &self.provider {
                 updates = updates.with_config_field("provider", provider.as_str().into());
             }
@@ -1570,7 +1636,7 @@ impl StepUpdateCommand {
             updates = updates.with_config_field("questions", questions);
         }
 
-        if self.agent_config_flags_present(&existing.step_type) {
+        if self.agent_config_flags_present(&existing.step_type()) {
             let step_harness = self.harness.map(Into::into).or(existing.harness);
             let mut agent_config = build_overlayed_agent_config(
                 existing.agent_config().cloned().unwrap_or_default(),
@@ -1609,13 +1675,19 @@ impl StepUpdateCommand {
                 .iter()
                 .map(|id| id.to_lowercase())
                 .collect();
-            updates = updates.with_transitions_to(transitions);
+            updates = updates.with_transitions_to(crate::commands::ids(&transitions)?);
         }
         for arg in &self.transition_sessions {
-            updates = updates.with_transition_session(&arg.to, arg.session.clone());
+            updates = updates.with_transition_session(
+                crate::commands::id(&arg.to)?,
+                arg.session
+                    .as_ref()
+                    .map(SessionArg::directive)
+                    .transpose()?,
+            );
         }
 
-        if existing.step_type == StepType::Execute
+        if existing.step_type() == StepType::Execute
             && let Some(patch) = &updates.config
         {
             let mut candidate = existing;
@@ -1623,7 +1695,7 @@ impl StepUpdateCommand {
         }
 
         service
-            .update_step(&self.id.to_lowercase(), &updates)
+            .update_step(crate::commands::id(&self.id.to_lowercase())?, &updates)
             .await?;
 
         Ok(format!("Updated step: {}", self.id))
@@ -1656,7 +1728,7 @@ impl StepDeleteCommand {
     /// Returns `ServiceError` if the step doesn't exist or service operations fail.
     pub async fn execute(&self, service: &dyn StepService) -> Result<String, ServiceError> {
         let id = self.id.to_lowercase();
-        let existing = service.get_step(&id).await?;
+        let existing = service.get_step(crate::commands::id(&id)?).await?;
         if existing.is_none() {
             return Err(ServiceError::validation_failed(format!(
                 "Step not found: {}",
@@ -1664,7 +1736,7 @@ impl StepDeleteCommand {
             )));
         }
 
-        service.delete_step(&id).await?;
+        service.delete_step(crate::commands::id(&id)?).await?;
 
         Ok(format!("Deleted step: {}", self.id))
     }
@@ -3043,7 +3115,7 @@ mod tests {
         assert_eq!(resume.to, STEP_A);
         assert_eq!(
             resume.session,
-            Some(SessionDirective {
+            Some(SessionArg {
                 mode: SessionMode::Resume,
                 step_id: None,
             })
@@ -3052,7 +3124,7 @@ mod tests {
         let fork = parse_transition_session(&format!("{STEP_A}=fork:A1B2C3D4")).unwrap();
         assert_eq!(
             fork.session,
-            Some(SessionDirective {
+            Some(SessionArg {
                 mode: SessionMode::Fork,
                 step_id: Some("a1b2c3d4".to_string()),
             })
@@ -3129,30 +3201,36 @@ mod tests {
 
     #[test]
     fn transition_sessions_summarize_every_transition() {
-        let step = Step::new("Draft", "wf")
+        let step = Step::new("Draft", vertebrae_core::Id::fixture("wf"))
             .with_transitions_to(vec![
-                "step-a".to_string(),
-                "step-b".to_string(),
-                "step-c".to_string(),
+                vertebrae_core::Id::fixture("step-a"),
+                vertebrae_core::Id::fixture("step-b"),
+                vertebrae_core::Id::fixture("step-c"),
             ])
             .with_transition_session(
-                "step-a",
+                vertebrae_core::Id::fixture("step-a"),
                 SessionDirective {
                     mode: SessionMode::Resume,
                     step_id: None,
                 },
             )
             .with_transition_session(
-                "step-b",
+                vertebrae_core::Id::fixture("step-b"),
                 SessionDirective {
                     mode: SessionMode::Fork,
-                    step_id: Some("step-x".to_string()),
+                    step_id: Some(vertebrae_core::Id::fixture("step-x")),
                 },
             );
+        let [a, b, c, x] = ["step-a", "step-b", "step-c", "step-x"].map(vertebrae_core::fixture_id);
         assert_eq!(
             transition_sessions(&step),
-            "Transition Sessions:\n  -> step-a: resume destination\n  -> step-b: fork step step-x\n  -> step-c: (none)\n"
+            format!(
+                "Transition Sessions:\n  -> {a}: resume destination\n  -> {b}: fork step {x}\n  -> {c}: (none)\n"
+            )
         );
-        assert_eq!(transition_sessions(&Step::new("Plain", "wf")), "");
+        assert_eq!(
+            transition_sessions(&Step::new("Plain", vertebrae_core::Id::fixture("wf"))),
+            ""
+        );
     }
 }

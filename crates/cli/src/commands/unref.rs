@@ -83,7 +83,7 @@ impl UnrefCommand {
         let id = self.id.to_lowercase();
 
         // Fetch task to get current refs
-        let task = services.tasks().get_task(&id).await?;
+        let task = services.tasks().get_task(crate::commands::id(&id)?).await?;
 
         let code_refs = task.code_refs.clone();
         let original_count = code_refs.len();
@@ -91,7 +91,10 @@ impl UnrefCommand {
         if self.all {
             // Remove all references using service layer (which fires MutationCallback)
             if original_count > 0 {
-                services.tasks().remove_code_refs(&id, None).await?;
+                services
+                    .tasks()
+                    .remove_code_refs(crate::commands::id(&id)?, None)
+                    .await?;
             }
 
             Ok(UnrefResult {
@@ -115,7 +118,7 @@ impl UnrefCommand {
                 // Remove refs by index using service layer (which fires MutationCallback)
                 services
                     .tasks()
-                    .remove_code_refs(&id, Some(refs_to_remove_indices))
+                    .remove_code_refs(crate::commands::id(&id)?, Some(refs_to_remove_indices))
                     .await?;
             }
 

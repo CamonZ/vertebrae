@@ -209,7 +209,10 @@ impl RefCommand {
         };
 
         // Use service to append the ref (handles existence check, timestamp, and notification)
-        services.tasks().append_ref(&id, &code_ref).await?;
+        services
+            .tasks()
+            .append_ref(crate::commands::id(&id)?, &code_ref)
+            .await?;
 
         Ok(RefResult {
             id,

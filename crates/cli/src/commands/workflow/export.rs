@@ -36,7 +36,11 @@ impl WorkflowExportCommand {
     pub async fn execute(&self, service: &dyn WorkflowService) -> ServiceResult<Option<String>> {
         let workflow_ids = self.selection()?;
         let bundle = match workflow_ids {
-            Some(workflow_ids) => service.export_workflow_bundle_for(workflow_ids).await?,
+            Some(workflow_ids) => {
+                service
+                    .export_workflow_bundle_for(&crate::commands::ids(workflow_ids)?)
+                    .await?
+            }
             None => service.export_workflow_bundle(None).await?,
         };
         bundle.validate().map_err(|error| {

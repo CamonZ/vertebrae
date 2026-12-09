@@ -30,7 +30,9 @@ impl WorkflowUnassignCommand {
     /// Returns `ServiceError::TaskNotFound` if the task doesn't exist.
     /// Returns `ServiceError` if service operations fail.
     pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
-        service.unassign_workflow(&self.task_id).await?;
+        service
+            .unassign_workflow(crate::commands::id(&self.task_id)?)
+            .await?;
 
         Ok(format!("Unassigned workflow from task {}", self.task_id))
     }

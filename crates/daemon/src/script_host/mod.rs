@@ -133,17 +133,20 @@ where
     })
 }
 
-/// A full hyphenated UUID, normalized to lowercase. Short IDs are rejected.
-fn uuid_argument(value: Dynamic, what: &str) -> Result<String, HostError> {
-    uuid_text(string_argument(value, what)?, what)
+fn uuid_argument<K>(value: Dynamic, what: &str) -> Result<vertebrae_core::Id<K>, HostError> {
+    id_text(string_argument(value, what)?, what)
 }
 
-fn uuid_text(text: String, what: &str) -> Result<String, HostError> {
-    let parsed = (text.len() == 36)
+fn id_text<K>(text: String, what: &str) -> Result<vertebrae_core::Id<K>, HostError> {
+    (text.len() == 36)
         .then(|| uuid::Uuid::try_parse(&text).ok())
         .flatten()
-        .ok_or_else(|| HostError::invalid(format!("{what} must be a full UUID, got {text:?}")))?;
-    Ok(parsed.hyphenated().to_string())
+        .map(vertebrae_core::Id::from_uuid)
+        .ok_or_else(|| HostError::invalid(format!("{what} must be a full UUID, got {text:?}")))
+}
+
+fn in_active_project(project_id: Option<vertebrae_core::ProjectId>, project: &str) -> bool {
+    project_id.is_some_and(|id| id.to_string() == project)
 }
 
 fn string_argument(value: Dynamic, what: &str) -> Result<String, HostError> {
@@ -170,6 +173,14 @@ fn bool_argument(value: Dynamic, what: &str) -> Result<bool, HostError> {
 
 fn optional_string(value: Option<&str>) -> Dynamic {
     value.map_or(Dynamic::UNIT, Into::into)
+}
+
+fn id_value<K>(id: vertebrae_core::Id<K>) -> Dynamic {
+    id.to_string().into()
+}
+
+fn optional_id<K>(id: Option<vertebrae_core::Id<K>>) -> Dynamic {
+    id.map_or(Dynamic::UNIT, id_value)
 }
 
 fn timestamp(value: Option<chrono::DateTime<chrono::Utc>>) -> Dynamic {

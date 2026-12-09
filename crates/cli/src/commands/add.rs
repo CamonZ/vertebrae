@@ -133,19 +133,19 @@ impl AddCommand {
 
         // Set parent
         if let Some(parent_id) = &self.parent {
-            options = options.with_parent(parent_id);
+            options = options.with_parent(crate::commands::id(parent_id)?);
         }
 
         // Add dependencies
         for dep_id in &self.depends_on {
-            options = options.with_dependency(dep_id);
+            options = options.with_dependency(crate::commands::id(dep_id)?);
         }
 
         // Assign to custom workflow if specified — done in the same mutation
         // so the server seeds current_step_id from the target workflow's
         // initial step and emits a single task_created broadcast.
         if let Some(workflow_id) = &self.workflow {
-            options = options.with_workflow(workflow_id);
+            options = options.with_workflow(crate::commands::id(workflow_id)?);
         }
 
         if let Some(worktree) = &self.worktree {
@@ -154,6 +154,6 @@ impl AddCommand {
 
         let id = services.tasks().create_task(options).await?;
 
-        Ok(id)
+        Ok(id.to_string())
     }
 }

@@ -40,7 +40,7 @@ impl Backend {
         }
         let terminal = self.commits.get(id);
         ResponseTemplate::new(200).set_body_json(json!({"data":{"step_execution":{
-            "id":id,"task_id":"task","workflow_id":"workflow","step_name":id,
+            "id":id,"task_id":vertebrae_core::fixture_id("task"),"workflow_id":vertebrae_core::fixture_id("workflow"),"step_name":id,
             "status":terminal.map_or(json!("in_progress"), |v| v["status"].clone()),
             "output":terminal.map(|v| &v["output"])
         }}}))
@@ -49,7 +49,7 @@ impl Backend {
 
 fn marker_payload(id: &str) -> Value {
     let mut payload = execute_payload();
-    payload["id"] = json!(id);
+    payload["id"] = json!(vertebrae_core::fixture_id(id));
     payload["script"] = json!(format!(
         r#"vtb::cmd::run("/bin/sh", ["-c", "echo {id} >> markers"], #{{}}).exit_code"#
     ));
@@ -78,7 +78,7 @@ async fn wait_until(mut predicate: impl FnMut() -> bool) {
 }
 
 fn acknowledged(dir: &Path, id: &str) -> bool {
-    std::fs::read(dir.join(format!("{id}.json")))
+    std::fs::read(dir.join(format!("{}.json", vertebrae_core::fixture_id(id))))
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Receipt>(&bytes).ok())
         .is_some_and(|receipt| matches!(receipt, Receipt::Acknowledged))
@@ -134,10 +134,19 @@ async fn marker_oracle_across_rejection_lost_ack_and_restart() {
                 "A\nB\n"
             );
             let backend = backend.lock().unwrap();
-            assert_eq!(backend.commits["A"]["status"], "completed");
-            assert_eq!(backend.commits["A"]["output"], "0");
+            assert_eq!(
+                backend.commits[&vertebrae_core::fixture_id("A")]["status"],
+                "completed"
+            );
+            assert_eq!(
+                backend.commits[&vertebrae_core::fixture_id("A")]["output"],
+                "0"
+            );
             assert_eq!(backend.terminal_requests.len(), 3);
-            assert_eq!(backend.terminal_requests[0], backend.commits["A"]);
+            assert_eq!(
+                backend.terminal_requests[0],
+                backend.commits[&vertebrae_core::fixture_id("A")]
+            );
         }
     }
 }
@@ -198,7 +207,10 @@ async fn restart_after_external_effect_without_outcome_suppresses_redelivery() {
         "A\nB\n"
     );
     assert!(matches!(
-        Receipts::open(dir).unwrap().read("A").unwrap(),
+        Receipts::open(dir)
+            .unwrap()
+            .read(&vertebrae_core::fixture_id("A"))
+            .unwrap(),
         Some(Receipt::Started)
     ));
 }

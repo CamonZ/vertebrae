@@ -24,7 +24,10 @@ impl ArchiveCommand {
     pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
         let id = self.id.to_lowercase();
         let options = UpdateTaskOptions::new().with_archived(true);
-        services.tasks().update_task(&id, options).await?;
+        services
+            .tasks()
+            .update_task(crate::commands::id(&id)?, options)
+            .await?;
         Ok(format!("Task {} archived", id))
     }
 }
@@ -48,7 +51,10 @@ impl UnarchiveCommand {
     pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
         let id = self.id.to_lowercase();
         let options = UpdateTaskOptions::new().with_archived(false);
-        services.tasks().update_task(&id, options).await?;
+        services
+            .tasks()
+            .update_task(crate::commands::id(&id)?, options)
+            .await?;
         Ok(format!("Task {} unarchived", id))
     }
 }

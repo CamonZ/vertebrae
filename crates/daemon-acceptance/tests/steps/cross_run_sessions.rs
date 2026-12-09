@@ -465,7 +465,7 @@ pub async fn revise_resumed_stopped_run(world: &mut DaemonWorld) {
     assert_eq!(runs.len(), 2, "{runs:?}");
     assert!(
         runs.iter()
-            .any(|run| Some(&run.id) == draft.task_run_id.as_ref()
+            .any(|run| Some(run.id.to_string()) == draft.task_run_id
                 && run.outcome_kind.as_deref() == Some("run_boundary")),
         "draft ran in the run that stopped at the boundary: {runs:?}"
     );

@@ -63,14 +63,14 @@ async fn artifact_role(world: &mut DaemonWorld, subject: String, name: String, r
         .as_ref()
         .expect("graphql_client not configured");
     let artifacts = SacrumArtifactService::new((**client).clone())
-        .list_task_artifacts(&id(world, &subject))
+        .list_task_artifacts(crate::id(&id(world, &subject)))
         .await
         .unwrap_or_else(|error| panic!("list {subject} artifacts: {error}"));
     let artifact = artifacts
         .into_iter()
         .find(|artifact| artifact.logical_name.as_deref() == Some(name.as_str()))
         .unwrap_or_else(|| panic!("{subject} has no artifact named {name}"));
-    world.fixture_ids.insert(role, artifact.id);
+    world.fixture_ids.insert(role, artifact.id.to_string());
 }
 
 #[then("the script's notification_id is the ID of the project's only notification")]
@@ -108,7 +108,7 @@ async fn notifications_are(world: &mut DaemonWorld, step: &Step) {
     assert!(
         stored
             .iter()
-            .all(|notification| notification.project_id == project)
+            .all(|notification| notification.project_id == crate::id(&project))
     );
     let actual: Vec<Value> = stored
         .iter()
@@ -145,7 +145,7 @@ async fn paged_one_at_a_time(world: &mut DaemonWorld, count: usize) {
         };
         after = Some(NotificationCursor {
             inserted_at: last.inserted_at,
-            id: last.id.clone(),
+            id: last.id,
         });
         paged.push(last);
         if !has_more {
@@ -157,7 +157,7 @@ async fn paged_one_at_a_time(world: &mut DaemonWorld, count: usize) {
 
 #[when("I mark the project's notifications read")]
 async fn mark_read(world: &mut DaemonWorld) {
-    let ids: Vec<String> = notifications(world)
+    let ids: Vec<_> = notifications(world)
         .await
         .into_iter()
         .map(|notification| notification.id)
@@ -166,10 +166,7 @@ async fn mark_read(world: &mut DaemonWorld) {
         .mark_notifications_read(&ids)
         .await
         .unwrap_or_else(|error| panic!("mark read: {error}"));
-    let mut returned: Vec<_> = read
-        .iter()
-        .map(|notification| notification.id.clone())
-        .collect();
+    let mut returned: Vec<_> = read.iter().map(|notification| notification.id).collect();
     returned.sort();
     let mut expected = ids;
     expected.sort();
@@ -200,10 +197,7 @@ async fn all_read(world: &mut DaemonWorld) {
 #[then("marking them read again keeps their first read time")]
 async fn mark_read_again(world: &mut DaemonWorld) {
     let before = notifications(world).await;
-    let ids: Vec<String> = before
-        .iter()
-        .map(|notification| notification.id.clone())
-        .collect();
+    let ids: Vec<_> = before.iter().map(|notification| notification.id).collect();
     service(world)
         .mark_notifications_read(&ids)
         .await

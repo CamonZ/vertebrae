@@ -1,5 +1,7 @@
 use super::*;
-use vertebrae_core::{Notification, NotificationCursor, NotificationPage, NotificationPageQuery};
+use vertebrae_core::{
+    Notification, NotificationCursor, NotificationId, NotificationPage, NotificationPageQuery,
+};
 
 /// Read one page of the active project's notification history, oldest first,
 /// starting strictly after the `(after_inserted_at, after_id)` cursor.
@@ -8,7 +10,7 @@ use vertebrae_core::{Notification, NotificationCursor, NotificationPage, Notific
 pub async fn list_project_notifications(
     state: State<'_, AppState>,
     after_inserted_at: Option<String>,
-    after_id: Option<String>,
+    after_id: Option<NotificationId>,
     limit: Option<u32>,
     unread_only: bool,
 ) -> Result<NotificationPage, CommandError> {
@@ -49,7 +51,7 @@ pub async fn list_project_notifications(
 #[specta::specta]
 pub async fn mark_notifications_read(
     state: State<'_, AppState>,
-    ids: Vec<String>,
+    ids: Vec<NotificationId>,
 ) -> Result<Vec<Notification>, CommandError> {
     let services = state.services.read().await;
     let service = services
@@ -91,7 +93,9 @@ mod tests {
         assert_no_project_error(
             list_project_notifications(app.state(), None, None, None, false).await,
         );
-        assert_no_project_error(mark_notifications_read(app.state(), vec!["id".into()]).await);
+        assert_no_project_error(
+            mark_notifications_read(app.state(), vec![NotificationId::nil()]).await,
+        );
     }
 
     #[tokio::test]
@@ -117,7 +121,7 @@ mod tests {
         let rest = list_project_notifications(
             app.state(),
             Some(last.inserted_at.to_rfc3339()),
-            Some(last.id.clone()),
+            Some(last.id),
             None,
             false,
         )
@@ -126,7 +130,7 @@ mod tests {
         assert!(!rest.has_more);
         assert_eq!(rest.notifications.len(), 1);
 
-        let read = mark_notifications_read(app.state(), vec![last.id.clone()])
+        let read = mark_notifications_read(app.state(), vec![last.id])
             .await
             .expect("mark read");
         assert_eq!(read.len(), 1);
@@ -141,9 +145,10 @@ mod tests {
     #[tokio::test]
     async fn a_half_cursor_is_rejected() {
         let app = build_app_with_services();
-        let error = list_project_notifications(app.state(), None, Some("id".into()), None, false)
-            .await
-            .unwrap_err();
+        let error =
+            list_project_notifications(app.state(), None, Some(NotificationId::nil()), None, false)
+                .await
+                .unwrap_err();
         assert!(error.message.contains("together"), "{}", error.message);
     }
 }

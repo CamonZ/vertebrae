@@ -36,8 +36,8 @@ fn format_graphql_error(error: &GraphqlErrorItem) -> String {
 
 /// Reply shape for queries and mutations that return only a record ID.
 #[derive(Debug, Deserialize)]
-pub(crate) struct IdOnly {
-    pub(crate) id: String,
+pub(crate) struct IdOnly<I = String> {
+    pub(crate) id: I,
 }
 
 /// GraphQL request body
@@ -423,11 +423,14 @@ mod tests {
         let config = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "test-token".to_string(),
-            "test-project".to_string(),
+            vertebrae_core::fixture_id("test-project"),
         );
         let client = GraphqlClient::new(config);
 
-        assert_eq!(client.project_id(), "test-project");
+        assert_eq!(
+            client.project_id(),
+            vertebrae_core::fixture_id("test-project")
+        );
     }
 
     #[test]
@@ -435,7 +438,7 @@ mod tests {
         let config = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "token".to_string(),
-            "proj".to_string(),
+            vertebrae_core::fixture_id("proj"),
         );
         let client = GraphqlClient::new(config);
         assert_eq!(client.endpoint, "http://localhost:4000/graphql");
@@ -443,7 +446,7 @@ mod tests {
         let config2 = SacrumConfig::new(
             "https://api.example.com".to_string(),
             "token".to_string(),
-            "proj".to_string(),
+            vertebrae_core::fixture_id("proj"),
         );
         let client2 = GraphqlClient::new(config2);
         assert_eq!(client2.endpoint, "https://api.example.com/graphql");
@@ -468,7 +471,7 @@ mod tests {
         let config = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "test-token".to_string(),
-            "test-project".to_string(),
+            vertebrae_core::fixture_id("test-project"),
         );
         let client1 = GraphqlClient::new(config);
         let client2 = client1.clone();
@@ -529,7 +532,7 @@ mod tests {
             let config = SacrumConfig::new(
                 base_url.to_string(),
                 "token".to_string(),
-                "proj".to_string(),
+                vertebrae_core::fixture_id("proj"),
             );
             let client = GraphqlClient::new(config);
             assert_eq!(client.endpoint, expected_endpoint);
@@ -541,12 +544,18 @@ mod tests {
         let config = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "test-token".to_string(),
-            "test-project".to_string(),
+            vertebrae_core::fixture_id("test-project"),
         );
         let client = GraphqlClient::new(config);
 
-        assert_eq!(client.project_id(), "test-project");
-        assert_eq!(client.project_id(), "test-project");
+        assert_eq!(
+            client.project_id(),
+            vertebrae_core::fixture_id("test-project")
+        );
+        assert_eq!(
+            client.project_id(),
+            vertebrae_core::fixture_id("test-project")
+        );
         assert_eq!(client.endpoint, "http://localhost:4000/graphql");
         assert_eq!(client.endpoint, "http://localhost:4000/graphql");
     }
@@ -556,7 +565,7 @@ mod tests {
         let config = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "test-token".to_string(),
-            "test-project".to_string(),
+            vertebrae_core::fixture_id("test-project"),
         );
         let client1 = GraphqlClient::new(config);
         let client2 = client1.clone();
@@ -616,12 +625,12 @@ mod tests {
         let config1 = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "token".to_string(),
-            "proj".to_string(),
+            vertebrae_core::fixture_id("proj"),
         );
         let config2 = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "token".to_string(),
-            "proj".to_string(),
+            vertebrae_core::fixture_id("proj"),
         );
 
         let client1 = GraphqlClient::new(config1);
@@ -636,12 +645,12 @@ mod tests {
         let localhost_config = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "token".to_string(),
-            "proj".to_string(),
+            vertebrae_core::fixture_id("proj"),
         );
         let remote_config = SacrumConfig::new(
             "https://api.production.example.com".to_string(),
             "token".to_string(),
-            "proj".to_string(),
+            vertebrae_core::fixture_id("proj"),
         );
 
         let localhost_client = GraphqlClient::new(localhost_config);

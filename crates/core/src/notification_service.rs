@@ -14,6 +14,7 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 use crate::error::{ServiceError, ServiceResult};
+use crate::id::{NotificationId, ProjectId};
 
 /// Sacrum's limit on a notification message, in bytes.
 pub const NOTIFICATION_MESSAGE_MAX_BYTES: usize = 4096;
@@ -70,8 +71,8 @@ impl FromStr for NotificationSeverity {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Notification {
-    pub id: String,
-    pub project_id: String,
+    pub id: NotificationId,
+    pub project_id: ProjectId,
     /// Markdown, exactly as published.
     pub message: String,
     pub severity: NotificationSeverity,
@@ -101,7 +102,7 @@ pub fn validate_notification_message(message: &str) -> ServiceResult<()> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct NotificationCursor {
     pub inserted_at: DateTime<Utc>,
-    pub id: String,
+    pub id: NotificationId,
 }
 
 /// One history request. `limit` defaults to Sacrum's 50.
@@ -140,7 +141,10 @@ pub trait NotificationService: Send + Sync {
 
     /// Mark the caller's notifications among `ids` read and return them.
     /// Unknown IDs are ignored; each notification keeps its first `read_at`.
-    async fn mark_notifications_read(&self, ids: &[String]) -> ServiceResult<Vec<Notification>>;
+    async fn mark_notifications_read(
+        &self,
+        ids: &[NotificationId],
+    ) -> ServiceResult<Vec<Notification>>;
 }
 
 #[cfg(test)]

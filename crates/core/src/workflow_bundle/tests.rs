@@ -160,7 +160,7 @@ fn name_conflicts_are_case_insensitive_and_create_only() {
         .push(WorkflowManifest::new("second", "same"));
 
     let mut existing = Workflow::new("Existing");
-    existing.id = Some("existing-id".to_string());
+    existing.id = Some(crate::Id::fixture("existing-id"));
     bundle
         .workflows
         .push(WorkflowManifest::new("third", "existing"));
@@ -170,8 +170,8 @@ fn name_conflicts_are_case_insensitive_and_create_only() {
     assert_eq!(conflicts[0].workflow_ref, "second");
     assert_eq!(conflicts[1].workflow_ref, "third");
     assert_eq!(
-        conflicts[1].existing_workflow_id.as_deref(),
-        Some("existing-id")
+        conflicts[1].existing_workflow_id,
+        Some(crate::Id::fixture("existing-id"))
     );
 }
 

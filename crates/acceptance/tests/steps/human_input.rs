@@ -43,12 +43,12 @@ fn at_path(world: &mut SmokeWorld, contents: &str) -> String {
 /// fragments, so the assertion covers the real schema round trip.
 async fn stored_human_input_config(world: &SmokeWorld, name: &str) -> HumanInputConfig {
     let step = SacrumStepService::new(client(world))
-        .get_step(&step_id(world, name))
+        .get_step(crate::id(&step_id(world, name)))
         .await
         .expect("failed to read step from Sacrum")
         .unwrap_or_else(|| panic!("step '{name}' not found in Sacrum"));
-    match step.config {
-        Some(StepConfig::HumanInput(config)) => config,
+    match step.config() {
+        Some(StepConfig::HumanInput(config)) => config.clone(),
         other => panic!("expected a human_input config on '{name}', got {other:?}"),
     }
 }
@@ -250,7 +250,7 @@ async fn waiting_execution_carries_rendered_config(
 ) {
     let execution_id = world.resolve_vars("<step_execution_id>");
     let execution = SacrumExecutionService::new(client(world))
-        .get_execution(&execution_id)
+        .get_execution(crate::id(&execution_id))
         .await
         .expect("failed to read the waiting execution")
         .expect("waiting execution not found");

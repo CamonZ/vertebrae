@@ -5,6 +5,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::StepHarness;
+use crate::id::WorkflowId;
 use crate::models::{SessionMode, StepType, Workflow};
 
 mod route;
@@ -155,7 +156,7 @@ pub struct WorkflowBundleNameConflict {
     pub workflow_ref: WorkflowRef,
     pub name: String,
     pub reason: String,
-    pub existing_workflow_id: Option<String>,
+    pub existing_workflow_id: Option<WorkflowId>,
 }
 
 pub type WorkflowBundle = WorkflowBundleManifest;
@@ -205,7 +206,7 @@ impl WorkflowBundleManifest {
                     workflow_ref: workflow.workflow_ref.clone(),
                     name: workflow.name.clone(),
                     reason: "workflow name already exists in destination".to_string(),
-                    existing_workflow_id: existing.id.clone(),
+                    existing_workflow_id: existing.id,
                 });
             }
         }

@@ -4,6 +4,7 @@
 //! (tasks that are unblocked and in backlog status).
 
 use super::mock::mock_services;
+use crate::mock::id as tid;
 use vertebrae_cli::commands::*;
 
 #[tokio::test]
@@ -57,10 +58,14 @@ async fn test_ready_returns_unblocked_tasks() {
     // Should include both unblocked and blocker, but not blocked
     assert_eq!(result.backlog_ready.len(), 2);
 
-    let ready_ids: Vec<&str> = result.backlog_ready.iter().map(|t| t.id.as_str()).collect();
-    assert!(ready_ids.contains(&unblocked_id.as_str()));
-    assert!(ready_ids.contains(&blocker_id.as_str()));
-    assert!(!ready_ids.contains(&blocked_id.as_str()));
+    let ready_ids: Vec<String> = result
+        .backlog_ready
+        .iter()
+        .map(|t| t.id.to_string())
+        .collect();
+    assert!(ready_ids.contains(&unblocked_id));
+    assert!(ready_ids.contains(&blocker_id));
+    assert!(!ready_ids.contains(&blocked_id));
 }
 
 #[tokio::test]
@@ -113,7 +118,7 @@ async fn test_ready_with_all_tasks_blocked() {
     let result = cmd.execute(&services).await.unwrap();
 
     assert_eq!(result.backlog_ready.len(), 1);
-    assert_eq!(result.backlog_ready[0].id, blocker_id);
+    assert_eq!(result.backlog_ready[0].id, tid(&blocker_id));
 }
 
 #[tokio::test]
@@ -233,7 +238,7 @@ async fn test_ready_with_multiple_dependency_levels() {
     let result = cmd.execute(&services).await.unwrap();
 
     assert_eq!(result.backlog_ready.len(), 1);
-    assert_eq!(result.backlog_ready[0].id, a_id);
+    assert_eq!(result.backlog_ready[0].id, tid(&a_id));
     assert_eq!(result.backlog_ready[0].title, "Task A");
 }
 
@@ -260,7 +265,7 @@ async fn test_ready_task_properties() {
 
     assert_eq!(result.backlog_ready.len(), 1);
     let ready_task = &result.backlog_ready[0];
-    assert_eq!(ready_task.id, task_id);
+    assert_eq!(ready_task.id, tid(&task_id));
     assert_eq!(ready_task.title, "Test task");
     assert_eq!(ready_task.level, vertebrae_core::Level::Ticket);
     assert_eq!(ready_task.priority, Some(vertebrae_core::Priority::High));

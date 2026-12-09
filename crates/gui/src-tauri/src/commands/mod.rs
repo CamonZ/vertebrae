@@ -115,6 +115,20 @@ impl From<vertebrae_core::ServiceError> for CommandError {
     }
 }
 
+impl From<vertebrae_core::InvalidId> for CommandError {
+    fn from(err: vertebrae_core::InvalidId) -> Self {
+        vertebrae_core::ServiceError::from(err).into()
+    }
+}
+
+pub(crate) fn parse_id<K>(text: &str) -> Result<vertebrae_core::Id<K>, CommandError> {
+    Ok(text.parse()?)
+}
+
+pub(crate) fn parse_ids<K>(texts: &[String]) -> Result<Vec<vertebrae_core::Id<K>>, CommandError> {
+    texts.iter().map(|text| parse_id(text)).collect()
+}
+
 impl CommandError {
     pub fn task_not_found(id: &str) -> Self {
         CommandError {
@@ -189,13 +203,13 @@ pub(crate) mod test_support {
         vertebrae_sacrum_client::GraphqlClient::new(vertebrae_sacrum_client::SacrumConfig::new(
             "http://localhost:4000".into(),
             "test-token".into(),
-            "mock-project".into(),
+            vertebrae_core::fixture_id("mock-project"),
         ))
     }
 
     pub(crate) fn test_scope() -> crate::events::ProjectScope {
         crate::events::ProjectScope {
-            project_id: "mock-project".into(),
+            project_id: vertebrae_core::fixture_id("mock-project"),
             connection_id: test_client().connection_identity().into(),
         }
     }
@@ -268,11 +282,11 @@ pub(crate) mod test_support {
             .await
             .expect("create workflow");
         tasks
-            .assign_workflow(&task_id, &workflow_id)
+            .assign_workflow(task_id, workflow_id)
             .await
             .expect("assign workflow");
 
-        task_id
+        task_id.to_string()
     }
 }
 

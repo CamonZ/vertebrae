@@ -37,7 +37,7 @@ pub mod decision_model;
 pub mod error;
 pub mod execution_service;
 pub mod execution_settings;
-pub mod id_generator;
+pub mod id;
 pub mod model_catalog;
 pub mod models;
 pub mod notification_service;
@@ -61,6 +61,13 @@ pub use execution_service::{
     TaskRunHistoryQuery, TaskRunHistoryTask, UpdateExecutionStatusParams,
 };
 pub use execution_settings::{OutputVerbosity, SpeedTier};
+#[cfg(any(test, feature = "test-support"))]
+pub use id::fixture_id;
+pub use id::{
+    ArtifactId, Id, InvalidId, InvalidTaskKey, InvalidTaskRef, NotificationId, ProjectId,
+    SessionLogId, StepExecutionId, StepId, TaskId, TaskKey, TaskRef, TaskRunId, UserId, WorkflowId,
+    WorkflowTransitionId, is_short_id,
+};
 pub use model_catalog::{
     BuiltinProvider, DEFAULT_TYPESAFE_MODEL, ProviderAgentOptionMismatch, ProviderModelMismatch,
     ProviderPersonalityMismatch, ProviderReasoningEffortMismatch, ProviderVerbosityMismatch,
@@ -103,9 +110,9 @@ pub use models::{
     AgentConfig, Artifact, ArtifactLinkMetadata, BlockerNode, CodeRef, CreateArtifactInput,
     ExecuteConfig, ExecutionStatus, GetArtifactByLogicalNameInput, HumanInputConfig,
     HumanInputDraft, HumanInputDraftViolation, Level, LlmInferenceConfig, PermissionMode, Priority,
-    RouteConfig, STEP_CONFIG_VERSION, Section, SectionType, SessionDirective, SessionLog,
-    SessionMode, Step, StepConfig, StepExecution, StepType, StepUpdate, StructuredInferenceConfig,
-    Task, TaskFilter, TaskRun, TaskRunControls, TaskRunStatus, TaskRunSummary, TaskRunTrace,
-    TaskUpdate, Thing, TokenUsage, UpdateArtifactInput, WaitChildrenConfig, Workflow,
-    WorkflowTransition,
+    RouteConfig, RunState, STEP_CONFIG_VERSION, Section, SectionType, SessionDirective, SessionLog,
+    SessionMode, Step, StepConfig, StepExecution, StepKind, StepType, StepUpdate,
+    StructuredInferenceConfig, Task, TaskFilter, TaskRun, TaskRunControls, TaskRunStatus,
+    TaskRunSummary, TaskRunTrace, TaskUpdate, TokenUsage, UpdateArtifactInput, WaitChildrenConfig,
+    Workflow, WorkflowTransition,
 };

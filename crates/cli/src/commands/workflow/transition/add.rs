@@ -44,10 +44,13 @@ impl TransitionAddCommand {
     pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
         let transition = service
             .create_workflow_transition(
-                &self.from_workflow_id,
-                &self.to_workflow_id,
+                crate::commands::id(&self.from_workflow_id)?,
+                crate::commands::id(&self.to_workflow_id)?,
                 &self.label,
-                self.target_step.as_deref(),
+                self.target_step
+                    .as_deref()
+                    .map(crate::commands::id)
+                    .transpose()?,
             )
             .await?;
 

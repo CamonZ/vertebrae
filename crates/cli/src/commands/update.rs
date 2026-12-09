@@ -97,7 +97,11 @@ impl UpdateCommand {
         let id = self.id.to_lowercase();
 
         // Verify task exists
-        if !services.tasks().task_exists(&id).await? {
+        if !services
+            .tasks()
+            .task_exists(crate::commands::id(&id)?)
+            .await?
+        {
             return Err(ServiceError::task_not_found(&id));
         }
 
@@ -120,7 +124,11 @@ impl UpdateCommand {
             }
 
             // Check parent exists
-            if !services.tasks().task_exists(&parent_id_lower).await? {
+            if !services
+                .tasks()
+                .task_exists(crate::commands::id(&parent_id_lower)?)
+                .await?
+            {
                 return Err(ServiceError::parent_not_found(&parent_id_lower));
             }
         }
@@ -168,13 +176,16 @@ impl UpdateCommand {
             if parent_id.is_empty() {
                 options = options.clear_parent();
             } else {
-                options = options.with_parent(parent_id.to_lowercase());
+                options = options.with_parent(crate::commands::id(&parent_id.to_lowercase())?);
             }
         }
 
         // Apply task updates via service layer when present.
         if self.has_task_updates() {
-            services.tasks().update_task(&id, options).await?;
+            services
+                .tasks()
+                .update_task(crate::commands::id(&id)?, options)
+                .await?;
         }
 
         // Handle section edits via service layer
@@ -198,7 +209,12 @@ impl UpdateCommand {
             let new_content = &args[2];
             services
                 .tasks()
-                .edit_section_by_ordinal(&id, section_type, ordinal, new_content)
+                .edit_section_by_ordinal(
+                    crate::commands::id(&id)?,
+                    section_type,
+                    ordinal,
+                    new_content,
+                )
                 .await?;
         }
 
@@ -222,7 +238,7 @@ impl UpdateCommand {
 
             services
                 .tasks()
-                .remove_section_by_ordinal(&id, section_type, ordinal)
+                .remove_section_by_ordinal(crate::commands::id(&id)?, section_type, ordinal)
                 .await?;
         }
 

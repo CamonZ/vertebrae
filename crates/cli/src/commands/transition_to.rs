@@ -107,11 +107,12 @@ impl TransitionToCommand {
         let target_input = self.target.clone();
 
         // Get the task
-        let task = services.tasks().get_task(&id).await?;
+        let task_id = crate::commands::id(&id)?;
+        let task = services.tasks().get_task(task_id).await?;
 
         // Get current workflow info
-        let from_workflow = task.workflow_id.clone();
-        let from_step = task.current_step_id.clone();
+        let from_workflow = task.workflow_id;
+        let from_step = task.current_step_id;
 
         // Resolve target: full UUID, 8-char short ID, or step name
         let is_full_uuid = uuid::Uuid::parse_str(&target_input).is_ok();
@@ -123,12 +124,16 @@ impl TransitionToCommand {
             let target_step_id = if is_full_uuid {
                 target_input.to_lowercase()
             } else {
-                crate::commands::resolve_step_id(&target_input, from_workflow.as_deref(), services)
-                    .await?
+                crate::commands::resolve_step_id(
+                    &target_input,
+                    from_workflow.map(|id| id.to_string()).as_deref(),
+                    services,
+                )
+                .await?
             };
             services
                 .steps()
-                .get_step(&target_step_id)
+                .get_step(crate::commands::id(&target_step_id)?)
                 .await?
                 .ok_or_else(|| {
                     ServiceError::InvalidInput(format!(
@@ -146,7 +151,7 @@ impl TransitionToCommand {
                 ))
             })?;
 
-            let steps = services.steps().list_steps_for_workflow(wf_id).await?;
+            let steps = services.steps().list_steps_for_workflow(*wf_id).await?;
 
             match steps.iter().find(|s| s.name == target_input) {
                 Some(step) => step.clone(),
@@ -169,11 +174,8 @@ impl TransitionToCommand {
             }
         };
 
-        let target_step_id = target_step
-            .id
-            .clone()
-            .expect("resolved step must have an ID");
-        let target_workflow_id = target_step.workflow_id.clone();
+        let target_step_id = target_step.id.expect("resolved step must have an ID");
+        let target_workflow_id = target_step.workflow_id;
 
         // Validate the task is assigned to the same workflow
         if let Some(current_wf_id) = &from_workflow {
@@ -198,7 +200,7 @@ impl TransitionToCommand {
         {
             let current_step = services
                 .steps()
-                .get_step(current_step_id)
+                .get_step(*current_step_id)
                 .await?
                 .ok_or_else(|| {
                     ServiceError::InvalidInput(format!(
@@ -218,13 +220,16 @@ impl TransitionToCommand {
                 // Get valid transition names for the error message
                 let steps = services
                     .steps()
-                    .list_steps_for_workflow(&target_workflow_id)
+                    .list_steps_for_workflow(target_workflow_id)
                     .await?;
                 let valid_transitions: Vec<String> = current_step
                     .transitions_to
                     .iter()
                     .filter_map(|t| steps.iter().find(|s| s.id.as_ref() == Some(t)))
-                    .map(|s| format!("{} ({})", s.name, s.id.as_deref().unwrap_or("?")))
+                    .map(|s| {
+                        let id = s.id.map_or_else(|| "?".to_string(), |id| id.to_string());
+                        format!("{} ({id})", s.name)
+                    })
                     .collect();
 
                 let hint = if valid_transitions.is_empty() {
@@ -250,12 +255,12 @@ impl TransitionToCommand {
             if self.skip_validation {
                 services
                     .tasks()
-                    .advance_to_step(&id, &target_step_id)
+                    .advance_to_step(task_id, target_step_id)
                     .await?;
             } else {
                 services
                     .tasks()
-                    .set_current_step(&id, &target_step_id)
+                    .set_current_step(task_id, target_step_id)
                     .await?;
             }
         }
@@ -264,13 +269,13 @@ impl TransitionToCommand {
         let target_step_name = Some(target_step.name.clone());
         let workflow = services
             .workflows()
-            .get_workflow(&target_workflow_id)
+            .get_workflow(target_workflow_id)
             .await?;
         let target_workflow_name = workflow.name;
 
         let from_workflow_name = from_workflow.as_ref().map(|_| target_workflow_name.clone());
         let from_step_name = if let Some(step_id) = &from_step {
-            services.steps().get_step(step_id).await?.map(|s| s.name)
+            services.steps().get_step(*step_id).await?.map(|s| s.name)
         } else {
             None
         };

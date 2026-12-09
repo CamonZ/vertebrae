@@ -83,20 +83,23 @@ impl DependCommand {
             ));
         }
 
+        let task_key = crate::commands::id(&task_id)?;
+        let blocker_key = crate::commands::id(&blocker_id)?;
+
         // Validate both tasks exist using service layer
         // Fetching the task also gives us dependency_ids
         let task = services
             .tasks()
-            .get_task(&task_id)
+            .get_task(task_key)
             .await
             .map_err(|_| ServiceError::task_not_found(&self.id))?;
 
-        if !services.tasks().task_exists(&blocker_id).await? {
+        if !services.tasks().task_exists(blocker_key).await? {
             return Err(ServiceError::task_not_found(&self.blocker_id));
         }
 
         // Check if dependency already exists (idempotent) using dependency_ids from task
-        if task.dependency_ids.contains(&blocker_id) {
+        if task.dependency_ids.contains(&blocker_key) {
             // Dependency already exists - idempotent behavior
             return Ok(DependResult {
                 task_id,
@@ -109,7 +112,7 @@ impl DependCommand {
         // This fires MutationCallback for GUI cache invalidation
         services
             .tasks()
-            .add_dependency(&task_id, &blocker_id)
+            .add_dependency(task_key, blocker_key)
             .await?;
 
         Ok(DependResult {

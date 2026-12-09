@@ -171,10 +171,10 @@ fn format_artifact(artifact: &Artifact) -> String {
         "Artifact: {}\nFilename: {}\nProject: {}\nBody:\n{}",
         artifact.id,
         artifact.filename,
-        artifact
-            .project_id
-            .as_deref()
-            .unwrap_or("<unknown (user-scoped)>"),
+        artifact.project_id.map_or_else(
+            || "<unknown (user-scoped)>".to_string(),
+            |id| id.to_string()
+        ),
         artifact.body
     );
     if let Some(created_at) = artifact.created_at {
@@ -347,7 +347,12 @@ impl ArtifactListCommand {
         services: &VertebraeServices,
     ) -> Result<Vec<Artifact>, ServiceError> {
         match &self.task_id {
-            Some(task_id) => services.artifacts().list_task_artifacts(task_id).await,
+            Some(task_id) => {
+                services
+                    .artifacts()
+                    .list_task_artifacts(crate::commands::id(task_id)?)
+                    .await
+            }
             None => services.artifacts().list_artifacts().await,
         }
     }
@@ -371,7 +376,10 @@ pub struct ArtifactShowCommand {
 
 impl ArtifactShowCommand {
     async fn execute_result(&self, services: &VertebraeServices) -> Result<Artifact, ServiceError> {
-        services.artifacts().get_artifact(&self.id).await
+        services
+            .artifacts()
+            .get_artifact(crate::commands::id(&self.id)?)
+            .await
     }
 
     async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
@@ -533,7 +541,7 @@ impl ArtifactUpdateCommand {
     async fn execute_result(&self, services: &VertebraeServices) -> Result<Artifact, ServiceError> {
         services
             .artifacts()
-            .update_artifact(&self.id, self.update_input()?)
+            .update_artifact(crate::commands::id(&self.id)?, self.update_input()?)
             .await
     }
 
@@ -573,7 +581,11 @@ impl ArtifactDeleteCommand {
             return Ok(None);
         }
 
-        services.artifacts().delete_artifact(&id).await.map(Some)
+        services
+            .artifacts()
+            .delete_artifact(crate::commands::id(&id)?)
+            .await
+            .map(Some)
     }
 
     async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
@@ -913,7 +925,12 @@ mod tests {
 
     #[test]
     fn renders_artifact_details_for_humans() {
-        let artifact = Artifact::new(ARTIFACT_ID, "project-id", "notes.md", "hello");
+        let artifact = Artifact::new(
+            vertebrae_core::Id::fixture(ARTIFACT_ID),
+            vertebrae_core::Id::fixture("project-id"),
+            "notes.md",
+            "hello",
+        );
         let output = format_artifact(&artifact);
 
         assert!(output.contains("Artifact: a1b2c3d4-0000-4000-8000-000000000001"));

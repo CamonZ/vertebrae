@@ -2,11 +2,12 @@
 
 use super::agent::AgentConfig;
 use super::step_config::{
-    ExecuteConfig, HUMAN_INPUT_CONFIG_VERSION, LlmInferenceConfig, STEP_CONFIG_VERSION, StepConfig,
-    StructuredInferenceConfig,
+    ExecuteConfig, HUMAN_INPUT_CONFIG_VERSION, HumanInputConfig, LlmInferenceConfig, RouteConfig,
+    STEP_CONFIG_VERSION, StepConfig, StructuredInferenceConfig, WaitChildrenConfig,
 };
 use super::wire;
 use crate::StepHarness;
+use crate::id::{StepId, WorkflowId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::BTreeMap;
@@ -227,7 +228,7 @@ impl std::str::FromStr for SessionMode {
 pub struct SessionDirective {
     pub mode: SessionMode,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub step_id: Option<String>,
+    pub step_id: Option<StepId>,
 }
 
 impl std::fmt::Display for SessionDirective {
@@ -240,58 +241,147 @@ impl std::fmt::Display for SessionDirective {
     }
 }
 
-/// A workflow step entity (domain model)
+#[derive(Debug, Clone, PartialEq)]
+pub enum StepKind {
+    Configured(StepConfig),
+    Stop,
+    Finish,
+    Unsupported(String),
+}
+
+impl StepKind {
+    pub fn default_for(step_type: &StepType) -> Option<Self> {
+        let config = match step_type {
+            StepType::LlmInference => StepConfig::LlmInference(Box::default()),
+            StepType::StructuredInference => {
+                StepConfig::StructuredInference(StructuredInferenceConfig::default())
+            }
+            StepType::Route => StepConfig::Route(RouteConfig::default()),
+            StepType::WaitChildren => StepConfig::WaitChildren(WaitChildrenConfig::default()),
+            StepType::HumanInput => StepConfig::HumanInput(HumanInputConfig::default()),
+            StepType::Execute => return None,
+            StepType::Stop => return Some(Self::Stop),
+            StepType::Finish => return Some(Self::Finish),
+            StepType::Unsupported(name) => return Some(Self::Unsupported(name.clone())),
+        };
+        Some(Self::Configured(config))
+    }
+
+    pub fn from_wire(
+        step_type: &StepType,
+        config: Option<serde_json::Value>,
+    ) -> Result<Self, String> {
+        let decoded = StepConfig::from_value(step_type, config.unwrap_or_default())
+            .map_err(|e| e.to_string())?;
+        match decoded {
+            Some(config) => Ok(Self::Configured(config)),
+            None => Self::default_for(step_type)
+                .ok_or_else(|| format!("{step_type} steps require a config")),
+        }
+    }
+
+    pub fn try_new(step_type: &StepType, config: Option<StepConfig>) -> Result<Self, String> {
+        match config {
+            Some(config) if config.step_type() == *step_type => Ok(Self::Configured(config)),
+            Some(config) => Err(format!(
+                "{} config does not belong to a {step_type} step",
+                config.step_type()
+            )),
+            None => Self::default_for(step_type)
+                .ok_or_else(|| format!("{step_type} steps require a config")),
+        }
+    }
+
+    pub fn step_type(&self) -> StepType {
+        match self {
+            Self::Configured(config) => config.step_type(),
+            Self::Stop => StepType::Stop,
+            Self::Finish => StepType::Finish,
+            Self::Unsupported(name) => StepType::Unsupported(name.clone()),
+        }
+    }
+
+    pub fn config(&self) -> Option<&StepConfig> {
+        match self {
+            Self::Configured(config) => Some(config),
+            Self::Stop | Self::Finish | Self::Unsupported(_) => None,
+        }
+    }
+
+    pub fn config_mut(&mut self) -> Option<&mut StepConfig> {
+        match self {
+            Self::Configured(config) => Some(config),
+            Self::Stop | Self::Finish | Self::Unsupported(_) => None,
+        }
+    }
+}
+
+impl Default for StepKind {
+    fn default() -> Self {
+        Self::Configured(StepConfig::LlmInference(Box::default()))
+    }
+}
+
+impl From<StepConfig> for StepKind {
+    fn from(config: StepConfig) -> Self {
+        Self::Configured(config)
+    }
+}
+
+#[derive(Serialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+struct StepKindWire<'a> {
+    step_type: StepType,
+    config: Option<&'a StepConfig>,
+}
+
+impl Serialize for StepKind {
+    fn serialize<S: serde::Serializer>(&self, serializer: S) -> Result<S::Ok, S::Error> {
+        StepKindWire {
+            step_type: self.step_type(),
+            config: self.config(),
+        }
+        .serialize(serializer)
+    }
+}
+
+#[cfg(feature = "specta")]
+impl specta::Flatten for StepKind {}
+
+#[cfg(feature = "specta")]
+impl specta::Type for StepKind {
+    fn inline(
+        type_map: &mut specta::TypeCollection,
+        generics: specta::Generics,
+    ) -> specta::DataType {
+        StepKindWire::inline(type_map, generics)
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Step {
-    /// Unique identifier
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
-
-    /// Display name
+    pub id: Option<StepId>,
     pub name: String,
-
-    /// Workflow this step belongs to
-    pub workflow_id: String,
-
-    /// Goal for this step
+    pub workflow_id: WorkflowId,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub goal: Option<String>,
-
-    /// The type of this step; immutable once the step exists.
-    pub step_type: StepType,
-
+    #[serde(flatten)]
+    pub kind: StepKind,
     /// Runtime harness selected for inference. `None` preserves Sacrum's
     /// configured default or provider backfill for existing workflows.
-    /// Execute steps do not select a provider harness.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub harness: Option<StepHarness>,
-
-    /// `step_type`-specific configuration; `None` for stop and finish steps.
-    pub config: Option<StepConfig>,
-
-    /// Optional orchestrator-owned persistence configuration for structured output
     #[serde(skip_serializing_if = "Option::is_none")]
     pub persistence_options: Option<serde_json::Value>,
-
-    /// Step IDs this step can transition to
-    pub transitions_to: Vec<String>,
-
-    /// Session directives of outgoing transitions, keyed by destination step
-    /// ID. Transitions without one enter their destination in a new
-    /// conversation.
+    pub transitions_to: Vec<StepId>,
     // `default` last: specta reads it after `skip_serializing_if`, typing the field optional.
     #[serde(skip_serializing_if = "BTreeMap::is_empty", default)]
-    pub transition_sessions: BTreeMap<String, SessionDirective>,
-
-    /// Ordering index
+    pub transition_sessions: BTreeMap<StepId, SessionDirective>,
     pub order: i32,
-
-    /// Creation timestamp
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<DateTime<Utc>>,
-
-    /// Last update timestamp
     #[serde(skip_serializing_if = "Option::is_none")]
     pub updated_at: Option<DateTime<Utc>>,
 }
@@ -303,9 +393,9 @@ pub struct Step {
 #[derive(Deserialize)]
 struct StepFields {
     #[serde(default)]
-    id: Option<String>,
+    id: Option<StepId>,
     name: String,
-    workflow_id: String,
+    workflow_id: WorkflowId,
     #[serde(default)]
     goal: Option<String>,
     #[serde(default, deserialize_with = "wire::null_as_default")]
@@ -317,9 +407,9 @@ struct StepFields {
     #[serde(default)]
     persistence_options: Option<serde_json::Value>,
     #[serde(default)]
-    transitions_to: Vec<String>,
+    transitions_to: Vec<StepId>,
     #[serde(default)]
-    transition_sessions: BTreeMap<String, SessionDirective>,
+    transition_sessions: BTreeMap<StepId, SessionDirective>,
     #[serde(default, deserialize_with = "wire::null_as_default")]
     transitions: Vec<StepEdge>,
     #[serde(
@@ -337,7 +427,7 @@ struct StepFields {
 /// An outgoing step transition as Sacrum renders it.
 #[derive(Deserialize)]
 struct StepEdge {
-    to_step_id: String,
+    to_step_id: StepId,
     #[serde(default)]
     session: Option<SessionDirective>,
 }
@@ -350,19 +440,16 @@ impl<'de> Deserialize<'de> for Step {
         use serde::de::Error;
 
         let mut fields = StepFields::deserialize(deserializer)?;
-        let config = StepConfig::from_value(&fields.step_type, fields.config.unwrap_or_default())
-            .map_err(|e| {
+        let kind = StepKind::from_wire(&fields.step_type, fields.config).map_err(|e| {
             D::Error::custom(format!(
                 "Invalid {} config for step {}: {e}",
                 fields.step_type,
-                fields.id.as_deref().unwrap_or_default()
+                fields.id.map(|id| id.to_string()).unwrap_or_default()
             ))
         })?;
         for edge in fields.transitions {
             if let Some(session) = edge.session {
-                fields
-                    .transition_sessions
-                    .insert(edge.to_step_id.clone(), session);
+                fields.transition_sessions.insert(edge.to_step_id, session);
             }
             fields.transitions_to.push(edge.to_step_id);
         }
@@ -372,9 +459,8 @@ impl<'de> Deserialize<'de> for Step {
             name: fields.name,
             workflow_id: fields.workflow_id,
             goal: fields.goal,
-            step_type: fields.step_type,
+            kind,
             harness: fields.harness,
-            config,
             persistence_options: fields.persistence_options,
             transitions_to: fields.transitions_to,
             transition_sessions: fields.transition_sessions,
@@ -387,15 +473,13 @@ impl<'de> Deserialize<'de> for Step {
 
 impl Step {
     /// Create a new `llm_inference` step with default config
-    pub fn new(name: impl Into<String>, workflow_id: impl Into<String>) -> Self {
-        let step_type = StepType::default();
+    pub fn new(name: impl Into<String>, workflow_id: WorkflowId) -> Self {
         Self {
             id: None,
             name: name.into(),
-            workflow_id: workflow_id.into(),
+            workflow_id,
             goal: None,
-            config: StepConfig::default_for(&step_type),
-            step_type,
+            kind: StepKind::default(),
             harness: None,
             persistence_options: None,
             transitions_to: Vec::new(),
@@ -406,48 +490,57 @@ impl Step {
         }
     }
 
+    pub fn step_type(&self) -> StepType {
+        self.kind.step_type()
+    }
+
+    pub fn config(&self) -> Option<&StepConfig> {
+        self.kind.config()
+    }
+
     pub fn prompt(&self) -> Option<&str> {
-        self.config.as_ref().and_then(StepConfig::prompt)
+        self.config().and_then(StepConfig::prompt)
     }
 
     pub fn output_schema(&self) -> Option<&serde_json::Value> {
-        self.config.as_ref().and_then(StepConfig::output_schema)
+        self.config().and_then(StepConfig::output_schema)
     }
 
     pub fn agents(&self) -> &[String] {
-        self.config.as_ref().map_or(&[], StepConfig::agents)
+        self.config().map_or(&[], StepConfig::agents)
     }
 
     pub fn skills(&self) -> &[String] {
-        self.config.as_ref().map_or(&[], StepConfig::skills)
+        self.config().map_or(&[], StepConfig::skills)
     }
 
     pub fn agent_config(&self) -> Option<&AgentConfig> {
-        self.config.as_ref().and_then(StepConfig::agent_config)
+        self.config().and_then(StepConfig::agent_config)
     }
 
     pub fn route_config(&self) -> Option<&serde_json::Value> {
-        self.config.as_ref().and_then(StepConfig::route_config)
+        self.config().and_then(StepConfig::route_config)
     }
 
     pub fn structured_inference(&self) -> Option<&StructuredInferenceConfig> {
-        self.config
-            .as_ref()
-            .and_then(StepConfig::structured_inference)
+        self.config().and_then(StepConfig::structured_inference)
     }
 
     pub fn execute(&self) -> Option<&ExecuteConfig> {
-        self.config.as_ref().and_then(StepConfig::execute)
+        self.config().and_then(StepConfig::execute)
     }
 
-    #[expect(
-        clippy::panic,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn llm_inference_config(&mut self) -> &mut LlmInferenceConfig {
-        match &mut self.config {
-            Some(StepConfig::LlmInference(config)) => config,
-            _ => panic!("{} steps have no llm_inference config", self.step_type),
+    fn llm_inference_config_mut(&mut self) -> Option<&mut LlmInferenceConfig> {
+        match self.kind.config_mut() {
+            Some(StepConfig::LlmInference(config)) => Some(config),
+            Some(
+                StepConfig::StructuredInference(_)
+                | StepConfig::Execute(_)
+                | StepConfig::Route(_)
+                | StepConfig::WaitChildren(_)
+                | StepConfig::HumanInput(_),
+            )
+            | None => None,
         }
     }
 
@@ -457,81 +550,80 @@ impl Step {
         self
     }
 
-    /// Set the step type, resetting config to that type's defaults.
-    pub fn with_step_type(mut self, step_type: StepType) -> Self {
-        self.config = StepConfig::default_for(&step_type);
-        self.step_type = step_type;
+    pub fn with_kind(mut self, kind: impl Into<StepKind>) -> Self {
+        self.kind = kind.into();
         self
     }
 
-    /// Replace the config.
-    pub fn with_config(mut self, config: Option<StepConfig>) -> Self {
-        self.config = config;
-        self
+    pub fn with_config(self, config: StepConfig) -> Self {
+        self.with_kind(config)
     }
 
     /// Set the prompt of an `llm_inference` step.
     pub fn with_prompt(mut self, prompt: impl Into<String>) -> Self {
-        self.llm_inference_config().prompt = Some(prompt.into());
+        if let Some(config) = self.llm_inference_config_mut() {
+            config.prompt = Some(prompt.into());
+        }
         self
     }
 
     /// Set the agents of an `llm_inference` step.
     pub fn with_agents(mut self, agents: Vec<String>) -> Self {
-        self.llm_inference_config().agents = agents;
+        if let Some(config) = self.llm_inference_config_mut() {
+            config.agents = agents;
+        }
         self
     }
 
     /// Add an agent to an `llm_inference` step.
     pub fn with_agent(mut self, agent: impl Into<String>) -> Self {
-        self.llm_inference_config().agents.push(agent.into());
+        if let Some(config) = self.llm_inference_config_mut() {
+            config.agents.push(agent.into());
+        }
         self
     }
 
     /// Set the skills of an `llm_inference` step.
     pub fn with_skills(mut self, skills: Vec<String>) -> Self {
-        self.llm_inference_config().skills = skills;
+        if let Some(config) = self.llm_inference_config_mut() {
+            config.skills = skills;
+        }
         self
     }
 
     /// Add a skill to an `llm_inference` step.
     pub fn with_skill(mut self, skill: impl Into<String>) -> Self {
-        self.llm_inference_config().skills.push(skill.into());
+        if let Some(config) = self.llm_inference_config_mut() {
+            config.skills.push(skill.into());
+        }
         self
     }
 
     /// Set the agent configuration of an `llm_inference` step.
     pub fn with_agent_config(mut self, agent_config: AgentConfig) -> Self {
-        self.llm_inference_config().agent_config = agent_config;
+        if let Some(config) = self.llm_inference_config_mut() {
+            config.agent_config = agent_config;
+        }
         self
     }
 
     /// Set the output schema of an inference, execute, wait_children, or
     /// human_input step.
-    #[expect(
-        clippy::panic,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn with_output_schema(mut self, schema: serde_json::Value) -> Self {
-        match &mut self.config {
+        match self.kind.config_mut() {
             Some(StepConfig::LlmInference(config)) => config.output_schema = Some(schema),
             Some(StepConfig::WaitChildren(config)) => config.output_schema = Some(schema),
             Some(StepConfig::HumanInput(config)) => config.output_schema = Some(schema),
             Some(StepConfig::Execute(config)) => config.output_schema = schema,
-            _ => panic!("{} steps have no output_schema", self.step_type),
+            Some(StepConfig::StructuredInference(_) | StepConfig::Route(_)) | None => {}
         }
         self
     }
 
     /// Set the deterministic route configuration of a `route` step.
-    #[expect(
-        clippy::panic,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn with_route_config(mut self, route_config: serde_json::Value) -> Self {
-        match &mut self.config {
-            Some(StepConfig::Route(config)) => config.route_config = Some(route_config),
-            _ => panic!("{} steps have no route_config", self.step_type),
+        if let Some(StepConfig::Route(config)) = self.kind.config_mut() {
+            config.route_config = Some(route_config);
         }
         self
     }
@@ -543,24 +635,20 @@ impl Step {
     }
 
     /// Add a transition
-    pub fn with_transition(mut self, step_id: impl Into<String>) -> Self {
-        self.transitions_to.push(step_id.into());
+    pub fn with_transition(mut self, step_id: StepId) -> Self {
+        self.transitions_to.push(step_id);
         self
     }
 
     /// Set all transitions
-    pub fn with_transitions_to(mut self, transitions: Vec<String>) -> Self {
+    pub fn with_transitions_to(mut self, transitions: Vec<StepId>) -> Self {
         self.transitions_to = transitions;
         self
     }
 
     /// Set the session directive of the transition to `step_id`.
-    pub fn with_transition_session(
-        mut self,
-        step_id: impl Into<String>,
-        session: SessionDirective,
-    ) -> Self {
-        self.transition_sessions.insert(step_id.into(), session);
+    pub fn with_transition_session(mut self, step_id: StepId, session: SessionDirective) -> Self {
+        self.transition_sessions.insert(step_id, session);
         self
     }
 
@@ -601,12 +689,11 @@ pub struct StepUpdate {
     pub config: Option<serde_json::Map<String, serde_json::Value>>,
     /// New orchestrator-owned persistence configuration (Some(None) clears it)
     pub persistence_options: Option<Option<serde_json::Value>>,
-    /// New transitions_to list (string IDs)
-    pub transitions_to: Option<Vec<String>>,
+    pub transitions_to: Option<Vec<StepId>>,
     /// Session directives to write on outgoing transitions, keyed by
     /// destination step ID (`None` clears one). Kept transitions not named
     /// here keep their label and directive.
-    pub transition_sessions: BTreeMap<String, Option<SessionDirective>>,
+    pub transition_sessions: BTreeMap<StepId, Option<SessionDirective>>,
     /// New order value
     pub order: Option<i32>,
 }
@@ -684,8 +771,7 @@ impl StepUpdate {
         self
     }
 
-    /// Set transitions_to list (string IDs)
-    pub fn with_transitions_to(mut self, transitions: Vec<String>) -> Self {
+    pub fn with_transitions_to(mut self, transitions: Vec<StepId>) -> Self {
         self.transitions_to = Some(transitions);
         self
     }
@@ -694,10 +780,10 @@ impl StepUpdate {
     /// to `step_id`.
     pub fn with_transition_session(
         mut self,
-        step_id: impl Into<String>,
+        step_id: StepId,
         session: Option<SessionDirective>,
     ) -> Self {
-        self.transition_sessions.insert(step_id.into(), session);
+        self.transition_sessions.insert(step_id, session);
         self
     }
 
@@ -716,39 +802,39 @@ impl StepUpdate {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::models::WaitChildrenConfig;
+    use crate::models::{RouteConfig, WaitChildrenConfig};
 
     #[test]
     fn step_new_and_builders() {
-        let step = Step::new("review", "wf1")
+        let step = Step::new("review", crate::Id::fixture("wf1"))
             .with_goal("Review the code")
             .with_agent("claude")
             .with_agents(vec!["agent1".into()])
             .with_skill("code-review")
             .with_skills(vec!["lint".into()])
             .with_agent_config(AgentConfig::default())
-            .with_transition("step2")
-            .with_transitions_to(vec!["s3".into()])
+            .with_transition(crate::Id::fixture("step2"))
+            .with_transitions_to(vec![crate::Id::fixture("s3")])
             .with_order(5);
 
         assert_eq!(step.name, "review");
-        assert_eq!(step.workflow_id, "wf1");
+        assert_eq!(step.workflow_id, crate::Id::fixture("wf1"));
         assert_eq!(step.goal.as_deref(), Some("Review the code"));
         assert_eq!(step.agents(), ["agent1"]);
         assert_eq!(step.skills(), ["lint"]);
-        assert_eq!(step.transitions_to, vec!["s3"]);
+        assert_eq!(step.transitions_to, vec![crate::Id::fixture("s3")]);
         assert_eq!(step.order, 5);
     }
 
     #[test]
     fn step_partial_eq_uses_id() {
-        let mut a = Step::new("a", "wf");
-        let mut b = Step::new("b", "wf");
-        a.id = Some("same".into());
-        b.id = Some("same".into());
+        let mut a = Step::new("a", crate::Id::fixture("wf"));
+        let mut b = Step::new("b", crate::Id::fixture("wf"));
+        a.id = Some(crate::Id::fixture("same"));
+        b.id = Some(crate::Id::fixture("same"));
         assert_eq!(a, b);
 
-        b.id = Some("diff".into());
+        b.id = Some(crate::Id::fixture("diff"));
         assert_ne!(a, b);
     }
 
@@ -756,7 +842,7 @@ mod tests {
 
     #[test]
     fn step_harness_is_optional_and_round_trips_exact_values() {
-        let legacy = Step::new("Legacy", "wf-1");
+        let legacy = Step::new("Legacy", crate::Id::fixture("wf-1"));
         let legacy_json = serde_json::to_value(&legacy).unwrap();
         assert!(legacy_json.get("harness").is_none());
 
@@ -766,7 +852,7 @@ mod tests {
             (StepHarness::Typesafe, "typesafe"),
             (StepHarness::Acp, "acp"),
         ] {
-            let step = Step::new("Selected", "wf-1").with_harness(harness);
+            let step = Step::new("Selected", crate::Id::fixture("wf-1")).with_harness(harness);
             let encoded = serde_json::to_value(&step).unwrap();
             assert_eq!(encoded["harness"], wire);
         }
@@ -789,7 +875,7 @@ mod tests {
             .with_agents(vec!["a1".into()])
             .with_skills(vec!["s1".into()])
             .with_agent_config(serde_json::json!({"key": "val"}))
-            .with_transitions_to(vec!["s2".into()])
+            .with_transitions_to(vec![crate::Id::fixture("s2")])
             .with_order(3);
 
         assert_eq!(u.name.as_deref(), Some("new_name"));
@@ -798,7 +884,10 @@ mod tests {
         assert_eq!(config["agents"], serde_json::json!(["a1"]));
         assert_eq!(config["skills"], serde_json::json!(["s1"]));
         assert_eq!(config["agent_config"], serde_json::json!({"key": "val"}));
-        assert_eq!(u.transitions_to.as_ref().unwrap(), &vec!["s2".to_string()]);
+        assert_eq!(
+            u.transitions_to.as_ref().unwrap(),
+            &vec![crate::Id::fixture("s2")]
+        );
         assert_eq!(u.order, Some(3));
     }
 
@@ -921,39 +1010,94 @@ mod tests {
     }
 
     #[test]
-    fn step_with_step_type_resets_config_to_variant_defaults() {
+    fn step_kind_defaults_pair_each_type_with_its_config() {
         let schema = serde_json::json!({"type": "object"});
-        let step = Step::new("wait", "wf1")
-            .with_step_type(StepType::WaitChildren)
+        let step = Step::new("wait", crate::Id::fixture("wf1"))
+            .with_kind(StepKind::default_for(&StepType::WaitChildren).unwrap())
             .with_output_schema(schema.clone());
         assert_eq!(
-            step.config,
-            Some(StepConfig::WaitChildren(WaitChildrenConfig {
+            step.config(),
+            Some(&StepConfig::WaitChildren(WaitChildrenConfig {
                 version: 1,
                 output_schema: Some(schema.clone()),
                 session: None,
             }))
         );
+        assert_eq!(step.step_type(), StepType::WaitChildren);
         assert_eq!(step.output_schema(), Some(&schema));
         assert_eq!(step.prompt(), None);
 
-        let finish = Step::new("done", "wf1").with_step_type(StepType::Finish);
-        assert_eq!(finish.config, None);
+        let finish = Step::new("done", crate::Id::fixture("wf1")).with_kind(StepKind::Finish);
+        assert_eq!(finish.config(), None);
+        assert_eq!(finish.step_type(), StepType::Finish);
+        assert!(StepKind::default_for(&StepType::Execute).is_none());
+    }
+
+    #[test]
+    fn step_kind_try_new_rejects_mismatched_or_missing_config() {
+        let route = StepConfig::Route(RouteConfig::default());
+        assert_eq!(
+            StepKind::try_new(&StepType::Route, Some(route.clone())),
+            Ok(StepKind::Configured(route.clone()))
+        );
+        assert!(StepKind::try_new(&StepType::LlmInference, Some(route)).is_err());
+        assert!(StepKind::try_new(&StepType::Execute, None).is_err());
+        assert_eq!(StepKind::try_new(&StepType::Stop, None), Ok(StepKind::Stop));
+    }
+
+    #[test]
+    fn step_wire_shape_is_unchanged_for_every_kind() {
+        let wire = serde_json::json!({
+            "id": crate::Id::<crate::id::kind::Step>::fixture("s1"),
+            "name": "Gate",
+            "workflow_id": crate::Id::<crate::id::kind::Workflow>::fixture("wf1"),
+            "step_type": "stop",
+            "config": null,
+            "transitions_to": [],
+            "order": 2
+        });
+        let step: Step = serde_json::from_value(wire.clone()).unwrap();
+        assert_eq!(step.kind, StepKind::Stop);
+        assert_eq!(serde_json::to_value(&step).unwrap(), wire);
+
+        let unknown: Step = serde_json::from_value(serde_json::json!({
+            "name": "Future",
+            "workflow_id": crate::Id::<crate::id::kind::Workflow>::fixture("wf1"),
+            "step_type": "teleport",
+            "config": null
+        }))
+        .unwrap();
+        assert_eq!(unknown.kind, StepKind::Unsupported("teleport".into()));
+        assert_eq!(
+            serde_json::to_value(&unknown).unwrap()["step_type"],
+            "teleport"
+        );
+
+        let missing_execute = serde_json::from_value::<Step>(serde_json::json!({
+            "name": "Transform",
+            "workflow_id": crate::Id::<crate::id::kind::Workflow>::fixture("wf1"),
+            "step_type": "execute",
+            "config": null
+        }));
+        assert!(missing_execute.is_err());
     }
 
     #[test]
     fn step_new_defaults_to_llm_inference_config() {
-        let step = Step::new("run", "wf1");
-        assert_eq!(step.step_type, StepType::LlmInference);
-        assert_eq!(step.config, Some(StepConfig::LlmInference(Box::default())));
+        let step = Step::new("run", crate::Id::fixture("wf1"));
+        assert_eq!(step.step_type(), StepType::LlmInference);
+        assert_eq!(
+            step.config(),
+            Some(&StepConfig::LlmInference(Box::default()))
+        );
         assert_eq!(step.output_schema(), None);
     }
 
     #[test]
     fn step_serializes_config_as_bare_object() {
         let route_config = serde_json::json!({"version": 1, "rules": []});
-        let step = Step::new("route_step", "wf1")
-            .with_step_type(StepType::Route)
+        let step = Step::new("route_step", crate::Id::fixture("wf1"))
+            .with_kind(StepKind::default_for(&StepType::Route).unwrap())
             .with_route_config(route_config.clone());
 
         let json = serde_json::to_value(&step).unwrap();
@@ -963,7 +1107,10 @@ mod tests {
             serde_json::json!({"version": 1, "route_config": route_config})
         );
         assert_eq!(
-            serde_json::to_value(Step::new("f", "wf1").with_step_type(StepType::Finish)).unwrap()["config"],
+            serde_json::to_value(
+                Step::new("f", crate::Id::fixture("wf1")).with_kind(StepKind::Finish)
+            )
+            .unwrap()["config"],
             serde_json::Value::Null
         );
     }
@@ -1003,5 +1150,37 @@ mod tests {
 
         let clear = StepUpdate::new().with_persistence_options(None);
         assert_eq!(clear.persistence_options, Some(None));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn step_wire_round_trips_every_step_kind(
+            kind_idx in 0usize..8,
+            name in "[a-zA-Z0-9_-]{1,16}",
+            wf_raw in proptest::prelude::any::<u128>(),
+        ) {
+            let kind = match kind_idx {
+                0 => StepKind::Configured(StepConfig::LlmInference(Box::default())),
+                1 => StepKind::Configured(StepConfig::StructuredInference(
+                    StructuredInferenceConfig::default(),
+                )),
+                2 => StepKind::Configured(StepConfig::Execute(ExecuteConfig {
+                    version: STEP_CONFIG_VERSION,
+                    script: "task.id".into(),
+                    context: None,
+                    output_schema: serde_json::json!({"type": "object"}),
+                })),
+                3 => StepKind::Configured(StepConfig::Route(RouteConfig::default())),
+                4 => StepKind::Configured(StepConfig::WaitChildren(WaitChildrenConfig::default())),
+                5 => StepKind::Configured(StepConfig::HumanInput(HumanInputConfig::default())),
+                6 => StepKind::Stop,
+                _ => StepKind::Finish,
+            };
+            let step = Step::new(name, WorkflowId::from_u128(wf_raw)).with_kind(kind.clone());
+            let wire = serde_json::to_value(&step).unwrap();
+            let decoded: Step = serde_json::from_value(wire).unwrap();
+            proptest::prop_assert_eq!(&decoded.kind, &kind);
+            proptest::prop_assert_eq!(decoded.step_type(), step.step_type());
+        }
     }
 }

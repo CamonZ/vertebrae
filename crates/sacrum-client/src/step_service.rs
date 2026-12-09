@@ -21,6 +21,7 @@ use crate::queries::steps::{
     STEP_FIELDS, SYNC_STEP_TRANSITIONS, update_step_query,
 };
 use crate::queries::workflows::{LIST_WORKFLOWS, WORKFLOW_FIELDS};
+use vertebrae_core::{StepId, WorkflowId};
 
 /// The outgoing transition rows of a step, including the labels the core
 /// [`Step`] does not carry. Sacrum replaces the whole outgoing set on sync,
@@ -33,7 +34,7 @@ struct StepTransitionRows {
 
 #[derive(Debug, Deserialize)]
 struct StepTransitionRow {
-    to_step_id: String,
+    to_step_id: StepId,
     #[serde(default)]
     label: Option<String>,
     #[serde(default)]
@@ -43,7 +44,7 @@ struct StepTransitionRow {
 /// The owning workflow of an updated step.
 #[derive(Debug, Deserialize)]
 struct StepWorkflowId {
-    workflow_id: String,
+    workflow_id: WorkflowId,
 }
 
 /// StepService implementation for Sacrum GraphQL client
@@ -59,7 +60,7 @@ impl SacrumStepService {
 
     fn validate_stop_transitions(
         step_type: &StepType,
-        transitions_to: &[String],
+        transitions_to: &[StepId],
     ) -> ServiceResult<()> {
         if matches!(step_type, StepType::Stop) && transitions_to.len() != 1 {
             return Err(ServiceError::validation_failed(
@@ -71,8 +72,8 @@ impl SacrumStepService {
     }
 
     fn validate_transition_sessions<'a>(
-        destinations: &[String],
-        sessions: impl IntoIterator<Item = &'a String>,
+        destinations: &[StepId],
+        sessions: impl IntoIterator<Item = &'a StepId>,
     ) -> ServiceResult<()> {
         match sessions
             .into_iter()
@@ -89,9 +90,9 @@ impl SacrumStepService {
     /// outgoing set, so a kept transition carries its current label and
     /// session directive unless `sessions` sets or clears the directive.
     fn transition_inputs(
-        destinations: &[String],
+        destinations: &[StepId],
         existing: &[StepTransitionRow],
-        sessions: &BTreeMap<String, Option<SessionDirective>>,
+        sessions: &BTreeMap<StepId, Option<SessionDirective>>,
     ) -> ServiceResult<Vec<serde_json::Value>> {
         destinations
             .iter()
@@ -126,11 +127,11 @@ impl StepService for SacrumStepService {
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
     async fn create_step(&self, step: &Step) -> ServiceResult<Step> {
-        Self::validate_stop_transitions(&step.step_type, &step.transitions_to)?;
+        Self::validate_stop_transitions(&step.step_type(), &step.transitions_to)?;
         Self::validate_transition_sessions(&step.transitions_to, step.transition_sessions.keys())?;
         validate_step_config(step)?;
 
-        let execute = matches!(step.step_type, StepType::Execute);
+        let execute = matches!(step.step_type(), StepType::Execute);
         let mutation = if execute {
             CREATE_EXECUTE_STEP
         } else {
@@ -141,7 +142,7 @@ impl StepService for SacrumStepService {
             "workflow_id": step.workflow_id,
             "name": step.name,
             "goal": step.goal,
-            "step_type": step.step_type.as_str(),
+            "step_type": step.step_type().as_str(),
             "step_order": step.order,
         });
         if !execute {
@@ -149,7 +150,7 @@ impl StepService for SacrumStepService {
             let harness = step.harness.unwrap_or(StepHarness::Claude);
             variables["harness"] = json!(harness.as_str());
         }
-        if let Some(config) = &step.config {
+        if let Some(config) = step.config() {
             variables["config"] = json!(match config {
                 StepConfig::Execute(config) =>
                     Self::json_variable(&config.definition_value(), "config")?,
@@ -174,7 +175,7 @@ impl StepService for SacrumStepService {
             let sessions = step
                 .transition_sessions
                 .iter()
-                .map(|(to_id, session)| (to_id.clone(), Some(session.clone())))
+                .map(|(to_id, session)| (*to_id, Some(session.clone())))
                 .collect();
             let transitions = Self::transition_inputs(&step.transitions_to, &[], &sessions)?;
             let sync_vars = json!({
@@ -190,12 +191,12 @@ impl StepService for SacrumStepService {
         Ok(created)
     }
 
-    async fn create_step_with_id(&self, _id: &str, step: &Step) -> ServiceResult<Step> {
+    async fn create_step_with_id(&self, _id: StepId, step: &Step) -> ServiceResult<Step> {
         // Backend generates IDs; ignore caller-provided ID
         self.create_step(step).await
     }
 
-    async fn get_step(&self, id: &str) -> ServiceResult<Option<Step>> {
+    async fn get_step(&self, id: StepId) -> ServiceResult<Option<Step>> {
         let query = with_fragments(GET_STEP, &[STEP_FIELDS]);
         let variables = json!({ "id": id });
 
@@ -216,7 +217,7 @@ impl StepService for SacrumStepService {
         }
     }
 
-    async fn step_exists(&self, id: &str) -> ServiceResult<bool> {
+    async fn step_exists(&self, id: StepId) -> ServiceResult<bool> {
         Ok(self.get_step(id).await?.is_some())
     }
 
@@ -227,8 +228,8 @@ impl StepService for SacrumStepService {
     async fn resolve_short_id(
         &self,
         prefix: &str,
-        workflow_id: Option<&str>,
-    ) -> ServiceResult<String> {
+        workflow_id: Option<WorkflowId>,
+    ) -> ServiceResult<StepId> {
         // Backend's resolve_step_short_id is scoped to a workflow. If the caller
         // didn't supply one, iterate workflows and aggregate matches client-side.
         if let Some(wf_id) = workflow_id {
@@ -238,7 +239,7 @@ impl StepService for SacrumStepService {
                 "prefix": prefix,
             });
 
-            let response: IdOnly = self
+            let response: IdOnly<StepId> = self
                 .client
                 .execute(RESOLVE_STEP_SHORT_ID, variables, "resolve_step_short_id")
                 .await?;
@@ -251,10 +252,10 @@ impl StepService for SacrumStepService {
         // want to surface a single project-scoped result.
         let prefix_lower = prefix.to_lowercase();
         let steps = self.list_all_steps().await?;
-        let matches: Vec<String> = steps
+        let matches: Vec<StepId> = steps
             .into_iter()
             .filter_map(|s| s.id)
-            .filter(|id| id.to_lowercase().starts_with(&prefix_lower))
+            .filter(|id| id.to_string().starts_with(&prefix_lower))
             .collect();
 
         match matches.len() {
@@ -266,16 +267,20 @@ impl StepService for SacrumStepService {
             _ => Err(ServiceError::validation_failed(format!(
                 "ambiguous prefix '{}': multiple steps match: {}",
                 prefix,
-                matches.join(", ")
+                matches
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ))),
         }
     }
 
-    async fn get_step_by_id(&self, id: &str) -> ServiceResult<Option<Step>> {
+    async fn get_step_by_id(&self, id: StepId) -> ServiceResult<Option<Step>> {
         self.get_step(id).await
     }
 
-    async fn list_steps_for_workflow(&self, workflow_id: &str) -> ServiceResult<Vec<Step>> {
+    async fn list_steps_for_workflow(&self, workflow_id: WorkflowId) -> ServiceResult<Vec<Step>> {
         let query = with_fragments(LIST_STEPS, &[STEP_FIELDS]);
         let variables = json!({ "workflow_id": workflow_id });
 
@@ -289,7 +294,7 @@ impl StepService for SacrumStepService {
         clippy::too_many_lines,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    async fn update_step(&self, id: &str, updates: &StepUpdate) -> ServiceResult<String> {
+    async fn update_step(&self, id: StepId, updates: &StepUpdate) -> ServiceResult<WorkflowId> {
         // Resolve the outgoing set before writing anything so a directive for
         // a missing transition fails without a partial update.
         let transitions = if updates.changes_transitions() {
@@ -305,7 +310,7 @@ impl StepService for SacrumStepService {
             let destinations = updates
                 .transitions_to
                 .clone()
-                .unwrap_or_else(|| existing.iter().map(|t| t.to_step_id.clone()).collect());
+                .unwrap_or_else(|| existing.iter().map(|t| t.to_step_id).collect());
             Self::validate_transition_sessions(&destinations, updates.transition_sessions.keys())?;
             Some(Self::transition_inputs(
                 &destinations,
@@ -370,24 +375,24 @@ impl StepService for SacrumStepService {
         Ok(response.workflow_id)
     }
 
-    async fn delete_step(&self, id: &str) -> ServiceResult<()> {
+    async fn delete_step(&self, id: StepId) -> ServiceResult<()> {
         let variables = json!({ "id": id });
         self.client.execute_void(DELETE_STEP, variables).await?;
         Ok(())
     }
 
-    async fn get_initial_step(&self, workflow_id: &str) -> ServiceResult<Option<Step>> {
+    async fn get_initial_step(&self, workflow_id: WorkflowId) -> ServiceResult<Option<Step>> {
         let steps = self.list_steps_for_workflow(workflow_id).await?;
         Ok(steps.into_iter().min_by_key(|s| s.order))
     }
 
-    async fn get_transitions(&self, step_id: &str) -> ServiceResult<Vec<Step>> {
+    async fn get_transitions(&self, step_id: StepId) -> ServiceResult<Vec<Step>> {
         let step = self.get_step(step_id).await?;
         match step {
             Some(step) => {
                 let mut result = Vec::new();
                 for target_id in &step.transitions_to {
-                    if let Some(target_step) = self.get_step(target_id).await? {
+                    if let Some(target_step) = self.get_step(*target_id).await? {
                         result.push(target_step);
                     }
                 }
@@ -397,11 +402,11 @@ impl StepService for SacrumStepService {
         }
     }
 
-    async fn get_finish_steps(&self, workflow_id: &str) -> ServiceResult<Vec<Step>> {
+    async fn get_finish_steps(&self, workflow_id: WorkflowId) -> ServiceResult<Vec<Step>> {
         let steps = self.list_steps_for_workflow(workflow_id).await?;
         Ok(steps
             .into_iter()
-            .filter(|s| s.step_type == StepType::Finish)
+            .filter(|s| s.step_type() == StepType::Finish)
             .collect())
     }
 
@@ -409,14 +414,14 @@ impl StepService for SacrumStepService {
         // List all workflows for this project, then list steps for each
         let wf_query = with_fragments(LIST_WORKFLOWS, &[WORKFLOW_FIELDS]);
         let wf_variables = json!({ "project_id": self.client.project_id });
-        let workflows: Vec<IdOnly> = self
+        let workflows: Vec<IdOnly<WorkflowId>> = self
             .client
             .execute(&wf_query, wf_variables, "workflows")
             .await?;
 
         let mut all_steps = Vec::new();
         for workflow in &workflows {
-            let steps = self.list_steps_for_workflow(&workflow.id).await?;
+            let steps = self.list_steps_for_workflow(workflow.id).await?;
             all_steps.extend(steps);
         }
 
@@ -429,12 +434,13 @@ mod tests {
     use super::*;
     use crate::config::SacrumConfig;
     use vertebrae_core::StepHarness;
+    use vertebrae_core::{Id, fixture_id as fid};
 
     fn create_test_client() -> GraphqlClient {
         GraphqlClient::new(SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "token".to_string(),
-            "test-project".to_string(),
+            fid("test-project"),
         ))
     }
 
@@ -446,7 +452,7 @@ mod tests {
 
     fn step_response(step_type: Option<&str>, config: serde_json::Value) -> serde_json::Value {
         json!({
-            "id": "step-1",
+            "id": fid("step-1"),
             "name": "Review",
             "goal": null,
             "step_type": step_type,
@@ -454,7 +460,7 @@ mod tests {
             "config": config,
             "persistence_options": null,
             "step_order": 0,
-            "workflow_id": "wf-1",
+            "workflow_id": fid("wf-1"),
             "transitions": null,
             "inserted_at": null,
             "updated_at": null,
@@ -484,8 +490,8 @@ mod tests {
             "artifact": {"logical_name": "step_result"}
         });
         response["transitions"] = json!([{
-            "id": "t-1",
-            "to_step_id": "step-2",
+            "id": fid("t-1"),
+            "to_step_id": fid("step-2"),
             "label": "next",
             "session": null,
         }]);
@@ -493,10 +499,10 @@ mod tests {
 
         let step = decode_step(response).unwrap();
 
-        assert_eq!(step.id, Some("step-1".to_string()));
+        assert_eq!(step.id, Some(Id::fixture("step-1")));
         assert_eq!(step.name, "Review");
         assert_eq!(step.goal.as_deref(), Some("Review the code"));
-        assert_eq!(step.step_type, StepType::LlmInference);
+        assert_eq!(step.step_type(), StepType::LlmInference);
         assert_eq!(step.prompt(), Some("Review the PR for issues"));
         assert_eq!(step.agents(), ["claude"]);
         assert_eq!(step.skills(), ["code-review"]);
@@ -510,8 +516,8 @@ mod tests {
             Some(json!({"artifact": {"logical_name": "step_result"}}))
         );
         assert_eq!(step.order, 0);
-        assert_eq!(step.workflow_id, "wf-1");
-        assert_eq!(step.transitions_to, vec!["step-2"]);
+        assert_eq!(step.workflow_id, Id::fixture("wf-1"));
+        assert_eq!(step.transitions_to, vec![Id::fixture("step-2")]);
         assert!(step.created_at.is_some());
     }
 
@@ -545,7 +551,7 @@ mod tests {
         ))
         .unwrap();
 
-        assert_eq!(step.step_type, StepType::Route);
+        assert_eq!(step.step_type(), StepType::Route);
         assert_eq!(step.route_config(), Some(&route_config));
         assert_eq!(step.prompt(), None);
     }
@@ -559,8 +565,8 @@ mod tests {
         .unwrap();
 
         assert_eq!(
-            step.config,
-            Some(StepConfig::WaitChildren(
+            step.config(),
+            Some(&StepConfig::WaitChildren(
                 vertebrae_core::WaitChildrenConfig {
                     version: 1,
                     output_schema: Some(json!({"type": "object"})),
@@ -574,18 +580,18 @@ mod tests {
             json!({
                 "version": 1,
                 "output_schema": null,
-                "session": {"mode": "fork", "step_id": "parent-step"}
+                "session": {"mode": "fork", "step_id": fid("parent-step")}
             }),
         ))
         .unwrap();
-        let Some(StepConfig::WaitChildren(config)) = step.config else {
+        let Some(StepConfig::WaitChildren(config)) = step.config() else {
             panic!("expected a wait_children config");
         };
         assert_eq!(
             config.session,
             Some(SessionDirective {
                 mode: vertebrae_core::SessionMode::Fork,
-                step_id: Some("parent-step".to_string()),
+                step_id: Some(Id::fixture("parent-step")),
             })
         );
 
@@ -594,7 +600,7 @@ mod tests {
             json!({"version": 1, "output_schema": null, "session": null}),
         ))
         .unwrap();
-        let Some(StepConfig::WaitChildren(config)) = step.config else {
+        let Some(StepConfig::WaitChildren(config)) = step.config() else {
             panic!("expected a wait_children config");
         };
         assert_eq!(config.session, None);
@@ -622,8 +628,8 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(
-            step.config,
-            Some(StepConfig::HumanInput(vertebrae_core::HumanInputConfig {
+            step.config(),
+            Some(&StepConfig::HumanInput(vertebrae_core::HumanInputConfig {
                 version: 2,
                 role: Some("Review as a release manager".to_string()),
                 question: Some("Approve {{ task.title }}?".to_string()),
@@ -639,8 +645,8 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(
-            step.config,
-            Some(StepConfig::HumanInput(
+            step.config(),
+            Some(&StepConfig::HumanInput(
                 vertebrae_core::HumanInputConfig::default()
             ))
         );
@@ -648,11 +654,19 @@ mod tests {
 
     #[test]
     fn test_decode_step_null_config_for_config_less_types() {
-        for step_type in ["human_input", "stop", "finish"] {
+        for step_type in ["stop", "finish"] {
             let step =
                 decode_step(step_response(Some(step_type), serde_json::Value::Null)).unwrap();
-            assert_eq!(step.config, None, "{step_type}");
+            assert_eq!(step.config(), None, "{step_type}");
         }
+        let step =
+            decode_step(step_response(Some("human_input"), serde_json::Value::Null)).unwrap();
+        assert_eq!(
+            step.config(),
+            Some(&StepConfig::HumanInput(
+                vertebrae_core::HumanInputConfig::default()
+            ))
+        );
     }
 
     #[test]
@@ -669,10 +683,10 @@ mod tests {
     fn test_decode_step_unknown_step_type_is_preserved() {
         let step = decode_step(step_response(Some("future_type"), json!({"version": 1}))).unwrap();
         assert_eq!(
-            step.step_type,
+            step.step_type(),
             StepType::Unsupported("future_type".to_string())
         );
-        assert_eq!(step.config, None);
+        assert_eq!(step.config(), None);
     }
 
     #[test]
@@ -688,9 +702,11 @@ mod tests {
         ] {
             let step = decode_step(step_response(Some(input), serde_json::Value::Null)).unwrap();
             assert_eq!(
-                step.step_type, expected,
+                step.step_type(),
+                expected,
                 "step_type '{}' should map to {:?}",
-                input, expected
+                input,
+                expected
             );
         }
     }
@@ -715,7 +731,7 @@ mod tests {
         let client = GraphqlClient::new(SacrumConfig::new(
             server_url.to_string(),
             "test-token".to_string(),
-            "test-project".to_string(),
+            fid("test-project"),
         ));
         SacrumStepService::new(client)
     }
@@ -734,6 +750,8 @@ mod tests {
         workflow_id: &str,
         step_order: i32,
     ) -> serde_json::Value {
+        let id = &fid(id);
+        let workflow_id = &fid(workflow_id);
         json!({
             "id": id,
             "name": name,
@@ -750,7 +768,7 @@ mod tests {
             "persistence_options": null,
             "step_order": step_order,
             "workflow_id": workflow_id,
-            "project_id": "test-project",
+            "project_id": fid("test-project"),
             "inserted_at": null,
             "updated_at": null,
             "transitions": []
@@ -765,7 +783,7 @@ mod tests {
         let config = json!({
             "version": 1,
             "script": "#{ name: execution.previous_output.name, total: execution.previous_output.quantity * execution.previous_output.unit_price }",
-            "context": {"task": {"id":"task1"}, "execution": {"previous_output":{"name":"example","quantity":3,"unit_price":12}}, "inputs": {}, "steps": {}, "workflow": {}, "artifacts": {}},
+            "context": {"task": {"id":fid("task1")}, "execution": {"previous_output":{"name":"example","quantity":3,"unit_price":12}}, "inputs": {}, "steps": {}, "workflow": {}, "artifacts": {}},
             "output_schema": {"type": "object", "properties": {"total": {"type": "number"}}}
         });
         let mut definition = config.clone();
@@ -783,9 +801,9 @@ mod tests {
             let variables = if field == "create_workflow_step" {
                 json!({"name": "Transform"})
             } else if field == "workflow_step" {
-                json!({"id": "step-execute"})
+                json!({"id": fid("step-execute")})
             } else {
-                json!({"id": "step-execute", "name": "Updated"})
+                json!({"id": fid("step-execute"), "name": "Updated"})
             };
             let mutation = match field {
                 "create_workflow_step" => CREATE_EXECUTE_STEP.to_string(),
@@ -800,15 +818,18 @@ mod tests {
                 .await;
         }
         let service = create_wiremock_service(&server.uri());
-        let step = Step::new("Transform", "wf-1")
-            .with_step_type(StepType::Execute)
+        let step = Step::new("Transform", Id::fixture("wf-1"))
             .with_harness(StepHarness::Codex)
-            .with_config(StepConfig::from_value(&StepType::Execute, config.clone()).unwrap());
+            .with_config(
+                StepConfig::from_value(&StepType::Execute, config.clone())
+                    .unwrap()
+                    .unwrap(),
+            );
         let created = service.create_step(&step).await.unwrap();
-        assert_eq!(created.step_type, StepType::Execute);
+        assert_eq!(created.step_type(), StepType::Execute);
         assert_eq!(created.harness, None);
         assert_eq!(
-            serde_json::to_value(created.config.as_ref().unwrap()).unwrap(),
+            serde_json::to_value(created.config().as_ref().unwrap()).unwrap(),
             config
         );
         assert_eq!(
@@ -817,11 +838,18 @@ mod tests {
         );
         assert_eq!(created.prompt(), None);
         assert_eq!(created.agent_config(), None);
-        let read = service.get_step("step-execute").await.unwrap().unwrap();
-        assert_eq!(read.config, created.config);
+        let read = service
+            .get_step(Id::fixture("step-execute"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(read.config(), created.config());
         assert_eq!(
-            service.update_step("step-execute", &patch).await.unwrap(),
-            "wf-1"
+            service
+                .update_step(Id::fixture("step-execute"), &patch)
+                .await
+                .unwrap(),
+            Id::fixture("wf-1")
         );
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 3);
@@ -859,22 +887,17 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_creation_rejects_missing_or_invalid_config_before_http() {
+    async fn execute_creation_rejects_invalid_config_before_http() {
         let server = MockServer::start().await;
         let service = create_wiremock_service(&server.uri());
-        let mut step = Step::new("Transform", "wf-1").with_step_type(StepType::Execute);
-        let error = service.create_step(&step).await.unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("execute requires version, script, and output_schema")
-        );
-        step.config = Some(StepConfig::Execute(vertebrae_core::ExecuteConfig {
-            version: 2,
-            script: "task.id".into(),
-            context: None,
-            output_schema: json!({}),
-        }));
+        let step = Step::new("Transform", Id::fixture("wf-1")).with_config(StepConfig::Execute(
+            vertebrae_core::ExecuteConfig {
+                version: 2,
+                script: "task.id".into(),
+                context: None,
+                output_schema: json!({}),
+            },
+        ));
         let error = service.create_step(&step).await.unwrap_err();
         assert!(error.to_string().contains("execute requires version 1"));
         assert_eq!(server.received_requests().await.unwrap().len(), 0);
@@ -886,7 +909,7 @@ mod tests {
             None,
             Some(serde_json::Value::Null),
             Some(
-                json!({"task":{"id":"task1"}, "execution":{}, "inputs":{}, "steps":{}, "workflow":{}, "artifacts":{}}),
+                json!({"task":{"id":fid("task1")}, "execution":{}, "inputs":{}, "steps":{}, "workflow":{}, "artifacts":{}}),
             ),
         ] {
             let mut config =
@@ -895,7 +918,7 @@ mod tests {
                 config["context"] = context.clone();
             }
             let step = decode_step(step_response(Some("execute"), config)).unwrap();
-            assert_eq!(step.step_type, StepType::Execute);
+            assert_eq!(step.step_type(), StepType::Execute);
             assert_eq!(
                 step.execute().unwrap().context.as_ref(),
                 context.as_ref().filter(|value| !value.is_null())
@@ -933,12 +956,12 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = Step::new("Review", "wf-1");
+        let step = Step::new("Review", Id::fixture("wf-1"));
         let result = service.create_step(&step).await.unwrap();
 
-        assert_eq!(result.id, Some("step-new".to_string()));
+        assert_eq!(result.id, Some(Id::fixture("step-new")));
         assert_eq!(result.name, "Review");
-        assert_eq!(result.workflow_id, "wf-1");
+        assert_eq!(result.workflow_id, Id::fixture("wf-1"));
         assert_eq!(result.harness, None);
         let requests = server.received_requests().await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
@@ -946,22 +969,6 @@ mod tests {
         let operation = body["query"].as_str().unwrap();
         assert!(operation.contains("$harness: String!"));
         assert!(operation.contains("harness: $harness"));
-    }
-
-    #[tokio::test]
-    async fn test_create_step_rejects_config_fields_the_type_does_not_declare() {
-        let service = create_wiremock_service("http://localhost:4000");
-        let mut step = Step::new("Route", "wf-1").with_step_type(StepType::Route);
-        step.config = Some(StepConfig::LlmInference(Box::default()));
-
-        let error = service.create_step(&step).await.unwrap_err();
-
-        assert!(
-            error
-                .to_string()
-                .contains("is not supported for route steps"),
-            "{error}"
-        );
     }
 
     #[tokio::test]
@@ -977,7 +984,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = Step::new("Review", "wf-1")
+        let step = Step::new("Review", Id::fixture("wf-1"))
             .with_prompt("Review it")
             .with_skills(vec!["review".to_string()]);
         service.create_step(&step).await.unwrap();
@@ -1021,7 +1028,7 @@ mod tests {
                 .await;
 
             let service = create_wiremock_service(&server.uri());
-            let step = Step::new("Review", "wf-1").with_harness(harness);
+            let step = Step::new("Review", Id::fixture("wf-1")).with_harness(harness);
             let created = service.create_step(&step).await.unwrap();
             assert_eq!(created.harness, Some(harness));
 
@@ -1052,7 +1059,10 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         service
-            .update_step("step-1", &StepUpdate::new().with_name("Changed"))
+            .update_step(
+                Id::fixture("step-1"),
+                &StepUpdate::new().with_name("Changed"),
+            )
             .await
             .unwrap();
         for harness in [
@@ -1062,7 +1072,10 @@ mod tests {
             StepHarness::Acp,
         ] {
             service
-                .update_step("step-1", &StepUpdate::new().with_harness(harness))
+                .update_step(
+                    Id::fixture("step-1"),
+                    &StepUpdate::new().with_harness(harness),
+                )
                 .await
                 .unwrap();
         }
@@ -1118,15 +1131,15 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = Step::new("Classify", "wf-1")
-            .with_step_type(StepType::StructuredInference)
-            .with_config(
-                StepConfig::from_value(&StepType::StructuredInference, config.clone()).unwrap(),
-            );
+        let step = Step::new("Classify", Id::fixture("wf-1")).with_config(
+            StepConfig::from_value(&StepType::StructuredInference, config.clone())
+                .unwrap()
+                .unwrap(),
+        );
         let created = service.create_step(&step).await.unwrap();
 
-        assert_eq!(created.step_type, StepType::StructuredInference);
-        assert_eq!(created.config, step.config);
+        assert_eq!(created.step_type(), StepType::StructuredInference);
+        assert_eq!(created.config(), step.config());
         let requests = server.received_requests().await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert_eq!(body["variables"]["step_type"], "structured_inference");
@@ -1151,10 +1164,11 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = Step::new("Done", "wf-1").with_step_type(StepType::Finish);
+        let step =
+            Step::new("Done", Id::fixture("wf-1")).with_kind(vertebrae_core::StepKind::Finish);
         let created = service.create_step(&step).await.unwrap();
 
-        assert_eq!(created.config, None);
+        assert_eq!(created.config(), None);
         let requests = server.received_requests().await.unwrap();
         let body: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
         assert_eq!(body["variables"]["step_type"], "finish");
@@ -1180,7 +1194,8 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let options = json!({"artifact": {"logical_name": "step_result"}});
-        let step = Step::new("Review", "wf-1").with_persistence_options(options.clone());
+        let step =
+            Step::new("Review", Id::fixture("wf-1")).with_persistence_options(options.clone());
         let result = service.create_step(&step).await.unwrap();
 
         assert_eq!(result.persistence_options, Some(options));
@@ -1198,7 +1213,7 @@ mod tests {
         let route_config = json!({
             "version": 1,
             "rules": [{
-                "id": "future-rule",
+                "id": fid("future-rule"),
                 "when": {"ref": "task.level", "op": "eq", "value": "task"},
                 "future": ["keep", 3, false, null]
             }]
@@ -1214,8 +1229,8 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = Step::new("Route", "wf-1")
-            .with_step_type(StepType::Route)
+        let step = Step::new("Route", Id::fixture("wf-1"))
+            .with_kind(vertebrae_core::StepKind::default_for(&StepType::Route).unwrap())
             .with_route_config(route_config.clone());
         service.create_step(&step).await.unwrap();
 
@@ -1235,32 +1250,32 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(graphql_response(
                 "workflow_step",
                 json!({
-                    "id": "step-1",
+                    "id": fid("step-1"),
                     "name": "Implement",
                     "goal": "Write the code",
                     "step_type": "llm_inference",
                     "config": {"version": 1, "agents": ["claude"]},
                     "step_order": 1,
-                    "workflow_id": "wf-1",
-                    "project_id": "test-project",
+                    "workflow_id": fid("wf-1"),
+                    "project_id": fid("test-project"),
                     "inserted_at": "2024-01-01T00:00:00Z",
                     "updated_at": null,
-                    "transitions": [{"id": "t-1", "to_step_id": "step-2", "label": "next"}]
+                    "transitions": [{"id": fid("t-1"), "to_step_id": fid("step-2"), "label": "next"}]
                 }),
             )))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.get_step("step-1").await.unwrap();
+        let result = service.get_step(Id::fixture("step-1")).await.unwrap();
 
         assert!(result.is_some());
         let step = result.unwrap();
-        assert_eq!(step.id, Some("step-1".to_string()));
+        assert_eq!(step.id, Some(Id::fixture("step-1")));
         assert_eq!(step.name, "Implement");
         assert_eq!(step.goal.as_deref(), Some("Write the code"));
         assert_eq!(step.agents(), ["claude"]);
-        assert_eq!(step.transitions_to, vec!["step-2"]);
+        assert_eq!(step.transitions_to, vec![Id::fixture("step-2")]);
     }
 
     #[tokio::test]
@@ -1280,9 +1295,13 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = service.get_step("step-1").await.unwrap().unwrap();
+        let step = service
+            .get_step(Id::fixture("step-1"))
+            .await
+            .unwrap()
+            .unwrap();
 
-        assert_eq!(step.step_type, StepType::HumanInput);
+        assert_eq!(step.step_type(), StepType::HumanInput);
     }
 
     #[tokio::test]
@@ -1302,9 +1321,13 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = service.get_step("step-1").await.unwrap().unwrap();
+        let step = service
+            .get_step(Id::fixture("step-1"))
+            .await
+            .unwrap()
+            .unwrap();
 
-        assert_eq!(step.step_type, StepType::Finish);
+        assert_eq!(step.step_type(), StepType::Finish);
     }
 
     #[tokio::test]
@@ -1314,8 +1337,8 @@ mod tests {
         let mut response = make_step_response("step-1", "Stop", "wf-1", 0);
         response["step_type"] = json!("stop");
         response["transitions"] = json!([{
-            "id": "t-1",
-            "to_step_id": "step-next",
+            "id": fid("t-1"),
+            "to_step_id": fid("step-next"),
             "label": "continue"
         }]);
 
@@ -1329,16 +1352,20 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = service.get_step("step-1").await.unwrap().unwrap();
+        let step = service
+            .get_step(Id::fixture("step-1"))
+            .await
+            .unwrap()
+            .unwrap();
 
-        assert_eq!(step.step_type, StepType::Stop);
-        assert_eq!(step.transitions_to, vec!["step-next"]);
+        assert_eq!(step.step_type(), StepType::Stop);
+        assert_eq!(step.transitions_to, vec![Id::fixture("step-next")]);
     }
 
     #[tokio::test]
     async fn test_create_stop_step_requires_exactly_one_transition() {
         let service = create_wiremock_service("http://localhost:4000");
-        let step = Step::new("Stop", "wf-1").with_step_type(StepType::Stop);
+        let step = Step::new("Stop", Id::fixture("wf-1")).with_kind(vertebrae_core::StepKind::Stop);
 
         let error = service.create_step(&step).await.unwrap_err();
 
@@ -1366,13 +1393,17 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = service.get_step("step-1").await.unwrap().unwrap();
+        let step = service
+            .get_step(Id::fixture("step-1"))
+            .await
+            .unwrap()
+            .unwrap();
 
         assert_eq!(
-            step.step_type,
+            step.step_type(),
             StepType::Unsupported("manual_gate".to_string())
         );
-        assert_eq!(step.config, None);
+        assert_eq!(step.config(), None);
     }
 
     #[tokio::test]
@@ -1389,7 +1420,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.get_step("nonexistent").await.unwrap();
+        let result = service.get_step(Id::fixture("nonexistent")).await.unwrap();
 
         assert!(result.is_none());
     }
@@ -1415,7 +1446,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.get_step("step-1").await;
+        let result = service.get_step(Id::fixture("step-1")).await;
 
         let error = result.unwrap_err();
         let message = error.to_string();
@@ -1443,7 +1474,10 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let steps = service.list_steps_for_workflow("wf-1").await.unwrap();
+        let steps = service
+            .list_steps_for_workflow(Id::fixture("wf-1"))
+            .await
+            .unwrap();
 
         assert_eq!(steps.len(), 3);
         assert_eq!(steps[0].name, "Backlog");
@@ -1466,9 +1500,9 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let updates = StepUpdate::new().with_name("Updated");
-        let result = service.update_step("step-1", &updates).await;
+        let result = service.update_step(Id::fixture("step-1"), &updates).await;
 
-        assert_eq!(result.unwrap(), "wf-1");
+        assert_eq!(result.unwrap(), Id::fixture("wf-1"));
     }
 
     #[tokio::test]
@@ -1486,7 +1520,10 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         service
-            .update_step("step-1", &StepUpdate::new().with_name("Updated"))
+            .update_step(
+                Id::fixture("step-1"),
+                &StepUpdate::new().with_name("Updated"),
+            )
             .await
             .unwrap();
 
@@ -1516,7 +1553,10 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let error = service
-            .update_step("step-1", &StepUpdate::new().with_prompt("new prompt"))
+            .update_step(
+                Id::fixture("step-1"),
+                &StepUpdate::new().with_prompt("new prompt"),
+            )
             .await
             .unwrap_err();
 
@@ -1546,13 +1586,16 @@ mod tests {
         let options = json!({"artifact": {"logical_name": "step_result"}});
         service
             .update_step(
-                "step-1",
+                Id::fixture("step-1"),
                 &StepUpdate::new().with_persistence_options(Some(options)),
             )
             .await
             .unwrap();
         service
-            .update_step("step-1", &StepUpdate::new().with_persistence_options(None))
+            .update_step(
+                Id::fixture("step-1"),
+                &StepUpdate::new().with_persistence_options(None),
+            )
             .await
             .unwrap();
 
@@ -1586,14 +1629,14 @@ mod tests {
         let service = create_wiremock_service(&server.uri());
         service
             .update_step(
-                "step-1",
+                Id::fixture("step-1"),
                 &StepUpdate::new().with_route_config(Some(route_config.clone())),
             )
             .await
             .unwrap();
         service
             .update_step(
-                "step-1",
+                Id::fixture("step-1"),
                 &StepUpdate::new().clear_prompt().with_output_schema(None),
             )
             .await
@@ -1628,8 +1671,11 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let updates = StepUpdate::new().with_transitions_to(vec!["step-next".to_string()]);
-        service.update_step("step-1", &updates).await.unwrap();
+        let updates = StepUpdate::new().with_transitions_to(vec![Id::fixture("step-next")]);
+        service
+            .update_step(Id::fixture("step-1"), &updates)
+            .await
+            .unwrap();
 
         let requests = server.received_requests().await.unwrap();
         assert_eq!(
@@ -1640,7 +1686,7 @@ mod tests {
         let sync_body: serde_json::Value = serde_json::from_slice(&requests[2].body).unwrap();
         assert_eq!(
             sync_body["variables"]["transitions"],
-            json!([{ "to_step_id": "step-next" }])
+            json!([{ "to_step_id": fid("step-next") }])
         );
     }
 
@@ -1654,10 +1700,10 @@ mod tests {
     async fn test_update_step_keeps_kept_transition_labels_and_sessions() {
         let server = MockServer::start().await;
         let current = step_with_transitions(json!([
-            {"id": "t-1", "to_step_id": "step-a", "label": "draft",
+            {"id": fid("t-1"), "to_step_id": fid("step-a"), "label": "draft",
              "session": {"mode": "resume"}},
-            {"id": "t-2", "to_step_id": "step-b", "label": null,
-             "session": {"mode": "fork", "step_id": "step-1"}}
+            {"id": fid("t-2"), "to_step_id": fid("step-b"), "label": null,
+             "session": {"mode": "fork", "step_id": fid("step-1")}}
         ]));
         Mock::given(method("POST"))
             .and(path("/graphql"))
@@ -1674,28 +1720,31 @@ mod tests {
         let service = create_wiremock_service(&server.uri());
         let updates = StepUpdate::new()
             .with_transitions_to(vec![
-                "step-a".to_string(),
-                "step-b".to_string(),
-                "step-c".to_string(),
+                Id::fixture("step-a"),
+                Id::fixture("step-b"),
+                Id::fixture("step-c"),
             ])
-            .with_transition_session("step-b", None)
+            .with_transition_session(Id::fixture("step-b"), None)
             .with_transition_session(
-                "step-c",
+                Id::fixture("step-c"),
                 Some(SessionDirective {
                     mode: vertebrae_core::SessionMode::Resume,
-                    step_id: Some("step-1".to_string()),
+                    step_id: Some(Id::fixture("step-1")),
                 }),
             );
-        service.update_step("step-1", &updates).await.unwrap();
+        service
+            .update_step(Id::fixture("step-1"), &updates)
+            .await
+            .unwrap();
 
         let requests = server.received_requests().await.unwrap();
         let sync_body: serde_json::Value = serde_json::from_slice(&requests[2].body).unwrap();
         assert_eq!(
             sync_body["variables"]["transitions"],
             json!([
-                {"to_step_id": "step-a", "label": "draft", "session": r#"{"mode":"resume"}"#},
-                {"to_step_id": "step-b"},
-                {"to_step_id": "step-c", "session": r#"{"mode":"resume","step_id":"step-1"}"#}
+                {"to_step_id": fid("step-a"), "label": "draft", "session": r#"{"mode":"resume"}"#},
+                {"to_step_id": fid("step-b")},
+                {"to_step_id": fid("step-c"), "session": r#"{"mode":"resume","step_id":"bb43d354-33ac-52df-ba85-5c041db5603b"}"#}
             ])
         );
     }
@@ -1708,7 +1757,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(graphql_response(
                 "workflow_step",
                 step_with_transitions(json!([
-                    {"id": "t-1", "to_step_id": "step-a", "label": null}
+                    {"id": fid("t-1"), "to_step_id": fid("step-a"), "label": null}
                 ])),
             )))
             .mount(&server)
@@ -1716,15 +1765,18 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let updates = StepUpdate::new().with_transition_session(
-            "step-z",
+            Id::fixture("step-z"),
             Some(SessionDirective {
                 mode: vertebrae_core::SessionMode::Resume,
                 step_id: None,
             }),
         );
-        let error = service.update_step("step-1", &updates).await.unwrap_err();
+        let error = service
+            .update_step(Id::fixture("step-1"), &updates)
+            .await
+            .unwrap_err();
 
-        assert!(error.to_string().contains("step-z"), "{error}");
+        assert!(error.to_string().contains(&fid("step-z")), "{error}");
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 1, "only the current transitions are read");
     }
@@ -1738,9 +1790,9 @@ mod tests {
                 "data": {
                     "create_workflow_step": make_step_response("step-1", "Draft", "wf-1", 0),
                     "sync_step_transitions": step_with_transitions(json!([
-                        {"id": "t-1", "to_step_id": "step-a", "label": null,
+                        {"id": fid("t-1"), "to_step_id": fid("step-a"), "label": null,
                          "session": {"mode": "resume"}},
-                        {"id": "t-2", "to_step_id": "step-b", "label": null, "session": null}
+                        {"id": fid("t-2"), "to_step_id": fid("step-b"), "label": null, "session": null}
                     ]))
                 }
             })))
@@ -1748,11 +1800,11 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = Step::new("Draft", "wf-1")
+        let step = Step::new("Draft", Id::fixture("wf-1"))
             .with_harness(StepHarness::Claude)
-            .with_transitions_to(vec!["step-a".to_string(), "step-b".to_string()])
+            .with_transitions_to(vec![Id::fixture("step-a"), Id::fixture("step-b")])
             .with_transition_session(
-                "step-a",
+                Id::fixture("step-a"),
                 SessionDirective {
                     mode: vertebrae_core::SessionMode::Resume,
                     step_id: None,
@@ -1765,13 +1817,13 @@ mod tests {
         assert_eq!(
             sync_body["variables"]["transitions"],
             json!([
-                {"to_step_id": "step-a", "session": r#"{"mode":"resume"}"#},
-                {"to_step_id": "step-b"}
+                {"to_step_id": fid("step-a"), "session": r#"{"mode":"resume"}"#},
+                {"to_step_id": fid("step-b")}
             ])
         );
         assert_eq!(created.transition_sessions.len(), 1);
         assert_eq!(
-            created.transition_sessions["step-a"].mode,
+            created.transition_sessions[&Id::fixture("step-a")].mode,
             vertebrae_core::SessionMode::Resume
         );
     }
@@ -1779,8 +1831,8 @@ mod tests {
     #[tokio::test]
     async fn test_create_step_rejects_session_without_transition() {
         let service = create_wiremock_service("http://localhost:4000");
-        let step = Step::new("Draft", "wf-1").with_transition_session(
-            "step-a",
+        let step = Step::new("Draft", Id::fixture("wf-1")).with_transition_session(
+            Id::fixture("step-a"),
             SessionDirective {
                 mode: vertebrae_core::SessionMode::Resume,
                 step_id: None,
@@ -1789,7 +1841,7 @@ mod tests {
 
         let error = service.create_step(&step).await.unwrap_err();
 
-        assert!(error.to_string().contains("step-a"), "{error}");
+        assert!(error.to_string().contains(&fid("step-a")), "{error}");
     }
 
     #[tokio::test]
@@ -1800,14 +1852,14 @@ mod tests {
             .and(path("/graphql"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
-                    "delete_workflow_step": {"id": "step-1"}
+                    "delete_workflow_step": {"id": fid("step-1")}
                 }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.delete_step("step-1").await;
+        let result = service.delete_step(Id::fixture("step-1")).await;
 
         assert!(result.is_ok());
     }
@@ -1830,7 +1882,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.get_initial_step("wf-1").await.unwrap();
+        let result = service.get_initial_step(Id::fixture("wf-1")).await.unwrap();
 
         assert!(result.is_some());
         let step = result.unwrap();
@@ -1848,16 +1900,16 @@ mod tests {
                 "workflow_steps",
                 json!([
                     {
-                        "id": "step-1", "name": "Backlog", "goal": null,
+                        "id": fid("step-1"), "name": "Backlog", "goal": null,
                         "step_type": "llm_inference", "config": {"version": 1},
-                        "step_order": 0, "workflow_id": "wf-1",
-                        "project_id": "test-project",
+                        "step_order": 0, "workflow_id": fid("wf-1"),
+                        "project_id": fid("test-project"),
                         "inserted_at": null, "updated_at": null, "transitions": []
                     },
                     {
-                        "id": "step-2", "name": "Done", "goal": null,
-                        "step_type": "finish", "config": null, "step_order": 1, "workflow_id": "wf-1",
-                        "project_id": "test-project",
+                        "id": fid("step-2"), "name": "Done", "goal": null,
+                        "step_type": "finish", "config": null, "step_order": 1, "workflow_id": fid("wf-1"),
+                        "project_id": fid("test-project"),
                         "inserted_at": null, "updated_at": null, "transitions": []
                     }
                 ]),
@@ -1866,7 +1918,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let final_steps = service.get_finish_steps("wf-1").await.unwrap();
+        let final_steps = service.get_finish_steps(Id::fixture("wf-1")).await.unwrap();
 
         assert_eq!(final_steps.len(), 1);
         assert_eq!(final_steps[0].name, "Done");
@@ -1886,7 +1938,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let exists = service.step_exists("step-1").await.unwrap();
+        let exists = service.step_exists(Id::fixture("step-1")).await.unwrap();
 
         assert!(exists);
     }
@@ -1905,7 +1957,10 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let exists = service.step_exists("nonexistent").await.unwrap();
+        let exists = service
+            .step_exists(Id::fixture("nonexistent"))
+            .await
+            .unwrap();
 
         assert!(!exists);
     }
@@ -1928,11 +1983,11 @@ mod tests {
                 "workflows",
                 json!([
                     {
-                        "id": "wf-1", "name": "Dev",
+                        "id": fid("wf-1"), "name": "Dev",
                         "description": null,
                         "is_default": false, "display_order": 0,
                         "metadata": null, "initial_step_id": null,
-                        "project_id": "test-project",
+                        "project_id": fid("test-project"),
                         "inserted_at": null, "updated_at": null,
                         "transitions": []
                     }
@@ -1976,13 +2031,13 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let step = Step::new("Review", "wf-1");
+        let step = Step::new("Review", Id::fixture("wf-1"));
         // The caller-provided ID "my-custom-id" is ignored; backend generates its own
         let result = service
-            .create_step_with_id("my-custom-id", &step)
+            .create_step_with_id(Id::fixture("my-custom-id"), &step)
             .await
             .unwrap();
 
-        assert_eq!(result.id, Some("step-backend-id".to_string()));
+        assert_eq!(result.id, Some(Id::fixture("step-backend-id")));
     }
 }

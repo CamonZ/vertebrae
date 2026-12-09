@@ -22,7 +22,11 @@ pub async fn list_steps_for_workflow(
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
 
-    match service.steps().list_steps_for_workflow(&workflow_id).await {
+    match service
+        .steps()
+        .list_steps_for_workflow(crate::commands::parse_id(&workflow_id)?)
+        .await
+    {
         Ok(steps) => {
             log::info!("list_steps_for_workflow returned {} steps", steps.len());
             Ok(steps)
@@ -47,7 +51,11 @@ pub async fn get_step(
     log::info!("get_step called for step: {}", step_id);
     let service = state.read_services(scope.as_ref()).await?;
 
-    match service.steps().get_step(&step_id).await {
+    match service
+        .steps()
+        .get_step(crate::commands::parse_id(&step_id)?)
+        .await
+    {
         Ok(step) => {
             log::info!("get_step returned: {:?}", step.is_some());
             Ok(step)
@@ -108,10 +116,10 @@ pub async fn update_step(
         options.goal,
         options.config,
     );
-    let step_id = options.step_id.clone();
+    let step_id = options.step_id;
     let service = state.read_services(Some(&scope)).await?;
 
-    update_step_inner(&service, &step_id, options.into()).await?;
+    update_step_inner(&service, step_id, options.into()).await?;
     Ok(())
 }
 
@@ -119,12 +127,12 @@ pub async fn update_step(
 /// Returns the step's workflow_id for event emission.
 pub(crate) async fn update_step_inner(
     service: &VertebraeServices,
-    step_id: &str,
+    step_id: vertebrae_core::StepId,
     update: vertebrae_core::StepUpdate,
 ) -> Result<String, CommandError> {
     let workflow_id = service.steps().update_step(step_id, &update).await?;
     log::info!("update_step succeeded for step: {}", step_id);
-    Ok(workflow_id)
+    Ok(workflow_id.to_string())
 }
 
 /// Delete a step
@@ -151,15 +159,21 @@ pub(crate) async fn delete_step_inner(
     step_id: &str,
 ) -> Result<String, CommandError> {
     // Verify step exists and capture workflow_id before deletion
-    let existing = service.steps().get_step(step_id).await?;
+    let existing = service
+        .steps()
+        .get_step(crate::commands::parse_id(step_id)?)
+        .await?;
     let step = existing.ok_or_else(|| CommandError {
         message: format!("Step not found: {}", step_id),
     })?;
-    let workflow_id = step.workflow_id.clone();
+    let workflow_id = step.workflow_id;
 
-    service.steps().delete_step(step_id).await?;
+    service
+        .steps()
+        .delete_step(crate::commands::parse_id(step_id)?)
+        .await?;
     log::info!("delete_step succeeded for step: {}", step_id);
-    Ok(workflow_id)
+    Ok(workflow_id.to_string())
 }
 
 #[cfg(test)]
@@ -177,7 +191,7 @@ mod tests {
     async fn list_steps_for_workflow_empty() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let steps = list_steps_for_workflow(state, "wf-id".to_string())
+        let steps = list_steps_for_workflow(state, vertebrae_core::fixture_id("wf-id"))
             .await
             .unwrap();
         assert!(steps.is_empty());
@@ -190,7 +204,7 @@ mod tests {
         let step = create_step(
             state.clone(),
             crate::types::CreateStepOptions {
-                workflow_id: "wf-1".to_string(),
+                workflow_id: vertebrae_core::WorkflowId::fixture("wf-1"),
                 name: "Review".to_string(),
                 goal: Some("Review the code".to_string()),
                 order: 0,
@@ -213,7 +227,7 @@ mod tests {
         .unwrap();
         assert_eq!(step.name, "Review");
         assert!(step.id.is_some());
-        let Some(vertebrae_core::StepConfig::LlmInference(config)) = &step.config else {
+        let Some(vertebrae_core::StepConfig::LlmInference(config)) = step.config() else {
             panic!("expected llm_inference config");
         };
         assert_eq!(config.prompt.as_deref(), Some("Review the code carefully"));
@@ -223,7 +237,7 @@ mod tests {
             Some(serde_json::json!({ "artifact": { "logical_name": "review-result" } }))
         );
 
-        let fetched = get_step(state, step.id.clone().unwrap(), None)
+        let fetched = get_step(state, step.id.unwrap().to_string(), None)
             .await
             .unwrap();
         assert!(fetched.is_some());
@@ -238,7 +252,7 @@ mod tests {
         let result = create_step(
             state,
             crate::types::CreateStepOptions {
-                workflow_id: "wf-route".to_string(),
+                workflow_id: vertebrae_core::WorkflowId::fixture("wf-route"),
                 name: "Router".to_string(),
                 goal: None,
                 order: 0,
@@ -267,7 +281,7 @@ mod tests {
         let step = create_step(
             state,
             crate::types::CreateStepOptions {
-                workflow_id: "wf-finish".to_string(),
+                workflow_id: vertebrae_core::WorkflowId::fixture("wf-finish"),
                 name: "Finish".to_string(),
                 goal: None,
                 order: 0,
@@ -282,7 +296,7 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(step.step_type, vertebrae_core::StepType::Finish);
+        assert_eq!(step.step_type(), vertebrae_core::StepType::Finish);
         assert!(step.transitions_to.is_empty());
     }
 
@@ -293,11 +307,11 @@ mod tests {
         let step = create_step(
             state,
             crate::types::CreateStepOptions {
-                workflow_id: "wf-stop".to_string(),
+                workflow_id: vertebrae_core::WorkflowId::fixture("wf-stop"),
                 name: "Pause run".to_string(),
                 goal: Some("Pause this TaskRun".to_string()),
                 order: 1,
-                transitions_to: vec!["next-step".to_string()],
+                transitions_to: vec![vertebrae_core::StepId::fixture("next-step")],
                 step_type: vertebrae_core::StepType::Stop,
                 harness: None,
                 config: None,
@@ -308,16 +322,19 @@ mod tests {
         .await
         .unwrap();
 
-        assert_eq!(step.step_type, vertebrae_core::StepType::Stop);
-        assert!(step.config.is_none());
-        assert_eq!(step.transitions_to, vec!["next-step"]);
+        assert_eq!(step.step_type(), vertebrae_core::StepType::Stop);
+        assert!(step.config().is_none());
+        assert_eq!(
+            step.transitions_to,
+            vec![vertebrae_core::Id::fixture("next-step")]
+        );
     }
 
     #[tokio::test]
     async fn get_step_nonexistent_returns_none() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let step = get_step(state, "nonexistent".to_string(), None)
+        let step = get_step(state, vertebrae_core::fixture_id("nonexistent"), None)
             .await
             .unwrap();
         assert!(step.is_none());
@@ -330,7 +347,7 @@ mod tests {
         create_step(
             state.clone(),
             crate::types::CreateStepOptions {
-                workflow_id: "wf-x".to_string(),
+                workflow_id: vertebrae_core::WorkflowId::fixture("wf-x"),
                 name: "Step1".to_string(),
                 goal: None,
                 order: 0,
@@ -347,7 +364,7 @@ mod tests {
         create_step(
             state.clone(),
             crate::types::CreateStepOptions {
-                workflow_id: "wf-x".to_string(),
+                workflow_id: vertebrae_core::WorkflowId::fixture("wf-x"),
                 name: "Step2".to_string(),
                 goal: None,
                 order: 1,
@@ -361,7 +378,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let steps = list_steps_for_workflow(state, "wf-x".to_string())
+        let steps = list_steps_for_workflow(state, vertebrae_core::fixture_id("wf-x"))
             .await
             .unwrap();
         assert_eq!(steps.len(), 2);
@@ -374,23 +391,21 @@ mod tests {
     #[tokio::test]
     async fn update_step_inner_succeeds() {
         let services = mock_services();
-        let step = vertebrae_core::Step::new("Original", "wf-1".to_string());
+        let step = vertebrae_core::Step::new("Original", vertebrae_core::Id::fixture("wf-1"));
         let created = services.steps().create_step(&step).await.unwrap();
         let step_id = created.id.unwrap();
 
         let update = vertebrae_core::StepUpdate::new()
             .with_name("Updated")
             .with_goal("New goal");
-        let wf_id = update_step_inner(&services, &step_id, update)
-            .await
-            .unwrap();
-        assert_eq!(wf_id, "wf-1");
+        let wf_id = update_step_inner(&services, step_id, update).await.unwrap();
+        assert_eq!(wf_id, vertebrae_core::fixture_id("wf-1"));
     }
 
     #[tokio::test]
     async fn update_step_config_patch_keeps_unsent_fields() {
         let services = mock_services();
-        let step = vertebrae_core::Step::new("Implement", "wf-1".to_string())
+        let step = vertebrae_core::Step::new("Implement", vertebrae_core::Id::fixture("wf-1"))
             .with_prompt("first")
             .with_skills(vec!["rust".to_string()]);
         let created = services.steps().create_step(&step).await.unwrap();
@@ -398,18 +413,18 @@ mod tests {
 
         update_step_inner(
             &services,
-            &step_id,
+            step_id,
             vertebrae_core::StepUpdate::new().with_prompt("second"),
         )
         .await
         .unwrap();
-        let updated = services.steps().get_step(&step_id).await.unwrap().unwrap();
+        let updated = services.steps().get_step(step_id).await.unwrap().unwrap();
         assert_eq!(updated.prompt(), Some("second"));
         assert_eq!(updated.skills(), ["rust"]);
 
         let result = update_step_inner(
             &services,
-            &step_id,
+            step_id,
             vertebrae_core::StepUpdate::new().with_route_config(Some(serde_json::json!({}))),
         )
         .await;
@@ -422,13 +437,13 @@ mod tests {
     #[tokio::test]
     async fn update_step_inner_sets_and_clears_persistence_options() {
         let services = mock_services();
-        let step = vertebrae_core::Step::new("Persisted", "wf-1".to_string());
+        let step = vertebrae_core::Step::new("Persisted", vertebrae_core::Id::fixture("wf-1"));
         let created = services.steps().create_step(&step).await.unwrap();
         let step_id = created.id.unwrap();
 
         update_step_inner(
             &services,
-            &step_id,
+            step_id,
             vertebrae_core::StepUpdate::new().with_persistence_options(Some(
                 serde_json::json!({ "artifact": { "logical_name": "result" } }),
             )),
@@ -438,7 +453,7 @@ mod tests {
         assert_eq!(
             services
                 .steps()
-                .get_step(&step_id)
+                .get_step(step_id)
                 .await
                 .unwrap()
                 .unwrap()
@@ -448,14 +463,14 @@ mod tests {
 
         update_step_inner(
             &services,
-            &step_id,
+            step_id,
             vertebrae_core::StepUpdate::new().with_persistence_options(None),
         )
         .await
         .unwrap();
         assert!(services
             .steps()
-            .get_step(&step_id)
+            .get_step(step_id)
             .await
             .unwrap()
             .unwrap()
@@ -467,7 +482,12 @@ mod tests {
     async fn update_step_inner_nonexistent_returns_error() {
         let services = mock_services();
         let update = vertebrae_core::StepUpdate::new().with_name("Name");
-        let result = update_step_inner(&services, "nonexistent", update).await;
+        let result = update_step_inner(
+            &services,
+            vertebrae_core::StepId::fixture("nonexistent"),
+            update,
+        )
+        .await;
         assert!(result.is_err());
         assert!(result.unwrap_err().message.contains("Step not found"));
     }
@@ -475,21 +495,23 @@ mod tests {
     #[tokio::test]
     async fn delete_step_inner_succeeds() {
         let services = mock_services();
-        let step = vertebrae_core::Step::new("Doomed", "wf-1".to_string());
+        let step = vertebrae_core::Step::new("Doomed", vertebrae_core::Id::fixture("wf-1"));
         let created = services.steps().create_step(&step).await.unwrap();
         let step_id = created.id.unwrap();
 
-        let wf_id = delete_step_inner(&services, &step_id).await.unwrap();
-        assert_eq!(wf_id, "wf-1");
+        let wf_id = delete_step_inner(&services, &step_id.to_string())
+            .await
+            .unwrap();
+        assert_eq!(wf_id, vertebrae_core::fixture_id("wf-1"));
 
-        let fetched = services.steps().get_step(&step_id).await.unwrap();
+        let fetched = services.steps().get_step(step_id).await.unwrap();
         assert!(fetched.is_none());
     }
 
     #[tokio::test]
     async fn delete_step_inner_nonexistent_returns_error() {
         let services = mock_services();
-        let result = delete_step_inner(&services, "nonexistent").await;
+        let result = delete_step_inner(&services, &vertebrae_core::fixture_id("nonexistent")).await;
         assert!(result.is_err());
         assert!(result.unwrap_err().message.contains("Step not found"));
     }

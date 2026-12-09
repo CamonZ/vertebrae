@@ -174,7 +174,10 @@ impl ShowCommand {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
 
-        let bundle = services.tasks().get_task_show_bundle(&id).await?;
+        let bundle = services
+            .tasks()
+            .get_task_show_bundle(crate::commands::id(&id)?)
+            .await?;
 
         // Fetch the main task using service layer (includes blockers, dependents, children)
         let (task, parent, workflow, run_history) = if let Some(bundle) = bundle {
@@ -207,7 +210,7 @@ impl ShowCommand {
 
             let run_history: Vec<TaskRunSummary> = services
                 .executions()
-                .task_runs(&id)
+                .task_runs(crate::commands::id(&id)?)
                 .await?
                 .iter()
                 .map(TaskRunSummary::from)
@@ -335,7 +338,7 @@ impl ShowCommand {
         id: &str,
     ) -> Result<TaskRow, ServiceError> {
         // Use service method to get the task
-        let task = services.tasks().get_task(id).await?;
+        let task = services.tasks().get_task(crate::commands::id(id)?).await?;
 
         // Convert Task to TaskRow for display
         Ok(task_to_row(task))
@@ -352,7 +355,10 @@ impl ShowCommand {
             None => return Ok(None),
         };
 
-        let task = services.tasks().get_task_summary(parent_id).await?;
+        let task = services
+            .tasks()
+            .get_task_summary(crate::commands::id(parent_id)?)
+            .await?;
 
         Ok(Some(TaskSummary {
             parent_id: None,
@@ -374,7 +380,10 @@ impl ShowCommand {
 
         // Fetch the workflow info from the service
         let info = service
-            .get_workflow_info(workflow_id, current_step_id)
+            .get_workflow_info(
+                crate::commands::id(workflow_id)?,
+                current_step_id.map(crate::commands::id).transpose()?,
+            )
             .await?;
         Ok(Some(info))
     }
@@ -396,7 +405,7 @@ fn incomplete_blocker_summaries(blockers: &[vertebrae_core::Task]) -> Vec<TaskSu
 /// Convert a core Task to the local display row shape.
 fn task_to_row(task: vertebrae_core::Task) -> TaskRow {
     TaskRow {
-        id: task.id,
+        id: task.id.to_string(),
         title: task.title,
         description: task.description,
         level: task.level.as_str().to_string(),
@@ -410,10 +419,10 @@ fn task_to_row(task: vertebrae_core::Task) -> TaskRow {
         archived: task.archived,
         worktree: task.worktree,
         rejection_reason: task.rejection_reason,
-        workflow_id: task.workflow_id,
-        current_step_id: task.current_step_id,
+        workflow_id: task.workflow_id.map(|id| id.to_string()),
+        current_step_id: task.current_step_id.map(|id| id.to_string()),
         run_controls: task.run_controls,
-        parent_id: task.parent_id,
+        parent_id: task.parent_id.map(|id| id.to_string()),
         sections: task
             .sections
             .into_iter()
@@ -798,9 +807,11 @@ mod tests {
     }
 
     fn blocker(id: &str, step_name: &str, completed: bool) -> vertebrae_core::Task {
-        let mut task =
-            vertebrae_core::Task::new(format!("Blocker {id}"), vertebrae_core::Level::Task);
-        task.id = id.to_string();
+        let mut task = vertebrae_core::Task::new(
+            vertebrae_core::Id::fixture(id),
+            format!("Blocker {id}"),
+            vertebrae_core::Level::Task,
+        );
         task.step_name = Some(step_name.to_string());
         if completed {
             task.completed_at = Some(chrono::Utc::now());
@@ -819,7 +830,13 @@ mod tests {
         let summaries = incomplete_blocker_summaries(&blockers);
 
         let ids: Vec<_> = summaries.into_iter().map(|summary| summary.id).collect();
-        assert_eq!(ids, vec!["open-done-step", "open-review"]);
+        assert_eq!(
+            ids,
+            vec![
+                vertebrae_core::fixture_id("open-done-step"),
+                vertebrae_core::fixture_id("open-review"),
+            ]
+        );
     }
 
     #[test]

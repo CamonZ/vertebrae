@@ -35,14 +35,14 @@ mod tests {
     #[test]
     fn test_project_response_complete() {
         let json = r#"{
-            "id": "proj-123",
+            "id": "6277c097-0137-5bfe-b28e-3f6d11c2d7f6",
             "name": "My Project",
             "slug": "my-project",
             "description": "A test project"
         }"#;
 
         let project: ProjectResponse = serde_json::from_str(json).unwrap();
-        assert_eq!(project.id, "proj-123");
+        assert_eq!(project.id, vertebrae_core::fixture_id("proj-123"));
         assert_eq!(project.name, "My Project");
         assert_eq!(project.slug, "my-project");
         assert_eq!(project.description.as_deref(), Some("A test project"));

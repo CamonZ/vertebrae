@@ -1,5 +1,6 @@
 //! Artifacts, attachment provenance and artifact inputs.
 
+use crate::id::{ArtifactId, ProjectId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -12,7 +13,7 @@ use serde::{Deserialize, Serialize};
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Artifact {
     /// Unique artifact identifier.
-    pub id: String,
+    pub id: ArtifactId,
 
     /// Project that owns the artifact when the operation establishes project scope.
     ///
@@ -20,7 +21,7 @@ pub struct Artifact {
     /// the owning project. In that case this is `None`; clients must not infer
     /// ownership from their active project configuration.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub project_id: Option<String>,
+    pub project_id: Option<ProjectId>,
 
     /// Artifact filename.
     pub filename: String,
@@ -85,14 +86,14 @@ where
 impl Artifact {
     /// Create an artifact value without persistence timestamps.
     pub fn new(
-        id: impl Into<String>,
-        project_id: impl Into<String>,
+        id: ArtifactId,
+        project_id: ProjectId,
         filename: impl Into<String>,
         body: impl Into<String>,
     ) -> Self {
         Self {
-            id: id.into(),
-            project_id: Some(project_id.into()),
+            id,
+            project_id: Some(project_id),
             filename: filename.into(),
             body: body.into(),
             logical_name: None,
@@ -408,10 +409,15 @@ mod tests {
 
     #[test]
     fn artifact_preserves_identity_and_content() {
-        let artifact = Artifact::new("artifact-1", "project-1", "notes.md", "hello");
+        let artifact = Artifact::new(
+            crate::Id::fixture("artifact-1"),
+            crate::Id::fixture("project-1"),
+            "notes.md",
+            "hello",
+        );
 
-        assert_eq!(artifact.id, "artifact-1");
-        assert_eq!(artifact.project_id.as_deref(), Some("project-1"));
+        assert_eq!(artifact.id, crate::Id::fixture("artifact-1"));
+        assert_eq!(artifact.project_id, Some(crate::Id::fixture("project-1")));
         assert_eq!(artifact.filename, "notes.md");
         assert_eq!(artifact.body, "hello");
         assert!(artifact.created_at.is_none());
@@ -421,8 +427,8 @@ mod tests {
     #[test]
     fn artifact_deserializes_sacrum_inserted_at_timestamp() {
         let artifact: Artifact = serde_json::from_value(serde_json::json!({
-            "id": "artifact-1",
-            "project_id": "project-1",
+            "id": crate::fixture_id("artifact-1"),
+            "project_id": crate::fixture_id("project-1"),
             "filename": "notes.md",
             "body": "hello",
             "inserted_at": "2026-07-29T12:00:00Z",

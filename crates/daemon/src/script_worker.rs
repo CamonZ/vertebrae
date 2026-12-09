@@ -21,7 +21,9 @@ use rhai::{Dynamic, Engine, EvalAltResult, Position, Scope};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use vertebrae_core::models::ExecuteConfig;
-use vertebrae_core::{ServiceError, ServiceResult, VertebraeServices};
+use vertebrae_core::{
+    ServiceError, ServiceResult, StepExecutionId, TaskId, TaskRunId, VertebraeServices,
+};
 
 use crate::actors::step_executor::{StepResult, step_result_for_schema_error};
 use crate::output_validator::{CompiledSchema, SchemaError};
@@ -62,8 +64,8 @@ pub struct ScriptScope {
     pub project_id: String,
     /// The step execution and task this attempt runs, recorded as write
     /// provenance.
-    pub execution_id: String,
-    pub task_id: String,
+    pub execution_id: StepExecutionId,
+    pub task_id: TaskId,
     pub services: Arc<VertebraeServices>,
     /// The task worktree, else the project root.
     pub working_dir: PathBuf,
@@ -79,7 +81,7 @@ pub struct HostContext {
     runtime: Handle,
     cancellation: watch::Receiver<bool>,
     scope: ScriptScope,
-    task_run_id: Arc<OnceLock<Option<String>>>,
+    task_run_id: Arc<OnceLock<Option<TaskRunId>>>,
     pub(crate) log: Arc<crate::script_host::log::ScriptLog>,
 }
 
@@ -88,18 +90,18 @@ impl HostContext {
         &self.scope.project_id
     }
 
-    pub fn execution_id(&self) -> &str {
-        &self.scope.execution_id
+    pub fn execution_id(&self) -> StepExecutionId {
+        self.scope.execution_id
     }
 
-    pub fn task_id(&self) -> &str {
-        &self.scope.task_id
+    pub fn task_id(&self) -> TaskId {
+        self.scope.task_id
     }
 
     /// The execution's TaskRun, once a host function has read it. Sacrum's
     /// dispatch does not carry it, so the first writer that needs it reads the
     /// execution and stores it here for the rest of the attempt.
-    pub fn task_run_id(&self) -> &OnceLock<Option<String>> {
+    pub fn task_run_id(&self) -> &OnceLock<Option<TaskRunId>> {
         &self.task_run_id
     }
 
@@ -390,7 +392,7 @@ impl ScriptWorker {
                     runtime: Handle::current(),
                     cancellation: cancel_rx,
                     log: Arc::new(crate::script_host::log::ScriptLog::new(
-                        &scope.execution_id,
+                        &scope.execution_id.to_string(),
                         scope.services.executions_arc(),
                     )),
                     scope,
@@ -632,8 +634,8 @@ pub(crate) mod test_support {
         use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
         ScriptScope {
             project_id: "script-project".into(),
-            execution_id: "script-execution".into(),
-            task_id: "script-task".into(),
+            execution_id: vertebrae_core::Id::fixture("script-execution"),
+            task_id: vertebrae_core::Id::fixture("script-task"),
             services: Arc::new(vertebrae_sacrum_client::from_sacrum(Arc::new(
                 GraphqlClient::new(SacrumConfig::new(
                     "http://127.0.0.1:9".into(),

@@ -414,7 +414,9 @@ async fn validate_gate_binding(
 ) -> Result<crate::local_chat::LocalChatGateBinding, LocalChatSessionError> {
     let trace = service
         .executions()
-        .task_run_trace(&supplied.task_run_id)
+        .task_run_trace(supplied.task_run_id.parse().map_err(|error| {
+            LocalChatSessionError::StartFailed(format!("Failed to validate gate chat: {error}"))
+        })?)
         .await
         .map_err(|error| {
             LocalChatSessionError::StartFailed(format!("Failed to validate gate chat: {error}"))
@@ -430,9 +432,19 @@ fn canonical_gate_binding(
     trace: vertebrae_core::TaskRunTrace,
     supplied: crate::local_chat::LocalChatGateBinding,
 ) -> Result<crate::local_chat::LocalChatGateBinding, LocalChatSessionError> {
-    let run_is_waiting = trace.task_runs.iter().any(|run| {
-        run.id == supplied.task_run_id && run.status == vertebrae_core::TaskRunStatus::Waiting
-    });
+    let mismatch = || {
+        LocalChatSessionError::StartFailed(
+            "The gate chat does not match a human input execution".into(),
+        )
+    };
+    let task_run_id: vertebrae_core::TaskRunId =
+        supplied.task_run_id.parse().map_err(|_| mismatch())?;
+    let execution_id: vertebrae_core::StepExecutionId =
+        supplied.execution_id.parse().map_err(|_| mismatch())?;
+    let run_is_waiting = trace
+        .task_runs
+        .iter()
+        .any(|run| run.id == task_run_id && run.status == vertebrae_core::TaskRunStatus::Waiting);
     if !run_is_waiting {
         return Err(LocalChatSessionError::StartFailed(
             "The human input gate is no longer waiting".into(),
@@ -443,8 +455,8 @@ fn canonical_gate_binding(
         .step_executions
         .iter()
         .filter(|execution| {
-            execution.id.as_deref() == Some(supplied.execution_id.as_str())
-                && execution.task_run_id.as_deref() == Some(supplied.task_run_id.as_str())
+            execution.id == Some(execution_id)
+                && execution.task_run_id == Some(task_run_id)
                 && execution.step_name == supplied.step_name
                 && execution.step_type.as_deref() == Some("human_input")
         })
@@ -459,7 +471,7 @@ fn canonical_gate_binding(
         .step_executions
         .iter()
         .filter(|execution| {
-            execution.task_run_id.as_deref() == Some(supplied.task_run_id.as_str())
+            execution.task_run_id == Some(task_run_id)
                 && execution.step_name == supplied.step_name
                 && execution.step_type.as_deref() == Some("human_input")
         })
@@ -467,9 +479,7 @@ fn canonical_gate_binding(
     let latest_attempt = gate_attempts
         .iter()
         .max_by_key(|execution| execution.started_at);
-    if latest_attempt.and_then(|execution| execution.id.as_deref())
-        != Some(supplied.execution_id.as_str())
-    {
+    if latest_attempt.and_then(|execution| execution.id) != Some(execution_id) {
         return Err(LocalChatSessionError::StartFailed(
             "The gate chat refers to an earlier execution of this step".into(),
         ));
@@ -1367,10 +1377,10 @@ mod tests {
     ) -> vertebrae_core::TaskRunTrace {
         let started_at = chrono::Utc::now();
         let mut executions = vec![vertebrae_core::StepExecution {
-            id: Some("exec-1".into()),
-            task_id: "task-1".into(),
-            task_run_id: Some("run-1".into()),
-            workflow_id: "workflow-1".into(),
+            id: Some(vertebrae_core::Id::fixture("exec-1")),
+            task_id: vertebrae_core::Id::fixture("task-1"),
+            task_run_id: Some(vertebrae_core::Id::fixture("run-1")),
+            workflow_id: vertebrae_core::Id::fixture("workflow-1"),
             step_name: "approve".into(),
             step_type: Some("human_input".into()),
             started_at,
@@ -1399,28 +1409,28 @@ mod tests {
         }];
         if second_execution {
             executions.push(vertebrae_core::StepExecution {
-                id: Some("exec-2".into()),
+                id: Some(vertebrae_core::Id::fixture("exec-2")),
                 started_at: started_at + chrono::Duration::seconds(1),
                 ..executions[0].clone()
             });
         }
         vertebrae_core::TaskRunTrace {
-            root_task_run_id: "run-1".into(),
+            root_task_run_id: vertebrae_core::Id::fixture("run-1"),
             task_runs: vec![vertebrae_core::TaskRun {
-                id: "run-1".into(),
-                task_id: "task-1".into(),
-                project_id: "project-1".into(),
+                id: vertebrae_core::Id::fixture("run-1"),
+                task_id: vertebrae_core::Id::fixture("task-1"),
+                project_id: vertebrae_core::Id::fixture("project-1"),
                 user_id: None,
                 status,
                 max_concurrency: None,
                 started_at: None,
                 ended_at: None,
                 stop_requested_at: None,
-                latest_step_execution_id: Some("exec-1".into()),
+                latest_step_execution_id: Some(vertebrae_core::Id::fixture("exec-1")),
                 outcome_kind: None,
                 outcome_context: None,
                 parent_task_run_id: None,
-                root_task_run_id: Some("run-1".into()),
+                root_task_run_id: Some(vertebrae_core::Id::fixture("run-1")),
                 triggered_by_step_execution_id: None,
                 inserted_at: None,
                 updated_at: None,
@@ -1432,9 +1442,9 @@ mod tests {
 
     fn supplied_gate() -> crate::local_chat::LocalChatGateBinding {
         crate::local_chat::LocalChatGateBinding {
-            task_run_id: "run-1".into(),
+            task_run_id: vertebrae_core::fixture_id("run-1"),
             step_name: "approve".into(),
-            execution_id: "exec-1".into(),
+            execution_id: vertebrae_core::fixture_id("exec-1"),
             artifact: "forged".into(),
             role: Some("Forged role.".into()),
             question: Some("Forged question?".into()),
@@ -1478,7 +1488,7 @@ mod tests {
         let mut values = serde_json::Map::new();
         values.insert("approved".into(), serde_json::json!(true));
         execution.draft = Some(vertebrae_core::HumanInputDraft {
-            execution_id: "exec-1".into(),
+            execution_id: vertebrae_core::Id::fixture("exec-1"),
             values,
             missing: Vec::new(),
             invalid: Vec::new(),
@@ -1521,7 +1531,7 @@ mod tests {
         let mut trace = gate_trace(vertebrae_core::TaskRunStatus::Waiting, true);
         trace.step_executions[1].handoff = Some(r#"{"reasons":"Missing rollback plan"}"#.into());
         let supplied = crate::local_chat::LocalChatGateBinding {
-            execution_id: "exec-2".into(),
+            execution_id: vertebrae_core::fixture_id("exec-2"),
             revision: Some(crate::local_chat::LocalChatGateRevision {
                 attempt: 9,
                 verdict: Some(serde_json::json!("forged")),

@@ -29,7 +29,7 @@ impl RunWorkflowCommand {
     ) -> Result<TaskRun, ServiceError> {
         services
             .executions()
-            .run_workflow(&self.task_id, self.max_concurrency)
+            .run_workflow(crate::commands::id(&self.task_id)?, self.max_concurrency)
             .await
     }
 

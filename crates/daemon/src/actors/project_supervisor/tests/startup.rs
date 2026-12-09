@@ -56,9 +56,9 @@ fn run_claude_step(project: &ActorRef<ProjectMessage>, root: &Path, name: &str) 
             "daemon:test",
             "run_step",
             serde_json::json!({
-                "id": format!("{name}-attempt"),
-                "task_id": format!("{name}-task"),
-                "project_id": "execute-project",
+                "id": vertebrae_core::fixture_id(&format!("{name}-attempt")),
+                "task_id": vertebrae_core::fixture_id(&format!("{name}-task")),
+                "project_id": vertebrae_core::fixture_id("execute-project"),
                 "step_type": "llm_inference",
                 "harness": "claude",
                 "agent_config": {},
@@ -115,8 +115,8 @@ async fn a_step_cancelled_while_queued_at_the_startup_gate_never_spawns() {
 
     step.project
         .cast(ProjectMessage::CancelStep {
-            step_execution_id: "queued-attempt".into(),
-            task_id: "queued-task".into(),
+            step_execution_id: vertebrae_core::fixture_id("queued-attempt"),
+            task_id: vertebrae_core::fixture_id("queued-task"),
         })
         .unwrap();
     let updates = execution_updates(&step.server, |updates| {

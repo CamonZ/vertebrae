@@ -30,8 +30,8 @@ pub(super) fn scope_for(server: &MockServer, task_id: &str) -> ScriptScope {
     use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
     ScriptScope {
         project_id: PROJECT.into(),
-        execution_id: EXECUTION.into(),
-        task_id: task_id.into(),
+        execution_id: vertebrae_core::Id::fixture(EXECUTION),
+        task_id: vertebrae_core::Id::fixture(task_id),
         services: Arc::new(vertebrae_sacrum_client::from_sacrum(Arc::new(
             GraphqlClient::new(SacrumConfig::new(
                 server.uri(),

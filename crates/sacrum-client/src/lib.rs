@@ -117,7 +117,7 @@ mod from_sacrum_tests {
         let config = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "test-token".to_string(),
-            "test-project".to_string(),
+            vertebrae_core::fixture_id("test-project"),
         );
         let client = Arc::new(GraphqlClient::new(config));
         let services = from_sacrum(client);
@@ -134,7 +134,7 @@ mod from_sacrum_tests {
         let config = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "test-token".to_string(),
-            "test-project".to_string(),
+            vertebrae_core::fixture_id("test-project"),
         );
         let client = Arc::new(GraphqlClient::new(config));
         let services = from_sacrum(client);

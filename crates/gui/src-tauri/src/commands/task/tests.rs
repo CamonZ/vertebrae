@@ -48,7 +48,7 @@ async fn create_task_rejects_a_retired_connection() {
         vertebrae_sacrum_client::GraphqlClient::new(vertebrae_sacrum_client::SacrumConfig::new(
             "http://localhost".into(),
             "token".into(),
-            "mock-project".into(),
+            vertebrae_core::fixture_id("mock-project"),
         ));
     *state.sacrum_client.write().await = Some(std::sync::Arc::new(client));
     let scope = crate::events::ProjectScope {
@@ -171,7 +171,7 @@ async fn get_task_returns_task_details() {
     .unwrap();
     let task = get_task(state, id.clone(), None).await.unwrap();
     assert_eq!(task.title, "Detail Task");
-    assert_eq!(task.id, id);
+    assert_eq!(task.id.to_string(), id);
 }
 
 #[tokio::test]
@@ -330,11 +330,11 @@ async fn update_task_changes_title() {
         title: Some("New".to_string()),
         ..Default::default()
     };
-    update_task(state, test_scope(), id.clone(), opts)
+    update_task(state, test_scope(), id.clone().to_string(), opts)
         .await
         .unwrap();
 
-    let task = services.tasks().get_task(&id).await.unwrap();
+    let task = services.tasks().get_task(id).await.unwrap();
     assert_eq!(task.title, "New");
 }
 
@@ -353,11 +353,11 @@ async fn update_task_changes_priority() {
         priority: Some(Some("high".to_string())),
         ..Default::default()
     };
-    update_task(state, test_scope(), id.clone(), opts)
+    update_task(state, test_scope(), id.clone().to_string(), opts)
         .await
         .unwrap();
 
-    let task = services.tasks().get_task(&id).await.unwrap();
+    let task = services.tasks().get_task(id).await.unwrap();
     assert_eq!(task.priority, Some(vertebrae_core::Priority::High));
 }
 
@@ -376,11 +376,11 @@ async fn update_task_clears_priority() {
         priority: Some(None),
         ..Default::default()
     };
-    update_task(state, test_scope(), id.clone(), opts)
+    update_task(state, test_scope(), id.clone().to_string(), opts)
         .await
         .unwrap();
 
-    let task = services.tasks().get_task(&id).await.unwrap();
+    let task = services.tasks().get_task(id).await.unwrap();
     assert_eq!(task.priority, None);
 }
 
@@ -435,7 +435,7 @@ async fn set_parent_and_get_relations() {
     .unwrap();
 
     let child = get_task(state, child_id, None).await.unwrap();
-    assert_eq!(child.parent_id.as_deref(), Some(parent_id.as_str()));
+    assert_eq!(child.parent_id.map(|id| id.to_string()), Some(parent_id));
 }
 
 #[tokio::test]
@@ -502,13 +502,13 @@ async fn add_and_remove_dependency() {
         .await
         .unwrap();
     let task = get_task(state.clone(), task_a.clone(), None).await.unwrap();
-    assert!(task.dependency_ids.contains(&task_b));
+    assert!(task.dependency_ids.contains(&task_b.parse().unwrap()));
 
     remove_dependency(state.clone(), test_scope(), task_a.clone(), task_b.clone())
         .await
         .unwrap();
     let task = get_task(state, task_a, None).await.unwrap();
-    assert!(!task.dependency_ids.contains(&task_b));
+    assert!(!task.dependency_ids.contains(&task_b.parse().unwrap()));
 }
 
 #[tokio::test]
@@ -545,7 +545,7 @@ async fn sync_dependencies_replaces_dependency_set() {
     .await
     .unwrap();
     let task = get_task(state.clone(), task_a.clone(), None).await.unwrap();
-    assert_eq!(task.dependency_ids, vec![task_b.clone()]);
+    assert_eq!(task.dependency_ids, vec![task_b.parse().unwrap()]);
 
     sync_dependencies(state.clone(), test_scope(), task_a.clone(), vec![])
         .await

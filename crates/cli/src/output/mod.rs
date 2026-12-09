@@ -57,7 +57,8 @@ pub fn format_task_run_brief(run: &TaskRunSummary) -> String {
         run.id,
         run.max_concurrency
             .map_or_else(|| "null".to_string(), |value| value.to_string()),
-        run.latest_step_execution_id.as_deref().unwrap_or("none")
+        run.latest_step_execution_id
+            .map_or_else(|| "none".to_string(), |id| id.to_string())
     )
 }
 

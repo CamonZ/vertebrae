@@ -19,6 +19,7 @@ use crate::queries::executions::TASK_RUN_FIELDS;
 use crate::queries::tasks;
 use crate::queries::workflows as wf_queries;
 use crate::workflow_service::WorkflowWithStepSummaries;
+use vertebrae_core::{StepId, TaskId, WorkflowId};
 
 /// Display-only task title.
 #[derive(Debug, Deserialize)]
@@ -82,9 +83,9 @@ impl SacrumTaskService {
     async fn fetch_lookups(
         &self,
     ) -> ServiceResult<(
-        HashMap<String, String>,
-        HashMap<String, String>,
-        HashMap<String, StepType>,
+        HashMap<WorkflowId, String>,
+        HashMap<StepId, String>,
+        HashMap<StepId, StepType>,
     )> {
         let query = with_fragments(wf_queries::LIST_WORKFLOWS, &[wf_queries::WORKFLOW_FIELDS]);
         let variables = json!({ "project_id": self.client.project_id });
@@ -97,9 +98,9 @@ impl SacrumTaskService {
     pub(crate) fn lookups_from_workflows(
         workflows: &[WorkflowWithStepSummaries],
     ) -> (
-        HashMap<String, String>,
-        HashMap<String, String>,
-        HashMap<String, StepType>,
+        HashMap<WorkflowId, String>,
+        HashMap<StepId, String>,
+        HashMap<StepId, StepType>,
     ) {
         let mut workflow_names = HashMap::new();
         let mut step_names = HashMap::new();
@@ -107,13 +108,13 @@ impl SacrumTaskService {
 
         for wf in workflows {
             for step in &wf.workflow_steps {
-                step_names.insert(step.id.clone(), step.name.clone());
+                step_names.insert(step.id, step.name.clone());
                 if let Some(step_type) = step.step_type.as_deref() {
-                    step_types.insert(step.id.clone(), StepType::from_wire_str(step_type));
+                    step_types.insert(step.id, StepType::from_wire_str(step_type));
                 }
             }
             if let Some(id) = &wf.workflow.id {
-                workflow_names.insert(id.clone(), wf.workflow.name.clone());
+                workflow_names.insert(*id, wf.workflow.name.clone());
             }
         }
 
@@ -122,8 +123,8 @@ impl SacrumTaskService {
 
     fn workflow_info(
         workflow: &WorkflowWithStepSummaries,
-        current_step_id: Option<&str>,
-    ) -> WorkflowInfo {
+        current_step_id: Option<StepId>,
+    ) -> ServiceResult<WorkflowInfo> {
         let mut steps = workflow.workflow_steps.clone();
         steps.sort_by_key(|step| step.step_order);
         let total_steps = steps.len();
@@ -136,10 +137,10 @@ impl SacrumTaskService {
             .map(|step| step.name.clone())
             .unwrap_or_default();
 
-        WorkflowInfo {
-            id: workflow.workflow.id.clone().unwrap_or_default(),
+        Ok(WorkflowInfo {
+            id: workflow.id()?,
             name: workflow.workflow.name.clone(),
-            current_step_id: current_step_id.map(ToOwned::to_owned),
+            current_step_id,
             current_step_name,
             current_step_index,
             total_steps,
@@ -150,7 +151,7 @@ impl SacrumTaskService {
             next_step_name: steps
                 .get(current_step_index + 1)
                 .map(|step| step.name.clone()),
-        }
+        })
     }
 
     /// Resolve what Sacrum's task payload does not carry: workflow and step
@@ -159,22 +160,24 @@ impl SacrumTaskService {
     /// blockers, dependents and children are resolved the same way.
     pub fn hydrate_task(
         task: &mut Task,
-        workflow_names: Option<&HashMap<String, String>>,
-        step_names: Option<&HashMap<String, String>>,
-        step_types: Option<&HashMap<String, StepType>>,
+        workflow_names: Option<&HashMap<WorkflowId, String>>,
+        step_names: Option<&HashMap<StepId, String>>,
+        step_types: Option<&HashMap<StepId, StepType>>,
     ) {
-        let lookup = |names: Option<&HashMap<String, String>>, id: &Option<String>| {
-            id.as_ref()
-                .and_then(|id| names.and_then(|names| names.get(id).cloned()))
-        };
-        task.workflow_name = lookup(workflow_names, &task.workflow_id);
-        task.step_name = lookup(step_names, &task.current_step_id);
+        fn lookup<K: Eq + std::hash::Hash>(
+            names: Option<&HashMap<K, String>>,
+            id: Option<&K>,
+        ) -> Option<String> {
+            id.and_then(|id| names.and_then(|names| names.get(id).cloned()))
+        }
+        task.workflow_name = lookup(workflow_names, task.workflow_id.as_ref());
+        task.step_name = lookup(step_names, task.current_step_id.as_ref());
         task.step_type = task
             .current_step_id
             .as_ref()
             .and_then(|id| step_types.and_then(|types| types.get(id).cloned()));
         if !task.blockers.is_empty() {
-            task.dependency_ids = task.blockers.iter().map(|b| b.id.clone()).collect();
+            task.dependency_ids = task.blockers.iter().map(|b| b.id).collect();
         }
         for related in task
             .blockers
@@ -188,16 +191,16 @@ impl SacrumTaskService {
 
     fn hydrated(
         mut task: Task,
-        workflow_names: Option<&HashMap<String, String>>,
-        step_names: Option<&HashMap<String, String>>,
-        step_types: Option<&HashMap<String, StepType>>,
+        workflow_names: Option<&HashMap<WorkflowId, String>>,
+        step_names: Option<&HashMap<StepId, String>>,
+        step_types: Option<&HashMap<StepId, StepType>>,
     ) -> Task {
         Self::hydrate_task(&mut task, workflow_names, step_names, step_types);
         task
     }
 
     /// Fetch a single task by ID with its relationships, unhydrated.
-    async fn fetch_task(&self, id: &str) -> ServiceResult<Task> {
+    async fn fetch_task(&self, id: TaskId) -> ServiceResult<Task> {
         let query = with_fragments(tasks::GET_TASK, &[tasks::TASK_FIELDS]);
         let variables = json!({ "id": id });
         Ok(self.client.execute(&query, variables, "task").await?)
@@ -205,7 +208,7 @@ impl SacrumTaskService {
 
     /// Fetch a task together with the row IDs of its sections and code
     /// references, decoded from the same response.
-    async fn fetch_task_with_row_ids(&self, id: &str) -> ServiceResult<(Task, TaskRowIds)> {
+    async fn fetch_task_with_row_ids(&self, id: TaskId) -> ServiceResult<(Task, TaskRowIds)> {
         let query = with_fragments(tasks::GET_TASK, &[tasks::TASK_FIELDS]);
         let variables = json!({ "id": id });
         let value: Value = self.client.execute(&query, variables, "task").await?;
@@ -216,7 +219,7 @@ impl SacrumTaskService {
         Ok((task, rows))
     }
 
-    async fn fetch_task_summary(&self, id: &str) -> ServiceResult<Task> {
+    async fn fetch_task_summary(&self, id: TaskId) -> ServiceResult<Task> {
         let query = with_fragments(tasks::GET_TASK_SUMMARY, &[tasks::TASK_SUMMARY_FIELDS]);
         let variables = json!({ "id": id });
         Ok(self.client.execute(&query, variables, "task").await?)
@@ -271,9 +274,9 @@ impl SacrumTaskService {
     async fn list_tasks_with_optional_lookups(
         &self,
         filter: &TaskFilter,
-        workflow_names: Option<&HashMap<String, String>>,
-        step_names: Option<&HashMap<String, String>>,
-        step_types: Option<&HashMap<String, StepType>>,
+        workflow_names: Option<&HashMap<WorkflowId, String>>,
+        step_names: Option<&HashMap<StepId, String>>,
+        step_types: Option<&HashMap<StepId, StepType>>,
     ) -> ServiceResult<Vec<Task>> {
         Ok(self
             .fetch_task_list(filter)
@@ -286,7 +289,7 @@ impl SacrumTaskService {
 
 #[async_trait]
 impl TaskService for SacrumTaskService {
-    async fn create_task(&self, options: CreateTaskOptions) -> ServiceResult<String> {
+    async fn create_task(&self, options: CreateTaskOptions) -> ServiceResult<TaskId> {
         if options.title.trim().is_empty() {
             return Err(ServiceError::validation_failed("Title cannot be empty"));
         }
@@ -321,7 +324,7 @@ impl TaskService for SacrumTaskService {
             variables["worktree"] = json!(worktree);
         }
 
-        let result: IdOnly = self
+        let result: IdOnly<TaskId> = self
             .client
             .execute(tasks::CREATE_TASK, variables, "create_task")
             .await?;
@@ -330,14 +333,13 @@ impl TaskService for SacrumTaskService {
 
         // If there are dependencies, set them atomically after creation.
         if !options.depends_on.is_empty() {
-            self.sync_dependencies(&task_id, &options.depends_on)
-                .await?;
+            self.sync_dependencies(task_id, &options.depends_on).await?;
         }
 
         Ok(task_id)
     }
 
-    async fn get_task(&self, id: &str) -> ServiceResult<Task> {
+    async fn get_task(&self, id: TaskId) -> ServiceResult<Task> {
         let task = self.fetch_task(id).await?;
 
         // Fetch lookups to resolve workflow_name and step_name
@@ -352,11 +354,11 @@ impl TaskService for SacrumTaskService {
         ))
     }
 
-    async fn get_task_without_lookups(&self, id: &str) -> ServiceResult<Task> {
+    async fn get_task_without_lookups(&self, id: TaskId) -> ServiceResult<Task> {
         Ok(Self::hydrated(self.fetch_task(id).await?, None, None, None))
     }
 
-    async fn get_task_summary(&self, id: &str) -> ServiceResult<Task> {
+    async fn get_task_summary(&self, id: TaskId) -> ServiceResult<Task> {
         let task = self.fetch_task_summary(id).await?;
 
         let (workflow_names, step_names, step_types) =
@@ -370,7 +372,7 @@ impl TaskService for SacrumTaskService {
         ))
     }
 
-    async fn get_task_title(&self, id: &str) -> ServiceResult<String> {
+    async fn get_task_title(&self, id: TaskId) -> ServiceResult<String> {
         let variables = json!({ "id": id });
         let response: TaskTitle = self
             .client
@@ -379,7 +381,7 @@ impl TaskService for SacrumTaskService {
         Ok(response.title)
     }
 
-    async fn get_task_titles(&self, ids: &[String]) -> ServiceResult<Vec<(String, String)>> {
+    async fn get_task_titles(&self, ids: &[TaskId]) -> ServiceResult<Vec<(TaskId, String)>> {
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -415,17 +417,17 @@ impl TaskService for SacrumTaskService {
                     .get(&alias)
                     .and_then(|task| task.as_ref())
                     .ok_or_else(|| ServiceError::task_not_found(requested_id))?;
-                Ok((requested_id.clone(), title.title.clone()))
+                Ok((*requested_id, title.title.clone()))
             })
             .collect()
     }
 
-    async fn get_task_show_bundle(&self, id: &str) -> ServiceResult<Option<TaskShowBundle>> {
+    async fn get_task_show_bundle(&self, id: TaskId) -> ServiceResult<Option<TaskShowBundle>> {
         let task = self.fetch_task(id).await?;
         let include_parent = task.parent_id.is_some();
         let include_workflow = task.workflow_id.is_some();
-        let parent_id = task.parent_id.clone().unwrap_or_else(|| id.to_string());
-        let workflow_id = task.workflow_id.clone().unwrap_or_else(|| id.to_string());
+        let parent_id = task.parent_id.unwrap_or(id);
+        let workflow_id = task.workflow_id.unwrap_or_else(WorkflowId::nil);
 
         let query = with_fragments(
             tasks::SHOW_TASK_RELATED,
@@ -461,7 +463,8 @@ impl TaskService for SacrumTaskService {
         let workflow = related
             .workflow
             .as_ref()
-            .map(|workflow| Self::workflow_info(workflow, task.current_step_id.as_deref()));
+            .map(|workflow| Self::workflow_info(workflow, task.current_step_id))
+            .transpose()?;
 
         Ok(Some(TaskShowBundle {
             task,
@@ -471,13 +474,13 @@ impl TaskService for SacrumTaskService {
         }))
     }
 
-    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<String> {
+    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<TaskId> {
         let variables = json!({
             "project_id": self.client.project_id,
             "prefix": prefix,
         });
 
-        let response: IdOnly = self
+        let response: IdOnly<TaskId> = self
             .client
             .execute(tasks::RESOLVE_SHORT_ID, variables, "resolveShortId")
             .await
@@ -486,7 +489,7 @@ impl TaskService for SacrumTaskService {
         Ok(response.id)
     }
 
-    async fn update_task(&self, id: &str, options: UpdateTaskOptions) -> ServiceResult<()> {
+    async fn update_task(&self, id: TaskId, options: UpdateTaskOptions) -> ServiceResult<()> {
         let mut variables = json!({ "id": id });
 
         if let Some(ref title) = options.title {
@@ -547,7 +550,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn set_current_step(&self, task_id: &str, step_id: &str) -> ServiceResult<()> {
+    async fn set_current_step(&self, task_id: TaskId, step_id: StepId) -> ServiceResult<()> {
         let variables = json!({
             "task_id": task_id,
             "step_id": step_id,
@@ -558,7 +561,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn advance_to_step(&self, task_id: &str, step_id: &str) -> ServiceResult<()> {
+    async fn advance_to_step(&self, task_id: TaskId, step_id: StepId) -> ServiceResult<()> {
         let variables = json!({
             "task_id": task_id,
             "step_id": step_id,
@@ -569,7 +572,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn delete_task(&self, id: &str, cascade: bool) -> ServiceResult<()> {
+    async fn delete_task(&self, id: TaskId, cascade: bool) -> ServiceResult<()> {
         let variables = json!({
             "id": id,
             "cascade": cascade,
@@ -580,7 +583,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn task_exists(&self, id: &str) -> ServiceResult<bool> {
+    async fn task_exists(&self, id: TaskId) -> ServiceResult<bool> {
         match self.fetch_task(id).await {
             Ok(_) => Ok(true),
             Err(ServiceError::TaskNotFound { task_id: _ }) => Ok(false),
@@ -616,9 +619,9 @@ impl TaskService for SacrumTaskService {
     async fn list_tasks_with_lookups(
         &self,
         filter: &TaskFilter,
-        workflow_names: Option<&HashMap<String, String>>,
-        step_names: Option<&HashMap<String, String>>,
-        step_types: Option<&HashMap<String, StepType>>,
+        workflow_names: Option<&HashMap<WorkflowId, String>>,
+        step_names: Option<&HashMap<StepId, String>>,
+        step_types: Option<&HashMap<StepId, StepType>>,
     ) -> ServiceResult<Vec<Task>> {
         self.list_tasks_with_optional_lookups(filter, workflow_names, step_names, step_types)
             .await
@@ -649,7 +652,7 @@ impl TaskService for SacrumTaskService {
             .collect())
     }
 
-    async fn set_parent(&self, child_id: &str, parent_id: &str) -> ServiceResult<()> {
+    async fn set_parent(&self, child_id: TaskId, parent_id: TaskId) -> ServiceResult<()> {
         let variables = json!({
             "id": child_id,
             "parent_id": parent_id,
@@ -660,7 +663,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn remove_parent(&self, child_id: &str) -> ServiceResult<()> {
+    async fn remove_parent(&self, child_id: TaskId) -> ServiceResult<()> {
         let variables = json!({
             "id": child_id,
             "parent_id": Value::Null,
@@ -671,7 +674,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn add_dependency(&self, task_id: &str, depends_on_id: &str) -> ServiceResult<()> {
+    async fn add_dependency(&self, task_id: TaskId, depends_on_id: TaskId) -> ServiceResult<()> {
         let variables = json!({
             "task_id": task_id,
             "depends_on_id": depends_on_id,
@@ -682,7 +685,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn remove_dependency(&self, task_id: &str, depends_on_id: &str) -> ServiceResult<()> {
+    async fn remove_dependency(&self, task_id: TaskId, depends_on_id: TaskId) -> ServiceResult<()> {
         let variables = json!({
             "task_id": task_id,
             "depends_on_id": depends_on_id,
@@ -695,8 +698,8 @@ impl TaskService for SacrumTaskService {
 
     async fn sync_dependencies(
         &self,
-        task_id: &str,
-        depends_on_ids: &[String],
+        task_id: TaskId,
+        depends_on_ids: &[TaskId],
     ) -> ServiceResult<()> {
         let variables = json!({
             "task_id": task_id,
@@ -708,14 +711,14 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn get_blockers(&self, id: &str) -> ServiceResult<Vec<BlockerNode>> {
+    async fn get_blockers(&self, id: TaskId) -> ServiceResult<Vec<BlockerNode>> {
         // Use GET_TASK which returns nested blockers, then convert to BlockerNode
         let task = self.fetch_task(id).await?;
         let blockers = task
             .blockers
             .iter()
             .map(|b| BlockerNode {
-                id: b.id.clone(),
+                id: b.id,
                 title: b.title.clone(),
                 level: "task".to_string(),
                 step_name: None,
@@ -725,7 +728,7 @@ impl TaskService for SacrumTaskService {
         Ok(blockers)
     }
 
-    async fn get_incomplete_blockers_with_details(&self, id: &str) -> ServiceResult<Vec<Task>> {
+    async fn get_incomplete_blockers_with_details(&self, id: TaskId) -> ServiceResult<Vec<Task>> {
         let task = self.get_task(id).await?;
         Ok(task
             .blockers
@@ -734,12 +737,16 @@ impl TaskService for SacrumTaskService {
             .collect())
     }
 
-    async fn find_path(&self, from_id: &str, to_id: &str) -> ServiceResult<Option<Vec<String>>> {
+    async fn find_path(
+        &self,
+        from_id: TaskId,
+        to_id: TaskId,
+    ) -> ServiceResult<Option<Vec<TaskId>>> {
         let variables = json!({
             "from_id": from_id,
             "to_id": to_id,
         });
-        let path: Vec<String> = self
+        let path: Vec<TaskId> = self
             .client
             .execute(tasks::FIND_PATH, variables, "find_path")
             .await?;
@@ -750,27 +757,27 @@ impl TaskService for SacrumTaskService {
         }
     }
 
-    async fn get_parent(&self, task_id: &str) -> ServiceResult<Option<String>> {
+    async fn get_parent(&self, task_id: TaskId) -> ServiceResult<Option<TaskId>> {
         Ok(self.fetch_task(task_id).await?.parent_id)
     }
 
-    async fn get_children(&self, task_id: &str) -> ServiceResult<Vec<String>> {
+    async fn get_children(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
         // Use GET_TASK which returns nested children
         let task = self.fetch_task(task_id).await?;
         Ok(task.children.into_iter().map(|c| c.id).collect())
     }
 
-    async fn get_dependencies(&self, task_id: &str) -> ServiceResult<Vec<String>> {
+    async fn get_dependencies(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
         let task = self.fetch_task(task_id).await?;
         Ok(task.blockers.into_iter().map(|b| b.id).collect())
     }
 
-    async fn get_dependents(&self, task_id: &str) -> ServiceResult<Vec<String>> {
+    async fn get_dependents(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
         let task = self.fetch_task(task_id).await?;
         Ok(task.dependents.into_iter().map(|d| d.id).collect())
     }
 
-    async fn add_section(&self, id: &str, section: Section) -> ServiceResult<Section> {
+    async fn add_section(&self, id: TaskId, section: Section) -> ServiceResult<Section> {
         let mut variables = serde_json::Map::new();
         variables.insert("task_id".to_string(), json!(id));
         variables.insert(
@@ -793,7 +800,7 @@ impl TaskService for SacrumTaskService {
             .await?)
     }
 
-    async fn upsert_section(&self, id: &str, section: Section) -> ServiceResult<Section> {
+    async fn upsert_section(&self, id: TaskId, section: Section) -> ServiceResult<Section> {
         let mut variables = serde_json::Map::new();
         variables.insert("task_id".to_string(), json!(id));
         variables.insert(
@@ -818,7 +825,7 @@ impl TaskService for SacrumTaskService {
 
     async fn remove_sections(
         &self,
-        id: &str,
+        id: TaskId,
         section_type: SectionType,
         indices: Option<Vec<usize>>,
     ) -> ServiceResult<()> {
@@ -855,7 +862,7 @@ impl TaskService for SacrumTaskService {
 
     async fn edit_section_by_ordinal(
         &self,
-        task_id: &str,
+        task_id: TaskId,
         section_type: SectionType,
         ordinal: u32,
         new_content: &str,
@@ -886,7 +893,7 @@ impl TaskService for SacrumTaskService {
 
     async fn remove_section_by_ordinal(
         &self,
-        task_id: &str,
+        task_id: TaskId,
         section_type: SectionType,
         ordinal: u32,
     ) -> ServiceResult<Section> {
@@ -921,7 +928,7 @@ impl TaskService for SacrumTaskService {
 
     async fn mark_checklist_item_done(
         &self,
-        id: &str,
+        id: TaskId,
         section_order: u32,
     ) -> ServiceResult<Section> {
         let (_, rows) = self.fetch_task_with_row_ids(id).await?;
@@ -951,7 +958,7 @@ impl TaskService for SacrumTaskService {
 
     async fn toggle_checklist_item_done(
         &self,
-        id: &str,
+        id: TaskId,
         section_order: u32,
     ) -> ServiceResult<Section> {
         let (_, rows) = self.fetch_task_with_row_ids(id).await?;
@@ -988,7 +995,7 @@ impl TaskService for SacrumTaskService {
             .await?)
     }
 
-    async fn add_code_ref(&self, id: &str, code_ref: CodeRef) -> ServiceResult<()> {
+    async fn add_code_ref(&self, id: TaskId, code_ref: CodeRef) -> ServiceResult<()> {
         let variables = json!({
             "task_id": id,
             "path": code_ref.path,
@@ -1003,7 +1010,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn remove_code_refs(&self, id: &str, indices: Option<Vec<usize>>) -> ServiceResult<()> {
+    async fn remove_code_refs(&self, id: TaskId, indices: Option<Vec<usize>>) -> ServiceResult<()> {
         match indices {
             Some(indices) => {
                 let (_, rows) = self.fetch_task_with_row_ids(id).await?;
@@ -1026,7 +1033,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn set_code_refs(&self, id: &str, code_refs: &[CodeRef]) -> ServiceResult<()> {
+    async fn set_code_refs(&self, id: TaskId, code_refs: &[CodeRef]) -> ServiceResult<()> {
         let refs: Vec<Value> = code_refs
             .iter()
             .enumerate()
@@ -1054,13 +1061,13 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn append_ref(&self, id: &str, code_ref: &CodeRef) -> ServiceResult<()> {
+    async fn append_ref(&self, id: TaskId, code_ref: &CodeRef) -> ServiceResult<()> {
         self.add_code_ref(id, code_ref.clone()).await
     }
 
     async fn append_section_ref(
         &self,
-        id: &str,
+        id: TaskId,
         section_index: usize,
         code_ref: &CodeRef,
     ) -> ServiceResult<()> {
@@ -1083,7 +1090,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn assign_workflow(&self, task_id: &str, workflow_id: &str) -> ServiceResult<()> {
+    async fn assign_workflow(&self, task_id: TaskId, workflow_id: WorkflowId) -> ServiceResult<()> {
         let variables = json!({
             "task_id": task_id,
             "workflow_id": workflow_id,
@@ -1094,7 +1101,7 @@ impl TaskService for SacrumTaskService {
         Ok(())
     }
 
-    async fn unassign_workflow(&self, task_id: &str) -> ServiceResult<()> {
+    async fn unassign_workflow(&self, task_id: TaskId) -> ServiceResult<()> {
         let variables = json!({ "task_id": task_id });
         self.client
             .execute_void(tasks::UNASSIGN_WORKFLOW, variables)
@@ -1107,20 +1114,22 @@ impl TaskService for SacrumTaskService {
 mod tests {
     use super::*;
     use vertebrae_core::models::{Level, Priority};
+    use vertebrae_core::{Id, fixture_id as fid};
 
     fn create_test_client() -> GraphqlClient {
         GraphqlClient::new(crate::config::SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "token".to_string(),
-            "test-project".to_string(),
+            fid("test-project"),
         ))
     }
 
     /// A Sacrum `TaskFields` payload with every optional field null.
     fn make_task_response(id: &str, title: &str) -> serde_json::Value {
+        let id = &fid(id);
         json!({
             "id": id,
-            "project_id": "test-project",
+            "project_id": fid("test-project"),
             "title": title,
             "description": null,
             "level": "task",
@@ -1161,12 +1170,13 @@ mod tests {
         step_type: Option<&str>,
         order: i32,
     ) -> serde_json::Value {
+        let id = &fid(id);
         json!({ "id": id, "name": name, "step_type": step_type, "step_order": order })
     }
 
     fn workflow_response_with_steps(steps: Vec<serde_json::Value>) -> WorkflowWithStepSummaries {
         serde_json::from_value(json!({
-            "id": "wf-1",
+            "id": fid("wf-1"),
             "name": "Workflow",
             "description": null,
             "is_default": null,
@@ -1175,7 +1185,7 @@ mod tests {
             "initial_step_id": null,
             "kanban_column": null,
             "factory_name": null,
-            "project_id": "test-project",
+            "project_id": fid("test-project"),
             "workflow_steps": steps,
             "transitions": null,
             "inserted_at": null,
@@ -1192,7 +1202,8 @@ mod tests {
             step_summary("step-2", "In Progress", None, 1),
         ]);
 
-        let info = SacrumTaskService::workflow_info(&workflow, Some("step-2"));
+        let info =
+            SacrumTaskService::workflow_info(&workflow, Some(Id::fixture("step-2"))).unwrap();
 
         assert_eq!(info.current_step_index, 1);
         assert_eq!(info.current_step_name, "In Progress");
@@ -1211,11 +1222,11 @@ mod tests {
         let (workflow_names, step_names, step_types) =
             SacrumTaskService::lookups_from_workflows(&[workflow]);
         let mut response = make_task_response("task-review", "Review task");
-        response["workflow_id"] = json!("wf-1");
-        response["current_step_id"] = json!("step-route");
+        response["workflow_id"] = json!(fid("wf-1"));
+        response["current_step_id"] = json!(fid("step-route"));
         let mut blocker = make_task_response("blocker", "Blocker");
-        blocker["workflow_id"] = json!("wf-1");
-        blocker["current_step_id"] = json!("step-route");
+        blocker["workflow_id"] = json!(fid("wf-1"));
+        blocker["current_step_id"] = json!(fid("step-route"));
         response["blockers"] = json!([blocker]);
 
         let task = SacrumTaskService::hydrated(
@@ -1249,9 +1260,9 @@ mod tests {
 
         let task = decode_task(response);
 
-        assert_eq!(task.id, "task-123");
+        assert_eq!(task.id, Id::fixture("task-123"));
         assert_eq!(task.title, "Test Task");
-        assert_eq!(task.project_id.as_deref(), Some("test-project"));
+        assert_eq!(task.project_id, Some(Id::fixture("test-project")));
         assert_eq!(task.description, Some("Task description".to_string()));
         assert_eq!(task.level, Level::Ticket);
         assert_eq!(task.priority, Some(Priority::High));
@@ -1262,12 +1273,28 @@ mod tests {
     fn test_decode_task_with_minimal_data() {
         let task = decode_task(make_task_response("task-456", "Minimal Task"));
 
-        assert_eq!(task.id, "task-456");
+        assert_eq!(task.id, Id::fixture("task-456"));
         assert_eq!(task.title, "Minimal Task");
         assert_eq!(task.description, None);
         assert_eq!(task.priority, None);
         assert_eq!(task.level, Level::Task);
         assert!(task.tags.is_empty());
+    }
+
+    #[test]
+    fn test_decode_task_reads_nullable_number_and_key() {
+        let task = decode_task(make_task_response("task-unkeyed", "Unkeyed"));
+        assert_eq!((task.number, task.key), (None, None));
+
+        let mut response = make_task_response("task-keyed", "Keyed");
+        response["number"] = json!(7);
+        response["key"] = json!("VTB-7");
+        let task = decode_task(response);
+        assert_eq!(task.number, Some(7));
+        assert_eq!(
+            task.key.map(|key| key.to_string()).as_deref(),
+            Some("VTB-7")
+        );
     }
 
     #[test]
@@ -1289,7 +1316,7 @@ mod tests {
     fn test_decode_task_with_sections() {
         let mut response = make_task_response("task-sec", "With Sections");
         response["sections"] = json!([{
-            "id": "sec-1",
+            "id": fid("sec-1"),
             "section_type": "checklist_item",
             "content": "Do this",
             "section_order": 1,
@@ -1312,8 +1339,8 @@ mod tests {
     fn test_decode_task_with_code_refs() {
         let mut response = make_task_response("task-ref", "With Refs");
         response["code_refs"] = json!([{
-            "id": "ref-1",
-            "task_id": "task-ref",
+            "id": fid("ref-1"),
+            "task_id": fid("task-ref"),
             "section_id": null,
             "path": "src/main.rs",
             "line_start": 42,
@@ -1335,18 +1362,18 @@ mod tests {
     fn test_task_row_ids_follow_section_and_ref_order() {
         let mut response = make_task_response("task-rows", "Rows");
         response["sections"] = json!([
-            {"id": "sec-a", "section_type": "goal", "content": "g", "section_order": 0},
-            {"id": "sec-b", "section_type": "checklist_item", "content": "c", "section_order": 2, "done": false},
+            {"id": fid("sec-a"), "section_type": "goal", "content": "g", "section_order": 0},
+            {"id": fid("sec-b"), "section_type": "checklist_item", "content": "c", "section_order": 2, "done": false},
         ]);
-        response["code_refs"] = json!([{"id": "ref-a", "path": "src/lib.rs"}]);
+        response["code_refs"] = json!([{"id": fid("ref-a"), "path": "src/lib.rs"}]);
 
         let rows = TaskRowIds::deserialize(&response).unwrap();
 
-        assert_eq!(rows.sections[1].id, "sec-b");
+        assert_eq!(rows.sections[1].id, fid("sec-b"));
         assert!(rows.sections[1].is(&SectionType::ChecklistItem, 2));
         assert!(!rows.sections[1].is(&SectionType::ChecklistItem, 1));
         assert_eq!(rows.sections[1].done, Some(false));
-        assert_eq!(rows.code_refs[0].id, "ref-a");
+        assert_eq!(rows.code_refs[0].id, fid("ref-a"));
     }
 
     #[test]
@@ -1358,11 +1385,11 @@ mod tests {
             "disabled_reason_code": "active_run",
             "disabled_reason": "Task already has an active run",
             "active_run": {
-                "id": "run-1",
-                "task_id": "task-run",
-                "project_id": "test-project",
+                "id": fid("run-1"),
+                "task_id": fid("task-run"),
+                "project_id": fid("test-project"),
                 "status": "executing",
-                "latest_step_execution_id": "exec-1",
+                "latest_step_execution_id": fid("exec-1"),
             },
         });
 
@@ -1370,10 +1397,10 @@ mod tests {
         let controls = task.run_controls.expect("run controls decode");
         assert!(controls.stoppable);
         let run = controls.active_run.expect("active run decodes");
-        assert_eq!(run.id, "run-1");
-        assert_eq!(run.project_id, "test-project");
+        assert_eq!(run.id, Id::fixture("run-1"));
+        assert_eq!(run.project_id, Id::fixture("test-project"));
         assert_eq!(run.status, vertebrae_core::models::TaskRunStatus::Executing);
-        assert_eq!(run.latest_step_execution_id.as_deref(), Some("exec-1"));
+        assert_eq!(run.latest_step_execution_id, Some(Id::fixture("exec-1")));
     }
 
     #[test]
@@ -1393,8 +1420,8 @@ mod tests {
     #[test]
     fn test_decode_task_list_projection_defaults_detail_fields() {
         let task = decode_task(json!({
-            "id": "task-list",
-            "project_id": "test-project",
+            "id": fid("task-list"),
+            "project_id": fid("test-project"),
             "title": "List Task",
             "level": "task",
             "updated_at": "2026-08-23T12:34:56Z",
@@ -1425,7 +1452,7 @@ mod tests {
 
         for (type_str, expected_type) in types {
             let section: Section = serde_json::from_value(json!({
-                "id": "s-1",
+                "id": fid("s-1"),
                 "section_type": type_str,
                 "content": "content",
                 "section_order": 0,
@@ -1462,37 +1489,40 @@ mod tests {
     #[test]
     fn test_decode_task_with_workflow_fields() {
         let mut response = make_task_response("task-wf", "Workflow Task");
-        response["workflow_id"] = json!("wf-123");
-        response["current_step_id"] = json!("step-456");
+        response["workflow_id"] = json!(fid("wf-123"));
+        response["current_step_id"] = json!(fid("step-456"));
         response["rejection_reason"] = json!("reason");
 
         let task = decode_task(response);
 
-        assert_eq!(task.workflow_id.as_deref(), Some("wf-123"));
-        assert_eq!(task.current_step_id.as_deref(), Some("step-456"));
+        assert_eq!(task.workflow_id, Some(Id::fixture("wf-123")));
+        assert_eq!(task.current_step_id, Some(Id::fixture("step-456")));
         assert_eq!(task.rejection_reason.as_deref(), Some("reason"));
     }
 
     #[test]
     fn test_hydrate_task_dependency_ids_from_blockers() {
         let mut response = make_task_response("task-deps", "With Blockers");
-        response["dependency_ids"] = json!(["stale"]);
+        response["dependency_ids"] = json!([fid("stale")]);
         response["blockers"] = json!([
             make_task_response("blocker-1", "Blocker 1"),
             make_task_response("blocker-2", "Blocker 2"),
         ]);
 
         let task = decode_task(response);
-        assert_eq!(task.dependency_ids, vec!["blocker-1", "blocker-2"]);
+        assert_eq!(
+            task.dependency_ids,
+            vec![Id::fixture("blocker-1"), Id::fixture("blocker-2")]
+        );
     }
 
     #[test]
     fn test_hydrate_task_keeps_dependency_ids_without_blockers() {
         let mut response = make_task_response("task-deps", "Listed");
-        response["dependency_ids"] = json!(["dep-1"]);
+        response["dependency_ids"] = json!([fid("dep-1")]);
 
         let task = decode_task(response);
-        assert_eq!(task.dependency_ids, vec!["dep-1"]);
+        assert_eq!(task.dependency_ids, vec![Id::fixture("dep-1")]);
     }
 
     #[test]
@@ -1504,10 +1534,10 @@ mod tests {
         ]);
 
         let task = decode_task(response);
-        assert_eq!(task.id, "task-parent");
+        assert_eq!(task.id, Id::fixture("task-parent"));
         assert_eq!(task.children.len(), 2);
-        assert_eq!(task.children[0].id, "child-1");
-        assert_eq!(task.children[1].id, "child-2");
+        assert_eq!(task.children[0].id, Id::fixture("child-1"));
+        assert_eq!(task.children[1].id, Id::fixture("child-2"));
     }
 
     #[test]
@@ -1516,7 +1546,7 @@ mod tests {
         response["worktree"] = json!("/home/user/projects/my-worktree");
 
         let task = decode_task(response);
-        assert_eq!(task.id, "task-wt");
+        assert_eq!(task.id, Id::fixture("task-wt"));
         assert_eq!(
             task.worktree.as_deref(),
             Some("/home/user/projects/my-worktree")
@@ -1540,7 +1570,7 @@ mod tests {
         let client = GraphqlClient::new(crate::config::SacrumConfig::new(
             server_url.to_string(),
             "test-token".to_string(),
-            "test-project".to_string(),
+            fid("test-project"),
         ));
         SacrumTaskService::new(client)
     }
@@ -1574,9 +1604,10 @@ mod tests {
     }
 
     fn gql_task_data(id: &str, title: &str) -> serde_json::Value {
+        let id = &fid(id);
         json!({
             "id": id,
-            "project_id": "test-project",
+            "project_id": fid("test-project"),
             "title": title,
             "level": "task",
             "tags": [],
@@ -1610,7 +1641,7 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("CreateTask"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "create_task": { "id": "task-new" } }
+                "data": { "create_task": { "id": fid("task-new") } }
             })))
             .mount(&server)
             .await;
@@ -1621,7 +1652,7 @@ mod tests {
             .await
             .unwrap();
 
-        assert_eq!(id, "task-new");
+        assert_eq!(id, Id::fixture("task-new"));
         let variables = captured_variables(&server).await;
         assert!(!variables.as_object().unwrap().contains_key("worktree"));
     }
@@ -1634,7 +1665,7 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("CreateTask"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "create_task": { "id": "task-worktree" } }
+                "data": { "create_task": { "id": fid("task-worktree") } }
             })))
             .mount(&server)
             .await;
@@ -1673,9 +1704,9 @@ mod tests {
         mount_empty_lookups(&server).await;
 
         let service = create_wiremock_service(&server.uri());
-        let task = service.get_task("task-1").await.unwrap();
+        let task = service.get_task(Id::fixture("task-1")).await.unwrap();
 
-        assert_eq!(task.id, "task-1");
+        assert_eq!(task.id, Id::fixture("task-1"));
         assert_eq!(task.title, "My Task");
     }
 
@@ -1685,13 +1716,14 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "Blocked task");
         let mut open_done_step = gql_task_data("blocker-open-done", "Open blocker at done step");
-        open_done_step["workflow_id"] = json!("wf-1");
-        open_done_step["current_step_id"] = json!("step-done");
+        open_done_step["workflow_id"] = json!(fid("wf-1"));
+        open_done_step["current_step_id"] = json!(fid("step-done"));
         let mut completed_review = gql_task_data("blocker-completed-review", "Completed blocker");
-        completed_review["workflow_id"] = json!("wf-1");
-        completed_review["current_step_id"] = json!("step-review");
+        completed_review["workflow_id"] = json!(fid("wf-1"));
+        completed_review["current_step_id"] = json!(fid("step-review"));
         completed_review["completed_at"] = json!("2026-01-01T00:00:00Z");
-        task_data["dependency_ids"] = json!(["blocker-open-done", "blocker-completed-review"]);
+        task_data["dependency_ids"] =
+            json!([fid("blocker-open-done"), fid("blocker-completed-review")]);
         task_data["blockers"] = json!([open_done_step, completed_review]);
 
         Mock::given(method("POST"))
@@ -1706,12 +1738,12 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let blockers = service
-            .get_incomplete_blockers_with_details("task-1")
+            .get_incomplete_blockers_with_details(Id::fixture("task-1"))
             .await
             .unwrap();
 
         assert_eq!(blockers.len(), 1);
-        assert_eq!(blockers[0].id, "blocker-open-done");
+        assert_eq!(blockers[0].id, Id::fixture("blocker-open-done"));
         assert!(blockers[0].completed_at.is_none());
 
         let bodies = captured_graphql_bodies(&server).await;
@@ -1745,8 +1777,8 @@ mod tests {
             .and(body_string_contains("query TaskTitles"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
-                    "task0": { "id": "task-a", "title": "Alpha", "level": "task" },
-                    "task1": { "id": "task-b", "title": "Beta", "level": "task" }
+                    "task0": { "id": fid("task-a"), "title": "Alpha", "level": "task" },
+                    "task1": { "id": fid("task-b"), "title": "Beta", "level": "task" }
                 }
             })))
             .mount(&server)
@@ -1754,15 +1786,15 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let titles = service
-            .get_task_titles(&["task-a".to_string(), "task-b".to_string()])
+            .get_task_titles(&[Id::fixture("task-a"), Id::fixture("task-b")])
             .await
             .unwrap();
 
         assert_eq!(
             titles,
             vec![
-                ("task-a".to_string(), "Alpha".to_string()),
-                ("task-b".to_string(), "Beta".to_string())
+                (Id::fixture("task-a"), "Alpha".to_string()),
+                (Id::fixture("task-b"), "Beta".to_string())
             ]
         );
 
@@ -1772,8 +1804,8 @@ mod tests {
         assert!(query.contains("task0: task(id: $id0)"));
         assert!(query.contains("$id1: Uuid4!"));
         assert!(query.contains("task1: task(id: $id1)"));
-        assert_eq!(bodies[0]["variables"]["id0"], "task-a");
-        assert_eq!(bodies[0]["variables"]["id1"], "task-b");
+        assert_eq!(bodies[0]["variables"]["id0"], fid("task-a"));
+        assert_eq!(bodies[0]["variables"]["id1"], fid("task-b"));
     }
 
     #[tokio::test]
@@ -1796,7 +1828,7 @@ mod tests {
             .and(body_string_contains("query TaskTitles"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
-                    "task0": { "id": "task-a", "title": "Alpha", "level": "task" }
+                    "task0": { "id": fid("task-a"), "title": "Alpha", "level": "task" }
                 }
             })))
             .mount(&server)
@@ -1804,7 +1836,7 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let result = service
-            .get_task_titles(&["task-a".to_string(), "task-b".to_string()])
+            .get_task_titles(&[Id::fixture("task-a"), Id::fixture("task-b")])
             .await;
 
         assert!(matches!(result, Err(ServiceError::TaskNotFound { .. })));
@@ -1815,9 +1847,9 @@ mod tests {
         let server = MockServer::start().await;
 
         let mut task_data = gql_task_data("task-1", "Child");
-        task_data["parent_id"] = json!("parent-1");
-        task_data["workflow_id"] = json!("wf-1");
-        task_data["current_step_id"] = json!("step-2");
+        task_data["parent_id"] = json!(fid("parent-1"));
+        task_data["workflow_id"] = json!(fid("wf-1"));
+        task_data["current_step_id"] = json!(fid("step-2"));
 
         Mock::given(method("POST"))
             .and(path("/graphql"))
@@ -1835,21 +1867,21 @@ mod tests {
                 "data": {
                     "parent": gql_task_data("parent-1", "Parent"),
                     "workflow": {
-                        "id": "wf-1",
+                        "id": fid("wf-1"),
                         "name": "Workflow",
                         "workflow_steps": [
-                            { "id": "step-2", "name": "Current", "step_order": 1 },
-                            { "id": "step-1", "name": "Previous", "step_order": 0 }
+                            { "id": fid("step-2"), "name": "Current", "step_order": 1 },
+                            { "id": fid("step-1"), "name": "Previous", "step_order": 0 }
                         ]
                     },
                     "task_runs": [],
                     "workflows": [
                         {
-                            "id": "wf-1",
+                            "id": fid("wf-1"),
                             "name": "Workflow",
                             "workflow_steps": [
-                                { "id": "step-1", "name": "Previous", "step_order": 0 },
-                                { "id": "step-2", "name": "Current", "step_order": 1 }
+                                { "id": fid("step-1"), "name": "Previous", "step_order": 0 },
+                                { "id": fid("step-2"), "name": "Current", "step_order": 1 }
                             ]
                         }
                     ]
@@ -1860,7 +1892,7 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let bundle = service
-            .get_task_show_bundle("task-1")
+            .get_task_show_bundle(Id::fixture("task-1"))
             .await
             .unwrap()
             .unwrap();
@@ -1879,8 +1911,8 @@ mod tests {
             .iter()
             .find(|body| body["query"].as_str().unwrap().contains("ShowTaskRelated"))
             .expect("ShowTaskRelated request should be sent");
-        assert_eq!(related_body["variables"]["parent_id"], "parent-1");
-        assert_eq!(related_body["variables"]["workflow_id"], "wf-1");
+        assert_eq!(related_body["variables"]["parent_id"], fid("parent-1"));
+        assert_eq!(related_body["variables"]["workflow_id"], fid("wf-1"));
         assert_eq!(related_body["variables"]["include_parent"], true);
         assert_eq!(related_body["variables"]["include_workflow"], true);
     }
@@ -1893,14 +1925,14 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("UpdateTask"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "update_task": { "id": "task-1" } }
+                "data": { "update_task": { "id": fid("task-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
         let opts = UpdateTaskOptions::new().with_title("Updated");
-        let result = service.update_task("task-1", opts).await;
+        let result = service.update_task(Id::fixture("task-1"), opts).await;
 
         assert!(result.is_ok());
     }
@@ -1913,13 +1945,13 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("DeleteTask"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "delete_task": { "id": "task-1" } }
+                "data": { "delete_task": { "id": fid("task-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.delete_task("task-1", false).await;
+        let result = service.delete_task(Id::fixture("task-1"), false).await;
 
         assert!(result.is_ok());
     }
@@ -1932,13 +1964,15 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("MoveToStep"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "move_to_step": { "id": "task-1", "current_step_id": "step-2" } }
+                "data": { "move_to_step": { "id": fid("task-1"), "current_step_id": fid("step-2") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.set_current_step("task-1", "step-2").await;
+        let result = service
+            .set_current_step(Id::fixture("task-1"), Id::fixture("step-2"))
+            .await;
 
         assert!(result.is_ok());
     }
@@ -1998,8 +2032,8 @@ mod tests {
         let server = MockServer::start().await;
 
         let mut task_data = gql_task_data("task-1", "Named task");
-        task_data["workflow_id"] = json!("workflow-1");
-        task_data["current_step_id"] = json!("step-1");
+        task_data["workflow_id"] = json!(fid("workflow-1"));
+        task_data["current_step_id"] = json!(fid("step-1"));
 
         Mock::given(method("POST"))
             .and(path("/graphql"))
@@ -2015,10 +2049,10 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "workflows": [{
-                        "id": "workflow-1",
+                        "id": fid("workflow-1"),
                         "name": "Implementation",
                         "workflow_steps": [{
-                            "id": "step-1",
+                            "id": fid("step-1"),
                             "name": "Review",
                             "step_type": "review",
                             "step_order": 0
@@ -2035,8 +2069,8 @@ mod tests {
         assert_eq!(tasks.len(), 1);
         assert_eq!(tasks[0].workflow_name.as_deref(), Some("Implementation"));
         assert_eq!(tasks[0].step_name.as_deref(), Some("Review"));
-        assert_eq!(tasks[0].workflow_id.as_deref(), Some("workflow-1"));
-        assert_eq!(tasks[0].current_step_id.as_deref(), Some("step-1"));
+        assert_eq!(tasks[0].workflow_id, Some(Id::fixture("workflow-1")));
+        assert_eq!(tasks[0].current_step_id, Some(Id::fixture("step-1")));
 
         let bodies = captured_graphql_bodies(&server).await;
         assert_eq!(bodies.len(), 2);
@@ -2054,8 +2088,8 @@ mod tests {
         let server = MockServer::start().await;
 
         let mut task_data = gql_task_data("task-1", "Summary task");
-        task_data["workflow_id"] = json!("workflow-1");
-        task_data["current_step_id"] = json!("step-1");
+        task_data["workflow_id"] = json!(fid("workflow-1"));
+        task_data["current_step_id"] = json!(fid("step-1"));
         task_data["run_controls"] = json!({
             "runnable": false,
             "stoppable": true,
@@ -2080,9 +2114,9 @@ mod tests {
             .unwrap();
 
         assert_eq!(tasks.len(), 1);
-        assert_eq!(tasks[0].id, "task-1");
-        assert_eq!(tasks[0].workflow_id.as_deref(), Some("workflow-1"));
-        assert_eq!(tasks[0].current_step_id.as_deref(), Some("step-1"));
+        assert_eq!(tasks[0].id, Id::fixture("task-1"));
+        assert_eq!(tasks[0].workflow_id, Some(Id::fixture("workflow-1")));
+        assert_eq!(tasks[0].current_step_id, Some(Id::fixture("step-1")));
         let controls = tasks[0].run_controls.as_ref().unwrap();
         assert!(!controls.runnable);
         assert!(controls.stoppable);
@@ -2132,13 +2166,15 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("CreateTaskDependency"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "create_task_dependency": { "id": "dep-1" } }
+                "data": { "create_task_dependency": { "id": fid("dep-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.add_dependency("task-1", "task-2").await;
+        let result = service
+            .add_dependency(Id::fixture("task-1"), Id::fixture("task-2"))
+            .await;
 
         assert!(result.is_ok());
     }
@@ -2151,13 +2187,15 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("DeleteTaskDependency"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "delete_task_dependency": { "id": "dep-1" } }
+                "data": { "delete_task_dependency": { "id": fid("dep-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.remove_dependency("task-1", "task-2").await;
+        let result = service
+            .remove_dependency(Id::fixture("task-1"), Id::fixture("task-2"))
+            .await;
 
         assert!(result.is_ok());
     }
@@ -2170,20 +2208,25 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("SyncTaskDependencies"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "sync_task_dependencies": { "id": "task-1" } }
+                "data": { "sync_task_dependencies": { "id": fid("task-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let deps = vec!["task-2".to_string(), "task-3".to_string()];
-        let result = service.sync_dependencies("task-1", &deps).await;
+        let deps = vec![Id::fixture("task-2"), Id::fixture("task-3")];
+        let result = service
+            .sync_dependencies(Id::fixture("task-1"), &deps)
+            .await;
 
         assert!(result.is_ok());
 
         let variables = captured_variables(&server).await;
-        assert_eq!(variables["task_id"], "task-1");
-        assert_eq!(variables["depends_on_ids"], json!(["task-2", "task-3"]));
+        assert_eq!(variables["task_id"], fid("task-1"));
+        assert_eq!(
+            variables["depends_on_ids"],
+            json!([fid("task-2"), fid("task-3")])
+        );
     }
 
     #[tokio::test]
@@ -2192,7 +2235,7 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "My Task");
         task_data["blockers"] = json!([
-            { "id": "task-2", "title": "Blocker", "level": "task" }
+            { "id": fid("task-2"), "title": "Blocker", "level": "task" }
         ]);
 
         Mock::given(method("POST"))
@@ -2205,10 +2248,10 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let blockers = service.get_blockers("task-1").await.unwrap();
+        let blockers = service.get_blockers(Id::fixture("task-1")).await.unwrap();
 
         assert_eq!(blockers.len(), 1);
-        assert_eq!(blockers[0].id, "task-2");
+        assert_eq!(blockers[0].id, Id::fixture("task-2"));
     }
 
     #[tokio::test]
@@ -2219,20 +2262,23 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("FindPath"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "find_path": ["task-1", "task-2", "task-3"] }
+                "data": { "find_path": [fid("task-1"), fid("task-2"), fid("task-3")] }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let path_result = service.find_path("task-1", "task-3").await.unwrap();
+        let path_result = service
+            .find_path(Id::fixture("task-1"), Id::fixture("task-3"))
+            .await
+            .unwrap();
 
         assert_eq!(
             path_result,
             Some(vec![
-                "task-1".to_string(),
-                "task-2".to_string(),
-                "task-3".to_string()
+                Id::fixture("task-1"),
+                Id::fixture("task-2"),
+                Id::fixture("task-3")
             ])
         );
     }
@@ -2251,7 +2297,10 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let path_result = service.find_path("task-1", "task-3").await.unwrap();
+        let path_result = service
+            .find_path(Id::fixture("task-1"), Id::fixture("task-3"))
+            .await
+            .unwrap();
 
         assert_eq!(path_result, None);
     }
@@ -2262,8 +2311,8 @@ mod tests {
 
         let mut task_data = gql_task_data("epic-1", "Epic");
         task_data["children"] = json!([
-            { "id": "ticket-1", "title": "Child 1", "level": "ticket", "priority": "high" },
-            { "id": "ticket-2", "title": "Child 2", "level": "ticket" }
+            { "id": fid("ticket-1"), "title": "Child 1", "level": "ticket", "priority": "high" },
+            { "id": fid("ticket-2"), "title": "Child 2", "level": "ticket" }
         ]);
 
         Mock::given(method("POST"))
@@ -2276,9 +2325,12 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let children = service.get_children("epic-1").await.unwrap();
+        let children = service.get_children(Id::fixture("epic-1")).await.unwrap();
 
-        assert_eq!(children, vec!["ticket-1", "ticket-2"]);
+        assert_eq!(
+            children,
+            vec![Id::fixture("ticket-1"), Id::fixture("ticket-2")]
+        );
     }
 
     #[tokio::test]
@@ -2287,8 +2339,8 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "My Task");
         task_data["dependents"] = json!([
-            { "id": "t-1", "title": "Dep A", "level": "task" },
-            { "id": "t-3", "title": "Dep C", "level": "task" }
+            { "id": fid("t-1"), "title": "Dep A", "level": "task" },
+            { "id": fid("t-3"), "title": "Dep C", "level": "task" }
         ]);
 
         Mock::given(method("POST"))
@@ -2301,9 +2353,9 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let dependents = service.get_dependents("task-1").await.unwrap();
+        let dependents = service.get_dependents(Id::fixture("task-1")).await.unwrap();
 
-        assert_eq!(dependents, vec!["t-1", "t-3"]);
+        assert_eq!(dependents, vec![Id::fixture("t-1"), Id::fixture("t-3")]);
     }
 
     #[tokio::test]
@@ -2312,8 +2364,8 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "My Task");
         task_data["blockers"] = json!([
-            { "id": "blocker-1", "title": "B1", "level": "task" },
-            { "id": "blocker-2", "title": "B2", "level": "task" }
+            { "id": fid("blocker-1"), "title": "B1", "level": "task" },
+            { "id": fid("blocker-2"), "title": "B2", "level": "task" }
         ]);
 
         Mock::given(method("POST"))
@@ -2326,9 +2378,15 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let deps = service.get_dependencies("task-1").await.unwrap();
+        let deps = service
+            .get_dependencies(Id::fixture("task-1"))
+            .await
+            .unwrap();
 
-        assert_eq!(deps, vec!["blocker-1", "blocker-2"]);
+        assert_eq!(
+            deps,
+            vec![Id::fixture("blocker-1"), Id::fixture("blocker-2")]
+        );
     }
 
     #[tokio::test]
@@ -2341,7 +2399,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "create_section": {
-                        "id": "sec-new",
+                        "id": fid("sec-new"),
                         "section_type": "checklist_item",
                         "content": "Do this first",
                         "section_order": 1
@@ -2360,7 +2418,7 @@ mod tests {
             done_at: None,
             refs: vec![],
         };
-        let result = service.add_section("task-1", section).await;
+        let result = service.add_section(Id::fixture("task-1"), section).await;
 
         let created = result.unwrap();
         assert_eq!(created.section_type, SectionType::ChecklistItem);
@@ -2378,7 +2436,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "create_section": {
-                        "id": "sec-new",
+                        "id": fid("sec-new"),
                         "section_type": "checklist_item",
                         "content": "Do this next",
                         "section_order": 7
@@ -2397,12 +2455,15 @@ mod tests {
             done_at: None,
             refs: vec![],
         };
-        let created = service.add_section("task-1", section).await.unwrap();
+        let created = service
+            .add_section(Id::fixture("task-1"), section)
+            .await
+            .unwrap();
 
         assert_eq!(created.order, Some(7));
 
         let variables = captured_variables(&server).await;
-        assert_eq!(variables["task_id"], "task-1");
+        assert_eq!(variables["task_id"], fid("task-1"));
         assert_eq!(variables["section_type"], "checklist_item");
         assert_eq!(variables["content"], "Do this next");
         assert!(
@@ -2423,7 +2484,7 @@ mod tests {
             .and(body_string_contains("UpsertSection"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": { "upsert_section": {
-                    "id": "sec-1",
+                    "id": fid("sec-1"),
                     "section_type": "goal",
                     "content": "Updated goal",
                     "section_order": null,
@@ -2443,13 +2504,16 @@ mod tests {
             done_at: None,
             refs: vec![],
         };
-        let result = service.upsert_section("task-1", section).await.unwrap();
+        let result = service
+            .upsert_section(Id::fixture("task-1"), section)
+            .await
+            .unwrap();
 
         assert_eq!(result.section_type, SectionType::Goal);
         assert_eq!(result.content, "Updated goal");
 
         let variables = captured_variables(&server).await;
-        assert_eq!(variables["task_id"], "task-1");
+        assert_eq!(variables["task_id"], fid("task-1"));
         assert_eq!(variables["section_type"], "goal");
         assert_eq!(variables["content"], "Updated goal");
     }
@@ -2460,7 +2524,7 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "Task");
         task_data["sections"] = json!([
-            { "id": "sec-1", "section_type": "checklist_item", "content": "old", "section_order": 1 }
+            { "id": fid("sec-1"), "section_type": "checklist_item", "content": "old", "section_order": 1 }
         ]);
 
         // GET_TASK mock
@@ -2479,7 +2543,7 @@ mod tests {
             .and(body_string_contains("UpdateSection"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": { "update_section": {
-                    "id": "sec-1",
+                    "id": fid("sec-1"),
                     "section_type": "checklist_item",
                     "content": "updated content",
                     "section_order": 1,
@@ -2492,7 +2556,12 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let result = service
-            .edit_section_by_ordinal("task-1", SectionType::ChecklistItem, 1, "updated content")
+            .edit_section_by_ordinal(
+                Id::fixture("task-1"),
+                SectionType::ChecklistItem,
+                1,
+                "updated content",
+            )
             .await;
 
         assert!(result.is_ok());
@@ -2504,7 +2573,7 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "Task");
         task_data["sections"] = json!([
-            { "id": "sec-1", "section_type": "constraint", "content": "old", "section_order": 0 }
+            { "id": fid("sec-1"), "section_type": "constraint", "content": "old", "section_order": 0 }
         ]);
 
         // GET_TASK mock
@@ -2522,14 +2591,14 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("DeleteSection"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "delete_section": { "id": "sec-1" } }
+                "data": { "delete_section": { "id": fid("sec-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
         let result = service
-            .remove_section_by_ordinal("task-1", SectionType::Constraint, 0)
+            .remove_section_by_ordinal(Id::fixture("task-1"), SectionType::Constraint, 0)
             .await;
 
         assert!(result.is_ok());
@@ -2543,7 +2612,7 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("CreateCodeRef"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "create_code_ref": { "id": "ref-new" } }
+                "data": { "create_code_ref": { "id": fid("ref-new") } }
             })))
             .mount(&server)
             .await;
@@ -2556,7 +2625,7 @@ mod tests {
             name: Some("main".to_string()),
             description: None,
         };
-        let result = service.add_code_ref("task-1", code_ref).await;
+        let result = service.add_code_ref(Id::fixture("task-1"), code_ref).await;
 
         assert!(result.is_ok());
     }
@@ -2567,8 +2636,8 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "Task");
         task_data["code_refs"] = json!([
-            { "id": "ref-0", "task_id": "task-1", "path": "a.rs" },
-            { "id": "ref-1", "task_id": "task-1", "path": "b.rs" }
+            { "id": fid("ref-0"), "task_id": fid("task-1"), "path": "a.rs" },
+            { "id": fid("ref-1"), "task_id": fid("task-1"), "path": "b.rs" }
         ]);
 
         // GET_TASK mock
@@ -2586,13 +2655,15 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("DeleteCodeRef"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "delete_code_ref": { "id": "ref-1" } }
+                "data": { "delete_code_ref": { "id": fid("ref-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.remove_code_refs("task-1", Some(vec![1])).await;
+        let result = service
+            .remove_code_refs(Id::fixture("task-1"), Some(vec![1]))
+            .await;
 
         assert!(result.is_ok());
     }
@@ -2605,14 +2676,14 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("DeleteTaskCodeRefs"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "deleteTaskCodeRefs": { "id": "task-1" } }
+                "data": { "deleteTaskCodeRefs": { "id": fid("task-1") } }
             })))
             .expect(1)
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.remove_code_refs("task-1", None).await;
+        let result = service.remove_code_refs(Id::fixture("task-1"), None).await;
 
         assert!(result.is_ok());
     }
@@ -2627,8 +2698,8 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": { "set_code_refs": [
                     {
-                        "id": "ref-1",
-                        "task_id": "task-1",
+                        "id": fid("ref-1"),
+                        "task_id": fid("task-1"),
                         "section_id": null,
                         "path": "src/a.rs",
                         "line_start": 10,
@@ -2638,8 +2709,8 @@ mod tests {
                         "order_index": 0
                     },
                     {
-                        "id": "ref-2",
-                        "task_id": "task-1",
+                        "id": fid("ref-2"),
+                        "task_id": fid("task-1"),
                         "section_id": null,
                         "path": "src/b.rs",
                         "line_start": null,
@@ -2670,12 +2741,12 @@ mod tests {
                 description: Some("second".to_string()),
             },
         ];
-        let result = service.set_code_refs("task-1", &refs).await;
+        let result = service.set_code_refs(Id::fixture("task-1"), &refs).await;
 
         assert!(result.is_ok());
 
         let variables = captured_variables(&server).await;
-        assert_eq!(variables["task_id"], "task-1");
+        assert_eq!(variables["task_id"], fid("task-1"));
         assert_eq!(variables["refs"][0]["path"], "src/a.rs");
         assert_eq!(variables["refs"][0]["order"], 0);
         assert_eq!(variables["refs"][1]["path"], "src/b.rs");
@@ -2690,13 +2761,15 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("UpdateTask"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "update_task": { "id": "child-1" } }
+                "data": { "update_task": { "id": fid("child-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.set_parent("child-1", "parent-1").await;
+        let result = service
+            .set_parent(Id::fixture("child-1"), Id::fixture("parent-1"))
+            .await;
 
         assert!(result.is_ok());
     }
@@ -2709,13 +2782,13 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("UpdateTask"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "update_task": { "id": "child-1" } }
+                "data": { "update_task": { "id": fid("child-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.remove_parent("child-1").await;
+        let result = service.remove_parent(Id::fixture("child-1")).await;
 
         assert!(result.is_ok());
     }
@@ -2728,13 +2801,15 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("AssignWorkflow"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "assign_workflow": { "id": "task-1", "workflow_id": "wf-1", "current_step_id": "step-1" } }
+                "data": { "assign_workflow": { "id": fid("task-1"), "workflow_id": fid("wf-1"), "current_step_id": fid("step-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.assign_workflow("task-1", "wf-1").await;
+        let result = service
+            .assign_workflow(Id::fixture("task-1"), Id::fixture("wf-1"))
+            .await;
 
         assert!(result.is_ok());
     }
@@ -2747,13 +2822,13 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("UnassignWorkflow"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "unassign_workflow": { "id": "task-1" } }
+                "data": { "unassign_workflow": { "id": fid("task-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.unassign_workflow("task-1").await;
+        let result = service.unassign_workflow(Id::fixture("task-1")).await;
 
         assert!(result.is_ok());
     }
@@ -2764,9 +2839,9 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "Task");
         task_data["sections"] = json!([
-            { "id": "sec-1", "section_type": "checklist_item", "content": "A", "section_order": 0 },
-            { "id": "sec-2", "section_type": "checklist_item", "content": "B", "section_order": 1 },
-            { "id": "sec-3", "section_type": "constraint", "content": "C", "section_order": 0 }
+            { "id": fid("sec-1"), "section_type": "checklist_item", "content": "A", "section_order": 0 },
+            { "id": fid("sec-2"), "section_type": "checklist_item", "content": "B", "section_order": 1 },
+            { "id": fid("sec-3"), "section_type": "constraint", "content": "C", "section_order": 0 }
         ]);
 
         // GET_TASK mock
@@ -2784,7 +2859,7 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("DeleteSection"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "delete_section": { "id": "sec-1" } }
+                "data": { "delete_section": { "id": fid("sec-1") } }
             })))
             .mount(&server)
             .await;
@@ -2792,7 +2867,11 @@ mod tests {
         let service = create_wiremock_service(&server.uri());
         // Remove only the first step section (index 0)
         let result = service
-            .remove_sections("task-1", SectionType::ChecklistItem, Some(vec![0]))
+            .remove_sections(
+                Id::fixture("task-1"),
+                SectionType::ChecklistItem,
+                Some(vec![0]),
+            )
             .await;
 
         assert!(result.is_ok());
@@ -2804,8 +2883,8 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "Task");
         task_data["sections"] = json!([
-            { "id": "sec-1", "section_type": "checklist_item", "content": "First", "section_order": 0 },
-            { "id": "sec-2", "section_type": "checklist_item", "content": "Second", "section_order": 1 }
+            { "id": fid("sec-1"), "section_type": "checklist_item", "content": "First", "section_order": 0 },
+            { "id": fid("sec-2"), "section_type": "checklist_item", "content": "Second", "section_order": 1 }
         ]);
 
         // GET_TASK mock
@@ -2824,7 +2903,7 @@ mod tests {
             .and(body_string_contains("UpdateSection"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": { "update_section": {
-                    "id": "sec-1",
+                    "id": fid("sec-1"),
                     "section_type": "checklist_item",
                     "content": "First",
                     "section_order": 0,
@@ -2837,7 +2916,9 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         // mark_checklist_item_done uses section_order for lookup
-        let result = service.mark_checklist_item_done("task-1", 0).await;
+        let result = service
+            .mark_checklist_item_done(Id::fixture("task-1"), 0)
+            .await;
 
         assert!(result.is_ok());
     }
@@ -2848,7 +2929,7 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "Task");
         task_data["sections"] = json!([
-            { "id": "sec-1", "section_type": "checklist_item", "content": "First", "section_order": 0, "done": false }
+            { "id": fid("sec-1"), "section_type": "checklist_item", "content": "First", "section_order": 0, "done": false }
         ]);
 
         // GET_TASK mock
@@ -2867,7 +2948,7 @@ mod tests {
             .and(body_string_contains("UpdateSection"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": { "update_section": {
-                    "id": "sec-1",
+                    "id": fid("sec-1"),
                     "section_type": "checklist_item",
                     "content": "First",
                     "section_order": 0,
@@ -2879,7 +2960,9 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.toggle_checklist_item_done("task-1", 0).await;
+        let result = service
+            .toggle_checklist_item_done(Id::fixture("task-1"), 0)
+            .await;
 
         assert!(result.is_ok());
     }
@@ -2890,7 +2973,7 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "Task");
         task_data["sections"] = json!([
-            { "id": "sec-1", "section_type": "testing_criterion", "content": "Verify X", "section_order": 0 }
+            { "id": fid("sec-1"), "section_type": "testing_criterion", "content": "Verify X", "section_order": 0 }
         ]);
 
         // GET_TASK mock
@@ -2908,14 +2991,16 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("CreateCodeRef"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "create_code_ref": { "id": "ref-new" } }
+                "data": { "create_code_ref": { "id": fid("ref-new") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
         let code_ref = CodeRef::file("tests/test.rs");
-        let result = service.append_section_ref("task-1", 0, &code_ref).await;
+        let result = service
+            .append_section_ref(Id::fixture("task-1"), 0, &code_ref)
+            .await;
 
         assert!(result.is_ok());
     }
@@ -2928,13 +3013,13 @@ mod tests {
             .and(path("/graphql"))
             .and(body_string_contains("DeleteTask"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "delete_task": { "id": "task-1" } }
+                "data": { "delete_task": { "id": fid("task-1") } }
             })))
             .mount(&server)
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.delete_task("task-1", true).await;
+        let result = service.delete_task(Id::fixture("task-1"), true).await;
 
         assert!(result.is_ok());
     }
@@ -2944,7 +3029,7 @@ mod tests {
         let service = SacrumTaskService::new(create_test_client());
         let vars = service.filter_to_variables(&TaskFilter::default());
 
-        assert_eq!(vars["project_id"], json!("test-project"));
+        assert_eq!(vars["project_id"], json!(fid("test-project")));
         assert!(vars.get("step_id").is_none());
     }
 
@@ -2952,7 +3037,7 @@ mod tests {
     fn test_filter_to_variables_includes_step_id_when_set() {
         let service = SacrumTaskService::new(create_test_client());
         let step_uuid = "11111111-2222-3333-4444-555555555555";
-        let filter = TaskFilter::new().with_step_id(step_uuid);
+        let filter = TaskFilter::new().with_step_id(step_uuid.parse().unwrap());
 
         let vars = service.filter_to_variables(&filter);
 
@@ -2962,7 +3047,8 @@ mod tests {
     #[test]
     fn test_filter_to_variables_step_id_does_not_set_status() {
         let service = SacrumTaskService::new(create_test_client());
-        let filter = TaskFilter::new().with_step_id("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee");
+        let filter =
+            TaskFilter::new().with_step_id(Id::fixture("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"));
 
         let vars = service.filter_to_variables(&filter);
 

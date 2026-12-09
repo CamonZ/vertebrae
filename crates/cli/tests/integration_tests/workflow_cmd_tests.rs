@@ -5,11 +5,11 @@
 //! with strong assertions on actual data values.
 
 use super::mock::mock_services;
+use crate::mock::MOCK_ID_PREFIX;
+use crate::mock::id as tid;
 use std::sync::atomic::{AtomicU64, Ordering};
 use vertebrae_cli::commands::workflow::*;
-use vertebrae_core::{
-    CreateWorkflowOptions, Step, StepType, VertebraeServices, WorkflowBundleManifest,
-};
+use vertebrae_core::{CreateWorkflowOptions, Step, VertebraeServices, WorkflowBundleManifest};
 
 static IMPORT_TEST_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -32,7 +32,12 @@ async fn create_workflow(
         kanban_column: None,
         factory_name: None,
     };
-    services.workflows().create_workflow(options).await.unwrap()
+    services
+        .workflows()
+        .create_workflow(options)
+        .await
+        .unwrap()
+        .to_string()
 }
 
 // ============================================================================
@@ -58,7 +63,7 @@ async fn test_workflow_show_nonexistent_workflow() {
     let services = mock_services();
 
     let cmd = WorkflowShowCommand {
-        id: "nonexistent".to_string(),
+        id: vertebrae_core::fixture_id("nonexistent"),
     };
     let result = cmd.execute(&services).await;
 
@@ -138,7 +143,7 @@ async fn test_workflow_list_shows_default_marker() {
     let cmd = WorkflowListCommand {};
     let output = cmd.execute(services.workflows()).await.unwrap();
 
-    assert!(output.contains(&wf_id));
+    assert!(output.contains(&wf_id.to_string()));
     assert!(output.contains("Default Workflow"));
     assert!(
         output.contains("[default]"),
@@ -169,7 +174,7 @@ async fn test_workflow_list_includes_step_count() {
     let wf_id = create_workflow(&services, "Counted Workflow", None).await;
 
     for name in ["Review", "Deploy"] {
-        let step = Step::new(name, &wf_id);
+        let step = Step::new(name, tid(&wf_id));
         services.steps().create_step(&step).await.unwrap();
     }
 
@@ -205,7 +210,11 @@ async fn test_workflow_update_name() {
     assert!(output.contains(&wf_id));
 
     // Verify the update actually happened
-    let updated = services.workflows().get_workflow(&wf_id).await.unwrap();
+    let updated = services
+        .workflows()
+        .get_workflow(tid(&wf_id))
+        .await
+        .unwrap();
     assert_eq!(updated.name, "New Name");
 }
 
@@ -229,7 +238,11 @@ async fn test_workflow_update_description() {
     assert!(output.contains("Updated workflow"));
 
     // Verify description was set
-    let updated = services.workflows().get_workflow(&wf_id).await.unwrap();
+    let updated = services
+        .workflows()
+        .get_workflow(tid(&wf_id))
+        .await
+        .unwrap();
     assert_eq!(updated.description, Some("Updated description".to_string()));
 }
 
@@ -253,7 +266,11 @@ async fn test_workflow_update_multiple_fields() {
     assert!(output.contains("Updated workflow"));
 
     // Verify all updates applied
-    let updated = services.workflows().get_workflow(&wf_id).await.unwrap();
+    let updated = services
+        .workflows()
+        .get_workflow(tid(&wf_id))
+        .await
+        .unwrap();
     assert_eq!(updated.name, "Updated Multi Workflow");
     assert_eq!(
         updated.description,
@@ -286,7 +303,7 @@ async fn test_workflow_update_nonexistent_workflow() {
     let services = mock_services();
 
     let cmd = WorkflowUpdateCommand {
-        id: "nonexistent".to_string(),
+        id: vertebrae_core::fixture_id("nonexistent"),
         name: Some("New Name".to_string()),
         description: None,
         clear_description: false,
@@ -348,7 +365,11 @@ async fn test_workflow_command_dispatch_update() {
     assert!(output.contains("Updated workflow"));
 
     // Verify the update was applied
-    let updated = services.workflows().get_workflow(&wf_id).await.unwrap();
+    let updated = services
+        .workflows()
+        .get_workflow(tid(&wf_id))
+        .await
+        .unwrap();
     assert_eq!(updated.name, "Updated via dispatch");
 }
 
@@ -431,8 +452,8 @@ async fn test_workflow_import_commits_and_reports_mappings() {
     .unwrap();
 
     assert!(output.contains("Workflow bundle import committed"));
-    assert!(output.contains("build -> mock"));
-    assert!(output.contains("build/compile -> mock"));
+    assert!(output.contains(&format!("build -> {MOCK_ID_PREFIX}")));
+    assert!(output.contains(&format!("build/compile -> {MOCK_ID_PREFIX}")));
     assert!(
         services
             .workflows()
@@ -500,7 +521,7 @@ async fn test_list_workflows_full_returns_complete_workflow_objects() {
 
     assert_eq!(workflows.len(), 1);
     let wf = &workflows[0];
-    assert_eq!(wf.id.as_deref(), Some(wf_id.as_str()));
+    assert_eq!(wf.id, Some(tid(&wf_id)));
     assert_eq!(wf.name, "Full Workflow");
     assert_eq!(wf.description, Some("Detailed description".to_string()));
     // Full workflows have timestamps that summaries don't
@@ -543,7 +564,7 @@ async fn test_workflow_add_with_kanban_column() {
     let output = cmd.execute(services.workflows()).await.unwrap();
     let wf_id = output.strip_prefix("Created workflow: ").unwrap().trim();
 
-    let wf = services.workflows().get_workflow(wf_id).await.unwrap();
+    let wf = services.workflows().get_workflow(tid(wf_id)).await.unwrap();
     assert_eq!(wf.kanban_column, Some("In Progress".to_string()));
 }
 
@@ -562,7 +583,7 @@ async fn test_workflow_add_with_factory_name() {
     let output = cmd.execute(services.workflows()).await.unwrap();
     let wf_id = output.strip_prefix("Created workflow: ").unwrap().trim();
 
-    let workflow = services.workflows().get_workflow(wf_id).await.unwrap();
+    let workflow = services.workflows().get_workflow(tid(wf_id)).await.unwrap();
     assert_eq!(workflow.factory_name.as_deref(), Some("Shared Factory"));
 }
 
@@ -581,7 +602,7 @@ async fn test_workflow_add_with_kanban_column_and_options() {
     let output = cmd.execute(services.workflows()).await.unwrap();
     let wf_id = output.strip_prefix("Created workflow: ").unwrap().trim();
 
-    let wf = services.workflows().get_workflow(wf_id).await.unwrap();
+    let wf = services.workflows().get_workflow(tid(wf_id)).await.unwrap();
     assert_eq!(wf.name, "Full Workflow");
     assert_eq!(
         wf.description,
@@ -606,7 +627,11 @@ async fn test_workflow_update_factory_name_and_clear() {
         factory_name: Some("Updated Factory".to_string()),
     };
     set_cmd.execute(services.workflows()).await.unwrap();
-    let workflow = services.workflows().get_workflow(&wf_id).await.unwrap();
+    let workflow = services
+        .workflows()
+        .get_workflow(tid(&wf_id))
+        .await
+        .unwrap();
     assert_eq!(workflow.factory_name.as_deref(), Some("Updated Factory"));
 
     let clear_cmd = WorkflowUpdateCommand {
@@ -620,7 +645,11 @@ async fn test_workflow_update_factory_name_and_clear() {
         factory_name: Some(String::new()),
     };
     clear_cmd.execute(services.workflows()).await.unwrap();
-    let workflow = services.workflows().get_workflow(&wf_id).await.unwrap();
+    let workflow = services
+        .workflows()
+        .get_workflow(tid(&wf_id))
+        .await
+        .unwrap();
     assert!(workflow.factory_name.is_none());
 }
 
@@ -639,7 +668,7 @@ async fn test_workflow_add_without_kanban_column() {
     let output = cmd.execute(services.workflows()).await.unwrap();
     let wf_id = output.strip_prefix("Created workflow: ").unwrap().trim();
 
-    let wf = services.workflows().get_workflow(wf_id).await.unwrap();
+    let wf = services.workflows().get_workflow(tid(wf_id)).await.unwrap();
     assert!(wf.kanban_column.is_none());
 }
 
@@ -658,7 +687,7 @@ async fn test_workflow_add_with_default_flag() {
     let output = cmd.execute(services.workflows()).await.unwrap();
     let wf_id = output.strip_prefix("Created workflow: ").unwrap().trim();
 
-    let wf = services.workflows().get_workflow(wf_id).await.unwrap();
+    let wf = services.workflows().get_workflow(tid(wf_id)).await.unwrap();
     assert!(wf.is_default, "expected workflow to be marked as default");
 }
 
@@ -677,7 +706,7 @@ async fn test_workflow_add_without_default_flag() {
     let output = cmd.execute(services.workflows()).await.unwrap();
     let wf_id = output.strip_prefix("Created workflow: ").unwrap().trim();
 
-    let wf = services.workflows().get_workflow(wf_id).await.unwrap();
+    let wf = services.workflows().get_workflow(tid(wf_id)).await.unwrap();
     assert!(
         !wf.is_default,
         "expected workflow to NOT be marked as default"
@@ -702,7 +731,11 @@ async fn test_workflow_update_default_flag() {
     let output = cmd.execute(services.workflows()).await.unwrap();
     assert!(output.contains("Updated workflow"));
 
-    let updated = services.workflows().get_workflow(&wf_id).await.unwrap();
+    let updated = services
+        .workflows()
+        .get_workflow(tid(&wf_id))
+        .await
+        .unwrap();
     assert!(
         updated.is_default,
         "expected workflow to be marked as default after update"
@@ -726,12 +759,12 @@ async fn test_workflow_update_no_default_flag() {
     let wf_id = services.workflows().create_workflow(options).await.unwrap();
 
     // Verify it's default
-    let wf = services.workflows().get_workflow(&wf_id).await.unwrap();
+    let wf = services.workflows().get_workflow(wf_id).await.unwrap();
     assert!(wf.is_default);
 
     // Unmark as default
     let cmd = WorkflowUpdateCommand {
-        id: wf_id.clone(),
+        id: wf_id.clone().to_string(),
         name: None,
         description: None,
         clear_description: false,
@@ -743,7 +776,7 @@ async fn test_workflow_update_no_default_flag() {
     let output = cmd.execute(services.workflows()).await.unwrap();
     assert!(output.contains("Updated workflow"));
 
-    let updated = services.workflows().get_workflow(&wf_id).await.unwrap();
+    let updated = services.workflows().get_workflow(wf_id).await.unwrap();
     assert!(
         !updated.is_default,
         "expected workflow to NOT be marked as default after --no-default"
@@ -765,7 +798,9 @@ async fn test_workflow_show_displays_default_yes() {
     };
     let wf_id = services.workflows().create_workflow(options).await.unwrap();
 
-    let cmd = WorkflowShowCommand { id: wf_id };
+    let cmd = WorkflowShowCommand {
+        id: wf_id.to_string(),
+    };
     let output = cmd.execute(&services).await.unwrap();
     assert!(
         output.contains("Default: Yes"),
@@ -795,7 +830,9 @@ async fn test_workflow_show_does_not_render_terminal_workflow_flag() {
     let options = CreateWorkflowOptions::new("Terminal Workflow", vec![]);
     let wf_id = services.workflows().create_workflow(options).await.unwrap();
 
-    let cmd = WorkflowShowCommand { id: wf_id };
+    let cmd = WorkflowShowCommand {
+        id: wf_id.to_string(),
+    };
     let output = cmd.execute(&services).await.unwrap();
 
     assert!(
@@ -812,24 +849,26 @@ async fn test_workflow_show_json_includes_finish_step_ids() {
     let options = CreateWorkflowOptions::new("JSON Workflow", vec![]);
     let wf_id = services.workflows().create_workflow(options).await.unwrap();
 
-    let review_step = Step::new("review", &wf_id);
+    let review_step = Step::new("review", wf_id);
     let review_step = services.steps().create_step(&review_step).await.unwrap();
     let review_step_id = review_step.id.unwrap();
 
-    let done_step = Step::new("done", &wf_id).with_step_type(StepType::Finish);
+    let done_step = Step::new("done", wf_id).with_kind(vertebrae_core::StepKind::Finish);
     let done_step = services.steps().create_step(&done_step).await.unwrap();
     let done_step_id = done_step.id.unwrap();
 
-    let cmd = WorkflowShowCommand { id: wf_id };
+    let cmd = WorkflowShowCommand {
+        id: wf_id.to_string(),
+    };
     let detail = cmd.execute_detail(&services).await.unwrap();
     let json = serde_json::to_value(&detail).unwrap();
 
     let mut steps = json["steps"].as_array().unwrap().clone();
     steps.sort_by_key(|step| step["name"].as_str().unwrap().to_string());
     assert_eq!(steps.len(), 2);
-    assert_eq!(steps[0]["id"], done_step_id);
+    assert_eq!(steps[0]["id"], done_step_id.to_string());
     assert_eq!(steps[0]["name"], "done");
-    assert_eq!(steps[1]["id"], review_step_id);
+    assert_eq!(steps[1]["id"], review_step_id.to_string());
     assert_eq!(steps[1]["name"], "review");
 }
 
@@ -843,8 +882,8 @@ async fn test_list_workflows_full_returns_all_workflows() {
     let workflows = services.workflows().list_workflows_full().await.unwrap();
 
     assert_eq!(workflows.len(), 3);
-    let ids: Vec<&str> = workflows.iter().filter_map(|w| w.id.as_deref()).collect();
-    assert!(ids.contains(&id1.as_str()));
-    assert!(ids.contains(&id2.as_str()));
-    assert!(ids.contains(&id3.as_str()));
+    let ids: Vec<vertebrae_core::WorkflowId> = workflows.iter().filter_map(|w| w.id).collect();
+    assert!(ids.contains(&tid(&id1)));
+    assert!(ids.contains(&tid(&id2)));
+    assert!(ids.contains(&tid(&id3)));
 }

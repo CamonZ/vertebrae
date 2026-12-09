@@ -8,12 +8,12 @@
 
 use rhai::{Dynamic, Module};
 use vertebrae_core::models::{Level, Task};
-use vertebrae_core::{CreateTaskOptions, ServiceError, UpdateTaskOptions};
+use vertebrae_core::{CreateTaskOptions, ServiceError, TaskId, UpdateTaskOptions, WorkflowId};
 
 use super::tasks::{level, nonblank, priority, scoped_task, string_array, task_value};
 use super::{
-    bool_argument, map_argument, read, set_host_fn, set_host_fn2, string_argument, uuid_argument,
-    uuid_text,
+    bool_argument, id_text, in_active_project, map_argument, read, set_host_fn, set_host_fn2,
+    string_argument, uuid_argument,
 };
 use crate::script_worker::{HostContext, HostError, HostErrorKind};
 
@@ -31,19 +31,17 @@ pub(super) fn register(module: &mut Module, host: &HostContext) {
 /// the write itself reports backend rejections as `invalid`.
 fn create(host: &HostContext, fields: Dynamic) -> Result<Dynamic, HostError> {
     let options = create_options(fields)?;
-    if let Some(parent_id) = &options.parent_id {
+    if let Some(parent_id) = options.parent_id {
         require_task(host, parent_id, ServiceError::parent_not_found)?;
     }
-    for dependency_id in &options.depends_on {
+    for &dependency_id in &options.depends_on {
         require_task(host, dependency_id, ServiceError::dependency_not_found)?;
     }
-    if let Some(workflow_id) = &options.workflow_id {
+    if let Some(workflow_id) = options.workflow_id {
         require_workflow(host, workflow_id)?;
     }
     let id = host.call(|services, _| services.tasks().create_task(options))?;
-    let task = read(host, |services, project| {
-        scoped_task(services, project, &id)
-    })?;
+    let task = read(host, |services, project| scoped_task(services, project, id))?;
     // The task exists but can't be read back; a retry must look for it.
     let task = task.ok_or_else(|| {
         HostError::new(
@@ -56,7 +54,7 @@ fn create(host: &HostContext, fields: Dynamic) -> Result<Dynamic, HostError> {
 
 /// A by-ID workflow read is not project scoped, so membership comes from the
 /// project's own workflow listing.
-fn require_workflow(host: &HostContext, id: &str) -> Result<(), HostError> {
+fn require_workflow(host: &HostContext, id: WorkflowId) -> Result<(), HostError> {
     let workflows = read(host, |services, _| services.workflows().list_workflows())?;
     if workflows.iter().any(|workflow| workflow.id == id) {
         Ok(())
@@ -68,8 +66,8 @@ fn require_workflow(host: &HostContext, id: &str) -> Result<(), HostError> {
 /// Read a task in the execution's project, raising `absent(id)` otherwise.
 pub(super) fn require_task(
     host: &HostContext,
-    id: &str,
-    absent: fn(&str) -> ServiceError,
+    id: TaskId,
+    absent: fn(TaskId) -> ServiceError,
 ) -> Result<Task, HostError> {
     read(host, |services, project| scoped_task(services, project, id))?
         .ok_or_else(|| absent(id).into())
@@ -79,9 +77,9 @@ pub(super) fn require_task(
 fn update(host: &HostContext, id: Dynamic, patch: Dynamic) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
     let options = update_options(patch)?;
-    require_task(host, &id, ServiceError::task_not_found)?;
+    require_task(host, id, ServiceError::task_not_found)?;
     if options.has_updates() {
-        host.call(|services, _| services.tasks().update_task(&id, options))?;
+        host.call(|services, _| services.tasks().update_task(id, options))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -97,12 +95,12 @@ fn unarchive(host: &HostContext, id: Dynamic) -> Result<Dynamic, HostError> {
 /// Only write when the flag differs, so a repeat is a no-op.
 fn set_archived(host: &HostContext, id: Dynamic, archived: bool) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
-    if require_task(host, &id, ServiceError::task_not_found)?.archived != archived {
+    if require_task(host, id, ServiceError::task_not_found)?.archived != archived {
         let options = UpdateTaskOptions {
             archived: Some(archived),
             ..UpdateTaskOptions::default()
         };
-        host.call(|services, _| services.tasks().update_task(&id, options))?;
+        host.call(|services, _| services.tasks().update_task(id, options))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -113,7 +111,7 @@ fn set_archived(host: &HostContext, id: Dynamic, archived: bool) -> Result<Dynam
 fn delete(host: &HostContext, id: Dynamic, opts: Dynamic) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
     let cascade = cascade_option(opts)?;
-    let target = require_task(host, &id, ServiceError::task_not_found)?;
+    let target = require_task(host, id, ServiceError::task_not_found)?;
     refuse_running(host, &target, false)?;
     if cascade {
         for descendant in descendants(host, target)? {
@@ -121,7 +119,7 @@ fn delete(host: &HostContext, id: Dynamic, opts: Dynamic) -> Result<Dynamic, Hos
         }
     }
     // Sacrum defaults to cascading, so the choice is always passed.
-    host.call(|services, _| services.tasks().delete_task(&id, cascade))?;
+    host.call(|services, _| services.tasks().delete_task(id, cascade))?;
     Ok(Dynamic::UNIT)
 }
 
@@ -142,7 +140,7 @@ fn cascade_option(opts: Dynamic) -> Result<bool, HostError> {
 
 /// A descendant outside the project is refused without naming it.
 fn refuse_running(host: &HostContext, task: &Task, in_cascade: bool) -> Result<(), HostError> {
-    let visible = task.project_id.as_deref() == Some(host.project_id());
+    let visible = in_active_project(task.project_id, host.project_id());
     let reason = if task.id == host.task_id() {
         "is the executing task".to_string()
     } else if let Some(run) = task
@@ -173,16 +171,16 @@ fn refuse_running(host: &HostContext, task: &Task, in_cascade: bool) -> Result<(
 /// descendants are read unscoped; one that vanished meanwhile is skipped.
 fn descendants(host: &HostContext, root: Task) -> Result<Vec<Task>, HostError> {
     read(host, |services, _| async move {
-        let mut seen = std::collections::HashSet::from([root.id.clone()]);
-        let mut pending: Vec<String> = root.children.into_iter().map(|child| child.id).collect();
+        let mut seen = std::collections::HashSet::from([root.id]);
+        let mut pending: Vec<TaskId> = root.children.into_iter().map(|child| child.id).collect();
         let mut found = Vec::new();
         while let Some(id) = pending.pop() {
-            if !seen.insert(id.clone()) {
+            if !seen.insert(id) {
                 continue;
             }
-            match services.tasks().get_task_without_lookups(&id).await {
+            match services.tasks().get_task_without_lookups(id).await {
                 Ok(task) => {
-                    pending.extend(task.children.iter().map(|child| child.id.clone()));
+                    pending.extend(task.children.iter().map(|child| child.id));
                     found.push(task);
                 }
                 Err(ServiceError::TaskNotFound { .. }) => {}
@@ -215,7 +213,7 @@ fn create_options(fields: Dynamic) -> Result<CreateTaskOptions, HostError> {
             "depends_on" => {
                 options.depends_on = string_array(value, &what)?
                     .into_iter()
-                    .map(|id| uuid_text(id, &format!("Each {what} entry")))
+                    .map(|id| id_text(id, &format!("Each {what} entry")))
                     .collect::<Result<_, _>>()?;
             }
             _ => {

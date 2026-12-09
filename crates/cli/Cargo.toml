@@ -40,7 +40,7 @@ rquickjs = "0.14"
 [dev-dependencies]
 serial_test = "3"
 async-trait = "0.1"
-vertebrae-core = { path = "../core" }
+vertebrae-core = { path = "../core", features = ["test-support"] }
 
 [[test]]
 name = "integration_tests"

@@ -4,6 +4,7 @@
 //! defines the interface for reading and updating step executions plus managing session logs.
 
 use crate::error::ServiceResult;
+use crate::id::{SessionLogId, StepExecutionId, TaskId, TaskRunId, WorkflowId};
 use crate::models::{
     ExecutionStatus, HumanInputDraft, Level, SessionLog, StepExecution, TaskRun, TaskRunTrace,
 };
@@ -21,7 +22,7 @@ pub const TASK_RUN_HISTORY_PAGE_MAX: usize = 200;
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRunHistoryCursor {
     pub updated_at: DateTime<Utc>,
-    pub id: String,
+    pub id: TaskRunId,
 }
 
 /// One run-history request for the active project. `limit` defaults to
@@ -41,12 +42,12 @@ pub struct TaskRunHistoryQuery {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRunHistoryTask {
-    pub id: String,
+    pub id: TaskId,
     pub title: String,
     #[serde(deserialize_with = "crate::models::wire::level")]
     pub level: Level,
-    pub parent_id: Option<String>,
-    pub workflow_id: Option<String>,
+    pub parent_id: Option<TaskId>,
+    pub workflow_id: Option<WorkflowId>,
     pub workflow_name: Option<String>,
     pub completed_at: Option<DateTime<Utc>>,
 }
@@ -76,11 +77,20 @@ pub struct TaskRunHistoryPage {
 #[derive(Debug, Clone)]
 pub enum ExecutionMutationEvent {
     /// Step execution was created
-    ExecutionCreated { id: String, task_id: String },
+    ExecutionCreated {
+        id: StepExecutionId,
+        task_id: TaskId,
+    },
     /// Step execution was updated
-    ExecutionUpdated { id: String, task_id: String },
+    ExecutionUpdated {
+        id: StepExecutionId,
+        task_id: TaskId,
+    },
     /// Session log was added
-    LogAdded { id: String, execution_id: String },
+    LogAdded {
+        id: SessionLogId,
+        execution_id: StepExecutionId,
+    },
 }
 
 /// Callback for execution mutation events - fires after each mutation completes
@@ -119,9 +129,9 @@ pub struct UpdateExecutionStatusParams {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum StopRunTarget {
     /// Stop the active run for this task, if any.
-    TaskId(String),
+    TaskId(TaskId),
     /// Stop this explicit TaskRun.
-    TaskRunId(String),
+    TaskRunId(TaskRunId),
 }
 
 impl UpdateExecutionStatusParams {
@@ -218,7 +228,7 @@ pub trait ExecutionService: Send + Sync {
     /// Get a step execution by ID
     ///
     /// ID lookups are case-insensitive.
-    async fn get_execution(&self, id: &str) -> ServiceResult<Option<StepExecution>>;
+    async fn get_execution(&self, id: StepExecutionId) -> ServiceResult<Option<StepExecution>>;
 
     /// List all step executions for a task in chronological order
     ///
@@ -229,7 +239,7 @@ pub trait ExecutionService: Send + Sync {
     /// # Returns
     ///
     /// A vector of step executions sorted by started_at ascending (oldest first).
-    async fn list_executions_for_task(&self, task_id: &str) -> ServiceResult<Vec<StepExecution>>;
+    async fn list_executions_for_task(&self, task_id: TaskId) -> ServiceResult<Vec<StepExecution>>;
 
     /// Add a log entry to a step execution
     ///
@@ -240,7 +250,7 @@ pub trait ExecutionService: Send + Sync {
     /// # Returns
     ///
     /// The ID of the created log.
-    async fn add_log(&self, log: SessionLog) -> ServiceResult<String>;
+    async fn add_log(&self, log: SessionLog) -> ServiceResult<SessionLogId>;
 
     /// List all session logs for a step execution in chronological order
     ///
@@ -251,7 +261,10 @@ pub trait ExecutionService: Send + Sync {
     /// # Returns
     ///
     /// A vector of session logs sorted by created_at ascending (oldest first).
-    async fn list_logs_for_execution(&self, execution_id: &str) -> ServiceResult<Vec<SessionLog>>;
+    async fn list_logs_for_execution(
+        &self,
+        execution_id: StepExecutionId,
+    ) -> ServiceResult<Vec<SessionLog>>;
 
     /// Get the most recent execution for a task
     ///
@@ -264,7 +277,7 @@ pub trait ExecutionService: Send + Sync {
     /// The most recent step execution for the task, or None if no executions exist.
     async fn get_latest_execution_for_task(
         &self,
-        task_id: &str,
+        task_id: TaskId,
     ) -> ServiceResult<Option<StepExecution>>;
 
     /// Update an existing step execution
@@ -280,7 +293,7 @@ pub trait ExecutionService: Send + Sync {
     /// Unit on success.
     async fn update_execution(
         &self,
-        execution_id: &str,
+        execution_id: StepExecutionId,
         output: Option<String>,
         transition_result: Option<String>,
     ) -> ServiceResult<()>;
@@ -296,7 +309,7 @@ pub trait ExecutionService: Send + Sync {
     /// * `params` - Status and optional metrics to update
     async fn update_execution_status(
         &self,
-        execution_id: &str,
+        execution_id: StepExecutionId,
         params: UpdateExecutionStatusParams,
     ) -> ServiceResult<()>;
 
@@ -314,7 +327,7 @@ pub trait ExecutionService: Send + Sync {
     ///
     /// Returns an error if the task has no workflow assigned, is already completed,
     /// or if orchestration is already running.
-    async fn orchestrate_task(&self, task_id: &str) -> ServiceResult<()>;
+    async fn orchestrate_task(&self, task_id: TaskId) -> ServiceResult<()>;
 
     /// Stop the running TaskOrchestrator for a task.
     ///
@@ -326,13 +339,13 @@ pub trait ExecutionService: Send + Sync {
     /// # Arguments
     ///
     /// * `task_id` - The task whose orchestrator should be stopped
-    async fn stop_orchestrator(&self, task_id: &str) -> ServiceResult<()>;
+    async fn stop_orchestrator(&self, task_id: TaskId) -> ServiceResult<()>;
 
     /// Get the active TaskRun for a task, if any.
-    async fn active_run(&self, task_id: &str) -> ServiceResult<Option<TaskRun>>;
+    async fn active_run(&self, task_id: TaskId) -> ServiceResult<Option<TaskRun>>;
 
     /// List TaskRuns for a task in backend-defined order.
-    async fn task_runs(&self, task_id: &str) -> ServiceResult<Vec<TaskRun>>;
+    async fn task_runs(&self, task_id: TaskId) -> ServiceResult<Vec<TaskRun>>;
 
     /// Page through the active project's run history in one request,
     /// independent of how many tasks the project has.
@@ -342,10 +355,10 @@ pub trait ExecutionService: Send + Sync {
     ) -> ServiceResult<TaskRunHistoryPage>;
 
     /// Get one TaskRun by full TaskRun ID.
-    async fn task_run(&self, task_run_id: &str) -> ServiceResult<Option<TaskRun>>;
+    async fn task_run(&self, task_run_id: TaskRunId) -> ServiceResult<Option<TaskRun>>;
 
     /// Get a TaskRun trace tree rooted at the provided run ID.
-    async fn task_run_trace(&self, root_task_run_id: &str) -> ServiceResult<TaskRunTrace>;
+    async fn task_run_trace(&self, root_task_run_id: TaskRunId) -> ServiceResult<TaskRunTrace>;
 
     /// Start or schedule a durable workflow run for a task.
     ///
@@ -354,7 +367,7 @@ pub trait ExecutionService: Send + Sync {
     /// root's effective budget from the backend.
     async fn run_workflow(
         &self,
-        task_id: &str,
+        task_id: TaskId,
         max_concurrency: Option<i32>,
     ) -> ServiceResult<TaskRun>;
 
@@ -362,20 +375,26 @@ pub trait ExecutionService: Send + Sync {
     async fn stop_run(&self, target: StopRunTarget) -> ServiceResult<Option<TaskRun>>;
 
     /// Read the draft of a draftable `human_input` execution.
-    async fn human_input_draft(&self, execution_id: &str) -> ServiceResult<HumanInputDraft>;
+    async fn human_input_draft(
+        &self,
+        execution_id: StepExecutionId,
+    ) -> ServiceResult<HumanInputDraft>;
 
     /// Merge-patch the draft of a waiting `human_input` execution: each key
     /// is an `output_schema` property and a null value removes it. All or
     /// nothing: when any key is rejected, nothing is stored.
     async fn set_human_input_draft(
         &self,
-        execution_id: &str,
+        execution_id: StepExecutionId,
         values: serde_json::Map<String, serde_json::Value>,
     ) -> ServiceResult<HumanInputDraft>;
 
     /// Resolve a waiting gate from its complete draft, exactly as attaching
     /// its artifact does.
-    async fn submit_human_input_draft(&self, execution_id: &str) -> ServiceResult<HumanInputDraft>;
+    async fn submit_human_input_draft(
+        &self,
+        execution_id: StepExecutionId,
+    ) -> ServiceResult<HumanInputDraft>;
 }
 
 #[cfg(test)]

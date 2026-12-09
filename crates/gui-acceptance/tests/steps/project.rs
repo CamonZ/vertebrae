@@ -24,8 +24,7 @@ async fn initialize_prepared_project_directory(world: &mut GuiWorld) {
         .file_name()
         .and_then(|name| name.to_str())
         .expect("temporary project directory should have a UTF-8 name")
-        .to_ascii_lowercase()
-        .to_string();
+        .to_ascii_lowercase();
     std::mem::forget(dir);
     world.project_creation_dir = Some(path.clone());
     world.gui_created_project_slug = Some(slug);

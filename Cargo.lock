@@ -8353,14 +8353,14 @@ dependencies = [
  "async-trait",
  "chrono",
  "jsonschema",
- "rand 0.9.5",
+ "proptest",
  "serde",
  "serde_json",
  "serde_path_to_error",
- "sha2 0.10.9",
  "specta",
  "thiserror 2.0.18",
  "tokio",
+ "uuid",
 ]
 
 [[package]]

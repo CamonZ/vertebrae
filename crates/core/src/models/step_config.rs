@@ -2,6 +2,7 @@
 
 use super::agent::AgentConfig;
 use super::step::{SessionDirective, StepType};
+use crate::id::StepExecutionId;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -344,7 +345,7 @@ impl Default for HumanInputConfig {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct HumanInputDraft {
-    pub execution_id: String,
+    pub execution_id: StepExecutionId,
     /// Answered fields by `output_schema` property name.
     #[serde(default)]
     pub values: serde_json::Map<String, serde_json::Value>,
@@ -396,30 +397,18 @@ pub enum StepConfig {
 }
 
 impl StepConfig {
-    /// Default config for a new step of `step_type`, or `None` for types
-    /// without config or requiring an explicitly supplied execute config.
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub fn default_for(step_type: &StepType) -> Option<Self> {
-        match step_type {
-            StepType::LlmInference => Some(Self::LlmInference(Box::default())),
-            StepType::StructuredInference => Some(Self::StructuredInference(
-                StructuredInferenceConfig::default(),
-            )),
-            StepType::Route => Some(Self::Route(RouteConfig::default())),
-            StepType::WaitChildren => Some(Self::WaitChildren(WaitChildrenConfig::default())),
-            StepType::HumanInput => Some(Self::HumanInput(HumanInputConfig::default())),
-            _ => None,
+    pub fn step_type(&self) -> StepType {
+        match self {
+            Self::LlmInference(_) => StepType::LlmInference,
+            Self::StructuredInference(_) => StepType::StructuredInference,
+            Self::Execute(_) => StepType::Execute,
+            Self::Route(_) => StepType::Route,
+            Self::WaitChildren(_) => StepType::WaitChildren,
+            Self::HumanInput(_) => StepType::HumanInput,
         }
     }
 
     /// Decode a config object using the owning step's type.
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn from_value(
         step_type: &StepType,
         value: serde_json::Value,
@@ -438,18 +427,18 @@ impl StepConfig {
             StepType::Route => Some(Self::Route(serde_json::from_value(value)?)),
             StepType::WaitChildren => Some(Self::WaitChildren(serde_json::from_value(value)?)),
             StepType::HumanInput => Some(Self::HumanInput(serde_json::from_value(value)?)),
-            _ => None,
+            StepType::Stop | StepType::Finish | StepType::Unsupported(_) => None,
         })
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn prompt(&self) -> Option<&str> {
         match self {
             Self::LlmInference(config) => config.prompt.as_deref(),
-            _ => None,
+            Self::StructuredInference(_)
+            | Self::Execute(_)
+            | Self::Route(_)
+            | Self::WaitChildren(_)
+            | Self::HumanInput(_) => None,
         }
     }
 
@@ -463,69 +452,69 @@ impl StepConfig {
         }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn structured_inference(&self) -> Option<&StructuredInferenceConfig> {
         match self {
             Self::StructuredInference(config) => Some(config),
-            _ => None,
+            Self::LlmInference(_)
+            | Self::Execute(_)
+            | Self::Route(_)
+            | Self::WaitChildren(_)
+            | Self::HumanInput(_) => None,
         }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn execute(&self) -> Option<&ExecuteConfig> {
         match self {
             Self::Execute(config) => Some(config),
-            _ => None,
+            Self::LlmInference(_)
+            | Self::StructuredInference(_)
+            | Self::Route(_)
+            | Self::WaitChildren(_)
+            | Self::HumanInput(_) => None,
         }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn agents(&self) -> &[String] {
         match self {
             Self::LlmInference(config) => &config.agents,
-            _ => &[],
+            Self::StructuredInference(_)
+            | Self::Execute(_)
+            | Self::Route(_)
+            | Self::WaitChildren(_)
+            | Self::HumanInput(_) => &[],
         }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn skills(&self) -> &[String] {
         match self {
             Self::LlmInference(config) => &config.skills,
-            _ => &[],
+            Self::StructuredInference(_)
+            | Self::Execute(_)
+            | Self::Route(_)
+            | Self::WaitChildren(_)
+            | Self::HumanInput(_) => &[],
         }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn agent_config(&self) -> Option<&AgentConfig> {
         match self {
             Self::LlmInference(config) => Some(&config.agent_config),
-            _ => None,
+            Self::StructuredInference(_)
+            | Self::Execute(_)
+            | Self::Route(_)
+            | Self::WaitChildren(_)
+            | Self::HumanInput(_) => None,
         }
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn route_config(&self) -> Option<&serde_json::Value> {
         match self {
             Self::Route(config) => config.route_config.as_ref(),
-            _ => None,
+            Self::LlmInference(_)
+            | Self::StructuredInference(_)
+            | Self::Execute(_)
+            | Self::WaitChildren(_)
+            | Self::HumanInput(_) => None,
         }
     }
 }
@@ -540,7 +529,7 @@ mod tests {
     fn execute_config_round_trips_read_only_context_and_separate_audit_metadata() {
         for context in [
             serde_json::json!({
-                "task": {"id": "task1", "title": "quotes\"\n\\ {{ unchanged }}"},
+                "task": {"id": crate::fixture_id("task1"), "title": "quotes\"\n\\ {{ unchanged }}"},
                 "execution": {"previous_output": {"quantity": 3, "values": [true, null, false, ""]}},
                 "inputs": {}, "steps": {"prepare": {"output": 12}},
                 "workflow": {}, "artifacts": {}
@@ -570,13 +559,16 @@ mod tests {
             assert_eq!(config.output_schema(), Some(&value["output_schema"]));
             assert_eq!(config.prompt(), None);
             assert_eq!(config.agent_config(), None);
-            let step = Step::new("transform", "wf1")
-                .with_step_type(StepType::Execute)
-                .with_config(Some(config.clone()));
+            let step =
+                Step::new("transform", crate::Id::fixture("wf1")).with_config(config.clone());
             assert_eq!(step.execute(), config.execute());
             assert_eq!(serde_json::to_value(step).unwrap()["config"], value);
-            let mut execution =
-                StepExecution::new("task1", "wf1", "transform").with_config(config.clone());
+            let mut execution = StepExecution::new(
+                crate::Id::fixture("task1"),
+                crate::Id::fixture("wf1"),
+                "transform",
+            )
+            .with_config(config.clone());
             execution.step_type = Some("execute".into());
             execution.context = Some("{\"audit\":\"separate\"}".into());
             let decoded: StepExecution =

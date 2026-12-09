@@ -137,21 +137,21 @@ impl std::fmt::Display for HumanInputRejection {
 
 impl ServiceError {
     /// Create a TaskNotFound error
-    pub fn task_not_found(task_id: &str) -> Self {
+    pub fn task_not_found(task_id: impl std::fmt::Display) -> Self {
         Self::TaskNotFound {
             task_id: task_id.to_string(),
         }
     }
 
     /// Create a WorkflowNotFound error
-    pub fn workflow_not_found(workflow_id: &str) -> Self {
+    pub fn workflow_not_found(workflow_id: impl std::fmt::Display) -> Self {
         Self::WorkflowNotFound {
             workflow_id: workflow_id.to_string(),
         }
     }
 
     /// Create an ArtifactNotFound error.
-    pub fn artifact_not_found(artifact_id: &str) -> Self {
+    pub fn artifact_not_found(artifact_id: impl std::fmt::Display) -> Self {
         Self::ArtifactNotFound {
             artifact_id: artifact_id.to_string(),
         }
@@ -167,7 +167,7 @@ impl ServiceError {
     }
 
     /// Create a TaskBlocked error
-    pub fn task_blocked(task_id: &str) -> Self {
+    pub fn task_blocked(task_id: impl std::fmt::Display) -> Self {
         Self::TaskBlocked {
             task_id: task_id.to_string(),
         }
@@ -181,14 +181,14 @@ impl ServiceError {
     }
 
     /// Create a ParentNotFound error
-    pub fn parent_not_found(parent_id: &str) -> Self {
+    pub fn parent_not_found(parent_id: impl std::fmt::Display) -> Self {
         Self::ParentNotFound {
             parent_id: parent_id.to_string(),
         }
     }
 
     /// Create a DependencyNotFound error
-    pub fn dependency_not_found(dependency_id: &str) -> Self {
+    pub fn dependency_not_found(dependency_id: impl std::fmt::Display) -> Self {
         Self::DependencyNotFound {
             dependency_id: dependency_id.to_string(),
         }
@@ -319,6 +319,12 @@ impl ServiceError {
             }),
             _ => None,
         }
+    }
+}
+
+impl From<crate::InvalidId> for ServiceError {
+    fn from(error: crate::InvalidId) -> Self {
+        Self::InvalidInput(error.to_string())
     }
 }
 

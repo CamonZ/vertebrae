@@ -214,7 +214,7 @@ pub const CREATE_WORKFLOW_TRANSITION: &str = r#"
             label: $label,
             target_step_id: $target_step_id
         ) {
-            id to_workflow_id target_step_id label
+            id from_workflow_id to_workflow_id target_step_id label
         }
     }
 "#;

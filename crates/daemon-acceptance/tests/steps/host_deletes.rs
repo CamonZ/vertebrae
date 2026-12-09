@@ -34,19 +34,19 @@ fn artifacts(world: &DaemonWorld) -> SacrumArtifactService {
 
 async fn task_exists(world: &DaemonWorld, role: &str) -> bool {
     tasks(world)
-        .task_exists(&id(world, role))
+        .task_exists(crate::id(&id(world, role)))
         .await
         .unwrap_or_else(|error| panic!("read {role}: {error}"))
 }
 
 async fn named_artifact_id(world: &DaemonWorld, role: &str, name: &str) -> Option<String> {
     artifacts(world)
-        .list_task_artifacts(&id(world, role))
+        .list_task_artifacts(crate::id(&id(world, role)))
         .await
         .unwrap_or_else(|error| panic!("list {role} artifacts: {error}"))
         .into_iter()
         .find(|artifact| artifact.logical_name.as_deref() == Some(name))
-        .map(|artifact| artifact.id)
+        .map(|artifact| artifact.id.to_string())
 }
 
 #[given(expr = "{word}'s {string} artifact is recorded as {word}")]
@@ -60,7 +60,7 @@ async fn record_artifact(world: &mut DaemonWorld, role: String, name: String, as
 #[then(expr = "the artifact {word} still has body {string}")]
 async fn artifact_body(world: &mut DaemonWorld, role: String, body: String) {
     let artifact = artifacts(world)
-        .get_artifact(&id(world, &role))
+        .get_artifact(crate::id(&id(world, &role)))
         .await
         .unwrap_or_else(|error| panic!("read artifact {role} by ID: {error}"));
     assert_eq!(artifact.body, body);
@@ -112,7 +112,7 @@ async fn scratch_gone(world: &mut DaemonWorld) {
     }
     let artifact_ids = id(world, "SCRATCH_ARTIFACTS");
     for artifact_id in artifact_ids.split(',') {
-        let read = artifacts(world).get_artifact(artifact_id).await;
+        let read = artifacts(world).get_artifact(crate::id(artifact_id)).await;
         assert!(read.is_err(), "artifact {artifact_id} survived: {read:?}");
     }
 }
@@ -228,7 +228,10 @@ async fn busy_task(world: &mut DaemonWorld) {
 
     let deadline = Instant::now() + ACTIVE_RUN_TIMEOUT;
     loop {
-        let task = tasks(world).get_task(&busy).await.expect("read BUSY");
+        let task = tasks(world)
+            .get_task(crate::id(&busy))
+            .await
+            .expect("read BUSY");
         let active = task
             .run_controls
             .as_ref()

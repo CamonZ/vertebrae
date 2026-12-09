@@ -8,7 +8,7 @@
 use clap::Args;
 use serde::Serialize;
 use std::io::{self, Write};
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::{ServiceError, TaskId, VertebraeServices};
 
 /// Delete a task with optional cascade behavior.
 #[derive(Debug, Args)]
@@ -68,11 +68,11 @@ impl DeleteCommand {
     ) -> Result<DeleteResult, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
+        let task_id = crate::commands::id(&id)?;
 
-        let task = services.tasks().get_task(&id).await?;
+        let task = services.tasks().get_task(task_id).await?;
         let task_title = &task.title;
-        let children_ids: Vec<String> =
-            task.children.iter().map(|child| child.id.clone()).collect();
+        let children_ids: Vec<TaskId> = task.children.iter().map(|child| child.id).collect();
         let children_count = children_ids.len();
 
         // Determine action for children
@@ -122,7 +122,7 @@ impl DeleteCommand {
         };
 
         // Perform the deletion via service
-        services.tasks().delete_task(&id, cascade).await?;
+        services.tasks().delete_task(task_id, cascade).await?;
 
         Ok(DeleteResult {
             task_id: id,
@@ -153,12 +153,12 @@ impl DeleteCommand {
     async fn count_descendants_from_children(
         &self,
         services: &VertebraeServices,
-        children_ids: &[String],
+        children_ids: &[TaskId],
     ) -> Result<usize, ServiceError> {
         let mut count = children_ids.len();
 
         for child_id in children_ids {
-            let grandchildren_ids = services.tasks().get_children(child_id).await?;
+            let grandchildren_ids = services.tasks().get_children(*child_id).await?;
             count += Box::pin(self.count_descendants_from_children(services, &grandchildren_ids))
                 .await?;
         }
