@@ -4,85 +4,28 @@
 //! Supports reading and updating executions plus creating/listing session logs.
 
 use async_trait::async_trait;
-use serde::Deserialize;
 use serde_json::json;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::execution_service::{
-    ExecutionService, StopRunTarget, TASK_RUN_HISTORY_PAGE_MAX, TaskRunHistoryEntry,
-    TaskRunHistoryPage, TaskRunHistoryQuery, TaskRunHistoryTask,
+    ExecutionService, StopRunTarget, TASK_RUN_HISTORY_PAGE_MAX, TaskRunHistoryPage,
+    TaskRunHistoryQuery,
 };
 use vertebrae_core::models::{
-    ExecutionStatus, HumanInputDraft, Level, SessionLog, StepConfig, StepExecution, StepType,
-    TaskRun, TaskRunStatus, TaskRunTrace,
+    ExecutionStatus, HumanInputDraft, SessionLog, StepExecution, TaskRun, TaskRunTrace,
 };
 
-use crate::api_types::{
-    SessionLogResponse, StepExecutionResponse, TaskRunResponse, TaskRunTraceResponse,
-};
-use crate::client::{GraphqlClient, with_fragments};
+use crate::client::{GraphqlClient, IdOnly, with_fragments};
 use crate::queries::executions::{
     ACTIVE_RUN, CREATE_LOG, EXECUTION_FIELDS, GET_EXECUTION, HUMAN_INPUT_DRAFT, LIST_EXECUTIONS,
     LIST_LOGS, ORCHESTRATE_TASK, RUN_WORKFLOW, SESSION_LOG_FIELDS, SET_HUMAN_INPUT_DRAFT,
     STOP_ORCHESTRATOR, STOP_RUN, SUBMIT_HUMAN_INPUT_DRAFT, TASK_RUN, TASK_RUN_FIELDS,
     TASK_RUN_HISTORY, TASK_RUN_TRACE, TASK_RUN_TRACE_FIELDS, TASK_RUNS, UPDATE_EXECUTION,
 };
-use crate::task_service::parse_level;
-
-/// Response shape for mutations that return only an id
-#[derive(Debug, Deserialize)]
-struct IdOnly {
-    id: String,
-}
-
-#[derive(Debug, Deserialize)]
-struct TaskRunHistoryTaskResponse {
-    id: String,
-    title: String,
-    level: String,
-    #[serde(default)]
-    parent_id: Option<String>,
-    #[serde(default)]
-    workflow_id: Option<String>,
-    #[serde(default)]
-    workflow_name: Option<String>,
-    #[serde(default)]
-    completed_at: Option<String>,
-}
-
-#[derive(Debug, Deserialize)]
-struct TaskRunHistoryEntryResponse {
-    task_run: TaskRunResponse,
-    task: TaskRunHistoryTaskResponse,
-}
-
-#[derive(Debug, Deserialize)]
-struct TaskRunHistoryPageResponse {
-    entries: Vec<TaskRunHistoryEntryResponse>,
-    has_more: bool,
-    hidden_completed_count: u64,
-}
 
 fn uuid_arg(id: &str, field: &str) -> ServiceResult<String> {
     uuid::Uuid::parse_str(id)
         .map(|_| id.to_owned())
         .map_err(|e| ServiceError::InvalidInput(format!("invalid {field}: {e}")))
-}
-
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn json_value_to_string(v: &serde_json::Value) -> String {
-    match v {
-        serde_json::Value::String(s) => s.clone(),
-        other => other.to_string(),
-    }
-}
-
-fn parse_datetime(value: Option<&str>) -> Option<chrono::DateTime<chrono::Utc>> {
-    value
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&chrono::Utc))
 }
 
 /// ExecutionService implementation for Sacrum GraphQL client
@@ -95,104 +38,6 @@ impl SacrumExecutionService {
     pub fn new(client: GraphqlClient) -> Self {
         Self { client }
     }
-
-    pub fn response_to_execution(response: &StepExecutionResponse) -> ServiceResult<StepExecution> {
-        let status =
-            ExecutionStatus::parse(&response.status).unwrap_or(ExecutionStatus::InProgress);
-
-        let started_at =
-            parse_datetime(response.inserted_at.as_deref()).unwrap_or_else(chrono::Utc::now);
-
-        let completed_at = if status.is_terminal() {
-            parse_datetime(response.updated_at.as_deref())
-        } else {
-            None
-        };
-
-        let step_type = StepType::from_wire_str(response.step_type.as_deref().unwrap_or_default());
-        let config =
-            StepConfig::from_value(&step_type, response.config.clone().unwrap_or_default())
-                .map_err(|e| {
-                    ServiceError::validation_failed(format!(
-                        "Invalid {step_type} config for step execution {}: {e}",
-                        response.id
-                    ))
-                })?;
-
-        Ok(StepExecution {
-            id: Some(response.id.clone()),
-            task_id: response.task_id.clone(),
-            task_run_id: response.task_run_id.clone(),
-            workflow_id: response.workflow_id.clone(),
-            step_name: response.step_name.clone(),
-            step_type: response.step_type.clone(),
-            started_at,
-            completed_at,
-            status,
-            context: response.context.as_ref().map(json_value_to_string),
-            config,
-            output: response.output.clone(),
-            transition_result: response.transition_result.clone(),
-            model_used: response.model.clone(),
-            session_id: None,
-            token_usage: {
-                let input = response.effective_input_tokens();
-                let output = response.effective_output_tokens();
-                let cache_read = response.effective_cache_read_tokens();
-                (input.is_some() || output.is_some() || cache_read.is_some()).then(|| {
-                    let mut usage = vertebrae_core::TokenUsage::new(
-                        input.unwrap_or(0).max(0) as u64,
-                        output.unwrap_or(0).max(0) as u64,
-                    );
-                    if let Some(cr) = cache_read {
-                        usage = usage.with_cache_read(cr.max(0) as u64);
-                    }
-                    usage
-                })
-            },
-            cost_usd: response.cost,
-            duration_ms: response.duration_ms.map(|v| v as u64),
-            model_provider: response.model_provider.clone(),
-            handoff: response.handoff.as_ref().map(json_value_to_string),
-            draft: response.draft.clone(),
-        })
-    }
-
-    pub fn response_to_task_run(response: &TaskRunResponse) -> TaskRun {
-        TaskRun {
-            id: response.id.clone(),
-            task_id: response.task_id.clone(),
-            project_id: response.project_id.clone().unwrap_or_default(),
-            user_id: response.user_id.clone(),
-            max_concurrency: response.max_concurrency,
-            status: TaskRunStatus::parse(&response.status).unwrap_or(TaskRunStatus::Queued),
-            started_at: parse_datetime(response.started_at.as_deref()),
-            ended_at: parse_datetime(response.ended_at.as_deref()),
-            stop_requested_at: parse_datetime(response.stop_requested_at.as_deref()),
-            latest_step_execution_id: response.latest_step_execution_id.clone(),
-            outcome_kind: response.outcome_kind.clone(),
-            outcome_context: response.outcome_context.clone(),
-            parent_task_run_id: response.parent_task_run_id.clone(),
-            root_task_run_id: response.root_task_run_id.clone(),
-            triggered_by_step_execution_id: response.triggered_by_step_execution_id.clone(),
-            inserted_at: parse_datetime(response.inserted_at.as_deref()),
-            updated_at: parse_datetime(response.updated_at.as_deref()),
-        }
-    }
-
-    pub fn response_to_log(response: &SessionLogResponse) -> SessionLog {
-        let created_at =
-            parse_datetime(response.inserted_at.as_deref()).unwrap_or_else(chrono::Utc::now);
-
-        SessionLog {
-            id: Some(response.id.clone()),
-            step_execution_id: response.step_execution_id.clone(),
-            content: response.content.clone(),
-            format: response.format.clone(),
-            logical_key: response.logical_key.clone(),
-            created_at,
-        }
-    }
 }
 
 #[async_trait]
@@ -201,24 +46,22 @@ impl ExecutionService for SacrumExecutionService {
         let query = with_fragments(GET_EXECUTION, &[EXECUTION_FIELDS]);
         let variables = json!({ "id": id });
 
-        let response: StepExecutionResponse = self
+        let execution: StepExecution = self
             .client
             .execute(&query, variables, "step_execution")
             .await?;
 
-        Self::response_to_execution(&response).map(Some)
+        Ok(Some(execution))
     }
 
     async fn list_executions_for_task(&self, task_id: &str) -> ServiceResult<Vec<StepExecution>> {
         let query = with_fragments(LIST_EXECUTIONS, &[EXECUTION_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
-        let responses: Vec<StepExecutionResponse> = self
+        Ok(self
             .client
             .execute(&query, variables, "step_executions")
-            .await?;
-
-        responses.iter().map(Self::response_to_execution).collect()
+            .await?)
     }
 
     async fn get_latest_execution_for_task(
@@ -327,12 +170,10 @@ impl ExecutionService for SacrumExecutionService {
     async fn list_logs_for_execution(&self, execution_id: &str) -> ServiceResult<Vec<SessionLog>> {
         let variables = json!({ "step_execution_id": execution_id });
 
-        let responses: Vec<SessionLogResponse> = self
+        Ok(self
             .client
             .execute(LIST_LOGS, variables, "session_logs")
-            .await?;
-
-        Ok(responses.iter().map(Self::response_to_log).collect())
+            .await?)
     }
 
     async fn orchestrate_task(&self, task_id: &str) -> ServiceResult<()> {
@@ -365,26 +206,16 @@ impl ExecutionService for SacrumExecutionService {
         let query = with_fragments(ACTIVE_RUN, &[TASK_RUN_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
-        let response: Option<TaskRunResponse> =
-            self.client.execute(&query, variables, "active_run").await?;
-
-        Ok(response.as_ref().map(Self::response_to_task_run))
+        Ok(self.client.execute(&query, variables, "active_run").await?)
     }
 
     async fn task_runs(&self, task_id: &str) -> ServiceResult<Vec<TaskRun>> {
         let query = with_fragments(TASK_RUNS, &[TASK_RUN_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
-        let responses: Vec<TaskRunResponse> =
-            self.client.execute(&query, variables, "task_runs").await?;
-
-        Ok(responses.iter().map(Self::response_to_task_run).collect())
+        Ok(self.client.execute(&query, variables, "task_runs").await?)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn task_run_history(
         &self,
         query: TaskRunHistoryQuery,
@@ -425,45 +256,21 @@ impl ExecutionService for SacrumExecutionService {
             variables.insert("search".into(), json!(search));
         }
 
-        let page: TaskRunHistoryPageResponse = self
+        Ok(self
             .client
             .execute(
                 TASK_RUN_HISTORY,
                 serde_json::Value::Object(variables),
                 "project_run_history",
             )
-            .await?;
-
-        Ok(TaskRunHistoryPage {
-            entries: page
-                .entries
-                .iter()
-                .map(|entry| TaskRunHistoryEntry {
-                    task_run: Self::response_to_task_run(&entry.task_run),
-                    task: TaskRunHistoryTask {
-                        id: entry.task.id.clone(),
-                        title: entry.task.title.clone(),
-                        level: parse_level(&entry.task.level).unwrap_or(Level::Task),
-                        parent_id: entry.task.parent_id.clone(),
-                        workflow_id: entry.task.workflow_id.clone(),
-                        workflow_name: entry.task.workflow_name.clone(),
-                        completed_at: parse_datetime(entry.task.completed_at.as_deref()),
-                    },
-                })
-                .collect(),
-            has_more: page.has_more,
-            hidden_completed_count: page.hidden_completed_count,
-        })
+            .await?)
     }
 
     async fn task_run(&self, task_run_id: &str) -> ServiceResult<Option<TaskRun>> {
         let query = with_fragments(TASK_RUN, &[TASK_RUN_FIELDS]);
         let variables = json!({ "id": task_run_id });
 
-        let response: Option<TaskRunResponse> =
-            self.client.execute(&query, variables, "task_run").await?;
-
-        Ok(response.as_ref().map(Self::response_to_task_run))
+        Ok(self.client.execute(&query, variables, "task_run").await?)
     }
 
     async fn task_run_trace(&self, root_task_run_id: &str) -> ServiceResult<TaskRunTrace> {
@@ -478,29 +285,10 @@ impl ExecutionService for SacrumExecutionService {
         );
         let variables = json!({ "root_task_run_id": root_task_run_id });
 
-        let response: TaskRunTraceResponse = self
+        Ok(self
             .client
             .execute(&query, variables, "task_run_trace")
-            .await?;
-
-        Ok(TaskRunTrace {
-            root_task_run_id: response.root_task_run_id,
-            task_runs: response
-                .task_runs
-                .iter()
-                .map(Self::response_to_task_run)
-                .collect(),
-            step_executions: response
-                .step_executions
-                .iter()
-                .map(Self::response_to_execution)
-                .collect::<ServiceResult<_>>()?,
-            session_logs: response
-                .session_logs
-                .iter()
-                .map(Self::response_to_log)
-                .collect(),
-        })
+            .await?)
     }
 
     async fn run_workflow(
@@ -514,12 +302,10 @@ impl ExecutionService for SacrumExecutionService {
             "max_concurrency": max_concurrency,
         });
 
-        let response: TaskRunResponse = self
+        Ok(self
             .client
             .execute(&query, variables, "run_workflow")
-            .await?;
-
-        Ok(Self::response_to_task_run(&response))
+            .await?)
     }
 
     async fn stop_run(&self, target: StopRunTarget) -> ServiceResult<Option<TaskRun>> {
@@ -534,12 +320,10 @@ impl ExecutionService for SacrumExecutionService {
             }
         }
 
-        let response: Option<TaskRunResponse> = self
+        Ok(self
             .client
             .execute(&query, serde_json::Value::Object(variables), "stop_run")
-            .await?;
-
-        Ok(response.as_ref().map(Self::response_to_task_run))
+            .await?)
     }
 
     async fn human_input_draft(&self, execution_id: &str) -> ServiceResult<HumanInputDraft> {
@@ -581,7 +365,7 @@ impl ExecutionService for SacrumExecutionService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api_types::StepExecutionResponse;
+    use vertebrae_core::models::{Level, StepConfig, TaskRunStatus};
 
     fn create_test_client() -> GraphqlClient {
         GraphqlClient::new(crate::config::SacrumConfig::new(
@@ -598,39 +382,30 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_execution_conversion() {
-        let response = StepExecutionResponse {
-            id: "exec-1".to_string(),
-            task_id: "task-1".to_string(),
-            task_run_id: Some("run-1".to_string()),
-            workflow_id: "wf-1".to_string(),
-            step_name: "review".to_string(),
-            step_type: Some("human_input".to_string()),
-            status: "completed".to_string(),
-            context: Some(serde_json::Value::String("ctx".to_string())),
-            config: None,
-            output: Some("output".to_string()),
-            transition_result: Some("next".to_string()),
-            model: Some("claude-opus".to_string()),
-            model_provider: None,
-            input_tokens: Some(1000),
-            output_tokens: Some(500),
-            session_input_tokens: None,
-            session_cache_read_input_tokens: None,
-            session_output_tokens: None,
-            session_total_tokens: None,
-            context_window_input_tokens: None,
-            context_window_cache_read_input_tokens: None,
-            context_window_total_tokens: None,
-            cost: Some(0.05),
-            duration_ms: Some(1500),
-            handoff: Some(serde_json::json!({"to": "next-task"})),
-            draft: None,
-            inserted_at: Some("2024-01-01T00:00:00Z".to_string()),
-            updated_at: Some("2024-01-01T00:01:00Z".to_string()),
-        };
+    fn test_decode_execution_conversion() {
+        let response = json!({
+            "id": "exec-1",
+            "task_id": "task-1",
+            "task_run_id": "run-1",
+            "workflow_id": "wf-1",
+            "step_name": "review",
+            "step_type": "human_input",
+            "status": "completed",
+            "context": "ctx",
+            "config": null,
+            "output": "output",
+            "transition_result": "next",
+            "model": "claude-opus",
+            "input_tokens": 1000,
+            "output_tokens": 500,
+            "cost": 0.05,
+            "duration_ms": 1500,
+            "handoff": {"to": "next-task"},
+            "inserted_at": "2024-01-01T00:00:00Z",
+            "updated_at": "2024-01-01T00:01:00Z",
+        });
 
-        let execution = SacrumExecutionService::response_to_execution(&response).unwrap();
+        let execution: StepExecution = serde_json::from_value(response).unwrap();
 
         assert_eq!(execution.id, Some("exec-1".to_string()));
         assert_eq!(execution.task_id, "task-1");
@@ -652,39 +427,17 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_execution_in_progress() {
-        let response = StepExecutionResponse {
-            id: "exec-2".to_string(),
-            task_id: "task-1".to_string(),
-            task_run_id: None,
-            workflow_id: "wf-1".to_string(),
-            step_name: "review".to_string(),
-            step_type: None,
-            status: "in_progress".to_string(),
-            context: None,
-            config: None,
-            output: None,
-            transition_result: None,
-            model: None,
-            model_provider: None,
-            input_tokens: None,
-            output_tokens: None,
-            session_input_tokens: None,
-            session_cache_read_input_tokens: None,
-            session_output_tokens: None,
-            session_total_tokens: None,
-            context_window_input_tokens: None,
-            context_window_cache_read_input_tokens: None,
-            context_window_total_tokens: None,
-            cost: None,
-            duration_ms: None,
-            handoff: None,
-            draft: None,
-            inserted_at: None,
-            updated_at: None,
-        };
+    fn test_decode_execution_in_progress() {
+        let response = json!({
+            "id": "exec-2",
+            "inserted_at": "2024-01-01T00:00:00Z",
+            "task_id": "task-1",
+            "workflow_id": "wf-1",
+            "step_name": "review",
+            "status": "in_progress",
+        });
 
-        let execution = SacrumExecutionService::response_to_execution(&response).unwrap();
+        let execution: StepExecution = serde_json::from_value(response).unwrap();
 
         assert_eq!(execution.status, ExecutionStatus::InProgress);
         assert!(execution.completed_at.is_none());
@@ -693,39 +446,21 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_execution_uses_session_token_rollups() {
-        let response = StepExecutionResponse {
-            id: "exec-3".to_string(),
-            task_id: "task-1".to_string(),
-            task_run_id: None,
-            workflow_id: "wf-1".to_string(),
-            step_name: "implement".to_string(),
-            step_type: None,
-            status: "completed".to_string(),
-            context: None,
-            config: None,
-            output: None,
-            transition_result: None,
-            model: None,
-            model_provider: None,
-            input_tokens: None,
-            output_tokens: None,
-            session_input_tokens: Some(1200),
-            session_cache_read_input_tokens: Some(300),
-            session_output_tokens: Some(200),
-            session_total_tokens: Some(1700),
-            context_window_input_tokens: None,
-            context_window_cache_read_input_tokens: None,
-            context_window_total_tokens: None,
-            cost: None,
-            duration_ms: None,
-            handoff: None,
-            draft: None,
-            inserted_at: None,
-            updated_at: None,
-        };
+    fn test_decode_execution_uses_session_token_rollups() {
+        let response = json!({
+            "id": "exec-3",
+            "inserted_at": "2024-01-01T00:00:00Z",
+            "task_id": "task-1",
+            "workflow_id": "wf-1",
+            "step_name": "implement",
+            "status": "completed",
+            "session_input_tokens": 1200,
+            "session_cache_read_input_tokens": 300,
+            "session_output_tokens": 200,
+            "session_total_tokens": 1700,
+        });
 
-        let execution = SacrumExecutionService::response_to_execution(&response).unwrap();
+        let execution: StepExecution = serde_json::from_value(response).unwrap();
 
         let token_usage = execution.token_usage.expect("token_usage populated");
         assert_eq!(token_usage.input_tokens, 1200);
@@ -736,58 +471,37 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_execution_carries_cache_read_when_only_field() {
+    fn test_decode_execution_carries_cache_read_when_only_field() {
         // Even with no input/output, a present cache-read figure builds a
         // TokenUsage so the GUI can surface cache hits.
-        let response = StepExecutionResponse {
-            id: "exec-cache".to_string(),
-            task_id: "task-1".to_string(),
-            task_run_id: None,
-            workflow_id: "wf-1".to_string(),
-            step_name: "implement".to_string(),
-            step_type: None,
-            status: "completed".to_string(),
-            context: None,
-            config: None,
-            output: None,
-            transition_result: None,
-            model: None,
-            model_provider: None,
-            input_tokens: None,
-            output_tokens: None,
-            session_input_tokens: None,
-            session_cache_read_input_tokens: None,
-            session_output_tokens: None,
-            session_total_tokens: None,
-            context_window_input_tokens: None,
-            context_window_cache_read_input_tokens: Some(4096),
-            context_window_total_tokens: None,
-            cost: None,
-            duration_ms: None,
-            handoff: None,
-            draft: None,
-            inserted_at: None,
-            updated_at: None,
-        };
+        let response = json!({
+            "id": "exec-cache",
+            "inserted_at": "2024-01-01T00:00:00Z",
+            "task_id": "task-1",
+            "workflow_id": "wf-1",
+            "step_name": "implement",
+            "status": "completed",
+            "context_window_cache_read_input_tokens": 4096,
+        });
 
-        let execution = SacrumExecutionService::response_to_execution(&response).unwrap();
+        let execution: StepExecution = serde_json::from_value(response).unwrap();
         let token_usage = execution.token_usage.expect("token_usage populated");
         assert_eq!(token_usage.cache_read_input_tokens, Some(4096));
     }
 
     #[test]
-    fn test_response_to_log_conversion() {
-        let response = SessionLogResponse {
-            id: "log-1".to_string(),
-            step_execution_id: "exec-1".to_string(),
-            content: "Log content".to_string(),
-            format: Some("openai".to_string()),
-            logical_key: Some("rate_limit:sess-1".to_string()),
-            inserted_at: Some("2024-01-01T00:00:00Z".to_string()),
-            updated_at: None,
-        };
+    fn test_decode_session_log() {
+        let response = json!({
+            "id": "log-1",
+            "step_execution_id": "exec-1",
+            "content": "Log content",
+            "format": "openai",
+            "logical_key": "rate_limit:sess-1",
+            "inserted_at": "2024-01-01T00:00:00Z",
+            "updated_at": null,
+        });
 
-        let log = SacrumExecutionService::response_to_log(&response);
+        let log: SessionLog = serde_json::from_value(response).unwrap();
 
         assert_eq!(log.id, Some("log-1".to_string()));
         assert_eq!(log.step_execution_id, "exec-1");
@@ -870,7 +584,8 @@ mod tests {
                 "data": {"step_execution": {
                     "id": "exec-transform", "task_id": "task-1", "task_run_id": "run-1",
                     "workflow_id": "wf-1", "step_name": "transform", "step_type": "execute",
-                    "status": "completed", "config": config, "output": output, "context":{"audit":"separate"}
+                    "status": "completed", "config": config, "output": output, "context":{"audit":"separate"},
+                    "inserted_at": "2024-01-01T00:00:00Z"
                 }}
             })))
             .mount(&server)
@@ -1080,9 +795,10 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_execution_decodes_rendered_human_input_config() {
-        let response: StepExecutionResponse = serde_json::from_value(json!({
+    fn test_decode_execution_decodes_rendered_human_input_config() {
+        let response = json!({
             "id": "exec-gate",
+            "inserted_at": "2024-01-01T00:00:00Z",
             "task_id": "task-1",
             "workflow_id": "wf-1",
             "step_name": "approve",
@@ -1104,10 +820,9 @@ mod tests {
                 "complete": false,
                 "updated_at": "2026-10-19T17:15:58.123456Z"
             }
-        }))
-        .unwrap();
+        });
 
-        let execution = SacrumExecutionService::response_to_execution(&response).unwrap();
+        let execution = serde_json::from_value::<StepExecution>(response).unwrap();
         assert_eq!(
             execution.config,
             Some(StepConfig::HumanInput(vertebrae_core::HumanInputConfig {
@@ -1199,9 +914,10 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_execution_decodes_structured_inference_config() {
-        let response: StepExecutionResponse = serde_json::from_value(json!({
+    fn test_decode_execution_decodes_structured_inference_config() {
+        let response = json!({
             "id": "exec-si",
+            "inserted_at": "2024-01-01T00:00:00Z",
             "task_id": "task-1",
             "workflow_id": "wf-1",
             "step_name": "classify",
@@ -1214,10 +930,9 @@ mod tests {
                 "state": {"title": "Resolved"},
                 "questions": {"ok": {"type": "noul", "instructions": "ok?", "criteria": {"true": "yes", "false": "no"}}}
             }
-        }))
-        .unwrap();
+        });
 
-        let execution = SacrumExecutionService::response_to_execution(&response).unwrap();
+        let execution = serde_json::from_value::<StepExecution>(response).unwrap();
         let config = execution
             .config
             .as_ref()
@@ -1226,17 +941,17 @@ mod tests {
         assert_eq!(config.state, Some(json!({"title": "Resolved"})));
         assert_eq!(execution.prompt(), None);
 
-        let malformed: StepExecutionResponse = serde_json::from_value(json!({
+        let malformed = json!({
             "id": "exec-bad",
+            "inserted_at": "2024-01-01T00:00:00Z",
             "task_id": "task-1",
             "workflow_id": "wf-1",
             "step_name": "classify",
             "step_type": "structured_inference",
             "status": "completed",
             "config": {"provider": 7}
-        }))
-        .unwrap();
-        let error = SacrumExecutionService::response_to_execution(&malformed).unwrap_err();
+        });
+        let error = serde_json::from_value::<StepExecution>(malformed).unwrap_err();
         assert!(
             error
                 .to_string()

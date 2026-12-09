@@ -14,6 +14,7 @@ mod step;
 mod step_config;
 mod task;
 mod thing;
+pub(crate) mod wire;
 mod workflow;
 
 pub use agent::{AgentConfig, PermissionMode, TokenUsage};

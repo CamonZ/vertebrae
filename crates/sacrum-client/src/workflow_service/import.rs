@@ -8,11 +8,32 @@ use vertebrae_core::{
     StepAddress, StepHarness, WorkflowBundleImportResult, WorkflowBundleManifest, WorkflowRef,
 };
 
-use crate::api_types::WorkflowBundleImportResponse;
 use crate::error::SacrumClientError;
 use crate::queries::workflows::IMPORT_WORKFLOW_BUNDLE;
+use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use super::SacrumWorkflowService;
+
+/// Sacrum's reply to a workflow bundle import.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct WorkflowBundleImportResponse {
+    #[serde(default, rename = "workflowMappings", alias = "workflow_mappings")]
+    pub workflow_mappings: std::collections::BTreeMap<String, String>,
+    #[serde(default, rename = "stepMappings", alias = "step_mappings")]
+    pub step_mappings:
+        std::collections::BTreeMap<String, std::collections::BTreeMap<String, String>>,
+    #[serde(default, rename = "idMappings", alias = "id_mappings")]
+    pub id_mappings: Option<Value>,
+    #[serde(default, rename = "workflowCount", alias = "workflow_count")]
+    pub workflow_count: Option<usize>,
+    #[serde(default, rename = "stepCount", alias = "step_count")]
+    pub step_count: Option<usize>,
+    #[serde(default, rename = "stepEdgeCount", alias = "step_edge_count")]
+    pub step_edge_count: Option<usize>,
+    #[serde(default, rename = "workflowEdgeCount", alias = "workflow_edge_count")]
+    pub workflow_edge_count: Option<usize>,
+}
 
 impl SacrumWorkflowService {
     pub async fn import_workflow_bundle(

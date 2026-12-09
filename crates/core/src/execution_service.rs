@@ -43,6 +43,7 @@ pub struct TaskRunHistoryQuery {
 pub struct TaskRunHistoryTask {
     pub id: String,
     pub title: String,
+    #[serde(deserialize_with = "crate::models::wire::level")]
     pub level: Level,
     pub parent_id: Option<String>,
     pub workflow_id: Option<String>,

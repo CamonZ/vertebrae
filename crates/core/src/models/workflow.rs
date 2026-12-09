@@ -1,10 +1,14 @@
 //! Workflow definitions and transitions.
 
+use super::wire;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
+use std::collections::HashMap;
 
 /// A workflow definition (domain model)
-#[derive(Debug, Clone, Serialize, Deserialize)]
+// Deserialization goes through `WorkflowFields`, which also reads Sacrum's
+// workflow payload.
+#[derive(Debug, Clone, Serialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Workflow {
     /// Unique identifier
@@ -24,7 +28,7 @@ pub struct Workflow {
 
     /// Additional metadata
     #[serde(default)]
-    pub metadata: std::collections::HashMap<String, String>,
+    pub metadata: HashMap<String, String>,
 
     /// Display order
     #[serde(default)]
@@ -64,7 +68,7 @@ impl Workflow {
             name: name.into(),
             description: None,
             initial_step: None,
-            metadata: std::collections::HashMap::new(),
+            metadata: HashMap::new(),
             order: 0,
             is_default: false,
             kanban_column: None,
@@ -123,8 +127,79 @@ impl PartialEq for Workflow {
 
 impl Eq for Workflow {}
 
+/// Field decoder for [`Workflow`]. Reads both the serialized core shape and
+/// Sacrum's workflow payload: `initial_step_id`, `display_order` and
+/// `inserted_at` name the initial step, order and creation time, scalars may
+/// be null, `metadata` is a JSON object whose string values are kept, and
+/// transitions omit their source workflow, which is this workflow.
+#[derive(Deserialize)]
+struct WorkflowFields {
+    #[serde(default)]
+    id: Option<String>,
+    name: String,
+    #[serde(default)]
+    description: Option<String>,
+    #[serde(default, alias = "initial_step_id")]
+    initial_step: Option<String>,
+    #[serde(default, deserialize_with = "wire::string_map")]
+    metadata: HashMap<String, String>,
+    #[serde(
+        default,
+        alias = "display_order",
+        deserialize_with = "wire::null_as_default"
+    )]
+    order: i32,
+    #[serde(default, deserialize_with = "wire::null_as_default")]
+    is_default: bool,
+    #[serde(default)]
+    kanban_column: Option<String>,
+    #[serde(default)]
+    factory_name: Option<String>,
+    #[serde(default, deserialize_with = "wire::null_as_default")]
+    transitions: Vec<WorkflowTransition>,
+    #[serde(default, alias = "inserted_at")]
+    created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    updated_at: Option<DateTime<Utc>>,
+}
+
+impl<'de> Deserialize<'de> for Workflow {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let fields = WorkflowFields::deserialize(deserializer)?;
+        let mut transitions = fields.transitions;
+        if let Some(id) = &fields.id {
+            for transition in transitions
+                .iter_mut()
+                .filter(|transition| transition.from_workflow.is_empty())
+            {
+                transition.from_workflow.clone_from(id);
+            }
+        }
+
+        Ok(Workflow {
+            id: fields.id,
+            name: fields.name,
+            description: fields.description,
+            initial_step: fields.initial_step,
+            metadata: fields.metadata,
+            order: fields.order,
+            is_default: fields.is_default,
+            kanban_column: fields.kanban_column,
+            factory_name: fields.factory_name,
+            transitions,
+            created_at: fields.created_at,
+            updated_at: fields.updated_at,
+        })
+    }
+}
+
 /// A workflow transition edge (domain model)
-#[derive(Debug, Clone, Serialize, Deserialize, PartialEq, Eq)]
+// Deserialization goes through `WorkflowTransitionFields`, which also reads
+// Sacrum's transition payload.
+#[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct WorkflowTransition {
     /// Unique identifier
@@ -147,6 +222,42 @@ pub struct WorkflowTransition {
     /// Creation timestamp
     #[serde(skip_serializing_if = "Option::is_none")]
     pub created_at: Option<DateTime<Utc>>,
+}
+
+/// Field decoder for [`WorkflowTransition`]. Sacrum names the endpoints
+/// `from_workflow_id`/`to_workflow_id`/`target_step_id`, omits the source
+/// when the transition is nested in its workflow and may send a null label.
+#[derive(Deserialize)]
+struct WorkflowTransitionFields {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default, alias = "from_workflow_id")]
+    from_workflow: String,
+    #[serde(alias = "to_workflow_id")]
+    to_workflow: String,
+    #[serde(default, deserialize_with = "wire::null_as_default")]
+    label: String,
+    #[serde(default, alias = "target_step_id")]
+    target_step: Option<String>,
+    #[serde(default, alias = "inserted_at")]
+    created_at: Option<DateTime<Utc>>,
+}
+
+impl<'de> Deserialize<'de> for WorkflowTransition {
+    fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
+    where
+        D: serde::Deserializer<'de>,
+    {
+        let fields = WorkflowTransitionFields::deserialize(deserializer)?;
+        Ok(WorkflowTransition {
+            id: fields.id,
+            from_workflow: fields.from_workflow,
+            to_workflow: fields.to_workflow,
+            label: fields.label,
+            target_step: fields.target_step,
+            created_at: fields.created_at,
+        })
+    }
 }
 
 impl WorkflowTransition {

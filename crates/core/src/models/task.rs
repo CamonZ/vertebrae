@@ -3,6 +3,7 @@
 
 use super::run::TaskRunControls;
 use super::step::StepType;
+use super::wire;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -153,20 +154,22 @@ impl SectionType {
 }
 
 /// A section of content within a task
+// Sacrum names the type, order and references `section_type`,
+// `section_order` and `code_refs`; both spellings decode.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Section {
-    #[serde(rename = "type")]
+    #[serde(rename = "type", alias = "section_type")]
     pub section_type: SectionType,
     pub content: String,
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", alias = "section_order")]
     pub order: Option<u32>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done: Option<bool>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub done_at: Option<DateTime<Utc>>,
     // `default` last: specta reads it after `skip_serializing_if`, typing the field optional.
-    #[serde(skip_serializing_if = "Vec::is_empty", default)]
+    #[serde(skip_serializing_if = "Vec::is_empty", default, alias = "code_refs")]
     pub refs: Vec<CodeRef>,
 }
 
@@ -403,6 +406,10 @@ impl TaskFilter {
 ///
 /// This is the canonical task type used throughout the system.
 /// All IDs are plain strings rather than database-specific record types.
+// Decodes Sacrum task payloads directly: `inserted_at` and `code_refs` are
+// accepted for `created_at` and `refs`, a null or unknown level reads as a
+// task, and an unknown priority reads as absent. `workflow_name`,
+// `step_name` and `step_type` are not on the wire; services resolve them.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Task {
@@ -417,14 +424,19 @@ pub struct Task {
     pub description: Option<String>,
 
     /// Hierarchy level (epic, ticket, task)
+    #[serde(deserialize_with = "wire::level")]
     pub level: Level,
 
     /// Owning project, when the backend reports it
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "wire::non_empty_string"
+    )]
     pub project_id: Option<String>,
 
     /// Optional priority
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", default)]
     pub priority: Option<Priority>,
 
     /// Tags for categorization
@@ -480,7 +492,7 @@ pub struct Task {
     pub sections: Vec<Section>,
 
     /// Embedded code references
-    #[serde(default, rename = "refs")]
+    #[serde(default, rename = "refs", alias = "code_refs")]
     pub code_refs: Vec<CodeRef>,
 
     /// Blocker tasks (populated by get_task, empty by default)
@@ -496,7 +508,7 @@ pub struct Task {
     pub children: Vec<Task>,
 
     /// Creation timestamp
-    #[serde(skip_serializing_if = "Option::is_none")]
+    #[serde(skip_serializing_if = "Option::is_none", alias = "inserted_at")]
     pub created_at: Option<DateTime<Utc>>,
 
     /// Last update timestamp
@@ -656,6 +668,45 @@ pub struct TaskUpdate {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn wire_task(extra: serde_json::Value) -> serde_json::Result<Task> {
+        let mut task = serde_json::json!({
+            "id": "task-1",
+            "project_id": "project-1",
+            "title": "Task",
+            "level": "ticket",
+        });
+        if let (Some(task), Some(extra)) = (task.as_object_mut(), extra.as_object()) {
+            task.extend(extra.clone());
+        }
+        serde_json::from_value(task)
+    }
+
+    #[test]
+    fn task_wire_rejects_unknown_level_and_priority() {
+        assert_eq!(
+            wire_task(serde_json::json!({})).unwrap().level,
+            Level::Ticket
+        );
+        assert_eq!(
+            wire_task(serde_json::json!({"level": null})).unwrap().level,
+            Level::Task
+        );
+        assert!(wire_task(serde_json::json!({"level": "saga"})).is_err());
+        assert_eq!(
+            wire_task(serde_json::json!({"priority": "high"}))
+                .unwrap()
+                .priority,
+            Some(Priority::High)
+        );
+        assert_eq!(
+            wire_task(serde_json::json!({"priority": null}))
+                .unwrap()
+                .priority,
+            None
+        );
+        assert!(wire_task(serde_json::json!({"priority": "urgent"})).is_err());
+    }
 
     #[test]
     fn task_new_sets_defaults() {

@@ -1,10 +1,10 @@
 use cucumber::then;
 use vertebrae_core::artifact_service::ArtifactService;
-use vertebrae_sacrum_client::{SacrumArtifactService, StepExecutionResponse};
+use vertebrae_sacrum_client::SacrumArtifactService;
 
-use crate::DaemonWorld;
+use crate::{DaemonWorld, PolledExecution};
 
-fn last_execution(world: &DaemonWorld) -> &StepExecutionResponse {
+fn last_execution(world: &DaemonWorld) -> &PolledExecution {
     world
         .last_execution
         .as_ref()
@@ -37,7 +37,7 @@ pub async fn status_is(world: &mut DaemonWorld, expected: String) {
 #[then(expr = "the execution output contains {string}")]
 pub async fn output_contains(world: &mut DaemonWorld, needle: String) {
     let exec = last_execution(world);
-    let output = exec.output.as_deref().unwrap_or("");
+    let output = exec.execution.output.as_deref().unwrap_or("");
     assert!(
         output.contains(&needle),
         "expected output to contain {needle:?}, got {output:?}",
@@ -47,13 +47,18 @@ pub async fn output_contains(world: &mut DaemonWorld, needle: String) {
 #[then(expr = "the execution records input_tokens {int} and output_tokens {int}")]
 pub async fn records_tokens(world: &mut DaemonWorld, input: i64, output: i64) {
     let exec = last_execution(world);
+    let usage = exec
+        .execution
+        .token_usage
+        .as_ref()
+        .expect("no token usage recorded");
     assert_eq!(
-        exec.effective_input_tokens(),
+        i64::try_from(usage.input_tokens).ok(),
         Some(input),
         "unexpected input_tokens"
     );
     assert_eq!(
-        exec.effective_output_tokens(),
+        i64::try_from(usage.output_tokens).ok(),
         Some(output),
         "unexpected output_tokens"
     );
@@ -62,21 +67,21 @@ pub async fn records_tokens(world: &mut DaemonWorld, input: i64, output: i64) {
 #[then("the execution records positive duration_ms")]
 pub async fn records_positive_duration(world: &mut DaemonWorld) {
     let exec = last_execution(world);
-    let duration = exec.duration_ms.unwrap_or(0);
+    let duration = exec.execution.duration_ms.unwrap_or(0);
     assert!(duration > 0, "expected duration_ms > 0, got {duration}");
 }
 
 #[then(expr = "the execution records a non-zero cost")]
 pub async fn records_cost(world: &mut DaemonWorld) {
     let exec = last_execution(world);
-    let cost = exec.cost.unwrap_or(0.0);
+    let cost = exec.execution.cost_usd.unwrap_or(0.0);
     assert!(cost > 0.0, "expected cost > 0, got {cost:?}");
 }
 
 #[then("the execution has no recorded output")]
 pub async fn no_recorded_output(world: &mut DaemonWorld) {
     let exec = last_execution(world);
-    let output = exec.output.as_deref().unwrap_or("");
+    let output = exec.execution.output.as_deref().unwrap_or("");
     assert!(output.is_empty(), "expected no output, got {output:?}",);
 }
 
@@ -93,11 +98,15 @@ pub async fn no_recorded_metrics(world: &mut DaemonWorld) {
         "unexpected output_tokens: {:?}",
         exec.output_tokens
     );
-    assert!(exec.cost.is_none(), "unexpected cost: {:?}", exec.cost);
     assert!(
-        exec.duration_ms.is_none(),
+        exec.execution.cost_usd.is_none(),
+        "unexpected cost: {:?}",
+        exec.execution.cost_usd
+    );
+    assert!(
+        exec.execution.duration_ms.is_none(),
         "unexpected duration_ms: {:?}",
-        exec.duration_ms
+        exec.execution.duration_ms
     );
 }
 

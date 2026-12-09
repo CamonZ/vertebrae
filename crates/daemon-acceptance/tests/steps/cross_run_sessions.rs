@@ -411,7 +411,7 @@ pub async fn wait_for_children_dispatch_failure(world: &mut DaemonWorld, role: S
         for child in world.child_task_ids.clone() {
             let runs = list_task_runs(world, &child).await;
             if !runs.iter().any(|run| {
-                run.status.eq_ignore_ascii_case("failed")
+                run.status == vertebrae_core::TaskRunStatus::Failed
                     && run.outcome_kind.as_deref() == Some("dispatch_failed")
                     && run.outcome_context.as_ref().map(|c| &c["reason"]) == Some(&json!(step))
             }) {
@@ -504,7 +504,7 @@ pub async fn task_run_failed_naming(world: &mut DaemonWorld, role: String) {
     let runs = list_task_runs(world, &task).await;
     assert!(
         runs.iter().any(|run| {
-            run.status.eq_ignore_ascii_case("failed")
+            run.status == vertebrae_core::TaskRunStatus::Failed
                 && run.outcome_kind.as_deref() == Some("dispatch_failed")
                 && run.outcome_context.as_ref().map(|c| &c["reason"]) == Some(&json!(step))
         }),

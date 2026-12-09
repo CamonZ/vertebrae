@@ -91,58 +91,18 @@ fn try_deserialize<T: serde::de::DeserializeOwned>(
     }
 }
 
-/// Decode a Sacrum channel payload through its sacrum-client wire type and
-/// convert it to the core model. Channel payloads share the GraphQL response
-/// shape, so the REST conversion applies unchanged.
-fn decode_wire<W, T, E>(
-    payload: &serde_json::Value,
-    type_name: &str,
-    convert: impl FnOnce(&W) -> Result<T, E>,
-) -> Option<T>
-where
-    W: serde::de::DeserializeOwned,
-    E: std::fmt::Display,
-{
-    let wire = try_deserialize::<W>(payload, type_name)?;
-    match convert(&wire) {
-        Ok(value) => Some(value),
-        Err(e) => {
-            log::warn!("[WebSocket] Failed to convert {type_name} payload: {e}");
-            None
-        }
-    }
-}
-
+/// Channel payloads share the GraphQL response shape, so they decode
+/// straight into the core models.
 fn task_from_payload(payload: &serde_json::Value) -> Option<vertebrae_core::Task> {
-    decode_wire(
-        payload,
-        "Task",
-        |task: &vertebrae_sacrum_client::TaskResponse| {
-            vertebrae_sacrum_client::SacrumTaskService::response_to_task_with_lookups(
-                task, None, None, None,
-            )
-        },
-    )
+    try_deserialize(payload, "Task")
 }
 
 fn workflow_from_payload(payload: &serde_json::Value) -> Option<vertebrae_core::Workflow> {
-    decode_wire(
-        payload,
-        "Workflow",
-        |workflow: &vertebrae_sacrum_client::WorkflowResponse| {
-            Ok::<_, std::convert::Infallible>(
-                vertebrae_sacrum_client::SacrumWorkflowService::response_to_workflow(workflow),
-            )
-        },
-    )
+    try_deserialize(payload, "Workflow")
 }
 
 fn step_from_payload(payload: &serde_json::Value) -> Option<vertebrae_core::Step> {
-    decode_wire(
-        payload,
-        "Step",
-        vertebrae_sacrum_client::SacrumStepService::response_to_step,
-    )
+    try_deserialize(payload, "Step")
 }
 
 /// Status-only execution events carry just `id`, `task_run_id` and `status`,
@@ -150,11 +110,7 @@ fn step_from_payload(payload: &serde_json::Value) -> Option<vertebrae_core::Step
 fn step_execution_from_payload(
     payload: &serde_json::Value,
 ) -> Option<vertebrae_core::StepExecution> {
-    decode_wire(
-        &with_channel_draft(payload),
-        "StepExecution",
-        vertebrae_sacrum_client::SacrumExecutionService::response_to_execution,
-    )
+    try_deserialize(&with_channel_draft(payload), "StepExecution")
 }
 
 /// The channel carries a draft as its raw `values` map (`{}` when unset) and

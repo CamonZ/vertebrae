@@ -45,7 +45,6 @@
 //! }
 //! ```
 
-pub mod api_types;
 pub mod artifact_service;
 pub mod client;
 pub mod config;
@@ -53,22 +52,12 @@ pub mod daemon_service;
 pub mod error;
 pub mod execution_service;
 pub mod notification_service;
+pub mod project;
 pub mod queries;
 pub mod step_service;
 pub mod task_service;
 pub mod workflow_service;
 
-pub use api_types::{
-    ArtifactResponse, CodeRefResponse, CreateProjectRequest, DaemonBootstrapResponse,
-    DaemonCredentialMetadataResponse, DaemonEnrollmentMetadataResponse, DaemonResponse,
-    ErrorResponse, PipelineStepResponse, PipelineStepTransitionResponse,
-    PipelineTaskCountsResponse, PipelineWorkflowResponse, PipelineWorkflowTransitionResponse,
-    ProjectListResponse, ProjectResponse, SectionResponse, SessionLogResponse,
-    StepExecutionResponse, StepTransitionResponse, TaskResponse, TaskRunControlsResponse,
-    TaskRunResponse, TaskRunTraceResponse, WorkflowBundleImportResponse, WorkflowExport,
-    WorkflowExportSnapshot, WorkflowExportStep, WorkflowExportStepTransition,
-    WorkflowExportTransition, WorkflowResponse, WorkflowStepResponse, WorkflowTransitionResponse,
-};
 pub use artifact_service::SacrumArtifactService;
 pub use client::{DaemonCredentialRecovery, GraphqlClient, SharedBearerToken, with_fragments};
 pub use config::{
@@ -78,15 +67,23 @@ pub use config::{
     unregister_project,
 };
 pub use daemon_service::{
-    DaemonBootstrap, DaemonCredentialMetadata, DaemonEnrollmentMetadata, DaemonRename,
-    DaemonServiceError, DaemonStatus, DaemonSummary, SacrumDaemonService,
+    DaemonBootstrap, DaemonBootstrapResponse, DaemonCredentialMetadata,
+    DaemonCredentialMetadataResponse, DaemonEnrollmentMetadata, DaemonEnrollmentMetadataResponse,
+    DaemonRename, DaemonResponse, DaemonServiceError, DaemonStatus, DaemonSummary,
+    SacrumDaemonService,
 };
 pub use error::{SacrumClientError, SacrumClientResult};
 pub use execution_service::SacrumExecutionService;
 pub use notification_service::SacrumNotificationService;
+pub use project::{CreateProjectRequest, ProjectListResponse, ProjectResponse};
 pub use step_service::SacrumStepService;
 pub use task_service::SacrumTaskService;
-pub use workflow_service::SacrumWorkflowService;
+pub use workflow_service::{
+    PipelineStepCountsResponse, PipelineStepResponse, PipelineStepTransitionResponse,
+    PipelineTaskCountsResponse, PipelineWorkflowResponse, PipelineWorkflowTransitionResponse,
+    SacrumWorkflowService, WorkflowBundleImportResponse, WorkflowExport, WorkflowExportSnapshot,
+    WorkflowExportStep, WorkflowExportStepTransition, WorkflowExportTransition,
+};
 
 /// Create a new [`VertebraeServices`] container from a Sacrum GraphQL client.
 ///

@@ -1,4 +1,4 @@
-/// Fragment for task fields matching TaskResponse.
+/// Fragment for task fields, decoded into the core `Task`.
 /// Absinthe uses snake_case for all field names.
 pub const TASK_FIELDS: &str = r#"
     fragment TaskFields on Task {
@@ -19,6 +19,7 @@ pub const TASK_FIELDS: &str = r#"
             active_run {
                 id
                 task_id
+                project_id
                 status
                 latest_step_execution_id
             }
@@ -86,6 +87,7 @@ pub const TASK_SUMMARY_FIELDS: &str = r#"
             active_run {
                 id
                 task_id
+                project_id
                 status
                 latest_step_execution_id
             }
@@ -120,6 +122,7 @@ pub const TASK_LIST_FIELDS: &str = r#"
             active_run {
                 id
                 task_id
+                project_id
                 status
                 latest_step_execution_id
             }

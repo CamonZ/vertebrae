@@ -8,9 +8,7 @@ use vertebrae_core::{
     symbolize_wait_children_config,
 };
 
-use crate::api_types::{
-    ShortIdResponse, WorkflowExport, WorkflowExportSnapshot, WorkflowExportStep,
-};
+use crate::client::IdOnly;
 use crate::client::with_fragments;
 use crate::queries::steps::WORKFLOW_EXPORT_STEP_FIELDS;
 use crate::queries::workflows::{
@@ -18,6 +16,7 @@ use crate::queries::workflows::{
 };
 
 use super::SacrumWorkflowService;
+use super::export_types::{WorkflowExport, WorkflowExportSnapshot, WorkflowExportStep};
 
 fn validate_workflow_selection(workflow_ids: &[String]) -> ServiceResult<()> {
     if workflow_ids.is_empty() {
@@ -65,9 +64,9 @@ impl SacrumWorkflowService {
     /// Read a complete workflow graph for one workflow or the configured
     /// project.
     ///
-    /// Export snapshots intentionally retain Sacrum's wire DTOs rather than
-    /// converting through [`crate::api_types::WorkflowResponse`], whose
-    /// nested steps and metadata are presentation projections. The operation
+    /// Export snapshots intentionally retain Sacrum's wire representation
+    /// rather than decoding into the core workflow and step models, which
+    /// drop JSON metadata and nullable fields. The operation
     /// is read-only and returns an error for missing or structurally
     /// incomplete graph data.
     pub async fn export_workflow_snapshot(
@@ -95,7 +94,7 @@ impl SacrumWorkflowService {
                 workflows
             }
             None => {
-                let workflow_ids: Vec<ShortIdResponse> = self
+                let workflow_ids: Vec<IdOnly> = self
                     .client
                     .execute(
                         LIST_WORKFLOW_EXPORT_IDS,
@@ -613,7 +612,9 @@ fn closed_bundle_error(source: &str, destination: &str, detail: String) -> Servi
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api_types::{WorkflowExportStepTransition, WorkflowExportTransition};
+    use crate::workflow_service::export_types::{
+        WorkflowExportStepTransition, WorkflowExportTransition,
+    };
     use serde_json::Value;
     use vertebrae_core::StepHarness;
 

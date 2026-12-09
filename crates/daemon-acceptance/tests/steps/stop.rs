@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use cucumber::{given, then, when};
-use vertebrae_sacrum_client::{TaskResponse, TaskRunResponse};
+use vertebrae_core::{Task, TaskRun};
 
 use crate::DaemonWorld;
 
@@ -113,7 +113,7 @@ pub async fn wait_for_task_run_outcome(
     loop {
         let runs = list_task_runs(world, &task_id).await;
         if runs.iter().any(|run| {
-            run.status.eq_ignore_ascii_case(&expected_status)
+            run.status.as_str().eq_ignore_ascii_case(&expected_status)
                 && run.outcome_kind.as_deref() == Some(expected_outcome.as_str())
         }) {
             return;
@@ -137,7 +137,7 @@ pub async fn wait_for_execution_run_status(world: &mut DaemonWorld, expected_sta
     let run_id = world
         .last_execution
         .as_ref()
-        .and_then(|execution| execution.task_run_id.as_deref())
+        .and_then(|execution| execution.execution.task_run_id.as_deref())
         .expect("polled execution must belong to a TaskRun");
     wait_for_run_status(world, Some(run_id), &expected_status).await;
 }
@@ -148,7 +148,8 @@ async fn wait_for_run_status(world: &DaemonWorld, run_id: Option<&str>, expected
     loop {
         let runs = list_task_runs(world, &task_id).await;
         if runs.iter().any(|run| {
-            run_id.is_none_or(|id| id == run.id) && run.status.eq_ignore_ascii_case(expected_status)
+            run_id.is_none_or(|id| id == run.id)
+                && run.status.as_str().eq_ignore_ascii_case(expected_status)
         }) {
             return;
         }
@@ -234,7 +235,7 @@ pub(super) async fn step_id_by_name(
         .unwrap_or_else(|| panic!("step {name:?} not found in workflow: {steps}"))
 }
 
-pub(crate) async fn list_task_runs(world: &DaemonWorld, task_id: &str) -> Vec<TaskRunResponse> {
+pub(crate) async fn list_task_runs(world: &DaemonWorld, task_id: &str) -> Vec<TaskRun> {
     let client = world
         .graphql_client
         .as_ref()
@@ -254,7 +255,7 @@ pub(crate) async fn list_task_runs(world: &DaemonWorld, task_id: &str) -> Vec<Ta
         .expect("task_runs query failed")
 }
 
-async fn get_task(world: &DaemonWorld) -> TaskResponse {
+async fn get_task(world: &DaemonWorld) -> Task {
     let task_id = world.task_id.as_ref().expect("task not created").clone();
     let client = world
         .graphql_client

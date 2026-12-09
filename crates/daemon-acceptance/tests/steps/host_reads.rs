@@ -353,7 +353,11 @@ async fn script_returns(world: &mut DaemonWorld, step: &Step) {
         .last_execution
         .as_ref()
         .expect("no execution observed");
-    let output = execution.output.as_deref().expect("execute output");
+    let output = execution
+        .execution
+        .output
+        .as_deref()
+        .expect("execute output");
     assert!(
         !output.contains(SECRET),
         "another project's data leaked: {output}"
@@ -368,7 +372,7 @@ async fn failed_with(world: &mut DaemonWorld, kind: String, function: String) {
         .last_execution
         .as_ref()
         .expect("no execution observed");
-    let output = execution.output.as_deref().unwrap_or_default();
+    let output = execution.execution.output.as_deref().unwrap_or_default();
     assert!(
         output.contains(&kind) && output.contains(&function),
         "expected a {kind} error from {function}: {output}"

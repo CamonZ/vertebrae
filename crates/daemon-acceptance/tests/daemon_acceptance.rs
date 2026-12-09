@@ -9,7 +9,8 @@ use std::time::{Duration, Instant};
 use cucumber::World;
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
-use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig, StepExecutionResponse};
+use vertebrae_core::StepExecution;
+use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 use wiremock::MockServer;
 
 #[derive(World)]
@@ -50,7 +51,7 @@ pub struct DaemonWorld {
     pub last_stderr: String,
     pub last_exit_code: i32,
 
-    pub last_execution: Option<StepExecutionResponse>,
+    pub last_execution: Option<PolledExecution>,
 
     pub graphql_client: Option<Arc<GraphqlClient>>,
 
@@ -468,7 +469,7 @@ impl DaemonWorld {
         execution_id: &str,
         target_statuses: &[&str],
         timeout: Duration,
-    ) -> Result<StepExecutionResponse, String> {
+    ) -> Result<PolledExecution, String> {
         let client = self
             .graphql_client
             .as_ref()
@@ -483,13 +484,15 @@ impl DaemonWorld {
         );
 
         while Instant::now() < deadline {
-            let resp: Result<StepExecutionResponse, _> = client
-                .execute(
+            let resp = client
+                .execute::<serde_json::Value>(
                     &query,
                     serde_json::json!({ "id": execution_id }),
                     "step_execution",
                 )
-                .await;
+                .await
+                .map_err(|e| e.to_string())
+                .and_then(PolledExecution::decode);
 
             match resp {
                 Ok(exec) => {
@@ -507,7 +510,7 @@ impl DaemonWorld {
                     {
                         return Err(format!(
                             "execution {execution_id} failed while waiting for {target_statuses:?}: output={:?}, context={:?}",
-                            exec.output, exec.context
+                            exec.execution.output, exec.execution.context
                         ));
                     }
                 }
@@ -521,6 +524,35 @@ impl DaemonWorld {
         Err(format!(
             "timed out after {timeout:?} waiting for execution {execution_id} to reach {target_statuses:?} (last status: {last_status})"
         ))
+    }
+}
+
+/// A polled execution: the core model plus Sacrum's own status string.
+/// Scenarios wait on statuses such as `entered`, `pending` and `cancelled`,
+/// which the core `ExecutionStatus` folds together.
+#[derive(Debug, Clone)]
+pub struct PolledExecution {
+    pub status: String,
+    /// Sacrum's raw per-step token columns. `execution.token_usage` also folds
+    /// in the session and context-window counters, so it can be present (all
+    /// zeros) for a step that recorded no tokens of its own.
+    pub input_tokens: Option<i64>,
+    pub output_tokens: Option<i64>,
+    pub execution: StepExecution,
+}
+
+impl PolledExecution {
+    fn decode(value: serde_json::Value) -> Result<Self, String> {
+        let status = value["status"].as_str().unwrap_or_default().to_string();
+        let input_tokens = value["input_tokens"].as_i64();
+        let output_tokens = value["output_tokens"].as_i64();
+        let execution = serde_json::from_value(value).map_err(|e| e.to_string())?;
+        Ok(Self {
+            status,
+            input_tokens,
+            output_tokens,
+            execution,
+        })
     }
 }
 

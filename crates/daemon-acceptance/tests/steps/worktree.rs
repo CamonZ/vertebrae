@@ -4,7 +4,7 @@ use std::time::Duration;
 use cucumber::{then, when};
 use tokio::io::AsyncReadExt;
 use tokio::process::Command;
-use vertebrae_sacrum_client::TaskResponse;
+use vertebrae_core::Task;
 
 use crate::DaemonWorld;
 
@@ -82,7 +82,7 @@ pub async fn task_worktree_should_be(world: &mut DaemonWorld, expected: String) 
         vertebrae_sacrum_client::queries::tasks::GET_TASK,
         &[vertebrae_sacrum_client::queries::tasks::TASK_FIELDS],
     );
-    let task: TaskResponse = client
+    let task: Task = client
         .execute(&query, serde_json::json!({ "id": task_id }), "task")
         .await
         .expect("task query failed");

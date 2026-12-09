@@ -7,12 +7,12 @@
 mod types;
 
 pub use types::{
-    DaemonBootstrap, DaemonCredentialMetadata, DaemonEnrollmentMetadata, DaemonRefusal,
-    DaemonRename, DaemonServiceError, DaemonStatus, DaemonSummary,
+    DaemonBootstrap, DaemonBootstrapResponse, DaemonCredentialMetadata,
+    DaemonCredentialMetadataResponse, DaemonEnrollmentMetadata, DaemonEnrollmentMetadataResponse,
+    DaemonRefusal, DaemonRename, DaemonResponse, DaemonServiceError, DaemonStatus, DaemonSummary,
 };
 pub(crate) use types::{DaemonTransport, map_client_error};
 
-use crate::api_types::{DaemonBootstrapResponse, DaemonEnrollmentMetadataResponse, DaemonResponse};
 use crate::client::GraphqlClient;
 use crate::queries::daemons;
 use crate::queries::daemons::DAEMON_CREDENTIAL_METADATA_FIELDS;
