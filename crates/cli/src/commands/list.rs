@@ -121,24 +121,24 @@ impl From<&Task> for TaskSummary {
             .map(|run| {
                 (
                     Some(run.status.to_string()),
-                    Some(run.id.clone()),
-                    run.latest_step_execution_id.clone(),
+                    Some(run.id),
+                    run.latest_step_execution_id,
                 )
             })
             .unwrap_or((None, None, None));
         TaskSummary {
-            id: task.id.clone(),
+            id: task.id.to_string(),
             title: task.title.clone(),
             level: task.level.as_str().to_string(),
             workflow_name: task.workflow_name.clone(),
             step_name: task.step_name.clone(),
             run_state,
-            active_task_run_id,
-            latest_step_execution_id,
+            active_task_run_id: active_task_run_id.map(|id| id.to_string()),
+            latest_step_execution_id: latest_step_execution_id.map(|id| id.to_string()),
             priority: task.priority.as_ref().map(|p| p.as_str().to_string()),
             tags: task.tags.clone(),
             archived: task.archived,
-            parent_id: task.parent_id.clone(),
+            parent_id: task.parent_id.map(|id| id.to_string()),
         }
     }
 }
@@ -179,7 +179,7 @@ impl ListCommand {
         }
 
         // Build the TaskFilter from command options
-        let filter = self.build_filter();
+        let filter = self.build_filter()?;
 
         // Use the service layer to execute the query
         let results = services.tasks().list_tasks(&filter).await?;
@@ -192,7 +192,7 @@ impl ListCommand {
     ///
     /// Converts the CLI arguments into a TaskFilter that can be passed
     /// to the service layer.
-    fn build_filter(&self) -> TaskFilter {
+    fn build_filter(&self) -> Result<TaskFilter, ServiceError> {
         let mut filter = TaskFilter::new();
 
         // Add level filters
@@ -217,12 +217,12 @@ impl ListCommand {
 
         // Add workflow filter
         if let Some(ref workflow_id) = self.workflow {
-            filter = filter.with_workflow_id(workflow_id);
+            filter = filter.with_workflow_id(crate::commands::id(workflow_id)?);
         }
 
         // Add step filter (by UUID, forwards to TaskFilter.step_id)
         if let Some(ref step_id) = self.step {
-            filter = filter.with_step_id(step_id);
+            filter = filter.with_step_id(crate::commands::id(step_id)?);
         }
 
         // Set structural filters
@@ -231,7 +231,7 @@ impl ListCommand {
         }
 
         if let Some(ref parent_id) = self.parent {
-            filter = filter.children_of(parent_id);
+            filter = filter.children_of(crate::commands::id(parent_id)?);
         }
 
         // Include archived items if --include-archived is specified
@@ -244,7 +244,7 @@ impl ListCommand {
             filter = filter.with_search(search);
         }
 
-        filter
+        Ok(filter)
     }
 }
 

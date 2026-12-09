@@ -32,7 +32,12 @@ impl TransitionListCommand {
     /// Returns `ServiceError` if service operations fail.
     pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
         let transitions = service
-            .list_workflow_transitions(self.workflow_id.as_deref())
+            .list_workflow_transitions(
+                self.workflow_id
+                    .as_deref()
+                    .map(crate::commands::id)
+                    .transpose()?,
+            )
             .await?;
 
         if transitions.is_empty() {

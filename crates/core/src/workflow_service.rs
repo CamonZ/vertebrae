@@ -5,6 +5,7 @@
 //! task-workflow assignments, and workflow transitions.
 
 use crate::error::{ServiceError, ServiceResult};
+use crate::id::{StepId, TaskId, WorkflowId};
 use crate::models::{Task, TaskFilter, Workflow, WorkflowTransition};
 use crate::service::TaskService;
 use crate::workflow_bundle::{StepAddress, WorkflowBundleManifest, WorkflowRef};
@@ -16,18 +17,18 @@ use std::sync::Arc;
 #[derive(Debug, Clone)]
 pub enum WorkflowMutationEvent {
     /// Workflow was created
-    WorkflowCreated { id: String },
+    WorkflowCreated { id: WorkflowId },
     /// Workflow was updated
-    WorkflowUpdated { id: String },
+    WorkflowUpdated { id: WorkflowId },
     /// Workflow was deleted
-    WorkflowDeleted { id: String },
+    WorkflowDeleted { id: WorkflowId },
     /// Task was assigned to a workflow
     TaskAssignedToWorkflow {
-        task_id: String,
-        workflow_id: String,
+        task_id: TaskId,
+        workflow_id: WorkflowId,
     },
     /// Task was unassigned from a workflow
-    TaskUnassignedFromWorkflow { task_id: String },
+    TaskUnassignedFromWorkflow { task_id: TaskId },
 }
 
 /// Callback for workflow mutation events - fires after each mutation completes
@@ -208,7 +209,7 @@ impl UpdateWorkflowOptions {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct WorkflowSummary {
     /// Workflow ID
-    pub id: String,
+    pub id: WorkflowId,
     /// Workflow name
     pub name: String,
     /// Optional description
@@ -223,9 +224,9 @@ pub struct WorkflowSummary {
 #[derive(Debug, Clone)]
 pub struct AssignResult {
     /// The task ID
-    pub task_id: String,
+    pub task_id: TaskId,
     /// The workflow ID assigned
-    pub workflow_id: String,
+    pub workflow_id: WorkflowId,
     /// The name of the first step
     pub first_step_name: String,
 }
@@ -234,11 +235,11 @@ pub struct AssignResult {
 #[derive(Debug, Clone, serde::Serialize)]
 pub struct WorkflowInfo {
     /// Workflow ID
-    pub id: String,
+    pub id: WorkflowId,
     /// Workflow name
     pub name: String,
     /// Current step ID
-    pub current_step_id: Option<String>,
+    pub current_step_id: Option<StepId>,
     /// Name of the current step
     pub current_step_name: String,
     /// Current step index
@@ -266,17 +267,17 @@ pub type WorkflowBundleImportInput = WorkflowBundleManifest;
 /// step references in different workflows remain unambiguous.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct WorkflowBundleImportResult {
-    pub workflow_mappings: BTreeMap<WorkflowRef, String>,
-    pub step_mappings: BTreeMap<StepAddress, String>,
+    pub workflow_mappings: BTreeMap<WorkflowRef, WorkflowId>,
+    pub step_mappings: BTreeMap<StepAddress, StepId>,
     pub warnings: Vec<String>,
 }
 
 impl WorkflowBundleImportResult {
-    pub fn workflow_ids(&self) -> &BTreeMap<WorkflowRef, String> {
+    pub fn workflow_ids(&self) -> &BTreeMap<WorkflowRef, WorkflowId> {
         &self.workflow_mappings
     }
 
-    pub fn step_ids(&self) -> &BTreeMap<StepAddress, String> {
+    pub fn step_ids(&self) -> &BTreeMap<StepAddress, StepId> {
         &self.step_mappings
     }
 }
@@ -305,12 +306,12 @@ pub trait WorkflowService: Send + Sync {
     /// Generates a unique ID for the workflow and creates it with the provided options.
     ///
     /// Returns the ID of the created workflow.
-    async fn create_workflow(&self, options: CreateWorkflowOptions) -> ServiceResult<String>;
+    async fn create_workflow(&self, options: CreateWorkflowOptions) -> ServiceResult<WorkflowId>;
 
     /// Get a workflow by ID
     ///
     /// ID lookups are case-insensitive.
-    async fn get_workflow(&self, id: &str) -> ServiceResult<Workflow>;
+    async fn get_workflow(&self, id: WorkflowId) -> ServiceResult<Workflow>;
 
     /// Get a workflow plus tasks assigned to it.
     ///
@@ -318,11 +319,10 @@ pub trait WorkflowService: Send + Sync {
     async fn get_workflow_with_tasks(
         &self,
         tasks: &dyn TaskService,
-        id: &str,
+        id: WorkflowId,
     ) -> ServiceResult<WorkflowTasksBundle> {
         let workflow = self.get_workflow(id).await?;
-        let workflow_id = workflow.id.clone().unwrap_or_default();
-        let filter = TaskFilter::new().with_workflow_id(workflow_id);
+        let filter = TaskFilter::new().with_workflow_id(workflow.id.unwrap_or(id));
         let tasks = tasks.list_tasks(&filter).await?;
         Ok(WorkflowTasksBundle { workflow, tasks })
     }
@@ -330,7 +330,7 @@ pub trait WorkflowService: Send + Sync {
     /// Resolve a short ID prefix (first 8 hex characters of UUID) to a full workflow ID.
     ///
     /// Returns the full UUID string if exactly one workflow matches the prefix.
-    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<String>;
+    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<WorkflowId>;
 
     /// List all workflows
     async fn list_workflows(&self) -> ServiceResult<Vec<WorkflowSummary>>;
@@ -347,7 +347,7 @@ pub trait WorkflowService: Send + Sync {
     /// selects every workflow in the active project.
     async fn export_workflow_bundle(
         &self,
-        workflow_id: Option<&str>,
+        workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<WorkflowBundleManifest>;
 
     /// Export an explicitly selected set of workflows as one closed bundle.
@@ -357,13 +357,13 @@ pub trait WorkflowService: Send + Sync {
     /// Services with multi-workflow export should override this method.
     async fn export_workflow_bundle_for(
         &self,
-        workflow_ids: &[String],
+        workflow_ids: &[WorkflowId],
     ) -> ServiceResult<WorkflowBundleManifest> {
         match workflow_ids {
             [] => Err(ServiceError::invalid_input(
                 "workflow export requires at least one selected workflow ID",
             )),
-            [workflow_id] => self.export_workflow_bundle(Some(workflow_id)).await,
+            [workflow_id] => self.export_workflow_bundle(Some(*workflow_id)).await,
             _ => Err(ServiceError::invalid_input(
                 "this workflow service does not support exporting multiple selected workflows",
             )),
@@ -382,13 +382,17 @@ pub trait WorkflowService: Send + Sync {
     /// Update a workflow
     ///
     /// Only updates fields specified in the options.
-    async fn update_workflow(&self, id: &str, options: UpdateWorkflowOptions) -> ServiceResult<()>;
+    async fn update_workflow(
+        &self,
+        id: WorkflowId,
+        options: UpdateWorkflowOptions,
+    ) -> ServiceResult<()>;
 
     /// Delete a workflow
-    async fn delete_workflow(&self, id: &str) -> ServiceResult<()>;
+    async fn delete_workflow(&self, id: WorkflowId) -> ServiceResult<()>;
 
     /// Check if a workflow exists
-    async fn workflow_exists(&self, id: &str) -> ServiceResult<bool>;
+    async fn workflow_exists(&self, id: WorkflowId) -> ServiceResult<bool>;
 
     // =========================================================================
     // Task-Workflow Operations
@@ -400,14 +404,14 @@ pub trait WorkflowService: Send + Sync {
     /// the current step to 0 (first step).
     async fn assign_workflow(
         &self,
-        task_id: &str,
-        workflow_id: &str,
+        task_id: TaskId,
+        workflow_id: WorkflowId,
     ) -> ServiceResult<AssignResult>;
 
     /// Remove workflow assignment from a task
     ///
     /// Clears both workflow_id and current_step fields.
-    async fn unassign_workflow(&self, task_id: &str) -> ServiceResult<()>;
+    async fn unassign_workflow(&self, task_id: TaskId) -> ServiceResult<()>;
 
     // =========================================================================
     // Query Operations
@@ -419,8 +423,8 @@ pub trait WorkflowService: Send + Sync {
     /// Handles deleted workflows by returning placeholder information.
     async fn get_workflow_info(
         &self,
-        workflow_id: &str,
-        current_step_id: Option<&str>,
+        workflow_id: WorkflowId,
+        current_step_id: Option<StepId>,
     ) -> ServiceResult<WorkflowInfo>;
 
     // =========================================================================
@@ -441,10 +445,10 @@ pub trait WorkflowService: Send + Sync {
     /// The created `WorkflowTransition`.
     async fn create_workflow_transition(
         &self,
-        from_workflow_id: &str,
-        to_workflow_id: &str,
+        from_workflow_id: WorkflowId,
+        to_workflow_id: WorkflowId,
         label: &str,
-        target_step_id: Option<&str>,
+        target_step_id: Option<StepId>,
     ) -> ServiceResult<WorkflowTransition>;
 
     /// List all workflow transitions
@@ -452,7 +456,7 @@ pub trait WorkflowService: Send + Sync {
     /// If `from_workflow_id` is provided, only returns transitions from that workflow.
     async fn list_workflow_transitions(
         &self,
-        from_workflow_id: Option<&str>,
+        from_workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<Vec<WorkflowTransition>>;
 
     /// List all workflow transitions and workflow names from one workflow fetch.
@@ -460,22 +464,22 @@ pub trait WorkflowService: Send + Sync {
     /// If `from_workflow_id` is provided, only returns transitions from that workflow.
     async fn list_workflow_transitions_with_names(
         &self,
-        from_workflow_id: Option<&str>,
+        from_workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<(
         Vec<WorkflowTransition>,
-        std::collections::HashMap<String, String>,
+        std::collections::HashMap<WorkflowId, String>,
     )>;
 
     /// Get transitions from a specific workflow
     async fn get_transitions_from_workflow(
         &self,
-        workflow_id: &str,
+        workflow_id: WorkflowId,
     ) -> ServiceResult<Vec<WorkflowTransition>>;
 
     /// Get transitions to a specific workflow
     async fn get_transitions_to_workflow(
         &self,
-        workflow_id: &str,
+        workflow_id: WorkflowId,
     ) -> ServiceResult<Vec<WorkflowTransition>>;
 
     /// Delete a transition between two workflows
@@ -486,15 +490,15 @@ pub trait WorkflowService: Send + Sync {
     /// * `to_workflow_id` - The target workflow ID
     async fn delete_workflow_transition(
         &self,
-        from_workflow_id: &str,
-        to_workflow_id: &str,
+        from_workflow_id: WorkflowId,
+        to_workflow_id: WorkflowId,
     ) -> ServiceResult<()>;
 
     /// Check if a transition exists between two workflows
     async fn workflow_transition_exists(
         &self,
-        from_workflow_id: &str,
-        to_workflow_id: &str,
+        from_workflow_id: WorkflowId,
+        to_workflow_id: WorkflowId,
     ) -> ServiceResult<bool>;
 }
 

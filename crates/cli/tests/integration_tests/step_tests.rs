@@ -3,9 +3,11 @@
 //! Tests step subcommands including create, list, show, update, and delete operations.
 
 use super::mock::mock_services;
+use crate::mock::id as tid;
 use vertebrae_cli::commands::step::*;
 use vertebrae_cli::commands::{Command, CommandResult};
 use vertebrae_core::CreateWorkflowOptions;
+use vertebrae_core::{StepId, WorkflowId};
 
 // ============================================================================
 // Step creation tests
@@ -29,36 +31,11 @@ mod step_create_tests {
 
         // Create step
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Review".to_string(),
-            workflow: workflow_id.clone(),
-            id: None,
+            workflow: workflow_id.to_string(),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         let result = cmd.execute(services.steps()).await.unwrap();
@@ -77,42 +54,20 @@ mod step_create_tests {
 
         let persistence = r#"{"artifact":{"logical_name":"step_result"}}"#;
         let add = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Persisted".to_string(),
-            workflow: workflow_id,
-            id: Some("persisted-step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("persisted-step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
             output_schema: Some(r#"{"type":"object"}"#.to_string()),
             persistence_options: Some(persistence.to_string()),
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         add.execute(services.steps()).await.unwrap();
         assert_eq!(
             services
                 .steps()
-                .get_step("persisted-step")
+                .get_step(vertebrae_core::Id::fixture("persisted-step"))
                 .await
                 .unwrap()
                 .unwrap()
@@ -121,50 +76,12 @@ mod step_create_tests {
         );
 
         StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "persisted-step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
+            id: vertebrae_core::fixture_id("persisted-step"),
             persistence_options: Some(
                 r#"{"artifact":{"logical_name":"latest_result"}}"#.to_string(),
             ),
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         }
         .execute(services.steps())
         .await
@@ -172,7 +89,7 @@ mod step_create_tests {
         assert_eq!(
             services
                 .steps()
-                .get_step("persisted-step")
+                .get_step(vertebrae_core::Id::fixture("persisted-step"))
                 .await
                 .unwrap()
                 .unwrap()
@@ -181,48 +98,10 @@ mod step_create_tests {
         );
 
         StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "persisted-step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
+            id: vertebrae_core::fixture_id("persisted-step"),
             clear_persistence_options: true,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         }
         .execute(services.steps())
         .await
@@ -230,7 +109,7 @@ mod step_create_tests {
         assert!(
             services
                 .steps()
-                .get_step("persisted-step")
+                .get_step(vertebrae_core::Id::fixture("persisted-step"))
                 .await
                 .unwrap()
                 .unwrap()
@@ -249,47 +128,24 @@ mod step_create_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Finish".to_string(),
-            workflow: workflow_id,
-            id: Some("finish-step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("finish-step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
             step_type: CliStepType::Finish,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
         let step = services
             .steps()
-            .get_step("finish-step")
+            .get_step(vertebrae_core::Id::fixture("finish-step"))
             .await
             .unwrap()
             .unwrap();
 
-        assert_eq!(step.step_type, vertebrae_core::StepType::Finish);
+        assert_eq!(step.step_type(), vertebrae_core::StepType::Finish);
         assert!(step.prompt().map(str::to_string).is_none());
         assert!(step.transitions_to.is_empty());
     }
@@ -304,36 +160,15 @@ mod step_create_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Invalid Finish".to_string(),
-            workflow: workflow_id,
+            workflow: workflow_id.to_string(),
             id: Some("invalid-finish".to_string()),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
             prompt: Some("This must not run".to_string()),
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec!["next-step".to_string()],
-            transition_sessions: vec![],
+            transitions_to: vec![vertebrae_core::fixture_id("next-step")],
             step_type: CliStepType::Finish,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         let error = cmd.execute(services.steps()).await.unwrap_err();
@@ -354,46 +189,22 @@ mod step_create_tests {
 
         // Create step with custom ID
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Review".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("review-step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("review-step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         let result = cmd.execute(services.steps()).await.unwrap();
 
-        assert!(result.contains("review-step"));
+        assert!(result.contains(&vertebrae_core::fixture_id("review-step")));
 
         // Verify step exists
         let step = services
             .steps()
-            .get_step("review-step")
+            .get_step(vertebrae_core::Id::fixture("review-step"))
             .await
             .unwrap()
             .unwrap();
@@ -415,36 +226,13 @@ mod step_create_tests {
 
         // Create step with goal
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Code Review".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("code-review".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("code-review")),
             harness: Some(CliHarness::Claude),
             goal: Some("Review code for quality and best practices".to_string()),
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
@@ -452,7 +240,7 @@ mod step_create_tests {
         // Verify goal is set
         let step = services
             .steps()
-            .get_step("code-review")
+            .get_step(vertebrae_core::Id::fixture("code-review"))
             .await
             .unwrap()
             .unwrap();
@@ -476,42 +264,24 @@ mod step_create_tests {
 
         // Create step with specific order
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Deploy".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("deploy".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("deploy")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
             order: 5,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
 
         // Verify order is set
-        let step = services.steps().get_step("deploy").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("deploy"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(step.order, 5);
     }
 
@@ -529,47 +299,24 @@ mod step_create_tests {
 
         // Create finish step
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Complete".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("complete".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("complete")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
             step_type: CliStepType::Finish,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
 
         let step = services
             .steps()
-            .get_step("complete")
+            .get_step(vertebrae_core::Id::fixture("complete"))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(step.step_type, vertebrae_core::StepType::Finish);
+        assert_eq!(step.step_type(), vertebrae_core::StepType::Finish);
     }
 
     #[tokio::test]
@@ -586,39 +333,16 @@ mod step_create_tests {
 
         // Create step with agents
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Analysis".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("analysis".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("analysis")),
             harness: Some(CliHarness::Claude),
-            goal: None,
             agent: vec![
                 ".claude/agents/reviewer.md".to_string(),
                 ".claude/agents/analyzer.md".to_string(),
             ],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
@@ -626,7 +350,7 @@ mod step_create_tests {
         // Verify agents are set
         let step = services
             .steps()
-            .get_step("analysis")
+            .get_step(vertebrae_core::Id::fixture("analysis"))
             .await
             .unwrap()
             .unwrap();
@@ -655,42 +379,24 @@ mod step_create_tests {
 
         // Create step with skills
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Testing".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("testing".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("testing")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
             skill: vec!["test-writing".to_string(), "debugging".to_string()],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
 
         // Verify skills are set
-        let step = services.steps().get_step("testing").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("testing"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(step.skills().len(), 2);
         assert!(step.skills().contains(&"test-writing".to_string()));
         assert!(step.skills().contains(&"debugging".to_string()));
@@ -710,40 +416,17 @@ mod step_create_tests {
 
         // Create step with transitions
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Decision".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("decision".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("decision")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
             transitions_to: vec![
-                "approved".to_string(),
-                "rejected".to_string(),
-                "needs_revision".to_string(),
+                vertebrae_core::fixture_id("approved"),
+                vertebrae_core::fixture_id("rejected"),
+                vertebrae_core::fixture_id("needs_revision"),
             ],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
@@ -751,14 +434,23 @@ mod step_create_tests {
         // Verify transitions are set
         let step = services
             .steps()
-            .get_step("decision")
+            .get_step(vertebrae_core::Id::fixture("decision"))
             .await
             .unwrap()
             .unwrap();
         assert_eq!(step.transitions_to.len(), 3);
-        assert!(step.transitions_to.contains(&"approved".to_string()));
-        assert!(step.transitions_to.contains(&"rejected".to_string()));
-        assert!(step.transitions_to.contains(&"needs_revision".to_string()));
+        assert!(
+            step.transitions_to
+                .contains(&vertebrae_core::Id::fixture("approved"))
+        );
+        assert!(
+            step.transitions_to
+                .contains(&vertebrae_core::Id::fixture("rejected"))
+        );
+        assert!(
+            step.transitions_to
+                .contains(&vertebrae_core::Id::fixture("needs_revision"))
+        );
     }
 
     #[tokio::test]
@@ -775,36 +467,13 @@ mod step_create_tests {
 
         // Create step with legacy model field
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "LegacyStep".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("legacy-step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("legacy-step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
             model: Some("sonnet".to_string()),
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
@@ -812,7 +481,7 @@ mod step_create_tests {
         // Verify model is in agent config
         let step = services
             .steps()
-            .get_step("legacy-step")
+            .get_step(vertebrae_core::Id::fixture("legacy-step"))
             .await
             .unwrap()
             .unwrap();
@@ -846,59 +515,42 @@ mod step_list_tests {
         // Create steps
         for i in 0..3 {
             let cmd = StepAddCommand {
-                script: None,
-                speed_tier: None,
-                personality: None,
-                verbosity: None,
                 name: format!("Step {}", i + 1),
-                workflow: workflow_id.clone(),
-                id: Some(format!("step-{}", i)),
+                workflow: workflow_id.to_string(),
+                id: Some(vertebrae_core::fixture_id(&format!("step-{}", i))),
                 harness: Some(CliHarness::Claude),
-                goal: None,
-                agent: vec![],
-                skill: vec![],
-                prompt: None,
-                agent_config: None,
-                model: None,
-                provider: None,
-                state: None,
-                questions: None,
-                reasoning_effort: None,
-                codex_model_provider: None,
                 order: i,
-                transitions_to: vec![],
-                transition_sessions: vec![],
                 step_type: if i == 2 {
                     CliStepType::Finish
                 } else {
                     CliStepType::LlmInference
                 },
-                output_schema: None,
-                persistence_options: None,
-                route_config: None,
-                children_session: None,
-                role: None,
-                question: None,
-                artifact: None,
+
+                ..Default::default()
             };
             cmd.execute(services.steps()).await.unwrap();
         }
 
         // List steps
         let cmd = StepListCommand {
-            workflow: workflow_id.clone(),
+            workflow: workflow_id.to_string(),
         };
         let result = cmd.execute(services.steps()).await.unwrap();
 
         // Verify output contains steps
         assert!(result.contains("Steps for workflow"));
-        assert!(result.contains(
-            "1. Step 1 (id: step-0, type: llm_inference, harness: claude, model: default)"
-        ));
-        assert!(result.contains(
-            "2. Step 2 (id: step-1, type: llm_inference, harness: claude, model: default)"
-        ));
-        assert!(result.contains("3. Step 3 (id: step-2, type: finish, harness: claude)"));
+        assert!(result.contains(&format!(
+            "1. Step 1 (id: {}, type: llm_inference, harness: claude, model: default)",
+            vertebrae_core::fixture_id("step-0")
+        )));
+        assert!(result.contains(&format!(
+            "2. Step 2 (id: {}, type: llm_inference, harness: claude, model: default)",
+            vertebrae_core::fixture_id("step-1")
+        )));
+        assert!(result.contains(&format!(
+            "3. Step 3 (id: {}, type: finish, harness: claude)",
+            vertebrae_core::fixture_id("step-2")
+        )));
     }
 
     #[tokio::test]
@@ -913,41 +565,19 @@ mod step_list_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Review".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("review-step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("review-step")),
             harness: Some(CliHarness::Claude),
             goal: Some("Review implementation".to_string()),
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
             model: Some("sonnet".to_string()),
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         let command = Command::Step(StepCommand::List(StepListCommand {
-            workflow: workflow_id.clone(),
+            workflow: workflow_id.to_string(),
         }));
         let result = command.execute_json(&services).await.unwrap();
 
@@ -959,9 +589,9 @@ mod step_list_tests {
             .expect("step list --json should return an array");
 
         assert_eq!(steps.len(), 1);
-        assert_eq!(steps[0]["id"], "review-step");
+        assert_eq!(steps[0]["id"], vertebrae_core::fixture_id("review-step"));
         assert_eq!(steps[0]["name"], "Review");
-        assert_eq!(steps[0]["workflow_id"], workflow_id);
+        assert_eq!(steps[0]["workflow_id"], workflow_id.to_string());
         assert_eq!(steps[0]["goal"], "Review implementation");
         assert_eq!(steps[0]["step_type"], "llm_inference");
         assert_eq!(steps[0]["config"]["agent_config"]["model"], "sonnet");
@@ -981,7 +611,7 @@ mod step_list_tests {
 
         // List steps
         let cmd = StepListCommand {
-            workflow: workflow_id,
+            workflow: workflow_id.to_string(),
         };
         let result = cmd.execute(services.steps()).await.unwrap();
 
@@ -1003,42 +633,18 @@ mod step_list_tests {
 
         // Create step
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "MyStep".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("mystep".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("mystep")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // List with uppercase workflow ID
         let cmd = StepListCommand {
-            workflow: workflow_id.to_uppercase(),
+            workflow: workflow_id.to_string().to_uppercase(),
         };
         let result = cmd.execute(services.steps()).await.unwrap();
 
@@ -1063,22 +669,22 @@ mod step_show_tests {
             "script": "execution.previous_output.quantity * 12",
             "output_schema": {"type": "number"}
         });
-        let step = vertebrae_core::Step::new("Transform", "wf-1")
-            .with_step_type(vertebrae_core::StepType::Execute)
+        let step = vertebrae_core::Step::new("Transform", vertebrae_core::Id::fixture("wf-1"))
             .with_config(
                 vertebrae_core::StepConfig::from_value(
                     &vertebrae_core::StepType::Execute,
                     config.clone(),
                 )
+                .unwrap()
                 .unwrap(),
             );
         services
             .steps()
-            .create_step_with_id("transform", &step)
+            .create_step_with_id(vertebrae_core::Id::fixture("transform"), &step)
             .await
             .unwrap();
         let shown = StepShowCommand {
-            id: "transform".into(),
+            id: vertebrae_core::fixture_id("transform"),
         }
         .execute(services.steps())
         .await
@@ -1096,7 +702,7 @@ mod step_show_tests {
             "{shown}"
         );
         let json = Command::Step(StepCommand::Show(StepShowCommand {
-            id: "transform".into(),
+            id: vertebrae_core::fixture_id("transform"),
         }))
         .execute_json(&services)
         .await
@@ -1124,51 +730,40 @@ mod step_show_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Review".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("review".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("review")),
             harness: Some(CliHarness::Claude),
             goal: Some("Review code quality".to_string()),
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
             order: 1,
-            transitions_to: vec!["approved".to_string(), "rejected".to_string()],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+            transitions_to: vec![
+                vertebrae_core::fixture_id("approved"),
+                vertebrae_core::fixture_id("rejected"),
+            ],
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Show step
         let show_cmd = StepShowCommand {
-            id: "review".to_string(),
+            id: vertebrae_core::fixture_id("review"),
         };
         let result = show_cmd.execute(services.steps()).await.unwrap();
 
         // Verify output
-        assert!(result.contains("Step: review - Review"));
+        assert!(result.contains(&format!(
+            "Step: {} - Review",
+            vertebrae_core::fixture_id("review")
+        )));
         assert!(result.contains("Workflow:"));
         assert!(result.contains("Goal:          Review code quality"));
         assert!(result.contains("Order:         1"));
-        assert!(result.contains("Transitions:   approved, rejected"));
+        assert!(result.contains(&format!(
+            "Transitions:   {}, {}",
+            vertebrae_core::fixture_id("approved"),
+            vertebrae_core::fixture_id("rejected")
+        )));
     }
 
     #[tokio::test]
@@ -1184,42 +779,21 @@ mod step_show_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Analysis".to_string(),
-            workflow: workflow_id,
-            id: Some("analysis".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("analysis")),
             harness: Some(CliHarness::Claude),
-            goal: None,
             agent: vec![".claude/agents/reviewer.md".to_string()],
             skill: vec!["code-review".to_string(), "lint".to_string()],
-            prompt: None,
-            agent_config: None,
             model: Some("opus".to_string()),
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Show step
         let show_cmd = StepShowCommand {
-            id: "analysis".to_string(),
+            id: vertebrae_core::fixture_id("analysis"),
         };
         let result = show_cmd.execute(services.steps()).await.unwrap();
 
@@ -1242,42 +816,20 @@ mod step_show_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Complete".to_string(),
-            workflow: workflow_id,
-            id: Some("complete".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("complete")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
             order: 10,
-            transitions_to: vec![],
-            transition_sessions: vec![],
             step_type: CliStepType::Finish,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Show step
         let show_cmd = StepShowCommand {
-            id: "complete".to_string(),
+            id: vertebrae_core::fixture_id("complete"),
         };
         let result = show_cmd.execute(services.steps()).await.unwrap();
 
@@ -1289,7 +841,7 @@ mod step_show_tests {
         let services = mock_services();
 
         let cmd = StepShowCommand {
-            id: "nonexistent".to_string(),
+            id: vertebrae_core::fixture_id("nonexistent"),
         };
         let result = cmd.execute(services.steps()).await;
 
@@ -1309,42 +861,18 @@ mod step_show_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "MyStep".to_string(),
-            workflow: workflow_id,
-            id: Some("mystep".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("mystep")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Show with uppercase
         let show_cmd = StepShowCommand {
-            id: "MYSTEP".to_string(),
+            id: vertebrae_core::fixture_id("mystep").to_uppercase(),
         };
         let result = show_cmd.execute(services.steps()).await.unwrap();
 
@@ -1363,43 +891,23 @@ mod step_show_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Ask human".to_string(),
-            workflow: workflow_id.clone(),
-            id: Some("human-gate".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("human-gate")),
             harness: Some(CliHarness::Claude),
             goal: Some("Collect reviewer decision".to_string()),
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
             order: 2,
-            transitions_to: vec![],
-            transition_sessions: vec![],
             step_type: CliStepType::HumanInput,
-            output_schema: None,
             persistence_options: Some(
                 r#"{"artifact":{"logical_name":"human-result"}}"#.to_string(),
             ),
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         let command = Command::Step(StepCommand::Show(StepShowCommand {
-            id: "human-gate".to_string(),
+            id: vertebrae_core::fixture_id("human-gate"),
         }));
         let result = command.execute_json(&services).await.unwrap();
 
@@ -1411,9 +919,9 @@ mod step_show_tests {
             json.get("output").is_none(),
             "step show --json should not wrap human-readable output"
         );
-        assert_eq!(json["id"], "human-gate");
+        assert_eq!(json["id"], vertebrae_core::fixture_id("human-gate"));
         assert_eq!(json["name"], "Ask human");
-        assert_eq!(json["workflow_id"], workflow_id);
+        assert_eq!(json["workflow_id"], workflow_id.to_string());
         assert_eq!(json["goal"], "Collect reviewer decision");
         assert_eq!(json["order"], 2);
         assert_eq!(json["step_type"], "human_input");
@@ -1455,88 +963,29 @@ mod step_update_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Original".to_string(),
-            workflow: workflow_id,
-            id: Some("step1".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step1")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Update name
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "step1".to_string(),
-            harness: None,
+            id: vertebrae_core::fixture_id("step1"),
             name: Some("Updated".to_string()),
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await.unwrap();
 
-        assert!(result.contains("Updated step: step1"));
+        assert!(result.contains(&format!(
+            "Updated step: {}",
+            vertebrae_core::fixture_id("step1")
+        )));
     }
 
     #[tokio::test]
@@ -1549,36 +998,14 @@ mod step_update_tests {
             .unwrap();
 
         let mut add = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Done".to_string(),
-            workflow: workflow_id,
-            id: Some("done".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("done")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
             prompt: Some("Run this".to_string()),
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
             step_type: CliStepType::Finish,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         let error = add.execute(services.steps()).await.unwrap_err();
         assert!(
@@ -1590,8 +1017,13 @@ mod step_update_tests {
 
         add.prompt = None;
         add.execute(services.steps()).await.unwrap();
-        let step = services.steps().get_step("done").await.unwrap().unwrap();
-        assert_eq!(step.config, None);
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("done"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(step.config(), None);
 
         let mut update = super::route_config_tests::update_command("done");
         update.model = Some("opus".to_string());
@@ -1617,83 +1049,22 @@ mod step_update_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Analysis".to_string(),
-            workflow: workflow_id,
-            id: Some("analysis".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("analysis")),
             harness: Some(CliHarness::Claude),
             goal: Some("Old goal".to_string()),
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Update goal
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "analysis".to_string(),
-            harness: None,
-            name: None,
+            id: vertebrae_core::fixture_id("analysis"),
             goal: Some("New goal".to_string()),
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await.unwrap();
@@ -1714,83 +1085,21 @@ mod step_update_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Update order
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
+            id: vertebrae_core::fixture_id("step"),
             order: Some(5),
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await.unwrap();
@@ -1811,83 +1120,21 @@ mod step_update_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Add agents
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
+            id: vertebrae_core::fixture_id("step"),
             agent: vec![".claude/agents/new.md".to_string()],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await.unwrap();
@@ -1895,7 +1142,12 @@ mod step_update_tests {
         assert!(result.contains("Updated step"));
 
         // Verify agents were actually stored (kills !self.agent.is_empty() mutant)
-        let step = services.steps().get_step("step").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("step"))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(
             step.agents().contains(&".claude/agents/new.md".to_string()),
             "expected agent to be set after update, got: {:?}",
@@ -1916,83 +1168,22 @@ mod step_update_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
             agent: vec![".claude/agents/old.md".to_string()],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Clear agents
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
+            id: vertebrae_core::fixture_id("step"),
             clear_agents: true,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await.unwrap();
@@ -2013,83 +1204,24 @@ mod step_update_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Add transitions
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec!["next".to_string(), "retry".to_string()],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+            id: vertebrae_core::fixture_id("step"),
+            transitions_to: vec![
+                vertebrae_core::fixture_id("next"),
+                vertebrae_core::fixture_id("retry"),
+            ],
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await.unwrap();
@@ -2097,14 +1229,21 @@ mod step_update_tests {
         assert!(result.contains("Updated step"));
 
         // Verify transitions were actually stored (kills !self.transitions_to.is_empty() mutant)
-        let step = services.steps().get_step("step").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("step"))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(
-            step.transitions_to.contains(&"next".to_string()),
+            step.transitions_to
+                .contains(&vertebrae_core::Id::fixture("next")),
             "expected 'next' transition, got: {:?}",
             step.transitions_to
         );
         assert!(
-            step.transitions_to.contains(&"retry".to_string()),
+            step.transitions_to
+                .contains(&vertebrae_core::Id::fixture("retry")),
             "expected 'retry' transition, got: {:?}",
             step.transitions_to
         );
@@ -2123,83 +1262,22 @@ mod step_update_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec!["old".to_string()],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+            transitions_to: vec![vertebrae_core::fixture_id("old")],
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Clear transitions
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
+            id: vertebrae_core::fixture_id("step"),
             clear_transitions: true,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await.unwrap();
@@ -2219,89 +1297,32 @@ mod step_update_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
+            id: vertebrae_core::fixture_id("step"),
             skill: vec!["code-review".to_string(), "testing".to_string()],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await.unwrap();
         assert!(result.contains("Updated step"));
 
         // Verify skills were actually stored (kills !self.skill.is_empty() mutant)
-        let step = services.steps().get_step("step").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("step"))
+            .await
+            .unwrap()
+            .unwrap();
         assert!(
             step.skills().contains(&"code-review".to_string()),
             "expected 'code-review' skill, got: {:?}",
@@ -2336,36 +1357,12 @@ mod step_dispatcher_tests {
             .unwrap();
 
         let cmd = StepCommand::Add(Box::new(StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Dispatched".to_string(),
-            workflow: workflow_id,
-            id: Some("dispatched".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("dispatched")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         }));
 
         // Call through the dispatcher, not the inner command directly
@@ -2399,54 +1396,41 @@ mod step_delete_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "ToDelete".to_string(),
-            workflow: workflow_id,
-            id: Some("todelete".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("todelete")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Verify step exists
-        let step = services.steps().get_step("todelete").await.unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("todelete"))
+            .await
+            .unwrap();
         assert!(step.is_some());
 
         // Delete step
         let delete_cmd = StepDeleteCommand {
-            id: "todelete".to_string(),
+            id: vertebrae_core::fixture_id("todelete"),
             force: true,
         };
         let result = delete_cmd.execute(services.steps()).await.unwrap();
 
-        assert!(result.contains("Deleted step: todelete"));
+        assert!(result.contains(&format!(
+            "Deleted step: {}",
+            vertebrae_core::fixture_id("todelete")
+        )));
 
         // Verify step is deleted
-        let step = services.steps().get_step("todelete").await.unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("todelete"))
+            .await
+            .unwrap();
         assert!(step.is_none());
     }
 
@@ -2455,7 +1439,7 @@ mod step_delete_tests {
         let services = mock_services();
 
         let delete_cmd = StepDeleteCommand {
-            id: "nonexistent".to_string(),
+            id: vertebrae_core::fixture_id("nonexistent"),
             force: true,
         };
         let result = delete_cmd.execute(services.steps()).await;
@@ -2476,42 +1460,18 @@ mod step_delete_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Delete with force flag
         let delete_cmd = StepDeleteCommand {
-            id: "step".to_string(),
+            id: vertebrae_core::fixture_id("step"),
             force: true,
         };
         let result = delete_cmd.execute(services.steps()).await.unwrap();
@@ -2532,42 +1492,18 @@ mod step_delete_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("mystep".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("mystep")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         cmd.execute(services.steps()).await.unwrap();
 
         // Delete with uppercase ID
         let delete_cmd = StepDeleteCommand {
-            id: "MYSTEP".to_string(),
+            id: vertebrae_core::fixture_id("mystep").to_uppercase(),
             force: true,
         };
         let result = delete_cmd.execute(services.steps()).await.unwrap();
@@ -2596,42 +1532,23 @@ mod step_prompt_and_agent_config_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Review".to_string(),
-            workflow: workflow_id,
-            id: Some("review".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("review")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
             prompt: Some("Review the code for quality and best practices".to_string()),
 
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
 
-        let step = services.steps().get_step("review").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("review"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             step.prompt().map(str::to_string),
             Some("Review the code for quality and best practices".to_string())
@@ -2650,41 +1567,23 @@ mod step_prompt_and_agent_config_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Deploy".to_string(),
-            workflow: workflow_id,
-            id: Some("deploy".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("deploy")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
             agent_config: Some(r#"{"model":"opus","max_budget_usd":5.0}"#.to_string()),
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
 
-        let step = services.steps().get_step("deploy").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("deploy"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(step.agent_config().unwrap().model, Some("opus".to_string()));
         assert_eq!(step.agent_config().unwrap().max_budget_usd, Some(5.0));
     }
@@ -2702,43 +1601,21 @@ mod step_prompt_and_agent_config_tests {
 
         // --agent-config sets model to "sonnet", but --model overrides to "opus"
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Override".to_string(),
-            workflow: workflow_id,
-            id: Some("override".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("override")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
             agent_config: Some(r#"{"model":"sonnet","max_budget_usd":10.0}"#.to_string()),
             model: Some("opus".to_string()),
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
 
         let step = services
             .steps()
-            .get_step("override")
+            .get_step(vertebrae_core::Id::fixture("override"))
             .await
             .unwrap()
             .unwrap();
@@ -2766,36 +1643,12 @@ mod step_prompt_and_agent_config_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Bad".to_string(),
-            workflow: workflow_id,
-            id: None,
+            workflow: workflow_id.to_string(),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
             agent_config: Some("not valid json".to_string()),
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         let result = cmd.execute(services.steps()).await;
@@ -2820,86 +1673,28 @@ mod step_prompt_and_agent_config_tests {
             .unwrap();
 
         let add_cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
             model: Some("sonnet".to_string()),
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         add_cmd.execute(services.steps()).await.unwrap();
 
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
+            id: vertebrae_core::fixture_id("step"),
             agent_config: Some(r#"{"model":"haiku","max_budget_usd":2.5}"#.to_string()),
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await.unwrap();
-        assert!(result.contains("Updated step: step"));
+        assert!(result.contains(&format!(
+            "Updated step: {}",
+            vertebrae_core::fixture_id("step")
+        )));
     }
 
     #[tokio::test]
@@ -2914,87 +1709,29 @@ mod step_prompt_and_agent_config_tests {
             .unwrap();
 
         let add_cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         add_cmd.execute(services.steps()).await.unwrap();
 
         // --agent-config sets model to "sonnet", --model overrides to "opus"
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
+            id: vertebrae_core::fixture_id("step"),
             agent_config: Some(r#"{"model":"sonnet","max_budget_usd":3.0}"#.to_string()),
             model: Some("opus".to_string()),
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await.unwrap();
-        assert!(result.contains("Updated step: step"));
+        assert!(result.contains(&format!(
+            "Updated step: {}",
+            vertebrae_core::fixture_id("step")
+        )));
     }
 
     #[tokio::test]
@@ -3009,82 +1746,20 @@ mod step_prompt_and_agent_config_tests {
             .unwrap();
 
         let add_cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Step".to_string(),
-            workflow: workflow_id,
-            id: Some("step".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("step")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
         add_cmd.execute(services.steps()).await.unwrap();
 
         let update_cmd = StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
-            id: "step".to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
+            id: vertebrae_core::fixture_id("step"),
             agent_config: Some("{bad json}".to_string()),
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+
+            ..Default::default()
         };
 
         let result = update_cmd.execute(services.steps()).await;
@@ -3109,41 +1784,26 @@ mod step_prompt_and_agent_config_tests {
             .unwrap();
 
         let cmd = StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "FullStep".to_string(),
-            workflow: workflow_id,
-            id: Some("full".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("full")),
             harness: Some(CliHarness::Claude),
             goal: Some("Complete review".to_string()),
-            agent: vec![],
-            skill: vec![],
             prompt: Some("Analyze the codebase".to_string()),
             agent_config: Some(r#"{"model":"opus","max_budget_usd":15.0}"#.to_string()),
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
             order: 2,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         };
 
         cmd.execute(services.steps()).await.unwrap();
 
-        let step = services.steps().get_step("full").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("full"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             step.prompt().map(str::to_string),
             Some("Analyze the codebase".to_string())
@@ -3181,16 +1841,13 @@ mod provider_tests {
         model: Option<String>,
         provider: Option<ProviderId>,
     ) -> StepAddCommand {
+        let id = &vertebrae_core::fixture_id(id);
         let config_provider = agent_config
             .as_deref()
             .and_then(|json| serde_json::from_str::<serde_json::Value>(json).ok())
             .and_then(|config| config["provider"].as_str().map(ProviderId::parse))
             .and_then(Result::ok);
         StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: name.to_string(),
             workflow: workflow_id,
             id: Some(id.to_string()),
@@ -3198,28 +1855,10 @@ mod provider_tests {
                 harness_for(provider.as_ref().or(config_provider.as_ref()))
                     .unwrap_or(CliHarness::Claude),
             ),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
             agent_config,
             model,
             provider: provider.map(|provider| provider.to_string()),
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+            ..Default::default()
         }
     }
 
@@ -3229,49 +1868,14 @@ mod provider_tests {
         model: Option<String>,
         provider: Option<ProviderId>,
     ) -> StepUpdateCommand {
+        let id = &vertebrae_core::fixture_id(id);
         StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
             id: id.to_string(),
             harness: harness_for(provider.as_ref()),
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
             agent_config,
             model,
             provider: provider.map(|provider| provider.to_string()),
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+            ..Default::default()
         }
     }
 
@@ -3282,7 +1886,7 @@ mod provider_tests {
             .create_workflow(CreateWorkflowOptions::new("Default", vec![]))
             .await
             .unwrap();
-        (services, workflow_id)
+        (services, workflow_id.to_string())
     }
 
     #[tokio::test]
@@ -3304,10 +1908,12 @@ mod provider_tests {
             update.harness = Some(harness);
             update.execute(services.steps()).await.unwrap();
 
-            let shown = StepShowCommand { id: id.clone() }
-                .execute(services.steps())
-                .await
-                .unwrap();
+            let shown = StepShowCommand {
+                id: vertebrae_core::fixture_id(&id),
+            }
+            .execute(services.steps())
+            .await
+            .unwrap();
             assert!(shown.contains(&format!("Harness:       {wire}")), "{shown}");
 
             let listed = StepListCommand {
@@ -3343,7 +1949,12 @@ mod provider_tests {
 
         cmd.execute(services.steps()).await.unwrap();
 
-        let step = services.steps().get_step("ovl-1").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("ovl-1"))
+            .await
+            .unwrap()
+            .unwrap();
         let cfg: &AgentConfig = step.agent_config().unwrap();
 
         assert_eq!(cfg.model.as_deref(), Some("opus"));
@@ -3375,7 +1986,7 @@ mod provider_tests {
 
         let step = services
             .steps()
-            .get_step("reason-1")
+            .get_step(vertebrae_core::Id::fixture("reason-1"))
             .await
             .unwrap()
             .unwrap();
@@ -3411,7 +2022,7 @@ mod provider_tests {
 
         let step = services
             .steps()
-            .get_step("codex-provider-1")
+            .get_step(vertebrae_core::Id::fixture("codex-provider-1"))
             .await
             .unwrap()
             .unwrap();
@@ -3450,7 +2061,7 @@ mod provider_tests {
         assert!(
             services
                 .steps()
-                .get_step("bad-reason-1")
+                .get_step(vertebrae_core::Id::fixture("bad-reason-1"))
                 .await
                 .unwrap()
                 .is_none()
@@ -3474,7 +2085,7 @@ mod provider_tests {
 
         let step = services
             .steps()
-            .get_step("custom-1")
+            .get_step(vertebrae_core::Id::fixture("custom-1"))
             .await
             .unwrap()
             .unwrap();
@@ -3561,7 +2172,7 @@ mod provider_tests {
         with_harness.execute(services.steps()).await.unwrap();
         let step = services
             .steps()
-            .get_step("needs-harness")
+            .get_step(vertebrae_core::Id::fixture("needs-harness"))
             .await
             .unwrap()
             .unwrap();
@@ -3593,7 +2204,7 @@ mod provider_tests {
         assert!(
             services
                 .steps()
-                .get_step("bad-reason-2")
+                .get_step(vertebrae_core::Id::fixture("bad-reason-2"))
                 .await
                 .unwrap()
                 .is_none()
@@ -3628,7 +2239,12 @@ mod provider_tests {
             .await
             .unwrap();
 
-        let step = services.steps().get_step("upd-1").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("upd-1"))
+            .await
+            .unwrap()
+            .unwrap();
         let cfg = step.agent_config().unwrap();
 
         assert_eq!(cfg.provider, Some(ProviderId::anthropic()));
@@ -3661,7 +2277,7 @@ mod provider_tests {
 
         let step = services
             .steps()
-            .get_step("reason-upd-1")
+            .get_step(vertebrae_core::Id::fixture("reason-upd-1"))
             .await
             .unwrap()
             .unwrap();
@@ -3706,7 +2322,7 @@ mod provider_tests {
 
         let step = services
             .steps()
-            .get_step("codex-provider-upd-1")
+            .get_step(vertebrae_core::Id::fixture("codex-provider-upd-1"))
             .await
             .unwrap()
             .unwrap();
@@ -3746,7 +2362,7 @@ mod provider_tests {
 
         let step = services
             .steps()
-            .get_step("reason-upd-2")
+            .get_step(vertebrae_core::Id::fixture("reason-upd-2"))
             .await
             .unwrap()
             .unwrap();
@@ -3786,7 +2402,7 @@ mod provider_tests {
 
         let step = services
             .steps()
-            .get_step("reason-upd-3")
+            .get_step(vertebrae_core::Id::fixture("reason-upd-3"))
             .await
             .unwrap()
             .unwrap();
@@ -3825,7 +2441,12 @@ mod provider_tests {
             .await
             .unwrap();
 
-        let step = services.steps().get_step("upd-2").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("upd-2"))
+            .await
+            .unwrap()
+            .unwrap();
         let cfg = step.agent_config().unwrap();
 
         assert_eq!(cfg.provider, Some(ProviderId::anthropic()));
@@ -3865,7 +2486,14 @@ mod provider_tests {
             msg
         );
 
-        assert!(services.steps().get_step("bad-1").await.unwrap().is_none());
+        assert!(
+            services
+                .steps()
+                .get_step(vertebrae_core::Id::fixture("bad-1"))
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -3894,7 +2522,14 @@ mod provider_tests {
             msg
         );
 
-        assert!(services.steps().get_step("bad-2").await.unwrap().is_none());
+        assert!(
+            services
+                .steps()
+                .get_step(vertebrae_core::Id::fixture("bad-2"))
+                .await
+                .unwrap()
+                .is_none()
+        );
     }
 
     #[tokio::test]
@@ -3919,7 +2554,7 @@ mod provider_tests {
         assert!(
             services
                 .steps()
-                .get_step("bad-codex-provider-1")
+                .get_step(vertebrae_core::Id::fixture("bad-codex-provider-1"))
                 .await
                 .unwrap()
                 .is_none()
@@ -3948,7 +2583,7 @@ mod provider_tests {
         assert!(
             services
                 .steps()
-                .get_step("bad-codex-provider-2")
+                .get_step(vertebrae_core::Id::fixture("bad-codex-provider-2"))
                 .await
                 .unwrap()
                 .is_none()
@@ -3986,7 +2621,7 @@ mod provider_tests {
 
         let step = services
             .steps()
-            .get_step("upd-bad-1")
+            .get_step(vertebrae_core::Id::fixture("upd-bad-1"))
             .await
             .unwrap()
             .unwrap();
@@ -4014,7 +2649,12 @@ mod provider_tests {
         );
 
         cmd.execute(services.steps()).await.unwrap();
-        let step = services.steps().get_step("esc-1").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("esc-1"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             step.agent_config().unwrap().model.as_deref(),
             Some("vendor-mystery-3")
@@ -4038,7 +2678,12 @@ mod provider_tests {
         .await
         .unwrap();
 
-        let step = services.steps().get_step("ok-1").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("ok-1"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
             step.agent_config().unwrap().provider,
             Some(ProviderId::openai())
@@ -4089,84 +2734,23 @@ mod route_config_tests {
     }
 
     fn add_command(workflow: &str, id: &str, route_config: Option<String>) -> StepAddCommand {
+        let id = &vertebrae_core::fixture_id(id);
         StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Router".to_string(),
             workflow: workflow.to_string(),
             id: Some(id.to_string()),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
             step_type: CliStepType::Route,
-            output_schema: None,
-            persistence_options: None,
             route_config,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+            ..Default::default()
         }
     }
 
     pub(super) fn update_command(id: &str) -> StepUpdateCommand {
+        let id = &vertebrae_core::fixture_id(id);
         StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
             id: id.to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            clear_prompt: false,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+            ..Default::default()
         }
     }
 
@@ -4179,14 +2763,14 @@ mod route_config_tests {
             .await
             .unwrap();
 
-        add_command(&workflow_id, "router", None)
+        add_command(&workflow_id.to_string(), "router", None)
             .execute(services.steps())
             .await
             .unwrap();
         assert_eq!(
             services
                 .steps()
-                .get_step("router")
+                .get_step(vertebrae_core::Id::fixture("router"))
                 .await
                 .unwrap()
                 .unwrap()
@@ -4202,7 +2786,7 @@ mod route_config_tests {
         assert_eq!(
             services
                 .steps()
-                .get_step("router")
+                .get_step(vertebrae_core::Id::fixture("router"))
                 .await
                 .unwrap()
                 .unwrap()
@@ -4221,7 +2805,7 @@ mod route_config_tests {
         assert_eq!(
             services
                 .steps()
-                .get_step("router")
+                .get_step(vertebrae_core::Id::fixture("router"))
                 .await
                 .unwrap()
                 .unwrap()
@@ -4236,7 +2820,7 @@ mod route_config_tests {
         assert_eq!(
             services
                 .steps()
-                .get_step("router")
+                .get_step(vertebrae_core::Id::fixture("router"))
                 .await
                 .unwrap()
                 .unwrap()
@@ -4255,13 +2839,13 @@ mod route_config_tests {
             .await
             .unwrap();
         let config = route_config();
-        add_command(&workflow_id, "router", Some(config.to_string()))
+        add_command(&workflow_id.to_string(), "router", Some(config.to_string()))
             .execute(services.steps())
             .await
             .unwrap();
 
         let human = StepShowCommand {
-            id: "router".to_string(),
+            id: vertebrae_core::fixture_id("router"),
         }
         .execute(services.steps())
         .await
@@ -4271,7 +2855,7 @@ mod route_config_tests {
         assert!(human.contains("\"future\""));
 
         let json = Command::Step(StepCommand::Show(StepShowCommand {
-            id: "router".to_string(),
+            id: vertebrae_core::fixture_id("router"),
         }))
         .execute_json(&services)
         .await
@@ -4306,7 +2890,11 @@ mod route_config_tests {
             .await
             .unwrap();
 
-        let mut non_route = add_command(&workflow_id, "execute", Some(route_config().to_string()));
+        let mut non_route = add_command(
+            &workflow_id.to_string(),
+            "execute",
+            Some(route_config().to_string()),
+        );
         non_route.step_type = CliStepType::LlmInference;
         let error = non_route.execute(services.steps()).await.unwrap_err();
         assert!(
@@ -4318,13 +2906,13 @@ mod route_config_tests {
         assert!(
             services
                 .steps()
-                .get_step("execute")
+                .get_step(vertebrae_core::Id::fixture("execute"))
                 .await
                 .unwrap()
                 .is_none()
         );
 
-        let mut prompted_route = add_command(&workflow_id, "prompted", None);
+        let mut prompted_route = add_command(&workflow_id.to_string(), "prompted", None);
         prompted_route.prompt = Some("write this".to_string());
         let error = prompted_route.execute(services.steps()).await.unwrap_err();
         assert!(
@@ -4336,25 +2924,29 @@ mod route_config_tests {
         assert!(
             services
                 .steps()
-                .get_step("prompted")
+                .get_step(vertebrae_core::Id::fixture("prompted"))
                 .await
                 .unwrap()
                 .is_none()
         );
 
-        let malformed = add_command(&workflow_id, "malformed", Some("{not-json}".to_string()));
+        let malformed = add_command(
+            &workflow_id.to_string(),
+            "malformed",
+            Some("{not-json}".to_string()),
+        );
         let error = malformed.execute(services.steps()).await.unwrap_err();
         assert!(error.to_string().contains("Invalid --route-config JSON"));
         assert!(
             services
                 .steps()
-                .get_step("malformed")
+                .get_step(vertebrae_core::Id::fixture("malformed"))
                 .await
                 .unwrap()
                 .is_none()
         );
 
-        add_command(&workflow_id, "conflict", None)
+        add_command(&workflow_id.to_string(), "conflict", None)
             .execute(services.steps())
             .await
             .unwrap();
@@ -4366,7 +2958,7 @@ mod route_config_tests {
         assert_eq!(
             services
                 .steps()
-                .get_step("conflict")
+                .get_step(vertebrae_core::Id::fixture("conflict"))
                 .await
                 .unwrap()
                 .unwrap()
@@ -4385,36 +2977,16 @@ mod route_config_tests {
             .await
             .unwrap();
         StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Implement".to_string(),
-            workflow: workflow_id,
-            id: Some("implement".to_string()),
+            workflow: workflow_id.to_string(),
+            id: Some(vertebrae_core::fixture_id("implement")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
             skill: vec!["rust".to_string()],
             prompt: Some("first".to_string()),
-            agent_config: None,
             model: Some("opus".to_string()),
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            step_type: CliStepType::LlmInference,
             output_schema: Some(r#"{"type":"object"}"#.to_string()),
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+
+            ..Default::default()
         }
         .execute(services.steps())
         .await
@@ -4425,11 +2997,11 @@ mod route_config_tests {
         update.execute(services.steps()).await.unwrap();
         let step = services
             .steps()
-            .get_step("implement")
+            .get_step(vertebrae_core::Id::fixture("implement"))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(step.step_type, StepType::LlmInference);
+        assert_eq!(step.step_type(), StepType::LlmInference);
         assert_eq!(step.prompt(), Some("second"));
         assert_eq!(step.skills(), ["rust"]);
         assert_eq!(step.agent_config().unwrap().model.as_deref(), Some("opus"));
@@ -4443,7 +3015,7 @@ mod route_config_tests {
         clear.execute(services.steps()).await.unwrap();
         let step = services
             .steps()
-            .get_step("implement")
+            .get_step(vertebrae_core::Id::fixture("implement"))
             .await
             .unwrap()
             .unwrap();
@@ -4461,11 +3033,11 @@ mod route_config_tests {
         );
         let step = services
             .steps()
-            .get_step("implement")
+            .get_step(vertebrae_core::Id::fixture("implement"))
             .await
             .unwrap()
             .unwrap();
-        assert_eq!(step.step_type, StepType::LlmInference);
+        assert_eq!(step.step_type(), StepType::LlmInference);
         assert_eq!(step.route_config(), None);
     }
 }
@@ -4481,83 +3053,20 @@ mod structured_inference_tests {
 
     fn add_cmd(workflow_id: String, step_type: CliStepType) -> StepAddCommand {
         StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Classify".to_string(),
             workflow: workflow_id,
-            id: Some("classify".to_string()),
+            id: Some(vertebrae_core::fixture_id("classify")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
             step_type,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
+            ..Default::default()
         }
     }
 
     fn update_cmd(id: &str) -> StepUpdateCommand {
+        let id = &vertebrae_core::fixture_id(id);
         StepUpdateCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
-            clear_speed_tier: false,
-            clear_personality: false,
-            clear_verbosity: false,
             id: id.to_string(),
-            harness: None,
-            name: None,
-            goal: None,
-            agent: vec![],
-            clear_agents: false,
-            skill: vec![],
-            clear_skills: false,
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: None,
-            transitions_to: vec![],
-            transition_sessions: vec![],
-            clear_transitions: false,
-            output_schema: None,
-            clear_output_schema: false,
-            persistence_options: None,
-            clear_persistence_options: false,
-            route_config: None,
-            children_session: None,
-            role: None,
-            question: None,
-            artifact: None,
-            clear_prompt: false,
-            clear_route_config: false,
-            clear_children_session: false,
-            clear_role: false,
-            clear_question: false,
-            clear_artifact: false,
+            ..Default::default()
         }
     }
 
@@ -4568,11 +3077,11 @@ mod structured_inference_tests {
             .create_workflow(CreateWorkflowOptions::new("Default", vec![]))
             .await
             .unwrap();
-        (services, workflow_id)
+        (services, workflow_id.to_string())
     }
 
     fn structured(step: &vertebrae_core::Step) -> &StructuredInferenceConfig {
-        match &step.config {
+        match step.config() {
             Some(StepConfig::StructuredInference(config)) => config,
             other => panic!("expected structured_inference config, got {other:?}"),
         }
@@ -4600,12 +3109,12 @@ mod structured_inference_tests {
         std::fs::remove_file(&questions_path).ok();
 
         let step = StepShowCommand {
-            id: "classify".to_string(),
+            id: vertebrae_core::fixture_id("classify"),
         }
         .get_step(services.steps())
         .await
         .unwrap();
-        assert_eq!(step.step_type, StepType::StructuredInference);
+        assert_eq!(step.step_type(), StepType::StructuredInference);
         let config = structured(&step);
         assert_eq!(config.provider.as_deref(), Some("typesafe"));
         assert_eq!(config.model.as_deref(), Some("jev"));
@@ -4621,7 +3130,7 @@ mod structured_inference_tests {
         );
 
         let shown = StepShowCommand {
-            id: "classify".to_string(),
+            id: vertebrae_core::fixture_id("classify"),
         }
         .execute(services.steps())
         .await
@@ -4648,7 +3157,7 @@ mod structured_inference_tests {
 
         let step = services
             .steps()
-            .get_step("classify")
+            .get_step(vertebrae_core::Id::fixture("classify"))
             .await
             .unwrap()
             .unwrap();
@@ -4677,7 +3186,7 @@ mod structured_inference_tests {
 
         let step = services
             .steps()
-            .get_step("classify")
+            .get_step(vertebrae_core::Id::fixture("classify"))
             .await
             .unwrap()
             .unwrap();
@@ -4699,7 +3208,7 @@ mod structured_inference_tests {
         update.execute(services.steps()).await.unwrap();
         let step = services
             .steps()
-            .get_step("classify")
+            .get_step(vertebrae_core::Id::fixture("classify"))
             .await
             .unwrap()
             .unwrap();
@@ -4736,7 +3245,7 @@ mod structured_inference_tests {
         assert!(
             services
                 .steps()
-                .get_step("classify")
+                .get_step(vertebrae_core::Id::fixture("classify"))
                 .await
                 .unwrap()
                 .is_none()
@@ -4778,7 +3287,8 @@ mod structured_inference_tests {
                 .workflows()
                 .create_workflow(CreateWorkflowOptions::new("Other", vec![]))
                 .await
-                .unwrap(),
+                .unwrap()
+                .to_string(),
             CliStepType::StructuredInference,
         );
         add.reasoning_effort = Some("high".to_string());
@@ -4845,15 +3355,14 @@ mod execute_authoring_tests {
     }
 
     fn snapshot() -> Step {
-        let mut step = Step::new("Transform", WORKFLOW)
-            .with_step_type(StepType::Execute)
-            .with_config(Some(StepConfig::Execute(ExecuteConfig {
+        let mut step =
+            Step::new("Transform", tid(WORKFLOW)).with_config(StepConfig::Execute(ExecuteConfig {
                 version: 1,
                 script: SCRIPT.to_string(),
                 context: None,
                 output_schema: serde_json::from_str(SCHEMA).unwrap(),
-            })));
-        step.id = Some(STEP.to_string());
+            }));
+        step.id = Some(tid(STEP));
         step
     }
 
@@ -4882,20 +3391,20 @@ mod execute_authoring_tests {
     #[async_trait]
     impl StepService for RecordingSteps {
         async fn create_step(&self, step: &Step) -> ServiceResult<Step> {
-            self.create_step_with_id(STEP, step).await
+            self.create_step_with_id(tid(STEP), step).await
         }
-        async fn create_step_with_id(&self, id: &str, step: &Step) -> ServiceResult<Step> {
+        async fn create_step_with_id(&self, id: StepId, step: &Step) -> ServiceResult<Step> {
             self.created.lock().unwrap().push(step.clone());
             let mut created = step.clone();
-            created.id = Some(id.to_string());
+            created.id = Some(tid(&id.to_string()));
             Ok(created)
         }
-        async fn get_step(&self, id: &str) -> ServiceResult<Option<Step>> {
-            assert_eq!(id, STEP);
+        async fn get_step(&self, id: StepId) -> ServiceResult<Option<Step>> {
+            assert_eq!(id, tid(STEP));
             Ok(self.existing.clone())
         }
-        async fn update_step(&self, id: &str, updates: &StepUpdate) -> ServiceResult<String> {
-            assert_eq!(id, STEP);
+        async fn update_step(&self, id: StepId, updates: &StepUpdate) -> ServiceResult<WorkflowId> {
+            assert_eq!(id, tid(STEP));
             self.updated.lock().unwrap().push(StepUpdate {
                 name: updates.name.clone(),
                 goal: updates.goal.clone(),
@@ -4906,31 +3415,31 @@ mod execute_authoring_tests {
                 transition_sessions: updates.transition_sessions.clone(),
                 order: updates.order,
             });
-            Ok(WORKFLOW.to_string())
+            Ok(tid(WORKFLOW))
         }
-        async fn list_steps_for_workflow(&self, id: &str) -> ServiceResult<Vec<Step>> {
-            assert_eq!(id, WORKFLOW);
+        async fn list_steps_for_workflow(&self, id: WorkflowId) -> ServiceResult<Vec<Step>> {
+            assert_eq!(id, tid(WORKFLOW));
             Ok(self.existing.clone().into_iter().collect())
         }
-        async fn resolve_short_id(&self, _: &str, _: Option<&str>) -> ServiceResult<String> {
+        async fn resolve_short_id(&self, _: &str, _: Option<WorkflowId>) -> ServiceResult<StepId> {
             panic!("unused")
         }
-        async fn step_exists(&self, _: &str) -> ServiceResult<bool> {
+        async fn step_exists(&self, _: StepId) -> ServiceResult<bool> {
             panic!("unused")
         }
-        async fn get_step_by_id(&self, _: &str) -> ServiceResult<Option<Step>> {
+        async fn get_step_by_id(&self, _: StepId) -> ServiceResult<Option<Step>> {
             panic!("unused")
         }
-        async fn delete_step(&self, _: &str) -> ServiceResult<()> {
+        async fn delete_step(&self, _: StepId) -> ServiceResult<()> {
             panic!("unused")
         }
-        async fn get_initial_step(&self, _: &str) -> ServiceResult<Option<Step>> {
+        async fn get_initial_step(&self, _: WorkflowId) -> ServiceResult<Option<Step>> {
             panic!("unused")
         }
-        async fn get_transitions(&self, _: &str) -> ServiceResult<Vec<Step>> {
+        async fn get_transitions(&self, _: StepId) -> ServiceResult<Vec<Step>> {
             panic!("unused")
         }
-        async fn get_finish_steps(&self, _: &str) -> ServiceResult<Vec<Step>> {
+        async fn get_finish_steps(&self, _: WorkflowId) -> ServiceResult<Vec<Step>> {
             panic!("unused")
         }
         async fn list_all_steps(&self) -> ServiceResult<Vec<Step>> {
@@ -4969,7 +3478,7 @@ mod execute_authoring_tests {
             let created = service.created.lock().unwrap();
             assert_eq!(created.len(), 1);
             let step = &created[0];
-            assert_eq!(step.step_type, StepType::Execute);
+            assert_eq!(step.step_type(), StepType::Execute);
             assert_eq!(step.harness, None);
             assert_eq!(step.execute().unwrap().context, None);
             assert_eq!(
@@ -5031,7 +3540,7 @@ mod execute_authoring_tests {
             .execute(services.steps())
             .await
             .unwrap();
-        let after = services.steps().get_step(STEP).await.unwrap().unwrap();
+        let after = services.steps().get_step(tid(STEP)).await.unwrap().unwrap();
         let config = after.execute().unwrap();
         assert_eq!(config.version, 1);
         assert_eq!(config.script, "#{ total: 48 }");
@@ -5044,7 +3553,7 @@ mod execute_authoring_tests {
             .execute(services.steps())
             .await
             .unwrap();
-        let after = services.steps().get_step(STEP).await.unwrap().unwrap();
+        let after = services.steps().get_step(tid(STEP)).await.unwrap().unwrap();
         let config = after.execute().unwrap();
         assert_eq!(config.version, 1);
         assert_eq!(config.script, "#{ total: 48 }");
@@ -5236,7 +3745,8 @@ mod execute_authoring_tests {
             service.assert_no_mutations();
 
             let mut service = RecordingSteps::with_snapshot();
-            service.existing.as_mut().unwrap().step_type = step_type.into();
+            service.existing.as_mut().unwrap().kind =
+                vertebrae_core::StepKind::default_for(&step_type.into()).unwrap();
             let error = update(&["--script", SCRIPT])
                 .execute(&service)
                 .await
@@ -5260,58 +3770,42 @@ mod wait_children_session_tests {
 
     const SOURCE: &str = "a1b2c3d4-0000-4000-8000-0000000000aa";
 
-    fn fork() -> SessionDirective {
-        SessionDirective {
+    fn fork_arg() -> SessionArg {
+        SessionArg {
             mode: SessionMode::Fork,
             step_id: Some(SOURCE.to_string()),
         }
     }
 
-    fn add_wait(workflow: &str, session: Option<SessionDirective>) -> StepAddCommand {
+    fn fork() -> SessionDirective {
+        SessionDirective {
+            mode: SessionMode::Fork,
+            step_id: Some(tid(SOURCE)),
+        }
+    }
+
+    fn add_wait(workflow: &str, session: Option<SessionArg>) -> StepAddCommand {
         StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Wait".to_string(),
             workflow: workflow.to_string(),
-            id: Some("wait".to_string()),
+            id: Some(vertebrae_core::fixture_id("wait")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
             step_type: CliStepType::WaitChildren,
-            output_schema: None,
-            persistence_options: None,
-            route_config: None,
             children_session: session,
-            role: None,
-            question: None,
-            artifact: None,
+            ..Default::default()
         }
     }
 
     async fn session(services: &vertebrae_core::VertebraeServices) -> Option<SessionDirective> {
         match services
             .steps()
-            .get_step("wait")
+            .get_step(vertebrae_core::Id::fixture("wait"))
             .await
             .unwrap()
             .unwrap()
-            .config
+            .config()
         {
-            Some(StepConfig::WaitChildren(config)) => config.session,
+            Some(StepConfig::WaitChildren(config)) => config.session.clone(),
             other => panic!("expected a wait_children config, got {other:?}"),
         }
     }
@@ -5341,14 +3835,14 @@ mod wait_children_session_tests {
             .create_workflow(CreateWorkflowOptions::new("Parent", vec![]))
             .await
             .unwrap();
-        add_wait(&workflow_id, Some(fork()))
+        add_wait(&workflow_id.to_string(), Some(fork_arg()))
             .execute(services.steps())
             .await
             .unwrap();
         assert_eq!(session(&services).await, Some(fork()));
 
         let human = StepShowCommand {
-            id: "wait".to_string(),
+            id: vertebrae_core::fixture_id("wait"),
         }
         .execute(services.steps())
         .await
@@ -5359,7 +3853,7 @@ mod wait_children_session_tests {
         );
 
         let CommandResult::Json(json) = Command::Step(StepCommand::Show(StepShowCommand {
-            id: "wait".to_string(),
+            id: vertebrae_core::fixture_id("wait"),
         }))
         .execute_json(&services)
         .await
@@ -5376,7 +3870,7 @@ mod wait_children_session_tests {
         update.execute(services.steps()).await.unwrap();
         assert_eq!(session(&services).await, None);
         let human = StepShowCommand {
-            id: "wait".to_string(),
+            id: vertebrae_core::fixture_id("wait"),
         }
         .execute(services.steps())
         .await
@@ -5384,7 +3878,7 @@ mod wait_children_session_tests {
         assert!(human.contains("Children Session: (none)"), "{human}");
 
         let mut update = update_command("wait");
-        update.children_session = Some(fork());
+        update.children_session = Some(fork_arg());
         update.execute(services.steps()).await.unwrap();
         assert_eq!(session(&services).await, Some(fork()));
 
@@ -5392,10 +3886,15 @@ mod wait_children_session_tests {
         update.output_schema = Some(r#"{"type":"object"}"#.to_string());
         update.execute(services.steps()).await.unwrap();
         assert_eq!(session(&services).await, Some(fork()));
-        let step = services.steps().get_step("wait").await.unwrap().unwrap();
+        let step = services
+            .steps()
+            .get_step(vertebrae_core::Id::fixture("wait"))
+            .await
+            .unwrap()
+            .unwrap();
         assert_eq!(
-            step.config.and_then(|config| match config {
-                StepConfig::WaitChildren(config) => config.output_schema,
+            step.config().and_then(|config| match config {
+                StepConfig::WaitChildren(config) => config.output_schema.clone(),
                 _ => None,
             }),
             Some(serde_json::json!({"type": "object"}))
@@ -5410,7 +3909,7 @@ mod wait_children_session_tests {
             .create_workflow(CreateWorkflowOptions::new("Parent", vec![]))
             .await
             .unwrap();
-        let mut add = add_wait(&workflow_id, Some(fork()));
+        let mut add = add_wait(&workflow_id.to_string(), Some(fork_arg()));
         add.step_type = CliStepType::LlmInference;
         let error = add.execute(services.steps()).await.unwrap_err().to_string();
         assert!(
@@ -5418,12 +3917,12 @@ mod wait_children_session_tests {
             "{error}"
         );
 
-        add_wait(&workflow_id, None)
+        add_wait(&workflow_id.to_string(), None)
             .execute(services.steps())
             .await
             .unwrap();
         let mut update = update_command("wait");
-        update.children_session = Some(fork());
+        update.children_session = Some(fork_arg());
         update.clear_children_session = true;
         let error = update
             .execute(services.steps())
@@ -5449,56 +3948,36 @@ mod human_input_config_tests {
 
     fn add_gate(workflow: &str) -> StepAddCommand {
         StepAddCommand {
-            script: None,
-            speed_tier: None,
-            personality: None,
-            verbosity: None,
             name: "Approve".to_string(),
             workflow: workflow.to_string(),
-            id: Some("gate".to_string()),
+            id: Some(vertebrae_core::fixture_id("gate")),
             harness: Some(CliHarness::Claude),
-            goal: None,
-            agent: vec![],
-            skill: vec![],
-            prompt: None,
-            agent_config: None,
-            model: None,
-            provider: None,
-            state: None,
-            questions: None,
-            reasoning_effort: None,
-            codex_model_provider: None,
-            order: 0,
-            transitions_to: vec![],
-            transition_sessions: vec![],
             step_type: CliStepType::HumanInput,
             output_schema: Some(r#"{"type":"object","required":["approved"]}"#.to_string()),
-            persistence_options: None,
-            route_config: None,
-            children_session: None,
             role: Some("Review as a release manager".to_string()),
             question: Some("Approve {{ task.title }}?".to_string()),
             artifact: Some("approval".to_string()),
+            ..Default::default()
         }
     }
 
     async fn gate_config(services: &vertebrae_core::VertebraeServices) -> HumanInputConfig {
         match services
             .steps()
-            .get_step("gate")
+            .get_step(vertebrae_core::Id::fixture("gate"))
             .await
             .unwrap()
             .unwrap()
-            .config
+            .config()
         {
-            Some(StepConfig::HumanInput(config)) => config,
+            Some(StepConfig::HumanInput(config)) => config.clone(),
             other => panic!("expected a human_input config, got {other:?}"),
         }
     }
 
     async fn show(services: &vertebrae_core::VertebraeServices) -> String {
         StepShowCommand {
-            id: "gate".to_string(),
+            id: vertebrae_core::fixture_id("gate"),
         }
         .execute(services.steps())
         .await
@@ -5513,7 +3992,7 @@ mod human_input_config_tests {
             .create_workflow(CreateWorkflowOptions::new("Gated", vec![]))
             .await
             .unwrap();
-        add_gate(&workflow_id)
+        add_gate(&workflow_id.to_string())
             .execute(services.steps())
             .await
             .unwrap();
@@ -5543,7 +4022,7 @@ mod human_input_config_tests {
         assert!(human.contains("\"approved\""), "{human}");
 
         let CommandResult::Json(json) = Command::Step(StepCommand::Show(StepShowCommand {
-            id: "gate".to_string(),
+            id: vertebrae_core::fixture_id("gate"),
         }))
         .execute_json(&services)
         .await
@@ -5587,7 +4066,7 @@ mod human_input_config_tests {
             .create_workflow(CreateWorkflowOptions::new("Gated", vec![]))
             .await
             .unwrap();
-        let mut add = add_gate(&workflow_id);
+        let mut add = add_gate(&workflow_id.to_string());
         add.step_type = CliStepType::LlmInference;
         add.output_schema = None;
         let error = add.execute(services.steps()).await.unwrap_err().to_string();
@@ -5596,7 +4075,7 @@ mod human_input_config_tests {
             "{error}"
         );
 
-        add_gate(&workflow_id)
+        add_gate(&workflow_id.to_string())
             .execute(services.steps())
             .await
             .unwrap();

@@ -34,19 +34,16 @@ impl WorkflowShowCommand {
         &self,
         services: &VertebraeServices,
     ) -> Result<WorkflowDetail, ServiceError> {
-        let workflow = services.workflows().get_workflow(&self.id).await?;
+        let requested = crate::commands::id(&self.id)?;
+        let workflow = services.workflows().get_workflow(requested).await?;
 
-        let workflow_id = workflow
-            .id
-            .as_ref()
-            .cloned()
-            .unwrap_or_else(|| self.id.clone());
+        let workflow_id = workflow.id.unwrap_or(requested);
 
         // Get steps from first-class Step entities
-        let steps = if let Some(ref workflow_id_str) = workflow.id {
+        let steps = if let Some(workflow_id) = workflow.id {
             let first_class_steps = services
                 .steps()
-                .list_steps_for_workflow(workflow_id_str.as_str())
+                .list_steps_for_workflow(workflow_id)
                 .await?;
             first_class_steps
                 .into_iter()
@@ -57,7 +54,7 @@ impl WorkflowShowCommand {
                         .or_else(|| s.structured_inference().and_then(|c| c.model.clone())),
                     prompt: s.prompt().map(str::to_string),
                     structured_inference: s.structured_inference().cloned(),
-                    id: s.id,
+                    id: s.id.map(|id| id.to_string()),
                     name: s.name,
                     order: s.order,
                 })
@@ -67,7 +64,7 @@ impl WorkflowShowCommand {
         };
 
         Ok(WorkflowDetail {
-            id: workflow_id,
+            id: workflow_id.to_string(),
             name: workflow.name,
             description: workflow.description,
             is_default: workflow.is_default,

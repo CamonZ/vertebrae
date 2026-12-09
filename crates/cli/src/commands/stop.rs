@@ -15,7 +15,9 @@ impl StopCommand {
     ) -> Result<Option<vertebrae_core::TaskRun>, ServiceError> {
         services
             .executions()
-            .stop_run(StopRunTarget::TaskId(self.task_id.clone()))
+            .stop_run(StopRunTarget::TaskId(crate::commands::id(
+                &self.task_id.clone(),
+            )?))
             .await
     }
 

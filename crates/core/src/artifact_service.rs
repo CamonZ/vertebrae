@@ -5,6 +5,7 @@
 //! attachment-context operations establish a project and subject scope.
 
 use crate::error::{ServiceError, ServiceResult};
+use crate::id::{ArtifactId, TaskId};
 use crate::models::{
     Artifact, ArtifactLinkMetadata, CreateArtifactInput, GetArtifactByLogicalNameInput,
     UpdateArtifactInput,
@@ -27,10 +28,10 @@ pub trait ArtifactService: Send + Sync {
     ///
     /// The returned artifact projections include the attachment's logical name
     /// and metadata when Sacrum loads them through `Task.artifacts`.
-    async fn list_task_artifacts(&self, task_id: &str) -> ServiceResult<Vec<Artifact>>;
+    async fn list_task_artifacts(&self, task_id: TaskId) -> ServiceResult<Vec<Artifact>>;
 
     /// Get an artifact by ID within the caller's user scope.
-    async fn get_artifact(&self, id: &str) -> ServiceResult<Artifact>;
+    async fn get_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact>;
 
     /// Get an attachment by its subject-local logical name in the active project.
     async fn get_artifact_by_logical_name(
@@ -41,12 +42,12 @@ pub trait ArtifactService: Send + Sync {
     /// Update an artifact by ID within the caller's user scope.
     async fn update_artifact(
         &self,
-        id: &str,
+        id: ArtifactId,
         input: UpdateArtifactInput,
     ) -> ServiceResult<Artifact>;
 
     /// Delete an artifact by ID within the active project.
-    async fn delete_artifact(&self, id: &str) -> ServiceResult<Artifact>;
+    async fn delete_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact>;
 
     /// The attachment a subject keeps under a logical name, or `None` when
     /// the subject or the name is absent.
@@ -75,7 +76,7 @@ pub trait ArtifactService: Send + Sync {
         match self.find_artifact_by_logical_name(address.clone()).await? {
             Some(existing) => {
                 self.update_artifact(
-                    &existing.id,
+                    existing.id,
                     UpdateArtifactInput::new()
                         .with_filename(filename)
                         .with_body(body)

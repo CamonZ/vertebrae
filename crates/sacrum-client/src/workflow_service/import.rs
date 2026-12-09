@@ -1,7 +1,6 @@
 use std::collections::{BTreeMap, BTreeSet, HashSet};
 
 use serde_json::json;
-use uuid::Uuid;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::models::StepType;
 use vertebrae_core::{
@@ -152,7 +151,7 @@ fn validate_import_response(
                 "unexpected workflow mapping for ref {workflow_ref:?}"
             )));
         }
-        validate_uuid("workflow", workflow_ref.as_str(), &id, &mut seen_ids)?;
+        let id = parse_generated_id("workflow", workflow_ref.as_str(), &id, &mut seen_ids)?;
         workflow_mappings.insert(workflow_ref, id);
     }
 
@@ -210,7 +209,7 @@ fn validate_import_response(
                 )));
             }
 
-            validate_uuid(
+            let id = parse_generated_id(
                 "step",
                 &format!("{workflow_ref}/{step_ref}"),
                 &id,
@@ -253,19 +252,19 @@ fn validate_import_response(
     })
 }
 
-fn validate_uuid(
+fn parse_generated_id<K>(
     kind: &str,
     reference: &str,
     id: &str,
     seen_ids: &mut HashSet<String>,
-) -> ServiceResult<()> {
+) -> ServiceResult<vertebrae_core::Id<K>> {
     if id.trim().is_empty() {
         return Err(protocol_error(format!(
             "{kind} mapping for {reference:?} has an empty generated ID"
         )));
     }
 
-    Uuid::parse_str(id).map_err(|error| {
+    let parsed = id.parse().map_err(|error| {
         protocol_error(format!(
             "{kind} mapping for {reference:?} has invalid generated UUID {id:?}: {error}"
         ))
@@ -277,7 +276,7 @@ fn validate_uuid(
         )));
     }
 
-    Ok(())
+    Ok(parsed)
 }
 
 fn validate_count(kind: &str, actual: Option<usize>, expected: usize) -> ServiceResult<()> {
@@ -315,7 +314,7 @@ mod tests {
         SacrumWorkflowService::new(GraphqlClient::new(SacrumConfig::new(
             server_url.to_string(),
             "test-token".to_string(),
-            "test-project".to_string(),
+            vertebrae_core::fixture_id("test-project"),
         )))
     }
 
@@ -407,7 +406,7 @@ mod tests {
             .import_workflow_bundle(bundle.clone())
             .await
             .unwrap();
-        assert_eq!(result.workflow_mappings["build"], WORKFLOW_A_ID);
+        assert_eq!(result.workflow_mappings["build"].to_string(), WORKFLOW_A_ID);
 
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 1);
@@ -420,7 +419,10 @@ mod tests {
         assert!(query.contains("workflowMappings"));
         assert!(!query.contains("createWorkflow"));
         assert!(!query.contains("createWorkflowStep"));
-        assert_eq!(request["variables"]["project_id"], "test-project");
+        assert_eq!(
+            request["variables"]["project_id"],
+            vertebrae_core::fixture_id("test-project")
+        );
 
         let encoded = request["variables"]["bundle"].as_str().unwrap();
         let sent_bundle: Value = serde_json::from_str(encoded).unwrap();
@@ -516,11 +518,11 @@ mod tests {
             .unwrap();
 
         assert_eq!(
-            result.step_mappings[&StepAddress::new("first", "review")],
+            result.step_mappings[&StepAddress::new("first", "review")].to_string(),
             STEP_A_ID
         );
         assert_eq!(
-            result.step_mappings[&StepAddress::new("second", "review")],
+            result.step_mappings[&StepAddress::new("second", "review")].to_string(),
             STEP_B_ID
         );
     }

@@ -4,6 +4,7 @@
 //! Each test creates a fresh `VertebraeServices` via `mock_services()`.
 
 use super::mock::mock_services;
+use crate::mock::id as tid;
 use vertebrae_cli::commands::*;
 
 // ============================================================================
@@ -32,7 +33,7 @@ mod lifecycle_tests {
         assert!(!id.is_empty());
 
         // Verify the task exists
-        let task = services.tasks().get_task(&id).await.unwrap();
+        let task = services.tasks().get_task(tid(&id)).await.unwrap();
         assert_eq!(task.title, "My first task");
     }
 
@@ -64,7 +65,7 @@ mod lifecycle_tests {
             .expect("task id should be a string");
         assert!(!task_id.is_empty());
 
-        let task = services.tasks().get_task(task_id).await.unwrap();
+        let task = services.tasks().get_task(tid(task_id)).await.unwrap();
         assert_eq!(task.title, "JSON task");
     }
 
@@ -163,7 +164,7 @@ mod lifecycle_tests {
         };
         let id = cmd.execute(&services).await.unwrap();
 
-        let task = services.tasks().get_task(&id).await.unwrap();
+        let task = services.tasks().get_task(tid(&id)).await.unwrap();
         assert_eq!(task.level, vertebrae_core::Level::Epic);
         assert_eq!(task.description, Some("Detailed description".to_string()));
         assert_eq!(task.priority, Some(vertebrae_core::Priority::High));
@@ -203,11 +204,15 @@ mod lifecycle_tests {
         let child_id = child_cmd.execute(&services).await.unwrap();
 
         // Verify parent-child relationship
-        let parent = services.tasks().get_parent(&child_id).await.unwrap();
-        assert_eq!(parent, Some(parent_id.clone()));
+        let parent = services.tasks().get_parent(tid(&child_id)).await.unwrap();
+        assert_eq!(parent, Some(tid(&parent_id)));
 
-        let children = services.tasks().get_children(&parent_id).await.unwrap();
-        assert!(children.contains(&child_id));
+        let children = services
+            .tasks()
+            .get_children(tid(&parent_id))
+            .await
+            .unwrap();
+        assert!(children.contains(&tid(&child_id)));
     }
 
     #[tokio::test]
@@ -262,7 +267,7 @@ mod lifecycle_tests {
         let updated_id = update.execute(&services).await.unwrap();
         assert_eq!(updated_id, id);
 
-        let task = services.tasks().get_task(&id).await.unwrap();
+        let task = services.tasks().get_task(tid(&id)).await.unwrap();
         assert_eq!(task.title, "Updated title");
         assert_eq!(task.description, Some("New description".to_string()));
         assert_eq!(task.priority, Some(vertebrae_core::Priority::Critical));
@@ -272,7 +277,7 @@ mod lifecycle_tests {
     async fn test_update_nonexistent_task_fails() {
         let services = mock_services();
         let update = UpdateCommand {
-            id: "nonexistent".to_string(),
+            id: vertebrae_core::fixture_id("nonexistent"),
             title: Some("New title".to_string()),
             description: None,
             priority: None,
@@ -313,7 +318,7 @@ mod lifecycle_tests {
         delete.execute(&services).await.unwrap();
 
         // Task should no longer exist
-        let result = services.tasks().get_task(&id).await;
+        let result = services.tasks().get_task(tid(&id)).await;
         assert!(result.is_err());
     }
 
@@ -358,15 +363,15 @@ mod lifecycle_tests {
         delete.execute(&services).await.unwrap();
 
         // Both should be gone
-        assert!(services.tasks().get_task(&parent_id).await.is_err());
-        assert!(services.tasks().get_task(&child_id).await.is_err());
+        assert!(services.tasks().get_task(tid(&parent_id)).await.is_err());
+        assert!(services.tasks().get_task(tid(&child_id)).await.is_err());
     }
 
     #[tokio::test]
     async fn test_delete_nonexistent_task_fails() {
         let services = mock_services();
         let delete = DeleteCommand {
-            id: "nonexistent".to_string(),
+            id: vertebrae_core::fixture_id("nonexistent"),
             cascade: false,
             force: true,
         };
@@ -446,17 +451,17 @@ mod query_tests {
         let other_step = "99999999-8888-7777-6666-555555555555";
         services
             .tasks()
-            .set_current_step(&ids[0], target_step)
+            .set_current_step(tid(&ids[0]), tid(target_step))
             .await
             .unwrap();
         services
             .tasks()
-            .set_current_step(&ids[1], target_step)
+            .set_current_step(tid(&ids[1]), tid(target_step))
             .await
             .unwrap();
         services
             .tasks()
-            .set_current_step(&ids[2], other_step)
+            .set_current_step(tid(&ids[2]), tid(other_step))
             .await
             .unwrap();
 
@@ -536,7 +541,7 @@ mod query_tests {
     async fn test_show_nonexistent_task_fails() {
         let services = mock_services();
         let show = ShowCommand {
-            id: "nonexistent".to_string(),
+            id: vertebrae_core::fixture_id("nonexistent"),
         };
         let result = show.execute(&services).await;
         assert!(result.is_err());
@@ -625,8 +630,8 @@ mod query_tests {
         // list_ready should return A (no blockers) but not B (blocked by A)
         let ready = services.tasks().list_ready().await.unwrap();
 
-        let ready_ids: Vec<&str> = ready.iter().map(|t| t.id.as_str()).collect();
-        assert!(ready_ids.contains(&a_id.as_str()));
+        let ready_ids: Vec<String> = ready.iter().map(|t| t.id.to_string()).collect();
+        assert!(ready_ids.contains(&a_id));
     }
 }
 
@@ -721,8 +726,8 @@ mod relationship_tests {
         undepend.execute(&services).await.unwrap();
 
         // Verify it's gone
-        let deps = services.tasks().get_dependencies(&b).await.unwrap();
-        assert!(!deps.contains(&a));
+        let deps = services.tasks().get_dependencies(tid(&b)).await.unwrap();
+        assert!(!deps.contains(&tid(&a)));
     }
 
     #[tokio::test]
@@ -831,7 +836,7 @@ mod relationship_tests {
 
         let cmd = DependCommand {
             id: a.clone(),
-            blocker_id: "nonexistent".to_string(),
+            blocker_id: vertebrae_core::fixture_id("nonexistent"),
         };
         let result = cmd.execute(&services).await;
         assert!(result.is_err());
@@ -886,7 +891,7 @@ mod section_tests {
         assert_eq!(result2.ordinal, Some(1));
 
         // Verify sections exist on the task
-        let task = services.tasks().get_task(&id).await.unwrap();
+        let task = services.tasks().get_task(tid(&id)).await.unwrap();
         assert_eq!(task.sections.len(), 2);
         assert_eq!(task.sections[0].content, "First step");
         assert_eq!(task.sections[1].content, "Second step");
@@ -926,7 +931,7 @@ mod section_tests {
             format!("Added checklist_item section (ordinal 1) to task: {}", id)
         );
 
-        let task = services.tasks().get_task(&id).await.unwrap();
+        let task = services.tasks().get_task(tid(&id)).await.unwrap();
         assert_eq!(task.sections.len(), 1);
         assert_eq!(task.sections[0].content, "Second step");
         assert_eq!(task.sections[0].order, Some(1));
@@ -958,7 +963,7 @@ mod section_tests {
         assert_eq!(result2.ordinal, None);
 
         // Verify only one goal section
-        let task = services.tasks().get_task(&id).await.unwrap();
+        let task = services.tasks().get_task(tid(&id)).await.unwrap();
         let goals: Vec<_> = task
             .sections
             .iter()
@@ -1010,7 +1015,7 @@ mod section_tests {
         let result = cmd.execute(&services).await.unwrap();
         assert!(format!("{}", result).contains(&id));
 
-        let task = services.tasks().get_task(&id).await.unwrap();
+        let task = services.tasks().get_task(tid(&id)).await.unwrap();
         assert_eq!(task.code_refs.len(), 1);
         assert_eq!(task.code_refs[0].path, "src/main.rs");
         assert_eq!(task.code_refs[0].line_start, Some(42));
@@ -1021,7 +1026,7 @@ mod section_tests {
         let services = mock_services();
 
         let cmd = SectionCommand {
-            id: "nonexistent".to_string(),
+            id: vertebrae_core::fixture_id("nonexistent"),
             section_type: SectionType::ChecklistItem,
             content: "Something".to_string(),
         };
@@ -1066,9 +1071,9 @@ mod workflow_tests {
             factory_name: None,
         };
         let wf_id = services.workflows().create_workflow(options).await.unwrap();
-        assert!(!wf_id.is_empty());
+        assert!(!wf_id.to_string().is_empty());
 
-        let wf = services.workflows().get_workflow(&wf_id).await.unwrap();
+        let wf = services.workflows().get_workflow(wf_id).await.unwrap();
         assert_eq!(wf.name, "Test Workflow");
     }
 
@@ -1094,14 +1099,14 @@ mod workflow_tests {
 
         let result = services
             .workflows()
-            .assign_workflow(&task_id, &wf_id)
+            .assign_workflow(tid(&task_id), wf_id)
             .await
             .unwrap();
-        assert_eq!(result.task_id, task_id);
+        assert_eq!(result.task_id, tid(&task_id));
         assert_eq!(result.workflow_id, wf_id);
 
         // Verify task now has workflow assigned
-        let task = services.tasks().get_task(&task_id).await.unwrap();
+        let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
         assert_eq!(task.workflow_id, Some(wf_id));
     }
 
@@ -1126,18 +1131,18 @@ mod workflow_tests {
             .unwrap();
         services
             .workflows()
-            .assign_workflow(&task_id, &wf_id)
+            .assign_workflow(tid(&task_id), wf_id)
             .await
             .unwrap();
 
         // Unassign
         services
             .workflows()
-            .unassign_workflow(&task_id)
+            .unassign_workflow(tid(&task_id))
             .await
             .unwrap();
 
-        let task = services.tasks().get_task(&task_id).await.unwrap();
+        let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
         assert!(task.workflow_id.is_none());
         assert!(task.current_step_id.is_none());
     }

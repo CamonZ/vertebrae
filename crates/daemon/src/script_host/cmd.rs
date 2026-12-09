@@ -517,7 +517,7 @@ mod tests {
             );
             let _ = tx.send(record);
             wiremock::ResponseTemplate::new(200).set_body_json(json!({
-                "data": {"create_session_log": {"id": "log-id"}}
+                "data": {"create_session_log": {"id": vertebrae_core::fixture_id("log-id")}}
             }))
         })
         .await;
@@ -808,7 +808,10 @@ mod tests {
         };
         let (_cancel, cancelled) = tokio::sync::watch::channel(true);
         let scope = scope();
-        let log = super::ScriptLog::new(&scope.execution_id, scope.services.executions_arc());
+        let log = super::ScriptLog::new(
+            &scope.execution_id.to_string(),
+            scope.services.executions_arc(),
+        );
         let error = super::supervise(spec, CancelSignal::new(cancelled), std::sync::Arc::new(log))
             .await
             .err()

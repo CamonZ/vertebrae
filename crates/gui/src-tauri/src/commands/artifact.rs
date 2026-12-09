@@ -113,12 +113,14 @@ pub(crate) async fn require_active_ticket(
     ticket_id: &str,
     what: &str,
 ) -> Result<vertebrae_core::Task, CommandError> {
-    let ticket = service.tasks().get_task_without_lookups(ticket_id).await?;
+    let ticket = service
+        .tasks()
+        .get_task_without_lookups(crate::commands::parse_id(ticket_id)?)
+        .await?;
     if ticket.level != vertebrae_core::Level::Ticket
         || ticket
             .project_id
-            .as_deref()
-            .is_some_and(|id| id != project_id)
+            .is_some_and(|id| id.to_string() != project_id)
     {
         return Err(CommandError {
             message: format!("{what} must be saved to a ticket in the active project."),
@@ -139,7 +141,7 @@ pub async fn list_task_artifacts(
 
     service
         .artifacts()
-        .list_task_artifacts(&task_id)
+        .list_task_artifacts(crate::commands::parse_id(&task_id)?)
         .await
         .map_err(Into::into)
 }
@@ -224,13 +226,16 @@ async fn artifact_presentations(
     let task_artifacts = data.tasks.into_iter().flat_map(|task| task.artifacts);
     let artifacts = data.project.artifacts.into_iter().chain(task_artifacts);
     let mut seen = HashSet::new();
+    let artifact_id: Option<vertebrae_core::ArtifactId> =
+        artifact_id.map(crate::commands::parse_id).transpose()?;
+    let project_id = crate::commands::parse_id(project_id)?;
 
     Ok(artifacts
         .filter(|artifact| artifact_id.is_none_or(|id| artifact.id == id))
-        .filter(|artifact| seen.insert(artifact.id.clone()))
+        .filter(|artifact| seen.insert(artifact.id))
         .map(|mut artifact| {
             // Membership was established by the two project-scoped associations.
-            artifact.project_id = Some(project_id.to_string());
+            artifact.project_id = Some(project_id);
             artifact
         })
         .collect())
@@ -296,7 +301,7 @@ mod tests {
         )
         .await
         .expect("create ticket");
-        let body = "{\"id\":\"delivery\",\"initial\":\"Work\",\"states\":{\"Work\":{}}}";
+        let body = "{\"id\":\"b8ab54e6-b71a-5e19-8f48-55cfb576b558\",\"initial\":\"Work\",\"states\":{\"Work\":{}}}";
 
         let artifact = save_statechart_artifact(
             app.state(),
@@ -493,10 +498,11 @@ mod tests {
         let first_task_artifact = item(task_artifact_id, "first task");
         let project = json!({ "artifacts": [project_artifact] });
         let later_task = json!({
-            "id": "z",
+            "id": vertebrae_core::fixture_id("z"),
             "artifacts": [later_task_artifact, ignored_task_artifact]
         });
-        let first_task = json!({ "id": "a", "artifacts": [first_task_artifact] });
+        let first_task =
+            json!({ "id": vertebrae_core::fixture_id("a"), "artifacts": [first_task_artifact] });
         let response = json!({
             "data": { "project": project, "tasks": [later_task, first_task] }
         });
@@ -532,9 +538,9 @@ mod tests {
         let result = list_artifact_presentations(app.state(), None)
             .await
             .unwrap();
-        let correct_project = result
-            .iter()
-            .all(|artifact| artifact.project_id.as_deref() == Some(project_id));
+        let correct_project = result.iter().all(|artifact| {
+            artifact.project_id.map(|id| id.to_string()).as_deref() == Some(project_id)
+        });
         let task_metadata = result[1].metadata.as_ref().unwrap();
 
         assert_eq!(result.len(), 2);
@@ -544,10 +550,11 @@ mod tests {
         assert_eq!(task_metadata.content_kind, "statechart");
 
         for expected in &result {
-            let found = find_artifact_presentation(app.state(), expected.id.clone(), None)
-                .await
-                .unwrap()
-                .expect("artifact in active project");
+            let found =
+                find_artifact_presentation(app.state(), expected.id.clone().to_string(), None)
+                    .await
+                    .unwrap()
+                    .expect("artifact in active project");
             assert_eq!(found.body, expected.body);
             assert_eq!(found.project_id, expected.project_id);
             assert_eq!(
@@ -607,7 +614,9 @@ mod tests {
     #[tokio::test]
     async fn task_artifacts_require_a_selected_project() {
         let app = build_app_without_services();
-        assert_no_project_error(list_task_artifacts(app.state(), "task-id".into(), None).await);
+        assert_no_project_error(
+            list_task_artifacts(app.state(), vertebrae_core::fixture_id("task-id"), None).await,
+        );
     }
 
     #[tokio::test]
@@ -627,11 +636,12 @@ mod tests {
     #[tokio::test]
     async fn task_artifact_list_returns_all_items_beyond_1000() {
         let app = crate::commands::test_support::build_app_with_services();
-        create_artifacts(&app, 1_001, Some("task-id")).await;
+        create_artifacts(&app, 1_001, Some(&vertebrae_core::fixture_id("task-id"))).await;
 
-        let artifacts = list_task_artifacts(app.state(), "task-id".into(), None)
-            .await
-            .expect("list task artifacts");
+        let artifacts =
+            list_task_artifacts(app.state(), vertebrae_core::fixture_id("task-id"), None)
+                .await
+                .expect("list task artifacts");
 
         assert_eq!(artifacts.len(), 1_001);
         assert_eq!(artifacts.first().unwrap().filename, "artifact-0.txt");

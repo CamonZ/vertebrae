@@ -1414,13 +1414,14 @@ impl SacrumSocket {
         let task_run_id = payload
             .get("task_run_id")
             .and_then(|v| v.as_str())
+            .map(str::to_string)
             .or_else(|| {
                 execution
                     .as_ref()
-                    .and_then(|execution| execution.task_run_id.as_deref())
+                    .and_then(|execution| execution.task_run_id)
+                    .map(|id| id.to_string())
             })
-            .unwrap_or("")
-            .to_string();
+            .unwrap_or_default();
 
         let workflow_id = payload
             .get("workflow_id")
@@ -1502,9 +1503,9 @@ impl SacrumSocket {
 
         Ok(TaskRunChangedEvent {
             scope,
-            task_run_id: task_run.id.clone(),
-            task_id: task_run.task_id.clone(),
-            status: task_run.status.clone(),
+            task_run_id: task_run.id.clone().to_string(),
+            task_id: task_run.task_id.clone().to_string(),
+            status: task_run.status,
             change_type,
             task_run: Some(task_run),
             run_controls,
@@ -1883,7 +1884,7 @@ mod tests {
         assert!(CatalogEvent::decode(
             "chat_catalog_created",
             ACCOUNTS_TOPIC,
-            &serde_json::json!({"project_id": "a"})
+            &serde_json::json!({"project_id": vertebrae_core::fixture_id("a")})
         )
         .is_none());
     }
@@ -1893,7 +1894,7 @@ mod tests {
         let thread_id = Uuid::new_v4();
         let payload = serde_json::json!({
             "schema_version": 1,
-            "project_id": "a",
+            "project_id": vertebrae_core::fixture_id("a"),
             "installation_id": "machine",
             "thread_id": thread_id,
             "revision": 3,
@@ -2181,9 +2182,9 @@ mod tests {
     #[test]
     fn step_execution_ws_payload_preserves_full_field_set() {
         let payload = serde_json::json!({
-            "id": "exec-ws-1",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "id": vertebrae_core::fixture_id("exec-ws-1"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
+            "workflow_id": vertebrae_core::fixture_id("wf-1"),
             "step_name": "review",
             "status": "completed",
             "step_type": "llm_inference",
@@ -2209,7 +2210,7 @@ mod tests {
         let exec = step_execution_from_payload(&payload)
             .expect("WS payload must decode into StepExecution");
 
-        assert_eq!(exec.id.as_deref(), Some("exec-ws-1"));
+        assert_eq!(exec.id, Some(vertebrae_core::Id::fixture("exec-ws-1")));
         let Some(vertebrae_core::StepConfig::LlmInference(config)) = &exec.config else {
             panic!("expected llm_inference config");
         };
@@ -2234,10 +2235,10 @@ mod tests {
     #[test]
     fn step_execution_ws_payload_carries_a_human_input_draft_update() {
         let payload = serde_json::json!({
-            "id": "exec-gate-1",
-            "task_id": "task-1",
-            "task_run_id": "run-1",
-            "workflow_id": "wf-1",
+            "id": vertebrae_core::fixture_id("exec-gate-1"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
+            "task_run_id": vertebrae_core::fixture_id("run-1"),
+            "workflow_id": vertebrae_core::fixture_id("wf-1"),
             "step_name": "approve",
             "step_type": "human_input",
             "status": "started",
@@ -2251,7 +2252,10 @@ mod tests {
         let exec = step_execution_from_payload(&payload).expect("draft update must decode");
 
         let draft = exec.draft.expect("a changed draft is carried");
-        assert_eq!(draft.execution_id, "exec-gate-1");
+        assert_eq!(
+            draft.execution_id,
+            vertebrae_core::Id::fixture("exec-gate-1")
+        );
         assert_eq!(draft.values.get("approved"), Some(&serde_json::json!(true)));
         assert!(!draft.complete);
         assert_eq!(draft.updated_at, Some(utc("2026-10-19T12:00:03Z")));
@@ -2261,8 +2265,8 @@ mod tests {
     #[test]
     fn step_execution_status_projection_decodes_to_none() {
         let payload = serde_json::json!({
-            "id": "exec-status",
-            "task_run_id": "run-1",
+            "id": vertebrae_core::fixture_id("exec-status"),
+            "task_run_id": vertebrae_core::fixture_id("run-1"),
             "status": "completed",
         });
 
@@ -2274,9 +2278,9 @@ mod tests {
     #[test]
     fn step_execution_payload_derives_started_at_from_inserted_at() {
         let payload = serde_json::json!({
-            "id": "exec-live-1",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "id": vertebrae_core::fixture_id("exec-live-1"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
+            "workflow_id": vertebrae_core::fixture_id("wf-1"),
             "step_name": "implement",
             "status": "started",
             "inserted_at": "2026-05-09T10:00:00Z",
@@ -2295,9 +2299,9 @@ mod tests {
     #[test]
     fn step_execution_payload_derives_completed_at_when_terminal() {
         let payload = serde_json::json!({
-            "id": "exec-live-2",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "id": vertebrae_core::fixture_id("exec-live-2"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
+            "workflow_id": vertebrae_core::fixture_id("wf-1"),
             "step_name": "implement",
             "status": "completed",
             "inserted_at": "2026-05-09T10:00:00Z",
@@ -2315,9 +2319,9 @@ mod tests {
     #[test]
     fn step_execution_payload_keeps_completed_at_unset_when_not_terminal() {
         let payload = serde_json::json!({
-            "id": "exec-live-3",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "id": vertebrae_core::fixture_id("exec-live-3"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
+            "workflow_id": vertebrae_core::fixture_id("wf-1"),
             "step_name": "review",
             "status": "waiting",
             "inserted_at": "2026-05-09T10:00:00Z",
@@ -2342,20 +2346,23 @@ mod tests {
             "level": "ticket",
             "priority": "high",
             "tags": ["rust", "gui"],
-            "workflow_id": "wf-001",
-            "current_step_id": "step-001",
+            "workflow_id": vertebrae_core::fixture_id("wf-001"),
+            "current_step_id": vertebrae_core::fixture_id("step-001"),
             "archived": false,
             "parent_id": null,
             "inserted_at": "2026-03-15T10:00:00.000000Z",
             "updated_at": "2026-03-15T11:00:00.000000Z",
             "started_at": "2026-03-15T10:30:00.000000Z",
             "completed_at": null,
-            "project_id": "proj-001",
+            "project_id": vertebrae_core::fixture_id("proj-001"),
             "run_controls": {"runnable": true, "stoppable": false}
         });
 
         let task = task_from_payload(&payload).expect("task payload must decode");
-        assert_eq!(task.id, "abc12345-0000-4000-8000-000000000001");
+        assert_eq!(
+            task.id,
+            vertebrae_core::Id::fixture("abc12345-0000-4000-8000-000000000001")
+        );
         assert_eq!(task.level, vertebrae_core::Level::Ticket);
         assert_eq!(task.priority, Some(vertebrae_core::Priority::High));
         assert_eq!(task.tags, vec!["rust", "gui"]);
@@ -2378,14 +2385,17 @@ mod tests {
             "project_id": "b52fe944-f4e6-48a0-88b4-7180eb6b1d00",
             "display_order": 2,
             "is_default": false,
-            "initial_step_id": "step-1",
+            "initial_step_id": vertebrae_core::fixture_id("step-1"),
             "kanban_column": null,
             "factory_name": "Factory"
         });
 
         let workflow = workflow_from_payload(&payload).expect("workflow payload must decode");
         assert_eq!(workflow.order, 2);
-        assert_eq!(workflow.initial_step.as_deref(), Some("step-1"));
+        assert_eq!(
+            workflow.initial_step,
+            Some(vertebrae_core::Id::fixture("step-1"))
+        );
         assert_eq!(workflow.metadata.get("s").map(String::as_str), Some("x"));
         assert_eq!(workflow.factory_name.as_deref(), Some("Factory"));
     }
@@ -2393,9 +2403,9 @@ mod tests {
     #[test]
     fn step_ws_payload_decodes_config_by_step_type() {
         let step = step_from_payload(&serde_json::json!({
-            "id": "step-1",
+            "id": vertebrae_core::fixture_id("step-1"),
             "name": "Wait",
-            "workflow_id": "wf-1",
+            "workflow_id": vertebrae_core::fixture_id("wf-1"),
             "step_type": "wait_children",
             "harness": "codex",
             "config": {"__type__": "wait_children", "version": 1, "output_schema": {"type": "object"}},
@@ -2403,10 +2413,10 @@ mod tests {
             "inserted_at": "2026-01-01T00:00:00Z"
         }))
         .expect("step payload must decode");
-        assert_eq!(step.step_type, vertebrae_core::StepType::WaitChildren);
+        assert_eq!(step.step_type(), vertebrae_core::StepType::WaitChildren);
         assert_eq!(step.harness, Some(vertebrae_core::StepHarness::Codex));
         assert_eq!(step.order, 3);
-        let Some(vertebrae_core::StepConfig::WaitChildren(config)) = step.config else {
+        let Some(vertebrae_core::StepConfig::WaitChildren(config)) = step.config() else {
             panic!("expected wait_children config");
         };
         assert_eq!(
@@ -2415,27 +2425,27 @@ mod tests {
         );
 
         let step = step_from_payload(&serde_json::json!({
-            "id": "step-3",
+            "id": vertebrae_core::fixture_id("step-3"),
             "name": "Done",
-            "workflow_id": "wf-1",
+            "workflow_id": vertebrae_core::fixture_id("wf-1"),
             "step_type": "finish",
             "config": null
         }))
         .expect("finish payload must decode");
-        assert!(step.config.is_none());
+        assert!(step.config().is_none());
     }
 
     #[test]
     fn task_run_ws_payload_preserves_run_controls() {
         let payload = serde_json::json!({
-            "id": "run-ws-1",
-            "task_id": "task-1",
-            "project_id": "project-1",
+            "id": vertebrae_core::fixture_id("run-ws-1"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
+            "project_id": vertebrae_core::fixture_id("project-1"),
             "status": "executing",
             "started_at": "2026-05-09T10:00:00Z",
             "ended_at": null,
             "stop_requested_at": null,
-            "latest_step_execution_id": "exec-1",
+            "latest_step_execution_id": vertebrae_core::fixture_id("exec-1"),
             "outcome_kind": null,
             "outcome_context": null,
             "parent_task_run_id": null,
@@ -2449,14 +2459,14 @@ mod tests {
                 "disabled_reason_code": "active_run",
                 "disabled_reason": "A TaskRun is already active",
                 "active_run": {
-                    "id": "run-ws-1",
-                    "task_id": "task-1",
-                    "project_id": "project-1",
+                    "id": vertebrae_core::fixture_id("run-ws-1"),
+                    "task_id": vertebrae_core::fixture_id("task-1"),
+                    "project_id": vertebrae_core::fixture_id("project-1"),
                     "status": "executing",
                     "started_at": "2026-05-09T10:00:00Z",
                     "ended_at": null,
                     "stop_requested_at": null,
-                    "latest_step_execution_id": "exec-1",
+                    "latest_step_execution_id": vertebrae_core::fixture_id("exec-1"),
                     "outcome_kind": null,
                     "outcome_context": null,
                     "parent_task_run_id": null,
@@ -2475,14 +2485,17 @@ mod tests {
         )
         .expect("task_run_updated payload should build a Tauri event");
 
-        assert_eq!(event.task_run_id, "run-ws-1");
-        assert_eq!(event.task_id, "task-1");
+        assert_eq!(event.task_run_id, vertebrae_core::fixture_id("run-ws-1"));
+        assert_eq!(event.task_id, vertebrae_core::fixture_id("task-1"));
         assert!(matches!(event.change_type, TaskRunChangeType::Updated));
         assert_eq!(event.status, vertebrae_core::TaskRunStatus::Executing);
 
         let task_run = event.task_run.expect("full TaskRun should hydrate");
-        assert_eq!(task_run.id, "run-ws-1");
-        assert_eq!(task_run.latest_step_execution_id.as_deref(), Some("exec-1"));
+        assert_eq!(task_run.id, vertebrae_core::Id::fixture("run-ws-1"));
+        assert_eq!(
+            task_run.latest_step_execution_id,
+            Some(vertebrae_core::Id::fixture("exec-1"))
+        );
         assert_eq!(task_run.status, vertebrae_core::TaskRunStatus::Executing);
 
         let TaskRunControlsPayload::Present(controls) = event.run_controls else {
@@ -2496,17 +2509,17 @@ mod tests {
             Some("A TaskRun is already active")
         );
         assert_eq!(
-            controls.active_run.as_ref().map(|run| run.id.as_str()),
-            Some("run-ws-1")
+            controls.active_run.as_ref().map(|run| run.id),
+            Some(vertebrae_core::Id::fixture("run-ws-1"))
         );
     }
 
     #[test]
     fn task_run_ws_payload_allows_null_run_controls() {
         let payload = serde_json::json!({
-            "id": "run-ws-null-controls",
-            "task_id": "task-1",
-            "project_id": "project-1",
+            "id": vertebrae_core::fixture_id("run-ws-null-controls"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
+            "project_id": vertebrae_core::fixture_id("project-1"),
             "status": "completed",
             "run_controls": null
         });
@@ -2518,7 +2531,10 @@ mod tests {
         )
         .expect("task_run_created payload should build a Tauri event");
 
-        assert_eq!(event.task_run_id, "run-ws-null-controls");
+        assert_eq!(
+            event.task_run_id,
+            vertebrae_core::fixture_id("run-ws-null-controls")
+        );
         assert_eq!(event.status, vertebrae_core::TaskRunStatus::Completed);
         assert!(matches!(event.change_type, TaskRunChangeType::Created));
         assert!(event.task_run.is_some());
@@ -2531,9 +2547,9 @@ mod tests {
     #[test]
     fn task_run_ws_payload_marks_malformed_controls_without_dropping_the_run() {
         let payload = serde_json::json!({
-            "id": "run-ws-malformed-controls",
-            "task_id": "task-1",
-            "project_id": "project-1",
+            "id": vertebrae_core::fixture_id("run-ws-malformed-controls"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
+            "project_id": vertebrae_core::fixture_id("project-1"),
             "status": "executing",
             "run_controls": { "runnable": "not-a-boolean" }
         });
@@ -2555,9 +2571,9 @@ mod tests {
     #[test]
     fn task_run_ws_payload_retains_boundary_without_controls() {
         let payload = serde_json::json!({
-            "id": "run-ws-missing-controls",
-            "task_id": "task-1",
-            "project_id": "project-1",
+            "id": vertebrae_core::fixture_id("run-ws-missing-controls"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
+            "project_id": vertebrae_core::fixture_id("project-1"),
             "status": "stopped",
             "ended_at": "2026-11-30T20:05:02Z",
             "outcome_kind": "run_boundary"
@@ -2570,7 +2586,10 @@ mod tests {
         )
         .expect("a valid boundary must survive missing controls");
         let run = event.task_run.expect("terminal run projection");
-        assert_eq!(run.id, "run-ws-missing-controls");
+        assert_eq!(
+            run.id,
+            vertebrae_core::Id::fixture("run-ws-missing-controls")
+        );
         assert_eq!(run.status, vertebrae_core::TaskRunStatus::Stopped);
         assert!(run.ended_at.is_some());
         assert_eq!(run.outcome_kind.as_deref(), Some("run_boundary"));
@@ -2733,7 +2752,7 @@ mod tests {
 
     #[test]
     fn test_phoenix_message_parsing_basic() {
-        let msg = r#"["ref1", "1", "accounts:me", "task_created", {"id": "task123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "task_created", {"id": "7337e06b-e0e7-5dac-b339-14aeb02e3f98"}]"#;
         let parsed: serde_json::Value = serde_json::from_str(msg).unwrap();
         assert!(parsed.is_array());
         assert_eq!(parsed.as_array().unwrap().len(), 5);
@@ -2788,7 +2807,7 @@ mod tests {
 
     #[test]
     fn test_message_parsing_extract_event() {
-        let msg = r#"["ref1", "1", "accounts:me", "task_created", {"id": "task123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "task_created", {"id": "7337e06b-e0e7-5dac-b339-14aeb02e3f98"}]"#;
         let parsed: serde_json::Value = serde_json::from_str(msg).unwrap();
         let arr = parsed.as_array().unwrap();
 
@@ -2800,54 +2819,59 @@ mod tests {
 
     #[test]
     fn test_message_parsing_extract_payload() {
-        let msg = r#"["ref1", "1", "accounts:me", "task_updated", {"id": "task456", "title": "Updated"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "task_updated", {"id": "aadbd7d9-0033-5b00-9765-68ae43a22de9", "title": "Updated"}]"#;
         let parsed: serde_json::Value = serde_json::from_str(msg).unwrap();
         let arr = parsed.as_array().unwrap();
 
         // Payload is at index 4
         let payload = arr.get(4).unwrap();
-        assert_eq!(payload.get("id").unwrap().as_str().unwrap(), "task456");
+        assert_eq!(
+            payload.get("id").unwrap().as_str().unwrap(),
+            vertebrae_core::fixture_id("task456")
+        );
         assert_eq!(payload.get("title").unwrap().as_str().unwrap(), "Updated");
     }
 
     #[test]
     fn test_message_parsing_extract_task_id_fallback() {
         // Test fallback from "id" to "task_id" field
-        let payload_with_id = serde_json::json!({"id": "task_123"});
+        let payload_with_id = serde_json::json!({"id": vertebrae_core::fixture_id("task_123")});
         let task_id = payload_with_id
             .get("id")
             .or_else(|| payload_with_id.get("task_id"))
             .and_then(|v| v.as_str())
             .unwrap();
-        assert_eq!(task_id, "task_123");
+        assert_eq!(task_id, vertebrae_core::fixture_id("task_123"));
 
-        let payload_with_task_id = serde_json::json!({"task_id": "task_456"});
+        let payload_with_task_id =
+            serde_json::json!({"task_id": vertebrae_core::fixture_id("task_456")});
         let task_id = payload_with_task_id
             .get("id")
             .or_else(|| payload_with_task_id.get("task_id"))
             .and_then(|v| v.as_str())
             .unwrap();
-        assert_eq!(task_id, "task_456");
+        assert_eq!(task_id, vertebrae_core::fixture_id("task_456"));
     }
 
     #[test]
     fn test_message_parsing_extract_workflow_id_fallback() {
         // Test fallback from "id" to "workflow_id" field
-        let payload_with_id = serde_json::json!({"id": "wf_123"});
+        let payload_with_id = serde_json::json!({"id": vertebrae_core::fixture_id("wf_123")});
         let workflow_id = payload_with_id
             .get("id")
             .or_else(|| payload_with_id.get("workflow_id"))
             .and_then(|v| v.as_str())
             .unwrap();
-        assert_eq!(workflow_id, "wf_123");
+        assert_eq!(workflow_id, vertebrae_core::fixture_id("wf_123"));
 
-        let payload_with_workflow_id = serde_json::json!({"workflow_id": "wf_456"});
+        let payload_with_workflow_id =
+            serde_json::json!({"workflow_id": vertebrae_core::fixture_id("wf_456")});
         let workflow_id = payload_with_workflow_id
             .get("id")
             .or_else(|| payload_with_workflow_id.get("workflow_id"))
             .and_then(|v| v.as_str())
             .unwrap();
-        assert_eq!(workflow_id, "wf_456");
+        assert_eq!(workflow_id, vertebrae_core::fixture_id("wf_456"));
     }
 
     // ===== Message Validation Tests =====
@@ -2861,7 +2885,7 @@ mod tests {
 
     #[test]
     fn test_message_parsing_not_array() {
-        let msg = r#"{"id": "task123"}"#;
+        let msg = r#"{"id": "7337e06b-e0e7-5dac-b339-14aeb02e3f98"}"#;
         let parsed: serde_json::Value = serde_json::from_str(msg).unwrap();
         assert!(
             !parsed.is_array(),
@@ -2879,7 +2903,8 @@ mod tests {
 
     #[test]
     fn test_message_parsing_array_with_nulls() {
-        let msg = r#"["ref1", "1", "accounts:me", null, {"id": "task123"}]"#;
+        let msg =
+            r#"["ref1", "1", "accounts:me", null, {"id": "7337e06b-e0e7-5dac-b339-14aeb02e3f98"}]"#;
         let parsed: serde_json::Value = serde_json::from_str(msg).unwrap();
         let arr = parsed.as_array().unwrap();
         assert!(arr[3].is_null(), "Event field should be null");
@@ -3245,7 +3270,7 @@ mod tests {
         });
 
         let payload = serde_json::json!({
-            "id": "artifact-1",
+            "id": vertebrae_core::fixture_id("artifact-1"),
             "filename": "notes.md",
             "body": "# Updated"
         });
@@ -3261,7 +3286,7 @@ mod tests {
             .expect("artifact update should emit a webview event");
         let event: ArtifactChangedEvent =
             serde_json::from_str(&emitted).expect("event payload should deserialize");
-        assert_eq!(event.artifact_id, "artifact-1");
+        assert_eq!(event.artifact_id, vertebrae_core::fixture_id("artifact-1"));
         assert!(matches!(event.change_type, ArtifactChangeType::Updated));
         assert!(event.artifact.is_none());
     }
@@ -3327,7 +3352,8 @@ mod tests {
 
     #[test]
     fn malformed_notification_payloads_are_rejected() {
-        let payload = serde_json::json!({"id": "n1", "severity": "fatal"});
+        let payload =
+            serde_json::json!({"id": vertebrae_core::fixture_id("n1"), "severity": "fatal"});
         assert!(SacrumSocket::notification_changed_event(
             test_scope(),
             "notification_created",
@@ -3475,7 +3501,7 @@ mod tests {
     fn test_handle_task_event_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "task123"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("task123")});
         let result =
             SacrumSocket::handle_task_event("task_created", &payload, task_test_scope(), handle);
         assert!(result.is_ok());
@@ -3485,7 +3511,8 @@ mod tests {
     fn test_handle_task_event_updated() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "task456", "title": "Updated"});
+        let payload =
+            serde_json::json!({"id": vertebrae_core::fixture_id("task456"), "title": "Updated"});
         let result =
             SacrumSocket::handle_task_event("task_updated", &payload, task_test_scope(), handle);
         assert!(result.is_ok());
@@ -3500,7 +3527,7 @@ mod tests {
             tx.send(event.payload().to_string()).unwrap();
         });
         let payload = serde_json::json!({
-            "id": "task456",
+            "id": vertebrae_core::fixture_id("task456"),
             "title": "Updated",
             "previous": {
                 "archived": false,
@@ -3527,7 +3554,7 @@ mod tests {
     fn test_handle_task_event_deleted() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "task789"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("task789")});
         let result =
             SacrumSocket::handle_task_event("task_deleted", &payload, task_test_scope(), handle);
         assert!(result.is_ok());
@@ -3538,7 +3565,7 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         // Uses "task_id" instead of "id"
-        let payload = serde_json::json!({"task_id": "task_alt"});
+        let payload = serde_json::json!({"task_id": vertebrae_core::fixture_id("task_alt")});
         let result =
             SacrumSocket::handle_task_event("task_created", &payload, task_test_scope(), handle);
         assert!(result.is_ok());
@@ -3559,7 +3586,7 @@ mod tests {
     fn test_handle_workflow_event_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "wf123"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("wf123")});
         let result = SacrumSocket::handle_workflow_event(
             "workflow_created",
             &payload,
@@ -3572,7 +3599,7 @@ mod tests {
     fn test_handle_workflow_event_updated() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "wf456"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("wf456")});
         let result = SacrumSocket::handle_workflow_event(
             "workflow_updated",
             &payload,
@@ -3585,7 +3612,7 @@ mod tests {
     fn test_handle_workflow_event_deleted() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "wf789"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("wf789")});
         let result = SacrumSocket::handle_workflow_event(
             "workflow_deleted",
             &payload,
@@ -3598,7 +3625,7 @@ mod tests {
     fn test_handle_workflow_event_changed() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "wf_changed"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("wf_changed")});
         let result = SacrumSocket::handle_workflow_event(
             "workflow_changed",
             &payload,
@@ -3627,7 +3654,7 @@ mod tests {
     fn test_handle_step_event_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "step123", "workflow_id": "wf123"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("step123"), "workflow_id": vertebrae_core::fixture_id("wf123")});
         let result = SacrumSocket::handle_step_event(
             "step_created",
             &payload,
@@ -3640,7 +3667,7 @@ mod tests {
     fn test_handle_step_event_updated() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "step456", "workflow_id": "wf456"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("step456"), "workflow_id": vertebrae_core::fixture_id("wf456")});
         let result = SacrumSocket::handle_step_event(
             "step_updated",
             &payload,
@@ -3653,7 +3680,7 @@ mod tests {
     fn test_handle_step_event_deleted() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "step789", "workflow_id": "wf789"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("step789"), "workflow_id": vertebrae_core::fixture_id("wf789")});
         let result = SacrumSocket::handle_step_event(
             "step_deleted",
             &payload,
@@ -3666,7 +3693,7 @@ mod tests {
     fn test_handle_step_event_missing_id_returns_error() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"workflow_id": "wf123"});
+        let payload = serde_json::json!({"workflow_id": vertebrae_core::fixture_id("wf123")});
         let result = SacrumSocket::handle_step_event(
             "step_created",
             &payload,
@@ -3682,7 +3709,7 @@ mod tests {
     fn test_handle_step_transition_event_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "trans123"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("trans123")});
         let result = SacrumSocket::handle_step_transition_event(
             "step_transition_created",
             &payload,
@@ -3695,7 +3722,7 @@ mod tests {
     fn test_handle_step_transition_event_deleted() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "trans456"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("trans456")});
         let result = SacrumSocket::handle_step_transition_event(
             "step_transition_deleted",
             &payload,
@@ -3725,9 +3752,9 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({
-            "id": "exec123",
-            "task_id": "task123",
-            "workflow_id": "wf123",
+            "id": vertebrae_core::fixture_id("exec123"),
+            "task_id": vertebrae_core::fixture_id("task123"),
+            "workflow_id": vertebrae_core::fixture_id("wf123"),
             "step_name": "Step 1",
             "status": "pending"
         });
@@ -3744,9 +3771,9 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({
-            "id": "exec456",
-            "task_id": "task456",
-            "workflow_id": "wf456",
+            "id": vertebrae_core::fixture_id("exec456"),
+            "task_id": vertebrae_core::fixture_id("task456"),
+            "workflow_id": vertebrae_core::fixture_id("wf456"),
             "step_name": "Step 2",
             "status": "completed"
         });
@@ -3763,7 +3790,7 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({
-            "id": "exec789",
+            "id": vertebrae_core::fixture_id("exec789"),
             "status": "running"
         });
         let result = SacrumSocket::handle_step_execution_event(
@@ -3779,7 +3806,7 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({
-            "id": "exec101",
+            "id": vertebrae_core::fixture_id("exec101"),
             "status": "failed"
         });
         let result = SacrumSocket::handle_step_execution_event(
@@ -3794,7 +3821,7 @@ mod tests {
     fn test_handle_step_execution_event_missing_id_returns_error() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"task_id": "task123"});
+        let payload = serde_json::json!({"task_id": vertebrae_core::fixture_id("task123")});
         let result = SacrumSocket::handle_step_execution_event(
             "step_execution_created",
             &payload,
@@ -3811,8 +3838,8 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({
-            "id": "log123",
-            "step_execution_id": "exec123"
+            "id": vertebrae_core::fixture_id("log123"),
+            "step_execution_id": vertebrae_core::fixture_id("exec123")
         });
         let result = SacrumSocket::handle_session_log_event(
             "session_log_created",
@@ -3827,9 +3854,9 @@ mod tests {
         let app = build_test_app();
         let handle = app.handle();
         let payload = serde_json::json!({
-            "id": "log123",
+            "id": vertebrae_core::fixture_id("log123"),
             "logical_key": "thinking:sess-1",
-            "step_execution_id": "exec123"
+            "step_execution_id": vertebrae_core::fixture_id("exec123")
         });
         let result = SacrumSocket::handle_session_log_event(
             "session_log_updated",
@@ -3843,7 +3870,8 @@ mod tests {
     fn test_handle_session_log_event_missing_id_returns_error() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"step_execution_id": "exec123"});
+        let payload =
+            serde_json::json!({"step_execution_id": vertebrae_core::fixture_id("exec123")});
         let result = SacrumSocket::handle_session_log_event(
             "session_log_created",
             &payload,
@@ -3859,7 +3887,7 @@ mod tests {
     fn test_handle_section_event_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "sec123", "task_id": "task123"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("sec123"), "task_id": vertebrae_core::fixture_id("task123")});
         let result = SacrumSocket::handle_section_event(
             "section_created",
             &payload,
@@ -3872,7 +3900,7 @@ mod tests {
     fn test_handle_section_event_updated() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "sec456", "task_id": "task456"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("sec456"), "task_id": vertebrae_core::fixture_id("task456")});
         let result = SacrumSocket::handle_section_event(
             "section_updated",
             &payload,
@@ -3885,7 +3913,7 @@ mod tests {
     fn test_handle_section_event_deleted() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"id": "sec789", "task_id": "task789"});
+        let payload = serde_json::json!({"id": vertebrae_core::fixture_id("sec789"), "task_id": vertebrae_core::fixture_id("task789")});
         let result = SacrumSocket::handle_section_event(
             "section_deleted",
             &payload,
@@ -3898,7 +3926,7 @@ mod tests {
     fn test_handle_section_event_missing_id_returns_error() {
         let app = build_test_app();
         let handle = app.handle();
-        let payload = serde_json::json!({"task_id": "task123"});
+        let payload = serde_json::json!({"task_id": vertebrae_core::fixture_id("task123")});
         let result = SacrumSocket::handle_section_event(
             "section_created",
             &payload,
@@ -3914,7 +3942,7 @@ mod tests {
     fn test_handle_phoenix_message_step_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "accounts:me", "step_created", {"project_id": "test", "id": "step123", "workflow_id": "wf123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "step_created", {"project_id": "b428b5d9-df19-5bb9-a1dc-115e071b836c", "id": "47e0b5d9-2f46-5cca-83f4-7d47fc2b13da", "workflow_id": "ac18976e-19b9-5dca-a92c-17abdb98625f"}]"#;
         let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
@@ -3923,7 +3951,7 @@ mod tests {
     fn test_handle_phoenix_message_step_transition_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "accounts:me", "step_transition_created", {"project_id": "test", "id": "trans123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "step_transition_created", {"project_id": "b428b5d9-df19-5bb9-a1dc-115e071b836c", "id": "dc96f638-6e65-51d2-a4e3-929d40d470a8"}]"#;
         let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
@@ -3932,7 +3960,7 @@ mod tests {
     fn test_handle_phoenix_message_step_execution_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "accounts:me", "step_execution_created", {"project_id": "test", "id": "exec123", "status": "pending"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "step_execution_created", {"project_id": "b428b5d9-df19-5bb9-a1dc-115e071b836c", "id": "49d94d69-5904-5363-84b8-51aca7e136a0", "status": "pending"}]"#;
         let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
@@ -3941,7 +3969,7 @@ mod tests {
     fn test_handle_phoenix_message_session_log_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "accounts:me", "session_log_created", {"project_id": "test", "id": "log123", "step_execution_id": "exec123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "session_log_created", {"project_id": "b428b5d9-df19-5bb9-a1dc-115e071b836c", "id": "132fb736-6e9e-569d-af15-ad0b30c72924", "step_execution_id": "49d94d69-5904-5363-84b8-51aca7e136a0"}]"#;
         let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
@@ -3950,6 +3978,8 @@ mod tests {
     fn parallel_account_delivery_emits_each_task_change_once() {
         // Sacrum #255 publishes the same serialized event on both topics.
         // Include #256's number/key fields to exercise the current wire shape.
+        let project = vertebrae_core::fixture_id("project-a");
+        let project_topic = format!("project:{project}");
         for account_first in [false, true] {
             let app = build_test_app();
             let (tx, rx) = mpsc::channel();
@@ -3957,22 +3987,22 @@ mod tests {
                 tx.send(event.payload().to_string()).unwrap();
             });
             let task = serde_json::json!({
-                "schema_version": 1, "id": "task-a", "number": 1, "key": "VTB-1",
+                "schema_version": 1, "id": vertebrae_core::fixture_id("task-a"), "number": 1, "key": "VTB-1",
                 "title": "Pipeline task", "level": "task", "archived": false,
-                "project_id": "project-a", "workflow_id": "workflow-a",
-                "current_step_id": "step-a", "tags": []
+                "project_id": project, "workflow_id": vertebrae_core::fixture_id("workflow-a"),
+                "current_step_id": vertebrae_core::fixture_id("step-a"), "tags": []
             });
             let mut updated = task.clone();
             updated["archived"] = serde_json::json!(true);
             updated["previous"] = serde_json::json!({"archived": false});
             let deleted = serde_json::json!({
-                "schema_version": 1, "id": "task-a", "level": "task",
-                "archived": true, "workflow_id": "workflow-a", "current_step_id": "step-a"
+                "schema_version": 1, "id": vertebrae_core::fixture_id("task-a"), "level": "task",
+                "archived": true, "workflow_id": vertebrae_core::fixture_id("workflow-a"), "current_step_id": vertebrae_core::fixture_id("step-a")
             });
             let topics = if account_first {
-                ["accounts:me", "project:project-a"]
+                ["accounts:me", project_topic.as_str()]
             } else {
-                ["project:project-a", "accounts:me"]
+                [project_topic.as_str(), "accounts:me"]
             };
             for (name, payload, change_type) in [
                 ("task_created", task, "Created"),
@@ -3982,7 +4012,7 @@ mod tests {
                 for topic in topics {
                     let mut copy = payload.clone();
                     if topic == ACCOUNTS_TOPIC {
-                        copy["project_id"] = serde_json::json!("project-a");
+                        copy["project_id"] = serde_json::json!(project);
                     }
                     let message = serde_json::json!(["join", null, topic, name, copy]);
                     SacrumSocket::handle_phoenix_message_for_topic(
@@ -3995,13 +4025,16 @@ mod tests {
                 let emitted: serde_json::Value =
                     serde_json::from_str(&rx.recv_timeout(StdDuration::from_secs(1)).unwrap())
                         .unwrap();
-                assert_eq!(emitted["scope"]["project_id"], "project-a");
+                assert_eq!(emitted["scope"]["project_id"], project);
                 assert_eq!(emitted["scope"]["connection_id"], "test-connection");
                 assert_eq!(emitted["change_type"], change_type);
-                assert_eq!(emitted["current_step_id"], "step-a");
+                assert_eq!(
+                    emitted["current_step_id"],
+                    vertebrae_core::fixture_id("step-a")
+                );
                 assert_eq!(emitted["level"], "task");
                 if name != "task_deleted" {
-                    assert_eq!(emitted["task"]["id"], "task-a");
+                    assert_eq!(emitted["task"]["id"], vertebrae_core::fixture_id("task-a"));
                 }
                 if name == "task_updated" {
                     assert_eq!(emitted["previous"]["archived"], false);
@@ -4024,7 +4057,7 @@ mod tests {
         for project_id in ["project-a", "project-b"] {
             let message = serde_json::json!([
                 "join", null, ACCOUNTS_TOPIC, "task_deleted",
-                {"id": "shared", "project_id": project_id}
+                {"id": vertebrae_core::fixture_id("shared"), "project_id": project_id}
             ]);
             SacrumSocket::handle_phoenix_message_for_topic(
                 &message.to_string(),
@@ -4041,7 +4074,7 @@ mod tests {
             serde_json::json!(42),
             serde_json::json!(" "),
         ] {
-            let message = serde_json::json!(["join", null, ACCOUNTS_TOPIC, "task_deleted", {"id":"shared", "project_id":invalid}]);
+            let message = serde_json::json!(["join", null, ACCOUNTS_TOPIC, "task_deleted", {"id":vertebrae_core::fixture_id("shared"), "project_id":invalid}]);
             assert!(SacrumSocket::handle_phoenix_message_for_topic(
                 &message.to_string(),
                 app.handle(),
@@ -4061,7 +4094,7 @@ mod tests {
             tx.send(event.payload().to_string()).unwrap();
         });
 
-        let msg = r#"["ref1", "1", "project:old", "session_log_created", {"id": "log-old", "step_execution_id": "exec123"}]"#;
+        let msg = r#"["ref1", "1", "project:old", "session_log_created", {"id": "334db241-c829-5195-b751-8fc9ff616da4", "step_execution_id": "49d94d69-5904-5363-84b8-51aca7e136a0"}]"#;
         let result = SacrumSocket::handle_phoenix_message_for_topic(msg, handle, "test-connection");
 
         assert!(result.is_ok());
@@ -4080,7 +4113,7 @@ mod tests {
             tx.send(event.payload().to_string()).unwrap();
         });
 
-        let msg = r#"["ref1", "1", "accounts:me", "session_log_created", {"project_id": "project-a", "id": "log-a", "step_execution_id": "exec-a"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "session_log_created", {"project_id": "bf24b192-022a-5c61-a12a-68ccdc65e941", "id": "9fb977a7-5007-5367-80d2-bbef1e7cf0c8", "step_execution_id": "a1655008-2bd0-5f07-b10d-781919365884"}]"#;
         let result = SacrumSocket::handle_phoenix_message_for_topic(msg, handle, "test-connection");
 
         assert!(result.is_ok());
@@ -4089,8 +4122,11 @@ mod tests {
             .expect("current project session log should emit once");
         let event: SessionLogCreatedEvent =
             serde_json::from_str(&emitted).expect("event payload should deserialize");
-        assert_eq!(event.log_id, "log-a");
-        assert_eq!(event.step_execution_id, "exec-a");
+        assert_eq!(event.log_id, vertebrae_core::fixture_id("log-a"));
+        assert_eq!(
+            event.step_execution_id,
+            vertebrae_core::fixture_id("exec-a")
+        );
         assert!(
             rx.recv_timeout(StdDuration::from_millis(100)).is_err(),
             "one websocket broadcast should produce exactly one webview event"
@@ -4101,7 +4137,7 @@ mod tests {
     fn test_handle_phoenix_message_session_log_updated() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "accounts:me", "session_log_updated", {"project_id": "test", "id": "log123", "logical_key": "thinking:sess-1", "step_execution_id": "exec123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "session_log_updated", {"project_id": "b428b5d9-df19-5bb9-a1dc-115e071b836c", "id": "132fb736-6e9e-569d-af15-ad0b30c72924", "logical_key": "thinking:sess-1", "step_execution_id": "49d94d69-5904-5363-84b8-51aca7e136a0"}]"#;
         let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
@@ -4110,7 +4146,7 @@ mod tests {
     fn rejects_relation_events_without_a_task_owner() {
         let app = build_test_app();
         for task_id in [serde_json::Value::Null, serde_json::json!("   ")] {
-            let frame = serde_json::json!(["ref1", "1", "accounts:me", "code_ref_created", {"project_id": "test", "task_id": task_id}]);
+            let frame = serde_json::json!(["ref1", "1", "accounts:me", "code_ref_created", {"project_id": vertebrae_core::fixture_id("test"), "task_id": task_id}]);
             assert!(
                 SacrumSocket::handle_phoenix_message(&frame.to_string(), app.handle()).is_err()
             );
@@ -4121,7 +4157,7 @@ mod tests {
     fn test_handle_phoenix_message_section_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "accounts:me", "section_created", {"project_id": "test", "id": "sec123", "task_id": "task123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "section_created", {"project_id": "b428b5d9-df19-5bb9-a1dc-115e071b836c", "id": "d6106b35-4d23-5652-8797-03c04bc466af", "task_id": "7337e06b-e0e7-5dac-b339-14aeb02e3f98"}]"#;
         let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
@@ -4130,7 +4166,7 @@ mod tests {
     fn test_handle_phoenix_message_task_created() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "accounts:me", "task_created", {"project_id": "test", "id": "task123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "task_created", {"project_id": "b428b5d9-df19-5bb9-a1dc-115e071b836c", "id": "7337e06b-e0e7-5dac-b339-14aeb02e3f98"}]"#;
         let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
@@ -4139,7 +4175,7 @@ mod tests {
     fn test_handle_phoenix_message_workflow_updated() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg = r#"["ref1", "1", "accounts:me", "workflow_updated", {"project_id": "test", "id": "wf123"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "workflow_updated", {"project_id": "b428b5d9-df19-5bb9-a1dc-115e071b836c", "id": "ac18976e-19b9-5dca-a92c-17abdb98625f"}]"#;
         let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }
@@ -4153,15 +4189,15 @@ mod tests {
             tx.send(event.payload().to_string()).unwrap();
         });
 
-        let msg = r#"["ref1", "1", "accounts:me", "task_run_updated", {"project_id": "test",
-            "id": "run-ws-1",
-            "task_id": "task-1",
-            "project_id": "project-1",
+        let msg = r#"["ref1", "1", "accounts:me", "task_run_updated", {"project_id": "b428b5d9-df19-5bb9-a1dc-115e071b836c",
+            "id": "3c4d2863-4fb7-55f1-aa1f-3184298bc5dd",
+            "task_id": "c6d86a12-bd1c-5e5c-b5c7-914f09a2b88a",
+            "project_id": "b9225193-828a-53cd-9667-1fce3e32c4a4",
             "status": "executing",
             "started_at": "2026-05-09T10:00:00Z",
             "ended_at": null,
             "stop_requested_at": null,
-            "latest_step_execution_id": "exec-1",
+            "latest_step_execution_id": "c334c7f4-efb6-55ff-87b2-a2236690c78c",
             "outcome_kind": null,
             "outcome_context": null,
             "parent_task_run_id": null,
@@ -4175,14 +4211,14 @@ mod tests {
                 "disabled_reason_code": "active_run",
                 "disabled_reason": "A TaskRun is already active",
                 "active_run": {
-                    "id": "run-ws-1",
-                    "task_id": "task-1",
-                    "project_id": "project-1",
+                    "id": "3c4d2863-4fb7-55f1-aa1f-3184298bc5dd",
+                    "task_id": "c6d86a12-bd1c-5e5c-b5c7-914f09a2b88a",
+                    "project_id": "b9225193-828a-53cd-9667-1fce3e32c4a4",
                     "status": "executing",
                     "started_at": "2026-05-09T10:00:00Z",
                     "ended_at": null,
                     "stop_requested_at": null,
-                    "latest_step_execution_id": "exec-1",
+                    "latest_step_execution_id": "c334c7f4-efb6-55ff-87b2-a2236690c78c",
                     "outcome_kind": null,
                     "outcome_context": null,
                     "parent_task_run_id": null,
@@ -4203,8 +4239,8 @@ mod tests {
         let event: TaskRunChangedEvent = serde_json::from_str(&emitted)
             .expect("task-run-changed-event payload should deserialize");
 
-        assert_eq!(event.task_run_id, "run-ws-1");
-        assert_eq!(event.task_id, "task-1");
+        assert_eq!(event.task_run_id, vertebrae_core::fixture_id("run-ws-1"));
+        assert_eq!(event.task_id, vertebrae_core::fixture_id("task-1"));
         assert!(matches!(event.change_type, TaskRunChangeType::Updated));
         assert_eq!(event.status, vertebrae_core::TaskRunStatus::Executing);
         assert_eq!(
@@ -4212,7 +4248,7 @@ mod tests {
                 TaskRunControlsPayload::Present(controls) => controls.active_run.map(|run| run.id),
                 _ => None,
             },
-            Some("run-ws-1".to_string())
+            Some(vertebrae_core::Id::fixture("run-ws-1"))
         );
     }
 
@@ -4220,8 +4256,7 @@ mod tests {
     fn test_handle_phoenix_message_phx_reply_ignored() {
         let app = build_test_app();
         let handle = app.handle();
-        let msg =
-            r#"["ref1", "1", "accounts:me", "phx_reply", {"project_id": "test", "status": "ok"}]"#;
+        let msg = r#"["ref1", "1", "accounts:me", "phx_reply", {"project_id": "b428b5d9-df19-5bb9-a1dc-115e071b836c", "status": "ok"}]"#;
         let result = SacrumSocket::handle_phoenix_message(msg, handle);
         assert!(result.is_ok());
     }

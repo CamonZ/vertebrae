@@ -33,7 +33,10 @@ impl WorkflowAssignCommand {
     /// operations fail.
     pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
         let result = service
-            .assign_workflow(&self.task_id, &self.workflow_id)
+            .assign_workflow(
+                crate::commands::id(&self.task_id)?,
+                crate::commands::id(&self.workflow_id)?,
+            )
             .await?;
 
         Ok(format!(

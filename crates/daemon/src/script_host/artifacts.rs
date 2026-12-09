@@ -9,10 +9,10 @@
 
 use rhai::{Array, Dynamic, Map, Module};
 use vertebrae_core::models::{Artifact, GetArtifactByLogicalNameInput};
-use vertebrae_core::{ServiceResult, VertebraeServices};
+use vertebrae_core::{ServiceResult, TaskId, VertebraeServices};
 
 use super::tasks::scoped_task;
-use super::{read, set_host_fn, set_host_fn2, string_argument, timestamp, uuid_text};
+use super::{id_text, read, set_host_fn, set_host_fn2, string_argument, timestamp};
 use crate::script_worker::{HostContext, HostError, json_to_rhai};
 
 pub(super) const NAMESPACE: &str = "vtb::artifacts";
@@ -29,7 +29,7 @@ pub(super) fn module(host: &HostContext) -> Module {
 
 enum Subject {
     Project,
-    Task(String),
+    Task(TaskId),
 }
 
 impl Subject {
@@ -38,16 +38,16 @@ impl Subject {
         if text == "project" {
             return Ok(Self::Project);
         }
-        uuid_text(text, "Artifact subject")
+        id_text(text, "Artifact subject")
             .map(Self::Task)
             .map_err(|error| HostError::invalid(format!("{} or \"project\"", error.message)))
     }
 
     /// The attachment target Sacrum knows this subject by.
-    fn target<'a>(&'a self, project: &'a str) -> (&'static str, &'a str) {
+    fn target(&self, project: &str) -> (&'static str, String) {
         match self {
-            Self::Project => ("project", project),
-            Self::Task(id) => ("task", id),
+            Self::Project => ("project", project.to_owned()),
+            Self::Task(id) => ("task", id.to_string()),
         }
     }
 }
@@ -74,10 +74,10 @@ fn list(host: &HostContext, subject: Dynamic) -> Result<Dynamic, HostError> {
         match &subject {
             Subject::Project => Ok(Some(services.artifacts().list_artifacts().await?)),
             Subject::Task(id) => {
-                if scoped_task(services, project, id).await?.is_none() {
+                if scoped_task(services, project, *id).await?.is_none() {
                     return Ok(None);
                 }
-                Ok(Some(services.artifacts().list_task_artifacts(id).await?))
+                Ok(Some(services.artifacts().list_task_artifacts(*id).await?))
             }
         }
     })?;
@@ -184,7 +184,7 @@ pub(super) fn artifact_info(artifact: &Artifact) -> Result<Dynamic, HostError> {
         None => Dynamic::UNIT,
     };
     let mut map = Map::new();
-    map.insert("id".into(), artifact.id.clone().into());
+    map.insert("id".into(), artifact.id.to_string().into());
     map.insert("filename".into(), artifact.filename.clone().into());
     map.insert(
         "logical_name".into(),

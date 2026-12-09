@@ -9,6 +9,7 @@ use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::models::{
     Artifact, CreateArtifactInput, GetArtifactByLogicalNameInput, UpdateArtifactInput,
 };
+use vertebrae_core::{ArtifactId, ProjectId, TaskId};
 
 pub struct SacrumArtifactService {
     client: GraphqlClient,
@@ -33,20 +34,17 @@ impl SacrumArtifactService {
             .map(|_| id.to_owned())
             .map_err(|e| ServiceError::InvalidInput(format!("invalid {field}: {e}")))
     }
-    fn active_project_id(&self) -> ServiceResult<String> {
-        Self::id(self.client.project_id(), "active project id")
+    fn active_project_id(&self) -> ServiceResult<ProjectId> {
+        self.client
+            .project_id()
+            .parse()
+            .map_err(|e| ServiceError::InvalidInput(format!("invalid active project id: {e}")))
     }
-    /// Validate the artifact's identifiers and fill the project the
-    /// operation was scoped to when Sacrum omits it.
-    fn map(mut artifact: Artifact, known_project_id: Option<&str>) -> ServiceResult<Artifact> {
-        Self::id(&artifact.id, "artifact id")?;
+    fn map(mut artifact: Artifact, known_project_id: Option<ProjectId>) -> Artifact {
         if artifact.project_id.is_none() {
-            artifact.project_id = known_project_id.map(ToOwned::to_owned);
+            artifact.project_id = known_project_id;
         }
-        if let Some(project_id) = &artifact.project_id {
-            Self::id(project_id, "artifact project id")?;
-        }
-        Ok(artifact)
+        artifact
     }
 
     fn artifact_mutation(
@@ -143,7 +141,7 @@ impl ArtifactService for SacrumArtifactService {
             .execute(&query, variables, "createArtifact")
             .await
             .map_err(ServiceError::from)?;
-        Self::map(response, Some(self.client.project_id()))
+        Ok(Self::map(response, Some(self.active_project_id()?)))
     }
     async fn list_artifacts(&self) -> ServiceResult<Vec<Artifact>> {
         let query = with_fragments(artifacts::LIST_ARTIFACTS, &[artifacts::ARTIFACT_FIELDS]);
@@ -156,15 +154,14 @@ impl ArtifactService for SacrumArtifactService {
             .execute(&query, variables, "project")
             .await
             .map_err(ServiceError::from)?;
-        project
+        Ok(project
             .artifacts
             .into_iter()
-            .map(|response| Self::map(response, Some(self.client.project_id())))
-            .collect()
+            .map(|response| Self::map(response, Some(project_id)))
+            .collect())
     }
 
-    async fn list_task_artifacts(&self, task_id: &str) -> ServiceResult<Vec<Artifact>> {
-        let task_id = Self::id(task_id, "task id")?;
+    async fn list_task_artifacts(&self, task_id: TaskId) -> ServiceResult<Vec<Artifact>> {
         let query = with_fragments(
             artifacts::LIST_TASK_ARTIFACTS,
             &[artifacts::ARTIFACT_FIELDS],
@@ -181,22 +178,24 @@ impl ArtifactService for SacrumArtifactService {
             .await
             .map_err(ServiceError::from)?;
 
-        task.artifacts
+        let project_id = self.active_project_id()?;
+        Ok(task
+            .artifacts
             .into_iter()
-            .map(|response| Self::map(response, Some(self.client.project_id())))
-            .collect()
+            .map(|response| Self::map(response, Some(project_id)))
+            .collect())
     }
-    async fn get_artifact(&self, id: &str) -> ServiceResult<Artifact> {
+    async fn get_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact> {
         let response: Artifact = self
             .client
             .execute(
                 &with_fragments(artifacts::GET_ARTIFACT, &[artifacts::ARTIFACT_FIELDS]),
-                json!({"id": Self::id(id, "artifact id")?}),
+                json!({"id": id}),
                 "artifact",
             )
             .await
             .map_err(ServiceError::from)?;
-        Self::map(response, None)
+        Ok(Self::map(response, None))
     }
     async fn get_artifact_by_logical_name(
         &self,
@@ -224,11 +223,11 @@ impl ArtifactService for SacrumArtifactService {
             )
             .await
             .map_err(ServiceError::from)?;
-        Self::map(response, Some(self.client.project_id()))
+        Ok(Self::map(response, Some(self.active_project_id()?)))
     }
     async fn update_artifact(
         &self,
-        id: &str,
+        id: ArtifactId,
         input: UpdateArtifactInput,
     ) -> ServiceResult<Artifact> {
         input
@@ -247,7 +246,7 @@ impl ArtifactService for SacrumArtifactService {
         let (operation, variables) = Self::artifact_mutation(
             "UpdateArtifact",
             "updateArtifact",
-            vec![("id", "Uuid4!", json!(Self::id(id, "artifact id")?))],
+            vec![("id", "Uuid4!", json!(id))],
             vec![
                 ("filename", "String", input.filename.map(Value::String)),
                 ("body", "String", input.body.map(Value::String)),
@@ -278,19 +277,19 @@ impl ArtifactService for SacrumArtifactService {
             )
             .await
             .map_err(ServiceError::from)?;
-        Self::map(response, None)
+        Ok(Self::map(response, None))
     }
-    async fn delete_artifact(&self, id: &str) -> ServiceResult<Artifact> {
+    async fn delete_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact> {
         let response: Artifact = self
             .client
             .execute(
                 &with_fragments(artifacts::DELETE_ARTIFACT, &[artifacts::ARTIFACT_FIELDS]),
-                json!({"id": Self::id(id, "artifact id")?}),
+                json!({"id": id}),
                 "deleteArtifact",
             )
             .await
             .map_err(ServiceError::from)?;
-        Self::map(response, None)
+        Ok(Self::map(response, None))
     }
 }
 
@@ -398,9 +397,9 @@ mod tests {
             )
             .await
             .unwrap();
-        assert_eq!(artifact.id, ARTIFACT_ID);
+        assert_eq!(artifact.id.to_string(), ARTIFACT_ID);
         assert_eq!(artifact.logical_name.as_deref(), Some("conversation"));
-        assert_eq!(artifact.project_id.as_deref(), Some(PROJECT_ID));
+        assert_eq!(artifact.project_id, Some(PROJECT_ID.parse().unwrap()));
         server.verify().await;
     }
 
@@ -464,7 +463,7 @@ mod tests {
         let artifacts = service(&server).list_artifacts().await.unwrap();
         assert_eq!(artifacts.len(), 1);
         assert_eq!(artifacts[0].filename, "notes.md");
-        assert_eq!(artifacts[0].project_id.as_deref(), Some(PROJECT_ID));
+        assert_eq!(artifacts[0].project_id, Some(PROJECT_ID.parse().unwrap()));
     }
 
     #[tokio::test]
@@ -499,7 +498,9 @@ mod tests {
                 .await;
             let service = service(&server);
             let artifacts = if task_scope {
-                service.list_task_artifacts(ARTIFACT_ID).await
+                service
+                    .list_task_artifacts(ARTIFACT_ID.parse().unwrap())
+                    .await
             } else {
                 service.list_artifacts().await
             }
@@ -511,7 +512,10 @@ mod tests {
                 artifacts[1_000].logical_name.as_deref(),
                 Some("conversation")
             );
-            assert_eq!(artifacts[1_000].project_id.as_deref(), Some(PROJECT_ID));
+            assert_eq!(
+                artifacts[1_000].project_id,
+                Some(PROJECT_ID.parse().unwrap())
+            );
             server.verify().await;
         }
     }
@@ -535,14 +539,14 @@ mod tests {
             .await;
 
         let artifacts = service(&server)
-            .list_task_artifacts(ARTIFACT_ID)
+            .list_task_artifacts(ARTIFACT_ID.parse().unwrap())
             .await
             .unwrap();
 
         assert_eq!(artifacts.len(), 1);
         assert_eq!(artifacts[0].filename, "notes.md");
         assert_eq!(artifacts[0].logical_name.as_deref(), Some("conversation"));
-        assert_eq!(artifacts[0].project_id.as_deref(), Some(PROJECT_ID));
+        assert_eq!(artifacts[0].project_id, Some(PROJECT_ID.parse().unwrap()));
         server.verify().await;
     }
 
@@ -558,7 +562,10 @@ mod tests {
             .mount(&server)
             .await;
 
-        let artifact = service(&server).get_artifact(ARTIFACT_ID).await.unwrap();
+        let artifact = service(&server)
+            .get_artifact(ARTIFACT_ID.parse().unwrap())
+            .await
+            .unwrap();
         assert!(artifact.project_id.is_none());
         assert!(artifact.logical_name.is_none());
         assert!(artifact.metadata.is_none());
@@ -588,7 +595,7 @@ mod tests {
             ))
             .await
             .unwrap();
-        assert_eq!(artifact.project_id.as_deref(), Some(PROJECT_ID));
+        assert_eq!(artifact.project_id, Some(PROJECT_ID.parse().unwrap()));
         assert_eq!(
             artifact.metadata.unwrap().extensions["provider"],
             serde_json::json!("codex")
@@ -618,7 +625,7 @@ mod tests {
 
         let artifact = service(&server)
             .update_artifact(
-                ARTIFACT_ID,
+                ARTIFACT_ID.parse().unwrap(),
                 UpdateArtifactInput::new()
                     .with_logical_name("conversation")
                     .with_metadata(
@@ -651,7 +658,7 @@ mod tests {
 
         service(&server)
             .update_artifact(
-                ARTIFACT_ID,
+                ARTIFACT_ID.parse().unwrap(),
                 UpdateArtifactInput::new().with_filename("renamed.md"),
             )
             .await
@@ -670,7 +677,9 @@ mod tests {
             .mount(&server)
             .await;
 
-        let result = service(&server).get_artifact(ARTIFACT_ID).await;
+        let result = service(&server)
+            .get_artifact(ARTIFACT_ID.parse().unwrap())
+            .await;
         assert!(
             matches!(result, Err(ServiceError::InvalidInput(message)) if message.contains("validation failed"))
         );

@@ -4,6 +4,7 @@
 //! by toggling it back to done=false, done_at=null.
 
 use super::mock::mock_services;
+use crate::mock::id as tid;
 use vertebrae_cli::commands::*;
 use vertebrae_core::SectionType;
 
@@ -55,7 +56,7 @@ async fn test_uncheck_item_unchecks_checked_item() {
     let task_id = create_task_with_checked_items(&services, "Task with items", 3, &[1]).await;
 
     // Verify item 1 is checked
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -76,7 +77,7 @@ async fn test_uncheck_item_unchecks_checked_item() {
     assert_eq!(result.item_content, "Item 1");
 
     // Verify item 1 is now unchecked
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -93,7 +94,7 @@ async fn test_uncheck_item_with_multiple_checked_items() {
     let task_id = create_task_with_checked_items(&services, "Multi-item task", 5, &[1, 3, 5]).await;
 
     // Verify items 1, 3, 5 are checked
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -113,7 +114,7 @@ async fn test_uncheck_item_with_multiple_checked_items() {
     assert_eq!(result.item_content, "Item 3");
 
     // Verify item 3 is unchecked, others remain unchanged
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -250,7 +251,7 @@ async fn test_uncheck_all_checked_items_sequentially() {
         create_task_with_checked_items(&services, "Sequential task", 4, &[1, 2, 3, 4]).await;
 
     // Verify all items are checked
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -272,7 +273,7 @@ async fn test_uncheck_all_checked_items_sequentially() {
     }
 
     // Verify all items are unchecked
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -349,7 +350,7 @@ async fn test_uncheck_item_with_mixed_section_types() {
     assert_eq!(result.item_content, "Item 1");
 
     // Verify item 1 is unchecked and item 2 is still checked
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -375,7 +376,7 @@ async fn test_uncheck_item_check_then_uncheck_then_recheck() {
     uncheck.execute(&services).await.unwrap();
 
     // Verify it's unchecked
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -405,7 +406,7 @@ async fn test_uncheck_item_check_then_uncheck_then_recheck() {
     recheck.execute(&services).await.unwrap();
 
     // Verify it's checked again
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()

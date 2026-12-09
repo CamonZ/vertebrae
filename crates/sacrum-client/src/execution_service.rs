@@ -21,6 +21,7 @@ use crate::queries::executions::{
     STOP_ORCHESTRATOR, STOP_RUN, SUBMIT_HUMAN_INPUT_DRAFT, TASK_RUN, TASK_RUN_FIELDS,
     TASK_RUN_HISTORY, TASK_RUN_TRACE, TASK_RUN_TRACE_FIELDS, TASK_RUNS, UPDATE_EXECUTION,
 };
+use vertebrae_core::{SessionLogId, StepExecutionId, TaskId, TaskRunId};
 
 fn uuid_arg(id: &str, field: &str) -> ServiceResult<String> {
     uuid::Uuid::parse_str(id)
@@ -42,7 +43,7 @@ impl SacrumExecutionService {
 
 #[async_trait]
 impl ExecutionService for SacrumExecutionService {
-    async fn get_execution(&self, id: &str) -> ServiceResult<Option<StepExecution>> {
+    async fn get_execution(&self, id: StepExecutionId) -> ServiceResult<Option<StepExecution>> {
         let query = with_fragments(GET_EXECUTION, &[EXECUTION_FIELDS]);
         let variables = json!({ "id": id });
 
@@ -54,7 +55,7 @@ impl ExecutionService for SacrumExecutionService {
         Ok(Some(execution))
     }
 
-    async fn list_executions_for_task(&self, task_id: &str) -> ServiceResult<Vec<StepExecution>> {
+    async fn list_executions_for_task(&self, task_id: TaskId) -> ServiceResult<Vec<StepExecution>> {
         let query = with_fragments(LIST_EXECUTIONS, &[EXECUTION_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
@@ -66,7 +67,7 @@ impl ExecutionService for SacrumExecutionService {
 
     async fn get_latest_execution_for_task(
         &self,
-        task_id: &str,
+        task_id: TaskId,
     ) -> ServiceResult<Option<StepExecution>> {
         let executions = self.list_executions_for_task(task_id).await?;
         Ok(executions.into_iter().last())
@@ -74,7 +75,7 @@ impl ExecutionService for SacrumExecutionService {
 
     async fn update_execution(
         &self,
-        execution_id: &str,
+        execution_id: StepExecutionId,
         output: Option<String>,
         transition_result: Option<String>,
     ) -> ServiceResult<()> {
@@ -93,7 +94,7 @@ impl ExecutionService for SacrumExecutionService {
 
     async fn update_execution_status(
         &self,
-        execution_id: &str,
+        execution_id: StepExecutionId,
         params: vertebrae_core::execution_service::UpdateExecutionStatusParams,
     ) -> ServiceResult<()> {
         let mut variables = json!({
@@ -130,7 +131,7 @@ impl ExecutionService for SacrumExecutionService {
 
         #[derive(serde::Deserialize)]
         struct StatusAcknowledgment {
-            id: String,
+            id: StepExecutionId,
             status: ExecutionStatus,
         }
         let ack: StatusAcknowledgment = self
@@ -151,7 +152,7 @@ impl ExecutionService for SacrumExecutionService {
         Ok(())
     }
 
-    async fn add_log(&self, log: SessionLog) -> ServiceResult<String> {
+    async fn add_log(&self, log: SessionLog) -> ServiceResult<SessionLogId> {
         let variables = json!({
             "step_execution_id": log.step_execution_id,
             "content": log.content,
@@ -159,7 +160,7 @@ impl ExecutionService for SacrumExecutionService {
             "logicalKey": log.logical_key,
         });
 
-        let result: IdOnly = self
+        let result: IdOnly<SessionLogId> = self
             .client
             .execute(CREATE_LOG, variables, "create_session_log")
             .await?;
@@ -167,7 +168,10 @@ impl ExecutionService for SacrumExecutionService {
         Ok(result.id)
     }
 
-    async fn list_logs_for_execution(&self, execution_id: &str) -> ServiceResult<Vec<SessionLog>> {
+    async fn list_logs_for_execution(
+        &self,
+        execution_id: StepExecutionId,
+    ) -> ServiceResult<Vec<SessionLog>> {
         let variables = json!({ "step_execution_id": execution_id });
 
         Ok(self
@@ -176,7 +180,7 @@ impl ExecutionService for SacrumExecutionService {
             .await?)
     }
 
-    async fn orchestrate_task(&self, task_id: &str) -> ServiceResult<()> {
+    async fn orchestrate_task(&self, task_id: TaskId) -> ServiceResult<()> {
         let variables = json!({
             "task_id": task_id,
         });
@@ -189,7 +193,7 @@ impl ExecutionService for SacrumExecutionService {
         Ok(())
     }
 
-    async fn stop_orchestrator(&self, task_id: &str) -> ServiceResult<()> {
+    async fn stop_orchestrator(&self, task_id: TaskId) -> ServiceResult<()> {
         let variables = json!({
             "task_id": task_id,
         });
@@ -202,14 +206,14 @@ impl ExecutionService for SacrumExecutionService {
         Ok(())
     }
 
-    async fn active_run(&self, task_id: &str) -> ServiceResult<Option<TaskRun>> {
+    async fn active_run(&self, task_id: TaskId) -> ServiceResult<Option<TaskRun>> {
         let query = with_fragments(ACTIVE_RUN, &[TASK_RUN_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
         Ok(self.client.execute(&query, variables, "active_run").await?)
     }
 
-    async fn task_runs(&self, task_id: &str) -> ServiceResult<Vec<TaskRun>> {
+    async fn task_runs(&self, task_id: TaskId) -> ServiceResult<Vec<TaskRun>> {
         let query = with_fragments(TASK_RUNS, &[TASK_RUN_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
@@ -244,10 +248,7 @@ impl ExecutionService for SacrumExecutionService {
                         .to_rfc3339_opts(chrono::SecondsFormat::Micros, true)
                 ),
             );
-            variables.insert(
-                "after_id".into(),
-                json!(uuid_arg(&cursor.id, "run history cursor id")?),
-            );
+            variables.insert("after_id".into(), json!(cursor.id));
         }
         if let Some(limit) = query.limit {
             variables.insert("limit".into(), json!(limit));
@@ -266,14 +267,14 @@ impl ExecutionService for SacrumExecutionService {
             .await?)
     }
 
-    async fn task_run(&self, task_run_id: &str) -> ServiceResult<Option<TaskRun>> {
+    async fn task_run(&self, task_run_id: TaskRunId) -> ServiceResult<Option<TaskRun>> {
         let query = with_fragments(TASK_RUN, &[TASK_RUN_FIELDS]);
         let variables = json!({ "id": task_run_id });
 
         Ok(self.client.execute(&query, variables, "task_run").await?)
     }
 
-    async fn task_run_trace(&self, root_task_run_id: &str) -> ServiceResult<TaskRunTrace> {
+    async fn task_run_trace(&self, root_task_run_id: TaskRunId) -> ServiceResult<TaskRunTrace> {
         let query = with_fragments(
             TASK_RUN_TRACE,
             &[
@@ -293,7 +294,7 @@ impl ExecutionService for SacrumExecutionService {
 
     async fn run_workflow(
         &self,
-        task_id: &str,
+        task_id: TaskId,
         max_concurrency: Option<i32>,
     ) -> ServiceResult<TaskRun> {
         let query = with_fragments(RUN_WORKFLOW, &[TASK_RUN_FIELDS]);
@@ -326,7 +327,10 @@ impl ExecutionService for SacrumExecutionService {
             .await?)
     }
 
-    async fn human_input_draft(&self, execution_id: &str) -> ServiceResult<HumanInputDraft> {
+    async fn human_input_draft(
+        &self,
+        execution_id: StepExecutionId,
+    ) -> ServiceResult<HumanInputDraft> {
         let variables = json!({ "execution_id": execution_id });
         Ok(self
             .client
@@ -336,7 +340,7 @@ impl ExecutionService for SacrumExecutionService {
 
     async fn set_human_input_draft(
         &self,
-        execution_id: &str,
+        execution_id: StepExecutionId,
         values: serde_json::Map<String, serde_json::Value>,
     ) -> ServiceResult<HumanInputDraft> {
         // The Json scalar parses its input from a string.
@@ -349,7 +353,10 @@ impl ExecutionService for SacrumExecutionService {
             .await?)
     }
 
-    async fn submit_human_input_draft(&self, execution_id: &str) -> ServiceResult<HumanInputDraft> {
+    async fn submit_human_input_draft(
+        &self,
+        execution_id: StepExecutionId,
+    ) -> ServiceResult<HumanInputDraft> {
         let variables = json!({ "execution_id": execution_id });
         Ok(self
             .client
@@ -366,12 +373,13 @@ impl ExecutionService for SacrumExecutionService {
 mod tests {
     use super::*;
     use vertebrae_core::models::{Level, StepConfig, TaskRunStatus};
+    use vertebrae_core::{Id, fixture_id as fid};
 
     fn create_test_client() -> GraphqlClient {
         GraphqlClient::new(crate::config::SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "token".to_string(),
-            "test-project".to_string(),
+            fid("test-project"),
         ))
     }
 
@@ -384,10 +392,10 @@ mod tests {
     #[test]
     fn test_decode_execution_conversion() {
         let response = json!({
-            "id": "exec-1",
-            "task_id": "task-1",
-            "task_run_id": "run-1",
-            "workflow_id": "wf-1",
+            "id": fid("exec-1"),
+            "task_id": fid("task-1"),
+            "task_run_id": fid("run-1"),
+            "workflow_id": fid("wf-1"),
             "step_name": "review",
             "step_type": "human_input",
             "status": "completed",
@@ -407,10 +415,10 @@ mod tests {
 
         let execution: StepExecution = serde_json::from_value(response).unwrap();
 
-        assert_eq!(execution.id, Some("exec-1".to_string()));
-        assert_eq!(execution.task_id, "task-1");
-        assert_eq!(execution.task_run_id.as_deref(), Some("run-1"));
-        assert_eq!(execution.workflow_id, "wf-1");
+        assert_eq!(execution.id, Some(Id::fixture("exec-1")));
+        assert_eq!(execution.task_id, Id::fixture("task-1"));
+        assert_eq!(execution.task_run_id, Some(Id::fixture("run-1")));
+        assert_eq!(execution.workflow_id, Id::fixture("wf-1"));
         assert_eq!(execution.step_name, "review");
         assert_eq!(execution.step_type.as_deref(), Some("human_input"));
         assert_eq!(execution.status, ExecutionStatus::Completed);
@@ -429,10 +437,10 @@ mod tests {
     #[test]
     fn test_decode_execution_in_progress() {
         let response = json!({
-            "id": "exec-2",
+            "id": fid("exec-2"),
             "inserted_at": "2024-01-01T00:00:00Z",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "task_id": fid("task-1"),
+            "workflow_id": fid("wf-1"),
             "step_name": "review",
             "status": "in_progress",
         });
@@ -448,10 +456,10 @@ mod tests {
     #[test]
     fn test_decode_execution_uses_session_token_rollups() {
         let response = json!({
-            "id": "exec-3",
+            "id": fid("exec-3"),
             "inserted_at": "2024-01-01T00:00:00Z",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "task_id": fid("task-1"),
+            "workflow_id": fid("wf-1"),
             "step_name": "implement",
             "status": "completed",
             "session_input_tokens": 1200,
@@ -475,10 +483,10 @@ mod tests {
         // Even with no input/output, a present cache-read figure builds a
         // TokenUsage so the GUI can surface cache hits.
         let response = json!({
-            "id": "exec-cache",
+            "id": fid("exec-cache"),
             "inserted_at": "2024-01-01T00:00:00Z",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "task_id": fid("task-1"),
+            "workflow_id": fid("wf-1"),
             "step_name": "implement",
             "status": "completed",
             "context_window_cache_read_input_tokens": 4096,
@@ -492,8 +500,8 @@ mod tests {
     #[test]
     fn test_decode_session_log() {
         let response = json!({
-            "id": "log-1",
-            "step_execution_id": "exec-1",
+            "id": fid("log-1"),
+            "step_execution_id": fid("exec-1"),
             "content": "Log content",
             "format": "openai",
             "logical_key": "rate_limit:sess-1",
@@ -503,8 +511,8 @@ mod tests {
 
         let log: SessionLog = serde_json::from_value(response).unwrap();
 
-        assert_eq!(log.id, Some("log-1".to_string()));
-        assert_eq!(log.step_execution_id, "exec-1");
+        assert_eq!(log.id, Some(Id::fixture("log-1")));
+        assert_eq!(log.step_execution_id, Id::fixture("exec-1"));
         assert_eq!(log.content, "Log content");
         assert_eq!(log.format.as_deref(), Some("openai"));
         assert_eq!(log.logical_key.as_deref(), Some("rate_limit:sess-1"));
@@ -523,7 +531,7 @@ mod tests {
     fn test_execution_variables_maps_token_usage() {
         use vertebrae_core::models::TokenUsage;
 
-        let execution = StepExecution::new("task-1", "wf-1", "review")
+        let execution = StepExecution::new(Id::fixture("task-1"), Id::fixture("wf-1"), "review")
             .with_token_usage(TokenUsage::new(1000, 500))
             .with_model_used("claude-opus")
             .with_cost_usd(0.05)
@@ -542,7 +550,7 @@ mod tests {
 
     #[test]
     fn test_execution_without_token_usage() {
-        let execution = StepExecution::new("task-1", "wf-1", "review");
+        let execution = StepExecution::new(Id::fixture("task-1"), Id::fixture("wf-1"), "review");
 
         assert!(execution.token_usage.is_none());
         assert!(execution.model_used.is_none());
@@ -562,7 +570,7 @@ mod tests {
         let client = GraphqlClient::new(crate::config::SacrumConfig::new(
             server_url.to_string(),
             "test-token".to_string(),
-            "test-proj".to_string(),
+            fid("test-proj"),
         ));
         SacrumExecutionService::new(client)
     }
@@ -570,7 +578,7 @@ mod tests {
     #[tokio::test]
     async fn execute_execution_read_preserves_resolved_config_and_json_output() {
         let server = MockServer::start().await;
-        let context = json!({"task":{"id":"task1"},"execution":{"previous_output":{"name": "example", "quantity": 3, "unit_price": 12, "nested": [true, null, "quotes\"\n\\ {{ untouched }}"]}},"inputs":{},"steps":{},"workflow":{},"artifacts":{}});
+        let context = json!({"task":{"id":fid("task1")},"execution":{"previous_output":{"name": "example", "quantity": 3, "unit_price": 12, "nested": [true, null, "quotes\"\n\\ {{ untouched }}"]}},"inputs":{},"steps":{},"workflow":{},"artifacts":{}});
         let config = json!({
             "version": 1,
             "script": "#{ name: execution.previous_output.name, total: execution.previous_output.quantity * execution.previous_output.unit_price }",
@@ -582,8 +590,8 @@ mod tests {
             .and(path("/graphql"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {"step_execution": {
-                    "id": "exec-transform", "task_id": "task-1", "task_run_id": "run-1",
-                    "workflow_id": "wf-1", "step_name": "transform", "step_type": "execute",
+                    "id": fid("exec-transform"), "task_id": fid("task-1"), "task_run_id": fid("run-1"),
+                    "workflow_id": fid("wf-1"), "step_name": "transform", "step_type": "execute",
                     "status": "completed", "config": config, "output": output, "context":{"audit":"separate"},
                     "inserted_at": "2024-01-01T00:00:00Z"
                 }}
@@ -592,12 +600,12 @@ mod tests {
             .await;
         let service = create_wiremock_service(&server.uri());
         let execution = service
-            .get_execution("exec-transform")
+            .get_execution(Id::fixture("exec-transform"))
             .await
             .unwrap()
             .unwrap();
         assert_eq!(execution.step_type.as_deref(), Some("execute"));
-        assert_eq!(execution.task_run_id.as_deref(), Some("run-1"));
+        assert_eq!(execution.task_run_id, Some(Id::fixture("run-1")));
         assert_eq!(execution.status, ExecutionStatus::Completed);
         assert_eq!(execution.execute().unwrap().context, Some(context));
         assert_eq!(
@@ -633,13 +641,13 @@ mod tests {
                     "hidden_completed_count": 4,
                     "entries": [{
                         "task_run": {
-                            "id": "run-1", "task_id": "task-1", "project_id": "proj-1",
+                            "id": fid("run-1"), "task_id": fid("task-1"), "project_id": fid("proj-1"),
                             "status": "executing",
                             "updated_at": "2026-11-15T06:00:00.123456Z"
                         },
                         "task": {
-                            "id": "task-1", "title": "Ship", "level": "ticket",
-                            "parent_id": "epic-1", "workflow_id": "wf-1",
+                            "id": fid("task-1"), "title": "Ship", "level": "ticket",
+                            "parent_id": fid("epic-1"), "workflow_id": fid("wf-1"),
                             "workflow_name": "Delivery", "completed_at": null
                         }
                     }]
@@ -661,7 +669,7 @@ mod tests {
             .task_run_history(TaskRunHistoryQuery {
                 after: Some(vertebrae_core::TaskRunHistoryCursor {
                     updated_at: cursor_at,
-                    id: "22222222-2222-4222-8222-222222222222".to_string(),
+                    id: Id::fixture("22222222-2222-4222-8222-222222222222"),
                 }),
                 limit: Some(25),
                 include_completed: true,
@@ -675,7 +683,7 @@ mod tests {
         assert_eq!(page.entries[0].task_run.status, TaskRunStatus::Executing);
         assert_eq!(page.entries[0].task_run.user_id, None);
         assert_eq!(page.entries[0].task.level, Level::Ticket);
-        assert_eq!(page.entries[0].task.parent_id.as_deref(), Some("epic-1"));
+        assert_eq!(page.entries[0].task.parent_id, Some(Id::fixture("epic-1")));
         assert_eq!(
             page.entries[0].task.workflow_name.as_deref(),
             Some("Delivery")
@@ -759,9 +767,9 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "step_execution": {
-                        "id": "exec-1",
-                        "task_id": "task-1",
-                        "workflow_id": "wf-1",
+                        "id": fid("exec-1"),
+                        "task_id": fid("task-1"),
+                        "workflow_id": fid("wf-1"),
                         "step_name": "review",
                         "status": "completed",
                         "context": "ctx",
@@ -784,11 +792,11 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.get_execution("exec-1").await.unwrap();
+        let result = service.get_execution(Id::fixture("exec-1")).await.unwrap();
 
         let exec = result.unwrap();
-        assert_eq!(exec.id, Some("exec-1".to_string()));
-        assert_eq!(exec.task_id, "task-1");
+        assert_eq!(exec.id, Some(Id::fixture("exec-1")));
+        assert_eq!(exec.task_id, Id::fixture("task-1"));
         assert_eq!(exec.status, ExecutionStatus::Completed);
         assert_eq!(exec.model_used.as_deref(), Some("claude-opus"));
         assert_eq!(exec.prompt(), Some("rendered prompt"));
@@ -797,10 +805,10 @@ mod tests {
     #[test]
     fn test_decode_execution_decodes_rendered_human_input_config() {
         let response = json!({
-            "id": "exec-gate",
+            "id": fid("exec-gate"),
             "inserted_at": "2024-01-01T00:00:00Z",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "task_id": fid("task-1"),
+            "workflow_id": fid("wf-1"),
             "step_name": "approve",
             "step_type": "human_input",
             "status": "waiting",
@@ -813,7 +821,7 @@ mod tests {
                 "draftable": true
             },
             "draft": {
-                "execution_id": "exec-gate",
+                "execution_id": fid("exec-gate"),
                 "values": {"approved": "yes"},
                 "missing": [],
                 "invalid": [{"path": "/approved", "message": "Type mismatch."}],
@@ -868,7 +876,8 @@ mod tests {
             .mount(&server)
             .await;
         let service = create_wiremock_service(&server.uri());
-        let execution_id = "11111111-1111-4111-8111-111111111111";
+        let execution_id: vertebrae_core::StepExecutionId =
+            "11111111-1111-4111-8111-111111111111".parse().unwrap();
 
         let mut values = serde_json::Map::new();
         values.insert("approved".to_string(), json!(true));
@@ -916,10 +925,10 @@ mod tests {
     #[test]
     fn test_decode_execution_decodes_structured_inference_config() {
         let response = json!({
-            "id": "exec-si",
+            "id": fid("exec-si"),
             "inserted_at": "2024-01-01T00:00:00Z",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "task_id": fid("task-1"),
+            "workflow_id": fid("wf-1"),
             "step_name": "classify",
             "step_type": "structured_inference",
             "status": "completed",
@@ -942,10 +951,10 @@ mod tests {
         assert_eq!(execution.prompt(), None);
 
         let malformed = json!({
-            "id": "exec-bad",
+            "id": fid("exec-bad"),
             "inserted_at": "2024-01-01T00:00:00Z",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "task_id": fid("task-1"),
+            "workflow_id": fid("wf-1"),
             "step_name": "classify",
             "step_type": "structured_inference",
             "status": "completed",
@@ -953,9 +962,10 @@ mod tests {
         });
         let error = serde_json::from_value::<StepExecution>(malformed).unwrap_err();
         assert!(
-            error
-                .to_string()
-                .contains("Invalid structured_inference config for step execution exec-bad"),
+            error.to_string().contains(&format!(
+                "Invalid structured_inference config for step execution {}",
+                fid("exec-bad")
+            )),
             "{error}"
         );
     }
@@ -969,10 +979,10 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "run_workflow": {
-                        "id": "run-1",
-                        "task_id": "task-1",
-                        "project_id": "project-1",
-                        "user_id": "user-1",
+                        "id": fid("run-1"),
+                        "task_id": fid("task-1"),
+                        "project_id": fid("project-1"),
+                        "user_id": fid("user-1"),
                         "max_concurrency": 3,
                         "status": "queued"
                     }
@@ -982,13 +992,16 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let run = service.run_workflow("task-1", Some(3)).await.unwrap();
+        let run = service
+            .run_workflow(Id::fixture("task-1"), Some(3))
+            .await
+            .unwrap();
         assert_eq!(run.max_concurrency, Some(3));
 
         let requests = server.received_requests().await.unwrap();
         assert_eq!(requests.len(), 1);
         let request: serde_json::Value = serde_json::from_slice(&requests[0].body).unwrap();
-        assert_eq!(request["variables"]["task_id"], "task-1");
+        assert_eq!(request["variables"]["task_id"], fid("task-1"));
         assert_eq!(request["variables"]["max_concurrency"], 3);
         assert!(
             request["query"]
@@ -997,7 +1010,10 @@ mod tests {
                 .contains("max_concurrency")
         );
 
-        let _run = service.run_workflow("task-1", None).await.unwrap();
+        let _run = service
+            .run_workflow(Id::fixture("task-1"), None)
+            .await
+            .unwrap();
         let requests = server.received_requests().await.unwrap();
         let omitted_request: serde_json::Value = serde_json::from_slice(&requests[1].body).unwrap();
         assert!(omitted_request["variables"]["max_concurrency"].is_null());
@@ -1013,18 +1029,18 @@ mod tests {
                 "data": {
                     "step_executions": [
                         {
-                            "id": "exec-1",
-                            "task_id": "task-1",
-                            "workflow_id": "wf-1",
+                            "id": fid("exec-1"),
+                            "task_id": fid("task-1"),
+                            "workflow_id": fid("wf-1"),
                             "step_name": "backlog",
                             "status": "completed",
                             "inserted_at": "2024-01-01T00:00:00Z",
                             "updated_at": "2024-01-01T00:01:00Z"
                         },
                         {
-                            "id": "exec-2",
-                            "task_id": "task-1",
-                            "workflow_id": "wf-1",
+                            "id": fid("exec-2"),
+                            "task_id": fid("task-1"),
+                            "workflow_id": fid("wf-1"),
                             "step_name": "review",
                             "status": "in_progress",
                             "inserted_at": "2024-01-01T01:00:00Z",
@@ -1037,7 +1053,10 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.list_executions_for_task("task-1").await.unwrap();
+        let result = service
+            .list_executions_for_task(Id::fixture("task-1"))
+            .await
+            .unwrap();
 
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].step_name, "backlog");
@@ -1053,7 +1072,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "update_step_execution": {
-                        "id": "exec-1"
+                        "id": fid("exec-1")
                     }
                 }
             })))
@@ -1063,7 +1082,7 @@ mod tests {
         let service = create_wiremock_service(&server.uri());
         let result = service
             .update_execution(
-                "exec-1",
+                Id::fixture("exec-1"),
                 Some("updated output".to_string()),
                 Some("advance".to_string()),
             )
@@ -1081,7 +1100,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "update_step_execution": {
-                        "id": "exec-2"
+                        "id": fid("exec-2")
                     }
                 }
             })))
@@ -1090,7 +1109,7 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let result = service
-            .update_execution("exec-2", Some("just output".to_string()), None)
+            .update_execution(Id::fixture("exec-2"), Some("just output".to_string()), None)
             .await;
 
         assert!(result.is_ok());
@@ -1110,7 +1129,9 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.update_execution("nonexistent", None, None).await;
+        let result = service
+            .update_execution(Id::fixture("nonexistent"), None, None)
+            .await;
 
         assert!(result.is_err());
     }
@@ -1124,7 +1145,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "create_session_log": {
-                        "id": "log-new"
+                        "id": fid("log-new")
                     }
                 }
             })))
@@ -1132,10 +1153,10 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let log = SessionLog::new("exec-1", "Step completed successfully");
+        let log = SessionLog::new(Id::fixture("exec-1"), "Step completed successfully");
         let result = service.add_log(log).await.unwrap();
 
-        assert_eq!(result, "log-new");
+        assert_eq!(result, Id::fixture("log-new"));
     }
 
     #[tokio::test]
@@ -1147,7 +1168,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "create_session_log": {
-                        "id": "log-ephemeral"
+                        "id": fid("log-ephemeral")
                     }
                 }
             })))
@@ -1156,7 +1177,7 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let log = SessionLog::new(
-            "exec-1",
+            Id::fixture("exec-1"),
             r#"{"type":"system","subtype":"thinking_tokens","session_id":"sess-1"}"#,
         )
         .with_format("anthropic")
@@ -1164,9 +1185,9 @@ mod tests {
 
         let result = service.add_log(log).await.unwrap();
 
-        assert_eq!(result, "log-ephemeral");
+        assert_eq!(result, Id::fixture("log-ephemeral"));
         let variables = captured_variables(&server).await;
-        assert_eq!(variables["step_execution_id"], "exec-1");
+        assert_eq!(variables["step_execution_id"], fid("exec-1"));
         assert_eq!(variables["format"], "anthropic");
         assert_eq!(variables["logicalKey"], "thinking:sess-1");
     }
@@ -1180,7 +1201,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "create_session_log": {
-                        "id": "log-durable"
+                        "id": fid("log-durable")
                     }
                 }
             })))
@@ -1188,14 +1209,17 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let log = SessionLog::new("exec-1", r#"{"type":"assistant","message":{}}"#)
-            .with_format("anthropic");
+        let log = SessionLog::new(
+            Id::fixture("exec-1"),
+            r#"{"type":"assistant","message":{}}"#,
+        )
+        .with_format("anthropic");
 
         let result = service.add_log(log).await.unwrap();
 
-        assert_eq!(result, "log-durable");
+        assert_eq!(result, Id::fixture("log-durable"));
         let variables = captured_variables(&server).await;
-        assert_eq!(variables["step_execution_id"], "exec-1");
+        assert_eq!(variables["step_execution_id"], fid("exec-1"));
         assert_eq!(variables["format"], "anthropic");
         assert!(
             variables["logicalKey"].is_null(),
@@ -1217,7 +1241,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let log = SessionLog::new("bad-exec", "This should fail");
+        let log = SessionLog::new(Id::fixture("bad-exec"), "This should fail");
         let result = service.add_log(log).await;
 
         assert!(result.is_err());
@@ -1233,15 +1257,15 @@ mod tests {
                 "data": {
                     "session_logs": [
                         {
-                            "id": "log-1",
-                            "step_execution_id": "exec-1",
+                            "id": fid("log-1"),
+                            "step_execution_id": fid("exec-1"),
                             "content": "First log entry",
                             "inserted_at": "2024-01-01T00:00:00Z",
                             "updated_at": "2024-01-01T00:00:00Z"
                         },
                         {
-                            "id": "log-2",
-                            "step_execution_id": "exec-1",
+                            "id": fid("log-2"),
+                            "step_execution_id": fid("exec-1"),
                             "content": "Second log entry",
                             "inserted_at": "2024-01-01T00:01:00Z",
                             "updated_at": "2024-01-01T00:01:00Z"
@@ -1253,7 +1277,10 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.list_logs_for_execution("exec-1").await.unwrap();
+        let result = service
+            .list_logs_for_execution(Id::fixture("exec-1"))
+            .await
+            .unwrap();
 
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].content, "First log entry");
@@ -1270,18 +1297,18 @@ mod tests {
                 "data": {
                     "step_executions": [
                         {
-                            "id": "exec-1",
-                            "task_id": "task-1",
-                            "workflow_id": "wf-1",
+                            "id": fid("exec-1"),
+                            "task_id": fid("task-1"),
+                            "workflow_id": fid("wf-1"),
                             "step_name": "backlog",
                             "status": "completed",
                             "inserted_at": "2024-01-01T00:00:00Z",
                             "updated_at": "2024-01-01T00:01:00Z"
                         },
                         {
-                            "id": "exec-2",
-                            "task_id": "task-1",
-                            "workflow_id": "wf-1",
+                            "id": fid("exec-2"),
+                            "task_id": fid("task-1"),
+                            "workflow_id": fid("wf-1"),
                             "step_name": "review",
                             "status": "in_progress",
                             "inserted_at": "2024-01-01T01:00:00Z",
@@ -1295,12 +1322,12 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let result = service
-            .get_latest_execution_for_task("task-1")
+            .get_latest_execution_for_task(Id::fixture("task-1"))
             .await
             .unwrap();
 
         let exec = result.unwrap();
-        assert_eq!(exec.id, Some("exec-2".to_string()));
+        assert_eq!(exec.id, Some(Id::fixture("exec-2")));
         assert_eq!(exec.step_name, "review");
     }
 
@@ -1320,7 +1347,7 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let result = service
-            .get_latest_execution_for_task("task-1")
+            .get_latest_execution_for_task(Id::fixture("task-1"))
             .await
             .unwrap();
 
@@ -1340,7 +1367,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "update_step_execution": {
-                        "id": "exec-1", "status":"in_progress"
+                        "id": fid("exec-1"), "status":"in_progress"
                     }
                 }
             })))
@@ -1351,7 +1378,9 @@ mod tests {
         let params = vertebrae_core::execution_service::UpdateExecutionStatusParams::new(
             ExecutionStatus::InProgress,
         );
-        let result = service.update_execution_status("exec-1", params).await;
+        let result = service
+            .update_execution_status(Id::fixture("exec-1"), params)
+            .await;
         assert!(result.is_ok());
     }
 
@@ -1364,7 +1393,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "update_step_execution": {
-                        "id": "exec-2", "status":"completed"
+                        "id": fid("exec-2"), "status":"completed"
                     }
                 }
             })))
@@ -1375,7 +1404,9 @@ mod tests {
         let params = vertebrae_core::execution_service::UpdateExecutionStatusParams::new(
             ExecutionStatus::Completed,
         );
-        let result = service.update_execution_status("exec-2", params).await;
+        let result = service
+            .update_execution_status(Id::fixture("exec-2"), params)
+            .await;
         assert!(result.is_ok());
     }
 
@@ -1388,7 +1419,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "update_step_execution": {
-                        "id": "exec-3", "status":"failed"
+                        "id": fid("exec-3"), "status":"failed"
                     }
                 }
             })))
@@ -1400,19 +1431,21 @@ mod tests {
             ExecutionStatus::Failed,
         )
         .with_output("Process exited with code 1");
-        let result = service.update_execution_status("exec-3", params).await;
+        let result = service
+            .update_execution_status(Id::fixture("exec-3"), params)
+            .await;
         assert!(result.is_ok());
     }
 
     #[tokio::test]
     async fn terminal_acknowledgment_requires_the_attempt_id_and_durable_disposition() {
         for (ack, accepted) in [
-            (json!({"id":"attempt","status":"completed"}), true),
+            (json!({"id":fid("attempt"),"status":"completed"}), true),
             // Structured output may fail server validation.
-            (json!({"id":"attempt","status":"failed"}), true),
-            (json!({"id":"other","status":"completed"}), false),
-            (json!({"id":"attempt","status":"in_progress"}), false),
-            (json!({"id":"attempt"}), false),
+            (json!({"id":fid("attempt"),"status":"failed"}), true),
+            (json!({"id":fid("other"),"status":"completed"}), false),
+            (json!({"id":fid("attempt"),"status":"in_progress"}), false),
+            (json!({"id":fid("attempt")}), false),
             (serde_json::Value::Null, false),
         ] {
             let server = MockServer::start().await;
@@ -1428,7 +1461,7 @@ mod tests {
             );
             assert_eq!(
                 create_wiremock_service(&server.uri())
-                    .update_execution_status("attempt", params)
+                    .update_execution_status(Id::fixture("attempt"), params)
                     .await
                     .is_ok(),
                 accepted,
@@ -1454,7 +1487,9 @@ mod tests {
         let params = vertebrae_core::execution_service::UpdateExecutionStatusParams::new(
             ExecutionStatus::Completed,
         );
-        let result = service.update_execution_status("nonexistent", params).await;
+        let result = service
+            .update_execution_status(Id::fixture("nonexistent"), params)
+            .await;
         assert!(result.is_err());
     }
 
@@ -1486,7 +1521,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "update_step_execution": { "id": "exec-meta", "status":"in_progress" } }
+                "data": { "update_step_execution": { "id": fid("exec-meta"), "status":"in_progress" } }
             })))
             .mount(&server)
             .await;
@@ -1501,12 +1536,12 @@ mod tests {
         .with_native_session_id("native-1");
 
         service
-            .update_execution_status("exec-meta", params)
+            .update_execution_status(Id::fixture("exec-meta"), params)
             .await
             .expect("mutation should succeed");
 
         let variables = captured_variables(&server).await;
-        assert_eq!(variables["id"], "exec-meta");
+        assert_eq!(variables["id"], fid("exec-meta"));
         assert_eq!(variables["status"], "in_progress");
         assert_eq!(variables["model"], "claude-sonnet-4-5");
         assert_eq!(variables["model_provider"], "openrouter");
@@ -1522,7 +1557,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "update_step_execution": { "id": "exec-bare", "status":"in_progress" } }
+                "data": { "update_step_execution": { "id": fid("exec-bare"), "status":"in_progress" } }
             })))
             .mount(&server)
             .await;
@@ -1533,7 +1568,7 @@ mod tests {
         );
 
         service
-            .update_execution_status("exec-bare", params)
+            .update_execution_status(Id::fixture("exec-bare"), params)
             .await
             .expect("mutation should succeed");
 
@@ -1564,7 +1599,7 @@ mod tests {
         Mock::given(method("POST"))
             .and(path("/graphql"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "update_step_execution": { "id": "exec-claude", "status":"completed" } }
+                "data": { "update_step_execution": { "id": fid("exec-claude"), "status":"completed" } }
             })))
             .mount(&server)
             .await;
@@ -1582,7 +1617,7 @@ mod tests {
         .with_model_provider("anthropic");
 
         service
-            .update_execution_status("exec-claude", params)
+            .update_execution_status(Id::fixture("exec-claude"), params)
             .await
             .expect("mutation should succeed");
 
@@ -1610,7 +1645,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "orchestrate_task": {
-                        "id": "task-1"
+                        "id": fid("task-1")
                     }
                 }
             })))
@@ -1618,7 +1653,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.orchestrate_task("task-1").await;
+        let result = service.orchestrate_task(Id::fixture("task-1")).await;
 
         assert!(result.is_ok());
     }
@@ -1637,7 +1672,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.orchestrate_task("task-no-wf").await;
+        let result = service.orchestrate_task(Id::fixture("task-no-wf")).await;
 
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();
@@ -1662,7 +1697,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.orchestrate_task("task-done").await;
+        let result = service.orchestrate_task(Id::fixture("task-done")).await;
 
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();
@@ -1682,7 +1717,7 @@ mod tests {
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
                     "stop_orchestrator": {
-                        "id": "task-running"
+                        "id": fid("task-running")
                     }
                 }
             })))
@@ -1690,7 +1725,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.stop_orchestrator("task-running").await;
+        let result = service.stop_orchestrator(Id::fixture("task-running")).await;
 
         assert!(result.is_ok());
     }
@@ -1709,7 +1744,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.stop_orchestrator("missing-task").await;
+        let result = service.stop_orchestrator(Id::fixture("missing-task")).await;
 
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();
@@ -1734,7 +1769,7 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let result = service.orchestrate_task("task-running").await;
+        let result = service.orchestrate_task(Id::fixture("task-running")).await;
 
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();

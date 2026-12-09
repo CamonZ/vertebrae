@@ -74,7 +74,7 @@ impl BlockersCommand {
         let id = self.id.to_lowercase();
 
         // Fetch the target task to verify it exists and get its title
-        let task = services.tasks().get_task(&id).await?;
+        let task = services.tasks().get_task(crate::commands::id(&id)?).await?;
 
         // Build the blocker tree
         let blockers = self.build_blocker_tree(services, &task, 0).await?;
@@ -112,20 +112,20 @@ impl BlockersCommand {
         let direct_blockers = if current_depth == 0 {
             self.visible_blockers(task.blockers.clone())
         } else {
-            self.fetch_direct_blockers(services, &task.id).await?
+            self.fetch_direct_blockers(services, task.id).await?
         };
 
         // Build nodes for each direct blocker
         let mut nodes = Vec::new();
         for blocker in direct_blockers {
-            let blocker_id = blocker.id.clone();
+            let blocker_id = blocker.id;
 
             // Recursively get children (blockers of this blocker)
             let children =
                 Box::pin(self.build_blocker_tree(services, &blocker, current_depth + 1)).await?;
 
             nodes.push(BlockerNode {
-                id: blocker_id,
+                id: blocker_id.to_string(),
                 title: blocker.title,
                 level: blocker.level.to_string(),
                 step_name: Some(
@@ -148,7 +148,7 @@ impl BlockersCommand {
     async fn fetch_direct_blockers(
         &self,
         services: &VertebraeServices,
-        task_id: &str,
+        task_id: vertebrae_core::TaskId,
     ) -> Result<Vec<vertebrae_core::Task>, ServiceError> {
         // Get the task to access its embedded blockers.
         let task = services.tasks().get_task(task_id).await?;
@@ -253,8 +253,11 @@ mod tests {
     use super::*;
 
     fn blocker(id: &str, step_name: &str, completed: bool) -> Task {
-        let mut task = Task::new(format!("Blocker {id}"), vertebrae_core::Level::Task);
-        task.id = id.to_string();
+        let mut task = Task::new(
+            vertebrae_core::Id::fixture(id),
+            format!("Blocker {id}"),
+            vertebrae_core::Level::Task,
+        );
         task.step_name = Some(step_name.to_string());
         if completed {
             task.completed_at = Some(chrono::Utc::now());
@@ -278,7 +281,13 @@ mod tests {
         let visible = command.visible_blockers(blockers);
 
         let ids: Vec<_> = visible.into_iter().map(|task| task.id).collect();
-        assert_eq!(ids, vec!["open-done-step", "open-review"]);
+        assert_eq!(
+            ids,
+            vec![
+                vertebrae_core::Id::fixture("open-done-step"),
+                vertebrae_core::Id::fixture("open-review")
+            ]
+        );
     }
 
     #[test]
@@ -293,7 +302,10 @@ mod tests {
         let visible = command.visible_blockers(blockers);
 
         assert_eq!(visible.len(), 1);
-        assert_eq!(visible[0].id, "completed-review");
+        assert_eq!(
+            visible[0].id,
+            vertebrae_core::Id::fixture("completed-review")
+        );
         assert_eq!(visible[0].step_name.as_deref(), Some("review"));
     }
 

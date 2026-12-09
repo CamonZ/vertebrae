@@ -30,6 +30,15 @@ where
     Ok(Option::<String>::deserialize(deserializer)?.filter(|value| !value.is_empty()))
 }
 
+pub(super) fn non_empty_id<'de, D, K>(deserializer: D) -> Result<Option<crate::Id<K>>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    non_empty_string(deserializer)?
+        .map(|value| value.parse().map_err(serde::de::Error::custom))
+        .transpose()
+}
+
 /// Decode any JSON value as a string: strings stay verbatim and every other
 /// value is JSON-encoded.
 pub(super) fn json_as_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>

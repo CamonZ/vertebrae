@@ -216,7 +216,7 @@ impl SectionsCommand {
         // Fetch task using service
         let task = services
             .tasks()
-            .get_task(&id)
+            .get_task(crate::commands::id(&id)?)
             .await
             .map_err(|_e| ServiceError::task_not_found(&self.id))?;
 

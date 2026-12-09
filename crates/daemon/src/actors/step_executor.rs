@@ -703,8 +703,12 @@ async fn report_native_session_id(
         vertebrae_core::models::ExecutionStatus::InProgress,
     )
     .with_native_session_id(native_session_id);
-    execution_service
-        .update_execution_status(execution_id, params)
+    let report = async {
+        execution_service
+            .update_execution_status(execution_id.parse()?, params)
+            .await
+    };
+    report
         .await
         .map_err(|error| format!("Failed to report provider session id: {error}"))
 }

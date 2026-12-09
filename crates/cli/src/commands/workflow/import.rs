@@ -8,7 +8,7 @@ use serde::Serialize;
 use serde_json::Value;
 use vertebrae_core::{
     ServiceError, ServiceResult, Workflow, WorkflowBundleImportResult, WorkflowBundleManifest,
-    WorkflowBundleNameConflict, WorkflowService, parse_manifest,
+    WorkflowBundleNameConflict, WorkflowId, WorkflowService, parse_manifest,
 };
 
 const DESTINATION: &str = "active project";
@@ -48,7 +48,7 @@ struct WorkflowImportReport {
     proposed_default: Option<String>,
     warnings: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
-    workflow_mappings: Option<BTreeMap<String, String>>,
+    workflow_mappings: Option<BTreeMap<String, WorkflowId>>,
     #[serde(skip_serializing_if = "Option::is_none")]
     step_mappings: Option<BTreeMap<String, BTreeMap<String, String>>>,
 }
@@ -167,7 +167,6 @@ fn conflict_error(report: &WorkflowImportReport) -> ServiceError {
         .map(|conflict| {
             let existing = conflict
                 .existing_workflow_id
-                .as_deref()
                 .map(|id| format!(" (existing ID {id})"))
                 .unwrap_or_default();
             format!(
@@ -191,7 +190,7 @@ fn apply_mappings(report: &mut WorkflowImportReport, result: WorkflowBundleImpor
         step_mappings
             .entry(address.workflow_ref)
             .or_default()
-            .insert(address.step_ref, id);
+            .insert(address.step_ref, id.to_string());
     }
     report.step_mappings = Some(step_mappings);
 
@@ -251,7 +250,6 @@ fn render_human(report: &WorkflowImportReport) -> String {
         for conflict in &report.conflicts {
             let existing = conflict
                 .existing_workflow_id
-                .as_deref()
                 .map(|id| format!(" (existing ID {id})"))
                 .unwrap_or_default();
             writeln!(
@@ -316,7 +314,7 @@ mod tests {
             WorkflowManifest::new("second", "same"),
         ];
         let existing = vec![Workflow {
-            id: Some("existing-id".to_string()),
+            id: Some(vertebrae_core::Id::fixture("existing-id")),
             name: "Same".to_string(),
             description: None,
             initial_step: None,
@@ -355,12 +353,15 @@ mod tests {
         apply_mappings(
             &mut report,
             WorkflowBundleImportResult {
-                workflow_mappings: [("workflow".to_string(), "workflow-id".to_string())]
-                    .into_iter()
-                    .collect(),
+                workflow_mappings: [(
+                    "workflow".to_string(),
+                    vertebrae_core::Id::fixture("workflow-id"),
+                )]
+                .into_iter()
+                .collect(),
                 step_mappings: [(
                     vertebrae_core::StepAddress::new("workflow", "step"),
-                    "step-id".to_string(),
+                    vertebrae_core::Id::fixture("step-id"),
                 )]
                 .into_iter()
                 .collect(),
@@ -369,8 +370,14 @@ mod tests {
         );
         let output = render_human(&report);
         assert!(output.contains("Workflow bundle import committed"));
-        assert!(output.contains("workflow -> workflow-id"));
-        assert!(output.contains("workflow/step -> step-id"));
+        assert!(output.contains(&format!(
+            "workflow -> {}",
+            vertebrae_core::fixture_id("workflow-id")
+        )));
+        assert!(output.contains(&format!(
+            "workflow/step -> {}",
+            vertebrae_core::fixture_id("step-id")
+        )));
         assert!(output.contains("backend warning"));
     }
 }

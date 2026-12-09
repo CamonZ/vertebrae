@@ -1130,11 +1130,9 @@ impl ProjectSupervisor {
             running_params = attach_resolved_metadata(running_params, metadata);
         }
 
-        if let Err(e) = state
-            .services
-            .executions()
-            .update_execution_status(execution_id, running_params)
-            .await
+        if let Err(e) =
+            update_status_by_wire_id(state.services.executions(), execution_id, running_params)
+                .await
         {
             tracing::error!(
                 "[project:{}] Failed to update execution {} to running: {}",
@@ -1176,8 +1174,8 @@ impl ProjectSupervisor {
             harness_startups: Arc::clone(&state.harness_startups),
             script_scope: ScriptScope {
                 project_id: state.project_id.clone(),
-                execution_id: execution_id.to_string(),
-                task_id: task_id.to_string(),
+                execution_id: execution_id.parse()?,
+                task_id: task_id.parse()?,
                 services: Arc::clone(&state.services),
                 working_dir,
                 search_path: state.capabilities.shell_path.clone(),
@@ -1345,12 +1343,7 @@ impl ProjectSupervisor {
         params: UpdateExecutionStatusParams,
         state: &mut ProjectState,
     ) -> std::io::Result<()> {
-        match state
-            .services
-            .executions()
-            .update_execution_status(id, params)
-            .await
-        {
+        match update_status_by_wire_id(state.services.executions(), id, params).await {
             Ok(()) => {
                 state.receipts.acknowledge(id)?;
             }
@@ -1391,8 +1384,14 @@ impl ProjectSupervisor {
             Some(Receipt::Started) if state.receipts.recovery.contains(id) => (),
             _ => return Ok(()),
         }
-        let remote = match state.services.executions().get_execution(id).await {
-            Ok(Some(remote)) if remote.id.as_deref() == Some(id) => remote,
+        let remote = match execution_by_wire_id(state.services.executions(), id).await {
+            Ok(Some(remote))
+                if remote
+                    .id
+                    .is_some_and(|remote_id| remote_id.to_string() == id) =>
+            {
+                remote
+            }
             Ok(_) => {
                 tracing::warn!(
                     execution_id = id,
@@ -1421,13 +1420,30 @@ impl ProjectSupervisor {
     }
 }
 
+async fn update_status_by_wire_id(
+    executions: &dyn vertebrae_core::ExecutionService,
+    id: &str,
+    params: UpdateExecutionStatusParams,
+) -> vertebrae_core::ServiceResult<()> {
+    executions
+        .update_execution_status(id.parse()?, params)
+        .await
+}
+
+async fn execution_by_wire_id(
+    executions: &dyn vertebrae_core::ExecutionService,
+    id: &str,
+) -> vertebrae_core::ServiceResult<Option<vertebrae_core::StepExecution>> {
+    executions.get_execution(id.parse()?).await
+}
+
 #[cfg(test)]
 mod tests {
     mod recovery;
     use super::*;
 
     fn execute_payload() -> serde_json::Value {
-        serde_json::json!({"id":"execute-attempt","task_id":"execute-task","project_id":"execute-project","step_type":"execute","version":1,"script":"#{ name: execution.previous_output.name, total: execution.previous_output.quantity * execution.previous_output.unit_price }","context":{"task":{},"execution":{"previous_output":{"name":"example","quantity":3,"unit_price":12}},"inputs":{},"steps":{},"workflow":{},"artifacts":{}},"output_schema":{"type":"object","required":["name","total"]}})
+        serde_json::json!({"id":vertebrae_core::fixture_id("execute-attempt"),"task_id":vertebrae_core::fixture_id("execute-task"),"project_id":vertebrae_core::fixture_id("execute-project"),"step_type":"execute","version":1,"script":"#{ name: execution.previous_output.name, total: execution.previous_output.quantity * execution.previous_output.unit_price }","context":{"task":{},"execution":{"previous_output":{"name":"example","quantity":3,"unit_price":12}},"inputs":{},"steps":{},"workflow":{},"artifacts":{}},"output_schema":{"type":"object","required":["name","total"]}})
     }
 
     #[test]
@@ -1540,7 +1556,7 @@ mod tests {
             GraphqlClient::new(SacrumConfig::new(
                 server.uri(),
                 "token".into(),
-                "execute-project".into(),
+                vertebrae_core::fixture_id("execute-project"),
             )),
         )));
         let capabilities = Arc::new(DaemonCapabilities {
@@ -1706,8 +1722,8 @@ mod tests {
             } else {
                 project
                     .cast(ProjectMessage::CancelStep {
-                        step_execution_id: "execute-attempt".into(),
-                        task_id: "execute-task".into(),
+                        step_execution_id: vertebrae_core::fixture_id("execute-attempt"),
+                        task_id: vertebrae_core::fixture_id("execute-task"),
                     })
                     .unwrap();
                 execution_requests(&server, 2).await;
@@ -1773,22 +1789,26 @@ mod tests {
             metrics: None,
             output: Some("42".into()),
         });
-        state
-            .script_completions
-            .insert("queued-completion".into(), Arc::clone(&completion));
+        state.script_completions.insert(
+            vertebrae_core::fixture_id("queued-completion"),
+            Arc::clone(&completion),
+        );
         ProjectSupervisor
             .post_stop(project.clone(), &mut state)
             .await
             .unwrap();
         let requests = execution_requests(&server, 1).await;
         assert_eq!(requests.len(), 1);
-        assert_eq!(requests[0]["id"], "queued-completion");
+        assert_eq!(
+            requests[0]["id"],
+            vertebrae_core::fixture_id("queued-completion").as_str()
+        );
         assert_eq!(requests[0]["status"], "completed");
         assert_eq!(requests[0]["output"], "42");
         // A duplicate shutdown handoff observes the acknowledged receipt.
         state
             .script_completions
-            .insert("queued-completion".into(), completion);
+            .insert(vertebrae_core::fixture_id("queued-completion"), completion);
         ProjectSupervisor
             .post_stop(project.clone(), &mut state)
             .await
@@ -1808,8 +1828,8 @@ mod tests {
     #[test]
     fn run_step_session_parses_new_resume_and_absent() {
         let base = serde_json::json!({
-            "id": "exec-1",
-            "task_id": "task-1",
+            "id": vertebrae_core::fixture_id("exec-1"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
             "step_type": "llm_inference",
             "prompt": "work",
         });
@@ -1849,8 +1869,8 @@ mod tests {
     #[test]
     fn run_step_session_rejects_malformed_or_misplaced_sessions() {
         let base = serde_json::json!({
-            "id": "exec-1",
-            "task_id": "task-1",
+            "id": vertebrae_core::fixture_id("exec-1"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
             "step_type": "llm_inference",
             "prompt": "work",
         });
@@ -1972,7 +1992,7 @@ done
             .respond_with(move |request: &wiremock::Request| {
                 on_log(request);
                 ResponseTemplate::new(200).set_body_json(
-                    serde_json::json!({"data":{"create_session_log":{"id":"log-1"}}}),
+                    serde_json::json!({"data":{"create_session_log":{"id":vertebrae_core::fixture_id("log-1")}}}),
                 )
             })
             .with_priority(1)
@@ -2011,9 +2031,9 @@ done
 
     fn claude_step_payload(id: &str, session: Option<serde_json::Value>) -> serde_json::Value {
         let mut payload = serde_json::json!({
-            "id": id,
-            "task_id": "session-task",
-            "project_id": "execute-project",
+            "id": vertebrae_core::fixture_id(id),
+            "task_id": vertebrae_core::fixture_id("session-task"),
+            "project_id": vertebrae_core::fixture_id("execute-project"),
             "step_type": "llm_inference",
             "harness": "claude",
             "prompt": "do the work",
@@ -2122,19 +2142,20 @@ done
         execution_updates(server, |updates| {
             updates
                 .iter()
-                .any(|update| update["id"] == "second-attempt")
+                .any(|update| update["id"] == vertebrae_core::fixture_id("second-attempt").as_str())
         })
         .await;
         std::fs::remove_file(temp.path().join("hold")).unwrap();
         let updates = execution_updates(server, |updates| {
-            updates
-                .iter()
-                .any(|update| update["id"] == "first-attempt" && update["status"] == "completed")
+            updates.iter().any(|update| {
+                update["id"] == vertebrae_core::fixture_id("first-attempt").as_str()
+                    && update["status"] == "completed"
+            })
         })
         .await;
         updates
             .into_iter()
-            .filter(|update| update["id"] == "second-attempt")
+            .filter(|update| update["id"] == vertebrae_core::fixture_id("second-attempt").as_str())
             .collect()
     }
 
@@ -2142,9 +2163,12 @@ done
         assert_eq!(second.len(), 1, "{second:?}");
         assert_eq!(second[0]["status"], "failed");
         assert!(
-            second[0]["output"].as_str().is_some_and(
-                |output| output.contains("already running a turn in execution first-attempt")
-            ),
+            second[0]["output"]
+                .as_str()
+                .is_some_and(|output| output.contains(&format!(
+                    "already running a turn in execution {}",
+                    vertebrae_core::fixture_id("first-attempt")
+                ))),
             "{second:?}"
         );
     }
@@ -2354,9 +2378,10 @@ done
         std::fs::remove_file(temp.path().join("hold")).unwrap();
         let updates = execution_updates(&server, |updates| {
             ["first-fork", "second-fork"].iter().all(|id| {
-                updates
-                    .iter()
-                    .any(|update| update["id"] == *id && update["status"] == "completed")
+                updates.iter().any(|update| {
+                    update["id"] == vertebrae_core::fixture_id(id).as_str()
+                        && update["status"] == "completed"
+                })
             })
         })
         .await;
@@ -2393,7 +2418,7 @@ done
         let m = msg(
             "project:proj-1",
             "task_created",
-            serde_json::json!({"id": "t1"}),
+            serde_json::json!({"id": vertebrae_core::fixture_id("t1")}),
         );
         assert_eq!(
             classify_project_event(&m),
@@ -2408,7 +2433,7 @@ done
         let m = msg(
             "project:proj-1",
             "task_updated",
-            serde_json::json!({"id": "t1"}),
+            serde_json::json!({"id": vertebrae_core::fixture_id("t1")}),
         );
         assert_eq!(
             classify_project_event(&m),
@@ -2423,7 +2448,7 @@ done
         let m = msg(
             "project:proj-1",
             "task_deleted",
-            serde_json::json!({"id": "t1"}),
+            serde_json::json!({"id": vertebrae_core::fixture_id("t1")}),
         );
         assert_eq!(
             classify_project_event(&m),
@@ -2438,7 +2463,7 @@ done
         let m = msg(
             "project:proj-1",
             "workflow_updated",
-            serde_json::json!({"id": "w1"}),
+            serde_json::json!({"id": vertebrae_core::fixture_id("w1")}),
         );
         assert_eq!(
             classify_project_event(&m),
@@ -2453,7 +2478,7 @@ done
         let m = msg(
             "project:proj-1",
             "workflow_assigned",
-            serde_json::json!({"task_id": "t1"}),
+            serde_json::json!({"task_id": vertebrae_core::fixture_id("t1")}),
         );
         assert_eq!(
             classify_project_event(&m),
@@ -2468,7 +2493,7 @@ done
         let m = msg(
             "project:proj-1",
             "step_started",
-            serde_json::json!({"step_id": "s1"}),
+            serde_json::json!({"step_id": vertebrae_core::fixture_id("s1")}),
         );
         assert_eq!(
             classify_project_event(&m),
@@ -2483,7 +2508,7 @@ done
         let m = msg(
             "project:proj-1",
             "step_completed",
-            serde_json::json!({"step_id": "s1"}),
+            serde_json::json!({"step_id": vertebrae_core::fixture_id("s1")}),
         );
         assert_eq!(
             classify_project_event(&m),
@@ -2676,8 +2701,8 @@ done
     #[test]
     fn parse_run_step_full_payload() {
         let payload = serde_json::json!({
-            "id": "exec-uuid-1",
-            "task_id": "task-uuid-1",
+            "id": vertebrae_core::fixture_id("exec-uuid-1"),
+            "task_id": vertebrae_core::fixture_id("task-uuid-1"),
             "prompt": "Implement the feature",
             "agents": ["agent1"],
             "skills": ["skill1", "skill2"],
@@ -2685,8 +2710,8 @@ done
         });
 
         let result = parse_run_step_payload(&payload).unwrap();
-        assert_eq!(result.id, "exec-uuid-1");
-        assert_eq!(result.task_id, "task-uuid-1");
+        assert_eq!(result.id, vertebrae_core::fixture_id("exec-uuid-1"));
+        assert_eq!(result.task_id, vertebrae_core::fixture_id("task-uuid-1"));
         assert_eq!(result.prompt.as_deref(), Some("Implement the feature"));
         assert_eq!(result.agents, vec!["agent1"]);
         assert_eq!(result.skills, vec!["skill1", "skill2"]);
@@ -2705,14 +2730,14 @@ done
             None
         );
         let absent = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-no-harness",
-            "task_id": "task-1"
+            "id": vertebrae_core::fixture_id("exec-no-harness"),
+            "task_id": vertebrae_core::fixture_id("task-1")
         }))
         .unwrap();
         assert_eq!(absent.harness, None);
         let explicit_null = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-null-harness",
-            "task_id": "task-1",
+            "id": vertebrae_core::fixture_id("exec-null-harness"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
             "harness": null
         }))
         .unwrap();
@@ -2735,8 +2760,8 @@ done
         // The daemon supervisor must be able to route unknown selector strings
         // to the project supervisor so it can fail the execution explicitly.
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-invalid-harness",
-            "task_id": "task-1",
+            "id": vertebrae_core::fixture_id("exec-invalid-harness"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
             "harness": "openai"
         }))
         .expect("raw harness selectors must survive daemon routing");
@@ -2779,8 +2804,8 @@ done
         );
 
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-mode",
-            "task_id": "task-1",
+            "id": vertebrae_core::fixture_id("exec-mode"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
             "step_type": "llm_inference",
             "harness": "claude"
         }))
@@ -2790,8 +2815,8 @@ done
         assert_eq!(config.harness, Some(StepHarness::Claude));
 
         let unsupported = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-mode-unsupported",
-            "task_id": "task-1",
+            "id": vertebrae_core::fixture_id("exec-mode-unsupported"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
             "step_type": "llm_inference",
             "harness": "typesafe"
         }))
@@ -2803,8 +2828,8 @@ done
         );
 
         let structured = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-mode-structured",
-            "task_id": "task-1",
+            "id": vertebrae_core::fixture_id("exec-mode-structured"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
             "step_type": "structured_inference",
             "harness": "typesafe",
             "state": {"title": "resolved"},
@@ -2819,13 +2844,13 @@ done
     #[test]
     fn parse_run_step_minimal_payload() {
         let payload = serde_json::json!({
-            "id": "exec-uuid-2",
-            "task_id": "task-uuid-2"
+            "id": vertebrae_core::fixture_id("exec-uuid-2"),
+            "task_id": vertebrae_core::fixture_id("task-uuid-2")
         });
 
         let result = parse_run_step_payload(&payload).unwrap();
-        assert_eq!(result.id, "exec-uuid-2");
-        assert_eq!(result.task_id, "task-uuid-2");
+        assert_eq!(result.id, vertebrae_core::fixture_id("exec-uuid-2"));
+        assert_eq!(result.task_id, vertebrae_core::fixture_id("task-uuid-2"));
         assert!(result.prompt.is_none());
         assert!(result.agents.is_empty());
         assert!(result.skills.is_empty());
@@ -2836,8 +2861,8 @@ done
     #[test]
     fn structured_inference_payload_keeps_resolved_state_and_questions() {
         let payload = serde_json::json!({
-            "id": "exec-structured",
-            "task_id": "task-structured",
+            "id": vertebrae_core::fixture_id("exec-structured"),
+            "task_id": vertebrae_core::fixture_id("task-structured"),
             "state": {"title": "resolved", "labels": ["bug"]},
             "questions": {
                 "urgent": {"type": "noul", "instructions": "Urgent?", "criteria": {}},
@@ -2865,8 +2890,8 @@ done
             serde_json::json!("opaque"),
         ] {
             let payload = parse_run_step_payload(&serde_json::json!({
-                "id": "exec-bad-config",
-                "task_id": "task-bad-config",
+                "id": vertebrae_core::fixture_id("exec-bad-config"),
+                "task_id": vertebrae_core::fixture_id("task-bad-config"),
                 "prompt": "work",
                 "agent_config": agent_config
             }))
@@ -2881,8 +2906,8 @@ done
     #[test]
     fn custom_provider_id_survives_payload_parsing() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-custom",
-            "task_id": "task-custom",
+            "id": vertebrae_core::fixture_id("exec-custom"),
+            "task_id": vertebrae_core::fixture_id("task-custom"),
             "prompt": "work",
             "harness": "claude",
             "agent_config": {"provider": "openrouter", "model": "moonshotai/kimi-k2"}
@@ -2899,8 +2924,8 @@ done
     #[test]
     fn typesafe_provider_marks_incomplete_structured_payload_for_preflight() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-structured-incomplete",
-            "task_id": "task-structured",
+            "id": vertebrae_core::fixture_id("exec-structured-incomplete"),
+            "task_id": vertebrae_core::fixture_id("task-structured"),
             "agent_config": {"provider": "typesafe", "model": "jev"}
         }))
         .unwrap();
@@ -2915,8 +2940,8 @@ done
     #[test]
     fn finish_run_step_payload_is_not_dispatchable() {
         let payload = serde_json::json!({
-            "id": "exec-finish",
-            "task_id": "task-finish",
+            "id": vertebrae_core::fixture_id("exec-finish"),
+            "task_id": vertebrae_core::fixture_id("task-finish"),
             "step_type": "finish"
         });
 
@@ -2928,7 +2953,7 @@ done
     #[test]
     fn parse_run_step_missing_required_field() {
         let payload = serde_json::json!({
-            "id": "exec-uuid-3"
+            "id": vertebrae_core::fixture_id("exec-uuid-3")
             // missing task_id
         });
 
@@ -2944,20 +2969,20 @@ done
     #[test]
     fn parse_run_step_ignores_unknown_fields() {
         let payload = serde_json::json!({
-            "id": "exec-uuid-4",
-            "task_id": "task-uuid-4",
-            "workflow_id": "wf-uuid-4",
+            "id": vertebrae_core::fixture_id("exec-uuid-4"),
+            "task_id": vertebrae_core::fixture_id("task-uuid-4"),
+            "workflow_id": vertebrae_core::fixture_id("wf-uuid-4"),
             "step_name": "deploy",
             "status": "pending",
             "goal": "Deploy to production",
             "context": {"title": "Some task"},
             "unexpected_field": true,
             "persistence_options": {"artifact": {"logical_name": "result"}},
-            "transitions_to": ["next-step"]
+            "transitions_to": [vertebrae_core::fixture_id("next-step")]
         });
 
         let result = parse_run_step_payload(&payload).unwrap();
-        assert_eq!(result.id, "exec-uuid-4");
+        assert_eq!(result.id, vertebrae_core::fixture_id("exec-uuid-4"));
     }
 
     // ===== CancelStepPayload tests =====
@@ -2965,19 +2990,25 @@ done
     #[test]
     fn parse_cancel_step_payload_success() {
         let payload = serde_json::json!({
-            "step_execution_id": "exec-uuid-cancel",
-            "task_id": "task-uuid-cancel"
+            "step_execution_id": vertebrae_core::fixture_id("exec-uuid-cancel"),
+            "task_id": vertebrae_core::fixture_id("task-uuid-cancel")
         });
 
         let result = parse_cancel_step_payload(&payload).unwrap();
-        assert_eq!(result.step_execution_id, "exec-uuid-cancel");
-        assert_eq!(result.task_id, "task-uuid-cancel");
+        assert_eq!(
+            result.step_execution_id,
+            vertebrae_core::fixture_id("exec-uuid-cancel")
+        );
+        assert_eq!(
+            result.task_id,
+            vertebrae_core::fixture_id("task-uuid-cancel")
+        );
     }
 
     #[test]
     fn parse_cancel_step_payload_missing_field() {
         let payload = serde_json::json!({
-            "step_execution_id": "exec-uuid-cancel"
+            "step_execution_id": vertebrae_core::fixture_id("exec-uuid-cancel")
             // missing task_id
         });
 
@@ -3009,7 +3040,7 @@ done
         let m = msg(
             "project:proj-1",
             "task_run_completed",
-            serde_json::json!({"task_id": "task-1"}),
+            serde_json::json!({"task_id": vertebrae_core::fixture_id("task-1")}),
         );
         assert_eq!(
             classify_project_event(&m),
@@ -3024,8 +3055,8 @@ done
     #[test]
     fn build_step_config_passes_prompt_through_directly() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-1",
-            "task_id": "task-1",
+            "id": vertebrae_core::fixture_id("exec-1"),
+            "task_id": vertebrae_core::fixture_id("task-1"),
             "prompt": "Implement JWT token validation\n\n## Task Context\n**Title:** JWT Auth",
             "agents": ["reviewer.md", "coder.md"],
             "skills": ["WebSearch", "Read"],
@@ -3064,8 +3095,8 @@ done
     #[test]
     fn build_step_config_preserves_execution_settings_from_payload() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-settings",
-            "task_id": "task-settings",
+            "id": vertebrae_core::fixture_id("exec-settings"),
+            "task_id": vertebrae_core::fixture_id("task-settings"),
             "agent_config": {
                 "provider": "openai",
                 "speed_tier": "fast",
@@ -3091,8 +3122,8 @@ done
     #[test]
     fn build_step_config_keeps_omitted_prompt_absent() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-2",
-            "task_id": "task-2"
+            "id": vertebrae_core::fixture_id("exec-2"),
+            "task_id": vertebrae_core::fixture_id("task-2")
         }))
         .unwrap();
 
@@ -3108,8 +3139,8 @@ done
     #[test]
     fn build_step_config_preserves_when_prompt_is_empty() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-3",
-            "task_id": "task-3",
+            "id": vertebrae_core::fixture_id("exec-3"),
+            "task_id": vertebrae_core::fixture_id("task-3"),
             "prompt": ""
         }))
         .unwrap();
@@ -3121,8 +3152,8 @@ done
     #[test]
     fn build_step_config_model_only_agent_config() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-4",
-            "task_id": "task-4",
+            "id": vertebrae_core::fixture_id("exec-4"),
+            "task_id": vertebrae_core::fixture_id("task-4"),
             "agent_config": {"model": "haiku"}
         }))
         .unwrap();
@@ -3135,8 +3166,8 @@ done
     #[test]
     fn build_step_config_with_permission_mode() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-5",
-            "task_id": "task-5",
+            "id": vertebrae_core::fixture_id("exec-5"),
+            "task_id": vertebrae_core::fixture_id("task-5"),
             "agent_config": {
                 "permission_mode": "plan"
             }
@@ -3153,8 +3184,8 @@ done
     #[test]
     fn build_step_config_empty_object_agent_config() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-6",
-            "task_id": "task-6",
+            "id": vertebrae_core::fixture_id("exec-6"),
+            "task_id": vertebrae_core::fixture_id("task-6"),
             "agent_config": {}
         }))
         .unwrap();
@@ -3168,8 +3199,8 @@ done
     #[test]
     fn parse_run_step_payload_with_worktree() {
         let payload = serde_json::json!({
-            "id": "exec-wt-1",
-            "task_id": "task-wt-1",
+            "id": vertebrae_core::fixture_id("exec-wt-1"),
+            "task_id": vertebrae_core::fixture_id("task-wt-1"),
             "worktree": "/home/user/code/project-worktree-abc"
         });
 
@@ -3183,8 +3214,8 @@ done
     #[test]
     fn parse_run_step_payload_without_worktree() {
         let payload = serde_json::json!({
-            "id": "exec-wt-2",
-            "task_id": "task-wt-2"
+            "id": vertebrae_core::fixture_id("exec-wt-2"),
+            "task_id": vertebrae_core::fixture_id("task-wt-2")
         });
 
         let result = parse_run_step_payload(&payload).unwrap();
@@ -3197,8 +3228,8 @@ done
     #[test]
     fn parse_run_step_payload_with_null_worktree() {
         let payload = serde_json::json!({
-            "id": "exec-wt-3",
-            "task_id": "task-wt-3",
+            "id": vertebrae_core::fixture_id("exec-wt-3"),
+            "task_id": vertebrae_core::fixture_id("task-wt-3"),
             "worktree": null
         });
 
@@ -3246,8 +3277,8 @@ done
         });
 
         let payload = serde_json::json!({
-            "id": "exec-os-1",
-            "task_id": "task-os-1",
+            "id": vertebrae_core::fixture_id("exec-os-1"),
+            "task_id": vertebrae_core::fixture_id("task-os-1"),
             "prompt": "Evaluate the code",
             "output_schema": schema
         });
@@ -3265,8 +3296,8 @@ done
     #[test]
     fn parse_run_step_payload_output_schema_defaults_to_none() {
         let absent = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-os-2",
-            "task_id": "task-os-2"
+            "id": vertebrae_core::fixture_id("exec-os-2"),
+            "task_id": vertebrae_core::fixture_id("task-os-2")
         }))
         .unwrap();
         assert!(
@@ -3275,8 +3306,8 @@ done
         );
 
         let explicit_null = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-os-3",
-            "task_id": "task-os-3",
+            "id": vertebrae_core::fixture_id("exec-os-3"),
+            "task_id": vertebrae_core::fixture_id("task-os-3"),
             "output_schema": null
         }))
         .unwrap();
@@ -3296,8 +3327,8 @@ done
         });
 
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-os-4",
-            "task_id": "task-os-4",
+            "id": vertebrae_core::fixture_id("exec-os-4"),
+            "task_id": vertebrae_core::fixture_id("task-os-4"),
             "output_schema": schema
         }))
         .unwrap();
@@ -3314,8 +3345,8 @@ done
     #[test]
     fn build_step_config_leaves_json_schema_none_when_output_schema_absent() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-os-5",
-            "task_id": "task-os-5"
+            "id": vertebrae_core::fixture_id("exec-os-5"),
+            "task_id": vertebrae_core::fixture_id("task-os-5")
         }))
         .unwrap();
 
@@ -3372,8 +3403,8 @@ done
         });
 
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-os-6",
-            "task_id": "task-os-6",
+            "id": vertebrae_core::fixture_id("exec-os-6"),
+            "task_id": vertebrae_core::fixture_id("task-os-6"),
             "agent_config": {
                 "json_schema": agent_schema
             },
@@ -3409,8 +3440,8 @@ done
         });
 
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-os-7",
-            "task_id": "task-os-7",
+            "id": vertebrae_core::fixture_id("exec-os-7"),
+            "task_id": vertebrae_core::fixture_id("task-os-7"),
             "agent_config": {
                 "json_schema": agent_schema
             }
@@ -3546,8 +3577,8 @@ done
         // Backward-compat: a Sacrum payload without the field at all must
         // deserialize and yield false (this is the pre-PR-58 daemon behavior).
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-vrb-1",
-            "task_id": "task-vrb-1"
+            "id": vertebrae_core::fixture_id("exec-vrb-1"),
+            "task_id": vertebrae_core::fixture_id("task-vrb-1")
         }))
         .expect("payload without verbose_daemon_logging must parse");
         assert!(
@@ -3559,8 +3590,8 @@ done
     #[test]
     fn parse_run_step_payload_explicit_true_verbose_flag_round_trips() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-vrb-2",
-            "task_id": "task-vrb-2",
+            "id": vertebrae_core::fixture_id("exec-vrb-2"),
+            "task_id": vertebrae_core::fixture_id("task-vrb-2"),
             "verbose_daemon_logging": true
         }))
         .expect("payload with verbose_daemon_logging=true must parse");
@@ -3573,8 +3604,8 @@ done
     #[test]
     fn parse_run_step_payload_explicit_false_verbose_flag_is_false() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-vrb-3",
-            "task_id": "task-vrb-3",
+            "id": vertebrae_core::fixture_id("exec-vrb-3"),
+            "task_id": vertebrae_core::fixture_id("task-vrb-3"),
             "verbose_daemon_logging": false
         }))
         .expect("payload with verbose_daemon_logging=false must parse");
@@ -3584,8 +3615,8 @@ done
     #[test]
     fn build_step_config_propagates_verbose_flag_when_true() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-vrb-4",
-            "task_id": "task-vrb-4",
+            "id": vertebrae_core::fixture_id("exec-vrb-4"),
+            "task_id": vertebrae_core::fixture_id("task-vrb-4"),
             "verbose_daemon_logging": true
         }))
         .unwrap();
@@ -3599,8 +3630,8 @@ done
     #[test]
     fn build_step_config_propagates_verbose_flag_when_false() {
         let payload = parse_run_step_payload(&serde_json::json!({
-            "id": "exec-vrb-5",
-            "task_id": "task-vrb-5"
+            "id": vertebrae_core::fixture_id("exec-vrb-5"),
+            "task_id": vertebrae_core::fixture_id("task-vrb-5")
         }))
         .unwrap();
         let config = build_step_config_from_payload(&payload).unwrap();

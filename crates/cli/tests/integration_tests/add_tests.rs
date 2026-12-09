@@ -1,6 +1,7 @@
 //! Integration coverage for task creation options exposed by `vtb add`.
 
 use super::mock::mock_services;
+use crate::mock::id as tid;
 use vertebrae_cli::commands::AddCommand;
 
 fn add_command(title: &str, worktree: Option<&str>) -> AddCommand {
@@ -26,7 +27,7 @@ async fn add_forwards_worktree_to_created_task() {
         .await
         .unwrap();
 
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.worktree.as_deref(), Some("/tmp/task-worktree"));
 }
 
@@ -39,6 +40,6 @@ async fn add_without_worktree_leaves_created_task_unset() {
         .await
         .unwrap();
 
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     assert!(task.worktree.is_none());
 }

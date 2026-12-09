@@ -60,10 +60,12 @@ impl PathCommand {
         // Normalize IDs to lowercase for case-insensitive lookup
         let from_id = self.from_id.to_lowercase();
         let to_id = self.to_id.to_lowercase();
+        let from = crate::commands::id(&from_id)?;
+        let to = crate::commands::id(&to_id)?;
 
         // Validate both tasks exist using title-only reads.
-        let from_title = services.tasks().get_task_title(&from_id).await?;
-        let _to_title = services.tasks().get_task_title(&to_id).await?;
+        let from_title = services.tasks().get_task_title(from).await?;
+        let _to_title = services.tasks().get_task_title(to).await?;
 
         // Handle same task case
         if from_id == to_id {
@@ -78,7 +80,7 @@ impl PathCommand {
         }
 
         // Find the path using the service
-        let path_ids = services.tasks().find_path(&from_id, &to_id).await?;
+        let path_ids = services.tasks().find_path(from, to).await?;
 
         // Convert path IDs to TaskSummary with titles
         let path = match path_ids {
@@ -87,7 +89,10 @@ impl PathCommand {
                 Some(
                     titles
                         .into_iter()
-                        .map(|(id, title)| TaskSummary { id, title })
+                        .map(|(id, title)| TaskSummary {
+                            id: id.to_string(),
+                            title,
+                        })
                         .collect(),
                 )
             }

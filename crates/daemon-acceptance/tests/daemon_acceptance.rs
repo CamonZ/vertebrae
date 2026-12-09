@@ -1,5 +1,9 @@
 mod steps;
 
+pub(crate) fn id<K>(text: &str) -> vertebrae_core::Id<K> {
+    text.parse().expect("Sacrum IDs are UUIDs")
+}
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -593,11 +597,15 @@ async fn cleanup(world: &mut DaemonWorld) {
     };
     for id in world.created_task_ids.drain(..).rev() {
         let svc = vertebrae_sacrum_client::SacrumTaskService::new((*client).clone());
-        let _ = vertebrae_core::service::TaskService::delete_task(&svc, &id, true).await;
+        let _ = vertebrae_core::service::TaskService::delete_task(&svc, crate::id(&id), true).await;
     }
     for id in world.created_workflow_ids.drain(..).rev() {
         let svc = vertebrae_sacrum_client::SacrumWorkflowService::new((*client).clone());
-        let _ = vertebrae_core::workflow_service::WorkflowService::delete_workflow(&svc, &id).await;
+        let _ = vertebrae_core::workflow_service::WorkflowService::delete_workflow(
+            &svc,
+            crate::id(&id),
+        )
+        .await;
     }
     for id in world.created_daemon_ids.drain(..).rev() {
         let svc = vertebrae_sacrum_client::SacrumDaemonService::new((*client).clone());

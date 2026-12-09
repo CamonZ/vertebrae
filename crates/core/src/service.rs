@@ -5,6 +5,7 @@
 //! to share the same business logic.
 
 use crate::error::ServiceResult;
+use crate::id::{StepId, TaskId, WorkflowId};
 use crate::models::{
     BlockerNode, CodeRef, Level, Priority, Section, SectionType, StepType, Task, TaskFilter,
     TaskRun,
@@ -21,11 +22,11 @@ pub use crate::models::{Level as TaskLevel, Priority as TaskPriority};
 #[derive(Debug, Clone)]
 pub enum MutationEvent {
     /// Task was created
-    TaskCreated { id: String },
+    TaskCreated { id: TaskId },
     /// Task was updated (any field change)
-    TaskUpdated { id: String },
+    TaskUpdated { id: TaskId },
     /// Task was deleted
-    TaskDeleted { id: String },
+    TaskDeleted { id: TaskId },
 }
 
 /// Callback for mutation events - fires after each mutation completes
@@ -46,15 +47,14 @@ pub struct CreateTaskOptions {
     /// Tags for categorization
     pub tags: Vec<String>,
     /// Parent task ID
-    pub parent_id: Option<String>,
+    pub parent_id: Option<TaskId>,
     /// Workflow ID to assign at creation time (skips the project default)
-    pub workflow_id: Option<String>,
+    pub workflow_id: Option<WorkflowId>,
     /// Worktree path to associate with the task
     pub worktree: Option<String>,
     /// IDs of tasks this task depends on
-    pub depends_on: Vec<String>,
-    /// Optional custom ID (for testing) - if not provided, ID is auto-generated
-    pub id: Option<String>,
+    pub depends_on: Vec<TaskId>,
+    pub id: Option<TaskId>,
 }
 
 impl CreateTaskOptions {
@@ -91,14 +91,14 @@ impl CreateTaskOptions {
     }
 
     /// Set the parent task ID
-    pub fn with_parent(mut self, parent_id: impl Into<String>) -> Self {
-        self.parent_id = Some(parent_id.into());
+    pub fn with_parent(mut self, parent_id: TaskId) -> Self {
+        self.parent_id = Some(parent_id);
         self
     }
 
     /// Set the workflow ID to assign at creation time
-    pub fn with_workflow(mut self, workflow_id: impl Into<String>) -> Self {
-        self.workflow_id = Some(workflow_id.into());
+    pub fn with_workflow(mut self, workflow_id: WorkflowId) -> Self {
+        self.workflow_id = Some(workflow_id);
         self
     }
 
@@ -109,14 +109,14 @@ impl CreateTaskOptions {
     }
 
     /// Add a dependency
-    pub fn with_dependency(mut self, dep_id: impl Into<String>) -> Self {
-        self.depends_on.push(dep_id.into());
+    pub fn with_dependency(mut self, dep_id: TaskId) -> Self {
+        self.depends_on.push(dep_id);
         self
     }
 
     /// Set a custom ID (primarily for testing)
-    pub fn with_id(mut self, id: impl Into<String>) -> Self {
-        self.id = Some(id.into());
+    pub fn with_id(mut self, id: TaskId) -> Self {
+        self.id = Some(id);
         self
     }
 }
@@ -135,7 +135,7 @@ pub struct UpdateTaskOptions {
     /// Tags to remove
     pub remove_tags: Vec<String>,
     /// New parent ID (Some(Some(x)) to set, Some(None) to remove)
-    pub parent_id: Option<Option<String>>,
+    pub parent_id: Option<Option<TaskId>>,
     /// Whether the task is archived
     pub archived: Option<bool>,
     /// New task level (epic, ticket, task)
@@ -203,8 +203,8 @@ impl UpdateTaskOptions {
     }
 
     /// Set a new parent
-    pub fn with_parent(mut self, parent_id: impl Into<String>) -> Self {
-        self.parent_id = Some(Some(parent_id.into()));
+    pub fn with_parent(mut self, parent_id: TaskId) -> Self {
+        self.parent_id = Some(Some(parent_id));
         self
     }
 
@@ -264,34 +264,34 @@ pub trait TaskService: Send + Sync {
     /// Create a new task
     ///
     /// Returns the ID of the created task.
-    async fn create_task(&self, options: CreateTaskOptions) -> ServiceResult<String>;
+    async fn create_task(&self, options: CreateTaskOptions) -> ServiceResult<TaskId>;
 
     /// Get a task by ID
-    async fn get_task(&self, id: &str) -> ServiceResult<Task>;
+    async fn get_task(&self, id: TaskId) -> ServiceResult<Task>;
 
     /// Get a task by ID without resolving workflow and step names.
     ///
     /// The default delegates to `get_task`; backends whose name resolution
     /// costs extra requests override it.
-    async fn get_task_without_lookups(&self, id: &str) -> ServiceResult<Task> {
+    async fn get_task_without_lookups(&self, id: TaskId) -> ServiceResult<Task> {
         self.get_task(id).await
     }
 
     /// Get a task by ID using only fields needed for relationship summaries.
-    async fn get_task_summary(&self, id: &str) -> ServiceResult<Task> {
+    async fn get_task_summary(&self, id: TaskId) -> ServiceResult<Task> {
         self.get_task(id).await
     }
 
     /// Get only a task's display title.
-    async fn get_task_title(&self, id: &str) -> ServiceResult<String> {
+    async fn get_task_title(&self, id: TaskId) -> ServiceResult<String> {
         Ok(self.get_task_summary(id).await?.title)
     }
 
     /// Get task display titles in input order.
-    async fn get_task_titles(&self, ids: &[String]) -> ServiceResult<Vec<(String, String)>> {
+    async fn get_task_titles(&self, ids: &[TaskId]) -> ServiceResult<Vec<(TaskId, String)>> {
         let mut titles = Vec::with_capacity(ids.len());
         for id in ids {
-            titles.push((id.clone(), self.get_task_title(id).await?));
+            titles.push((*id, self.get_task_title(*id).await?));
         }
         Ok(titles)
     }
@@ -300,38 +300,38 @@ pub trait TaskService: Send + Sync {
     ///
     /// The default returns `None`; callers should fall back to their existing
     /// serial reads.
-    async fn get_task_show_bundle(&self, _id: &str) -> ServiceResult<Option<TaskShowBundle>> {
+    async fn get_task_show_bundle(&self, _id: TaskId) -> ServiceResult<Option<TaskShowBundle>> {
         Ok(None)
     }
 
     /// Resolve a short ID prefix (first 8 hex characters of UUID) to the full task ID.
     ///
     /// Returns the full UUID string if exactly one task matches the prefix.
-    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<String>;
+    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<TaskId>;
 
     /// Update a task
-    async fn update_task(&self, id: &str, options: UpdateTaskOptions) -> ServiceResult<()>;
+    async fn update_task(&self, id: TaskId, options: UpdateTaskOptions) -> ServiceResult<()>;
 
     /// Set the current workflow step for a task
     ///
     /// This updates the task's `current_step_id` field to the specified step.
     /// Validates that a transition exists between the current step and target step.
-    async fn set_current_step(&self, task_id: &str, step_id: &str) -> ServiceResult<()>;
+    async fn set_current_step(&self, task_id: TaskId, step_id: StepId) -> ServiceResult<()>;
 
     /// Advance to a specific step, skipping transition validation
     ///
     /// Like `set_current_step` but does not require a StepTransition between
     /// the current and target steps. Only validates that the target step belongs
     /// to the task's workflow.
-    async fn advance_to_step(&self, task_id: &str, step_id: &str) -> ServiceResult<()>;
+    async fn advance_to_step(&self, task_id: TaskId, step_id: StepId) -> ServiceResult<()>;
 
     /// Delete a task
     ///
     /// If `cascade` is true, also delete all children.
-    async fn delete_task(&self, id: &str, cascade: bool) -> ServiceResult<()>;
+    async fn delete_task(&self, id: TaskId, cascade: bool) -> ServiceResult<()>;
 
     /// Check if a task exists
-    async fn task_exists(&self, id: &str) -> ServiceResult<bool>;
+    async fn task_exists(&self, id: TaskId) -> ServiceResult<bool>;
 
     // =========================================================================
     // Listing and Filtering
@@ -364,9 +364,9 @@ pub trait TaskService: Send + Sync {
     async fn list_tasks_with_lookups(
         &self,
         filter: &TaskFilter,
-        _workflow_names: Option<&std::collections::HashMap<String, String>>,
-        _step_names: Option<&std::collections::HashMap<String, String>>,
-        _step_types: Option<&std::collections::HashMap<String, StepType>>,
+        _workflow_names: Option<&std::collections::HashMap<WorkflowId, String>>,
+        _step_names: Option<&std::collections::HashMap<StepId, String>>,
+        _step_types: Option<&std::collections::HashMap<StepId, StepType>>,
     ) -> ServiceResult<Vec<Task>> {
         // Default: ignore the lookups and call list_tasks
         self.list_tasks(filter).await
@@ -380,45 +380,45 @@ pub trait TaskService: Send + Sync {
     // =========================================================================
 
     /// Add a parent-child relationship
-    async fn set_parent(&self, child_id: &str, parent_id: &str) -> ServiceResult<()>;
+    async fn set_parent(&self, child_id: TaskId, parent_id: TaskId) -> ServiceResult<()>;
 
     /// Remove a parent-child relationship
-    async fn remove_parent(&self, child_id: &str) -> ServiceResult<()>;
+    async fn remove_parent(&self, child_id: TaskId) -> ServiceResult<()>;
 
     /// Add a dependency relationship
-    async fn add_dependency(&self, task_id: &str, depends_on_id: &str) -> ServiceResult<()>;
+    async fn add_dependency(&self, task_id: TaskId, depends_on_id: TaskId) -> ServiceResult<()>;
 
     /// Remove a dependency relationship
-    async fn remove_dependency(&self, task_id: &str, depends_on_id: &str) -> ServiceResult<()>;
+    async fn remove_dependency(&self, task_id: TaskId, depends_on_id: TaskId) -> ServiceResult<()>;
 
     /// Replace the complete dependency set for a task.
     async fn sync_dependencies(
         &self,
-        task_id: &str,
-        depends_on_ids: &[String],
+        task_id: TaskId,
+        depends_on_ids: &[TaskId],
     ) -> ServiceResult<()> {
         let current = self.get_dependencies(task_id).await?;
 
         for existing_id in current.iter().filter(|id| !depends_on_ids.contains(id)) {
-            self.remove_dependency(task_id, existing_id).await?;
+            self.remove_dependency(task_id, *existing_id).await?;
         }
 
         for desired_id in depends_on_ids.iter().filter(|id| !current.contains(id)) {
-            self.add_dependency(task_id, desired_id).await?;
+            self.add_dependency(task_id, *desired_id).await?;
         }
 
         Ok(())
     }
 
     /// Get the dependency chain (blockers) for a task
-    async fn get_blockers(&self, id: &str) -> ServiceResult<Vec<BlockerNode>>;
+    async fn get_blockers(&self, id: TaskId) -> ServiceResult<Vec<BlockerNode>>;
 
     /// Get incomplete blockers for a task with full details
     ///
     /// Returns `Task` information for all tasks that block this task
     /// and are not yet done. This is a read-only query that doesn't fire
     /// mutation callbacks.
-    async fn get_incomplete_blockers_with_details(&self, id: &str) -> ServiceResult<Vec<Task>>;
+    async fn get_incomplete_blockers_with_details(&self, id: TaskId) -> ServiceResult<Vec<Task>>;
 
     /// Find the shortest path between two tasks through their dependencies
     ///
@@ -464,43 +464,44 @@ pub trait TaskService: Send + Sync {
     /// let result = service.find_path("a", "nonexistent").await;
     /// assert!(matches!(result, Err(ServiceError::TaskNotFound(_))));
     /// ```
-    async fn find_path(&self, from_id: &str, to_id: &str) -> ServiceResult<Option<Vec<String>>>;
+    async fn find_path(&self, from_id: TaskId, to_id: TaskId)
+    -> ServiceResult<Option<Vec<TaskId>>>;
 
     /// Get the parent task ID of a task
     ///
     /// Returns `Some(parent_id)` if the task has a parent, `None` otherwise.
     /// This is a read-only query operation.
-    async fn get_parent(&self, task_id: &str) -> ServiceResult<Option<String>>;
+    async fn get_parent(&self, task_id: TaskId) -> ServiceResult<Option<TaskId>>;
 
     /// Get all child task IDs of a task
     ///
     /// Returns a vector of direct child task IDs. Returns an empty vector
     /// if the task has no children. This is a read-only query operation.
-    async fn get_children(&self, task_id: &str) -> ServiceResult<Vec<String>>;
+    async fn get_children(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>>;
 
     /// Get all task IDs that this task depends on (its blockers)
     ///
     /// Returns a vector of task IDs that this task has dependencies on.
     /// Returns an empty vector if there are no dependencies.
     /// This is a read-only query operation.
-    async fn get_dependencies(&self, task_id: &str) -> ServiceResult<Vec<String>>;
+    async fn get_dependencies(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>>;
 
     /// Get all task IDs that depend on this task (reverse dependencies)
     ///
     /// Returns a vector of task IDs that depend on this task (tasks that would
     /// be unblocked when this task is completed). Returns an empty vector if
     /// no tasks depend on this one. This is a read-only query operation.
-    async fn get_dependents(&self, task_id: &str) -> ServiceResult<Vec<String>>;
+    async fn get_dependents(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>>;
 
     // =========================================================================
     // Sections and Code References
     // =========================================================================
 
     /// Add a section to a task and return the created section.
-    async fn add_section(&self, id: &str, section: Section) -> ServiceResult<Section>;
+    async fn add_section(&self, id: TaskId, section: Section) -> ServiceResult<Section>;
 
     /// Add or replace a section in one logical operation.
-    async fn upsert_section(&self, id: &str, section: Section) -> ServiceResult<Section> {
+    async fn upsert_section(&self, id: TaskId, section: Section) -> ServiceResult<Section> {
         if section.section_type.is_single_instance() {
             self.remove_sections(id, section.section_type.clone(), None)
                 .await?;
@@ -512,7 +513,7 @@ pub trait TaskService: Send + Sync {
     /// Remove sections from a task by type
     async fn remove_sections(
         &self,
-        id: &str,
+        id: TaskId,
         section_type: SectionType,
         indices: Option<Vec<usize>>,
     ) -> ServiceResult<()>;
@@ -529,7 +530,7 @@ pub trait TaskService: Send + Sync {
     /// - Section of the given type and ordinal not found
     async fn edit_section_by_ordinal(
         &self,
-        id: &str,
+        id: TaskId,
         section_type: SectionType,
         ordinal: u32,
         new_content: &str,
@@ -541,7 +542,7 @@ pub trait TaskService: Send + Sync {
     /// renumbers remaining sections of the same type.
     async fn remove_section_by_ordinal(
         &self,
-        id: &str,
+        id: TaskId,
         section_type: SectionType,
         ordinal: u32,
     ) -> ServiceResult<Section>;
@@ -556,7 +557,7 @@ pub trait TaskService: Send + Sync {
     /// * `section_order` - The section_order value of the checklist item to mark as done
     async fn mark_checklist_item_done(
         &self,
-        id: &str,
+        id: TaskId,
         section_order: u32,
     ) -> ServiceResult<Section>;
 
@@ -570,18 +571,18 @@ pub trait TaskService: Send + Sync {
     /// * `section_order` - The section_order value of the checklist item to toggle
     async fn toggle_checklist_item_done(
         &self,
-        id: &str,
+        id: TaskId,
         section_order: u32,
     ) -> ServiceResult<Section>;
 
     /// Add a code reference to a task
-    async fn add_code_ref(&self, id: &str, code_ref: CodeRef) -> ServiceResult<()>;
+    async fn add_code_ref(&self, id: TaskId, code_ref: CodeRef) -> ServiceResult<()>;
 
     /// Remove code references from a task
-    async fn remove_code_refs(&self, id: &str, indices: Option<Vec<usize>>) -> ServiceResult<()>;
+    async fn remove_code_refs(&self, id: TaskId, indices: Option<Vec<usize>>) -> ServiceResult<()>;
 
     /// Replace all task-level code references, preserving input order.
-    async fn set_code_refs(&self, id: &str, code_refs: &[CodeRef]) -> ServiceResult<()> {
+    async fn set_code_refs(&self, id: TaskId, code_refs: &[CodeRef]) -> ServiceResult<()> {
         self.remove_code_refs(id, None).await?;
         for code_ref in code_refs {
             self.add_code_ref(id, code_ref.clone()).await?;
@@ -593,7 +594,7 @@ pub trait TaskService: Send + Sync {
     ///
     /// Uses database-level append operation for atomic updates without
     /// read-modify-write race conditions.
-    async fn append_ref(&self, id: &str, code_ref: &CodeRef) -> ServiceResult<()>;
+    async fn append_ref(&self, id: TaskId, code_ref: &CodeRef) -> ServiceResult<()>;
 
     /// Atomically append a code reference to a section within a task
     ///
@@ -607,7 +608,7 @@ pub trait TaskService: Send + Sync {
     /// * `code_ref` - The code reference to append
     async fn append_section_ref(
         &self,
-        id: &str,
+        id: TaskId,
         section_index: usize,
         code_ref: &CodeRef,
     ) -> ServiceResult<()>;
@@ -619,12 +620,12 @@ pub trait TaskService: Send + Sync {
     /// Assign a workflow to a task
     ///
     /// Sets the task's workflow_id and initializes current_step to 0.
-    async fn assign_workflow(&self, task_id: &str, workflow_id: &str) -> ServiceResult<()>;
+    async fn assign_workflow(&self, task_id: TaskId, workflow_id: WorkflowId) -> ServiceResult<()>;
 
     /// Remove workflow assignment from a task
     ///
     /// Clears both workflow_id and current_step_id fields.
-    async fn unassign_workflow(&self, task_id: &str) -> ServiceResult<()>;
+    async fn unassign_workflow(&self, task_id: TaskId) -> ServiceResult<()>;
 }
 
 #[cfg(test)]

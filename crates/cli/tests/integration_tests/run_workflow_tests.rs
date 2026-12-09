@@ -3,6 +3,8 @@
 //! The `start-taskrun` command starts a durable TaskRun for a task workflow.
 
 use super::mock::mock_services;
+use crate::mock::MOCK_ID_PREFIX;
+use crate::mock::id as tid;
 use vertebrae_cli::commands::*;
 use vertebrae_core::ServiceError;
 
@@ -44,11 +46,11 @@ async fn create_task_with_workflow(
 
     services
         .workflows()
-        .assign_workflow(&task_id, &wf_id)
+        .assign_workflow(tid(&task_id), wf_id)
         .await
         .unwrap();
 
-    (task_id, wf_id)
+    (task_id, wf_id.to_string())
 }
 
 // ============================================================================
@@ -63,7 +65,7 @@ mod run_workflow_command_tests {
     async fn test_run_workflow_task_not_found() {
         let services = mock_services();
         let cmd = RunWorkflowCommand {
-            task_id: "nonexistent-task-id".to_string(),
+            task_id: vertebrae_core::fixture_id("nonexistent-task-id"),
             max_concurrency: None,
         };
 
@@ -71,7 +73,7 @@ mod run_workflow_command_tests {
         assert!(result.is_err());
 
         if let Err(ServiceError::TaskNotFound { task_id }) = result {
-            assert_eq!(task_id, "nonexistent-task-id");
+            assert_eq!(task_id, vertebrae_core::fixture_id("nonexistent-task-id"));
         } else {
             panic!("Expected TaskNotFound error, got: {:?}", result);
         }
@@ -118,8 +120,8 @@ mod run_workflow_command_tests {
         let services = mock_services();
         let (task_id, wf_id) = create_task_with_workflow(&services, "Orchestratable task").await;
 
-        let task = services.tasks().get_task(&task_id).await.unwrap();
-        assert_eq!(task.workflow_id, Some(wf_id));
+        let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+        assert_eq!(task.workflow_id, Some(tid(&wf_id)));
 
         let cmd = RunWorkflowCommand {
             task_id: task_id.clone(),
@@ -135,12 +137,12 @@ mod run_workflow_command_tests {
             msg
         );
         assert!(
-            msg.contains("taskRun=mock"),
+            msg.contains(&format!("taskRun={MOCK_ID_PREFIX}")),
             "Expected message to contain TaskRun ID, got: {}",
             msg
         );
         assert!(
-            msg.contains("latestStep=mock"),
+            msg.contains(&format!("latestStep={MOCK_ID_PREFIX}")),
             "Expected message to contain latest step execution ID, got: {}",
             msg
         );
@@ -206,7 +208,7 @@ mod run_workflow_command_tests {
             listed
                 .active_task_run_id
                 .as_deref()
-                .is_some_and(|id| id.starts_with("mock")),
+                .is_some_and(|id| id.starts_with(MOCK_ID_PREFIX)),
             "list summary should expose active TaskRun ID: {:?}",
             listed
         );
@@ -214,7 +216,7 @@ mod run_workflow_command_tests {
             listed
                 .latest_step_execution_id
                 .as_deref()
-                .is_some_and(|id| id.starts_with("mock")),
+                .is_some_and(|id| id.starts_with(MOCK_ID_PREFIX)),
             "list summary should expose latest step execution ID: {:?}",
             listed
         );
@@ -244,7 +246,7 @@ mod run_workflow_command_tests {
             display.contains(&format!(
                 "Run: executing taskRun={} maxConcurrency=null latestStep={}",
                 active_run.id,
-                active_run.latest_step_execution_id.as_deref().unwrap()
+                active_run.latest_step_execution_id.unwrap()
             )),
             "show output should include active TaskRun state, got:\n{}",
             display
@@ -326,11 +328,11 @@ mod run_workflow_command_tests {
 
         services
             .workflows()
-            .unassign_workflow(&task_id)
+            .unassign_workflow(tid(&task_id))
             .await
             .unwrap();
 
-        let task = services.tasks().get_task(&task_id).await.unwrap();
+        let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
         assert!(task.workflow_id.is_none());
 
         let cmd = RunWorkflowCommand {

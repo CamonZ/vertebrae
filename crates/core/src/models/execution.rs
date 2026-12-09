@@ -4,6 +4,7 @@ use super::agent::TokenUsage;
 use super::step::StepType;
 use super::step_config::{ExecuteConfig, HumanInputDraft, StepConfig};
 use super::wire;
+use crate::id::{SessionLogId, StepExecutionId, TaskId, TaskRunId, WorkflowId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -55,17 +56,17 @@ impl std::fmt::Display for ExecutionStatus {
 pub struct StepExecution {
     /// Unique identifier
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
+    pub id: Option<StepExecutionId>,
 
     /// Task ID
-    pub task_id: String,
+    pub task_id: TaskId,
 
     /// Task run ID, when the execution belongs to a durable TaskRun.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub task_run_id: Option<String>,
+    pub task_run_id: Option<TaskRunId>,
 
     /// Workflow ID
-    pub workflow_id: String,
+    pub workflow_id: WorkflowId,
 
     /// Step name
     pub step_name: String,
@@ -149,11 +150,11 @@ pub struct StepExecution {
 #[derive(Deserialize)]
 struct StepExecutionFields {
     #[serde(default)]
-    id: Option<String>,
-    task_id: String,
+    id: Option<StepExecutionId>,
+    task_id: TaskId,
     #[serde(default)]
-    task_run_id: Option<String>,
-    workflow_id: String,
+    task_run_id: Option<TaskRunId>,
+    workflow_id: WorkflowId,
     step_name: String,
     #[serde(default)]
     step_type: Option<String>,
@@ -288,7 +289,7 @@ impl<'de> Deserialize<'de> for StepExecution {
             .map_err(|e| {
                 D::Error::custom(format!(
                     "Invalid {step_type} config for step execution {}: {e}",
-                    fields.id.as_deref().unwrap_or_default()
+                    fields.id.map(|id| id.to_string()).unwrap_or_default()
                 ))
             })?;
         let completed_at = fields.completed_at.or(if fields.status.is_terminal() {
@@ -325,16 +326,12 @@ impl<'de> Deserialize<'de> for StepExecution {
 
 impl StepExecution {
     /// Create a new step execution
-    pub fn new(
-        task_id: impl Into<String>,
-        workflow_id: impl Into<String>,
-        step_name: impl Into<String>,
-    ) -> Self {
+    pub fn new(task_id: TaskId, workflow_id: WorkflowId, step_name: impl Into<String>) -> Self {
         Self {
             id: None,
-            task_id: task_id.into(),
+            task_id,
             task_run_id: None,
-            workflow_id: workflow_id.into(),
+            workflow_id,
             step_name: step_name.into(),
             step_type: None,
             started_at: Utc::now(),
@@ -362,8 +359,8 @@ impl StepExecution {
     }
 
     /// Set task run ID
-    pub fn with_task_run_id(mut self, task_run_id: impl Into<String>) -> Self {
-        self.task_run_id = Some(task_run_id.into());
+    pub fn with_task_run_id(mut self, task_run_id: TaskRunId) -> Self {
+        self.task_run_id = Some(task_run_id);
         self
     }
 
@@ -496,10 +493,10 @@ impl Eq for StepExecution {}
 pub struct SessionLog {
     /// Unique identifier
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
+    pub id: Option<SessionLogId>,
 
     /// Step execution ID
-    pub step_execution_id: String,
+    pub step_execution_id: StepExecutionId,
 
     /// Log content
     pub content: String,
@@ -519,10 +516,10 @@ pub struct SessionLog {
 
 impl SessionLog {
     /// Create a new session log
-    pub fn new(step_execution_id: impl Into<String>, content: impl Into<String>) -> Self {
+    pub fn new(step_execution_id: StepExecutionId, content: impl Into<String>) -> Self {
         Self {
             id: None,
-            step_execution_id: step_execution_id.into(),
+            step_execution_id,
             content: content.into(),
             format: None,
             logical_key: None,
@@ -565,9 +562,9 @@ mod tests {
     #[test]
     fn step_execution_wire_requires_started_at() {
         let execution = serde_json::json!({
-            "id": "exec-1",
-            "task_id": "task-1",
-            "workflow_id": "wf-1",
+            "id": crate::fixture_id("exec-1"),
+            "task_id": crate::fixture_id("task-1"),
+            "workflow_id": crate::fixture_id("wf-1"),
             "step_name": "review",
             "status": "in_progress",
         });
@@ -582,29 +579,33 @@ mod tests {
 
     #[test]
     fn step_execution_new_and_builders() {
-        let exec = StepExecution::new("task1", "wf1", "review")
-            .with_task_run_id("run1")
-            .with_context("ctx")
-            .with_config(StepConfig::LlmInference(Box::new(LlmInferenceConfig {
-                prompt: Some("do stuff".to_string()),
-                ..Default::default()
-            })))
-            .with_output("done")
-            .with_transition_result("next_step")
-            .with_model_used("claude-3")
-            .with_session_id("sess1")
-            .with_token_usage(TokenUsage {
-                input_tokens: 100,
-                output_tokens: 50,
-                cache_creation_input_tokens: Some(0),
-                cache_read_input_tokens: Some(0),
-            })
-            .with_cost_usd(0.05)
-            .with_duration_ms(1500);
+        let exec = StepExecution::new(
+            crate::Id::fixture("task1"),
+            crate::Id::fixture("wf1"),
+            "review",
+        )
+        .with_task_run_id(crate::Id::fixture("run1"))
+        .with_context("ctx")
+        .with_config(StepConfig::LlmInference(Box::new(LlmInferenceConfig {
+            prompt: Some("do stuff".to_string()),
+            ..Default::default()
+        })))
+        .with_output("done")
+        .with_transition_result("next_step")
+        .with_model_used("claude-3")
+        .with_session_id("sess1")
+        .with_token_usage(TokenUsage {
+            input_tokens: 100,
+            output_tokens: 50,
+            cache_creation_input_tokens: Some(0),
+            cache_read_input_tokens: Some(0),
+        })
+        .with_cost_usd(0.05)
+        .with_duration_ms(1500);
 
-        assert_eq!(exec.task_id, "task1");
-        assert_eq!(exec.task_run_id.as_deref(), Some("run1"));
-        assert_eq!(exec.workflow_id, "wf1");
+        assert_eq!(exec.task_id, crate::Id::fixture("task1"));
+        assert_eq!(exec.task_run_id, Some(crate::Id::fixture("run1")));
+        assert_eq!(exec.workflow_id, crate::Id::fixture("wf1"));
         assert_eq!(exec.step_name, "review");
         assert_eq!(exec.context.as_deref(), Some("ctx"));
         assert_eq!(exec.prompt(), Some("do stuff"));
@@ -620,7 +621,7 @@ mod tests {
 
     #[test]
     fn step_execution_handoff_and_model_provider_round_trip() {
-        let exec = StepExecution::new("t", "w", "route")
+        let exec = StepExecution::new(crate::Id::fixture("t"), crate::Id::fixture("w"), "route")
             .with_model_provider("anthropic")
             .with_handoff(r#"{"to":"impl_step","reason":"approved"}"#);
         assert_eq!(exec.model_provider.as_deref(), Some("anthropic"));
@@ -637,7 +638,7 @@ mod tests {
         assert_eq!(back.model_provider, exec.model_provider);
 
         // When unset the fields should be omitted from the wire format.
-        let bare = StepExecution::new("t", "w", "s");
+        let bare = StepExecution::new(crate::Id::fixture("t"), crate::Id::fixture("w"), "s");
         let bare_json = serde_json::to_string(&bare).expect("serialize bare");
         assert!(!bare_json.contains("\"handoff\""));
         assert!(!bare_json.contains("\"model_provider\""));
@@ -647,8 +648,8 @@ mod tests {
     #[test]
     fn step_execution_decodes_config_by_step_type() {
         let json = serde_json::json!({
-            "task_id": "task-1",
-            "workflow_id": "workflow-1",
+            "task_id": crate::fixture_id("task-1"),
+            "workflow_id": crate::fixture_id("workflow-1"),
             "step_name": "classify",
             "step_type": "structured_inference",
             "started_at": "2026-05-07T12:00:00Z",
@@ -681,8 +682,8 @@ mod tests {
         assert_eq!(round_trip.config, exec.config);
 
         let human: StepExecution = serde_json::from_value(serde_json::json!({
-            "task_id": "task-1",
-            "workflow_id": "workflow-1",
+            "task_id": crate::fixture_id("task-1"),
+            "workflow_id": crate::fixture_id("workflow-1"),
             "step_name": "approve",
             "step_type": "human_input",
             "started_at": "2026-05-07T12:00:00Z",
@@ -696,8 +697,8 @@ mod tests {
     #[test]
     fn step_execution_legacy_payload_defaults_task_run_id() {
         let json = r#"{
-            "task_id": "task-1",
-            "workflow_id": "workflow-1",
+            "task_id": "c6d86a12-bd1c-5e5c-b5c7-914f09a2b88a",
+            "workflow_id": "63c0dfd9-9af6-5c19-aa4f-b3307e2fd5e4",
             "step_name": "execute",
             "started_at": "2026-05-07T12:00:00Z",
             "status": "in_progress"
@@ -706,7 +707,7 @@ mod tests {
         let execution: StepExecution =
             serde_json::from_str(json).expect("deserialize legacy step execution");
 
-        assert_eq!(execution.task_id, "task-1");
+        assert_eq!(execution.task_id, crate::Id::fixture("task-1"));
         assert_eq!(execution.task_run_id, None);
         assert_eq!(execution.status, ExecutionStatus::InProgress);
     }
@@ -714,13 +715,14 @@ mod tests {
     #[test]
     fn step_execution_with_started_at() {
         let t = Utc::now();
-        let exec = StepExecution::new("t", "w", "s").with_started_at(t);
+        let exec = StepExecution::new(crate::Id::fixture("t"), crate::Id::fixture("w"), "s")
+            .with_started_at(t);
         assert_eq!(exec.started_at, t);
     }
 
     #[test]
     fn step_execution_complete_and_fail() {
-        let mut exec = StepExecution::new("t", "w", "s");
+        let mut exec = StepExecution::new(crate::Id::fixture("t"), crate::Id::fixture("w"), "s");
         assert!(!exec.is_finished());
         assert!(exec.duration().is_none());
 
@@ -730,17 +732,17 @@ mod tests {
         assert!(exec.is_finished());
         assert!(exec.duration().is_some());
 
-        let mut exec2 = StepExecution::new("t", "w", "s");
+        let mut exec2 = StepExecution::new(crate::Id::fixture("t"), crate::Id::fixture("w"), "s");
         let t = Utc::now();
         exec2.complete_at(t);
         assert_eq!(exec2.completed_at, Some(t));
 
-        let mut exec3 = StepExecution::new("t", "w", "s");
+        let mut exec3 = StepExecution::new(crate::Id::fixture("t"), crate::Id::fixture("w"), "s");
         exec3.fail();
         assert_eq!(exec3.status, ExecutionStatus::Failed);
         assert!(exec3.is_finished());
 
-        let mut exec4 = StepExecution::new("t", "w", "s");
+        let mut exec4 = StepExecution::new(crate::Id::fixture("t"), crate::Id::fixture("w"), "s");
         exec4.fail_at(t);
         assert_eq!(exec4.completed_at, Some(t));
         assert_eq!(exec4.status, ExecutionStatus::Failed);
@@ -748,11 +750,11 @@ mod tests {
 
     #[test]
     fn step_execution_partial_eq() {
-        let a = StepExecution::new("t", "w", "s");
-        let b = StepExecution::new("t", "w", "s");
+        let a = StepExecution::new(crate::Id::fixture("t"), crate::Id::fixture("w"), "s");
+        let b = StepExecution::new(crate::Id::fixture("t"), crate::Id::fixture("w"), "s");
         assert_eq!(a, b);
 
-        let c = StepExecution::new("t2", "w", "s");
+        let c = StepExecution::new(crate::Id::fixture("t2"), crate::Id::fixture("w"), "s");
         assert_ne!(a, c);
     }
 
@@ -761,11 +763,11 @@ mod tests {
     #[test]
     fn session_log_new_and_builders() {
         let t = Utc::now();
-        let log = SessionLog::new("exec1", "log content")
+        let log = SessionLog::new(crate::Id::fixture("exec1"), "log content")
             .with_format("anthropic")
             .with_logical_key("thinking:sess-1")
             .with_created_at(t);
-        assert_eq!(log.step_execution_id, "exec1");
+        assert_eq!(log.step_execution_id, crate::Id::fixture("exec1"));
         assert_eq!(log.content, "log content");
         assert_eq!(log.format.as_deref(), Some("anthropic"));
         assert_eq!(log.logical_key.as_deref(), Some("thinking:sess-1"));
@@ -774,10 +776,10 @@ mod tests {
 
     #[test]
     fn session_log_partial_eq() {
-        let a = SessionLog::new("e1", "content");
-        let b = SessionLog::new("e1", "content");
+        let a = SessionLog::new(crate::Id::fixture("e1"), "content");
+        let b = SessionLog::new(crate::Id::fixture("e1"), "content");
         assert_eq!(a, b);
-        let c = SessionLog::new("e2", "content");
+        let c = SessionLog::new(crate::Id::fixture("e2"), "content");
         assert_ne!(a, c);
     }
 

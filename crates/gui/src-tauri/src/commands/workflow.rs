@@ -46,7 +46,9 @@ pub async fn get_workflow(
 
     let workflow_service = service.workflows();
 
-    let workflow = workflow_service.get_workflow(&id).await?;
+    let workflow = workflow_service
+        .get_workflow(crate::commands::parse_id(&id)?)
+        .await?;
 
     Ok(workflow)
 }
@@ -78,19 +80,19 @@ pub async fn list_workflow_transitions(
             let from_id = &t.from_workflow;
             let to_id = &t.to_workflow;
             crate::types::WorkflowTransitionDetails {
-                id: t.id,
-                from_workflow_id: from_id.clone(),
+                id: t.id.map(|id| id.to_string()),
+                from_workflow_id: from_id.clone().to_string(),
                 from_workflow_name: workflow_names
                     .get(from_id)
                     .cloned()
-                    .unwrap_or_else(|| from_id.clone()),
-                to_workflow_id: to_id.clone(),
+                    .unwrap_or_else(|| from_id.clone().to_string()),
+                to_workflow_id: to_id.clone().to_string(),
                 to_workflow_name: workflow_names
                     .get(to_id)
                     .cloned()
-                    .unwrap_or_else(|| to_id.clone()),
+                    .unwrap_or_else(|| to_id.clone().to_string()),
                 label: t.label,
-                target_step_id: t.target_step,
+                target_step_id: t.target_step.map(|id| id.to_string()),
             }
         })
         .collect();
@@ -123,10 +125,13 @@ pub async fn create_workflow_transition(
     service
         .workflows()
         .create_workflow_transition(
-            &from_workflow_id,
-            &to_workflow_id,
+            crate::commands::parse_id(&from_workflow_id)?,
+            crate::commands::parse_id(&to_workflow_id)?,
             label.as_deref().unwrap_or(""),
-            target_step_id.as_deref(),
+            target_step_id
+                .as_deref()
+                .map(crate::commands::parse_id)
+                .transpose()?,
         )
         .await
         .map_err(map_workflow_transition_error)?;
@@ -147,7 +152,10 @@ pub async fn delete_workflow_transition(
 
     service
         .workflows()
-        .delete_workflow_transition(&from_workflow_id, &to_workflow_id)
+        .delete_workflow_transition(
+            crate::commands::parse_id(&from_workflow_id)?,
+            crate::commands::parse_id(&to_workflow_id)?,
+        )
         .await
         .map_err(map_workflow_transition_error)?;
 
@@ -188,7 +196,7 @@ pub async fn update_workflow(
     let core_options: vertebrae_core::UpdateWorkflowOptions = options.into();
     service
         .workflows()
-        .update_workflow(&workflow_id, core_options)
+        .update_workflow(crate::commands::parse_id(&workflow_id)?, core_options)
         .await?;
 
     Ok(())
@@ -208,7 +216,7 @@ pub async fn get_workflow_with_tasks(
 
     let bundle = service
         .workflows()
-        .get_workflow_with_tasks(service.tasks(), &id)
+        .get_workflow_with_tasks(service.tasks(), crate::commands::parse_id(&id)?)
         .await?;
     Ok(WorkflowWithTasks {
         workflow: bundle.workflow,
@@ -242,18 +250,22 @@ pub async fn get_workflow_with_task_details(
 
     // Get the workflow
     let wf_start = std::time::Instant::now();
-    let workflow = workflow_service.get_workflow(&id).await?;
+    let workflow = workflow_service
+        .get_workflow(crate::commands::parse_id(&id)?)
+        .await?;
     log::info!(
         "[get_workflow_with_task_details] get_workflow took {}ms",
         wf_start.elapsed().as_millis()
     );
 
     // Get the workflow_id string for filtering
-    let workflow_id_str = workflow.id.clone().unwrap_or_default();
+    let workflow_id = workflow.id.ok_or_else(|| CommandError {
+        message: "Workflow has no id".to_string(),
+    })?;
 
     // Query tasks with filter for the workflow
     let query_start = std::time::Instant::now();
-    let filter = vertebrae_core::TaskFilter::new().with_workflow_id(workflow_id_str.clone());
+    let filter = vertebrae_core::TaskFilter::new().with_workflow_id(workflow_id);
     let tasks = service.tasks().list_tasks(&filter).await?;
     log::info!(
         "[get_workflow_with_task_details] Fetched {} tasks in {}ms",
@@ -387,13 +399,13 @@ mod tests {
 
         let workflows = list_workflows(state.clone(), None).await.unwrap();
         assert_eq!(workflows.len(), 1);
-        let wf_id = workflows[0].id.clone().unwrap();
+        let wf_id = workflows[0].id.unwrap();
 
         assign_workflow(
             state.clone(),
             crate::commands::test_support::test_scope(),
             task_id.clone(),
-            wf_id,
+            wf_id.to_string(),
         )
         .await
         .unwrap();
@@ -461,7 +473,7 @@ mod tests {
             state.clone(),
             crate::commands::test_support::test_scope(),
             included_task.clone(),
-            wf_id.clone(),
+            wf_id.clone().to_string(),
         )
         .await
         .unwrap();
@@ -469,19 +481,21 @@ mod tests {
             state.clone(),
             crate::commands::test_support::test_scope(),
             excluded_task,
-            other_wf_id,
+            other_wf_id.to_string(),
         )
         .await
         .unwrap();
 
-        let result = get_workflow_with_tasks(state, wf_id, None).await.unwrap();
+        let result = get_workflow_with_tasks(state, wf_id.to_string(), None)
+            .await
+            .unwrap();
         assert_eq!(
             result
                 .tasks
                 .iter()
-                .map(|task| task.id.as_str())
+                .map(|task| task.id.to_string())
                 .collect::<Vec<_>>(),
-            vec![included_task.as_str()]
+            vec![included_task.clone()]
         );
     }
 
@@ -507,7 +521,9 @@ mod tests {
                 .unwrap()
         };
 
-        let result = get_workflow_with_task_details(state, wf_id).await.unwrap();
+        let result = get_workflow_with_task_details(state, wf_id.to_string())
+            .await
+            .unwrap();
         assert!(result.tasks.is_empty());
     }
 

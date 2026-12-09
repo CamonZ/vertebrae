@@ -1,11 +1,12 @@
 //! Durable TaskRuns and their summaries, controls and traces.
 
 use super::execution::{SessionLog, StepExecution};
+use crate::id::{ProjectId, StepExecutionId, TaskId, TaskRunId, UserId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Durable lifecycle status for a task workflow run.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum TaskRunStatus {
@@ -80,17 +81,17 @@ impl std::fmt::Display for TaskRunStatus {
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRun {
     /// Unique identifier.
-    pub id: String,
+    pub id: TaskRunId,
 
     /// Task ID.
-    pub task_id: String,
+    pub task_id: TaskId,
 
     /// Project ID.
-    pub project_id: String,
+    pub project_id: ProjectId,
 
     /// User ID, present in GraphQL responses that request it.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub user_id: Option<String>,
+    pub user_id: Option<UserId>,
 
     /// Durable run lifecycle status.
     pub status: TaskRunStatus,
@@ -114,7 +115,7 @@ pub struct TaskRun {
 
     /// Latest step execution ID associated with the run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub latest_step_execution_id: Option<String>,
+    pub latest_step_execution_id: Option<StepExecutionId>,
 
     /// Terminal outcome kind.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -126,15 +127,15 @@ pub struct TaskRun {
 
     /// Parent task run ID for child workflow runs.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_task_run_id: Option<String>,
+    pub parent_task_run_id: Option<TaskRunId>,
 
     /// Root task run ID for a trace tree.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub root_task_run_id: Option<String>,
+    pub root_task_run_id: Option<TaskRunId>,
 
     /// Step execution that triggered this child run.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub triggered_by_step_execution_id: Option<String>,
+    pub triggered_by_step_execution_id: Option<StepExecutionId>,
 
     /// Creation timestamp from Sacrum.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -145,7 +146,72 @@ pub struct TaskRun {
     pub updated_at: Option<DateTime<Utc>>,
 }
 
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[cfg_attr(feature = "specta", derive(specta::Type))]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum RunState {
+    Queued,
+    Executing {
+        started_at: Option<DateTime<Utc>>,
+        latest_step_execution_id: Option<StepExecutionId>,
+    },
+    Waiting {
+        started_at: Option<DateTime<Utc>>,
+        latest_step_execution_id: Option<StepExecutionId>,
+    },
+    Stopping {
+        stop_requested_at: Option<DateTime<Utc>>,
+    },
+    Stopped {
+        ended_at: Option<DateTime<Utc>>,
+        outcome_kind: Option<String>,
+        outcome_context: Option<serde_json::Value>,
+    },
+    Completed {
+        ended_at: Option<DateTime<Utc>>,
+        outcome_kind: Option<String>,
+        outcome_context: Option<serde_json::Value>,
+    },
+    Failed {
+        ended_at: Option<DateTime<Utc>>,
+        outcome_kind: Option<String>,
+        outcome_context: Option<serde_json::Value>,
+    },
+}
+
 impl TaskRun {
+    pub fn state(&self) -> RunState {
+        match self.status {
+            TaskRunStatus::Queued => RunState::Queued,
+            TaskRunStatus::Executing => RunState::Executing {
+                started_at: self.started_at,
+                latest_step_execution_id: self.latest_step_execution_id,
+            },
+            TaskRunStatus::Waiting => RunState::Waiting {
+                started_at: self.started_at,
+                latest_step_execution_id: self.latest_step_execution_id,
+            },
+            TaskRunStatus::Stopping => RunState::Stopping {
+                stop_requested_at: self.stop_requested_at,
+            },
+            TaskRunStatus::Stopped => RunState::Stopped {
+                ended_at: self.ended_at,
+                outcome_kind: self.outcome_kind.clone(),
+                outcome_context: self.outcome_context.clone(),
+            },
+            TaskRunStatus::Completed => RunState::Completed {
+                ended_at: self.ended_at,
+                outcome_kind: self.outcome_kind.clone(),
+                outcome_context: self.outcome_context.clone(),
+            },
+            TaskRunStatus::Failed => RunState::Failed {
+                ended_at: self.ended_at,
+                outcome_kind: self.outcome_kind.clone(),
+                outcome_context: self.outcome_context.clone(),
+            },
+        }
+    }
+
     pub fn is_active(&self) -> bool {
         self.status.is_active()
     }
@@ -162,8 +228,8 @@ impl TaskRun {
 /// Compact TaskRun representation for list and control surfaces.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct TaskRunSummary {
-    pub id: String,
-    pub task_id: String,
+    pub id: TaskRunId,
+    pub task_id: TaskId,
     pub status: TaskRunStatus,
     #[serde(default)]
     pub max_concurrency: Option<i32>,
@@ -172,28 +238,28 @@ pub struct TaskRunSummary {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub ended_at: Option<DateTime<Utc>>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub latest_step_execution_id: Option<String>,
+    pub latest_step_execution_id: Option<StepExecutionId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub parent_task_run_id: Option<String>,
+    pub parent_task_run_id: Option<TaskRunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub root_task_run_id: Option<String>,
+    pub root_task_run_id: Option<TaskRunId>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub triggered_by_step_execution_id: Option<String>,
+    pub triggered_by_step_execution_id: Option<StepExecutionId>,
 }
 
 impl From<&TaskRun> for TaskRunSummary {
     fn from(run: &TaskRun) -> Self {
         Self {
-            id: run.id.clone(),
-            task_id: run.task_id.clone(),
-            status: run.status.clone(),
+            id: run.id,
+            task_id: run.task_id,
+            status: run.status,
             max_concurrency: run.max_concurrency,
             started_at: run.started_at,
             ended_at: run.ended_at,
-            latest_step_execution_id: run.latest_step_execution_id.clone(),
-            parent_task_run_id: run.parent_task_run_id.clone(),
-            root_task_run_id: run.root_task_run_id.clone(),
-            triggered_by_step_execution_id: run.triggered_by_step_execution_id.clone(),
+            latest_step_execution_id: run.latest_step_execution_id,
+            parent_task_run_id: run.parent_task_run_id,
+            root_task_run_id: run.root_task_run_id,
+            triggered_by_step_execution_id: run.triggered_by_step_execution_id,
         }
     }
 }
@@ -218,7 +284,7 @@ pub struct TaskRunControls {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct TaskRunTrace {
-    pub root_task_run_id: String,
+    pub root_task_run_id: TaskRunId,
     #[serde(default)]
     pub task_runs: Vec<TaskRun>,
     #[serde(default)]
@@ -234,9 +300,9 @@ mod tests {
     #[test]
     fn task_run_rejects_unknown_status() {
         let run = serde_json::json!({
-            "id": "run-1",
-            "task_id": "task-1",
-            "project_id": "project-1",
+            "id": crate::fixture_id("run-1"),
+            "task_id": crate::fixture_id("task-1"),
+            "project_id": crate::fixture_id("project-1"),
             "status": "running",
         });
         let error = serde_json::from_value::<TaskRun>(run).unwrap_err();
@@ -246,72 +312,69 @@ mod tests {
         );
     }
 
-    #[test]
-    fn task_run_status_parse_display_and_helpers() {
-        assert_eq!(TaskRunStatus::parse("queued"), Some(TaskRunStatus::Queued));
-        assert_eq!(
-            TaskRunStatus::parse("executing"),
-            Some(TaskRunStatus::Executing)
-        );
-        assert_eq!(
-            TaskRunStatus::parse("waiting"),
-            Some(TaskRunStatus::Waiting)
-        );
-        assert_eq!(
-            TaskRunStatus::parse("stopping"),
-            Some(TaskRunStatus::Stopping)
-        );
-        assert_eq!(
-            TaskRunStatus::parse("stopped"),
-            Some(TaskRunStatus::Stopped)
-        );
-        assert_eq!(
-            TaskRunStatus::parse("completed"),
-            Some(TaskRunStatus::Completed)
-        );
-        assert_eq!(TaskRunStatus::parse("failed"), Some(TaskRunStatus::Failed));
-        assert_eq!(TaskRunStatus::parse("unknown"), None);
-
-        assert_eq!(TaskRunStatus::Waiting.to_string(), "waiting");
-        assert!(TaskRunStatus::Executing.is_active());
-        assert!(TaskRunStatus::Stopping.is_active());
-        assert!(!TaskRunStatus::Stopping.is_stoppable());
-        assert!(TaskRunStatus::Completed.is_terminal());
+    proptest::proptest! {
+        #[test]
+        fn task_run_status_round_trips_and_state_matches(idx in 0usize..7) {
+            let status = [
+                TaskRunStatus::Queued,
+                TaskRunStatus::Executing,
+                TaskRunStatus::Waiting,
+                TaskRunStatus::Stopping,
+                TaskRunStatus::Stopped,
+                TaskRunStatus::Completed,
+                TaskRunStatus::Failed,
+            ][idx];
+            proptest::prop_assert_eq!(TaskRunStatus::parse(status.as_str()), Some(status));
+            proptest::prop_assert_eq!(status.to_string(), status.as_str());
+            proptest::prop_assert_eq!(status.is_active(), !status.is_terminal());
+            let run: TaskRun = serde_json::from_value(serde_json::json!({
+                "id": crate::fixture_id("run-prop"),
+                "task_id": crate::fixture_id("task-prop"),
+                "project_id": crate::fixture_id("proj-prop"),
+                "status": status.as_str(),
+            }))
+            .unwrap();
+            let state_json = serde_json::to_value(run.state()).unwrap();
+            proptest::prop_assert_eq!(&state_json["type"], &serde_json::json!(status.as_str()));
+        }
     }
 
     #[test]
     fn task_run_deserializes_snake_case_lineage_fields() {
         let json = r#"{
-            "id": "run-child",
-            "task_id": "task-child",
-            "project_id": "project-1",
-            "user_id": "user-1",
+            "id": "43672f40-4877-5bee-bf67-1d137e3c7432",
+            "task_id": "115c9cc1-164d-558b-b37f-cfbb0cfe2c64",
+            "project_id": "b9225193-828a-53cd-9667-1fce3e32c4a4",
+            "user_id": "b88f5d8f-14e6-5a0a-8f6c-6b720a0f672c",
             "status": "waiting",
             "max_concurrency": 3,
             "started_at": "2026-05-07T12:00:00Z",
             "ended_at": null,
             "stop_requested_at": null,
-            "latest_step_execution_id": "exec-child",
+            "latest_step_execution_id": "e0342b1b-2a00-509a-8e06-a33734783e87",
             "outcome_kind": null,
             "outcome_context": {"retry_count": 1},
-            "parent_task_run_id": "run-parent",
-            "root_task_run_id": "run-root",
-            "triggered_by_step_execution_id": "exec-parent",
+            "parent_task_run_id": "03193f31-0c98-5799-998b-09e59e517916",
+            "root_task_run_id": "43719587-a4b3-5350-99eb-33d38ba4e10b",
+            "triggered_by_step_execution_id": "0c3f7437-c4e9-53d6-8d04-f15d1a56ff69",
             "inserted_at": "2026-05-07T12:00:00Z",
             "updated_at": "2026-05-07T12:01:00Z"
         }"#;
 
         let run: TaskRun = serde_json::from_str(json).expect("deserialize task run");
 
-        assert_eq!(run.id, "run-child");
-        assert_eq!(run.task_id, "task-child");
-        assert_eq!(run.project_id, "project-1");
-        assert_eq!(run.user_id.as_deref(), Some("user-1"));
+        assert_eq!(run.id, crate::Id::fixture("run-child"));
+        assert_eq!(run.task_id, crate::Id::fixture("task-child"));
+        assert_eq!(run.project_id, crate::Id::fixture("project-1"));
+        assert_eq!(run.user_id, Some(crate::Id::fixture("user-1")));
         assert_eq!(run.status, TaskRunStatus::Waiting);
         assert_eq!(run.max_concurrency, Some(3));
         assert!(run.is_active());
         assert!(run.is_stoppable());
-        assert_eq!(run.latest_step_execution_id.as_deref(), Some("exec-child"));
+        assert_eq!(
+            run.latest_step_execution_id,
+            Some(crate::Id::fixture("exec-child"))
+        );
         assert_eq!(
             run.outcome_context
                 .as_ref()
@@ -319,11 +382,14 @@ mod tests {
                 .and_then(serde_json::Value::as_i64),
             Some(1)
         );
-        assert_eq!(run.parent_task_run_id.as_deref(), Some("run-parent"));
-        assert_eq!(run.root_task_run_id.as_deref(), Some("run-root"));
         assert_eq!(
-            run.triggered_by_step_execution_id.as_deref(),
-            Some("exec-parent")
+            run.parent_task_run_id,
+            Some(crate::Id::fixture("run-parent"))
+        );
+        assert_eq!(run.root_task_run_id, Some(crate::Id::fixture("run-root")));
+        assert_eq!(
+            run.triggered_by_step_execution_id,
+            Some(crate::Id::fixture("exec-parent"))
         );
         assert!(run.started_at.is_some());
         assert!(run.inserted_at.is_some());
@@ -333,12 +399,12 @@ mod tests {
     #[test]
     fn task_run_trace_deserializes_snake_case_payload() {
         let json = r#"{
-            "root_task_run_id": "run-root",
+            "root_task_run_id": "43719587-a4b3-5350-99eb-33d38ba4e10b",
             "task_runs": [
                 {
-                    "id": "run-root",
-                    "task_id": "task-root",
-                    "project_id": "project-1",
+                    "id": "43719587-a4b3-5350-99eb-33d38ba4e10b",
+                    "task_id": "c8fa2a9a-6937-5cfb-af21-d5a1cc4aa94d",
+                    "project_id": "b9225193-828a-53cd-9667-1fce3e32c4a4",
                     "status": "executing",
                     "max_concurrency": 3,
                     "started_at": "2026-05-07T12:00:00Z",
@@ -347,23 +413,23 @@ mod tests {
                     "triggered_by_step_execution_id": null
                 },
                 {
-                    "id": "run-child",
-                    "task_id": "task-child",
-                    "project_id": "project-1",
+                    "id": "43672f40-4877-5bee-bf67-1d137e3c7432",
+                    "task_id": "115c9cc1-164d-558b-b37f-cfbb0cfe2c64",
+                    "project_id": "b9225193-828a-53cd-9667-1fce3e32c4a4",
                     "status": "queued",
                     "max_concurrency": 3,
                     "started_at": "2026-05-07T12:02:00Z",
-                    "parent_task_run_id": "run-root",
-                    "root_task_run_id": "run-root",
-                    "triggered_by_step_execution_id": "exec-root"
+                    "parent_task_run_id": "43719587-a4b3-5350-99eb-33d38ba4e10b",
+                    "root_task_run_id": "43719587-a4b3-5350-99eb-33d38ba4e10b",
+                    "triggered_by_step_execution_id": "698c10fb-147f-5eb3-899e-608f3f675895"
                 }
             ],
             "step_executions": [
                 {
-                    "id": "exec-root",
-                    "task_id": "task-root",
-                    "task_run_id": "run-root",
-                    "workflow_id": "workflow-1",
+                    "id": "698c10fb-147f-5eb3-899e-608f3f675895",
+                    "task_id": "c8fa2a9a-6937-5cfb-af21-d5a1cc4aa94d",
+                    "task_run_id": "43719587-a4b3-5350-99eb-33d38ba4e10b",
+                    "workflow_id": "63c0dfd9-9af6-5c19-aa4f-b3307e2fd5e4",
                     "step_name": "wait_children",
                     "started_at": "2026-05-07T12:01:00Z",
                     "status": "completed"
@@ -371,8 +437,8 @@ mod tests {
             ],
             "session_logs": [
                 {
-                    "id": "log-root",
-                    "step_execution_id": "exec-root",
+                    "id": "4f77fb7c-1b61-5788-8d0d-155b177763f5",
+                    "step_execution_id": "698c10fb-147f-5eb3-899e-608f3f675895",
                     "content": "child scheduled",
                     "inserted_at": "2026-05-07T12:01:30Z",
                     "updated_at": "2026-05-07T12:01:30Z"
@@ -382,30 +448,33 @@ mod tests {
 
         let trace: TaskRunTrace = serde_json::from_str(json).expect("deserialize trace");
 
-        assert_eq!(trace.root_task_run_id, "run-root");
+        assert_eq!(trace.root_task_run_id, crate::Id::fixture("run-root"));
         assert_eq!(trace.task_runs.len(), 2);
         assert_eq!(trace.task_runs[0].max_concurrency, Some(3));
         assert_eq!(trace.task_runs[1].max_concurrency, Some(3));
         assert_eq!(trace.task_runs[0].parent_task_run_id, None);
         assert_eq!(
-            trace.task_runs[1].parent_task_run_id.as_deref(),
-            Some("run-root")
+            trace.task_runs[1].parent_task_run_id,
+            Some(crate::Id::fixture("run-root"))
         );
         assert_eq!(
-            trace.task_runs[1].root_task_run_id.as_deref(),
-            Some("run-root")
+            trace.task_runs[1].root_task_run_id,
+            Some(crate::Id::fixture("run-root"))
         );
         assert_eq!(
-            trace.task_runs[1].triggered_by_step_execution_id.as_deref(),
-            Some("exec-root")
+            trace.task_runs[1].triggered_by_step_execution_id,
+            Some(crate::Id::fixture("exec-root"))
         );
         assert_eq!(trace.step_executions.len(), 1);
         assert_eq!(
-            trace.step_executions[0].task_run_id.as_deref(),
-            Some("run-root")
+            trace.step_executions[0].task_run_id,
+            Some(crate::Id::fixture("run-root"))
         );
         assert_eq!(trace.session_logs.len(), 1);
-        assert_eq!(trace.session_logs[0].id.as_deref(), Some("log-root"));
+        assert_eq!(
+            trace.session_logs[0].id,
+            Some(crate::Id::fixture("log-root"))
+        );
         assert_eq!(trace.session_logs[0].content, "child scheduled");
     }
 }

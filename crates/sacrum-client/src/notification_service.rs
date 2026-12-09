@@ -5,6 +5,7 @@ use chrono::SecondsFormat;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
 use std::str::FromStr;
+use vertebrae_core::NotificationId;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::notification_service::{
     NOTIFICATION_BATCH_MAX, Notification, NotificationPage, NotificationPageQuery,
@@ -88,10 +89,7 @@ impl NotificationService for SacrumNotificationService {
                         .to_rfc3339_opts(SecondsFormat::Micros, true)
                 ),
             );
-            variables.insert(
-                "after_id".into(),
-                json!(Self::id(&cursor.id, "notification cursor id")?),
-            );
+            variables.insert("after_id".into(), json!(cursor.id));
         }
         if let Some(limit) = query.limit {
             variables.insert("limit".into(), json!(limit));
@@ -114,17 +112,16 @@ impl NotificationService for SacrumNotificationService {
         })
     }
 
-    async fn mark_notifications_read(&self, ids: &[String]) -> ServiceResult<Vec<Notification>> {
+    async fn mark_notifications_read(
+        &self,
+        ids: &[NotificationId],
+    ) -> ServiceResult<Vec<Notification>> {
         if ids.is_empty() || ids.len() > NOTIFICATION_BATCH_MAX {
             return Err(ServiceError::InvalidInput(format!(
                 "mark read takes between 1 and {NOTIFICATION_BATCH_MAX} notification IDs, got {}",
                 ids.len()
             )));
         }
-        let ids = ids
-            .iter()
-            .map(|id| Self::id(id, "notification id"))
-            .collect::<ServiceResult<Vec<_>>>()?;
         self.client
             .execute(
                 &with_fragments(
@@ -205,7 +202,7 @@ mod tests {
             sent_variables(&server).await,
             json!({"project_id": PROJECT_ID, "message": MESSAGE, "severity": "success"})
         );
-        assert_eq!(published.id, NOTIFICATION_ID);
+        assert_eq!(published.id.to_string(), NOTIFICATION_ID);
         assert_eq!(published.message, MESSAGE);
         assert_eq!(published.severity, NotificationSeverity::Success);
         assert_eq!(
@@ -292,7 +289,7 @@ mod tests {
             .list_notifications(NotificationPageQuery {
                 after: Some(NotificationCursor {
                     inserted_at,
-                    id: NOTIFICATION_ID.into(),
+                    id: NOTIFICATION_ID.parse().unwrap(),
                 }),
                 limit: Some(200),
                 unread_only: true,
@@ -329,8 +326,8 @@ mod tests {
                 .unwrap_err();
             assert!(matches!(error, ServiceError::InvalidInput(_)), "{error:?}");
         }
-        let too_many = vec![NOTIFICATION_ID.to_string(); 201];
-        for ids in [&[][..], &too_many[..], &["not-a-uuid".to_string()][..]] {
+        let too_many = vec![NOTIFICATION_ID.parse().unwrap(); 201];
+        for ids in [&[][..], &too_many[..]] {
             let error = service.mark_notifications_read(ids).await.unwrap_err();
             assert!(matches!(error, ServiceError::InvalidInput(_)), "{error:?}");
         }
@@ -348,7 +345,7 @@ mod tests {
         .await;
 
         let read = service(&server)
-            .mark_notifications_read(&[NOTIFICATION_ID.to_string()])
+            .mark_notifications_read(&[NOTIFICATION_ID.parse().unwrap()])
             .await
             .unwrap();
 

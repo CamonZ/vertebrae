@@ -54,13 +54,17 @@ impl GateCommand {
             Self::Set(command) => {
                 let values = parse_values(&command.values)?;
                 executions
-                    .set_human_input_draft(&command.execution_id, values)
+                    .set_human_input_draft(crate::commands::id(&command.execution_id)?, values)
                     .await
             }
-            Self::Show(command) => executions.human_input_draft(&command.execution_id).await,
+            Self::Show(command) => {
+                executions
+                    .human_input_draft(crate::commands::id(&command.execution_id)?)
+                    .await
+            }
             Self::Submit(command) => {
                 executions
-                    .submit_human_input_draft(&command.execution_id)
+                    .submit_human_input_draft(crate::commands::id(&command.execution_id)?)
                     .await
             }
         }
@@ -143,7 +147,7 @@ mod tests {
 
     fn draft(values: Value, missing: &[&str], complete: bool) -> HumanInputDraft {
         HumanInputDraft {
-            execution_id: EXECUTION.to_string(),
+            execution_id: vertebrae_core::Id::fixture(EXECUTION),
             values: values.as_object().cloned().unwrap_or_default(),
             missing: missing.iter().map(|field| field.to_string()).collect(),
             invalid: Vec::new(),

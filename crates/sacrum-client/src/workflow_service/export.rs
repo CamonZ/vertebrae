@@ -14,18 +14,19 @@ use crate::queries::steps::WORKFLOW_EXPORT_STEP_FIELDS;
 use crate::queries::workflows::{
     EXPORT_WORKFLOW, LIST_WORKFLOW_EXPORT_IDS, WORKFLOW_EXPORT_FIELDS,
 };
+use vertebrae_core::WorkflowId;
 
 use super::SacrumWorkflowService;
 use super::export_types::{WorkflowExport, WorkflowExportSnapshot, WorkflowExportStep};
 
-fn validate_workflow_selection(workflow_ids: &[String]) -> ServiceResult<()> {
+fn validate_workflow_selection(workflow_ids: &[WorkflowId]) -> ServiceResult<()> {
     if workflow_ids.is_empty() {
         return Err(ServiceError::invalid_input(
             "workflow export requires at least one selected workflow ID",
         ));
     }
 
-    let unique_ids: HashSet<&str> = workflow_ids.iter().map(String::as_str).collect();
+    let unique_ids: HashSet<&WorkflowId> = workflow_ids.iter().collect();
     if unique_ids.len() != workflow_ids.len() {
         return Err(ServiceError::invalid_input(
             "workflow export contains duplicate workflow IDs",
@@ -38,16 +39,16 @@ fn validate_workflow_selection(workflow_ids: &[String]) -> ServiceResult<()> {
 impl SacrumWorkflowService {
     pub async fn export_workflow_bundle(
         &self,
-        workflow_id: Option<&str>,
+        workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<WorkflowBundleManifest> {
-        let workflow_ids = workflow_id.map(|workflow_id| vec![workflow_id.to_string()]);
+        let workflow_ids = workflow_id.map(|workflow_id| vec![workflow_id]);
         self.export_workflow_bundle_selected(workflow_ids.as_deref())
             .await
     }
 
     pub async fn export_workflow_bundle_for(
         &self,
-        workflow_ids: &[String],
+        workflow_ids: &[WorkflowId],
     ) -> ServiceResult<WorkflowBundleManifest> {
         self.export_workflow_bundle_selected(Some(workflow_ids))
             .await
@@ -55,7 +56,7 @@ impl SacrumWorkflowService {
 
     async fn export_workflow_bundle_selected(
         &self,
-        workflow_ids: Option<&[String]>,
+        workflow_ids: Option<&[WorkflowId]>,
     ) -> ServiceResult<WorkflowBundleManifest> {
         let snapshot = self.export_workflow_snapshot_selected(workflow_ids).await?;
         snapshot_to_bundle(&snapshot)
@@ -71,16 +72,16 @@ impl SacrumWorkflowService {
     /// incomplete graph data.
     pub async fn export_workflow_snapshot(
         &self,
-        workflow_id: Option<&str>,
+        workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<WorkflowExportSnapshot> {
-        let workflow_ids = workflow_id.map(|workflow_id| vec![workflow_id.to_string()]);
+        let workflow_ids = workflow_id.map(|workflow_id| vec![workflow_id]);
         self.export_workflow_snapshot_selected(workflow_ids.as_deref())
             .await
     }
 
     async fn export_workflow_snapshot_selected(
         &self,
-        workflow_ids: Option<&[String]>,
+        workflow_ids: Option<&[WorkflowId]>,
     ) -> ServiceResult<WorkflowExportSnapshot> {
         let fragments = [WORKFLOW_EXPORT_FIELDS, WORKFLOW_EXPORT_STEP_FIELDS];
         let workflows = match workflow_ids {
@@ -89,12 +90,12 @@ impl SacrumWorkflowService {
                 let query = with_fragments(EXPORT_WORKFLOW, &fragments);
                 let mut workflows = Vec::with_capacity(workflow_ids.len());
                 for workflow_id in workflow_ids {
-                    workflows.push(self.read_export_workflow(&query, workflow_id).await?);
+                    workflows.push(self.read_export_workflow(&query, *workflow_id).await?);
                 }
                 workflows
             }
             None => {
-                let workflow_ids: Vec<IdOnly> = self
+                let workflow_ids: Vec<IdOnly<WorkflowId>> = self
                     .client
                     .execute(
                         LIST_WORKFLOW_EXPORT_IDS,
@@ -105,7 +106,7 @@ impl SacrumWorkflowService {
                 let query = with_fragments(EXPORT_WORKFLOW, &fragments);
                 let mut workflows = Vec::with_capacity(workflow_ids.len());
                 for workflow_id in workflow_ids {
-                    workflows.push(self.read_export_workflow(&query, &workflow_id.id).await?);
+                    workflows.push(self.read_export_workflow(&query, workflow_id.id).await?);
                 }
                 workflows
             }
@@ -122,14 +123,14 @@ impl SacrumWorkflowService {
     async fn read_export_workflow(
         &self,
         query: &str,
-        workflow_id: &str,
+        workflow_id: WorkflowId,
     ) -> ServiceResult<WorkflowExport> {
         let workflow: Option<WorkflowExport> = self
             .client
             .execute(query, json!({ "id": workflow_id }), "workflow")
             .await?;
         let workflow = workflow.ok_or_else(|| ServiceError::workflow_not_found(workflow_id))?;
-        if workflow.id != workflow_id {
+        if workflow.id != workflow_id.to_string() {
             return Err(ServiceError::invalid_input(format!(
                 "workflow export returned {} for requested workflow {}",
                 workflow.id, workflow_id
@@ -449,12 +450,14 @@ fn edge_session(
     let step_ref = session
         .step_id
         .as_ref()
-        .map(|step_id| match refs.step_addresses.get(step_id) {
-            Some(address) if address.workflow_ref == from.workflow_ref => {
-                Ok(address.step_ref.clone())
-            }
-            _ => Err(step_id.clone()),
-        })
+        .map(
+            |step_id| match refs.step_addresses.get(&step_id.to_string()) {
+                Some(address) if address.workflow_ref == from.workflow_ref => {
+                    Ok(address.step_ref.clone())
+                }
+                _ => Err(step_id.to_string()),
+            },
+        )
         .transpose()?;
     Ok(StepEdgeSession {
         mode: session.mode,
@@ -665,7 +668,7 @@ mod tests {
             snapshot.workflows[0].workflow_steps[0].harness = Some(harness);
 
             let bundle = snapshot_to_bundle(&snapshot).unwrap();
-            let step_ref = if step_id == "second-step-id" {
+            let step_ref = if step_id == vertebrae_core::fixture_id("second-step-id") {
                 "second"
             } else {
                 "first"
@@ -713,8 +716,18 @@ mod tests {
                 "Build Workflow",
                 1,
                 vec![
-                    step("second-step-id", "Second", 1, vec![]),
-                    step("first-step-id", "First", 0, vec!["second-step-id"]),
+                    step(
+                        &vertebrae_core::fixture_id("second-step-id"),
+                        "Second",
+                        1,
+                        vec![],
+                    ),
+                    step(
+                        &vertebrae_core::fixture_id("first-step-id"),
+                        "First",
+                        0,
+                        vec![&vertebrae_core::fixture_id("second-step-id")],
+                    ),
                 ],
             )],
         }
@@ -725,7 +738,7 @@ mod tests {
         let mut snapshot = snapshot();
         snapshot.workflows[0].workflow_steps[1].transitions[0].session = Some(SessionDirective {
             mode: vertebrae_core::SessionMode::Fork,
-            step_id: Some("first-step-id".to_string()),
+            step_id: Some(vertebrae_core::Id::fixture("first-step-id")),
         });
 
         let bundle = snapshot_to_bundle(&snapshot).unwrap();
@@ -752,7 +765,7 @@ mod tests {
         wait.config = Some(json!({
             "version": 1,
             "output_schema": null,
-            "session": {"mode": "fork", "step_id": "first-step-id"}
+            "session": {"mode": "fork", "step_id": &vertebrae_core::fixture_id("first-step-id")}
         }));
 
         let bundle = snapshot_to_bundle(&snapshot).unwrap();
@@ -783,11 +796,14 @@ mod tests {
 
         snapshot.workflows[0].workflow_steps[0].config = Some(json!({
             "version": 1,
-            "session": {"mode": "fork", "step_id": "foreign-step-id"}
+            "session": {"mode": "fork", "step_id": &vertebrae_core::fixture_id("foreign-step-id")}
         }));
         let error = snapshot_to_bundle(&snapshot).unwrap_err().to_string();
         assert!(error.contains("invalid wait_children session"), "{error}");
-        assert!(error.contains("foreign-step-id"), "{error}");
+        assert!(
+            error.contains(&vertebrae_core::fixture_id("foreign-step-id")),
+            "{error}"
+        );
 
         snapshot.workflows[0].workflow_steps[0].config =
             Some(json!({"version": 1, "session": {"mode": "fork"}}));
@@ -814,7 +830,7 @@ mod tests {
                     "id": "review",
                     "when": {"value": true},
                     "transition": {"type": "inter_workflow", "workflow_id": "review-id"},
-                    "session": {"mode": "resume", "step_id": "first-step-id"}
+                    "session": {"mode": "resume", "step_id": &vertebrae_core::fixture_id("first-step-id")}
                 }]
             }
         }));
@@ -852,11 +868,14 @@ mod tests {
         let mut snapshot = snapshot();
         snapshot.workflows[0].workflow_steps[1].transitions[0].session = Some(SessionDirective {
             mode: vertebrae_core::SessionMode::Resume,
-            step_id: Some("foreign-step-id".to_string()),
+            step_id: Some(vertebrae_core::Id::fixture("foreign-step-id")),
         });
 
         let error = snapshot_to_bundle(&snapshot).unwrap_err().to_string();
-        assert!(error.contains("foreign-step-id"), "{error}");
+        assert!(
+            error.contains(&vertebrae_core::fixture_id("foreign-step-id")),
+            "{error}"
+        );
     }
 
     #[test]

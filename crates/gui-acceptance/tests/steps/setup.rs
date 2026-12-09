@@ -97,7 +97,7 @@ async fn create_and_register_project(base_url: &str, api_token: &str) -> (String
         .await
         .expect("failed to create test project via GraphQL");
 
-    let project_id = project.id.clone();
+    let project_id = project.id;
 
     // Create a real temp directory (the GUI validates the path exists).
     let temp_dir = tempfile::tempdir().expect("failed to create temp directory");
@@ -316,14 +316,14 @@ async fn wait_for_realtime(world: &mut GuiWorld, client: &fantoccini::Client) {
     .expect("create realtime readiness task");
     // Keep a fallback cleanup reference until deletion succeeds, without
     // changing the task_id the scenario steps use.
-    world.created_task_ids.push(sentinel_id.clone());
+    world.created_task_ids.push(sentinel_id.clone().to_string());
     let result = tokio::time::timeout(Duration::from_secs(10), async {
         let mut revision = 0;
         let mut observations = 0;
         loop {
             revision += 1;
             let title = format!("{marker}-{revision}");
-            service.update_task(&sentinel_id, UpdateTaskOptions::new().with_title(&title))
+            service.update_task(sentinel_id, UpdateTaskOptions::new().with_title(&title))
                 .await.map_err(|error| error.to_string())?;
             let observed = gui_acceptance::wait_until("live readiness task update", Duration::from_millis(250), || async {
                 client.execute(
@@ -346,11 +346,13 @@ async fn wait_for_realtime(world: &mut GuiWorld, client: &fantoccini::Client) {
 
     let deleted = tokio::time::timeout(
         Duration::from_secs(5),
-        service.delete_task(&sentinel_id, true),
+        service.delete_task(sentinel_id, true),
     )
     .await;
     if matches!(deleted, Ok(Ok(()))) {
-        world.created_task_ids.retain(|id| id != &sentinel_id);
+        world
+            .created_task_ids
+            .retain(|id| *id != sentinel_id.to_string());
     }
     assert!(
         matches!(result, Ok(Ok(()))),

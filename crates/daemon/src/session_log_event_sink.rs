@@ -268,7 +268,13 @@ async fn persist_event(
         ))
     })?;
     let logical_key = format!("harness:{}", event.event_id);
-    let log = SessionLog::new(step_execution_id, content)
+    let typed_id = step_execution_id.parse().map_err(|error| {
+        HarnessError::EventSink(format!(
+            "cannot persist harness event {}: {error}",
+            event.event_id
+        ))
+    })?;
+    let log = SessionLog::new(typed_id, content)
         .with_format("harness")
         .with_logical_key(logical_key);
 
@@ -291,8 +297,9 @@ mod tests {
 
     use async_trait::async_trait;
     use vertebrae_core::{
-        ExecutionService, ServiceError, ServiceResult, SessionLog, StepExecution, StopRunTarget,
-        TaskRun, TaskRunTrace, UpdateExecutionStatusParams,
+        ExecutionService, ServiceError, ServiceResult, SessionLog, SessionLogId, StepExecution,
+        StepExecutionId, StopRunTarget, TaskId, TaskRun, TaskRunId, TaskRunTrace,
+        UpdateExecutionStatusParams,
     };
     use vertebrae_harness_core::{
         CompletionStatus, EventSequencer, EventSink, HarnessEventDraftV1, HarnessEventPayloadV1,
@@ -345,18 +352,21 @@ mod tests {
 
     #[async_trait]
     impl ExecutionService for CapturingExecutionService {
-        async fn get_execution(&self, _id: &str) -> ServiceResult<Option<StepExecution>> {
+        async fn get_execution(
+            &self,
+            _id: StepExecutionId,
+        ) -> ServiceResult<Option<StepExecution>> {
             unused()
         }
 
         async fn list_executions_for_task(
             &self,
-            _task_id: &str,
+            _task_id: TaskId,
         ) -> ServiceResult<Vec<StepExecution>> {
             unused()
         }
 
-        async fn add_log(&self, log: SessionLog) -> ServiceResult<String> {
+        async fn add_log(&self, log: SessionLog) -> ServiceResult<SessionLogId> {
             self.add_started.notify_one();
             if self.block_add.load(Ordering::SeqCst) {
                 self.release_add.notified().await;
@@ -365,26 +375,26 @@ mod tests {
                 return Err(ServiceError::network_error("simulated transport failure"));
             }
             self.logs.lock().unwrap().push(log);
-            Ok("log-id".into())
+            Ok(vertebrae_core::Id::fixture("log-id"))
         }
 
         async fn list_logs_for_execution(
             &self,
-            _execution_id: &str,
+            _execution_id: StepExecutionId,
         ) -> ServiceResult<Vec<SessionLog>> {
             unused()
         }
 
         async fn get_latest_execution_for_task(
             &self,
-            _task_id: &str,
+            _task_id: TaskId,
         ) -> ServiceResult<Option<StepExecution>> {
             unused()
         }
 
         async fn update_execution(
             &self,
-            _execution_id: &str,
+            _execution_id: StepExecutionId,
             _output: Option<String>,
             _transition_result: Option<String>,
         ) -> ServiceResult<()> {
@@ -393,25 +403,25 @@ mod tests {
 
         async fn update_execution_status(
             &self,
-            _execution_id: &str,
+            _execution_id: StepExecutionId,
             _params: UpdateExecutionStatusParams,
         ) -> ServiceResult<()> {
             unused()
         }
 
-        async fn orchestrate_task(&self, _task_id: &str) -> ServiceResult<()> {
+        async fn orchestrate_task(&self, _task_id: TaskId) -> ServiceResult<()> {
             unused()
         }
 
-        async fn stop_orchestrator(&self, _task_id: &str) -> ServiceResult<()> {
+        async fn stop_orchestrator(&self, _task_id: TaskId) -> ServiceResult<()> {
             unused()
         }
 
-        async fn active_run(&self, _task_id: &str) -> ServiceResult<Option<TaskRun>> {
+        async fn active_run(&self, _task_id: TaskId) -> ServiceResult<Option<TaskRun>> {
             unused()
         }
 
-        async fn task_runs(&self, _task_id: &str) -> ServiceResult<Vec<TaskRun>> {
+        async fn task_runs(&self, _task_id: TaskId) -> ServiceResult<Vec<TaskRun>> {
             unused()
         }
 
@@ -422,17 +432,20 @@ mod tests {
             unused()
         }
 
-        async fn task_run(&self, _task_run_id: &str) -> ServiceResult<Option<TaskRun>> {
+        async fn task_run(&self, _task_run_id: TaskRunId) -> ServiceResult<Option<TaskRun>> {
             unused()
         }
 
-        async fn task_run_trace(&self, _root_task_run_id: &str) -> ServiceResult<TaskRunTrace> {
+        async fn task_run_trace(
+            &self,
+            _root_task_run_id: TaskRunId,
+        ) -> ServiceResult<TaskRunTrace> {
             unused()
         }
 
         async fn run_workflow(
             &self,
-            _task_id: &str,
+            _task_id: TaskId,
             _max_concurrency: Option<i32>,
         ) -> ServiceResult<TaskRun> {
             unused()
@@ -444,14 +457,14 @@ mod tests {
 
         async fn human_input_draft(
             &self,
-            _execution_id: &str,
+            _execution_id: StepExecutionId,
         ) -> ServiceResult<vertebrae_core::HumanInputDraft> {
             unused()
         }
 
         async fn set_human_input_draft(
             &self,
-            _execution_id: &str,
+            _execution_id: StepExecutionId,
             _values: serde_json::Map<String, serde_json::Value>,
         ) -> ServiceResult<vertebrae_core::HumanInputDraft> {
             unused()
@@ -459,7 +472,7 @@ mod tests {
 
         async fn submit_human_input_draft(
             &self,
-            _execution_id: &str,
+            _execution_id: StepExecutionId,
         ) -> ServiceResult<vertebrae_core::HumanInputDraft> {
             unused()
         }
@@ -468,7 +481,10 @@ mod tests {
     #[tokio::test]
     async fn persists_exact_harness_json_and_stable_log_identity() {
         let service = Arc::new(CapturingExecutionService::default());
-        let sink = SessionLogEventSink::new("step-execution-1", service.clone());
+        let sink = SessionLogEventSink::new(
+            &vertebrae_core::fixture_id("step-execution-1"),
+            service.clone(),
+        );
         let event = event_from_json(EXACT_EVENT_JSON);
 
         sink.emit(event.clone()).await.unwrap();
@@ -477,7 +493,10 @@ mod tests {
         let logs = service.logs();
         assert_eq!(logs.len(), 2);
         for log in &logs {
-            assert_eq!(log.step_execution_id, "step-execution-1");
+            assert_eq!(
+                log.step_execution_id,
+                vertebrae_core::Id::fixture("step-execution-1")
+            );
             assert_eq!(log.content, EXACT_EVENT_JSON);
             assert_eq!(log.format.as_deref(), Some("harness"));
             assert_eq!(log.logical_key.as_deref(), Some("harness:event-1"));
@@ -509,7 +528,7 @@ mod tests {
     async fn awaits_persistence_before_reporting_success() {
         let service = Arc::new(CapturingExecutionService::blocking());
         let sink = Arc::new(SessionLogEventSink::new(
-            "step-execution-1",
+            &vertebrae_core::fixture_id("step-execution-1"),
             service.clone(),
         ));
         let event = event_from_json(EXACT_EVENT_JSON);
@@ -533,7 +552,10 @@ mod tests {
             r#"{"version":1,"event_id":"agent-input","stream_id":"child-stream","sequence":2,"correlation":{"thread_id":"child-thread","run_id":"run-9"},"timestamp":"2026-07-17T10:12:03Z","semantics":"snapshot","type":"turn_input","data":{"thread_id":"child-thread","run_id":"run-9","content":"Investigate verbatim:\n  αβγ\nDo not abbreviate.","provenance":"agent"}}"#,
         ];
         let service = Arc::new(CapturingExecutionService::default());
-        let sink = SessionLogEventSink::new("step-execution-lineage", service.clone());
+        let sink = SessionLogEventSink::new(
+            &vertebrae_core::fixture_id("step-execution-lineage"),
+            service.clone(),
+        );
 
         for json in event_json {
             sink.emit(event_from_json(json)).await.unwrap();
@@ -635,7 +657,10 @@ mod tests {
     async fn unknown_neutral_event_round_trips_losslessly() {
         let json = r#"{"version":1,"event_id":"future-1","stream_id":"future-stream","sequence":99,"correlation":{"thread_id":"future-thread","run_id":"future-run"},"timestamp":"2026-07-17T10:13:00Z","semantics":"delta","provider_sequence":812,"type":"future_neutral_event","data":{"nested":{"items":[1,true,null,"x"]},"opaque":"do-not-interpret"}}"#;
         let service = Arc::new(CapturingExecutionService::default());
-        let sink = SessionLogEventSink::new("step-execution-unknown", service.clone());
+        let sink = SessionLogEventSink::new(
+            &vertebrae_core::fixture_id("step-execution-unknown"),
+            service.clone(),
+        );
 
         sink.emit(event_from_json(json)).await.unwrap();
 
@@ -659,7 +684,7 @@ mod tests {
     async fn transient_persist_failure_is_retried_without_closing_the_stream() {
         let service = Arc::new(CapturingExecutionService::rejecting());
         let durable_sink: Arc<dyn EventSink> = Arc::new(SessionLogEventSink::new(
-            "step-execution-failure",
+            &vertebrae_core::fixture_id("step-execution-failure"),
             service.clone(),
         ));
         let sink = SequencedEventSink::new(Arc::new(EventSequencer::default()), durable_sink);
@@ -691,7 +716,10 @@ mod tests {
     #[tokio::test]
     async fn retrying_a_failed_event_reuses_its_idempotency_key() {
         let service = Arc::new(CapturingExecutionService::rejecting());
-        let sink = SessionLogEventSink::new("step-execution-retry", service.clone());
+        let sink = SessionLogEventSink::new(
+            &vertebrae_core::fixture_id("step-execution-retry"),
+            service.clone(),
+        );
         let event = event_from_json(EXACT_EVENT_JSON);
 
         sink.emit(event).await.unwrap();
@@ -705,7 +733,10 @@ mod tests {
     #[tokio::test]
     async fn dropping_the_sink_still_drains_queued_records() {
         let service = Arc::new(CapturingExecutionService::blocking());
-        let sink = SessionLogEventSink::new("step-execution-drop", service.clone());
+        let sink = SessionLogEventSink::new(
+            &vertebrae_core::fixture_id("step-execution-drop"),
+            service.clone(),
+        );
         let event = event_from_json(EXACT_EVENT_JSON);
 
         sink.enqueue(event).await.unwrap();
@@ -734,7 +765,10 @@ mod tests {
     #[tokio::test]
     async fn terminal_records_use_reserved_capacity_when_queue_is_saturated() {
         let service = Arc::new(CapturingExecutionService::blocking());
-        let sink = SessionLogEventSink::new("step-execution-saturated", service.clone());
+        let sink = SessionLogEventSink::new(
+            &vertebrae_core::fixture_id("step-execution-saturated"),
+            service.clone(),
+        );
         let event = event_from_json(EXACT_EVENT_JSON);
 
         sink.enqueue(event.clone()).await.unwrap();

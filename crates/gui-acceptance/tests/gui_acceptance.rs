@@ -1,5 +1,9 @@
 mod steps;
 
+pub(crate) fn id<K>(text: &str) -> vertebrae_core::Id<K> {
+    text.parse().expect("Sacrum IDs are UUIDs")
+}
+
 use std::collections::HashMap;
 use std::path::PathBuf;
 use std::process::Stdio;
@@ -663,7 +667,7 @@ async fn main() {
                         for task_id in world.created_task_ids.iter().rev() {
                             let _ = vertebrae_core::service::TaskService::delete_task(
                                 &task_service,
-                                task_id,
+                                crate::id(task_id),
                                 true,
                             )
                             .await;
@@ -676,7 +680,7 @@ async fn main() {
                             let _ =
                                 vertebrae_core::workflow_service::WorkflowService::delete_workflow(
                                     &workflow_service,
-                                    workflow_id,
+                                    crate::id(workflow_id),
                                 )
                                 .await;
                         }

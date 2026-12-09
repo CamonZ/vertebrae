@@ -107,7 +107,10 @@ impl WorkflowAddCommand {
             options = options.with_factory_name(factory_name);
         }
 
-        service.create_workflow(options).await
+        service
+            .create_workflow(options)
+            .await
+            .map(|id| id.to_string())
     }
 
     /// Execute the add workflow command.

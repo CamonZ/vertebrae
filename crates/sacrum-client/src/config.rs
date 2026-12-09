@@ -779,12 +779,15 @@ mod tests {
         let config = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "test-token".to_string(),
-            "test-project".to_string(),
+            vertebrae_core::fixture_id("test-project"),
         );
 
         assert_eq!(config.base_url, "http://localhost:4000");
         assert_eq!(config.api_token, "test-token");
-        assert_eq!(config.project_id, "test-project");
+        assert_eq!(
+            config.project_id,
+            vertebrae_core::fixture_id("test-project")
+        );
     }
 
     #[test]
@@ -809,14 +812,14 @@ mod tests {
         let config1 = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "token1".to_string(),
-            "proj".to_string(),
+            vertebrae_core::fixture_id("proj"),
         );
         assert_eq!(config1.api_token, "token1");
 
         let config2 = SacrumConfig::new(
             "http://localhost:4000".to_string(),
             "very-long-token-string-with-special-chars-123".to_string(),
-            "proj".to_string(),
+            vertebrae_core::fixture_id("proj"),
         );
         assert_eq!(
             config2.api_token,

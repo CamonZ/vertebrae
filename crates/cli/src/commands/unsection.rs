@@ -57,8 +57,6 @@ impl std::fmt::Display for UnsectionResult {
 /// Result from querying a task's sections
 #[derive(Debug, Deserialize)]
 struct TaskSectionsRow {
-    #[allow(dead_code)]
-    id: vertebrae_core::Thing,
     #[serde(default)]
     sections: Vec<SectionRow>,
 }
@@ -105,7 +103,7 @@ impl UnsectionCommand {
 
         // We need to fetch task sections to determine what to remove
         // Get the service's database connection to verify task exists
-        let db_result = services.tasks().get_task(&id).await?;
+        let db_result = services.tasks().get_task(crate::commands::id(&id)?).await?;
 
         // Convert task to sections for analysis
         let existing_sections: Vec<SectionRow> = db_result
@@ -119,7 +117,6 @@ impl UnsectionCommand {
             .collect();
 
         let task = TaskSectionsRow {
-            id: vertebrae_core::Thing::from(("task", id.as_str())),
             sections: existing_sections,
         };
 
@@ -186,7 +183,7 @@ impl UnsectionCommand {
         // Use service method which handles finding by ordinal and renumbering
         services
             .tasks()
-            .remove_section_by_ordinal(id, section_type.clone(), index)
+            .remove_section_by_ordinal(crate::commands::id(id)?, section_type.clone(), index)
             .await?;
 
         Ok(1)
@@ -217,7 +214,7 @@ impl UnsectionCommand {
         // Use service layer to remove all sections of this type
         services
             .tasks()
-            .remove_sections(id, section_type.clone(), None)
+            .remove_sections(crate::commands::id(id)?, section_type.clone(), None)
             .await?;
 
         Ok(1)

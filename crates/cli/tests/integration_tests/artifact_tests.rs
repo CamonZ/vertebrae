@@ -1,6 +1,7 @@
 //! Integration coverage for the `vtb artifact` command group.
 
 use super::mock::mock_services;
+use crate::mock::id as tid;
 use clap::Parser;
 use vertebrae_cli::CliArgs;
 use vertebrae_cli::commands::artifact::{
@@ -139,7 +140,10 @@ async fn add_list_and_json_output_use_the_active_project_scope() {
     let artifacts = json.as_array().expect("artifact list should be an array");
     assert_eq!(artifacts.len(), 1);
     assert_eq!(artifacts[0]["id"], artifact_id);
-    assert_eq!(artifacts[0]["project_id"], "mock-project");
+    assert_eq!(
+        artifacts[0]["project_id"],
+        vertebrae_core::fixture_id("mock-project")
+    );
 }
 
 #[tokio::test]
@@ -147,7 +151,7 @@ async fn task_scoped_list_resolves_short_ids_and_preserves_human_and_json_output
     let services = mock_services();
     services
         .tasks()
-        .create_task(CreateTaskOptions::new("Artifact task").with_id(ARTIFACT_ID))
+        .create_task(CreateTaskOptions::new("Artifact task").with_id(tid(ARTIFACT_ID)))
         .await
         .unwrap();
 
@@ -203,9 +207,11 @@ async fn task_scoped_list_returns_only_direct_artifacts_across_task_hierarchy() 
         (SIBLING_ID, "Sibling", Level::Task, Some(TICKET_ID)),
         (DESCENDANT_ID, "Descendant", Level::Task, Some(TASK_ID)),
     ] {
-        let mut options = CreateTaskOptions::new(title).with_id(id).with_level(level);
+        let mut options = CreateTaskOptions::new(title)
+            .with_id(tid(id))
+            .with_level(level);
         if let Some(parent_id) = parent_id {
-            options = options.with_parent(parent_id);
+            options = options.with_parent(tid(parent_id));
         }
         services.tasks().create_task(options).await.unwrap();
     }
@@ -276,7 +282,7 @@ async fn mock_artifact_service_preserves_subject_link_context() {
     let updated = services
         .artifacts()
         .update_artifact(
-            &artifact.id,
+            artifact.id,
             UpdateArtifactInput::new()
                 .with_metadata(metadata.with_extension("display", serde_json::json!("summary"))),
         )

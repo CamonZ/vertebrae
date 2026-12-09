@@ -77,7 +77,7 @@ pub struct GateDraftViolation {
 impl From<vertebrae_core::HumanInputDraft> for GateDraft {
     fn from(draft: vertebrae_core::HumanInputDraft) -> Self {
         Self {
-            execution_id: draft.execution_id,
+            execution_id: draft.execution_id.to_string(),
             values: serde_json::Value::Object(draft.values),
             missing: draft.missing,
             invalid: draft

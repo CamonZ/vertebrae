@@ -8,7 +8,7 @@ use rhai::{Dynamic, FLOAT, INT, Map};
 use vertebrae_code_scoring::catalog::BANDS;
 use vertebrae_worktree_changes::comparison::{ComparisonEndpoint, ComparisonRequest};
 
-use super::super::{map_argument, string_argument, uuid_text};
+use super::super::{id_text, map_argument, string_argument};
 use crate::script_worker::HostError;
 
 const WORKTREE_KEYS: &[&str] = &["worktree", "ticket", "base", "paths"];
@@ -23,14 +23,15 @@ const SCORE_KEYS: &[&str] = &[
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(super) enum TicketRef {
-    Id(String),
+    Id(vertebrae_core::TaskId),
     Short(String),
 }
 
 impl fmt::Display for TicketRef {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            Self::Id(id) | Self::Short(id) => f.write_str(id),
+            Self::Id(id) => write!(f, "{id}"),
+            Self::Short(prefix) => f.write_str(prefix),
         }
     }
 }
@@ -251,7 +252,7 @@ pub(super) fn short_id(text: &str) -> Option<String> {
 fn ticket_ref(text: String) -> Result<TicketRef, HostError> {
     match short_id(&text) {
         Some(short) => Ok(TicketRef::Short(short)),
-        None => uuid_text(text, "ticket").map(TicketRef::Id),
+        None => id_text(text, "ticket").map(TicketRef::Id),
     }
 }
 

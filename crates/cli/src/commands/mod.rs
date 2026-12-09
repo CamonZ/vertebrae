@@ -99,6 +99,14 @@ pub fn parse_uuid(field_name: &'static str) -> ValueParser {
     })
 }
 
+pub(crate) fn id<K>(text: &str) -> Result<vertebrae_core::Id<K>, ServiceError> {
+    Ok(text.parse()?)
+}
+
+pub(crate) fn ids<K>(texts: &[String]) -> Result<Vec<vertebrae_core::Id<K>>, ServiceError> {
+    texts.iter().map(|text| id(text)).collect()
+}
+
 /// Build a UUID-only validator for a named field.
 pub fn parse_full_uuid(field_name: &'static str) -> ValueParser {
     ValueParser::from(move |s: &str| -> Result<String, String> {
@@ -329,12 +337,20 @@ fn scope_short_id_error(err: ServiceError, entity: &str, prefix: &str) -> Servic
     err
 }
 
-/// Resolve a task short ID via the task service.
-async fn resolve_id(id: &str, services: &VertebraeServices) -> Result<String, ServiceError> {
-    resolve_short_id_generic(id, "task", |p| async move {
-        services.tasks().resolve_short_id(&p).await
-    })
-    .await
+async fn resolve_id(input: &str, services: &VertebraeServices) -> Result<String, ServiceError> {
+    match input.parse::<vertebrae_core::TaskRef>() {
+        Ok(vertebrae_core::TaskRef::Id(id)) => Ok(id.to_string()),
+        Ok(vertebrae_core::TaskRef::ShortId(prefix)) => services
+            .tasks()
+            .resolve_short_id(&prefix)
+            .await
+            .map(|id| id.to_string())
+            .map_err(|err| scope_short_id_error(err, "task", &prefix)),
+        Ok(vertebrae_core::TaskRef::Key(key)) => Err(ServiceError::invalid_input(format!(
+            "Readable task key '{key}' resolution is not yet supported by the backend; pass a UUID or 8-character short ID"
+        ))),
+        Err(_) => Ok(input.to_string()),
+    }
 }
 
 /// Resolve a workflow short ID via the workflow service.
@@ -343,7 +359,11 @@ async fn resolve_workflow_id(
     services: &VertebraeServices,
 ) -> Result<String, ServiceError> {
     resolve_short_id_generic(id, "workflow", |p| async move {
-        services.workflows().resolve_short_id(&p).await
+        services
+            .workflows()
+            .resolve_short_id(&p)
+            .await
+            .map(|id| id.to_string())
     })
     .await
 }
@@ -357,12 +377,13 @@ pub(crate) async fn resolve_step_id(
     workflow_id: Option<&str>,
     services: &VertebraeServices,
 ) -> Result<String, ServiceError> {
-    let wf_owned = workflow_id.map(|s| s.to_string());
+    let workflow_id = workflow_id.map(self::id).transpose()?;
     resolve_short_id_generic(id, "step", |p| async move {
         services
             .steps()
-            .resolve_short_id(&p, wf_owned.as_deref())
+            .resolve_short_id(&p, workflow_id)
             .await
+            .map(|id| id.to_string())
     })
     .await
 }
@@ -454,7 +475,7 @@ pub(crate) async fn resolve_checklist_item(
         ));
     }
 
-    let task = services.tasks().get_task(&id).await?;
+    let task = services.tasks().get_task(crate::commands::id(&id)?).await?;
 
     let mut items: Vec<&vertebrae_core::Section> = task
         .sections
@@ -548,6 +569,11 @@ impl Command {
                     }
                     resolve_transition_sessions(&mut c.transition_sessions, Some(&wf), services)
                         .await?;
+                    if matches!(c.step_type, step::CliStepType::WaitChildren)
+                        && let Some(session) = &mut c.children_session
+                    {
+                        resolve_optional_step_id(&mut session.step_id, Some(&wf), services).await?;
+                    }
                 }
                 step::StepCommand::List(c) => {
                     c.workflow = resolve_workflow_id(&c.workflow, services).await?;
@@ -563,6 +589,9 @@ impl Command {
                         *t = resolve_step_id(t, None, services).await?;
                     }
                     resolve_transition_sessions(&mut c.transition_sessions, None, services).await?;
+                    if let Some(session) = &mut c.children_session {
+                        resolve_optional_step_id(&mut session.step_id, None, services).await?;
+                    }
                 }
                 step::StepCommand::Delete(c) => {
                     c.id = resolve_step_id(&c.id, None, services).await?;
@@ -607,7 +636,11 @@ impl Command {
                             resolve_workflow_id(&c.from_workflow_id, services).await?;
                         c.to_workflow_id = resolve_workflow_id(&c.to_workflow_id, services).await?;
                     }
-                    workflow::TransitionCommand::List(_) => {}
+                    workflow::TransitionCommand::List(c) => {
+                        if let Some(wf_id) = c.workflow_id.as_deref() {
+                            c.workflow_id = Some(resolve_workflow_id(wf_id, services).await?);
+                        }
+                    }
                 },
             },
             Command::CheckItem(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
@@ -1000,17 +1033,22 @@ impl Command {
                 workflow::transition::TransitionCommand::List(cmd) => json_value(
                     services
                         .workflows()
-                        .list_workflow_transitions(cmd.workflow_id.as_deref())
+                        .list_workflow_transitions(
+                            cmd.workflow_id
+                                .as_deref()
+                                .map(crate::commands::id)
+                                .transpose()?,
+                        )
                         .await?,
                 )?,
                 workflow::transition::TransitionCommand::Add(cmd) => {
                     let transition = services
                         .workflows()
                         .create_workflow_transition(
-                            &cmd.from_workflow_id,
-                            &cmd.to_workflow_id,
+                            id(&cmd.from_workflow_id)?,
+                            id(&cmd.to_workflow_id)?,
                             &cmd.label,
-                            cmd.target_step.as_deref(),
+                            cmd.target_step.as_deref().map(id).transpose()?,
                         )
                         .await?;
                     json_value(transition)?

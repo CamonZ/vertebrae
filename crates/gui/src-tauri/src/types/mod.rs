@@ -5,7 +5,9 @@
 //! aggregate shapes that exist only at the GUI boundary.
 
 use serde::{Deserialize, Serialize};
-use vertebrae_core::{Level, SessionDirective, StepHarness, StepType, Task, Workflow};
+use vertebrae_core::{
+    Level, SessionDirective, StepHarness, StepId, StepType, Task, TaskId, Workflow, WorkflowId,
+};
 
 pub mod daemon;
 pub use daemon::*;
@@ -63,13 +65,13 @@ pub struct TaskFilterOptions {
     /// Show only root items (no parent)
     pub root_only: Option<bool>,
     /// Show only children of a specific task
-    pub children_of: Option<String>,
+    pub children_of: Option<TaskId>,
     /// Search text in title and description
     pub search: Option<String>,
     /// Filter by workflow_id (tasks assigned to a specific workflow)
-    pub workflow_id: Option<String>,
+    pub workflow_id: Option<WorkflowId>,
     /// Filter by current_step_id (tasks currently sitting at a specific step)
-    pub step_id: Option<String>,
+    pub step_id: Option<StepId>,
 }
 
 impl From<TaskFilterOptions> for vertebrae_core::TaskFilter {
@@ -419,11 +421,11 @@ impl From<vertebrae_sacrum_client::PipelineWorkflowTransitionResponse>
 /// Options for creating a workflow step.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct CreateStepOptions {
-    pub workflow_id: String,
+    pub workflow_id: WorkflowId,
     pub name: String,
     pub goal: Option<String>,
     pub order: i32,
-    pub transitions_to: Vec<String>,
+    pub transitions_to: Vec<StepId>,
     #[serde(default)]
     pub step_type: StepType,
     /// Runtime harness to select; omission preserves Sacrum's default.
@@ -441,15 +443,18 @@ pub struct CreateStepOptions {
 impl CreateStepOptions {
     /// Build the core step, rejecting config fields the type does not declare.
     pub fn into_step(self) -> Result<vertebrae_core::Step, vertebrae_core::ServiceError> {
+        let kind = match vertebrae_core::StepKind::default_for(&self.step_type) {
+            Some(kind) => kind,
+            None => vertebrae_core::StepKind::from_wire(
+                &self.step_type,
+                self.config.clone().map(serde_json::Value::Object),
+            )
+            .map_err(|e| vertebrae_core::ServiceError::validation_failed(format!("config: {e}")))?,
+        };
         let mut step = vertebrae_core::Step::new(&self.name, self.workflow_id)
-            .with_step_type(self.step_type)
+            .with_kind(kind)
             .with_order(self.order)
-            .with_transitions_to(
-                self.transitions_to
-                    .iter()
-                    .map(|id| id.to_lowercase())
-                    .collect(),
-            );
+            .with_transitions_to(self.transitions_to);
         if let Some(harness) = self.harness {
             step = step.with_harness(harness);
         }
@@ -471,7 +476,7 @@ impl CreateStepOptions {
 /// only its keys are written, and a null value clears that field.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct UpdateStepOptions {
-    pub step_id: String,
+    pub step_id: StepId,
     pub name: Option<String>,
     pub goal: Option<String>,
     pub harness: Option<StepHarness>,
@@ -482,7 +487,7 @@ pub struct UpdateStepOptions {
     #[serde(default)]
     pub clear_persistence_options: bool,
     pub order: Option<i32>,
-    pub transitions_to: Option<Vec<String>>,
+    pub transitions_to: Option<Vec<StepId>>,
 }
 
 impl From<UpdateStepOptions> for vertebrae_core::StepUpdate {
@@ -507,9 +512,7 @@ impl From<UpdateStepOptions> for vertebrae_core::StepUpdate {
             update = update.with_persistence_options(Some(persistence_options));
         }
         if let Some(transitions) = opts.transitions_to {
-            let transition_ids: Vec<String> =
-                transitions.iter().map(|id| id.to_lowercase()).collect();
-            update = update.with_transitions_to(transition_ids);
+            update = update.with_transitions_to(transitions);
         }
         update
     }
@@ -520,122 +523,36 @@ mod tests {
     use super::*;
 
     #[test]
-    fn task_filter_from_gui_empty() {
-        let gui_filter = TaskFilterOptions::default();
-        let core_filter = vertebrae_core::TaskFilter::from(gui_filter);
-        assert!(core_filter.levels.is_empty());
-        assert!(core_filter.step_names.is_empty());
-        assert!(!core_filter.root_only);
-    }
+    fn task_filter_from_gui_maps_empty_and_populated_fields() {
+        let empty = vertebrae_core::TaskFilter::from(TaskFilterOptions::default());
+        assert!(empty.levels.is_empty());
+        assert!(empty.step_names.is_empty());
+        assert!(!empty.root_only);
 
-    #[test]
-    fn task_filter_from_gui_with_levels() {
-        let gui_filter = TaskFilterOptions {
+        let populated = vertebrae_core::TaskFilter::from(TaskFilterOptions {
             levels: Some(vec![Level::Epic, Level::Task]),
-            ..Default::default()
-        };
-        let core_filter = vertebrae_core::TaskFilter::from(gui_filter);
-        assert_eq!(core_filter.levels.len(), 2);
-        assert!(core_filter.levels.contains(&vertebrae_core::Level::Epic));
-        assert!(core_filter.levels.contains(&vertebrae_core::Level::Task));
-    }
-
-    #[test]
-    fn task_filter_from_gui_with_statuses() {
-        let gui_filter = TaskFilterOptions {
-            step_names: Some(vec!["in_progress".to_string(), "done".to_string()]),
-            ..Default::default()
-        };
-        let core_filter = vertebrae_core::TaskFilter::from(gui_filter);
-        assert_eq!(core_filter.step_names, vec!["in_progress", "done"]);
-    }
-
-    #[test]
-    fn task_filter_from_gui_with_tags() {
-        let gui_filter = TaskFilterOptions {
-            tags: Some(vec!["rust".to_string(), "cli".to_string()]),
-            ..Default::default()
-        };
-        let core_filter = vertebrae_core::TaskFilter::from(gui_filter);
-        assert_eq!(core_filter.tags, vec!["rust", "cli"]);
-    }
-
-    #[test]
-    fn task_filter_from_gui_root_only() {
-        let gui_filter = TaskFilterOptions {
+            step_names: Some(vec!["in_progress".into(), "done".into()]),
+            tags: Some(vec!["rust".into(), "cli".into()]),
             root_only: Some(true),
-            ..Default::default()
-        };
-        let core_filter = vertebrae_core::TaskFilter::from(gui_filter);
-        assert!(core_filter.root_only);
-    }
-
-    #[test]
-    fn task_filter_from_gui_children_of() {
-        let gui_filter = TaskFilterOptions {
-            children_of: Some("parent123".to_string()),
-            ..Default::default()
-        };
-        let core_filter = vertebrae_core::TaskFilter::from(gui_filter);
-        assert_eq!(core_filter.children_of, Some("parent123".to_string()));
-    }
-
-    #[test]
-    fn task_filter_from_gui_with_search() {
-        let gui_filter = TaskFilterOptions {
-            search: Some("authentication".to_string()),
-            ..Default::default()
-        };
-        let core_filter = vertebrae_core::TaskFilter::from(gui_filter);
-        assert_eq!(core_filter.search, Some("authentication".to_string()));
-    }
-
-    #[test]
-    fn task_filter_from_gui_with_workflow_id() {
-        let gui_filter = TaskFilterOptions {
-            workflow_id: Some("wf123".to_string()),
-            ..Default::default()
-        };
-        let core_filter = vertebrae_core::TaskFilter::from(gui_filter);
-        assert_eq!(core_filter.workflow_id, Some("wf123".to_string()));
-    }
-
-    #[test]
-    fn task_filter_from_gui_with_step_id() {
-        let gui_filter = TaskFilterOptions {
-            step_id: Some("step-abc".to_string()),
-            ..Default::default()
-        };
-        let core_filter = vertebrae_core::TaskFilter::from(gui_filter);
-        assert_eq!(core_filter.step_id, Some("step-abc".to_string()));
-    }
-
-    #[test]
-    fn task_filter_from_gui_complex() {
-        let gui_filter = TaskFilterOptions {
-            levels: Some(vec![Level::Epic]),
-            step_names: Some(vec!["in_progress".to_string()]),
-            tags: Some(vec!["urgent".to_string()]),
-            root_only: Some(true),
-            search: Some("auth".to_string()),
-            children_of: None,
-            workflow_id: Some("wf1".to_string()),
-            step_id: Some("step-1".to_string()),
-        };
-        let core_filter = vertebrae_core::TaskFilter::from(gui_filter);
-        assert_eq!(core_filter.levels.len(), 1);
-        assert_eq!(core_filter.step_names.len(), 1);
-        assert_eq!(core_filter.tags.len(), 1);
-        assert!(core_filter.root_only);
-        assert_eq!(core_filter.search, Some("auth".to_string()));
-        assert_eq!(core_filter.workflow_id, Some("wf1".to_string()));
-        assert_eq!(core_filter.step_id, Some("step-1".to_string()));
+            search: Some("auth".into()),
+            children_of: Some(TaskId::fixture("parent123")),
+            workflow_id: Some(WorkflowId::fixture("wf1")),
+            step_id: Some(StepId::fixture("step-1")),
+        });
+        assert_eq!(populated.levels, vec![Level::Epic, Level::Task]);
+        assert_eq!(populated.step_names, vec!["in_progress", "done"]);
+        assert_eq!(populated.tags, vec!["rust", "cli"]);
+        assert!(populated.root_only);
+        assert_eq!(populated.search.as_deref(), Some("auth"));
+        assert_eq!(populated.children_of, Some(TaskId::fixture("parent123")));
+        assert_eq!(populated.workflow_id, Some(WorkflowId::fixture("wf1")));
+        assert_eq!(populated.step_id, Some(StepId::fixture("step-1")));
     }
 
     #[test]
     fn create_step_options_reject_undeclared_config_fields() {
         let options = |step_type: StepType, config: serde_json::Value| CreateStepOptions {
-            workflow_id: "wf-1".to_string(),
+            workflow_id: WorkflowId::fixture("wf-1"),
             name: "Step".to_string(),
             goal: None,
             order: 0,
@@ -683,7 +600,7 @@ mod tests {
             assert_eq!(serde_json::to_value(harness).unwrap(), wire);
 
             let mut create = CreateStepOptions {
-                workflow_id: "wf-1".into(),
+                workflow_id: WorkflowId::fixture("wf-1"),
                 name: "Step".into(),
                 goal: None,
                 order: 0,
@@ -696,7 +613,7 @@ mod tests {
             assert_eq!(create.clone().into_step().unwrap().harness, Some(harness));
 
             let update: vertebrae_core::StepUpdate = UpdateStepOptions {
-                step_id: "step-1".into(),
+                step_id: StepId::fixture("step-1"),
                 name: None,
                 goal: None,
                 harness: Some(harness),
@@ -717,7 +634,7 @@ mod tests {
     #[test]
     fn update_step_options_forward_the_config_patch() {
         let update: vertebrae_core::StepUpdate = UpdateStepOptions {
-            step_id: "step-1".to_string(),
+            step_id: StepId::fixture("step-1"),
             name: None,
             goal: None,
             harness: None,
@@ -739,7 +656,7 @@ mod tests {
     #[test]
     fn update_step_options_sets_and_clears_persistence_options() {
         let options = |persistence_options, clear_persistence_options| UpdateStepOptions {
-            step_id: "step".to_string(),
+            step_id: StepId::fixture("step"),
             name: None,
             goal: None,
             harness: None,
@@ -771,21 +688,32 @@ mod tests {
     fn pipeline_steps_carry_transition_session_directives_by_destination() {
         let expected = SessionDirective {
             mode: vertebrae_core::SessionMode::Resume,
-            step_id: Some("draft".to_string()),
+            step_id: Some(vertebrae_core::Id::fixture("draft")),
         };
         let pipeline: vertebrae_sacrum_client::PipelineStepResponse =
             serde_json::from_value(serde_json::json!({
-                "id": "draft", "name": "Draft", "workflow_id": "wf1",
+                "id": vertebrae_core::fixture_id("draft"), "name": "Draft", "workflow_id": vertebrae_core::fixture_id("wf1"),
                 "transitions": [
-                    {"id": "t1", "from_step_id": "draft", "to_step_id": "revise",
-                     "session": {"mode": "resume", "step_id": "draft"}},
-                    {"id": "t2", "from_step_id": "draft", "to_step_id": "done"}
+                    {"id": vertebrae_core::fixture_id("t1"), "from_step_id": "draft", "to_step_id": vertebrae_core::fixture_id("revise"),
+                     "session": {"mode": "resume", "step_id": vertebrae_core::fixture_id("draft")}},
+                    {"id": vertebrae_core::fixture_id("t2"), "from_step_id": "draft", "to_step_id": vertebrae_core::fixture_id("done")}
                 ]
             }))
             .unwrap();
         let pipeline = PipelineStep::from(pipeline);
-        assert_eq!(pipeline.transitions_to, vec!["revise", "done"]);
+        assert_eq!(
+            pipeline.transitions_to,
+            vec![
+                vertebrae_core::fixture_id("revise"),
+                vertebrae_core::fixture_id("done")
+            ]
+        );
         assert_eq!(pipeline.transition_sessions.len(), 1);
-        assert_eq!(pipeline.transition_sessions.get("revise"), Some(&expected));
+        assert_eq!(
+            pipeline
+                .transition_sessions
+                .get(&vertebrae_core::fixture_id("revise")),
+            Some(&expected)
+        );
     }
 }

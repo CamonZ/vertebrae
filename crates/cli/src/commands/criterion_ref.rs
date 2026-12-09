@@ -119,7 +119,7 @@ impl CriterionRefCommand {
         let parsed = parse_file_ref(&self.file_spec).map_err(ServiceError::validation_failed)?;
 
         // Fetch the task to get sections
-        let task = services.tasks().get_task(&id).await?;
+        let task = services.tasks().get_task(crate::commands::id(&id)?).await?;
 
         // Filter to only testing_criterion sections and sort by order
         let mut criteria: Vec<(usize, &vertebrae_core::Section)> = task
@@ -162,7 +162,7 @@ impl CriterionRefCommand {
         // Use service to append the section ref (handles timestamp and notification)
         services
             .tasks()
-            .append_section_ref(&id, original_idx, &code_ref)
+            .append_section_ref(crate::commands::id(&id)?, original_idx, &code_ref)
             .await?;
 
         Ok(CriterionRefResult {

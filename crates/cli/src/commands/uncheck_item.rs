@@ -72,7 +72,7 @@ impl UncheckItemCommand {
 
         services
             .tasks()
-            .toggle_checklist_item_done(&resolved.id, resolved.section_order)
+            .toggle_checklist_item_done(crate::commands::id(&resolved.id)?, resolved.section_order)
             .await?;
 
         Ok(UncheckItemResult {

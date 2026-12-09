@@ -4,6 +4,7 @@
 //! 8-character hex prefixes to full UUIDs before execution.
 
 use super::mock::{mock_services, mock_services_with_seeder};
+use crate::mock::id as tid;
 use vertebrae_cli::commands::Command;
 use vertebrae_cli::commands::list::ListCommand;
 use vertebrae_cli::commands::workflow::{WorkflowCommand, WorkflowUnassignCommand};
@@ -22,7 +23,7 @@ async fn seed_task(services: &vertebrae_core::VertebraeServices, id: &str, title
     services
         .tasks()
         .create_task(CreateTaskOptions {
-            id: Some(id.to_string()),
+            id: Some(tid(id)),
             title: title.to_string(),
             description: None,
             level: None,
@@ -38,10 +39,10 @@ async fn seed_task(services: &vertebrae_core::VertebraeServices, id: &str, title
 }
 
 async fn seed_step(services: &vertebrae_core::VertebraeServices, id: &str, workflow_id: &str) {
-    let step = Step::new("step", workflow_id);
+    let step = Step::new("step", tid(workflow_id));
     services
         .steps()
-        .create_step_with_id(id, &step)
+        .create_step_with_id(tid(id), &step)
         .await
         .unwrap();
 }

@@ -12,17 +12,13 @@ use super::*;
 #[specta::specta]
 pub async fn get_task_executions(
     state: State<'_, AppState>,
-    task_id: String,
+    task_id: vertebrae_core::TaskId,
     scope: Option<crate::events::ProjectScope>,
 ) -> Result<Vec<StepExecution>, CommandError> {
     log::info!("get_task_executions called for task: {}", task_id);
     let service = state.read_services(scope.as_ref()).await?;
 
-    match service
-        .executions()
-        .list_executions_for_task(&task_id)
-        .await
-    {
+    match service.executions().list_executions_for_task(task_id).await {
         Ok(executions) => {
             log::info!(
                 "get_task_executions returned {} executions",
@@ -46,7 +42,7 @@ pub async fn get_task_executions(
 #[specta::specta]
 pub async fn get_execution(
     state: State<'_, AppState>,
-    execution_id: String,
+    execution_id: vertebrae_core::StepExecutionId,
 ) -> Result<Option<StepExecution>, CommandError> {
     log::info!("get_execution called for execution: {}", execution_id);
     let service_guard = state.services.read().await;
@@ -54,7 +50,7 @@ pub async fn get_execution(
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
 
-    match service.executions().get_execution(&execution_id).await {
+    match service.executions().get_execution(execution_id).await {
         Ok(execution) => {
             log::info!(
                 "get_execution returned {}",
@@ -77,7 +73,7 @@ pub async fn get_execution(
 #[specta::specta]
 pub async fn get_execution_logs(
     state: State<'_, AppState>,
-    execution_id: String,
+    execution_id: vertebrae_core::StepExecutionId,
     scope: Option<crate::events::ProjectScope>,
 ) -> Result<Vec<SessionLog>, CommandError> {
     log::info!("get_execution_logs called for execution: {}", execution_id);
@@ -85,7 +81,7 @@ pub async fn get_execution_logs(
 
     match service
         .executions()
-        .list_logs_for_execution(&execution_id)
+        .list_logs_for_execution(execution_id)
         .await
     {
         Ok(logs) => {
@@ -104,7 +100,7 @@ pub async fn get_execution_logs(
 #[specta::specta]
 pub async fn get_active_run(
     state: State<'_, AppState>,
-    task_id: String,
+    task_id: vertebrae_core::TaskId,
 ) -> Result<Option<TaskRun>, CommandError> {
     log::info!("get_active_run called for task: {}", task_id);
     let service_guard = state.services.read().await;
@@ -112,8 +108,7 @@ pub async fn get_active_run(
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
 
-    let run = service.executions().active_run(&task_id).await?;
-    Ok(run)
+    Ok(service.executions().active_run(task_id).await?)
 }
 
 /// List durable TaskRuns for a task.
@@ -121,14 +116,13 @@ pub async fn get_active_run(
 #[specta::specta]
 pub async fn get_task_runs(
     state: State<'_, AppState>,
-    task_id: String,
+    task_id: vertebrae_core::TaskId,
     scope: Option<crate::events::ProjectScope>,
 ) -> Result<Vec<TaskRun>, CommandError> {
     log::info!("get_task_runs called for task: {}", task_id);
     let service = state.read_services(scope.as_ref()).await?;
 
-    let runs = service.executions().task_runs(&task_id).await?;
-    Ok(runs)
+    Ok(service.executions().task_runs(task_id).await?)
 }
 
 /// Page through the current project's run history in one request.
@@ -171,7 +165,7 @@ pub async fn get_task_run_history(
 #[specta::specta]
 pub async fn get_task_run_trace(
     state: State<'_, AppState>,
-    root_task_run_id: String,
+    root_task_run_id: vertebrae_core::TaskRunId,
     scope: Option<crate::events::ProjectScope>,
 ) -> Result<TaskRunTrace, CommandError> {
     log::info!(
@@ -180,11 +174,10 @@ pub async fn get_task_run_trace(
     );
     let service = state.read_services(scope.as_ref()).await?;
 
-    let trace = service
+    Ok(service
         .executions()
-        .task_run_trace(&root_task_run_id)
-        .await?;
-    Ok(trace)
+        .task_run_trace(root_task_run_id)
+        .await?)
 }
 
 /// Read the draft of a waiting human_input gate. `None` when the gate is not
@@ -193,13 +186,13 @@ pub async fn get_task_run_trace(
 #[specta::specta]
 pub async fn get_human_input_draft(
     state: State<'_, AppState>,
-    execution_id: String,
+    execution_id: vertebrae_core::StepExecutionId,
 ) -> Result<Option<crate::local_chat::gate::GateDraft>, CommandError> {
     let service_guard = state.services.read().await;
     let service = service_guard
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
-    match service.executions().human_input_draft(&execution_id).await {
+    match service.executions().human_input_draft(execution_id).await {
         Ok(draft) => Ok(Some(draft.into())),
         Err(vertebrae_core::ServiceError::HumanInputRejected(
             vertebrae_core::HumanInputRejection::NotDraftable { .. },
@@ -213,7 +206,7 @@ pub async fn get_human_input_draft(
 #[specta::specta]
 pub async fn set_human_input_draft(
     state: State<'_, AppState>,
-    execution_id: String,
+    execution_id: vertebrae_core::StepExecutionId,
     values: serde_json::Value,
 ) -> Result<crate::local_chat::gate::GateDraft, CommandError> {
     let serde_json::Value::Object(values) = values else {
@@ -227,7 +220,7 @@ pub async fn set_human_input_draft(
         .ok_or_else(CommandError::no_project_selected)?;
     let draft = service
         .executions()
-        .set_human_input_draft(&execution_id, values)
+        .set_human_input_draft(execution_id, values)
         .await?;
     Ok(draft.into())
 }
@@ -237,7 +230,7 @@ pub async fn set_human_input_draft(
 #[specta::specta]
 pub async fn submit_human_input_draft(
     state: State<'_, AppState>,
-    execution_id: String,
+    execution_id: vertebrae_core::StepExecutionId,
 ) -> Result<crate::local_chat::gate::GateDraft, CommandError> {
     let service_guard = state.services.read().await;
     let service = service_guard
@@ -245,7 +238,7 @@ pub async fn submit_human_input_draft(
         .ok_or_else(CommandError::no_project_selected)?;
     let draft = service
         .executions()
-        .submit_human_input_draft(&execution_id)
+        .submit_human_input_draft(execution_id)
         .await?;
     Ok(draft.into())
 }
@@ -263,57 +256,45 @@ mod tests {
     // ========================================================================
 
     #[tokio::test]
-    async fn get_task_executions_empty() {
+    async fn execution_queries_handle_empty_and_missing_project() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let executions = get_task_executions(state, "some-task".to_string(), None)
+        assert!(
+            get_task_executions(state.clone(), vertebrae_core::TaskId::fixture("t"), None)
+                .await
+                .unwrap()
+                .is_empty()
+        );
+        assert!(get_execution_logs(
+            state.clone(),
+            vertebrae_core::StepExecutionId::fixture("e"),
+            None
+        )
+        .await
+        .unwrap()
+        .is_empty());
+        assert!(
+            get_execution(state, vertebrae_core::StepExecutionId::fixture("missing"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+
+        let no_proj = build_app_without_services();
+        let state: tauri::State<'_, AppState> = no_proj.state();
+        assert!(
+            get_task_executions(state.clone(), vertebrae_core::TaskId::nil(), None)
+                .await
+                .is_err()
+        );
+        assert!(
+            get_execution_logs(state.clone(), vertebrae_core::StepExecutionId::nil(), None)
+                .await
+                .is_err()
+        );
+        assert!(get_execution(state, vertebrae_core::StepExecutionId::nil())
             .await
-            .unwrap();
-        assert!(executions.is_empty());
-    }
-
-    #[tokio::test]
-    async fn get_execution_logs_empty() {
-        let app = build_app_with_services();
-        let state: tauri::State<'_, AppState> = app.state();
-        let logs = get_execution_logs(state, "some-exec".to_string(), None)
-            .await
-            .unwrap();
-        assert!(logs.is_empty());
-    }
-
-    #[tokio::test]
-    async fn get_task_executions_no_project() {
-        let app = build_app_without_services();
-        let state: tauri::State<'_, AppState> = app.state();
-        let result = get_task_executions(state, "task".to_string(), None).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn get_execution_logs_no_project() {
-        let app = build_app_without_services();
-        let state: tauri::State<'_, AppState> = app.state();
-        let result = get_execution_logs(state, "exec".to_string(), None).await;
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn get_execution_returns_none_for_unknown_id() {
-        let app = build_app_with_services();
-        let state: tauri::State<'_, AppState> = app.state();
-        let result = get_execution(state, "missing-exec-id".to_string())
-            .await
-            .unwrap();
-        assert!(result.is_none());
-    }
-
-    #[tokio::test]
-    async fn get_execution_no_project_returns_error() {
-        let app = build_app_without_services();
-        let state: tauri::State<'_, AppState> = app.state();
-        let result = get_execution(state, "exec".to_string()).await;
-        assert!(result.is_err());
+            .is_err());
     }
 
     #[tokio::test]
@@ -329,12 +310,12 @@ mod tests {
             .latest_step_execution_id
             .expect("workflow creates a step execution");
 
-        let fetched = get_execution(state, exec_id.clone())
+        let fetched = get_execution(state, exec_id)
             .await
             .unwrap()
             .expect("execution found");
-        assert_eq!(fetched.id.as_deref(), Some(exec_id.as_str()));
-        assert_eq!(fetched.task_id, task_id);
+        assert_eq!(fetched.id, Some(exec_id));
+        assert_eq!(fetched.task_id.to_string(), task_id);
         let Some(vertebrae_core::StepConfig::LlmInference(config)) = &fetched.config else {
             panic!("expected llm_inference config");
         };
@@ -360,26 +341,27 @@ mod tests {
     async fn active_run_and_history_commands_return_task_runs() {
         let app = build_app_with_services();
         let task_id = create_task_with_workflow(&app).await;
+        let typed_task_id: vertebrae_core::TaskId = task_id.parse().unwrap();
         let state: tauri::State<'_, AppState> = app.state();
 
-        let no_active = get_active_run(state.clone(), task_id.clone())
+        assert!(get_active_run(state.clone(), typed_task_id)
             .await
-            .expect("active run command succeeds before run");
-        assert!(no_active.is_none());
+            .expect("active run command succeeds before run")
+            .is_none());
 
-        let run = run_workflow(state.clone(), task_id.clone(), None)
+        let run = run_workflow(state.clone(), task_id, None)
             .await
             .expect("run workflow succeeds");
-        let active = get_active_run(state.clone(), task_id.clone())
+        let active = get_active_run(state.clone(), typed_task_id)
             .await
             .expect("active run command succeeds")
             .expect("active run exists");
-        let history = get_task_runs(state, task_id.clone(), None)
+        let history = get_task_runs(state, typed_task_id, None)
             .await
             .expect("task run history command succeeds");
 
         assert_eq!(active.id, run.id);
-        assert_eq!(active.task_id, task_id);
+        assert_eq!(active.task_id, typed_task_id);
         assert_eq!(history.len(), 1);
         assert_eq!(history[0].id, run.id);
     }
@@ -393,7 +375,7 @@ mod tests {
         let run = run_workflow(state.clone(), task_id, None)
             .await
             .expect("run workflow succeeds");
-        let trace = get_task_run_trace(state, run.id.clone(), None)
+        let trace = get_task_run_trace(state, run.id, None)
             .await
             .expect("trace command succeeds");
 
@@ -401,18 +383,15 @@ mod tests {
         assert_eq!(trace.task_runs.len(), 1);
         assert_eq!(trace.task_runs[0].id, run.id);
         assert_eq!(trace.step_executions.len(), 1);
-        assert_eq!(
-            trace.step_executions[0].task_run_id.as_deref(),
-            Some(run.id.as_str())
-        );
+        assert_eq!(trace.step_executions[0].task_run_id, Some(run.id));
 
         let value = serde_json::to_value(&trace).expect("serialize trace");
-        assert_eq!(value["root_task_run_id"].as_str(), Some(run.id.as_str()));
+        assert_eq!(value["root_task_run_id"], run.id.to_string());
         assert!(value.get("rootTaskRunId").is_none());
-        assert_eq!(value["task_runs"][0]["id"].as_str(), Some(run.id.as_str()));
+        assert_eq!(value["task_runs"][0]["id"], run.id.to_string());
         assert_eq!(
-            value["step_executions"][0]["task_run_id"].as_str(),
-            Some(run.id.as_str())
+            value["step_executions"][0]["task_run_id"],
+            run.id.to_string()
         );
     }
 }

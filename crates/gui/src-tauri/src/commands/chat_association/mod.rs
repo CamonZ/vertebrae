@@ -252,8 +252,8 @@ async fn lookup_project_entity(
     ));
     // Sacrum accepts only 1-8 hex characters in resolveShortId. Full UUIDs
     // use the direct read, then verify ownership before exposing any metadata.
-    let id = if uuid::Uuid::parse_str(reference).is_ok() {
-        reference.to_string()
+    let id = if let Ok(id) = reference.parse() {
+        id
     } else {
         match services.tasks().resolve_short_id(&reference[..8]).await {
             Ok(id) => id,
@@ -262,17 +262,19 @@ async fn lookup_project_entity(
         }
     };
 
-    let task = match services.tasks().get_task_summary(&id).await {
+    let task = match services.tasks().get_task_summary(id).await {
         Ok(task) => task,
         Err(vertebrae_core::ServiceError::TaskNotFound { .. }) => return Ok(None),
         Err(_) => return Err(()),
     };
 
-    Ok((task.project_id.as_deref() == Some(project_id.as_str())
-        && task.id.to_lowercase().starts_with(reference)
+    Ok((task
+        .project_id
+        .is_some_and(|id| id.to_string() == *project_id)
+        && task.id.to_string().starts_with(reference)
         && eligible_entity(&task))
     .then(|| AssociationEntity {
-        id: task.id,
+        id: task.id.to_string(),
         title: task.title.chars().take(160).collect(),
         level: task.level,
     }))
@@ -336,7 +338,11 @@ mod tests {
             vertebrae_core::Level::Ticket,
             vertebrae_core::Level::Task,
         ] {
-            let mut task = vertebrae_core::Task::new("Association", level);
+            let mut task = vertebrae_core::Task::new(
+                vertebrae_core::Id::fixture("association"),
+                "Association",
+                level,
+            );
 
             assert!(eligible_entity(&task));
             task.archived = true;
@@ -359,7 +365,10 @@ mod tests {
         use wiremock::{matchers::body_string_contains, Mock, MockServer, ResponseTemplate};
         const ID: &str = "f17de40f-4496-4d22-8edf-9c2192f4e860";
         for level in ["epic", "ticket", "task"] {
-            for owner in ["own-project", "foreign-project"] {
+            for owner in [
+                vertebrae_core::fixture_id("own-project"),
+                vertebrae_core::fixture_id("foreign-project"),
+            ] {
                 let server = MockServer::start().await;
                 Mock::given(body_string_contains("GetTaskSummary"))
                     .respond_with(ResponseTemplate::new(200).set_body_json(
@@ -388,10 +397,10 @@ mod tests {
                     let config = vertebrae_sacrum_client::SacrumConfig::new(
                         server.uri(),
                         "fixture-token".into(),
-                        "own-project".into(),
+                        vertebrae_core::fixture_id("own-project"),
                     );
                     let result = lookup_project_entity(config, reference).await.unwrap();
-                    if owner == "own-project" {
+                    if owner == vertebrae_core::fixture_id("own-project") {
                         let entity = result.unwrap();
 
                         assert_eq!(entity.id, ID);
@@ -420,7 +429,10 @@ mod tests {
                 );
 
                 assert_eq!(prefix_reads[0]["variables"]["prefix"], &ID[..8]);
-                assert_eq!(prefix_reads[0]["variables"]["project_id"], "own-project");
+                assert_eq!(
+                    prefix_reads[0]["variables"]["project_id"],
+                    vertebrae_core::fixture_id("own-project")
+                );
             }
         }
     }

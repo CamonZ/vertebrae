@@ -8,7 +8,7 @@ echo "Running pre-commit checks..."
 
 # Fast check first - fail early if formatting is wrong
 echo "==> Checking Rust code formatting..."
-cargo fmt --check
+forge fmt --check
 
 echo "==> Checking GUI CSS with Biome and Stylelint..."
 (cd crates/gui && bun run lint:css)
@@ -25,10 +25,10 @@ echo "==> Testing Tauri sidecar staging..."
 # Phase 1: Rust checks. Keep coverage isolated so concurrent cargo builds do
 # not pollute the llvm-cov report with unexecuted binaries from other crates.
 echo "==> Running clippy..."
-cargo clippy --quiet --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
+forge clippy --quiet --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
 
 echo "==> Running tests with coverage..."
-cargo llvm-cov --quiet --workspace --exclude gui --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance --ignore-filename-regex 'crates/gui/src-tauri/.*' --fail-under-lines 75
+scripts/validate.sh rust-coverage
 
 # Phase 2: GUI static checks in parallel, then the GUI test suite with a
 # bounded worker pool. Running all three at once can starve Vitest workers on

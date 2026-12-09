@@ -1,6 +1,7 @@
 //! Workflow definitions and transitions.
 
 use super::wire;
+use crate::id::{StepId, WorkflowId, WorkflowTransitionId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
@@ -13,7 +14,7 @@ use std::collections::HashMap;
 pub struct Workflow {
     /// Unique identifier
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
+    pub id: Option<WorkflowId>,
 
     /// Workflow name
     pub name: String,
@@ -24,7 +25,7 @@ pub struct Workflow {
 
     /// Initial step ID
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub initial_step: Option<String>,
+    pub initial_step: Option<StepId>,
 
     /// Additional metadata
     #[serde(default)]
@@ -98,8 +99,8 @@ impl Workflow {
     }
 
     /// Set the initial step
-    pub fn with_initial_step(mut self, step_id: impl Into<String>) -> Self {
-        self.initial_step = Some(step_id.into());
+    pub fn with_initial_step(mut self, step_id: StepId) -> Self {
+        self.initial_step = Some(step_id);
         self
     }
 
@@ -135,12 +136,12 @@ impl Eq for Workflow {}
 #[derive(Deserialize)]
 struct WorkflowFields {
     #[serde(default)]
-    id: Option<String>,
+    id: Option<WorkflowId>,
     name: String,
     #[serde(default)]
     description: Option<String>,
     #[serde(default, alias = "initial_step_id")]
-    initial_step: Option<String>,
+    initial_step: Option<StepId>,
     #[serde(default, deserialize_with = "wire::string_map")]
     metadata: HashMap<String, String>,
     #[serde(
@@ -156,7 +157,7 @@ struct WorkflowFields {
     #[serde(default)]
     factory_name: Option<String>,
     #[serde(default, deserialize_with = "wire::null_as_default")]
-    transitions: Vec<WorkflowTransition>,
+    transitions: Vec<WorkflowTransitionFields>,
     #[serde(default, alias = "inserted_at")]
     created_at: Option<DateTime<Utc>>,
     #[serde(default)]
@@ -169,15 +170,11 @@ impl<'de> Deserialize<'de> for Workflow {
         D: serde::Deserializer<'de>,
     {
         let fields = WorkflowFields::deserialize(deserializer)?;
-        let mut transitions = fields.transitions;
-        if let Some(id) = &fields.id {
-            for transition in transitions
-                .iter_mut()
-                .filter(|transition| transition.from_workflow.is_empty())
-            {
-                transition.from_workflow.clone_from(id);
-            }
-        }
+        let transitions = fields
+            .transitions
+            .into_iter()
+            .map(|transition| transition.resolve(fields.id))
+            .collect::<Result<_, _>>()?;
 
         Ok(Workflow {
             id: fields.id,
@@ -204,20 +201,20 @@ impl<'de> Deserialize<'de> for Workflow {
 pub struct WorkflowTransition {
     /// Unique identifier
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub id: Option<String>,
+    pub id: Option<WorkflowTransitionId>,
 
     /// Source workflow ID
-    pub from_workflow: String,
+    pub from_workflow: WorkflowId,
 
     /// Target workflow ID
-    pub to_workflow: String,
+    pub to_workflow: WorkflowId,
 
     /// Human-readable label
     pub label: String,
 
     /// Optional target step ID in the target workflow
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub target_step: Option<String>,
+    pub target_step: Option<StepId>,
 
     /// Creation timestamp
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -230,15 +227,15 @@ pub struct WorkflowTransition {
 #[derive(Deserialize)]
 struct WorkflowTransitionFields {
     #[serde(default)]
-    id: Option<String>,
+    id: Option<WorkflowTransitionId>,
     #[serde(default, alias = "from_workflow_id")]
-    from_workflow: String,
+    from_workflow: Option<WorkflowId>,
     #[serde(alias = "to_workflow_id")]
-    to_workflow: String,
+    to_workflow: WorkflowId,
     #[serde(default, deserialize_with = "wire::null_as_default")]
     label: String,
     #[serde(default, alias = "target_step_id")]
-    target_step: Option<String>,
+    target_step: Option<StepId>,
     #[serde(default, alias = "inserted_at")]
     created_at: Option<DateTime<Utc>>,
 }
@@ -248,14 +245,26 @@ impl<'de> Deserialize<'de> for WorkflowTransition {
     where
         D: serde::Deserializer<'de>,
     {
-        let fields = WorkflowTransitionFields::deserialize(deserializer)?;
+        WorkflowTransitionFields::deserialize(deserializer)?.resolve(None)
+    }
+}
+
+impl WorkflowTransitionFields {
+    fn resolve<E: serde::de::Error>(
+        self,
+        enclosing_workflow: Option<WorkflowId>,
+    ) -> Result<WorkflowTransition, E> {
+        let from_workflow = self
+            .from_workflow
+            .or(enclosing_workflow)
+            .ok_or_else(|| E::missing_field("from_workflow"))?;
         Ok(WorkflowTransition {
-            id: fields.id,
-            from_workflow: fields.from_workflow,
-            to_workflow: fields.to_workflow,
-            label: fields.label,
-            target_step: fields.target_step,
-            created_at: fields.created_at,
+            id: self.id,
+            from_workflow,
+            to_workflow: self.to_workflow,
+            label: self.label,
+            target_step: self.target_step,
+            created_at: self.created_at,
         })
     }
 }
@@ -263,14 +272,14 @@ impl<'de> Deserialize<'de> for WorkflowTransition {
 impl WorkflowTransition {
     /// Create a new transition
     pub fn new(
-        from_workflow: impl Into<String>,
-        to_workflow: impl Into<String>,
+        from_workflow: WorkflowId,
+        to_workflow: WorkflowId,
         label: impl Into<String>,
     ) -> Self {
         Self {
             id: None,
-            from_workflow: from_workflow.into(),
-            to_workflow: to_workflow.into(),
+            from_workflow,
+            to_workflow,
             label: label.into(),
             target_step: None,
             created_at: None,
@@ -278,8 +287,8 @@ impl WorkflowTransition {
     }
 
     /// Set the target step
-    pub fn with_target_step(mut self, step: impl Into<String>) -> Self {
-        self.target_step = Some(step.into());
+    pub fn with_target_step(mut self, step: StepId) -> Self {
+        self.target_step = Some(step);
         self
     }
 }
@@ -294,13 +303,13 @@ mod tests {
             .with_description("Development workflow")
             .with_order(2)
             .with_metadata("key", "value")
-            .with_initial_step("step1");
+            .with_initial_step(crate::Id::fixture("step1"));
 
         assert_eq!(wf.name, "Dev");
         assert_eq!(wf.description.as_deref(), Some("Development workflow"));
         assert_eq!(wf.order, 2);
         assert_eq!(wf.metadata.get("key").unwrap(), "value");
-        assert_eq!(wf.initial_step.as_deref(), Some("step1"));
+        assert_eq!(wf.initial_step, Some(crate::Id::fixture("step1")));
     }
 
     #[test]
@@ -317,11 +326,16 @@ mod tests {
 
     #[test]
     fn workflow_transition_new_and_builders() {
-        let t = WorkflowTransition::new("wf1", "wf2", "on_done").with_target_step("step1");
-        assert_eq!(t.from_workflow, "wf1");
-        assert_eq!(t.to_workflow, "wf2");
+        let t = WorkflowTransition::new(
+            crate::Id::fixture("wf1"),
+            crate::Id::fixture("wf2"),
+            "on_done",
+        )
+        .with_target_step(crate::Id::fixture("step1"));
+        assert_eq!(t.from_workflow, crate::Id::fixture("wf1"));
+        assert_eq!(t.to_workflow, crate::Id::fixture("wf2"));
         assert_eq!(t.label, "on_done");
-        assert_eq!(t.target_step.as_deref(), Some("step1"));
+        assert_eq!(t.target_step, Some(crate::Id::fixture("step1")));
     }
 
     // ─── Kanban column ───────────────────────────────────────────────

@@ -137,12 +137,16 @@ pub async fn wait_for_execution_run_status(world: &mut DaemonWorld, expected_sta
     let run_id = world
         .last_execution
         .as_ref()
-        .and_then(|execution| execution.execution.task_run_id.as_deref())
+        .and_then(|execution| execution.execution.task_run_id)
         .expect("polled execution must belong to a TaskRun");
     wait_for_run_status(world, Some(run_id), &expected_status).await;
 }
 
-async fn wait_for_run_status(world: &DaemonWorld, run_id: Option<&str>, expected_status: &str) {
+async fn wait_for_run_status(
+    world: &DaemonWorld,
+    run_id: Option<vertebrae_core::TaskRunId>,
+    expected_status: &str,
+) {
     let task_id = world.task_id.as_ref().expect("task not created").clone();
     let deadline = Instant::now() + STOP_RUN_TIMEOUT;
     loop {

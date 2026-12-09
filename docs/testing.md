@@ -498,16 +498,16 @@ contracts, which still require real-platform verification.
 
 ```bash
 # Format code
-cargo fmt
+forge fmt
 
 # Check formatting without modifying files
-cargo fmt --check
+forge fmt --check
 
 # Run clippy linter (quiet mode)
-cargo clippy --quiet
+forge clippy --quiet
 
 # Run clippy treating warnings as errors (used in CI/pre-commit)
-cargo clippy --quiet -- -D warnings
+forge clippy --quiet -- -D warnings
 ```
 
 ## Pre-commit Hook
@@ -516,9 +516,9 @@ The git pre-commit hook runs all quality checks automatically. See [Git Hooks](g
 
 Checks run in order:
 
-1. `cargo fmt --check` — formatting
-2. `cargo clippy --quiet -- -D warnings` — linting
-3. `cargo llvm-cov --quiet --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance --fail-under-lines 75` — tests + coverage >= 75%
+1. `forge fmt --check` — formatting
+2. `forge clippy --quiet -- -D warnings` — linting
+3. `scripts/validate.sh rust-coverage` — tests + coverage >= 75% (via `forge test --llvm` + `forge llvm-cov`)
 4. `bun run test` (in `crates/gui`) — React tests
 
 ### Timed acceptance runs with reusable caches

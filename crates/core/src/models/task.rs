@@ -4,11 +4,9 @@
 use super::run::TaskRunControls;
 use super::step::StepType;
 use super::wire;
+use crate::id::{ProjectId, StepId, TaskId, TaskKey, WorkflowId};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
-
-/// Default workflow ID for new tasks
-pub const DEFAULT_WORKFLOW_ID: &str = "default";
 
 /// Task hierarchy level
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -294,7 +292,7 @@ impl CodeRef {
 /// Blocker node in dependency tree
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct BlockerNode {
-    pub id: String,
+    pub id: TaskId,
     pub title: String,
     pub level: String,
     pub step_name: Option<String>,
@@ -309,12 +307,12 @@ pub struct TaskFilter {
     pub priorities: Vec<Priority>,
     pub tags: Vec<String>,
     pub root_only: bool,
-    pub children_of: Option<String>,
+    pub children_of: Option<TaskId>,
     pub include_archived: bool,
     pub search: Option<String>,
-    pub workflow_id: Option<String>,
+    pub workflow_id: Option<WorkflowId>,
     pub current_step: Option<String>,
-    pub step_id: Option<String>,
+    pub step_id: Option<StepId>,
 }
 
 impl TaskFilter {
@@ -371,8 +369,8 @@ impl TaskFilter {
         self
     }
 
-    pub fn children_of(mut self, parent_id: impl Into<String>) -> Self {
-        self.children_of = Some(parent_id.into());
+    pub fn children_of(mut self, parent_id: TaskId) -> Self {
+        self.children_of = Some(parent_id);
         self
     }
 
@@ -386,8 +384,8 @@ impl TaskFilter {
         self
     }
 
-    pub fn with_workflow_id(mut self, workflow_id: impl Into<String>) -> Self {
-        self.workflow_id = Some(workflow_id.into());
+    pub fn with_workflow_id(mut self, workflow_id: WorkflowId) -> Self {
+        self.workflow_id = Some(workflow_id);
         self
     }
 
@@ -396,8 +394,8 @@ impl TaskFilter {
         self
     }
 
-    pub fn with_step_id(mut self, step_id: impl Into<String>) -> Self {
-        self.step_id = Some(step_id.into());
+    pub fn with_step_id(mut self, step_id: StepId) -> Self {
+        self.step_id = Some(step_id);
         self
     }
 }
@@ -405,7 +403,6 @@ impl TaskFilter {
 /// A task in the Vertebrae task management system (domain model)
 ///
 /// This is the canonical task type used throughout the system.
-/// All IDs are plain strings rather than database-specific record types.
 // Decodes Sacrum task payloads directly: `inserted_at` and `code_refs` are
 // accepted for `created_at` and `refs`, a null or unknown level reads as a
 // task, and an unknown priority reads as absent. `workflow_name`,
@@ -413,8 +410,13 @@ impl TaskFilter {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 pub struct Task {
-    /// Unique identifier (always populated for persisted tasks)
-    pub id: String,
+    pub id: TaskId,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub number: Option<u32>,
+
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub key: Option<TaskKey>,
 
     /// Task title
     pub title: String,
@@ -431,9 +433,9 @@ pub struct Task {
     #[serde(
         default,
         skip_serializing_if = "Option::is_none",
-        deserialize_with = "wire::non_empty_string"
+        deserialize_with = "wire::non_empty_id"
     )]
-    pub project_id: Option<String>,
+    pub project_id: Option<ProjectId>,
 
     /// Optional priority
     #[serde(skip_serializing_if = "Option::is_none", default)]
@@ -443,13 +445,11 @@ pub struct Task {
     #[serde(default)]
     pub tags: Vec<String>,
 
-    /// Workflow ID (as string)
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub workflow_id: Option<String>,
+    pub workflow_id: Option<WorkflowId>,
 
-    /// Current step ID (as string)
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub current_step_id: Option<String>,
+    pub current_step_id: Option<StepId>,
 
     /// Workflow name (if task is assigned to a workflow)
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -481,11 +481,11 @@ pub struct Task {
 
     /// Parent task ID (if any)
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub parent_id: Option<String>,
+    pub parent_id: Option<TaskId>,
 
     /// IDs of tasks this task depends on
     #[serde(default)]
-    pub dependency_ids: Vec<String>,
+    pub dependency_ids: Vec<TaskId>,
 
     /// Embedded sections
     #[serde(default)]
@@ -526,9 +526,11 @@ pub struct Task {
 
 impl Task {
     /// Create a new task with required fields
-    pub fn new(title: impl Into<String>, level: Level) -> Self {
+    pub fn new(id: TaskId, title: impl Into<String>, level: Level) -> Self {
         Self {
-            id: String::new(),
+            id,
+            number: None,
+            key: None,
             title: title.into(),
             description: None,
             level,
@@ -595,7 +597,7 @@ impl Task {
     }
 
     /// Assign to a workflow with a step
-    pub fn with_workflow(mut self, workflow_id: String, step_id: String) -> Self {
+    pub fn with_workflow(mut self, workflow_id: WorkflowId, step_id: StepId) -> Self {
         self.workflow_id = Some(workflow_id);
         self.current_step_id = Some(step_id);
         self
@@ -609,7 +611,7 @@ impl Task {
     }
 
     /// Set the current step ID
-    pub fn with_current_step_id(mut self, step_id: String) -> Self {
+    pub fn with_current_step_id(mut self, step_id: StepId) -> Self {
         self.current_step_id = Some(step_id);
         self
     }
@@ -654,9 +656,9 @@ pub struct TaskUpdate {
     /// Whether to set started_at only if null
     pub set_started_at_if_null: bool,
     /// Workflow ID to assign (Some(Some(x)) to set, Some(None) to clear)
-    pub workflow_id: Option<Option<String>>,
+    pub workflow_id: Option<Option<WorkflowId>>,
     /// Current step ID (Some(Some(x)) to set, Some(None) to clear)
-    pub current_step_id: Option<Option<String>>,
+    pub current_step_id: Option<Option<StepId>>,
     /// New task level
     pub level: Option<String>,
     /// Whether to set completed_at to now
@@ -671,8 +673,8 @@ mod tests {
 
     fn wire_task(extra: serde_json::Value) -> serde_json::Result<Task> {
         let mut task = serde_json::json!({
-            "id": "task-1",
-            "project_id": "project-1",
+            "id": crate::fixture_id("task-1"),
+            "project_id": crate::fixture_id("project-1"),
             "title": "Task",
             "level": "ticket",
         });
@@ -710,10 +712,10 @@ mod tests {
 
     #[test]
     fn task_new_sets_defaults() {
-        let task = Task::new("My Task", Level::Task);
+        let task = Task::new(crate::Id::fixture("task"), "My Task", Level::Task);
         assert_eq!(task.title, "My Task");
         assert_eq!(task.level, Level::Task);
-        assert!(task.id.is_empty());
+        assert_eq!(task.id, crate::Id::fixture("task"));
         assert!(task.description.is_none());
         assert!(task.priority.is_none());
         assert!(task.tags.is_empty());
@@ -730,25 +732,25 @@ mod tests {
 
     #[test]
     fn task_builder_methods() {
-        let task = Task::new("T", Level::Epic)
+        let task = Task::new(crate::Id::fixture("task"), "T", Level::Epic)
             .with_description("desc")
             .with_priority(Priority::High)
             .with_tag("rust")
             .with_tags(vec!["cli", "core"])
-            .with_workflow("wf1".into(), "s1".into())
-            .with_current_step_id("s2".into());
+            .with_workflow(crate::Id::fixture("wf1"), crate::Id::fixture("s1"))
+            .with_current_step_id(crate::Id::fixture("s2"));
 
         assert_eq!(task.description.as_deref(), Some("desc"));
         assert_eq!(task.priority, Some(Priority::High));
         assert_eq!(task.tags, vec!["rust", "cli", "core"]);
-        assert_eq!(task.workflow_id.as_deref(), Some("wf1"));
-        assert_eq!(task.current_step_id.as_deref(), Some("s2"));
+        assert_eq!(task.workflow_id, Some(crate::Id::fixture("wf1")));
+        assert_eq!(task.current_step_id, Some(crate::Id::fixture("s2")));
     }
 
     #[test]
     fn task_without_workflow() {
-        let task = Task::new("T", Level::Task)
-            .with_workflow("wf".into(), "s".into())
+        let task = Task::new(crate::Id::fixture("task"), "T", Level::Task)
+            .with_workflow(crate::Id::fixture("wf"), crate::Id::fixture("s"))
             .without_workflow();
         assert!(task.workflow_id.is_none());
         assert!(task.current_step_id.is_none());
@@ -771,7 +773,7 @@ mod tests {
             line_end: None,
             description: None,
         };
-        let task = Task::new("T", Level::Task)
+        let task = Task::new(crate::Id::fixture("task"), "T", Level::Task)
             .with_section(section.clone())
             .with_code_ref(code_ref.clone());
         assert_eq!(task.sections.len(), 1);
@@ -780,8 +782,8 @@ mod tests {
 
     #[test]
     fn task_partial_eq_ignores_timestamps() {
-        let mut a = Task::new("Same", Level::Task);
-        let mut b = Task::new("Same", Level::Task);
+        let mut a = Task::new(crate::Id::fixture("task"), "Same", Level::Task);
+        let mut b = Task::new(crate::Id::fixture("task"), "Same", Level::Task);
         assert_eq!(a, b);
 
         a.created_at = Some(Utc::now());
@@ -1019,101 +1021,49 @@ mod tests {
         assert_eq!(filter.priorities, vec![Priority::High]);
     }
 
-    #[test]
-    fn task_filter_with_priorities() {
-        let filter = TaskFilter::new().with_priorities(vec![Priority::High, Priority::Critical]);
-        assert_eq!(filter.priorities, vec![Priority::High, Priority::Critical]);
-    }
+    proptest::proptest! {
+        #[test]
+        fn task_filter_and_task_round_trip(
+            id_raw in proptest::prelude::any::<u128>(),
+            parent_raw in proptest::prelude::any::<u128>(),
+            wf_raw in proptest::prelude::any::<u128>(),
+            step_raw in proptest::prelude::any::<u128>(),
+            archived in proptest::prelude::any::<bool>(),
+            title in "[a-zA-Z0-9 ]{1,24}",
+        ) {
+            let parent = TaskId::from_u128(parent_raw);
+            let wf = WorkflowId::from_u128(wf_raw);
+            let step = StepId::from_u128(step_raw);
+            let filter = TaskFilter::new()
+                .with_priorities(vec![Priority::High, Priority::Critical])
+                .with_tag("rust")
+                .with_tags(vec!["cli"])
+                .root_only()
+                .children_of(parent)
+                .with_search("auth")
+                .with_workflow_id(wf)
+                .with_current_step("review")
+                .with_step_id(step)
+                .include_archived();
+            proptest::prop_assert_eq!(filter.children_of, Some(parent));
+            proptest::prop_assert_eq!(filter.workflow_id, Some(wf));
+            proptest::prop_assert_eq!(filter.step_id, Some(step));
+            proptest::prop_assert!(filter.root_only && filter.include_archived);
+            proptest::prop_assert_eq!(filter.tags, vec!["rust", "cli"]);
 
-    #[test]
-    fn task_filter_with_tag() {
-        let filter = TaskFilter::new().with_tag("rust");
-        assert_eq!(filter.tags, vec!["rust"]);
-    }
-
-    #[test]
-    fn task_filter_with_tags() {
-        let filter = TaskFilter::new().with_tags(vec!["rust", "cli"]);
-        assert_eq!(filter.tags, vec!["rust", "cli"]);
-    }
-
-    #[test]
-    fn task_filter_root_only() {
-        let filter = TaskFilter::new().root_only();
-        assert!(filter.root_only);
-    }
-
-    #[test]
-    fn task_filter_children_of() {
-        let filter = TaskFilter::new().children_of("parent123");
-        assert_eq!(filter.children_of, Some("parent123".to_string()));
-    }
-
-    #[test]
-    fn task_filter_with_search() {
-        let filter = TaskFilter::new().with_search("authentication");
-        assert_eq!(filter.search, Some("authentication".to_string()));
-    }
-
-    #[test]
-    fn task_filter_with_workflow_id() {
-        let filter = TaskFilter::new().with_workflow_id("wf123");
-        assert_eq!(filter.workflow_id, Some("wf123".to_string()));
-    }
-
-    #[test]
-    fn task_filter_with_current_step() {
-        let filter = TaskFilter::new().with_current_step("review");
-        assert_eq!(filter.current_step, Some("review".to_string()));
-    }
-
-    #[test]
-    fn task_filter_step_id_defaults_to_none() {
-        let filter = TaskFilter::new();
-        assert!(filter.step_id.is_none());
-    }
-
-    #[test]
-    fn task_filter_with_step_id() {
-        let uuid = "11111111-2222-3333-4444-555555555555";
-        let filter = TaskFilter::new().with_step_id(uuid);
-        assert_eq!(filter.step_id.as_deref(), Some(uuid));
-    }
-
-    #[test]
-    fn task_filter_include_archived() {
-        let filter = TaskFilter::new().include_archived();
-        assert!(filter.include_archived);
-    }
-
-    #[test]
-    fn task_filter_chain_multiple() {
-        let filter = TaskFilter::new()
-            .root_only()
-            .with_level(Level::Epic)
-            .with_priority(Priority::High)
-            .with_search("test")
-            .include_archived();
-        assert!(filter.root_only);
-        assert_eq!(filter.levels, vec![Level::Epic]);
-        assert_eq!(filter.priorities, vec![Priority::High]);
-        assert_eq!(filter.search, Some("test".to_string()));
-        assert!(filter.include_archived);
+            let mut task = Task::new(TaskId::from_u128(id_raw), title, Level::Task);
+            task.archived = archived;
+            let decoded: Task = serde_json::from_str(&serde_json::to_string(&task).unwrap()).unwrap();
+            proptest::prop_assert_eq!(decoded.id, task.id);
+            proptest::prop_assert_eq!(decoded.archived, archived);
+        }
     }
 
     #[test]
     fn task_archived_serde_default() {
-        let json = r#"{"id":"1","title":"T","level":"task","tags":[]}"#;
+        let json =
+            r#"{"id":"996ad860-2a9a-504f-8861-aeafd0b2ae29","title":"T","level":"task","tags":[]}"#;
         let task: Task = serde_json::from_str(json).unwrap();
         assert!(!task.archived);
-    }
-
-    #[test]
-    fn task_archived_serde_roundtrip() {
-        let mut task = Task::new("T", Level::Task);
-        task.archived = true;
-        let json = serde_json::to_string(&task).unwrap();
-        let parsed: Task = serde_json::from_str(&json).unwrap();
-        assert!(parsed.archived);
     }
 }

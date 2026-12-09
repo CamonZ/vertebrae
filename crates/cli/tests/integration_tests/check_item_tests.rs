@@ -3,6 +3,7 @@
 //! Tests the `vtb check-item` command which marks individual checklist items within a task as complete.
 
 use super::mock::mock_services;
+use crate::mock::id as tid;
 use vertebrae_cli::commands::*;
 use vertebrae_core::SectionType;
 
@@ -55,7 +56,7 @@ async fn test_check_item_marks_item_as_complete() {
     assert_eq!(result.item_content, "Item 1");
 
     // Verify the item is marked as done
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -96,7 +97,7 @@ async fn test_check_item_with_multiple_items() {
     assert_eq!(result4.item_content, "Item 4");
 
     // Verify the correct items are marked done
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -225,7 +226,7 @@ async fn test_check_item_with_single_item() {
     assert_eq!(result.item_index, 1);
     assert_eq!(result.item_content, "Item 1");
 
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -280,7 +281,7 @@ async fn test_check_item_all_items_sequentially() {
     }
 
     // Verify all items are done
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -355,7 +356,7 @@ async fn test_check_item_with_constraint_sections() {
     assert_eq!(result2.item_content, "Item 2");
 
     // Verify both items are marked as done
-    let task = services.tasks().get_task(&task_id).await.unwrap();
+    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
     let items: Vec<_> = task
         .sections
         .iter()
@@ -406,7 +407,7 @@ async fn test_check_item_with_parent_child_hierarchy() {
     assert_eq!(result.item_index, 1);
 
     // Verify parent is unaffected
-    let parent_task = services.tasks().get_task(&parent_id).await.unwrap();
+    let parent_task = services.tasks().get_task(tid(&parent_id)).await.unwrap();
     let parent_items: Vec<_> = parent_task
         .sections
         .iter()

@@ -264,10 +264,10 @@ async fn then_task_in_project(world: &mut SmokeWorld) {
         .as_ref()
         .expect("graphql client configured");
     let task_service = vertebrae_sacrum_client::SacrumTaskService::new(client.clone());
-    let task = vertebrae_core::service::TaskService::get_task(&task_service, &task_id)
+    let task = vertebrae_core::service::TaskService::get_task(&task_service, crate::id(&task_id))
         .await
         .expect("task fetch should succeed via the configured project");
-    assert_eq!(task.id, task_id);
+    assert_eq!(task.id, crate::id(&task_id));
 }
 
 impl WorktreeFixture {

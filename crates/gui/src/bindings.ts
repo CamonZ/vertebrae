@@ -3950,66 +3950,12 @@ export type SpeedTier =
  * Prefer the provider's low-latency serving tier when available.
  */
 "fast"
-/**
- * A workflow step entity (domain model)
- */
-export type Step = { 
-/**
- * Unique identifier
- */
-id?: string | null; 
-/**
- * Display name
- */
-name: string; 
-/**
- * Workflow this step belongs to
- */
-workflow_id: string; 
-/**
- * Goal for this step
- */
-goal?: string | null; 
-/**
- * The type of this step; immutable once the step exists.
- */
-step_type: StepType; 
+export type Step = ({ step_type: StepType; config: StepConfig | null }) & { id?: string | null; name: string; workflow_id: string; goal?: string | null; 
 /**
  * Runtime harness selected for inference. `None` preserves Sacrum's
  * configured default or provider backfill for existing workflows.
- * Execute steps do not select a provider harness.
  */
-harness?: StepHarness | null; 
-/**
- * `step_type`-specific configuration; `None` for stop and finish steps.
- */
-config: StepConfig | null; 
-/**
- * Optional orchestrator-owned persistence configuration for structured output
- */
-persistence_options?: JsonValue | null; 
-/**
- * Step IDs this step can transition to
- */
-transitions_to: string[]; 
-/**
- * Session directives of outgoing transitions, keyed by destination step
- * ID. Transitions without one enter their destination in a new
- * conversation.
- */
-transition_sessions?: Partial<{ [key in string]: SessionDirective }>; 
-/**
- * Ordering index
- */
-order: number; 
-/**
- * Creation timestamp
- */
-created_at?: string | null; 
-/**
- * Last update timestamp
- */
-updated_at?: string | null }
+harness?: StepHarness | null; persistence_options?: JsonValue | null; transitions_to: string[]; transition_sessions?: Partial<{ [key in string]: SessionDirective }>; order: number; created_at?: string | null; updated_at?: string | null }
 /**
  * The type of change that occurred on a step.
  */
@@ -4221,13 +4167,8 @@ export type SymbolKey = { path: string; name: string; line: number }
  * A task in the Vertebrae task management system (domain model)
  * 
  * This is the canonical task type used throughout the system.
- * All IDs are plain strings rather than database-specific record types.
  */
-export type Task = { 
-/**
- * Unique identifier (always populated for persisted tasks)
- */
-id: string; 
+export type Task = { id: string; number?: number | null; key?: string | null; 
 /**
  * Task title
  */
@@ -4251,15 +4192,7 @@ priority?: Priority | null;
 /**
  * Tags for categorization
  */
-tags?: string[]; 
-/**
- * Workflow ID (as string)
- */
-workflow_id?: string | null; 
-/**
- * Current step ID (as string)
- */
-current_step_id?: string | null; 
+tags?: string[]; workflow_id?: string | null; current_step_id?: string | null; 
 /**
  * Workflow name (if task is assigned to a workflow)
  */

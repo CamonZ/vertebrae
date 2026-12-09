@@ -34,7 +34,10 @@ impl TransitionDeleteCommand {
     /// Returns `ServiceError` if service operations fail.
     pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
         service
-            .delete_workflow_transition(&self.from_workflow_id, &self.to_workflow_id)
+            .delete_workflow_transition(
+                crate::commands::id(&self.from_workflow_id)?,
+                crate::commands::id(&self.to_workflow_id)?,
+            )
             .await?;
 
         Ok(format!(

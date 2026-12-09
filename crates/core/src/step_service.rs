@@ -4,6 +4,7 @@
 //! repository layer for use by CLI and GUI.
 
 use crate::error::ServiceResult;
+use crate::id::{StepId, WorkflowId};
 use crate::models::{Step, StepUpdate};
 use async_trait::async_trait;
 
@@ -14,10 +15,10 @@ pub trait StepService: Send + Sync {
     async fn create_step(&self, step: &Step) -> ServiceResult<Step>;
 
     /// Create a step with a specific ID
-    async fn create_step_with_id(&self, id: &str, step: &Step) -> ServiceResult<Step>;
+    async fn create_step_with_id(&self, id: StepId, step: &Step) -> ServiceResult<Step>;
 
     /// Get a step by ID
-    async fn get_step(&self, id: &str) -> ServiceResult<Option<Step>>;
+    async fn get_step(&self, id: StepId) -> ServiceResult<Option<Step>>;
 
     /// Resolve a short ID prefix to a full step ID.
     ///
@@ -29,32 +30,31 @@ pub trait StepService: Send + Sync {
     async fn resolve_short_id(
         &self,
         prefix: &str,
-        workflow_id: Option<&str>,
-    ) -> ServiceResult<String>;
+        workflow_id: Option<WorkflowId>,
+    ) -> ServiceResult<StepId>;
 
     /// Check if a step exists by ID
-    async fn step_exists(&self, id: &str) -> ServiceResult<bool>;
+    async fn step_exists(&self, id: StepId) -> ServiceResult<bool>;
 
     /// Get a step by ID
-    async fn get_step_by_id(&self, id: &str) -> ServiceResult<Option<Step>>;
+    async fn get_step_by_id(&self, id: StepId) -> ServiceResult<Option<Step>>;
 
     /// List all steps for a workflow
-    async fn list_steps_for_workflow(&self, workflow_id: &str) -> ServiceResult<Vec<Step>>;
+    async fn list_steps_for_workflow(&self, workflow_id: WorkflowId) -> ServiceResult<Vec<Step>>;
 
-    /// Update a step
-    async fn update_step(&self, id: &str, updates: &StepUpdate) -> ServiceResult<String>;
+    async fn update_step(&self, id: StepId, updates: &StepUpdate) -> ServiceResult<WorkflowId>;
 
     /// Delete a step
-    async fn delete_step(&self, id: &str) -> ServiceResult<()>;
+    async fn delete_step(&self, id: StepId) -> ServiceResult<()>;
 
     /// Get the initial step for a workflow
-    async fn get_initial_step(&self, workflow_id: &str) -> ServiceResult<Option<Step>>;
+    async fn get_initial_step(&self, workflow_id: WorkflowId) -> ServiceResult<Option<Step>>;
 
     /// Get possible transitions from a step
-    async fn get_transitions(&self, step_id: &str) -> ServiceResult<Vec<Step>>;
+    async fn get_transitions(&self, step_id: StepId) -> ServiceResult<Vec<Step>>;
 
     /// Get the finish steps for a workflow.
-    async fn get_finish_steps(&self, workflow_id: &str) -> ServiceResult<Vec<Step>>;
+    async fn get_finish_steps(&self, workflow_id: WorkflowId) -> ServiceResult<Vec<Step>>;
 
     /// List all steps across all workflows
     ///

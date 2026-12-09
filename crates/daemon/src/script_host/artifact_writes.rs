@@ -9,10 +9,10 @@
 
 use rhai::{Dynamic, Module};
 use serde_json::Value;
-use vertebrae_core::ServiceError;
 use vertebrae_core::models::{
     ArtifactLinkMetadata, CreateArtifactInput, GetArtifactByLogicalNameInput, UpdateArtifactInput,
 };
+use vertebrae_core::{ServiceError, TaskId};
 
 use super::artifacts::{NAMESPACE, address, artifact_info, named_artifact};
 use super::task_writes::require_task;
@@ -167,7 +167,7 @@ fn upsert(
         return Err(HostError::invalid("Artifact body must not be blank"));
     }
     if address.subject_type == "task" {
-        require_task(host, &address.subject_id, ServiceError::task_not_found)?;
+        require_task(host, task_subject(&address)?, ServiceError::task_not_found)?;
     }
     let metadata = provenance(host, options.metadata)?;
     let filename = options
@@ -182,7 +182,7 @@ fn upsert(
         // rolls the whole update back.
         Some(artifact) => host.call(|services, _| {
             services.artifacts().update_artifact(
-                &artifact.id,
+                artifact.id,
                 UpdateArtifactInput::new()
                     .with_filename(filename)
                     .with_body(body)
@@ -206,7 +206,7 @@ fn upsert(
 fn delete(host: &HostContext, subject: Dynamic, name: Dynamic) -> Result<Dynamic, HostError> {
     let address = address(host, subject, name)?;
     if address.subject_type == "task" {
-        require_task(host, &address.subject_id, ServiceError::task_not_found)?;
+        require_task(host, task_subject(&address)?, ServiceError::task_not_found)?;
     }
     let existing = read(host, |services, _| {
         named_artifact(services, address.clone())
@@ -221,8 +221,15 @@ fn delete(host: &HostContext, subject: Dynamic, name: Dynamic) -> Result<Dynamic
             ),
         ));
     };
-    host.call(|services, _| services.artifacts().delete_artifact(&artifact.id))?;
+    host.call(|services, _| services.artifacts().delete_artifact(artifact.id))?;
     Ok(Dynamic::UNIT)
+}
+
+fn task_subject(address: &GetArtifactByLogicalNameInput) -> Result<TaskId, HostError> {
+    address
+        .subject_id
+        .parse()
+        .map_err(|error| HostError::invalid(format!("Artifact subject: {error}")))
 }
 
 fn subject_label(address: &GetArtifactByLogicalNameInput) -> String {
@@ -240,23 +247,23 @@ fn provenance(
     metadata: ArtifactLinkMetadata,
 ) -> Result<ArtifactLinkMetadata, HostError> {
     let task_run_id = match host.task_run_id().get() {
-        Some(task_run_id) => task_run_id.clone(),
+        Some(task_run_id) => *task_run_id,
         None => {
             let execution_id = host.execution_id();
             let task_run_id = read(host, |services, _| async move {
                 let execution = services.executions().get_execution(execution_id).await?;
                 Ok(execution.and_then(|execution| execution.task_run_id))
             })?;
-            host.task_run_id().get_or_init(|| task_run_id).clone()
+            *host.task_run_id().get_or_init(|| task_run_id)
         }
     };
     Ok(metadata
-        .with_extension("execution_id", host.execution_id().into())
+        .with_extension("execution_id", host.execution_id().to_string().into())
         .with_extension(
             "task_run_id",
-            task_run_id.map_or(Value::Null, Value::String),
+            task_run_id.map_or(Value::Null, |id| Value::String(id.to_string())),
         )
-        .with_extension("task_id", host.task_id().into()))
+        .with_extension("task_id", host.task_id().to_string().into()))
 }
 
 #[cfg(test)]
@@ -345,7 +352,7 @@ mod tests {
                 assert_eq!(vars["id"], EXECUTION);
                 json!({"step_execution": {
                     "id": EXECUTION, "task_id": SELF, "task_run_id": TASK_RUN,
-                    "workflow_id": "workflow", "step_name": "write", "status": "in_progress",
+                    "workflow_id": vertebrae_core::fixture_id("workflow"), "step_name": "write", "status": "in_progress",
                     "inserted_at": "2026-10-01T10:00:00Z"
                 }})
             } else if query.contains("query GetArtifactByLogicalName(") {

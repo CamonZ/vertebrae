@@ -24,6 +24,7 @@ sha2 = "0.10"
 vertebrae-core = { path = "../core" }
 
 [dev-dependencies]
+vertebrae-core = { path = "../core", features = ["test-support"] }
 tokio = { version = "1", features = ["full"] }
 wiremock = "0.6"
 uuid = { version = "1", features = ["v4", "serde"] }

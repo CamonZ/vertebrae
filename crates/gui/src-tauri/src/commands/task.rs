@@ -68,12 +68,14 @@ pub async fn get_task(
 ) -> Result<Task, CommandError> {
     let service = state.read_services(scope.as_ref()).await?;
 
-    let task = service.tasks().get_task(&id).await?;
+    let task = service
+        .tasks()
+        .get_task(crate::commands::parse_id(&id)?)
+        .await?;
 
-    if scope
-        .as_ref()
-        .is_some_and(|scope| task.project_id.as_deref() != Some(&scope.project_id))
-    {
+    if scope.as_ref().is_some_and(|scope| {
+        task.project_id.map(|id| id.to_string()).as_ref() != Some(&scope.project_id)
+    }) {
         return Err(CommandError::task_not_found(&id));
     }
     Ok(task)
@@ -102,7 +104,13 @@ pub async fn set_parent(
         parent_id
     );
 
-    service.tasks().set_parent(&task_id, &parent_id).await?;
+    service
+        .tasks()
+        .set_parent(
+            crate::commands::parse_id(&task_id)?,
+            crate::commands::parse_id(&parent_id)?,
+        )
+        .await?;
 
     log::info!("Successfully set parent for task {}", task_id);
     Ok(())
@@ -121,7 +129,10 @@ pub async fn remove_parent(
     let service = state.read_services(Some(&scope)).await?;
     log::info!("remove_parent called with task_id: {}", task_id);
 
-    service.tasks().remove_parent(&task_id).await?;
+    service
+        .tasks()
+        .remove_parent(crate::commands::parse_id(&task_id)?)
+        .await?;
 
     log::info!("Successfully removed parent for task {}", task_id);
     Ok(())
@@ -148,7 +159,10 @@ pub async fn add_dependency(
 
     service
         .tasks()
-        .add_dependency(&task_id, &depends_on_id)
+        .add_dependency(
+            crate::commands::parse_id(&task_id)?,
+            crate::commands::parse_id(&depends_on_id)?,
+        )
         .await?;
 
     log::info!("Successfully added dependency for task {}", task_id);
@@ -175,7 +189,10 @@ pub async fn remove_dependency(
 
     service
         .tasks()
-        .remove_dependency(&task_id, &depends_on_id)
+        .remove_dependency(
+            crate::commands::parse_id(&task_id)?,
+            crate::commands::parse_id(&depends_on_id)?,
+        )
         .await?;
 
     log::info!("Successfully removed dependency for task {}", task_id);
@@ -202,7 +219,10 @@ pub async fn sync_dependencies(
 
     service
         .tasks()
-        .sync_dependencies(&task_id, &depends_on_ids)
+        .sync_dependencies(
+            crate::commands::parse_id(&task_id)?,
+            &crate::commands::parse_ids(&depends_on_ids)?,
+        )
         .await?;
 
     log::info!("Successfully synced dependencies for task {}", task_id);
@@ -263,12 +283,12 @@ pub async fn create_task(
         options = options.with_level(lv);
     }
     if let Some(parent) = parent_id {
-        options.parent_id = Some(parent);
+        options.parent_id = Some(crate::commands::parse_id(&parent)?);
     }
 
     let task_id = service.tasks().create_task(options).await?;
     log::info!("Successfully created task with ID: {}", task_id);
-    Ok(task_id)
+    Ok(task_id.to_string())
 }
 
 /// Update a task with multiple fields
@@ -324,7 +344,10 @@ pub async fn update_task(
         update_opts.worktree = Some(new_worktree);
     }
 
-    service.tasks().update_task(&task_id, update_opts).await?;
+    service
+        .tasks()
+        .update_task(crate::commands::parse_id(&task_id)?, update_opts)
+        .await?;
     log::info!("Successfully updated task: {}", task_id);
     Ok(())
 }
@@ -350,7 +373,10 @@ pub async fn assign_workflow(
     // Assign the workflow to the task
     service
         .tasks()
-        .assign_workflow(&task_id, &workflow_id)
+        .assign_workflow(
+            crate::commands::parse_id(&task_id)?,
+            crate::commands::parse_id(&workflow_id)?,
+        )
         .await?;
     log::info!("Successfully assigned workflow to task: {}", task_id);
     Ok(())
@@ -377,7 +403,10 @@ pub async fn delete_task(
         cascade
     );
 
-    service.tasks().delete_task(&task_id, cascade).await?;
+    service
+        .tasks()
+        .delete_task(crate::commands::parse_id(&task_id)?, cascade)
+        .await?;
 
     log::info!("Successfully deleted task: {}", task_id);
     Ok(())
@@ -427,9 +456,15 @@ pub async fn add_section(
     };
 
     let created = if is_single_instance {
-        service.tasks().upsert_section(&task_id, section).await?
+        service
+            .tasks()
+            .upsert_section(crate::commands::parse_id(&task_id)?, section)
+            .await?
     } else {
-        service.tasks().add_section(&task_id, section).await?
+        service
+            .tasks()
+            .add_section(crate::commands::parse_id(&task_id)?, section)
+            .await?
     };
 
     log::info!("Successfully added section to task: {}", task_id);
@@ -468,7 +503,12 @@ pub async fn edit_section(
 
     let updated = service
         .tasks()
-        .edit_section_by_ordinal(&task_id, parsed_type, ordinal, &new_content)
+        .edit_section_by_ordinal(
+            crate::commands::parse_id(&task_id)?,
+            parsed_type,
+            ordinal,
+            &new_content,
+        )
         .await?;
 
     log::info!("Successfully edited section in task: {}", task_id);
@@ -497,7 +537,7 @@ pub async fn toggle_checklist_item_done(
     // Use service method to toggle the checklist item done status
     let updated = service
         .tasks()
-        .toggle_checklist_item_done(&task_id, ordinal)
+        .toggle_checklist_item_done(crate::commands::parse_id(&task_id)?, ordinal)
         .await?;
 
     log::info!(
@@ -535,7 +575,7 @@ pub async fn remove_section(
 
     let removed = service
         .tasks()
-        .remove_section_by_ordinal(&task_id, parsed_type, ordinal)
+        .remove_section_by_ordinal(crate::commands::parse_id(&task_id)?, parsed_type, ordinal)
         .await?;
 
     log::info!("Successfully removed section from task: {}", task_id);
@@ -569,7 +609,10 @@ pub async fn add_criterion_ref(
     );
 
     // Get the task to find the section index (0-based) from ordinal
-    let task = service.tasks().get_task(&task_id).await?;
+    let task = service
+        .tasks()
+        .get_task(crate::commands::parse_id(&task_id)?)
+        .await?;
 
     // Find the section index (0-based) by ordinal within testing_criterion sections
     let section_index = task
@@ -599,7 +642,11 @@ pub async fn add_criterion_ref(
 
     service
         .tasks()
-        .append_section_ref(&task_id, section_index, &code_ref)
+        .append_section_ref(
+            crate::commands::parse_id(&task_id)?,
+            section_index,
+            &code_ref,
+        )
         .await?;
 
     log::info!(
@@ -625,7 +672,10 @@ pub async fn add_code_ref(
     reference: vertebrae_core::CodeRef,
 ) -> Result<(), CommandError> {
     let service = state.read_services(Some(&scope)).await?;
-    service.tasks().add_code_ref(&task_id, reference).await?;
+    service
+        .tasks()
+        .add_code_ref(crate::commands::parse_id(&task_id)?, reference)
+        .await?;
     log::info!("Successfully added code_ref to task: {}", task_id);
     Ok(())
 }
@@ -656,7 +706,7 @@ pub async fn remove_code_refs(
     let removed_count = indices_usize.as_ref().map_or(0, Vec::len);
     service
         .tasks()
-        .remove_code_refs(&task_id, indices_usize)
+        .remove_code_refs(crate::commands::parse_id(&task_id)?, indices_usize)
         .await?;
 
     log::info!(
@@ -685,7 +735,10 @@ pub async fn replace_code_refs(
         refs.len()
     );
 
-    service.tasks().set_code_refs(&task_id, &refs).await?;
+    service
+        .tasks()
+        .set_code_refs(crate::commands::parse_id(&task_id)?, &refs)
+        .await?;
 
     log::info!("Successfully replaced code refs for task: {}", task_id);
     Ok(())

@@ -43,11 +43,11 @@ run_rust_coverage() (
   export CARGO_TARGET_DIR
   trap 'rm -rf "$CARGO_TARGET_DIR"' EXIT
   local coverage_env
-  coverage_env=$(cargo llvm-cov show-env --sh --no-rustc-wrapper)
+  coverage_env=$("$rust_driver" llvm-cov show-env --sh --no-rustc-wrapper)
   eval "$coverage_env"
   time "$rust_driver" test --llvm --locked --tests "${packages[@]}"
   # --no-run supports package exclusions in the report.
-  cargo llvm-cov --no-run "${packages[@]}" --fail-under-lines 75
+  "$rust_driver" llvm-cov --no-run "${packages[@]}" --fail-under-lines 75
 )
 
 run_rust() {

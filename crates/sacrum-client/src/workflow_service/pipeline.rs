@@ -190,7 +190,7 @@ mod tests {
                         "running_count": 3,
                         "transitions": [
                             { "id": "t-1", "from_step_id": "step-1", "to_step_id": "step-2", "label": "next",
-                              "session": { "mode": "resume", "step_id": "step-1" } }
+                              "session": { "mode": "resume", "step_id": "bb43d354-33ac-52df-ba85-5c041db5603b" } }
                         ]
                     }
                 ],
@@ -272,7 +272,7 @@ mod tests {
             transitions[0].session,
             Some(SessionDirective {
                 mode: vertebrae_core::SessionMode::Resume,
-                step_id: Some("step-1".to_string()),
+                step_id: Some(vertebrae_core::Id::fixture("step-1")),
             })
         );
     }

@@ -7,6 +7,7 @@
 //! - Sorting by file path and line number
 
 use super::mock::mock_services;
+use crate::mock::id as tid;
 use vertebrae_cli::commands::*;
 use vertebrae_core::CodeRef;
 
@@ -336,7 +337,7 @@ async fn test_refs_all_fields_preserved() {
 
     services
         .tasks()
-        .add_code_ref(&task_id, code_ref)
+        .add_code_ref(tid(&task_id), code_ref)
         .await
         .unwrap();
 

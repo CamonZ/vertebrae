@@ -11,7 +11,7 @@ async fn run_workflow_inner(
 ) -> Result<TaskRun, CommandError> {
     let run = service
         .executions()
-        .run_workflow(task_id, max_concurrency)
+        .run_workflow(crate::commands::parse_id(task_id)?, max_concurrency)
         .await?;
     Ok(run)
 }
@@ -93,8 +93,10 @@ pub async fn stop_run(
     let task_run_id = request.task_run_id.filter(|id| !id.trim().is_empty());
     let task_id = request.task_id.filter(|id| !id.trim().is_empty());
     let target = match (task_run_id, task_id) {
-        (Some(task_run_id), _) => StopRunTarget::TaskRunId(task_run_id),
-        (None, Some(task_id)) => StopRunTarget::TaskId(task_id),
+        (Some(task_run_id), _) => {
+            StopRunTarget::TaskRunId(crate::commands::parse_id(&task_run_id)?)
+        }
+        (None, Some(task_id)) => StopRunTarget::TaskId(crate::commands::parse_id(&task_id)?),
         (None, None) => {
             return Err(CommandError {
                 message: "stop_run requires either task_run_id or task_id".to_string(),
@@ -129,7 +131,11 @@ pub async fn stop_orchestrator(
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
 
-    stop_run_inner(service, StopRunTarget::TaskId(task_id.clone())).await?;
+    stop_run_inner(
+        service,
+        StopRunTarget::TaskId(crate::commands::parse_id(&task_id.clone())?),
+    )
+    .await?;
 
     log::info!("Workflow TaskRun stop requested for task: {}", task_id);
     Ok(())
@@ -149,9 +155,13 @@ mod tests {
         let app = build_app_without_services();
         let state: tauri::State<'_, AppState> = app.state();
 
-        assert_no_project_error(get_active_run(state.clone(), "task-1".to_string()).await);
-        assert_no_project_error(get_task_runs(state.clone(), "task-1".to_string(), None).await);
-        assert_no_project_error(get_task_run_trace(state.clone(), "run-1".to_string(), None).await);
+        assert_no_project_error(get_active_run(state.clone(), vertebrae_core::TaskId::nil()).await);
+        assert_no_project_error(
+            get_task_runs(state.clone(), vertebrae_core::TaskId::nil(), None).await,
+        );
+        assert_no_project_error(
+            get_task_run_trace(state.clone(), vertebrae_core::TaskRunId::nil(), None).await,
+        );
         assert_no_project_error(run_workflow(state.clone(), "task-1".to_string(), None).await);
         assert_no_project_error(
             stop_run(
@@ -175,15 +185,18 @@ mod tests {
             .await
             .expect("run workflow succeeds");
 
-        assert_eq!(run.task_id, task_id);
-        assert_eq!(run.project_id, "mock-project");
+        assert_eq!(run.task_id.to_string(), task_id);
+        assert_eq!(run.project_id, vertebrae_core::Id::fixture("mock-project"));
         assert_eq!(run.status, vertebrae_core::TaskRunStatus::Executing);
         assert!(run.started_at.is_some());
         assert!(run.latest_step_execution_id.is_some());
 
         let value = serde_json::to_value(&run).expect("serialize task run");
         assert_eq!(value["task_id"].as_str(), Some(task_id.as_str()));
-        assert_eq!(value["project_id"].as_str(), Some("mock-project"));
+        assert_eq!(
+            value["project_id"],
+            vertebrae_core::fixture_id("mock-project")
+        );
         assert_eq!(value["status"].as_str(), Some("executing"));
         assert!(value.get("taskId").is_none());
         assert!(value.get("projectId").is_none());
@@ -215,7 +228,7 @@ mod tests {
         let stopped = stop_run(
             state,
             StopRunRequest {
-                task_run_id: Some(run.id.clone()),
+                task_run_id: Some(run.id.clone().to_string()),
                 task_id: None,
             },
         )
@@ -228,7 +241,7 @@ mod tests {
         assert!(stopped.stop_requested_at.is_some());
 
         let value = serde_json::to_value(&stopped).expect("serialize stopped run");
-        assert_eq!(value["id"].as_str(), Some(run.id.as_str()));
+        assert_eq!(value["id"], run.id.to_string());
         assert_eq!(value["status"].as_str(), Some("stopping"));
         assert!(value["stop_requested_at"].as_str().is_some());
         assert!(value.get("stopRequestedAt").is_none());
@@ -255,7 +268,7 @@ mod tests {
         .expect("stopped run returned");
 
         assert_eq!(stopped.id, run.id);
-        assert_eq!(stopped.task_id, task_id);
+        assert_eq!(stopped.task_id.to_string(), task_id);
         assert_eq!(stopped.status, vertebrae_core::TaskRunStatus::Stopping);
     }
 
@@ -268,12 +281,12 @@ mod tests {
         orchestrate_task(state.clone(), task_id.clone())
             .await
             .expect("compat orchestration command succeeds");
-        let history = get_task_runs(state, task_id.clone(), None)
+        let history = get_task_runs(state, task_id.parse().unwrap(), None)
             .await
             .expect("task run history command succeeds");
 
         assert_eq!(history.len(), 1);
-        assert_eq!(history[0].task_id, task_id);
+        assert_eq!(history[0].task_id.to_string(), task_id);
         assert_eq!(history[0].status, vertebrae_core::TaskRunStatus::Executing);
     }
 
@@ -281,7 +294,7 @@ mod tests {
     async fn stop_orchestrator_no_project_returns_error() {
         let app = build_app_without_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let result = stop_orchestrator(state, "task-1".to_string()).await;
+        let result = stop_orchestrator(state, vertebrae_core::fixture_id("task-1")).await;
         assert!(result.is_err());
         let err = result.unwrap_err();
         assert!(err.message.contains("No project selected"));
@@ -291,7 +304,7 @@ mod tests {
     async fn stop_orchestrator_succeeds() {
         let app = build_app_with_services();
         let state: tauri::State<'_, AppState> = app.state();
-        let result = stop_orchestrator(state, "task-1".to_string()).await;
+        let result = stop_orchestrator(state, vertebrae_core::fixture_id("task-1")).await;
         assert!(result.is_ok(), "expected ok, got {:?}", result.err());
     }
 }

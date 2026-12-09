@@ -426,7 +426,7 @@ mod tests {
         let services = mock_services();
 
         let cmd = SectionsCommand {
-            id: "nonexistent_task".to_string(),
+            id: vertebrae_core::fixture_id("nonexistent_task"),
             section_type: None,
         };
         let result = cmd.execute(&services).await;

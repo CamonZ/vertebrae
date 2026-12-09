@@ -4,7 +4,7 @@
 //! a client can reject a field the step type does not declare before sending.
 
 use crate::error::{ServiceError, ServiceResult};
-use crate::models::{Step, StepConfig, StepType};
+use crate::models::{Step, StepConfig, StepKind, StepType};
 
 /// Reject config fields that `step_type` does not declare, using Sacrum's
 /// error wording.
@@ -34,30 +34,25 @@ pub fn validate_config_fields<'a>(
 
 /// Validate a new step's config against its type, as Sacrum does on create.
 pub fn validate_step_config(step: &Step) -> ServiceResult<()> {
-    if matches!(step.step_type, StepType::Execute) {
-        let Some(StepConfig::Execute(config)) = &step.config else {
-            return Err(ServiceError::validation_failed(
-                "config: execute requires version, script, and output_schema",
-            ));
-        };
-        config.validate()?;
+    let Some(config) = step.config() else {
+        return Ok(());
+    };
+    if let StepConfig::Execute(execute) = config {
+        execute.validate()?;
     }
-    let config = step
-        .config
-        .as_ref()
-        .map(serde_json::to_value)
-        .transpose()
+    let is_execute = matches!(config, StepConfig::Execute(_));
+    let value = serde_json::to_value(config)
         .map_err(|e| ServiceError::validation_failed(format!("config: {e}")))?;
-    match config {
-        Some(serde_json::Value::Object(fields)) => validate_config_fields(
-            &step.step_type,
-            fields.keys().map(String::as_str).filter(|key| {
-                *key != "version"
-                    && !(matches!(step.step_type, StepType::Execute) && *key == "context")
-            }),
-        ),
-        _ => Ok(()),
-    }
+    let Some(fields) = value.as_object() else {
+        return Ok(());
+    };
+    validate_config_fields(
+        &config.step_type(),
+        fields
+            .keys()
+            .map(String::as_str)
+            .filter(|key| *key != "version" && !(is_execute && *key == "context")),
+    )
 }
 
 /// Apply a partial config patch the way Sacrum does: undeclared fields are
@@ -67,13 +62,9 @@ pub fn apply_config_patch(
     step: &mut Step,
     patch: &serde_json::Map<String, serde_json::Value>,
 ) -> ServiceResult<()> {
-    validate_config_fields(&step.step_type, patch.keys().map(String::as_str))?;
-    let Some(config) = &step.config else {
-        if matches!(step.step_type, StepType::Execute) {
-            return Err(ServiceError::validation_failed(
-                "config: execute requires version, script, and output_schema",
-            ));
-        }
+    let step_type = step.step_type();
+    validate_config_fields(&step_type, patch.keys().map(String::as_str))?;
+    let Some(config) = step.config() else {
         return Ok(());
     };
 
@@ -82,7 +73,7 @@ pub fn apply_config_patch(
     if let serde_json::Value::Object(fields) = &mut merged {
         fields.extend(patch.clone());
     }
-    step.config = StepConfig::from_value(&step.step_type, merged)
+    step.kind = StepKind::from_wire(&step_type, Some(merged))
         .map_err(|e| ServiceError::validation_failed(format!("config: {e}")))?;
     Ok(())
 }
@@ -146,26 +137,21 @@ mod tests {
 
     #[test]
     fn execute_creation_requires_explicit_valid_authored_config() {
-        let mut step = Step::new("transform", "wf1").with_step_type(StepType::Execute);
-        assert!(
-            validate_step_config(&step)
-                .unwrap_err()
-                .to_string()
-                .contains("execute requires version, script, and output_schema")
+        let mut step = Step::new("transform", crate::Id::fixture("wf1")).with_config(
+            StepConfig::Execute(crate::models::ExecuteConfig {
+                version: 2,
+                script: "task.id".into(),
+                context: None,
+                output_schema: serde_json::json!({}),
+            }),
         );
-        step.config = Some(StepConfig::Execute(crate::models::ExecuteConfig {
-            version: 2,
-            script: "task.id".into(),
-            context: None,
-            output_schema: serde_json::json!({}),
-        }));
         assert!(
             validate_step_config(&step)
                 .unwrap_err()
                 .to_string()
                 .contains("execute requires version 1")
         );
-        step.config = StepConfig::from_value(&StepType::Execute, serde_json::json!({"version":1,"script":"task.id","context":{"task":{"id":"task1"}},"output_schema":{}})).unwrap();
+        step.kind = StepKind::from_wire(&StepType::Execute, Some(serde_json::json!({"version":1,"script":"task.id","context":{"task":{"id":crate::fixture_id("task1")}},"output_schema":{}}))).unwrap();
         validate_step_config(&step).unwrap();
         for field in ["input", "context", "provider", "unknown"] {
             let error = validate_config_fields(&StepType::Execute, [field]).unwrap_err();
@@ -181,7 +167,7 @@ mod tests {
     #[test]
     fn execute_patch_changes_authored_fields_and_rejects_context_input_atomically() {
         let context = serde_json::json!({"execution":{"previous_output":{"quantity":3}}});
-        let mut step = Step::new("transform", "wf1").with_step_type(StepType::Execute).with_config(StepConfig::from_value(&StepType::Execute, serde_json::json!({"version":1,"script":"execution.previous_output","context":context,"output_schema":{}})).unwrap());
+        let mut step = Step::new("transform", crate::Id::fixture("wf1")).with_kind(StepKind::from_wire(&StepType::Execute, Some(serde_json::json!({"version":1,"script":"execution.previous_output","context":context,"output_schema":{}}))).unwrap());
         apply_config_patch(
             &mut step,
             serde_json::json!({"script":"execution.previous_output.quantity * 12"})
@@ -195,7 +181,7 @@ mod tests {
         );
         assert_eq!(step.execute().unwrap().context, Some(context));
         assert_eq!(step.output_schema(), Some(&serde_json::json!({})));
-        let expected = step.config.clone();
+        let expected = step.kind.clone();
         for patch in [
             serde_json::json!({"version":2}),
             serde_json::json!({"script":" "}),
@@ -207,13 +193,13 @@ mod tests {
             serde_json::json!({"provider":"claude"}),
         ] {
             assert!(apply_config_patch(&mut step, patch.as_object().unwrap()).is_err());
-            assert_eq!(step.config, expected);
+            assert_eq!(step.kind, expected);
         }
     }
 
     #[test]
     fn apply_config_patch_writes_only_sent_fields() {
-        let mut step = Step::new("s", "wf")
+        let mut step = Step::new("s", crate::Id::fixture("wf"))
             .with_prompt("keep")
             .with_skills(vec!["a".to_string()]);
         let patch = serde_json::json!({"skills": ["b"], "output_schema": null});

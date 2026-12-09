@@ -29,7 +29,9 @@ impl WorkflowDeleteCommand {
     /// Returns `ServiceError::WorkflowNotFound` if the workflow doesn't exist.
     /// Returns `ServiceError` if service operations fail.
     pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
-        service.delete_workflow(&self.id).await?;
+        service
+            .delete_workflow(crate::commands::id(&self.id)?)
+            .await?;
         Ok(format!("Deleted workflow: {}", self.id))
     }
 }

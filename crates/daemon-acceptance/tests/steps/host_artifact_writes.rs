@@ -39,7 +39,9 @@ async fn subject_artifacts(world: &DaemonWorld, role: &str) -> Vec<Artifact> {
     let artifacts = if role == "PROJECT" {
         service.list_artifacts().await
     } else {
-        service.list_task_artifacts(&id(world, role)).await
+        service
+            .list_task_artifacts(crate::id(&id(world, role)))
+            .await
     };
     artifacts.unwrap_or_else(|error| panic!("list {role} artifacts: {error}"))
 }
@@ -125,11 +127,7 @@ async fn written_by(world: &mut DaemonWorld, role: String, name: String, format:
         .last_execution
         .as_ref()
         .expect("no execution observed");
-    let task_run_id = execution
-        .execution
-        .task_run_id
-        .clone()
-        .expect("execution TaskRun");
+    let task_run_id = execution.execution.task_run_id.expect("execution TaskRun");
     let expected = json!({
         "version": 1, "content_kind": "artifact", "format": format, "origin": "rhai",
         "presentation": "raw",

@@ -68,8 +68,11 @@ fn send_fields(fields: Dynamic) -> Result<(String, NotificationSeverity), HostEr
 
 fn notification_value(notification: &Notification) -> Dynamic {
     let mut value = Map::new();
-    value.insert("id".into(), notification.id.clone().into());
-    value.insert("project_id".into(), notification.project_id.clone().into());
+    value.insert("id".into(), notification.id.to_string().into());
+    value.insert(
+        "project_id".into(),
+        notification.project_id.to_string().into(),
+    );
     value.insert("message".into(), notification.message.clone().into());
     value.insert("severity".into(), notification.severity.as_str().into());
     value.insert(

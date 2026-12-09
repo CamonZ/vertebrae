@@ -9,10 +9,11 @@
 
 use rhai::{Array, Dynamic, Map, Module};
 use vertebrae_core::models::{CodeRef, Level, Priority, Section, Task, TaskFilter};
-use vertebrae_core::{ServiceError, ServiceResult, VertebraeServices};
+use vertebrae_core::{ServiceError, ServiceResult, TaskId, VertebraeServices};
 
 use super::{
-    bool_argument, optional_string, read, set_host_fn, string_argument, timestamp, uuid_argument,
+    bool_argument, id_value, in_active_project, optional_id, optional_string, read, set_host_fn,
+    string_argument, timestamp, uuid_argument,
 };
 use crate::script_worker::{HostContext, HostError};
 
@@ -34,7 +35,7 @@ pub(super) fn module(host: &HostContext) -> Module {
 fn get(host: &HostContext, id: Dynamic) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
     let task = read(host, |services, project| async move {
-        scoped_task(services, project, &id).await
+        scoped_task(services, project, id).await
     })?;
     Ok(task.as_ref().map_or(Dynamic::UNIT, task_value))
 }
@@ -42,13 +43,13 @@ fn get(host: &HostContext, id: Dynamic) -> Result<Dynamic, HostError> {
 fn parent(host: &HostContext, id: Dynamic) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
     let parent = read(host, |services, project| async move {
-        let Some(parent_id) = scoped_task(services, project, &id)
+        let Some(parent_id) = scoped_task(services, project, id)
             .await?
             .and_then(|task| task.parent_id)
         else {
             return Ok(None);
         };
-        scoped_task(services, project, &parent_id).await
+        scoped_task(services, project, parent_id).await
     })?;
     Ok(parent.as_ref().map_or(Dynamic::UNIT, task_value))
 }
@@ -74,7 +75,7 @@ fn related(
 ) -> Result<Dynamic, HostError> {
     let id = uuid_argument(id, "Task ID")?;
     let related = read(host, |services, project| async move {
-        Ok(scoped_task(services, project, &id)
+        Ok(scoped_task(services, project, id)
             .await?
             .map(|task| in_project(select(task), project)))
     })?;
@@ -84,7 +85,7 @@ fn related(
 fn find(host: &HostContext, filter: Dynamic) -> Result<Dynamic, HostError> {
     let query = FindQuery::parse(filter)?;
     let found = read(host, |services, project| async move {
-        if let Some(parent_id) = &query.filter.children_of
+        if let Some(parent_id) = query.filter.children_of
             && scoped_task(services, project, parent_id).await?.is_none()
         {
             return Ok(None);
@@ -96,7 +97,7 @@ fn find(host: &HostContext, filter: Dynamic) -> Result<Dynamic, HostError> {
         // List rows carry no sections or refs; reread each match in full.
         let mut tasks = Vec::new();
         for summary in listed.iter().filter(|task| query.matches(task)) {
-            if let Some(task) = scoped_task(services, project, &summary.id).await?
+            if let Some(task) = scoped_task(services, project, summary.id).await?
                 && query.matches(&task)
             {
                 tasks.push(task);
@@ -111,10 +112,10 @@ fn find(host: &HostContext, filter: Dynamic) -> Result<Dynamic, HostError> {
 pub(super) async fn scoped_task(
     services: &VertebraeServices,
     project: &str,
-    id: &str,
+    id: TaskId,
 ) -> ServiceResult<Option<Task>> {
     match services.tasks().get_task_without_lookups(id).await {
-        Ok(task) if task.project_id.as_deref() == Some(project) => Ok(Some(task)),
+        Ok(task) if in_active_project(task.project_id, project) => Ok(Some(task)),
         Ok(_) | Err(ServiceError::TaskNotFound { .. }) => Ok(None),
         Err(error) => Err(error),
     }
@@ -123,7 +124,7 @@ pub(super) async fn scoped_task(
 fn in_project(tasks: Vec<Task>, project: &str) -> Vec<Task> {
     tasks
         .into_iter()
-        .filter(|task| task.project_id.as_deref() == Some(project))
+        .filter(|task| in_active_project(task.project_id, project))
         .collect()
 }
 
@@ -235,7 +236,7 @@ pub(super) fn string_array(value: Dynamic, what: &str) -> Result<Vec<String>, Ho
 /// IDs, run controls and nested relationships are deliberately left out.
 pub(super) fn task_value(task: &Task) -> Dynamic {
     let mut map = Map::new();
-    map.insert("id".into(), task.id.clone().into());
+    map.insert("id".into(), id_value(task.id));
     map.insert("title".into(), task.title.clone().into());
     map.insert(
         "description".into(),
@@ -255,18 +256,9 @@ pub(super) fn task_value(task: &Task) -> Dynamic {
             .collect::<Array>()
             .into(),
     );
-    map.insert(
-        "parent_id".into(),
-        optional_string(task.parent_id.as_deref()),
-    );
-    map.insert(
-        "workflow_id".into(),
-        optional_string(task.workflow_id.as_deref()),
-    );
-    map.insert(
-        "current_step_id".into(),
-        optional_string(task.current_step_id.as_deref()),
-    );
+    map.insert("parent_id".into(), optional_id(task.parent_id));
+    map.insert("workflow_id".into(), optional_id(task.workflow_id));
+    map.insert("current_step_id".into(), optional_id(task.current_step_id));
     map.insert("archived".into(), task.archived.into());
     map.insert("worktree".into(), optional_string(task.worktree.as_deref()));
     map.insert(

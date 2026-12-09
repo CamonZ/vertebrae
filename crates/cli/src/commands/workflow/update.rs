@@ -99,7 +99,9 @@ impl WorkflowUpdateCommand {
         }
 
         // Apply the updates
-        service.update_workflow(&self.id, options).await?;
+        service
+            .update_workflow(crate::commands::id(&self.id)?, options)
+            .await?;
 
         Ok(format!("Updated workflow: {}", self.id))
     }

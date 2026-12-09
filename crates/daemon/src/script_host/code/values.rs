@@ -97,7 +97,7 @@ impl From<ScoringUnit> for UnitValue {
 
 #[derive(Serialize)]
 pub(super) struct Report<'a> {
-    ticket: &'a str,
+    ticket: vertebrae_core::TaskId,
     complete: bool,
     preamble: &'static str,
     findings: Vec<FindingValue<'a>>,
@@ -106,7 +106,7 @@ pub(super) struct Report<'a> {
 
 impl<'a> Report<'a> {
     pub(super) fn new(
-        ticket: &'a str,
+        ticket: vertebrae_core::TaskId,
         complete: bool,
         found: &[Finding<'a>],
         limit: usize,

@@ -102,9 +102,9 @@ async fn named_acp_provider_runs_its_model_on_workflow_dispatch() {
             "complete"
         };
         let mut payload = serde_json::json!({
-            "id": "session-attempt",
-            "task_id": "session-task",
-            "project_id": "execute-project",
+            "id": vertebrae_core::fixture_id("session-attempt"),
+            "task_id": vertebrae_core::fixture_id("session-task"),
+            "project_id": vertebrae_core::fixture_id("execute-project"),
             "step_type": "llm_inference",
             "agent_config": {"provider": "workflow-agent", "model": "selected"},
             "worktree": worktree,
@@ -139,8 +139,8 @@ async fn named_acp_provider_runs_its_model_on_workflow_dispatch() {
                 .expect("agent did not reach the cancellation checkpoint");
             project
                 .cast(ProjectMessage::CancelStep {
-                    step_execution_id: "session-attempt".into(),
-                    task_id: "session-task".into(),
+                    step_execution_id: vertebrae_core::fixture_id("session-attempt"),
+                    task_id: vertebrae_core::fixture_id("session-task"),
                 })
                 .unwrap();
         }
@@ -202,10 +202,10 @@ async fn create_named_acp_step(
         assert_eq!(config["agent_config"]["model"], "selected");
         wiremock::ResponseTemplate::new(200).set_body_json(serde_json::json!({
             "data": {"create_workflow_step": {
-                "id": "workflow-step", "name": variables["name"], "goal": null,
+                "id": vertebrae_core::fixture_id("workflow-step"), "name": variables["name"], "goal": null,
                 "step_type": "llm_inference", "harness": variables["harness"],
                 "config": config, "persistence_options": null, "step_order": 0,
-                "workflow_id": variables["workflow_id"], "project_id": "execute-project",
+                "workflow_id": variables["workflow_id"], "project_id": vertebrae_core::fixture_id("execute-project"),
                 "inserted_at": null, "updated_at": null, "transitions": []
             }}
         }))
@@ -217,7 +217,7 @@ async fn create_named_acp_step(
     services
         .steps()
         .create_step(
-            &vertebrae_core::Step::new("Run an ACP agent", "workflow")
+            &vertebrae_core::Step::new("Run an ACP agent", vertebrae_core::Id::fixture("workflow"))
                 .with_harness(StepHarness::Acp)
                 .with_prompt("complete")
                 .with_agent_config(
@@ -263,9 +263,9 @@ async fn real_acp_daemon_step() {
             "daemon:test",
             "run_step",
             serde_json::json!({
-                "id": "session-attempt",
-                "task_id": "session-task",
-                "project_id": "execute-project",
+                "id": vertebrae_core::fixture_id("session-attempt"),
+                "task_id": vertebrae_core::fixture_id("session-task"),
+                "project_id": vertebrae_core::fixture_id("execute-project"),
                 "step_type": "llm_inference",
                 "harness": "acp",
                 "prompt": "Reply with ACP_OK. Do not use tools.",

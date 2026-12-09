@@ -4,6 +4,7 @@
 //! relationships, and workflow information.
 
 use super::mock::mock_services;
+use crate::mock::id as tid;
 use vertebrae_cli::commands::AddCommand;
 use vertebrae_cli::commands::show::ShowCommand;
 use vertebrae_core::{CodeRef, Level, Priority, Section, SectionType};
@@ -123,7 +124,7 @@ mod show_worktree_tests {
         let update_opts = UpdateTaskOptions::new().with_worktree("/home/user/projects/my-worktree");
         services
             .tasks()
-            .update_task(&task_id, update_opts)
+            .update_task(tid(&task_id), update_opts)
             .await
             .unwrap();
 
@@ -208,7 +209,7 @@ mod show_sections_tests {
         let goal_section = Section::new(SectionType::Goal, "Achieve project milestones");
         services
             .tasks()
-            .add_section(&task_id, goal_section)
+            .add_section(tid(&task_id), goal_section)
             .await
             .unwrap();
 
@@ -245,15 +246,19 @@ mod show_sections_tests {
         let context = Section::new(SectionType::Context, "Background information");
         let constraint = Section::new(SectionType::Constraint, "Must handle edge cases");
 
-        services.tasks().add_section(&task_id, goal).await.unwrap();
         services
             .tasks()
-            .add_section(&task_id, context)
+            .add_section(tid(&task_id), goal)
             .await
             .unwrap();
         services
             .tasks()
-            .add_section(&task_id, constraint)
+            .add_section(tid(&task_id), context)
+            .await
+            .unwrap();
+        services
+            .tasks()
+            .add_section(tid(&task_id), constraint)
             .await
             .unwrap();
 
@@ -293,9 +298,21 @@ mod show_sections_tests {
         let step2 = Section::with_order(SectionType::ChecklistItem, "Second step", 1);
         let step3 = Section::with_order(SectionType::ChecklistItem, "Third step", 2);
 
-        services.tasks().add_section(&task_id, step1).await.unwrap();
-        services.tasks().add_section(&task_id, step2).await.unwrap();
-        services.tasks().add_section(&task_id, step3).await.unwrap();
+        services
+            .tasks()
+            .add_section(tid(&task_id), step1)
+            .await
+            .unwrap();
+        services
+            .tasks()
+            .add_section(tid(&task_id), step2)
+            .await
+            .unwrap();
+        services
+            .tasks()
+            .add_section(tid(&task_id), step3)
+            .await
+            .unwrap();
 
         // Show the task
         let show_cmd = ShowCommand { id: task_id };
@@ -350,7 +367,7 @@ mod show_code_refs_tests {
 
         services
             .tasks()
-            .add_code_ref(&task_id, code_ref)
+            .add_code_ref(tid(&task_id), code_ref)
             .await
             .unwrap();
 
@@ -393,7 +410,7 @@ mod show_code_refs_tests {
 
         services
             .tasks()
-            .add_code_ref(&task_id, code_ref)
+            .add_code_ref(tid(&task_id), code_ref)
             .await
             .unwrap();
 
@@ -434,7 +451,7 @@ mod show_code_refs_tests {
 
         services
             .tasks()
-            .add_code_ref(&task_id, code_ref)
+            .add_code_ref(tid(&task_id), code_ref)
             .await
             .unwrap();
 
@@ -472,9 +489,21 @@ mod show_code_refs_tests {
         let ref2 = CodeRef::line("src/lib.rs", 25).with_name("setup");
         let ref3 = CodeRef::range("tests/tests.rs", 1, 50).with_name("test_suite");
 
-        services.tasks().add_code_ref(&task_id, ref1).await.unwrap();
-        services.tasks().add_code_ref(&task_id, ref2).await.unwrap();
-        services.tasks().add_code_ref(&task_id, ref3).await.unwrap();
+        services
+            .tasks()
+            .add_code_ref(tid(&task_id), ref1)
+            .await
+            .unwrap();
+        services
+            .tasks()
+            .add_code_ref(tid(&task_id), ref2)
+            .await
+            .unwrap();
+        services
+            .tasks()
+            .add_code_ref(tid(&task_id), ref3)
+            .await
+            .unwrap();
 
         // Show the task
         let show_cmd = ShowCommand { id: task_id };
@@ -519,7 +548,7 @@ mod show_code_refs_tests {
 
         services
             .tasks()
-            .add_section(&task_id, criterion)
+            .add_section(tid(&task_id), criterion)
             .await
             .unwrap();
 
@@ -780,7 +809,7 @@ mod show_workflow_tests {
             tags: vec![],
             parent: None,
             depends_on: vec![],
-            workflow: Some(workflow_id.clone()),
+            workflow: Some(workflow_id.clone().to_string()),
             worktree: None,
         };
         let task_id = task_cmd.execute(&services).await.unwrap();
@@ -857,12 +886,24 @@ mod show_comprehensive_tests {
         let step2 = Section::with_order(SectionType::ChecklistItem, "Test code", 1);
         let constraint = Section::new(SectionType::Constraint, "Must pass linting");
 
-        services.tasks().add_section(&task_id, goal).await.unwrap();
-        services.tasks().add_section(&task_id, step1).await.unwrap();
-        services.tasks().add_section(&task_id, step2).await.unwrap();
         services
             .tasks()
-            .add_section(&task_id, constraint)
+            .add_section(tid(&task_id), goal)
+            .await
+            .unwrap();
+        services
+            .tasks()
+            .add_section(tid(&task_id), step1)
+            .await
+            .unwrap();
+        services
+            .tasks()
+            .add_section(tid(&task_id), step2)
+            .await
+            .unwrap();
+        services
+            .tasks()
+            .add_section(tid(&task_id), constraint)
             .await
             .unwrap();
 
@@ -872,12 +913,12 @@ mod show_comprehensive_tests {
 
         services
             .tasks()
-            .add_code_ref(&task_id, code_ref1)
+            .add_code_ref(tid(&task_id), code_ref1)
             .await
             .unwrap();
         services
             .tasks()
-            .add_code_ref(&task_id, code_ref2)
+            .add_code_ref(tid(&task_id), code_ref2)
             .await
             .unwrap();
 

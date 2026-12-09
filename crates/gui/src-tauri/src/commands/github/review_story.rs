@@ -208,7 +208,7 @@ async fn ticket_context(state: &AppState, ticket_id: Option<&str>) -> Option<Tic
     let task = services
         .as_ref()?
         .tasks()
-        .get_task_without_lookups(ticket_id)
+        .get_task_without_lookups(ticket_id.parse().ok()?)
         .await
         .ok()?;
     Some(TicketContext {
@@ -753,7 +753,10 @@ mod tests {
             let mut model: HashMap<(String, u32), (String, String)> = HashMap::new();
             let saves = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
             for n in 0..saves {
-                let ticket = format!("t{}", tc.draw(gs::integers::<u8>().max_value(1)));
+                let ticket = vertebrae_core::fixture_id(&format!(
+                    "t{}",
+                    tc.draw(gs::integers::<u8>().max_value(1))
+                ));
                 let saved = ReviewStoryPr {
                     number: tc.draw(gs::integers::<u32>().min_value(1).max_value(3)),
                     ..pr()
@@ -776,14 +779,17 @@ mod tests {
                     .unwrap();
                 model.insert((ticket, saved.number), (body, head));
 
-                for ticket in ["t0", "t1"] {
+                for ticket in [
+                    vertebrae_core::fixture_id("t0"),
+                    vertebrae_core::fixture_id("t1"),
+                ] {
                     for number in 1..=3 {
                         let read = ReviewStoryPr { number, ..pr() };
                         let found = artifacts
-                            .find_artifact_by_logical_name(address(ticket.into(), &read))
+                            .find_artifact_by_logical_name(address(ticket.clone(), &read))
                             .await
                             .unwrap();
-                        let expected = model.get(&(ticket.to_string(), number));
+                        let expected = model.get(&(ticket.clone(), number));
                         assert_eq!(found.as_ref().map(|a| &a.body), expected.map(|e| &e.0));
                         if let (Some(found), Some((_, head))) = (found, expected) {
                             let metadata = found.metadata.unwrap();
@@ -791,10 +797,13 @@ mod tests {
                             assert_eq!(metadata.extensions["pr"], json!(read));
                         }
                     }
-                    let kept = artifacts.list_task_artifacts(ticket).await.unwrap();
+                    let kept = artifacts
+                        .list_task_artifacts(ticket.parse().unwrap())
+                        .await
+                        .unwrap();
                     assert_eq!(
                         kept.len(),
-                        model.keys().filter(|(t, _)| t == ticket).count()
+                        model.keys().filter(|(t, _)| **t == ticket).count()
                     );
                 }
                 let all = artifacts.list_artifacts().await.unwrap();

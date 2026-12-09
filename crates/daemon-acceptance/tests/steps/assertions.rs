@@ -19,7 +19,7 @@ pub(crate) async fn task_artifacts(world: &DaemonWorld) -> Vec<vertebrae_core::A
         .expect("graphql_client not configured")
         .clone();
     SacrumArtifactService::new((*client).clone())
-        .list_task_artifacts(task_id)
+        .list_task_artifacts(crate::id(task_id))
         .await
         .expect("list task artifacts failed")
 }
