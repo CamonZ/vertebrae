@@ -511,6 +511,38 @@ mod tests {
 
     #[test]
     #[serial_test::serial]
+    fn binary_transaction_adds_a_component_to_a_legacy_install() {
+        let _home = HomeGuard::new();
+        let sources = tempfile::tempdir().unwrap();
+        let cli = write_dummy_binary(sources.path(), "vtb", b"legacy cli");
+        install_binary("vtb", &cli).unwrap();
+        let scorer = write_dummy_binary(sources.path(), "vtb-scorer", b"bundled scorer");
+        let link = symlink_path("vtb-scorer").unwrap();
+        let staged = data_bin_dir().unwrap().join("vtb-scorer");
+        assert!(!link.exists());
+
+        let activation = [("vtb-scorer", scorer.as_path())];
+        let transaction = BinaryTransaction::activate(&activation).unwrap();
+        assert_eq!(fs::read_link(&link).unwrap(), staged);
+        assert_eq!(fs::read(&link).unwrap(), b"bundled scorer");
+        assert_eq!(
+            fs::metadata(&staged).unwrap().permissions().mode() & 0o777,
+            0o755
+        );
+        transaction.rollback().unwrap();
+        assert!(!link.exists());
+        assert!(!staged.exists());
+
+        BinaryTransaction::activate(&activation).unwrap().commit();
+        assert_eq!(fs::read(&link).unwrap(), b"bundled scorer");
+        assert_eq!(
+            fs::read(symlink_path("vtb").unwrap()).unwrap(),
+            b"legacy cli"
+        );
+    }
+
+    #[test]
+    #[serial_test::serial]
     fn binary_transaction_refuses_unmanaged_path_only_file() {
         let _home = HomeGuard::new();
         let source_dir = tempfile::tempdir().unwrap();

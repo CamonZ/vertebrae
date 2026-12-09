@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { chmod, mkdir, mkdtemp, readFile, rm, writeFile, cp } from "node:fs/promises";
-import { generateKeyPairSync } from "node:crypto";
+import { createPublicKey, generateKeyPairSync, verify } from "node:crypto";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { spawn } from "node:child_process";
@@ -14,8 +14,7 @@ test("publishes a Tauri Linux AppImage and keeps the GUI manifest compatible", a
   const binDirectory = join(directory, "bin");
   const releaseInput = join(directory, "release-input");
   const logPath = join(directory, "gh.log");
-  const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey
-    .export({ type: "pkcs8", format: "pem" });
+  const signingKeys = testSigningKeys();
 
   try {
     await mkdir(binDirectory, { recursive: true });
@@ -30,8 +29,7 @@ test("publishes a Tauri Linux AppImage and keeps the GUI manifest compatible", a
         GH_ASSETS:
           "stale-master-asset\ngui-latest.json\nlatest-x86_64-unknown-linux-gnu.json\nvtb-1.2.3-build-x86_64-unknown-linux-gnu",
         GH_TOKEN: "test-token",
-        VTB_UPDATE_PRIVATE_KEY: privateKey,
-        VTB_UPDATE_PUBLIC_KEY: "test-public-key",
+        ...signingKeys,
         ARTIFACT_TAG: "channel-master",
         UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
         UPDATE_CHANNEL: "master",
@@ -64,7 +62,7 @@ test("publishes a Tauri Linux AppImage and keeps the GUI manifest compatible", a
     assert.equal(manifest.platforms["linux-x86_64"].signature, "linux signature");
     const componentManifest = JSON.parse(
       await readFile(
-        join(directory, "manifests/latest-x86_64-unknown-linux-gnu.json"),
+        join(directory, "manifests/latest-v2-x86_64-unknown-linux-gnu.json"),
         "utf8",
       ),
     );
@@ -95,8 +93,7 @@ test("publishes a Tauri Linux AppImage and keeps the GUI manifest compatible", a
       env: {
         GH_LOG: logPath,
         GH_TOKEN: "test-token",
-        VTB_UPDATE_PRIVATE_KEY: privateKey,
-        VTB_UPDATE_PUBLIC_KEY: "test-public-key",
+        ...signingKeys,
         ARTIFACT_TAG: "v1.2.3",
         UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
         UPDATE_CHANNEL: "release",
@@ -129,8 +126,7 @@ test("publishes when the channel release already exists", async () => {
   const binDirectory = join(directory, "bin");
   const releaseInput = join(directory, "release-input");
   const logPath = join(directory, "gh.log");
-  const privateKey = generateKeyPairSync("rsa", { modulusLength: 2048 }).privateKey
-    .export({ type: "pkcs8", format: "pem" });
+  const signingKeys = testSigningKeys();
 
   try {
     await mkdir(binDirectory, { recursive: true });
@@ -144,8 +140,7 @@ test("publishes when the channel release already exists", async () => {
         GH_LOG: logPath,
         GH_EXISTING_RELEASE: "channel-master",
         GH_TOKEN: "test-token",
-        VTB_UPDATE_PRIVATE_KEY: privateKey,
-        VTB_UPDATE_PUBLIC_KEY: "test-public-key",
+        ...signingKeys,
         ARTIFACT_TAG: "channel-master",
         UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
         UPDATE_CHANNEL: "master",
@@ -164,12 +159,121 @@ test("publishes when the channel release already exists", async () => {
   }
 });
 
+
+function testSigningKeys() {
+  const { privateKey, publicKey } = generateKeyPairSync("ed25519");
+  return {
+    VTB_UPDATE_PRIVATE_KEY: privateKey.export({ type: "pkcs8", format: "pem" }),
+    VTB_UPDATE_PUBLIC_KEY: publicKey.export({ type: "spki", format: "der" }).toString("base64"),
+  };
+}
+
+// The two shipped schema 1 verifiers signed the same prefix but used
+// different, fixed component lists. Keep this independent of the publisher.
+function acceptsLegacyManifest(manifest, components) {
+  if (manifest.schema !== 1 || components.some((name) => !manifest.components[name])) return false;
+  let payload = `vertebrae-manifest-v1\nschema=1\nchannel=${manifest.channel}\ngenerated_at=${manifest.generated_at}\n`;
+  for (const component of components) {
+    const artifact = manifest.components[component];
+    payload += `vertebrae-artifact-v1\ncomponent=${component}\nversion=${artifact.version}\nbuild=${artifact.build}\ntarget=${artifact.target}\nurl=${artifact.url}\nsha256=${artifact.sha256}\nsize=${artifact.size}\n`;
+  }
+  const key = createPublicKey({ key: Buffer.from(manifest.public_key, "base64"), type: "spki", format: "der" });
+  return verify(null, Buffer.from(payload), key, Buffer.from(manifest.signature, "base64"));
+}
+
+test("successive releases publish matching legacy and v2 update metadata", async () => {
+  const directory = await mkdtemp(join(tmpdir(), "vertebrae-release-compatibility-"));
+  const binDirectory = join(directory, "bin");
+  const releaseInput = join(directory, "release-input");
+  const store = join(directory, "store");
+  const channel = join(store, "channel-master");
+  const legacyFour = ["gui", "cli", "daemon", "gate"];
+  const legacyFive = [...legacyFour, "scorer"];
+  const env = {
+    ...testSigningKeys(),
+    GH_LOG: join(directory, "gh.log"),
+    GH_STORE: store,
+    GH_TOKEN: "test-token",
+    ARTIFACT_TAG: "channel-master",
+    UPDATE_SHA: "abcdef1234567890abcdef1234567890abcdef12",
+    UPDATE_CHANNEL: "master",
+    CHANNEL_TAG: "channel-master",
+    GITHUB_REPOSITORY: "CamonZ/vertebrae",
+    PATH: `${binDirectory}:${process.env.PATH}`,
+  };
+  try {
+    await mkdir(binDirectory);
+    await mkdir(join(directory, "scripts"));
+    await writeFakeGh(binDirectory);
+
+    for (const [version, format, reader, otherReader] of [
+      ["1.2.3", "legacy-five", legacyFive, legacyFour],
+      ["1.2.4", "", legacyFour, legacyFive],
+      ["1.2.5", "", legacyFour, legacyFive],
+    ]) {
+      await rm(releaseInput, { recursive: true, force: true });
+      await writeReleaseInputs(releaseInput, version);
+      await runPublisher({
+        cwd: directory,
+        env: { ...env, UPDATE_VERSION: version, UPDATE_BUILD: "build", VTB_LEGACY_MANIFEST_FORMAT: format },
+      });
+
+      const gui = JSON.parse(await readFile(join(channel, "gui-latest.json"), "utf8"));
+      const currentGui = JSON.parse(await readFile(join(channel, "gui-latest-v2.json"), "utf8"));
+      assert.deepEqual(currentGui, gui);
+      assert.equal(gui.version, version);
+
+      for (const [target, platform] of [
+        ["aarch64-apple-darwin", "darwin-aarch64"],
+        ["x86_64-unknown-linux-gnu", "linux-x86_64"],
+      ]) {
+        const legacy = JSON.parse(await readFile(join(channel, `latest-${target}.json`), "utf8"));
+        const current = JSON.parse(await readFile(join(channel, `latest-v2-${target}.json`), "utf8"));
+        assert.equal(legacy.components.gui.url, gui.platforms[platform].url);
+        assert.equal(current.components.gui.url, legacy.components.gui.url);
+        assert.equal(current.schema, 2);
+        assert.ok(current.components.scorer);
+        assert.equal(Boolean(legacy.components.scorer), format === "legacy-five");
+        assert.equal(acceptsLegacyManifest(legacy, reader), true);
+        assert.equal(acceptsLegacyManifest(legacy, otherReader), false);
+        assert.equal(acceptsLegacyManifest(current, reader), false);
+        for (const artifact of Object.values(current.components)) {
+          await readFile(join(channel, artifact.url.split("/").at(-1)));
+        }
+
+        legacy.components.cli.url += "-tampered";
+        assert.equal(acceptsLegacyManifest(legacy, reader), false);
+      }
+    }
+  } finally {
+    await rm(directory, { recursive: true, force: true });
+  }
+});
+
 async function writeFakeGh(binDirectory) {
   await writeFile(
     join(binDirectory, "gh"),
     [
       "#!/usr/bin/env bash",
       "printf '%s\\n' \"$*\" >> \"$GH_LOG\"",
+      'if [[ -n "${GH_STORE:-}" ]]; then',
+      '  release="$GH_STORE/$3"',
+      '  case "$2" in',
+      '    create) mkdir -p "$release" ;;',
+      '    view) [[ -d "$release" ]] || exit 1',
+      '      if [[ "$*" == *"--json assets"* ]]; then ls -1 "$release"; fi ;;',
+      '    upload) shift 3',
+      '      for upload in "$@"; do',
+      '        [[ "$upload" == --* ]] && continue',
+      '        file="${upload%%#*}"',
+      '        name="${upload#*#}"',
+      '        cp "$file" "$release/$(basename "$name")"',
+      '      done ;;',
+      '    delete-asset) rm "$release/$4" ;;',
+      '    *) exit 1 ;;',
+      '  esac',
+      '  exit 0',
+      'fi',
       'if [[ "$1" == "release" && "$2" == "view" && "$*" == *"--json assets"* ]]; then',
       '  printf "%s\\n" "${GH_ASSETS:-}"',
       "fi",
@@ -182,14 +286,14 @@ async function writeFakeGh(binDirectory) {
   await chmod(join(binDirectory, "gh"), 0o755);
 }
 
-async function writeReleaseInputs(releaseInput) {
+async function writeReleaseInputs(releaseInput, version = "1.2.3") {
   await mkdir(join(releaseInput, "gui-aarch64-apple-darwin"), { recursive: true });
   await mkdir(join(releaseInput, "gui-x86_64-unknown-linux-gnu"), { recursive: true });
 
-  await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", "Vertebrae_1.2.3_arm64.app.tar.gz"), "mac app");
-  await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", "Vertebrae_1.2.3_arm64.app.tar.gz.sig"), "mac signature\n");
-  await writeFile(join(releaseInput, "gui-x86_64-unknown-linux-gnu", "Vertebrae_1.2.3_amd64.AppImage"), "linux app");
-  await writeFile(join(releaseInput, "gui-x86_64-unknown-linux-gnu", "Vertebrae_1.2.3_amd64.AppImage.sig"), "linux signature\n");
+  await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", `Vertebrae_${version}_arm64.app.tar.gz`), "mac app");
+  await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", `Vertebrae_${version}_arm64.app.tar.gz.sig`), "mac signature\n");
+  await writeFile(join(releaseInput, "gui-x86_64-unknown-linux-gnu", `Vertebrae_${version}_amd64.AppImage`), "linux app");
+  await writeFile(join(releaseInput, "gui-x86_64-unknown-linux-gnu", `Vertebrae_${version}_amd64.AppImage.sig`), "linux signature\n");
 
   for (const target of [
     "aarch64-apple-darwin",
@@ -197,10 +301,10 @@ async function writeReleaseInputs(releaseInput) {
   ]) {
     const targetDirectory = join(releaseInput, `binaries-${target}`);
     await mkdir(targetDirectory, { recursive: true });
-    await writeFile(join(targetDirectory, `vtb-1.2.3-build-${target}`), "cli");
-    await writeFile(join(targetDirectory, `vtb-daemon-1.2.3-build-${target}`), "daemon");
-    await writeFile(join(targetDirectory, `vtb-gate-1.2.3-build-${target}`), "gate");
-    await writeFile(join(targetDirectory, `vtb-scorer-1.2.3-build-${target}`), "scorer");
+    await writeFile(join(targetDirectory, `vtb-${version}-build-${target}`), "cli");
+    await writeFile(join(targetDirectory, `vtb-daemon-${version}-build-${target}`), "daemon");
+    await writeFile(join(targetDirectory, `vtb-gate-${version}-build-${target}`), "gate");
+    await writeFile(join(targetDirectory, `vtb-scorer-${version}-build-${target}`), "scorer");
   }
 }
 

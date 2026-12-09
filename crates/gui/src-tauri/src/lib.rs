@@ -382,6 +382,10 @@ pub fn run() {
         .setup(move |app| {
             builder.mount_events(app);
 
+            if let Err(error) = install::install_added_upgrade_components() {
+                log::warn!("[STARTUP] Could not install a bundled upgrade component: {}", error.message);
+            }
+
             let (observability_config, provider_profiles) =
                 match vertebrae_sacrum_client::load_config_file() {
                     Ok(config) => (config.observability, config.providers),

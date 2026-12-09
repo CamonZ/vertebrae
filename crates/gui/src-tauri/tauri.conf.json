@@ -30,7 +30,7 @@
     "updater": {
       "active": true,
       "endpoints": [
-        "https://github.com/CamonZ/vertebrae/releases/download/channel-release/gui-latest.json"
+        "https://github.com/CamonZ/vertebrae/releases/download/channel-release/gui-latest-v2.json"
       ],
       "pubkey": "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDhDQTU0NTA5RjQyRUExRTgKUldUb29TNzBDVVdsakovVlVLUFBDR1dCejRrMVdHTG5DSm1nS0lQdDU1K2dFd1BnK0RSbmRaZDgK"
     }

@@ -36,7 +36,7 @@ test("writes the GUI version and channel updater endpoint", async () => {
       plugins: {
         updater: {
           endpoints: [
-            "https://github.com/CamonZ/vertebrae/releases/download/channel-release/gui-latest.json",
+            "https://github.com/CamonZ/vertebrae/releases/download/channel-release/gui-latest-v2.json",
           ],
           pubkey: PUBLIC_KEY,
         },
