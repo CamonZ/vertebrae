@@ -1,4 +1,3 @@
-use crate::api_types::ArtifactResponse;
 use crate::client::{GraphqlClient, with_fragments};
 use crate::queries::artifacts;
 use async_trait::async_trait;
@@ -17,12 +16,12 @@ pub struct SacrumArtifactService {
 
 #[derive(Debug, Deserialize)]
 struct ProjectArtifactsResponse {
-    artifacts: Vec<ArtifactResponse>,
+    artifacts: Vec<Artifact>,
 }
 
 #[derive(Debug, Deserialize)]
 struct TaskArtifactsResponse {
-    artifacts: Vec<ArtifactResponse>,
+    artifacts: Vec<Artifact>,
 }
 
 impl SacrumArtifactService {
@@ -37,12 +36,17 @@ impl SacrumArtifactService {
     fn active_project_id(&self) -> ServiceResult<String> {
         Self::id(self.client.project_id(), "active project id")
     }
-    fn map(response: ArtifactResponse, known_project_id: Option<&str>) -> ServiceResult<Artifact> {
-        let mut response = response;
-        if response.project_id.is_none() {
-            response.project_id = known_project_id.map(ToOwned::to_owned);
+    /// Validate the artifact's identifiers and fill the project the
+    /// operation was scoped to when Sacrum omits it.
+    fn map(mut artifact: Artifact, known_project_id: Option<&str>) -> ServiceResult<Artifact> {
+        Self::id(&artifact.id, "artifact id")?;
+        if artifact.project_id.is_none() {
+            artifact.project_id = known_project_id.map(ToOwned::to_owned);
         }
-        response.into_artifact()
+        if let Some(project_id) = &artifact.project_id {
+            Self::id(project_id, "artifact project id")?;
+        }
+        Ok(artifact)
     }
 
     fn artifact_mutation(
@@ -134,7 +138,7 @@ impl ArtifactService for SacrumArtifactService {
             ],
         );
         let query = with_fragments(&operation, &[artifacts::ARTIFACT_FIELDS]);
-        let response: ArtifactResponse = self
+        let response: Artifact = self
             .client
             .execute(&query, variables, "createArtifact")
             .await
@@ -183,7 +187,7 @@ impl ArtifactService for SacrumArtifactService {
             .collect()
     }
     async fn get_artifact(&self, id: &str) -> ServiceResult<Artifact> {
-        let response: ArtifactResponse = self
+        let response: Artifact = self
             .client
             .execute(
                 &with_fragments(artifacts::GET_ARTIFACT, &[artifacts::ARTIFACT_FIELDS]),
@@ -203,7 +207,7 @@ impl ArtifactService for SacrumArtifactService {
             .map_err(|e| ServiceError::InvalidInput(e.into()))?;
         let project_id = self.active_project_id()?;
         let subject_id = Self::id(&input.subject_id, "artifact subject id")?;
-        let response: ArtifactResponse = self
+        let response: Artifact = self
             .client
             .execute(
                 &with_fragments(
@@ -265,7 +269,7 @@ impl ArtifactService for SacrumArtifactService {
                 ),
             ],
         );
-        let response: ArtifactResponse = self
+        let response: Artifact = self
             .client
             .execute(
                 &with_fragments(&operation, &[artifacts::ARTIFACT_FIELDS]),
@@ -277,7 +281,7 @@ impl ArtifactService for SacrumArtifactService {
         Self::map(response, None)
     }
     async fn delete_artifact(&self, id: &str) -> ServiceResult<Artifact> {
-        let response: ArtifactResponse = self
+        let response: Artifact = self
             .client
             .execute(
                 &with_fragments(artifacts::DELETE_ARTIFACT, &[artifacts::ARTIFACT_FIELDS]),

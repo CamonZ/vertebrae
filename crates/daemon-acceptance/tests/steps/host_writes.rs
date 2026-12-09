@@ -46,7 +46,7 @@ fn script_result(world: &DaemonWorld) -> Value {
     let output = world
         .last_execution
         .as_ref()
-        .and_then(|execution| execution.output.as_deref())
+        .and_then(|execution| execution.execution.output.as_deref())
         .expect("execute output");
     let output: Value = serde_json::from_str(output).expect("execute output JSON");
     output["result"].clone()

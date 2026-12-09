@@ -4,25 +4,67 @@
 //! Uses the GraphqlClient for all communication.
 
 use async_trait::async_trait;
+use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::models::{
-    BlockerNode, CodeRef, Level, Priority, Section, SectionType, StepType, Task, TaskFilter,
-    TaskRunControls,
+    BlockerNode, CodeRef, Section, SectionType, StepType, Task, TaskFilter, TaskRun,
 };
 use vertebrae_core::service::{CreateTaskOptions, TaskService, TaskShowBundle, UpdateTaskOptions};
 use vertebrae_core::workflow_service::WorkflowInfo;
 
-use crate::api_types::{
-    CodeRefResponse, SectionResponse, ShortIdResponse, ShowTaskRelatedResponse, TaskResponse,
-    TaskRunControlsResponse, TaskTitleResponse, WorkflowResponse,
-};
-use crate::client::{GraphqlClient, with_fragments};
-use crate::execution_service::SacrumExecutionService;
+use crate::client::{GraphqlClient, IdOnly, with_fragments};
 use crate::queries::executions::TASK_RUN_FIELDS;
 use crate::queries::tasks;
 use crate::queries::workflows as wf_queries;
+use crate::workflow_service::WorkflowWithStepSummaries;
+
+/// Display-only task title.
+#[derive(Debug, Deserialize)]
+struct TaskTitle {
+    title: String,
+}
+
+/// Related roots for `vtb show`.
+#[derive(Debug, Deserialize)]
+struct ShowTaskRelated {
+    #[serde(default)]
+    parent: Option<Task>,
+    #[serde(default)]
+    workflow: Option<WorkflowWithStepSummaries>,
+    #[serde(default)]
+    task_runs: Vec<TaskRun>,
+    #[serde(default)]
+    workflows: Vec<WorkflowWithStepSummaries>,
+}
+
+/// Row IDs of a task's sections and code references. The core models do not
+/// carry them, but section and reference mutations address rows by ID.
+#[derive(Debug, Deserialize)]
+struct TaskRowIds {
+    #[serde(default)]
+    sections: Vec<SectionRow>,
+    #[serde(default)]
+    code_refs: Vec<IdOnly>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SectionRow {
+    id: String,
+    section_type: String,
+    #[serde(default)]
+    section_order: Option<i32>,
+    #[serde(default)]
+    done: Option<bool>,
+}
+
+impl SectionRow {
+    fn is(&self, section_type: &SectionType, ordinal: u32) -> bool {
+        self.section_type == section_type.as_str()
+            && self.section_order == i32::try_from(ordinal).ok()
+    }
+}
 
 /// TaskService implementation for Sacrum GraphQL client
 pub struct SacrumTaskService {
@@ -46,14 +88,14 @@ impl SacrumTaskService {
     )> {
         let query = with_fragments(wf_queries::LIST_WORKFLOWS, &[wf_queries::WORKFLOW_FIELDS]);
         let variables = json!({ "project_id": self.client.project_id });
-        let workflows: Vec<WorkflowResponse> =
+        let workflows: Vec<WorkflowWithStepSummaries> =
             self.client.execute(&query, variables, "workflows").await?;
 
         Ok(Self::lookups_from_workflows(&workflows))
     }
 
     pub(crate) fn lookups_from_workflows(
-        workflows: &[WorkflowResponse],
+        workflows: &[WorkflowWithStepSummaries],
     ) -> (
         HashMap<String, String>,
         HashMap<String, String>,
@@ -70,14 +112,16 @@ impl SacrumTaskService {
                     step_types.insert(step.id.clone(), StepType::from_wire_str(step_type));
                 }
             }
-            workflow_names.insert(wf.id.clone(), wf.name.clone());
+            if let Some(id) = &wf.workflow.id {
+                workflow_names.insert(id.clone(), wf.workflow.name.clone());
+            }
         }
 
         (workflow_names, step_names, step_types)
     }
 
-    fn workflow_info_from_response(
-        workflow: &WorkflowResponse,
+    fn workflow_info(
+        workflow: &WorkflowWithStepSummaries,
         current_step_id: Option<&str>,
     ) -> WorkflowInfo {
         let mut steps = workflow.workflow_steps.clone();
@@ -93,8 +137,8 @@ impl SacrumTaskService {
             .unwrap_or_default();
 
         WorkflowInfo {
-            id: workflow.id.clone(),
-            name: workflow.name.clone(),
+            id: workflow.workflow.id.clone().unwrap_or_default(),
+            name: workflow.workflow.name.clone(),
             current_step_id: current_step_id.map(ToOwned::to_owned),
             current_step_name,
             current_step_index,
@@ -109,155 +153,73 @@ impl SacrumTaskService {
         }
     }
 
-    /// Convert Sacrum TaskResponse to vertebrae_core Task model
-    #[cfg(test)]
-    fn response_to_task(&self, response: &TaskResponse) -> ServiceResult<Task> {
-        Self::response_to_task_with_lookups(response, None, None, None)
-    }
-
-    /// Convert Sacrum TaskResponse to vertebrae_core Task model with optional lookups
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub fn response_to_task_with_lookups(
-        response: &TaskResponse,
+    /// Resolve what Sacrum's task payload does not carry: workflow and step
+    /// names and the current step type from the optional lookups, and
+    /// dependency IDs from the nested blockers when they were loaded. Nested
+    /// blockers, dependents and children are resolved the same way.
+    pub fn hydrate_task(
+        task: &mut Task,
         workflow_names: Option<&HashMap<String, String>>,
         step_names: Option<&HashMap<String, String>>,
         step_types: Option<&HashMap<String, StepType>>,
-    ) -> ServiceResult<Task> {
-        let level = response
-            .level
-            .as_deref()
-            .and_then(parse_level)
-            .unwrap_or(Level::Task);
-
-        let priority = response.priority.as_deref().and_then(parse_priority);
-
-        let sections: Vec<Section> = response
-            .sections
-            .iter()
-            .map(section_response_to_section)
-            .collect::<ServiceResult<Vec<_>>>()?;
-
-        let code_refs = response
-            .code_refs
-            .iter()
-            .map(code_ref_response_to_code_ref)
-            .collect();
-
-        let created_at = response
-            .inserted_at
-            .as_deref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&chrono::Utc));
-
-        let updated_at = response
-            .updated_at
-            .as_deref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&chrono::Utc));
-
-        let started_at = response
-            .started_at
-            .as_deref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&chrono::Utc));
-
-        let completed_at = response
-            .completed_at
-            .as_deref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&chrono::Utc));
-
-        // Resolve workflow_name from lookup or default to None
-        let workflow_name = response
-            .workflow_id
-            .as_ref()
-            .and_then(|wf_id| workflow_names.and_then(|m| m.get(wf_id).cloned()));
-
-        // Resolve step_name from lookup or default to None
-        let step_name = response
-            .current_step_id
-            .as_ref()
-            .and_then(|step_id| step_names.and_then(|m| m.get(step_id).cloned()));
-
-        let step_type = response
-            .current_step_id
-            .as_ref()
-            .and_then(|step_id| step_types.and_then(|m| m.get(step_id).cloned()));
-
-        // Extract dependency_ids from blockers if available, otherwise from dependency_ids field
-        let dependency_ids = if !response.blockers.is_empty() {
-            response.blockers.iter().map(|b| b.id.clone()).collect()
-        } else {
-            response.dependency_ids.clone()
+    ) {
+        let lookup = |names: Option<&HashMap<String, String>>, id: &Option<String>| {
+            id.as_ref()
+                .and_then(|id| names.and_then(|names| names.get(id).cloned()))
         };
-
-        // Convert nested relationship responses to Task models (1 level deep only)
-        let blockers: Vec<Task> = response
+        task.workflow_name = lookup(workflow_names, &task.workflow_id);
+        task.step_name = lookup(step_names, &task.current_step_id);
+        task.step_type = task
+            .current_step_id
+            .as_ref()
+            .and_then(|id| step_types.and_then(|types| types.get(id).cloned()));
+        if !task.blockers.is_empty() {
+            task.dependency_ids = task.blockers.iter().map(|b| b.id.clone()).collect();
+        }
+        for related in task
             .blockers
-            .iter()
-            .map(|r| Self::response_to_task_with_lookups(r, workflow_names, step_names, step_types))
-            .collect::<ServiceResult<Vec<_>>>()?;
-        let dependents: Vec<Task> = response
-            .dependents
-            .iter()
-            .map(|r| Self::response_to_task_with_lookups(r, workflow_names, step_names, step_types))
-            .collect::<ServiceResult<Vec<_>>>()?;
-        let children: Vec<Task> = response
-            .children
-            .iter()
-            .map(|r| Self::response_to_task_with_lookups(r, workflow_names, step_names, step_types))
-            .collect::<ServiceResult<Vec<_>>>()?;
-
-        Ok(Task {
-            id: response.id.clone(),
-            title: response.title.clone(),
-            description: response.description.clone(),
-            level,
-            priority,
-            tags: response.tags.clone(),
-            workflow_id: response.workflow_id.clone(),
-            current_step_id: response.current_step_id.clone(),
-            workflow_name,
-            step_name,
-            step_type,
-            run_controls: response
-                .run_controls
-                .as_ref()
-                .map(task_run_controls_response_to_controls),
-            archived: response.archived,
-            worktree: response.worktree.clone(),
-            rejection_reason: response.rejection_reason.clone(),
-            project_id: (!response.project_id.is_empty()).then(|| response.project_id.clone()),
-            parent_id: response.parent_id.clone(),
-            dependency_ids,
-            sections,
-            code_refs,
-            blockers,
-            dependents,
-            children,
-            created_at,
-            updated_at,
-            started_at,
-            completed_at,
-        })
+            .iter_mut()
+            .chain(task.dependents.iter_mut())
+            .chain(task.children.iter_mut())
+        {
+            Self::hydrate_task(related, workflow_names, step_names, step_types);
+        }
     }
 
-    /// Fetch a single task by ID (internal helper, returns TaskResponse)
-    async fn fetch_task_response(&self, id: &str) -> ServiceResult<TaskResponse> {
+    fn hydrated(
+        mut task: Task,
+        workflow_names: Option<&HashMap<String, String>>,
+        step_names: Option<&HashMap<String, String>>,
+        step_types: Option<&HashMap<String, StepType>>,
+    ) -> Task {
+        Self::hydrate_task(&mut task, workflow_names, step_names, step_types);
+        task
+    }
+
+    /// Fetch a single task by ID with its relationships, unhydrated.
+    async fn fetch_task(&self, id: &str) -> ServiceResult<Task> {
         let query = with_fragments(tasks::GET_TASK, &[tasks::TASK_FIELDS]);
         let variables = json!({ "id": id });
-        let response: TaskResponse = self.client.execute(&query, variables, "task").await?;
-        Ok(response)
+        Ok(self.client.execute(&query, variables, "task").await?)
     }
 
-    async fn fetch_task_summary_response(&self, id: &str) -> ServiceResult<TaskResponse> {
+    /// Fetch a task together with the row IDs of its sections and code
+    /// references, decoded from the same response.
+    async fn fetch_task_with_row_ids(&self, id: &str) -> ServiceResult<(Task, TaskRowIds)> {
+        let query = with_fragments(tasks::GET_TASK, &[tasks::TASK_FIELDS]);
+        let variables = json!({ "id": id });
+        let value: Value = self.client.execute(&query, variables, "task").await?;
+        let decode_error =
+            |e: serde_json::Error| ServiceError::validation_failed(format!("Invalid task: {e}"));
+        let rows = TaskRowIds::deserialize(&value).map_err(decode_error)?;
+        let task = Task::deserialize(value).map_err(decode_error)?;
+        Ok((task, rows))
+    }
+
+    async fn fetch_task_summary(&self, id: &str) -> ServiceResult<Task> {
         let query = with_fragments(tasks::GET_TASK_SUMMARY, &[tasks::TASK_SUMMARY_FIELDS]);
         let variables = json!({ "id": id });
-        let response: TaskResponse = self.client.execute(&query, variables, "task").await?;
-        Ok(response)
+        Ok(self.client.execute(&query, variables, "task").await?)
     }
 
     /// Build GraphQL variables from a TaskFilter
@@ -300,7 +262,7 @@ impl SacrumTaskService {
         variables
     }
 
-    async fn fetch_task_list(&self, filter: &TaskFilter) -> ServiceResult<Vec<TaskResponse>> {
+    async fn fetch_task_list(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
         let variables = self.filter_to_variables(filter);
         let query = with_fragments(tasks::LIST_TASKS, &[tasks::TASK_LIST_FIELDS]);
         Ok(self.client.execute(&query, variables, "tasks").await?)
@@ -313,90 +275,12 @@ impl SacrumTaskService {
         step_names: Option<&HashMap<String, String>>,
         step_types: Option<&HashMap<String, StepType>>,
     ) -> ServiceResult<Vec<Task>> {
-        let responses = self.fetch_task_list(filter).await?;
-
-        responses
-            .iter()
-            .map(|t| Self::response_to_task_with_lookups(t, workflow_names, step_names, step_types))
-            .collect()
-    }
-}
-
-pub(crate) fn parse_level(s: &str) -> Option<Level> {
-    match s {
-        "epic" => Some(Level::Epic),
-        "ticket" => Some(Level::Ticket),
-        "task" => Some(Level::Task),
-        _ => None,
-    }
-}
-
-fn parse_priority(s: &str) -> Option<Priority> {
-    match s {
-        "low" => Some(Priority::Low),
-        "medium" => Some(Priority::Medium),
-        "high" => Some(Priority::High),
-        "critical" => Some(Priority::Critical),
-        _ => None,
-    }
-}
-
-fn section_response_to_section(r: &SectionResponse) -> ServiceResult<Section> {
-    let section_type = r.section_type.parse::<SectionType>().map_err(|_| {
-        ServiceError::validation_failed(format!(
-            "Unrecognized section type from API: '{}'",
-            r.section_type
-        ))
-    })?;
-
-    let done_at = r
-        .done_at
-        .as_deref()
-        .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-        .map(|dt| dt.with_timezone(&chrono::Utc));
-
-    let refs = r
-        .code_refs
-        .iter()
-        .map(|cr| CodeRef {
-            path: cr.path.clone(),
-            line_start: cr.line_start.map(|v| v as u32),
-            line_end: cr.line_end.map(|v| v as u32),
-            name: cr.name.clone(),
-            description: cr.description.clone(),
-        })
-        .collect();
-
-    Ok(Section {
-        section_type,
-        content: r.content.clone(),
-        order: r.section_order.map(|order| order as u32),
-        done: r.done,
-        done_at,
-        refs,
-    })
-}
-
-fn code_ref_response_to_code_ref(r: &CodeRefResponse) -> CodeRef {
-    CodeRef {
-        path: r.path.clone(),
-        line_start: r.line_start.map(|v| v as u32),
-        line_end: r.line_end.map(|v| v as u32),
-        name: r.name.clone(),
-        description: r.description.clone(),
-    }
-}
-
-fn task_run_controls_response_to_controls(r: &TaskRunControlsResponse) -> TaskRunControls {
-    TaskRunControls {
-        runnable: r.runnable,
-        stoppable: r.stoppable,
-        disabled_reason_code: r.disabled_reason_code.clone(),
-        disabled_reason: r.disabled_reason.clone(),
-        active_run: r
-            .active_run
-            .as_ref()
-            .map(SacrumExecutionService::response_to_task_run),
+        Ok(self
+            .fetch_task_list(filter)
+            .await?
+            .into_iter()
+            .map(|task| Self::hydrated(task, workflow_names, step_names, step_types))
+            .collect())
     }
 }
 
@@ -437,12 +321,7 @@ impl TaskService for SacrumTaskService {
             variables["worktree"] = json!(worktree);
         }
 
-        #[derive(serde::Deserialize)]
-        struct IdResponse {
-            id: String,
-        }
-
-        let result: IdResponse = self
+        let result: IdOnly = self
             .client
             .execute(tasks::CREATE_TASK, variables, "create_task")
             .await?;
@@ -459,42 +338,41 @@ impl TaskService for SacrumTaskService {
     }
 
     async fn get_task(&self, id: &str) -> ServiceResult<Task> {
-        let response = self.fetch_task_response(id).await?;
+        let task = self.fetch_task(id).await?;
 
         // Fetch lookups to resolve workflow_name and step_name
         let (workflow_names, step_names, step_types) =
             self.fetch_lookups().await.unwrap_or_default();
 
-        Self::response_to_task_with_lookups(
-            &response,
+        Ok(Self::hydrated(
+            task,
             Some(&workflow_names),
             Some(&step_names),
             Some(&step_types),
-        )
+        ))
     }
 
     async fn get_task_without_lookups(&self, id: &str) -> ServiceResult<Task> {
-        let response = self.fetch_task_response(id).await?;
-        Self::response_to_task_with_lookups(&response, None, None, None)
+        Ok(Self::hydrated(self.fetch_task(id).await?, None, None, None))
     }
 
     async fn get_task_summary(&self, id: &str) -> ServiceResult<Task> {
-        let response = self.fetch_task_summary_response(id).await?;
+        let task = self.fetch_task_summary(id).await?;
 
         let (workflow_names, step_names, step_types) =
             self.fetch_lookups().await.unwrap_or_default();
 
-        Self::response_to_task_with_lookups(
-            &response,
+        Ok(Self::hydrated(
+            task,
             Some(&workflow_names),
             Some(&step_names),
             Some(&step_types),
-        )
+        ))
     }
 
     async fn get_task_title(&self, id: &str) -> ServiceResult<String> {
         let variables = json!({ "id": id });
-        let response: TaskTitleResponse = self
+        let response: TaskTitle = self
             .client
             .execute(tasks::GET_TASK_TITLE, variables, "task")
             .await?;
@@ -524,7 +402,7 @@ impl TaskService for SacrumTaskService {
             roots.join(" ")
         );
 
-        let response: HashMap<String, Option<TaskTitleResponse>> = self
+        let response: HashMap<String, Option<TaskTitle>> = self
             .client
             .execute_compound(&query, Value::Object(variables))
             .await?;
@@ -542,22 +420,12 @@ impl TaskService for SacrumTaskService {
             .collect()
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn get_task_show_bundle(&self, id: &str) -> ServiceResult<Option<TaskShowBundle>> {
-        let task_response = self.fetch_task_response(id).await?;
-        let include_parent = task_response.parent_id.is_some();
-        let include_workflow = task_response.workflow_id.is_some();
-        let parent_id = task_response
-            .parent_id
-            .clone()
-            .unwrap_or_else(|| id.to_string());
-        let workflow_id = task_response
-            .workflow_id
-            .clone()
-            .unwrap_or_else(|| id.to_string());
+        let task = self.fetch_task(id).await?;
+        let include_parent = task.parent_id.is_some();
+        let include_workflow = task.workflow_id.is_some();
+        let parent_id = task.parent_id.clone().unwrap_or_else(|| id.to_string());
+        let workflow_id = task.workflow_id.clone().unwrap_or_else(|| id.to_string());
 
         let query = with_fragments(
             tasks::SHOW_TASK_RELATED,
@@ -576,43 +444,30 @@ impl TaskService for SacrumTaskService {
             "include_workflow": include_workflow,
         });
 
-        let related: ShowTaskRelatedResponse =
-            self.client.execute_compound(&query, variables).await?;
+        let related: ShowTaskRelated = self.client.execute_compound(&query, variables).await?;
         let (workflow_names, step_names, step_types) =
             Self::lookups_from_workflows(&related.workflows);
+        let hydrate = |task| {
+            Self::hydrated(
+                task,
+                Some(&workflow_names),
+                Some(&step_names),
+                Some(&step_types),
+            )
+        };
 
-        let task = Self::response_to_task_with_lookups(
-            &task_response,
-            Some(&workflow_names),
-            Some(&step_names),
-            Some(&step_types),
-        )?;
-        let parent = related
-            .parent
+        let task = hydrate(task);
+        let parent = related.parent.map(hydrate);
+        let workflow = related
+            .workflow
             .as_ref()
-            .map(|parent| {
-                Self::response_to_task_with_lookups(
-                    parent,
-                    Some(&workflow_names),
-                    Some(&step_names),
-                    Some(&step_types),
-                )
-            })
-            .transpose()?;
-        let workflow = related.workflow.as_ref().map(|workflow| {
-            Self::workflow_info_from_response(workflow, task.current_step_id.as_deref())
-        });
-        let run_history = related
-            .task_runs
-            .iter()
-            .map(SacrumExecutionService::response_to_task_run)
-            .collect();
+            .map(|workflow| Self::workflow_info(workflow, task.current_step_id.as_deref()));
 
         Ok(Some(TaskShowBundle {
             task,
             parent,
             workflow,
-            run_history,
+            run_history: related.task_runs,
         }))
     }
 
@@ -622,7 +477,7 @@ impl TaskService for SacrumTaskService {
             "prefix": prefix,
         });
 
-        let response: ShortIdResponse = self
+        let response: IdOnly = self
             .client
             .execute(tasks::RESOLVE_SHORT_ID, variables, "resolveShortId")
             .await
@@ -676,8 +531,7 @@ impl TaskService for SacrumTaskService {
 
         // Handle tags: fetch current task, compute new tag set
         if !options.add_tags.is_empty() || !options.remove_tags.is_empty() {
-            let task_response = self.fetch_task_response(id).await?;
-            let mut tags: Vec<String> = task_response.tags;
+            let mut tags = self.fetch_task(id).await?.tags;
             for tag in &options.add_tags {
                 if !tags.contains(tag) {
                     tags.push(tag.clone());
@@ -727,7 +581,7 @@ impl TaskService for SacrumTaskService {
     }
 
     async fn task_exists(&self, id: &str) -> ServiceResult<bool> {
-        match self.fetch_task_response(id).await {
+        match self.fetch_task(id).await {
             Ok(_) => Ok(true),
             Err(ServiceError::TaskNotFound { task_id: _ }) => Ok(false),
             Err(e) => Err(e),
@@ -735,23 +589,23 @@ impl TaskService for SacrumTaskService {
     }
 
     async fn list_tasks(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
-        let responses = self.fetch_task_list(filter).await?;
+        let tasks = self.fetch_task_list(filter).await?;
 
         // Fetch lookups once for all tasks
         let (workflow_names, step_names, step_types) =
             self.fetch_lookups().await.unwrap_or_default();
 
-        responses
-            .iter()
+        Ok(tasks
+            .into_iter()
             .map(|task| {
-                Self::response_to_task_with_lookups(
+                Self::hydrated(
                     task,
                     Some(&workflow_names),
                     Some(&step_names),
                     Some(&step_types),
                 )
             })
-            .collect()
+            .collect())
     }
 
     async fn list_tasks_without_lookups(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
@@ -776,24 +630,23 @@ impl TaskService for SacrumTaskService {
             "project_id": self.client.project_id,
         });
 
-        let responses: Vec<TaskResponse> =
-            self.client.execute(&query, variables, "list_ready").await?;
+        let tasks: Vec<Task> = self.client.execute(&query, variables, "list_ready").await?;
 
         // Fetch lookups once for all tasks
         let (workflow_names, step_names, step_types) =
             self.fetch_lookups().await.unwrap_or_default();
 
-        responses
-            .iter()
-            .map(|t| {
-                Self::response_to_task_with_lookups(
-                    t,
+        Ok(tasks
+            .into_iter()
+            .map(|task| {
+                Self::hydrated(
+                    task,
                     Some(&workflow_names),
                     Some(&step_names),
                     Some(&step_types),
                 )
             })
-            .collect()
+            .collect())
     }
 
     async fn set_parent(&self, child_id: &str, parent_id: &str) -> ServiceResult<()> {
@@ -857,8 +710,8 @@ impl TaskService for SacrumTaskService {
 
     async fn get_blockers(&self, id: &str) -> ServiceResult<Vec<BlockerNode>> {
         // Use GET_TASK which returns nested blockers, then convert to BlockerNode
-        let response = self.fetch_task_response(id).await?;
-        let blockers = response
+        let task = self.fetch_task(id).await?;
+        let blockers = task
             .blockers
             .iter()
             .map(|b| BlockerNode {
@@ -898,24 +751,23 @@ impl TaskService for SacrumTaskService {
     }
 
     async fn get_parent(&self, task_id: &str) -> ServiceResult<Option<String>> {
-        let response = self.fetch_task_response(task_id).await?;
-        Ok(response.parent_id)
+        Ok(self.fetch_task(task_id).await?.parent_id)
     }
 
     async fn get_children(&self, task_id: &str) -> ServiceResult<Vec<String>> {
         // Use GET_TASK which returns nested children
-        let response = self.fetch_task_response(task_id).await?;
-        Ok(response.children.iter().map(|c| c.id.clone()).collect())
+        let task = self.fetch_task(task_id).await?;
+        Ok(task.children.into_iter().map(|c| c.id).collect())
     }
 
     async fn get_dependencies(&self, task_id: &str) -> ServiceResult<Vec<String>> {
-        let response = self.fetch_task_response(task_id).await?;
-        Ok(response.blockers.iter().map(|b| b.id.clone()).collect())
+        let task = self.fetch_task(task_id).await?;
+        Ok(task.blockers.into_iter().map(|b| b.id).collect())
     }
 
     async fn get_dependents(&self, task_id: &str) -> ServiceResult<Vec<String>> {
-        let response = self.fetch_task_response(task_id).await?;
-        Ok(response.dependents.iter().map(|d| d.id.clone()).collect())
+        let task = self.fetch_task(task_id).await?;
+        Ok(task.dependents.into_iter().map(|d| d.id).collect())
     }
 
     async fn add_section(&self, id: &str, section: Section) -> ServiceResult<Section> {
@@ -931,15 +783,14 @@ impl TaskService for SacrumTaskService {
             variables.insert("section_order".to_string(), json!(order));
         }
 
-        let created: SectionResponse = self
+        Ok(self
             .client
             .execute(
                 tasks::CREATE_SECTION,
                 Value::Object(variables),
                 "create_section",
             )
-            .await?;
-        section_response_to_section(&created)
+            .await?)
     }
 
     async fn upsert_section(&self, id: &str, section: Section) -> ServiceResult<Section> {
@@ -955,15 +806,14 @@ impl TaskService for SacrumTaskService {
             variables.insert("section_order".to_string(), json!(order));
         }
 
-        let updated: SectionResponse = self
+        Ok(self
             .client
             .execute(
                 tasks::UPSERT_SECTION,
                 Value::Object(variables),
                 "upsert_section",
             )
-            .await?;
-        section_response_to_section(&updated)
+            .await?)
     }
 
     async fn remove_sections(
@@ -972,8 +822,8 @@ impl TaskService for SacrumTaskService {
         section_type: SectionType,
         indices: Option<Vec<usize>>,
     ) -> ServiceResult<()> {
-        let response = self.fetch_task_response(id).await?;
-        let matching_sections: Vec<&SectionResponse> = response
+        let (_, rows) = self.fetch_task_with_row_ids(id).await?;
+        let matching_sections: Vec<&SectionRow> = rows
             .sections
             .iter()
             .filter(|s| s.section_type == section_type.as_str())
@@ -1010,14 +860,12 @@ impl TaskService for SacrumTaskService {
         ordinal: u32,
         new_content: &str,
     ) -> ServiceResult<Section> {
-        let response = self.fetch_task_response(task_id).await?;
+        let (_, rows) = self.fetch_task_with_row_ids(task_id).await?;
 
-        let section = response
+        let section = rows
             .sections
             .iter()
-            .find(|s| {
-                s.section_type == section_type.as_str() && s.section_order == Some(ordinal as i32)
-            })
+            .find(|s| s.is(&section_type, ordinal))
             .ok_or_else(|| {
                 ServiceError::validation_failed(format!(
                     "Section {} with order {} not found",
@@ -1030,11 +878,10 @@ impl TaskService for SacrumTaskService {
             "id": section.id,
             "content": new_content,
         });
-        let updated: SectionResponse = self
+        Ok(self
             .client
             .execute(tasks::UPDATE_SECTION, variables, "update_section")
-            .await?;
-        section_response_to_section(&updated)
+            .await?)
     }
 
     async fn remove_section_by_ordinal(
@@ -1043,14 +890,13 @@ impl TaskService for SacrumTaskService {
         section_type: SectionType,
         ordinal: u32,
     ) -> ServiceResult<Section> {
-        let response = self.fetch_task_response(task_id).await?;
+        let (task, rows) = self.fetch_task_with_row_ids(task_id).await?;
 
-        let section = response
+        let (index, section) = rows
             .sections
             .iter()
-            .find(|s| {
-                s.section_type == section_type.as_str() && s.section_order == Some(ordinal as i32)
-            })
+            .enumerate()
+            .find(|(_, s)| s.is(&section_type, ordinal))
             .ok_or_else(|| {
                 ServiceError::validation_failed(format!(
                     "Section {} with order {} not found",
@@ -1058,7 +904,13 @@ impl TaskService for SacrumTaskService {
                     ordinal
                 ))
             })?;
-        let removed = section_response_to_section(section)?;
+        let removed = task.sections.get(index).cloned().ok_or_else(|| {
+            ServiceError::validation_failed(format!(
+                "Section {} with order {} not found",
+                section_type.as_str(),
+                ordinal
+            ))
+        })?;
 
         let variables = json!({ "id": section.id });
         self.client
@@ -1072,15 +924,12 @@ impl TaskService for SacrumTaskService {
         id: &str,
         section_order: u32,
     ) -> ServiceResult<Section> {
-        let response = self.fetch_task_response(id).await?;
+        let (_, rows) = self.fetch_task_with_row_ids(id).await?;
 
-        let section = response
+        let section = rows
             .sections
             .iter()
-            .find(|s| {
-                s.section_type == SectionType::ChecklistItem.as_str()
-                    && s.section_order == Some(section_order as i32)
-            })
+            .find(|s| s.is(&SectionType::ChecklistItem, section_order))
             .ok_or_else(|| {
                 ServiceError::validation_failed(format!(
                     "Checklist item section with section_order {} not found",
@@ -1094,11 +943,10 @@ impl TaskService for SacrumTaskService {
             "done": true,
             "done_at": now,
         });
-        let updated: SectionResponse = self
+        Ok(self
             .client
             .execute(tasks::UPDATE_SECTION, variables, "update_section")
-            .await?;
-        section_response_to_section(&updated)
+            .await?)
     }
 
     async fn toggle_checklist_item_done(
@@ -1106,15 +954,12 @@ impl TaskService for SacrumTaskService {
         id: &str,
         section_order: u32,
     ) -> ServiceResult<Section> {
-        let response = self.fetch_task_response(id).await?;
+        let (_, rows) = self.fetch_task_with_row_ids(id).await?;
 
-        let section = response
+        let section = rows
             .sections
             .iter()
-            .find(|s| {
-                s.section_type == SectionType::ChecklistItem.as_str()
-                    && s.section_order == Some(section_order as i32)
-            })
+            .find(|s| s.is(&SectionType::ChecklistItem, section_order))
             .ok_or_else(|| {
                 ServiceError::validation_failed(format!(
                     "Checklist item section with section_order {} not found",
@@ -1137,11 +982,10 @@ impl TaskService for SacrumTaskService {
             variables["done_at"] = Value::Null;
         }
 
-        let updated: SectionResponse = self
+        Ok(self
             .client
             .execute(tasks::UPDATE_SECTION, variables, "update_section")
-            .await?;
-        section_response_to_section(&updated)
+            .await?)
     }
 
     async fn add_code_ref(&self, id: &str, code_ref: CodeRef) -> ServiceResult<()> {
@@ -1162,10 +1006,10 @@ impl TaskService for SacrumTaskService {
     async fn remove_code_refs(&self, id: &str, indices: Option<Vec<usize>>) -> ServiceResult<()> {
         match indices {
             Some(indices) => {
-                let response = self.fetch_task_response(id).await?;
+                let (_, rows) = self.fetch_task_with_row_ids(id).await?;
                 for idx in indices {
-                    if let Some(ref_response) = response.code_refs.get(idx) {
-                        let variables = json!({ "id": ref_response.id });
+                    if let Some(code_ref) = rows.code_refs.get(idx) {
+                        let variables = json!({ "id": code_ref.id });
                         self.client
                             .execute_void(tasks::DELETE_CODE_REF, variables)
                             .await?;
@@ -1203,7 +1047,7 @@ impl TaskService for SacrumTaskService {
             "refs": refs,
         });
 
-        let _updated: Vec<CodeRefResponse> = self
+        let _updated: Vec<CodeRef> = self
             .client
             .execute(tasks::SET_CODE_REFS, variables, "set_code_refs")
             .await?;
@@ -1220,8 +1064,8 @@ impl TaskService for SacrumTaskService {
         section_index: usize,
         code_ref: &CodeRef,
     ) -> ServiceResult<()> {
-        let response = self.fetch_task_response(id).await?;
-        let section = response.sections.get(section_index).ok_or_else(|| {
+        let (_, rows) = self.fetch_task_with_row_ids(id).await?;
+        let section = rows.sections.get(section_index).ok_or_else(|| {
             ServiceError::validation_failed(format!("Section at index {} not found", section_index))
         })?;
 
@@ -1262,7 +1106,7 @@ impl TaskService for SacrumTaskService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api_types::{TaskResponse, WorkflowStepSummary};
+    use vertebrae_core::models::{Level, Priority};
 
     fn create_test_client() -> GraphqlClient {
         GraphqlClient::new(crate::config::SacrumConfig::new(
@@ -1272,78 +1116,83 @@ mod tests {
         ))
     }
 
-    fn make_task_response(id: &str, title: &str) -> TaskResponse {
-        TaskResponse {
-            id: id.to_string(),
-            project_id: "test-project".to_string(),
-            title: title.to_string(),
-            description: None,
-            level: None,
-            priority: None,
-            tags: vec![],
-            workflow_id: None,
-            current_step_id: None,
-            run_controls: None,
-            archived: false,
-            worktree: None,
-            rejection_reason: None,
-            parent_id: None,
-            dependency_ids: vec![],
-            sections: vec![],
-            code_refs: vec![],
-            blockers: vec![],
-            dependents: vec![],
-            children: vec![],
-            started_at: None,
-            completed_at: None,
-            inserted_at: None,
-            updated_at: None,
-        }
+    /// A Sacrum `TaskFields` payload with every optional field null.
+    fn make_task_response(id: &str, title: &str) -> serde_json::Value {
+        json!({
+            "id": id,
+            "project_id": "test-project",
+            "title": title,
+            "description": null,
+            "level": "task",
+            "priority": null,
+            "tags": [],
+            "workflow_id": null,
+            "current_step_id": null,
+            "run_controls": null,
+            "archived": false,
+            "worktree": null,
+            "rejection_reason": null,
+            "parent_id": null,
+            "dependency_ids": [],
+            "sections": [],
+            "code_refs": [],
+            "blockers": [],
+            "dependents": [],
+            "children": [],
+            "started_at": null,
+            "completed_at": null,
+            "inserted_at": null,
+            "updated_at": null,
+        })
     }
 
-    fn workflow_response_with_steps(steps: Vec<WorkflowStepSummary>) -> WorkflowResponse {
-        WorkflowResponse {
-            id: "wf-1".to_string(),
-            name: "Workflow".to_string(),
-            description: None,
-            is_default: None,
-            display_order: None,
-            metadata: None,
-            initial_step_id: None,
-            kanban_column: None,
-            factory_name: None,
-            project_id: Some("test-project".to_string()),
-            workflow_steps: steps,
-            transitions: None,
-            inserted_at: None,
-            updated_at: None,
-        }
+    fn decode_task(value: serde_json::Value) -> Task {
+        SacrumTaskService::hydrated(
+            serde_json::from_value(value).expect("task decodes"),
+            None,
+            None,
+            None,
+        )
+    }
+
+    fn step_summary(
+        id: &str,
+        name: &str,
+        step_type: Option<&str>,
+        order: i32,
+    ) -> serde_json::Value {
+        json!({ "id": id, "name": name, "step_type": step_type, "step_order": order })
+    }
+
+    fn workflow_response_with_steps(steps: Vec<serde_json::Value>) -> WorkflowWithStepSummaries {
+        serde_json::from_value(json!({
+            "id": "wf-1",
+            "name": "Workflow",
+            "description": null,
+            "is_default": null,
+            "display_order": null,
+            "metadata": null,
+            "initial_step_id": null,
+            "kanban_column": null,
+            "factory_name": null,
+            "project_id": "test-project",
+            "workflow_steps": steps,
+            "transitions": null,
+            "inserted_at": null,
+            "updated_at": null,
+        }))
+        .expect("workflow decodes")
     }
 
     #[test]
     fn workflow_info_sorts_steps_before_prev_next() {
         let workflow = workflow_response_with_steps(vec![
-            WorkflowStepSummary {
-                id: "step-3".to_string(),
-                name: "Done".to_string(),
-                step_type: None,
-                step_order: 2,
-            },
-            WorkflowStepSummary {
-                id: "step-1".to_string(),
-                name: "Backlog".to_string(),
-                step_type: None,
-                step_order: 0,
-            },
-            WorkflowStepSummary {
-                id: "step-2".to_string(),
-                name: "In Progress".to_string(),
-                step_type: None,
-                step_order: 1,
-            },
+            step_summary("step-3", "Done", None, 2),
+            step_summary("step-1", "Backlog", None, 0),
+            step_summary("step-2", "In Progress", None, 1),
         ]);
 
-        let info = SacrumTaskService::workflow_info_from_response(&workflow, Some("step-2"));
+        let info = SacrumTaskService::workflow_info(&workflow, Some("step-2"));
 
         assert_eq!(info.current_step_index, 1);
         assert_eq!(info.current_step_name, "In Progress");
@@ -1352,30 +1201,35 @@ mod tests {
     }
 
     #[test]
-    fn response_to_task_resolves_step_type_from_workflow_lookups() {
-        let workflow = workflow_response_with_steps(vec![WorkflowStepSummary {
-            id: "step-route".to_string(),
-            name: "Review".to_string(),
-            step_type: Some("route".to_string()),
-            step_order: 0,
-        }]);
+    fn hydrate_task_resolves_step_type_from_workflow_lookups() {
+        let workflow = workflow_response_with_steps(vec![step_summary(
+            "step-route",
+            "Review",
+            Some("route"),
+            0,
+        )]);
         let (workflow_names, step_names, step_types) =
             SacrumTaskService::lookups_from_workflows(&[workflow]);
         let mut response = make_task_response("task-review", "Review task");
-        response.workflow_id = Some("wf-1".to_string());
-        response.current_step_id = Some("step-route".to_string());
+        response["workflow_id"] = json!("wf-1");
+        response["current_step_id"] = json!("step-route");
+        let mut blocker = make_task_response("blocker", "Blocker");
+        blocker["workflow_id"] = json!("wf-1");
+        blocker["current_step_id"] = json!("step-route");
+        response["blockers"] = json!([blocker]);
 
-        let task = SacrumTaskService::response_to_task_with_lookups(
-            &response,
+        let task = SacrumTaskService::hydrated(
+            serde_json::from_value(response).unwrap(),
             Some(&workflow_names),
             Some(&step_names),
             Some(&step_types),
-        )
-        .unwrap();
+        );
 
         assert_eq!(task.workflow_name.as_deref(), Some("Workflow"));
         assert_eq!(task.step_name.as_deref(), Some("Review"));
         assert_eq!(task.step_type, Some(StepType::Route));
+        assert_eq!(task.blockers[0].step_name.as_deref(), Some("Review"));
+        assert_eq!(task.blockers[0].step_type, Some(StepType::Route));
     }
 
     #[test]
@@ -1386,20 +1240,18 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_task_conversion() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
-
+    fn test_decode_task() {
         let mut response = make_task_response("task-123", "Test Task");
-        response.description = Some("Task description".to_string());
-        response.level = Some("ticket".to_string());
-        response.priority = Some("high".to_string());
-        response.tags = vec!["rust".to_string()];
+        response["description"] = json!("Task description");
+        response["level"] = json!("ticket");
+        response["priority"] = json!("high");
+        response["tags"] = json!(["rust"]);
 
-        let task = service.response_to_task(&response).unwrap();
+        let task = decode_task(response);
 
         assert_eq!(task.id, "task-123");
         assert_eq!(task.title, "Test Task");
+        assert_eq!(task.project_id.as_deref(), Some("test-project"));
         assert_eq!(task.description, Some("Task description".to_string()));
         assert_eq!(task.level, Level::Ticket);
         assert_eq!(task.priority, Some(Priority::High));
@@ -1407,13 +1259,8 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_task_with_minimal_data() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
-
-        let response = make_task_response("task-456", "Minimal Task");
-
-        let task = service.response_to_task(&response).unwrap();
+    fn test_decode_task_with_minimal_data() {
+        let task = decode_task(make_task_response("task-456", "Minimal Task"));
 
         assert_eq!(task.id, "task-456");
         assert_eq!(task.title, "Minimal Task");
@@ -1424,49 +1271,60 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_task_with_sections() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
+    fn test_decode_task_rejects_unknown_level_and_priority() {
+        let mut response = make_task_response("task-odd", "Odd");
+        response["level"] = json!("saga");
+        assert!(serde_json::from_value::<Task>(response).is_err());
 
+        let mut response = make_task_response("task-odd", "Odd");
+        response["priority"] = json!("urgent");
+        assert!(serde_json::from_value::<Task>(response).is_err());
+
+        let mut response = make_task_response("task-null", "Null level");
+        response["level"] = json!(null);
+        assert_eq!(decode_task(response).level, Level::Task);
+    }
+
+    #[test]
+    fn test_decode_task_with_sections() {
         let mut response = make_task_response("task-sec", "With Sections");
-        response.sections = vec![SectionResponse {
-            id: "sec-1".to_string(),
-            section_type: "checklist_item".to_string(),
-            content: "Do this".to_string(),
-            section_order: Some(1),
-            done: Some(true),
-            done_at: None,
-            inserted_at: None,
-            updated_at: None,
-            code_refs: vec![],
-        }];
+        response["sections"] = json!([{
+            "id": "sec-1",
+            "section_type": "checklist_item",
+            "content": "Do this",
+            "section_order": 1,
+            "done": true,
+            "done_at": null,
+            "inserted_at": null,
+            "updated_at": null,
+            "code_refs": [],
+        }]);
 
-        let task = service.response_to_task(&response).unwrap();
+        let task = decode_task(response);
         assert_eq!(task.sections.len(), 1);
         assert_eq!(task.sections[0].section_type, SectionType::ChecklistItem);
         assert_eq!(task.sections[0].content, "Do this");
+        assert_eq!(task.sections[0].order, Some(1));
         assert_eq!(task.sections[0].done, Some(true));
     }
 
     #[test]
-    fn test_response_to_task_with_code_refs() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
-
+    fn test_decode_task_with_code_refs() {
         let mut response = make_task_response("task-ref", "With Refs");
-        response.code_refs = vec![CodeRefResponse {
-            id: "ref-1".to_string(),
-            task_id: "task-ref".to_string(),
-            section_id: None,
-            path: "src/main.rs".to_string(),
-            line_start: Some(42),
-            line_end: Some(50),
-            name: Some("main_fn".to_string()),
-            description: None,
-            inserted_at: None,
-            updated_at: None,
-        }];
-        let task = service.response_to_task(&response).unwrap();
+        response["code_refs"] = json!([{
+            "id": "ref-1",
+            "task_id": "task-ref",
+            "section_id": null,
+            "path": "src/main.rs",
+            "line_start": 42,
+            "line_end": 50,
+            "name": "main_fn",
+            "description": null,
+            "inserted_at": null,
+            "updated_at": null,
+        }]);
+
+        let task = decode_task(response);
         assert_eq!(task.code_refs.len(), 1);
         assert_eq!(task.code_refs[0].path, "src/main.rs");
         assert_eq!(task.code_refs[0].line_start, Some(42));
@@ -1474,16 +1332,58 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_task_with_timestamps() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
+    fn test_task_row_ids_follow_section_and_ref_order() {
+        let mut response = make_task_response("task-rows", "Rows");
+        response["sections"] = json!([
+            {"id": "sec-a", "section_type": "goal", "content": "g", "section_order": 0},
+            {"id": "sec-b", "section_type": "checklist_item", "content": "c", "section_order": 2, "done": false},
+        ]);
+        response["code_refs"] = json!([{"id": "ref-a", "path": "src/lib.rs"}]);
 
+        let rows = TaskRowIds::deserialize(&response).unwrap();
+
+        assert_eq!(rows.sections[1].id, "sec-b");
+        assert!(rows.sections[1].is(&SectionType::ChecklistItem, 2));
+        assert!(!rows.sections[1].is(&SectionType::ChecklistItem, 1));
+        assert_eq!(rows.sections[1].done, Some(false));
+        assert_eq!(rows.code_refs[0].id, "ref-a");
+    }
+
+    #[test]
+    fn test_decode_task_run_controls_active_run() {
+        let mut response = make_task_response("task-run", "Running");
+        response["run_controls"] = json!({
+            "runnable": false,
+            "stoppable": true,
+            "disabled_reason_code": "active_run",
+            "disabled_reason": "Task already has an active run",
+            "active_run": {
+                "id": "run-1",
+                "task_id": "task-run",
+                "project_id": "test-project",
+                "status": "executing",
+                "latest_step_execution_id": "exec-1",
+            },
+        });
+
+        let task = decode_task(response);
+        let controls = task.run_controls.expect("run controls decode");
+        assert!(controls.stoppable);
+        let run = controls.active_run.expect("active run decodes");
+        assert_eq!(run.id, "run-1");
+        assert_eq!(run.project_id, "test-project");
+        assert_eq!(run.status, vertebrae_core::models::TaskRunStatus::Executing);
+        assert_eq!(run.latest_step_execution_id.as_deref(), Some("exec-1"));
+    }
+
+    #[test]
+    fn test_decode_task_with_timestamps() {
         let mut response = make_task_response("task-ts", "With Timestamps");
-        response.inserted_at = Some("2024-01-01T00:00:00Z".to_string());
-        response.updated_at = Some("2024-01-02T00:00:00Z".to_string());
-        response.started_at = Some("2024-01-01T12:00:00Z".to_string());
+        response["inserted_at"] = json!("2024-01-01T00:00:00Z");
+        response["updated_at"] = json!("2024-01-02T00:00:00Z");
+        response["started_at"] = json!("2024-01-01T12:00:00Z");
 
-        let task = service.response_to_task(&response).unwrap();
+        let task = decode_task(response);
         assert!(task.created_at.is_some());
         assert!(task.updated_at.is_some());
         assert!(task.started_at.is_some());
@@ -1491,12 +1391,14 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_task_preserves_list_timestamp_and_defaults_detail_fields() {
-        let service = SacrumTaskService::new(create_test_client());
-        let mut response = make_task_response("task-list", "List Task");
-        response.updated_at = Some("2026-08-23T12:34:56Z".to_string());
-
-        let task = service.response_to_task(&response).unwrap();
+    fn test_decode_task_list_projection_defaults_detail_fields() {
+        let task = decode_task(json!({
+            "id": "task-list",
+            "project_id": "test-project",
+            "title": "List Task",
+            "level": "task",
+            "updated_at": "2026-08-23T12:34:56Z",
+        }));
 
         assert_eq!(task.title, "List Task");
         assert_eq!(
@@ -1512,24 +1414,7 @@ mod tests {
     }
 
     #[test]
-    fn test_parse_level() {
-        assert_eq!(parse_level("epic"), Some(Level::Epic));
-        assert_eq!(parse_level("ticket"), Some(Level::Ticket));
-        assert_eq!(parse_level("task"), Some(Level::Task));
-        assert_eq!(parse_level("unknown"), None);
-    }
-
-    #[test]
-    fn test_parse_priority() {
-        assert_eq!(parse_priority("low"), Some(Priority::Low));
-        assert_eq!(parse_priority("medium"), Some(Priority::Medium));
-        assert_eq!(parse_priority("high"), Some(Priority::High));
-        assert_eq!(parse_priority("critical"), Some(Priority::Critical));
-        assert_eq!(parse_priority("unknown"), None);
-    }
-
-    #[test]
-    fn test_section_response_to_section_all_types() {
+    fn test_decode_section_all_types() {
         let types = vec![
             ("goal", SectionType::Goal),
             ("context", SectionType::Context),
@@ -1539,18 +1424,18 @@ mod tests {
         ];
 
         for (type_str, expected_type) in types {
-            let response = SectionResponse {
-                id: "s-1".to_string(),
-                section_type: type_str.to_string(),
-                content: "content".to_string(),
-                section_order: Some(0),
-                done: None,
-                done_at: None,
-                inserted_at: None,
-                updated_at: None,
-                code_refs: vec![],
-            };
-            let section = section_response_to_section(&response).unwrap();
+            let section: Section = serde_json::from_value(json!({
+                "id": "s-1",
+                "section_type": type_str,
+                "content": "content",
+                "section_order": 0,
+                "done": null,
+                "done_at": null,
+                "inserted_at": null,
+                "updated_at": null,
+                "code_refs": [],
+            }))
+            .unwrap();
             assert_eq!(section.section_type, expected_type);
         }
     }
@@ -1575,16 +1460,13 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_task_with_workflow_fields() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
-
+    fn test_decode_task_with_workflow_fields() {
         let mut response = make_task_response("task-wf", "Workflow Task");
-        response.workflow_id = Some("wf-123".to_string());
-        response.current_step_id = Some("step-456".to_string());
-        response.rejection_reason = Some("reason".to_string());
+        response["workflow_id"] = json!("wf-123");
+        response["current_step_id"] = json!("step-456");
+        response["rejection_reason"] = json!("reason");
 
-        let task = service.response_to_task(&response).unwrap();
+        let task = decode_task(response);
 
         assert_eq!(task.workflow_id.as_deref(), Some("wf-123"));
         assert_eq!(task.current_step_id.as_deref(), Some("step-456"));
@@ -1592,32 +1474,36 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_task_dependency_ids_from_blockers() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
-
+    fn test_hydrate_task_dependency_ids_from_blockers() {
         let mut response = make_task_response("task-deps", "With Blockers");
-        response.blockers = vec![
+        response["dependency_ids"] = json!(["stale"]);
+        response["blockers"] = json!([
             make_task_response("blocker-1", "Blocker 1"),
             make_task_response("blocker-2", "Blocker 2"),
-        ];
+        ]);
 
-        let task = service.response_to_task(&response).unwrap();
+        let task = decode_task(response);
         assert_eq!(task.dependency_ids, vec!["blocker-1", "blocker-2"]);
     }
 
     #[test]
-    fn test_response_to_task_children_populated() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
+    fn test_hydrate_task_keeps_dependency_ids_without_blockers() {
+        let mut response = make_task_response("task-deps", "Listed");
+        response["dependency_ids"] = json!(["dep-1"]);
 
+        let task = decode_task(response);
+        assert_eq!(task.dependency_ids, vec!["dep-1"]);
+    }
+
+    #[test]
+    fn test_decode_task_children_populated() {
         let mut response = make_task_response("task-parent", "Parent Task");
-        let mut child1 = make_task_response("child-1", "Child 1");
-        child1.level = Some("task".to_string());
-        let child2 = make_task_response("child-2", "Child 2");
-        response.children = vec![child1, child2];
+        response["children"] = json!([
+            make_task_response("child-1", "Child 1"),
+            make_task_response("child-2", "Child 2"),
+        ]);
 
-        let task = service.response_to_task(&response).unwrap();
+        let task = decode_task(response);
         assert_eq!(task.id, "task-parent");
         assert_eq!(task.children.len(), 2);
         assert_eq!(task.children[0].id, "child-1");
@@ -1625,14 +1511,11 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_task_with_worktree() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
-
+    fn test_decode_task_with_worktree() {
         let mut response = make_task_response("task-wt", "Worktree Task");
-        response.worktree = Some("/home/user/projects/my-worktree".to_string());
+        response["worktree"] = json!("/home/user/projects/my-worktree");
 
-        let task = service.response_to_task(&response).unwrap();
+        let task = decode_task(response);
         assert_eq!(task.id, "task-wt");
         assert_eq!(
             task.worktree.as_deref(),
@@ -1641,13 +1524,8 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_task_without_worktree() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
-
-        let response = make_task_response("task-no-wt", "No Worktree");
-
-        let task = service.response_to_task(&response).unwrap();
+    fn test_decode_task_without_worktree() {
+        let task = decode_task(make_task_response("task-no-wt", "No Worktree"));
         assert!(task.worktree.is_none());
     }
 
@@ -1700,6 +1578,7 @@ mod tests {
             "id": id,
             "project_id": "test-project",
             "title": title,
+            "level": "task",
             "tags": [],
             "dependency_ids": [],
             "sections": [],
@@ -1866,8 +1745,8 @@ mod tests {
             .and(body_string_contains("query TaskTitles"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
-                    "task0": { "id": "task-a", "title": "Alpha" },
-                    "task1": { "id": "task-b", "title": "Beta" }
+                    "task0": { "id": "task-a", "title": "Alpha", "level": "task" },
+                    "task1": { "id": "task-b", "title": "Beta", "level": "task" }
                 }
             })))
             .mount(&server)
@@ -1917,7 +1796,7 @@ mod tests {
             .and(body_string_contains("query TaskTitles"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "data": {
-                    "task0": { "id": "task-a", "title": "Alpha" }
+                    "task0": { "id": "task-a", "title": "Alpha", "level": "task" }
                 }
             })))
             .mount(&server)
@@ -2313,7 +2192,7 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "My Task");
         task_data["blockers"] = json!([
-            { "id": "task-2", "title": "Blocker" }
+            { "id": "task-2", "title": "Blocker", "level": "task" }
         ]);
 
         Mock::given(method("POST"))
@@ -2408,8 +2287,8 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "My Task");
         task_data["dependents"] = json!([
-            { "id": "t-1", "title": "Dep A" },
-            { "id": "t-3", "title": "Dep C" }
+            { "id": "t-1", "title": "Dep A", "level": "task" },
+            { "id": "t-3", "title": "Dep C", "level": "task" }
         ]);
 
         Mock::given(method("POST"))
@@ -2433,8 +2312,8 @@ mod tests {
 
         let mut task_data = gql_task_data("task-1", "My Task");
         task_data["blockers"] = json!([
-            { "id": "blocker-1", "title": "B1" },
-            { "id": "blocker-2", "title": "B2" }
+            { "id": "blocker-1", "title": "B1", "level": "task" },
+            { "id": "blocker-2", "title": "B2", "level": "task" }
         ]);
 
         Mock::given(method("POST"))

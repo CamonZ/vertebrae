@@ -16,12 +16,10 @@ use vertebrae_core::workflow_service::{
     WorkflowBundleImportResult, WorkflowInfo, WorkflowService, WorkflowTasksBundle,
 };
 
-use crate::api_types::ShortIdResponse;
-use crate::api_types::{
-    PipelineWorkflowResponse, WorkflowResponse, WorkflowStepResponse,
-    WorkflowTasksCompoundResponse, WorkflowTransitionResponse,
-};
-use crate::client::{GraphqlClient, with_fragments};
+use serde::Deserialize;
+use vertebrae_core::models::Task;
+
+use crate::client::{GraphqlClient, IdOnly, with_fragments};
 use crate::queries::pipeline::PIPELINE_SUMMARY;
 use crate::queries::steps::{CREATE_STEP, STEP_FIELDS, SYNC_STEP_TRANSITIONS};
 use crate::queries::tasks::{self, ASSIGN_WORKFLOW, UNASSIGN_WORKFLOW};
@@ -33,15 +31,61 @@ use crate::queries::workflows::{
 use crate::task_service::SacrumTaskService;
 
 mod export;
+mod export_types;
 mod import;
+mod pipeline;
 
-/// Intermediate type for deserializing GET_WORKFLOW responses that include workflow_steps.
-#[derive(Debug, Clone, serde::Deserialize)]
-struct WorkflowWithSteps {
-    #[serde(flatten)]
-    workflow: WorkflowResponse,
+pub use export_types::{
+    WorkflowExport, WorkflowExportSnapshot, WorkflowExportStep, WorkflowExportStepTransition,
+    WorkflowExportTransition,
+};
+pub use import::WorkflowBundleImportResponse;
+pub use pipeline::{
+    PipelineStepCountsResponse, PipelineStepResponse, PipelineStepTransitionResponse,
+    PipelineTaskCountsResponse, PipelineWorkflowResponse, PipelineWorkflowTransitionResponse,
+};
+
+/// The step selection of `WorkflowFields`: enough to name and order steps
+/// without decoding their configs.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct StepSummary {
+    pub(crate) id: String,
+    pub(crate) name: String,
     #[serde(default)]
-    workflow_steps: Vec<WorkflowStepResponse>,
+    pub(crate) step_type: Option<String>,
+    #[serde(default)]
+    pub(crate) step_order: i32,
+}
+
+/// A `WorkflowFields` payload: the core workflow plus its step summaries.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct WorkflowWithStepSummaries {
+    #[serde(flatten)]
+    pub(crate) workflow: Workflow,
+    #[serde(default)]
+    pub(crate) workflow_steps: Vec<StepSummary>,
+}
+
+impl WorkflowWithStepSummaries {
+    fn summary(&self) -> WorkflowSummary {
+        WorkflowSummary {
+            id: self.workflow.id.clone().unwrap_or_default(),
+            name: self.workflow.name.clone(),
+            description: self.workflow.description.clone(),
+            step_count: self.workflow_steps.len(),
+            is_default: self.workflow.is_default,
+        }
+    }
+}
+
+/// The roots of `GET_WORKFLOW_WITH_TASKS`.
+#[derive(Debug, Deserialize)]
+struct WorkflowTasksCompound {
+    workflow: Workflow,
+    #[serde(default)]
+    tasks: Vec<Task>,
+    #[serde(default)]
+    workflows: Vec<WorkflowWithStepSummaries>,
 }
 
 /// Intermediate type for deserializing ASSIGN_WORKFLOW responses.
@@ -62,75 +106,6 @@ impl SacrumWorkflowService {
     /// Create a new SacrumWorkflowService
     pub fn new(client: GraphqlClient) -> Self {
         Self { client }
-    }
-
-    pub fn response_to_workflow(response: &WorkflowResponse) -> Workflow {
-        let metadata = response
-            .metadata
-            .as_ref()
-            .and_then(|v| {
-                v.as_object().map(|obj| {
-                    obj.iter()
-                        .filter_map(|(k, v)| v.as_str().map(|s| (k.clone(), s.to_string())))
-                        .collect()
-                })
-            })
-            .unwrap_or_default();
-
-        let created_at = response
-            .inserted_at
-            .as_deref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&chrono::Utc));
-
-        let updated_at = response
-            .updated_at
-            .as_deref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&chrono::Utc));
-
-        // Convert transitions from response
-        let transitions = response
-            .transitions
-            .as_ref()
-            .map(|ts| {
-                ts.iter()
-                    .map(|t| WorkflowTransition {
-                        id: Some(t.id.clone()),
-                        from_workflow: response.id.clone(),
-                        to_workflow: t.to_workflow_id.clone(),
-                        label: t.label.clone().unwrap_or_default(),
-                        target_step: t.target_step_id.clone(),
-                        created_at: None,
-                    })
-                    .collect()
-            })
-            .unwrap_or_default();
-
-        Workflow {
-            id: Some(response.id.clone()),
-            name: response.name.clone(),
-            description: response.description.clone(),
-            initial_step: response.initial_step_id.clone(),
-            metadata,
-            order: response.display_order.unwrap_or(0),
-            is_default: response.is_default.unwrap_or(false),
-            kanban_column: response.kanban_column.clone(),
-            factory_name: response.factory_name.clone(),
-            transitions,
-            created_at,
-            updated_at,
-        }
-    }
-
-    fn response_to_summary(&self, response: &WorkflowResponse) -> WorkflowSummary {
-        WorkflowSummary {
-            id: response.id.clone(),
-            name: response.name.clone(),
-            description: response.description.clone(),
-            step_count: response.workflow_steps.len(),
-            is_default: response.is_default.unwrap_or(false),
-        }
     }
 
     /// Fetch the entire pipeline summary in a single GraphQL round-trip.
@@ -154,30 +129,27 @@ impl SacrumWorkflowService {
     }
 
     fn extract_transitions(
-        workflows: &[WorkflowResponse],
+        workflows: &[WorkflowWithStepSummaries],
         from_workflow_id: Option<&str>,
     ) -> Vec<WorkflowTransition> {
-        let mut transitions = Vec::new();
-        for workflow in workflows {
-            if let Some(from_id) = from_workflow_id
-                && workflow.id != from_id
-            {
-                continue;
-            }
-            if let Some(wf_transitions) = &workflow.transitions {
-                for t in wf_transitions {
-                    transitions.push(WorkflowTransition {
-                        id: Some(t.id.clone()),
-                        from_workflow: workflow.id.clone(),
-                        to_workflow: t.to_workflow_id.clone(),
-                        label: t.label.clone().unwrap_or_default(),
-                        target_step: t.target_step_id.clone(),
-                        created_at: None,
-                    });
-                }
-            }
-        }
-        transitions
+        workflows
+            .iter()
+            .map(|w| &w.workflow)
+            .filter(|w| from_workflow_id.is_none_or(|from| w.id.as_deref() == Some(from)))
+            .flat_map(|w| w.transitions.iter().cloned())
+            .collect()
+    }
+
+    async fn fetch_workflows(&self) -> ServiceResult<Vec<WorkflowWithStepSummaries>> {
+        let query = with_fragments(LIST_WORKFLOWS, &[WORKFLOW_FIELDS]);
+        let variables = json!({ "project_id": self.client.project_id() });
+        Ok(self.client.execute(&query, variables, "workflows").await?)
+    }
+
+    async fn fetch_workflow(&self, id: &str) -> ServiceResult<WorkflowWithStepSummaries> {
+        let query = with_fragments(GET_WORKFLOW, &[WORKFLOW_FIELDS]);
+        let variables = json!({ "id": id });
+        Ok(self.client.execute(&query, variables, "workflow").await?)
     }
 }
 
@@ -229,12 +201,7 @@ impl WorkflowService for SacrumWorkflowService {
             variables["factory_name"] = json!(factory_name);
         }
 
-        #[derive(serde::Deserialize)]
-        struct IdResponse {
-            id: String,
-        }
-
-        let response: IdResponse = self
+        let response: IdOnly = self
             .client
             .execute(query, variables, "create_workflow")
             .await?;
@@ -259,7 +226,7 @@ impl WorkflowService for SacrumWorkflowService {
                     "step_order": i as i32,
                 });
 
-                let resp: WorkflowStepResponse = self
+                let resp: IdOnly = self
                     .client
                     .execute(&step_query, step_variables, "create_workflow_step")
                     .await?;
@@ -296,12 +263,7 @@ impl WorkflowService for SacrumWorkflowService {
     }
 
     async fn get_workflow(&self, id: &str) -> ServiceResult<Workflow> {
-        let query = with_fragments(GET_WORKFLOW, &[WORKFLOW_FIELDS]);
-        let variables = json!({ "id": id });
-
-        let response: WorkflowWithSteps =
-            self.client.execute(&query, variables, "workflow").await?;
-        Ok(Self::response_to_workflow(&response.workflow))
+        Ok(self.fetch_workflow(id).await?.workflow)
     }
 
     async fn get_workflow_with_tasks(
@@ -318,25 +280,22 @@ impl WorkflowService for SacrumWorkflowService {
             "workflow_id": id,
         });
 
-        let response: WorkflowTasksCompoundResponse =
+        let response: WorkflowTasksCompound =
             self.client.execute_compound(&query, variables).await?;
         let (workflow_names, step_names, step_types) =
             SacrumTaskService::lookups_from_workflows(&response.workflows);
-        let tasks = response
-            .tasks
-            .iter()
-            .map(|task| {
-                SacrumTaskService::response_to_task_with_lookups(
-                    task,
-                    Some(&workflow_names),
-                    Some(&step_names),
-                    Some(&step_types),
-                )
-            })
-            .collect::<ServiceResult<Vec<_>>>()?;
+        let mut tasks = response.tasks;
+        for task in &mut tasks {
+            SacrumTaskService::hydrate_task(
+                task,
+                Some(&workflow_names),
+                Some(&step_names),
+                Some(&step_types),
+            );
+        }
 
         Ok(WorkflowTasksBundle {
-            workflow: Self::response_to_workflow(&response.workflow),
+            workflow: response.workflow,
             tasks,
         })
     }
@@ -347,7 +306,7 @@ impl WorkflowService for SacrumWorkflowService {
             "prefix": prefix,
         });
 
-        let response: ShortIdResponse = self
+        let response: IdOnly = self
             .client
             .execute(
                 RESOLVE_WORKFLOW_SHORT_ID,
@@ -360,26 +319,16 @@ impl WorkflowService for SacrumWorkflowService {
     }
 
     async fn list_workflows(&self) -> ServiceResult<Vec<WorkflowSummary>> {
-        let query = with_fragments(LIST_WORKFLOWS, &[WORKFLOW_FIELDS]);
-        let variables = json!({ "project_id": self.client.project_id() });
-
-        let workflows: Vec<WorkflowResponse> =
-            self.client.execute(&query, variables, "workflows").await?;
-
+        let workflows = self.fetch_workflows().await?;
         Ok(workflows
             .iter()
-            .map(|w| self.response_to_summary(w))
+            .map(WorkflowWithStepSummaries::summary)
             .collect())
     }
 
     async fn list_workflows_full(&self) -> ServiceResult<Vec<Workflow>> {
-        let query = with_fragments(LIST_WORKFLOWS, &[WORKFLOW_FIELDS]);
-        let variables = json!({ "project_id": self.client.project_id() });
-
-        let workflows: Vec<WorkflowResponse> =
-            self.client.execute(&query, variables, "workflows").await?;
-
-        Ok(workflows.iter().map(Self::response_to_workflow).collect())
+        let workflows = self.fetch_workflows().await?;
+        Ok(workflows.into_iter().map(|w| w.workflow).collect())
     }
 
     async fn update_workflow(&self, id: &str, options: UpdateWorkflowOptions) -> ServiceResult<()> {
@@ -470,13 +419,9 @@ impl WorkflowService for SacrumWorkflowService {
         workflow_id: &str,
         current_step_id: Option<&str>,
     ) -> ServiceResult<WorkflowInfo> {
-        let query = with_fragments(GET_WORKFLOW, &[WORKFLOW_FIELDS]);
-        let variables = json!({ "id": workflow_id });
+        let response = self.fetch_workflow(workflow_id).await?;
 
-        let response: WorkflowWithSteps =
-            self.client.execute(&query, variables, "workflow").await?;
-
-        let workflow = Self::response_to_workflow(&response.workflow);
+        let workflow = response.workflow;
         let steps = &response.workflow_steps;
         let total_steps = steps.len();
 
@@ -488,7 +433,7 @@ impl WorkflowService for SacrumWorkflowService {
         let mut next_step_name = None;
 
         // Sort steps by step_order for proper navigation
-        let mut sorted_steps: Vec<&WorkflowStepResponse> = steps.iter().collect();
+        let mut sorted_steps: Vec<&StepSummary> = steps.iter().collect();
         sorted_steps.sort_by_key(|s| s.step_order);
 
         if let Some(step_id) = current_step_id {
@@ -546,7 +491,7 @@ impl WorkflowService for SacrumWorkflowService {
             variables["target_step_id"] = json!(step_id);
         }
 
-        let response: WorkflowTransitionResponse = self
+        let mut transition: WorkflowTransition = self
             .client
             .execute(
                 CREATE_WORKFLOW_TRANSITION,
@@ -554,15 +499,10 @@ impl WorkflowService for SacrumWorkflowService {
                 "create_workflow_transition",
             )
             .await?;
-
-        Ok(WorkflowTransition {
-            id: Some(response.id),
-            from_workflow: from_workflow_id.to_string(),
-            to_workflow: response.to_workflow_id,
-            label: response.label.unwrap_or_default(),
-            target_step: response.target_step_id,
-            created_at: None,
-        })
+        if transition.from_workflow.is_empty() {
+            transition.from_workflow = from_workflow_id.to_string();
+        }
+        Ok(transition)
     }
 
     async fn list_workflow_transitions(
@@ -579,15 +519,11 @@ impl WorkflowService for SacrumWorkflowService {
         &self,
         from_workflow_id: Option<&str>,
     ) -> ServiceResult<(Vec<WorkflowTransition>, HashMap<String, String>)> {
-        let query = with_fragments(LIST_WORKFLOWS, &[WORKFLOW_FIELDS]);
-        let variables = json!({ "project_id": self.client.project_id() });
-
-        let workflows: Vec<WorkflowResponse> =
-            self.client.execute(&query, variables, "workflows").await?;
+        let workflows = self.fetch_workflows().await?;
 
         let workflow_names = workflows
             .iter()
-            .map(|workflow| (workflow.id.clone(), workflow.name.clone()))
+            .filter_map(|w| Some((w.workflow.id.clone()?, w.workflow.name.clone())))
             .collect();
         Ok((
             Self::extract_transitions(&workflows, from_workflow_id),
@@ -659,7 +595,6 @@ impl WorkflowService for SacrumWorkflowService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api_types::WorkflowTransitionResponse;
     use crate::config::SacrumConfig;
     use vertebrae_core::WorkflowStepInput;
 
@@ -671,32 +606,37 @@ mod tests {
         ))
     }
 
-    fn make_workflow_response(id: &str, name: &str) -> WorkflowResponse {
-        WorkflowResponse {
-            id: id.to_string(),
-            name: name.to_string(),
-            description: None,
-            is_default: None,
-            display_order: None,
-            metadata: None,
-            initial_step_id: None,
-            kanban_column: None,
-            factory_name: None,
-            project_id: Some("test-proj".to_string()),
-            workflow_steps: vec![],
-            transitions: None,
-            inserted_at: None,
-            updated_at: None,
-        }
+    /// A Sacrum `WorkflowFields` payload with every optional field null.
+    fn make_workflow_response(id: &str, name: &str) -> serde_json::Value {
+        json!({
+            "id": id,
+            "name": name,
+            "description": null,
+            "is_default": null,
+            "display_order": null,
+            "metadata": null,
+            "initial_step_id": null,
+            "kanban_column": null,
+            "factory_name": null,
+            "project_id": "test-proj",
+            "workflow_steps": [],
+            "transitions": null,
+            "inserted_at": null,
+            "updated_at": null,
+        })
     }
 
-    fn make_transition(id: &str, to_workflow_id: &str) -> WorkflowTransitionResponse {
-        WorkflowTransitionResponse {
-            id: id.to_string(),
-            to_workflow_id: to_workflow_id.to_string(),
-            target_step_id: None,
-            label: None,
-        }
+    fn make_transition(id: &str, to_workflow_id: &str) -> serde_json::Value {
+        json!({
+            "id": id,
+            "to_workflow_id": to_workflow_id,
+            "target_step_id": null,
+            "label": null,
+        })
+    }
+
+    fn decode(value: serde_json::Value) -> WorkflowWithStepSummaries {
+        serde_json::from_value(value).unwrap()
     }
 
     #[test]
@@ -710,9 +650,7 @@ mod tests {
     fn test_workflow_summary_conversion() {
         let response = make_workflow_response("wf-1", "Test Workflow");
 
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-        let summary = service.response_to_summary(&response);
+        let summary = decode(response).summary();
 
         assert_eq!(summary.id, "wf-1");
         assert_eq!(summary.name, "Test Workflow");
@@ -723,11 +661,9 @@ mod tests {
     #[test]
     fn test_workflow_summary_with_description() {
         let mut response = make_workflow_response("wf-2", "Complex Workflow");
-        response.description = Some("A workflow with multiple steps".to_string());
+        response["description"] = json!("A workflow with multiple steps");
 
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-        let summary = service.response_to_summary(&response);
+        let summary = decode(response).summary();
 
         assert_eq!(summary.id, "wf-2");
         assert_eq!(summary.name, "Complex Workflow");
@@ -738,13 +674,13 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_workflow_conversion() {
+    fn test_decode_workflow_conversion() {
         let mut response = make_workflow_response("wf-4", "Domain Workflow");
-        response.description = Some("For domain objects".to_string());
-        response.display_order = Some(3);
-        response.initial_step_id = Some("step-1".to_string());
+        response["description"] = json!("For domain objects");
+        response["display_order"] = json!(3);
+        response["initial_step_id"] = json!("step-1");
 
-        let workflow = SacrumWorkflowService::response_to_workflow(&response);
+        let workflow = decode(response).workflow;
 
         assert_eq!(workflow.id, Some("wf-4".to_string()));
         assert_eq!(workflow.name, "Domain Workflow");
@@ -754,10 +690,10 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_workflow_minimal() {
+    fn test_decode_workflow_minimal() {
         let response = make_workflow_response("wf-5", "Minimal");
 
-        let workflow = SacrumWorkflowService::response_to_workflow(&response);
+        let workflow = decode(response).workflow;
 
         assert_eq!(workflow.id, Some("wf-5".to_string()));
         assert_eq!(workflow.name, "Minimal");
@@ -767,23 +703,23 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_workflow_with_metadata() {
+    fn test_decode_workflow_with_metadata() {
         let mut response = make_workflow_response("wf-meta", "Metadata Workflow");
-        response.metadata = Some(json!({"key1": "value1", "key2": "value2"}));
+        response["metadata"] = json!({"key1": "value1", "key2": "value2"});
 
-        let workflow = SacrumWorkflowService::response_to_workflow(&response);
+        let workflow = decode(response).workflow;
 
         assert_eq!(workflow.metadata.get("key1").unwrap(), "value1");
         assert_eq!(workflow.metadata.get("key2").unwrap(), "value2");
     }
 
     #[test]
-    fn test_response_to_workflow_with_timestamps() {
+    fn test_decode_workflow_with_timestamps() {
         let mut response = make_workflow_response("wf-ts", "Timestamped");
-        response.inserted_at = Some("2024-01-01T00:00:00Z".to_string());
-        response.updated_at = Some("2024-01-02T00:00:00Z".to_string());
+        response["inserted_at"] = json!("2024-01-01T00:00:00Z");
+        response["updated_at"] = json!("2024-01-02T00:00:00Z");
 
-        let workflow = SacrumWorkflowService::response_to_workflow(&response);
+        let workflow = decode(response).workflow;
 
         assert!(workflow.created_at.is_some());
         assert!(workflow.updated_at.is_some());
@@ -801,13 +737,11 @@ mod tests {
     #[test]
     fn test_summary_and_workflow_consistency() {
         let mut response = make_workflow_response("consistency-test", "Consistent Workflow");
-        response.description = Some("Test consistency".to_string());
+        response["description"] = json!("Test consistency");
 
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-
-        let summary = service.response_to_summary(&response);
-        let workflow = SacrumWorkflowService::response_to_workflow(&response);
+        let decoded = decode(response);
+        let summary = decoded.summary();
+        let workflow = decoded.workflow;
 
         assert_eq!(summary.id, workflow.id.as_ref().unwrap().as_str());
         assert_eq!(summary.name, workflow.name);
@@ -817,17 +751,17 @@ mod tests {
     #[test]
     fn test_extract_transitions_from_workflows_with_transitions() {
         let mut wf = make_workflow_response("wf-1", "Source");
-        wf.transitions = Some(vec![
-            WorkflowTransitionResponse {
-                id: "t-1".to_string(),
-                to_workflow_id: "wf-2".to_string(),
-                target_step_id: Some("step-5".to_string()),
-                label: Some("on_done".to_string()),
+        wf["transitions"] = json!([
+            {
+                "id": "t-1",
+                "to_workflow_id": "wf-2",
+                "target_step_id": "step-5",
+                "label": "on_done",
             },
             make_transition("t-2", "wf-3"),
         ]);
 
-        let result = SacrumWorkflowService::extract_transitions(&[wf], None);
+        let result = SacrumWorkflowService::extract_transitions(&[decode(wf)], None);
 
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].id, Some("t-1".to_string()));
@@ -847,7 +781,7 @@ mod tests {
     fn test_extract_transitions_no_transitions() {
         let wf = make_workflow_response("wf-1", "No Transitions");
 
-        let result = SacrumWorkflowService::extract_transitions(&[wf], None);
+        let result = SacrumWorkflowService::extract_transitions(&[decode(wf)], None);
 
         assert!(result.is_empty());
     }
@@ -855,9 +789,9 @@ mod tests {
     #[test]
     fn test_extract_transitions_empty_transitions_list() {
         let mut wf = make_workflow_response("wf-1", "Empty List");
-        wf.transitions = Some(vec![]);
+        wf["transitions"] = json!([]);
 
-        let result = SacrumWorkflowService::extract_transitions(&[wf], None);
+        let result = SacrumWorkflowService::extract_transitions(&[decode(wf)], None);
 
         assert!(result.is_empty());
     }
@@ -865,12 +799,13 @@ mod tests {
     #[test]
     fn test_extract_transitions_filters_by_from_workflow_id() {
         let mut wf1 = make_workflow_response("wf-1", "Source A");
-        wf1.transitions = Some(vec![make_transition("t-1", "wf-3")]);
+        wf1["transitions"] = json!([make_transition("t-1", "wf-3")]);
 
         let mut wf2 = make_workflow_response("wf-2", "Source B");
-        wf2.transitions = Some(vec![make_transition("t-2", "wf-3")]);
+        wf2["transitions"] = json!([make_transition("t-2", "wf-3")]);
 
-        let result = SacrumWorkflowService::extract_transitions(&[wf1, wf2], Some("wf-2"));
+        let result =
+            SacrumWorkflowService::extract_transitions(&[decode(wf1), decode(wf2)], Some("wf-2"));
 
         assert_eq!(result.len(), 1);
         assert_eq!(result[0].from_workflow, "wf-2");
@@ -880,9 +815,10 @@ mod tests {
     #[test]
     fn test_extract_transitions_filter_no_match() {
         let mut wf = make_workflow_response("wf-1", "Source");
-        wf.transitions = Some(vec![make_transition("t-1", "wf-2")]);
+        wf["transitions"] = json!([make_transition("t-1", "wf-2")]);
 
-        let result = SacrumWorkflowService::extract_transitions(&[wf], Some("wf-nonexistent"));
+        let result =
+            SacrumWorkflowService::extract_transitions(&[decode(wf)], Some("wf-nonexistent"));
 
         assert!(result.is_empty());
     }
@@ -890,17 +826,20 @@ mod tests {
     #[test]
     fn test_extract_transitions_multiple_workflows() {
         let mut wf1 = make_workflow_response("wf-1", "First");
-        wf1.transitions = Some(vec![make_transition("t-1", "wf-2")]);
+        wf1["transitions"] = json!([make_transition("t-1", "wf-2")]);
 
         let mut wf2 = make_workflow_response("wf-2", "Second");
-        wf2.transitions = Some(vec![
+        wf2["transitions"] = json!([
             make_transition("t-2", "wf-3"),
             make_transition("t-3", "wf-1"),
         ]);
 
         let wf3 = make_workflow_response("wf-3", "Third");
 
-        let result = SacrumWorkflowService::extract_transitions(&[wf1, wf2, wf3], None);
+        let result = SacrumWorkflowService::extract_transitions(
+            &[decode(wf1), decode(wf2), decode(wf3)],
+            None,
+        );
 
         assert_eq!(result.len(), 3);
         assert_eq!(result[0].from_workflow, "wf-1");
@@ -941,6 +880,7 @@ mod tests {
             "id": id,
             "project_id": "test-proj",
             "title": title,
+            "level": "task",
             "tags": [],
             "workflow_id": workflow_id,
             "dependency_ids": [],
@@ -2230,28 +2170,28 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_workflow_maps_kanban_column() {
+    fn test_decode_workflow_maps_kanban_column() {
         let mut response = make_workflow_response("wf-kanban", "Kanban Workflow");
-        response.kanban_column = Some("In Progress".to_string());
+        response["kanban_column"] = json!("In Progress");
 
-        let workflow = SacrumWorkflowService::response_to_workflow(&response);
+        let workflow = decode(response).workflow;
         assert_eq!(workflow.kanban_column, Some("In Progress".to_string()));
     }
 
     #[test]
-    fn test_response_to_workflow_maps_factory_name() {
+    fn test_decode_workflow_maps_factory_name() {
         let mut response = make_workflow_response("wf-factory", "Factory Workflow");
-        response.factory_name = Some("Factory".to_string());
+        response["factory_name"] = json!("Factory");
 
-        let workflow = SacrumWorkflowService::response_to_workflow(&response);
+        let workflow = decode(response).workflow;
         assert_eq!(workflow.factory_name, Some("Factory".to_string()));
     }
 
     #[test]
-    fn test_response_to_workflow_maps_null_kanban_column() {
+    fn test_decode_workflow_maps_null_kanban_column() {
         let response = make_workflow_response("wf-null", "No Kanban Workflow");
 
-        let workflow = SacrumWorkflowService::response_to_workflow(&response);
+        let workflow = decode(response).workflow;
         assert_eq!(workflow.kanban_column, None);
     }
 }

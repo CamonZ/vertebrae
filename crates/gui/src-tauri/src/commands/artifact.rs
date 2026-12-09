@@ -174,17 +174,16 @@ async fn artifact_presentations(
     artifact_id: Option<&str>,
 ) -> Result<Vec<Artifact>, CommandError> {
     use std::collections::HashSet;
-    use vertebrae_sacrum_client::api_types::ArtifactResponse;
 
     #[derive(Deserialize)]
     struct Subject {
-        artifacts: Vec<ArtifactResponse>,
+        artifacts: Vec<Artifact>,
     }
 
     #[derive(Deserialize)]
     struct TaskSubject {
         id: String,
-        artifacts: Vec<ArtifactResponse>,
+        artifacts: Vec<Artifact>,
     }
 
     #[derive(Deserialize)]
@@ -226,23 +225,15 @@ async fn artifact_presentations(
     let artifacts = data.project.artifacts.into_iter().chain(task_artifacts);
     let mut seen = HashSet::new();
 
-    artifacts
+    Ok(artifacts
         .filter(|artifact| artifact_id.is_none_or(|id| artifact.id == id))
-        .filter(|artifact| {
-            let artifact_id = artifact.id.clone();
-
-            seen.insert(artifact_id)
-        })
+        .filter(|artifact| seen.insert(artifact.id.clone()))
         .map(|mut artifact| {
             // Membership was established by the two project-scoped associations.
-            let owning_project = project_id.to_string();
-            artifact.project_id = Some(owning_project);
-
-            let converted = artifact.into_artifact();
-
-            converted.map_err(Into::into)
+            artifact.project_id = Some(project_id.to_string());
+            artifact
         })
-        .collect()
+        .collect())
 }
 
 #[cfg(test)]

@@ -1,4 +1,4 @@
-/// Fragment for workflow fields matching WorkflowResponse.
+/// Fragment for workflow fields, decoded into the core `Workflow` plus step summaries.
 /// Absinthe uses snake_case for all field names.
 pub const WORKFLOW_FIELDS: &str = r#"
     fragment WorkflowFields on Workflow {

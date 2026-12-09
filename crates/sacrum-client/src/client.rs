@@ -34,6 +34,12 @@ fn format_graphql_error(error: &GraphqlErrorItem) -> String {
     message
 }
 
+/// Reply shape for queries and mutations that return only a record ID.
+#[derive(Debug, Deserialize)]
+pub(crate) struct IdOnly {
+    pub(crate) id: String,
+}
+
 /// GraphQL request body
 #[derive(Serialize)]
 struct GraphqlRequest<'a> {

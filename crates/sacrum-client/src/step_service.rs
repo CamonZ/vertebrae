@@ -6,6 +6,7 @@
 use std::collections::BTreeMap;
 
 use async_trait::async_trait;
+use serde::Deserialize;
 use serde_json::json;
 use vertebrae_core::StepHarness;
 use vertebrae_core::error::{ServiceError, ServiceResult};
@@ -13,16 +14,37 @@ use vertebrae_core::models::{SessionDirective, Step, StepConfig, StepType, StepU
 use vertebrae_core::step_service::StepService;
 use vertebrae_core::validate_step_config;
 
-use crate::api_types::{
-    ShortIdResponse, StepTransitionResponse, WorkflowResponse, WorkflowStepResponse,
-};
-use crate::client::{GraphqlClient, with_fragments};
+use crate::client::{GraphqlClient, IdOnly, with_fragments};
 use crate::error::SacrumClientError;
 use crate::queries::steps::{
     CREATE_EXECUTE_STEP, CREATE_STEP, DELETE_STEP, GET_STEP, LIST_STEPS, RESOLVE_STEP_SHORT_ID,
     STEP_FIELDS, SYNC_STEP_TRANSITIONS, update_step_query,
 };
 use crate::queries::workflows::{LIST_WORKFLOWS, WORKFLOW_FIELDS};
+
+/// The outgoing transition rows of a step, including the labels the core
+/// [`Step`] does not carry. Sacrum replaces the whole outgoing set on sync,
+/// so updates must resend each kept row's label and session directive.
+#[derive(Debug, Deserialize)]
+struct StepTransitionRows {
+    #[serde(default)]
+    transitions: Option<Vec<StepTransitionRow>>,
+}
+
+#[derive(Debug, Deserialize)]
+struct StepTransitionRow {
+    to_step_id: String,
+    #[serde(default)]
+    label: Option<String>,
+    #[serde(default)]
+    session: Option<SessionDirective>,
+}
+
+/// The owning workflow of an updated step.
+#[derive(Debug, Deserialize)]
+struct StepWorkflowId {
+    workflow_id: String,
+}
 
 /// StepService implementation for Sacrum GraphQL client
 pub struct SacrumStepService {
@@ -33,63 +55,6 @@ impl SacrumStepService {
     /// Create a new SacrumStepService with a GraphQL client
     pub fn new(client: GraphqlClient) -> Self {
         Self { client }
-    }
-
-    pub fn response_to_step(response: &WorkflowStepResponse) -> ServiceResult<Step> {
-        let transitions_to = response
-            .transitions
-            .as_ref()
-            .map(|ts| ts.iter().map(|t| t.to_step_id.clone()).collect())
-            .unwrap_or_default();
-        let transition_sessions = response
-            .transitions
-            .iter()
-            .flatten()
-            .filter_map(|t| Some((t.to_step_id.clone(), t.session.clone()?)))
-            .collect();
-
-        let created_at = response
-            .inserted_at
-            .as_deref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&chrono::Utc));
-
-        let updated_at = response
-            .updated_at
-            .as_deref()
-            .and_then(|s| chrono::DateTime::parse_from_rfc3339(s).ok())
-            .map(|dt| dt.with_timezone(&chrono::Utc));
-
-        let step_type = response
-            .step_type
-            .as_deref()
-            .map(StepType::from_wire_str)
-            .unwrap_or_default();
-
-        let config =
-            StepConfig::from_value(&step_type, response.config.clone().unwrap_or_default())
-                .map_err(|e| {
-                    ServiceError::validation_failed(format!(
-                        "Invalid {step_type} config for step {}: {e}",
-                        response.id
-                    ))
-                })?;
-
-        Ok(Step {
-            id: Some(response.id.clone()),
-            name: response.name.clone(),
-            workflow_id: response.workflow_id.clone(),
-            goal: response.goal.clone(),
-            step_type,
-            harness: response.harness,
-            config,
-            persistence_options: response.persistence_options.clone(),
-            transitions_to,
-            transition_sessions,
-            order: response.step_order,
-            created_at,
-            updated_at,
-        })
     }
 
     fn validate_stop_transitions(
@@ -125,7 +90,7 @@ impl SacrumStepService {
     /// session directive unless `sessions` sets or clears the directive.
     fn transition_inputs(
         destinations: &[String],
-        existing: &[StepTransitionResponse],
+        existing: &[StepTransitionRow],
         sessions: &BTreeMap<String, Option<SessionDirective>>,
     ) -> ServiceResult<Vec<serde_json::Value>> {
         destinations
@@ -196,12 +161,10 @@ impl StepService for SacrumStepService {
                 json!(Self::json_variable(options, "persistence options")?);
         }
 
-        let response: WorkflowStepResponse = self
+        let mut created: Step = self
             .client
             .execute(&query, variables, "create_workflow_step")
             .await?;
-
-        let mut created = Self::response_to_step(&response)?;
 
         // If the step has transitions, sync them after creation
         if !step.transitions_to.is_empty()
@@ -218,11 +181,10 @@ impl StepService for SacrumStepService {
                 "id": step_id,
                 "transitions": transitions,
             });
-            let synced: WorkflowStepResponse = self
+            created = self
                 .client
                 .execute(&sync_query, sync_vars, "sync_step_transitions")
                 .await?;
-            created = Self::response_to_step(&synced)?;
         }
 
         Ok(created)
@@ -239,10 +201,10 @@ impl StepService for SacrumStepService {
 
         match self
             .client
-            .execute::<WorkflowStepResponse>(&query, variables, "workflow_step")
+            .execute::<Step>(&query, variables, "workflow_step")
             .await
         {
-            Ok(response) => Self::response_to_step(&response).map(Some),
+            Ok(step) => Ok(Some(step)),
             Err(SacrumClientError::GraphqlError { ref messages, .. })
                 if messages
                     .iter()
@@ -276,7 +238,7 @@ impl StepService for SacrumStepService {
                 "prefix": prefix,
             });
 
-            let response: ShortIdResponse = self
+            let response: IdOnly = self
                 .client
                 .execute(RESOLVE_STEP_SHORT_ID, variables, "resolve_step_short_id")
                 .await?;
@@ -317,12 +279,10 @@ impl StepService for SacrumStepService {
         let query = with_fragments(LIST_STEPS, &[STEP_FIELDS]);
         let variables = json!({ "workflow_id": workflow_id });
 
-        let responses: Vec<WorkflowStepResponse> = self
+        Ok(self
             .client
             .execute(&query, variables, "workflow_steps")
-            .await?;
-
-        responses.iter().map(Self::response_to_step).collect()
+            .await?)
     }
 
     #[expect(
@@ -333,7 +293,7 @@ impl StepService for SacrumStepService {
         // Resolve the outgoing set before writing anything so a directive for
         // a missing transition fails without a partial update.
         let transitions = if updates.changes_transitions() {
-            let current: WorkflowStepResponse = self
+            let current: StepTransitionRows = self
                 .client
                 .execute(
                     &with_fragments(GET_STEP, &[STEP_FIELDS]),
@@ -389,7 +349,7 @@ impl StepService for SacrumStepService {
             None => {}
         }
 
-        let response: WorkflowStepResponse = self
+        let response: StepWorkflowId = self
             .client
             .execute(&query, variables, "update_workflow_step")
             .await?;
@@ -401,7 +361,7 @@ impl StepService for SacrumStepService {
                 "id": id,
                 "transitions": transitions,
             });
-            let _synced: WorkflowStepResponse = self
+            let _synced: IdOnly = self
                 .client
                 .execute(&sync_query, sync_vars, "sync_step_transitions")
                 .await?;
@@ -449,7 +409,7 @@ impl StepService for SacrumStepService {
         // List all workflows for this project, then list steps for each
         let wf_query = with_fragments(LIST_WORKFLOWS, &[WORKFLOW_FIELDS]);
         let wf_variables = json!({ "project_id": self.client.project_id });
-        let workflows: Vec<WorkflowResponse> = self
+        let workflows: Vec<IdOnly> = self
             .client
             .execute(&wf_query, wf_variables, "workflows")
             .await?;
@@ -467,7 +427,6 @@ impl StepService for SacrumStepService {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::api_types::{StepTransitionResponse, WorkflowStepResponse};
     use crate::config::SacrumConfig;
     use vertebrae_core::StepHarness;
 
@@ -485,51 +444,54 @@ mod tests {
         let _service = SacrumStepService::new(client);
     }
 
-    fn step_response(step_type: Option<&str>, config: serde_json::Value) -> WorkflowStepResponse {
-        WorkflowStepResponse {
-            id: "step-1".to_string(),
-            name: "Review".to_string(),
-            goal: None,
-            step_type: step_type.map(str::to_string),
-            harness: None,
-            config: Some(config),
-            persistence_options: None,
-            step_order: 0,
-            workflow_id: "wf-1".to_string(),
-            transitions: None,
-            inserted_at: None,
-            updated_at: None,
-        }
+    fn step_response(step_type: Option<&str>, config: serde_json::Value) -> serde_json::Value {
+        json!({
+            "id": "step-1",
+            "name": "Review",
+            "goal": null,
+            "step_type": step_type,
+            "harness": null,
+            "config": config,
+            "persistence_options": null,
+            "step_order": 0,
+            "workflow_id": "wf-1",
+            "transitions": null,
+            "inserted_at": null,
+            "updated_at": null,
+        })
+    }
+
+    /// Decode a Sacrum `WorkflowStep` payload into the core step.
+    fn decode_step(value: serde_json::Value) -> Result<Step, serde_json::Error> {
+        serde_json::from_value(value)
     }
 
     #[test]
-    fn test_response_to_step_conversion() {
-        let response = WorkflowStepResponse {
-            goal: Some("Review the code".to_string()),
-            persistence_options: Some(json!({
-                "artifact": {"logical_name": "step_result"}
-            })),
-            transitions: Some(vec![StepTransitionResponse {
-                id: "t-1".to_string(),
-                to_step_id: "step-2".to_string(),
-                label: Some("next".to_string()),
-                session: None,
-            }]),
-            inserted_at: Some("2024-01-01T00:00:00Z".to_string()),
-            ..step_response(
-                Some("llm_inference"),
-                json!({
-                    "version": 1,
-                    "prompt": "Review the PR for issues",
-                    "output_schema": {"type": "object"},
-                    "agents": ["claude"],
-                    "skills": ["code-review"],
-                    "agent_config": {"model": "claude-opus"}
-                }),
-            )
-        };
+    fn test_decode_step_conversion() {
+        let mut response = step_response(
+            Some("llm_inference"),
+            json!({
+                "version": 1,
+                "prompt": "Review the PR for issues",
+                "output_schema": {"type": "object"},
+                "agents": ["claude"],
+                "skills": ["code-review"],
+                "agent_config": {"model": "claude-opus"}
+            }),
+        );
+        response["goal"] = json!("Review the code");
+        response["persistence_options"] = json!({
+            "artifact": {"logical_name": "step_result"}
+        });
+        response["transitions"] = json!([{
+            "id": "t-1",
+            "to_step_id": "step-2",
+            "label": "next",
+            "session": null,
+        }]);
+        response["inserted_at"] = json!("2024-01-01T00:00:00Z");
 
-        let step = SacrumStepService::response_to_step(&response).unwrap();
+        let step = decode_step(response).unwrap();
 
         assert_eq!(step.id, Some("step-1".to_string()));
         assert_eq!(step.name, "Review");
@@ -554,15 +516,9 @@ mod tests {
     }
 
     #[test]
-    fn response_to_step_preserves_explicit_harness_and_legacy_omission() {
-        let legacy: WorkflowStepResponse =
-            serde_json::from_value(make_step_response("step-legacy", "Legacy", "wf-1", 0)).unwrap();
-        assert_eq!(
-            SacrumStepService::response_to_step(&legacy)
-                .unwrap()
-                .harness,
-            None
-        );
+    fn decode_step_preserves_explicit_harness_and_legacy_omission() {
+        let legacy = make_step_response("step-legacy", "Legacy", "wf-1", 0);
+        assert_eq!(decode_step(legacy).unwrap().harness, None);
 
         for harness in [
             StepHarness::Claude,
@@ -571,19 +527,19 @@ mod tests {
             StepHarness::Acp,
         ] {
             let mut response = step_response(Some("llm_inference"), json!({"version": 1}));
-            response.harness = Some(harness);
-            let step = SacrumStepService::response_to_step(&response).unwrap();
+            response["harness"] = json!(harness);
+            let step = decode_step(response).unwrap();
             assert_eq!(step.harness, Some(harness));
         }
     }
 
     #[test]
-    fn test_response_to_step_decodes_route_config_opaquely() {
+    fn test_decode_step_decodes_route_config_opaquely() {
         let route_config = json!({
             "version": 1,
             "future": {"unknown": ["nested", true, null]}
         });
-        let step = SacrumStepService::response_to_step(&step_response(
+        let step = decode_step(step_response(
             Some("route"),
             json!({"version": 1, "route_config": route_config}),
         ))
@@ -595,8 +551,8 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_step_decodes_wait_children_config() {
-        let step = SacrumStepService::response_to_step(&step_response(
+    fn test_decode_step_decodes_wait_children_config() {
+        let step = decode_step(step_response(
             Some("wait_children"),
             json!({"version": 1, "output_schema": {"type": "object"}}),
         ))
@@ -613,7 +569,7 @@ mod tests {
             ))
         );
 
-        let step = SacrumStepService::response_to_step(&step_response(
+        let step = decode_step(step_response(
             Some("wait_children"),
             json!({
                 "version": 1,
@@ -633,7 +589,7 @@ mod tests {
             })
         );
 
-        let step = SacrumStepService::response_to_step(&step_response(
+        let step = decode_step(step_response(
             Some("wait_children"),
             json!({"version": 1, "output_schema": null, "session": null}),
         ))
@@ -644,7 +600,7 @@ mod tests {
         assert_eq!(config.session, None);
 
         assert!(
-            SacrumStepService::response_to_step(&step_response(
+            decode_step(step_response(
                 Some("wait_children"),
                 json!({"version": 1, "session": "fork:parent-step"}),
             ))
@@ -653,8 +609,8 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_step_decodes_human_input_config() {
-        let step = SacrumStepService::response_to_step(&step_response(
+    fn test_decode_step_decodes_human_input_config() {
+        let step = decode_step(step_response(
             Some("human_input"),
             json!({
                 "version": 2,
@@ -677,7 +633,7 @@ mod tests {
             }))
         );
 
-        let step = SacrumStepService::response_to_step(&step_response(
+        let step = decode_step(step_response(
             Some("human_input"),
             json!({"version": 2, "role": null, "question": null, "artifact": null, "output_schema": null}),
         ))
@@ -691,20 +647,17 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_step_null_config_for_config_less_types() {
+    fn test_decode_step_null_config_for_config_less_types() {
         for step_type in ["human_input", "stop", "finish"] {
-            let step = SacrumStepService::response_to_step(&step_response(
-                Some(step_type),
-                serde_json::Value::Null,
-            ))
-            .unwrap();
+            let step =
+                decode_step(step_response(Some(step_type), serde_json::Value::Null)).unwrap();
             assert_eq!(step.config, None, "{step_type}");
         }
     }
 
     #[test]
-    fn test_response_to_step_rejects_malformed_config() {
-        let error = SacrumStepService::response_to_step(&step_response(
+    fn test_decode_step_rejects_malformed_config() {
+        let error = decode_step(step_response(
             Some("llm_inference"),
             json!({"version": 1, "agents": "not-a-list"}),
         ))
@@ -713,12 +666,8 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_step_unknown_step_type_is_preserved() {
-        let step = SacrumStepService::response_to_step(&step_response(
-            Some("future_type"),
-            json!({"version": 1}),
-        ))
-        .unwrap();
+    fn test_decode_step_unknown_step_type_is_preserved() {
+        let step = decode_step(step_response(Some("future_type"), json!({"version": 1}))).unwrap();
         assert_eq!(
             step.step_type,
             StepType::Unsupported("future_type".to_string())
@@ -727,7 +676,7 @@ mod tests {
     }
 
     #[test]
-    fn test_response_to_step_maps_all_step_type_variants() {
+    fn test_decode_step_maps_all_step_type_variants() {
         for (input, expected) in [
             ("llm_inference", StepType::LlmInference),
             ("structured_inference", StepType::StructuredInference),
@@ -737,11 +686,7 @@ mod tests {
             ("stop", StepType::Stop),
             ("finish", StepType::Finish),
         ] {
-            let step = SacrumStepService::response_to_step(&step_response(
-                Some(input),
-                serde_json::Value::Null,
-            ))
-            .unwrap();
+            let step = decode_step(step_response(Some(input), serde_json::Value::Null)).unwrap();
             assert_eq!(
                 step.step_type, expected,
                 "step_type '{}' should map to {:?}",
@@ -949,8 +894,7 @@ mod tests {
             if let Some(context) = &context {
                 config["context"] = context.clone();
             }
-            let step = SacrumStepService::response_to_step(&step_response(Some("execute"), config))
-                .unwrap();
+            let step = decode_step(step_response(Some("execute"), config)).unwrap();
             assert_eq!(step.step_type, StepType::Execute);
             assert_eq!(
                 step.execute().unwrap().context.as_ref(),
@@ -959,7 +903,7 @@ mod tests {
             assert_eq!(step.output_schema(), Some(&json!({"type":"string"})));
         }
         for field in ["input", "unknown", "provider"] {
-            let error = SacrumStepService::response_to_step(&step_response(
+            let error = decode_step(step_response(
                 Some("execute"),
                 json!({"version":1,"script":"task.id","output_schema":{},field:null}),
             ))
@@ -971,9 +915,7 @@ mod tests {
                 "{error}"
             );
         }
-        let error =
-            SacrumStepService::response_to_step(&step_response(Some("execute"), json!(null)))
-                .unwrap_err();
+        let error = decode_step(step_response(Some("execute"), json!(null))).unwrap_err();
         assert!(error.to_string().contains("Invalid execute config"));
     }
 

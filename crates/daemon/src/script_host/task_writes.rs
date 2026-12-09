@@ -755,7 +755,7 @@ mod delete_tests {
     fn task(row: &Row, rows: &[Row], nested: bool) -> Value {
         let active_run = row
             .busy
-            .then(|| json!({"id": RUN, "task_id": row.id, "status": "running"}));
+            .then(|| json!({"id": RUN, "task_id": row.id, "project_id": row.project, "status": "executing"}));
         let children: Vec<Value> = if nested {
             rows.iter()
                 .filter(|child| child.parent == Some(row.id))

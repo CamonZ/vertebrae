@@ -125,12 +125,16 @@ async fn written_by(world: &mut DaemonWorld, role: String, name: String, format:
         .last_execution
         .as_ref()
         .expect("no execution observed");
-    let task_run_id = execution.task_run_id.clone().expect("execution TaskRun");
+    let task_run_id = execution
+        .execution
+        .task_run_id
+        .clone()
+        .expect("execution TaskRun");
     let expected = json!({
         "version": 1, "content_kind": "artifact", "format": format, "origin": "rhai",
         "presentation": "raw",
         "extensions": {
-            "execution_id": execution.id, "task_run_id": task_run_id, "task_id": id(world, "SELF")
+            "execution_id": execution.execution.id, "task_run_id": task_run_id, "task_id": id(world, "SELF")
         }
     });
     let artifact = named(world, &role, &name).await;

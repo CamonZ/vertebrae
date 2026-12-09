@@ -3,6 +3,7 @@
 use super::agent::TokenUsage;
 use super::step::StepType;
 use super::step_config::{ExecuteConfig, HumanInputDraft, StepConfig};
+use super::wire;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -140,11 +141,14 @@ pub struct StepExecution {
     pub draft: Option<HumanInputDraft>,
 }
 
-/// Field decoder for [`StepExecution`] without `config`, which the manual
-/// [`Deserialize`] impl decodes once `step_type` is known.
+/// Field decoder for [`StepExecution`]. Reads both the serialized core shape
+/// and Sacrum's execution payload, where the start and end times are
+/// `inserted_at`/`updated_at`, the model is `model`, the cost is `cost`
+/// (possibly a decimal string), `context`/`handoff` are JSON values and token
+/// usage arrives as per-step, session and context-window counters.
 #[derive(Deserialize)]
-#[serde(remote = "StepExecution")]
 struct StepExecutionFields {
+    #[serde(default)]
     id: Option<String>,
     task_id: String,
     #[serde(default)]
@@ -153,23 +157,122 @@ struct StepExecutionFields {
     step_name: String,
     #[serde(default)]
     step_type: Option<String>,
+    #[serde(alias = "inserted_at")]
     started_at: DateTime<Utc>,
+    #[serde(default)]
     completed_at: Option<DateTime<Utc>>,
+    #[serde(default)]
+    updated_at: Option<DateTime<Utc>>,
+    #[serde(deserialize_with = "wire::execution_status")]
     status: ExecutionStatus,
+    #[serde(default, deserialize_with = "wire::json_as_string")]
     context: Option<String>,
-    #[serde(skip)]
-    config: Option<StepConfig>,
+    #[serde(default)]
+    config: Option<serde_json::Value>,
+    #[serde(default)]
     output: Option<String>,
+    #[serde(default)]
     transition_result: Option<String>,
+    #[serde(default, alias = "model")]
     model_used: Option<String>,
+    #[serde(default)]
     session_id: Option<String>,
+    #[serde(default)]
     token_usage: Option<TokenUsage>,
+    #[serde(flatten)]
+    token_counters: TokenCounters,
+    #[serde(default, alias = "cost", deserialize_with = "wire::number_or_string")]
     cost_usd: Option<f64>,
+    #[serde(default)]
     duration_ms: Option<u64>,
+    #[serde(default)]
     model_provider: Option<String>,
+    #[serde(default, deserialize_with = "wire::json_as_string")]
     handoff: Option<String>,
     #[serde(default)]
     draft: Option<HumanInputDraft>,
+}
+
+/// Sacrum's token counters for one execution.
+#[derive(Deserialize)]
+struct TokenCounters {
+    #[serde(default)]
+    input_tokens: Option<i64>,
+    #[serde(default)]
+    output_tokens: Option<i64>,
+    #[serde(default)]
+    session_input_tokens: Option<i64>,
+    #[serde(default)]
+    session_cache_read_input_tokens: Option<i64>,
+    #[serde(default)]
+    session_output_tokens: Option<i64>,
+    #[serde(default)]
+    session_total_tokens: Option<i64>,
+    #[serde(default)]
+    context_window_input_tokens: Option<i64>,
+    #[serde(default)]
+    context_window_cache_read_input_tokens: Option<i64>,
+    #[serde(default)]
+    context_window_total_tokens: Option<i64>,
+}
+
+impl TokenCounters {
+    fn input(&self) -> Option<i64> {
+        self.input_tokens
+            .or(self.session_input_tokens)
+            .or(self.context_window_input_tokens)
+            .or(
+                match (
+                    self.session_total_tokens,
+                    self.session_output_tokens,
+                    self.context_window_total_tokens,
+                    self.context_window_cache_read_input_tokens,
+                ) {
+                    (Some(total), Some(output), _, _) => Some(total.saturating_sub(output)),
+                    (None, None, Some(total), Some(cached)) => Some(total.saturating_sub(cached)),
+                    (None, None, Some(total), None) => Some(total),
+                    _ => None,
+                },
+            )
+    }
+
+    fn output(&self) -> Option<i64> {
+        self.output_tokens.or(self.session_output_tokens).or(
+            match (
+                self.context_window_total_tokens,
+                self.context_window_input_tokens,
+                self.context_window_cache_read_input_tokens,
+            ) {
+                (Some(total), Some(input), Some(cached)) => {
+                    Some(total.saturating_sub(input).saturating_sub(cached))
+                }
+                (Some(total), Some(input), None) => Some(total.saturating_sub(input)),
+                _ => None,
+            },
+        )
+    }
+
+    /// Cache-read input tokens. There is no per-step cache column, so this is
+    /// the session-cumulative figure (preferred) or the context-window
+    /// snapshot; aggregate per TaskRun by taking the latest execution's value
+    /// rather than summing across attempts.
+    fn cache_read(&self) -> Option<i64> {
+        self.session_cache_read_input_tokens
+            .or(self.context_window_cache_read_input_tokens)
+    }
+
+    fn usage(&self) -> Option<TokenUsage> {
+        let (input, output, cache_read) = (self.input(), self.output(), self.cache_read());
+        if input.is_none() && output.is_none() && cache_read.is_none() {
+            return None;
+        }
+        let count = |value: Option<i64>| u64::try_from(value.unwrap_or(0)).unwrap_or(0);
+        let usage = TokenUsage::new(count(input), count(output));
+        Some(match cache_read {
+            Some(_) => usage.with_cache_read(count(cache_read)),
+            None => usage,
+        })
+    }
 }
 
 impl<'de> Deserialize<'de> for StepExecution {
@@ -179,15 +282,44 @@ impl<'de> Deserialize<'de> for StepExecution {
     {
         use serde::de::Error;
 
-        let mut value = serde_json::Value::deserialize(deserializer)?;
-        let config = value
-            .as_object_mut()
-            .and_then(|fields| fields.remove("config"))
-            .unwrap_or_default();
-        let mut execution = StepExecutionFields::deserialize(value).map_err(D::Error::custom)?;
-        let step_type = StepType::from_wire_str(execution.step_type.as_deref().unwrap_or_default());
-        execution.config = StepConfig::from_value(&step_type, config).map_err(D::Error::custom)?;
-        Ok(execution)
+        let fields = StepExecutionFields::deserialize(deserializer)?;
+        let step_type = StepType::from_wire_str(fields.step_type.as_deref().unwrap_or_default());
+        let config = StepConfig::from_value(&step_type, fields.config.unwrap_or_default())
+            .map_err(|e| {
+                D::Error::custom(format!(
+                    "Invalid {step_type} config for step execution {}: {e}",
+                    fields.id.as_deref().unwrap_or_default()
+                ))
+            })?;
+        let completed_at = fields.completed_at.or(if fields.status.is_terminal() {
+            fields.updated_at
+        } else {
+            None
+        });
+
+        Ok(StepExecution {
+            id: fields.id,
+            task_id: fields.task_id,
+            task_run_id: fields.task_run_id,
+            workflow_id: fields.workflow_id,
+            step_name: fields.step_name,
+            step_type: fields.step_type,
+            started_at: fields.started_at,
+            completed_at,
+            status: fields.status,
+            context: fields.context,
+            config,
+            output: fields.output,
+            transition_result: fields.transition_result,
+            model_used: fields.model_used,
+            session_id: fields.session_id,
+            token_usage: fields.token_usage.or_else(|| fields.token_counters.usage()),
+            cost_usd: fields.cost_usd,
+            duration_ms: fields.duration_ms,
+            model_provider: fields.model_provider,
+            handoff: fields.handoff,
+            draft: fields.draft,
+        })
     }
 }
 
@@ -429,6 +561,24 @@ impl Eq for SessionLog {}
 mod tests {
     use super::*;
     use crate::models::LlmInferenceConfig;
+
+    #[test]
+    fn step_execution_wire_requires_started_at() {
+        let execution = serde_json::json!({
+            "id": "exec-1",
+            "task_id": "task-1",
+            "workflow_id": "wf-1",
+            "step_name": "review",
+            "status": "in_progress",
+        });
+        let error = serde_json::from_value::<StepExecution>(execution.clone()).unwrap_err();
+        assert!(error.to_string().contains("started_at"), "{error}");
+
+        let mut execution = execution;
+        execution["inserted_at"] = serde_json::json!("2026-05-07T12:00:00Z");
+        let decoded: StepExecution = serde_json::from_value(execution).unwrap();
+        assert_eq!(decoded.started_at.to_rfc3339(), "2026-05-07T12:00:00+00:00");
+    }
 
     #[test]
     fn step_execution_new_and_builders() {

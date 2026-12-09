@@ -35,7 +35,11 @@ pub struct Artifact {
 
     /// Provider-neutral attachment provenance returned by an attachment-context
     /// operation. Root artifact reads may leave this unset.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
+    #[serde(
+        default,
+        skip_serializing_if = "Option::is_none",
+        deserialize_with = "optional_link_metadata"
+    )]
     pub metadata: Option<ArtifactLinkMetadata>,
 
     /// Creation timestamp.
@@ -44,6 +48,38 @@ pub struct Artifact {
 
     /// Last update timestamp.
     pub updated_at: Option<DateTime<Utc>>,
+}
+
+/// Sacrum represents a link without metadata as an all-null embedded metadata
+/// object when it is loaded through a subject association. Treat that transport
+/// sentinel as absent metadata while keeping genuinely partial envelopes invalid.
+fn optional_link_metadata<'de, D>(deserializer: D) -> Result<Option<ArtifactLinkMetadata>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    const FIELDS: [&str; 6] = [
+        "version",
+        "content_kind",
+        "format",
+        "origin",
+        "presentation",
+        "extensions",
+    ];
+
+    match Option::<serde_json::Value>::deserialize(deserializer)? {
+        None => Ok(None),
+        Some(serde_json::Value::Object(fields))
+            if fields.len() == FIELDS.len()
+                && FIELDS
+                    .into_iter()
+                    .all(|field| fields.get(field).is_some_and(serde_json::Value::is_null)) =>
+        {
+            Ok(None)
+        }
+        Some(value) => serde_json::from_value(value)
+            .map(Some)
+            .map_err(serde::de::Error::custom),
+    }
 }
 
 impl Artifact {

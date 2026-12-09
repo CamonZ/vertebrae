@@ -5,6 +5,7 @@ use super::step_config::{
     ExecuteConfig, HUMAN_INPUT_CONFIG_VERSION, LlmInferenceConfig, STEP_CONFIG_VERSION, StepConfig,
     StructuredInferenceConfig,
 };
+use super::wire;
 use crate::StepHarness;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -295,33 +296,52 @@ pub struct Step {
     pub updated_at: Option<DateTime<Utc>>,
 }
 
-/// Field decoder for [`Step`] without `config`, which the manual
-/// [`Deserialize`] impl decodes once `step_type` is known.
+/// Field decoder for [`Step`]. Reads both the serialized core shape and
+/// Sacrum's step payload, whose outgoing edges arrive as `transitions`
+/// objects and whose order and creation time are `step_order` and
+/// `inserted_at`. `config` is decoded once `step_type` is known.
 #[derive(Deserialize)]
-#[serde(remote = "Step")]
 struct StepFields {
+    #[serde(default)]
     id: Option<String>,
     name: String,
     workflow_id: String,
-    goal: Option<String>,
     #[serde(default)]
+    goal: Option<String>,
+    #[serde(default, deserialize_with = "wire::null_as_default")]
     step_type: StepType,
     #[serde(default)]
     harness: Option<StepHarness>,
-    #[serde(skip)]
-    config: Option<StepConfig>,
+    #[serde(default)]
+    config: Option<serde_json::Value>,
+    #[serde(default)]
     persistence_options: Option<serde_json::Value>,
     #[serde(default)]
     transitions_to: Vec<String>,
     #[serde(default)]
     transition_sessions: BTreeMap<String, SessionDirective>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "wire::null_as_default")]
+    transitions: Vec<StepEdge>,
+    #[serde(
+        default,
+        alias = "step_order",
+        deserialize_with = "wire::null_as_default"
+    )]
     order: i32,
+    #[serde(default, alias = "inserted_at")]
     created_at: Option<DateTime<Utc>>,
+    #[serde(default)]
     updated_at: Option<DateTime<Utc>>,
 }
 
-/// Reads the serialized [`Step`] shape; `config` is decoded by `step_type`.
+/// An outgoing step transition as Sacrum renders it.
+#[derive(Deserialize)]
+struct StepEdge {
+    to_step_id: String,
+    #[serde(default)]
+    session: Option<SessionDirective>,
+}
+
 impl<'de> Deserialize<'de> for Step {
     fn deserialize<D>(deserializer: D) -> Result<Self, D::Error>
     where
@@ -329,14 +349,39 @@ impl<'de> Deserialize<'de> for Step {
     {
         use serde::de::Error;
 
-        let mut value = serde_json::Value::deserialize(deserializer)?;
-        let config = value
-            .as_object_mut()
-            .and_then(|fields| fields.remove("config"))
-            .unwrap_or_default();
-        let mut step = StepFields::deserialize(value).map_err(D::Error::custom)?;
-        step.config = StepConfig::from_value(&step.step_type, config).map_err(D::Error::custom)?;
-        Ok(step)
+        let mut fields = StepFields::deserialize(deserializer)?;
+        let config = StepConfig::from_value(&fields.step_type, fields.config.unwrap_or_default())
+            .map_err(|e| {
+            D::Error::custom(format!(
+                "Invalid {} config for step {}: {e}",
+                fields.step_type,
+                fields.id.as_deref().unwrap_or_default()
+            ))
+        })?;
+        for edge in fields.transitions {
+            if let Some(session) = edge.session {
+                fields
+                    .transition_sessions
+                    .insert(edge.to_step_id.clone(), session);
+            }
+            fields.transitions_to.push(edge.to_step_id);
+        }
+
+        Ok(Step {
+            id: fields.id,
+            name: fields.name,
+            workflow_id: fields.workflow_id,
+            goal: fields.goal,
+            step_type: fields.step_type,
+            harness: fields.harness,
+            config,
+            persistence_options: fields.persistence_options,
+            transitions_to: fields.transitions_to,
+            transition_sessions: fields.transition_sessions,
+            order: fields.order,
+            created_at: fields.created_at,
+            updated_at: fields.updated_at,
+        })
     }
 }
 

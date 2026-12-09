@@ -232,6 +232,21 @@ mod tests {
     use super::*;
 
     #[test]
+    fn task_run_rejects_unknown_status() {
+        let run = serde_json::json!({
+            "id": "run-1",
+            "task_id": "task-1",
+            "project_id": "project-1",
+            "status": "running",
+        });
+        let error = serde_json::from_value::<TaskRun>(run).unwrap_err();
+        assert!(
+            error.to_string().contains("unknown variant `running`"),
+            "{error}"
+        );
+    }
+
+    #[test]
     fn task_run_status_parse_display_and_helpers() {
         assert_eq!(TaskRunStatus::parse("queued"), Some(TaskRunStatus::Queued));
         assert_eq!(

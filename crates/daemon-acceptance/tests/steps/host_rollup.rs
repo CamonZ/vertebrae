@@ -206,7 +206,11 @@ async fn summary_is(world: &mut DaemonWorld, step: &Step) {
         .last_execution
         .as_ref()
         .expect("no execution observed");
-    let output = execution.output.as_deref().expect("summary output");
+    let output = execution
+        .execution
+        .output
+        .as_deref()
+        .expect("summary output");
     let output: Value = serde_json::from_str(output).expect("summary output JSON");
     assert_eq!(output, expected);
 }
@@ -224,7 +228,7 @@ async fn artifact_holds_summary(world: &mut DaemonWorld) {
     let output = world
         .last_execution
         .as_ref()
-        .and_then(|execution| execution.output.as_deref())
+        .and_then(|execution| execution.execution.output.as_deref())
         .expect("summary output");
     let output: Value = serde_json::from_str(output).expect("summary output JSON");
     assert_eq!(body, output);
