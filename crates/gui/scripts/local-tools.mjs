@@ -1,7 +1,8 @@
 import { spawn } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
-const usingBun = process.env.npm_config_user_agent?.startsWith("bun/");
+const usingBun =
+  process.versions.bun || process.env.npm_config_user_agent?.startsWith("bun/");
 
 export function rustDriver() {
   return process.env.VTB_RUST_DRIVER || (usingBun ? "forge" : "cargo");
@@ -17,8 +18,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     executable = rustDriver();
     commandArgs = ["run", "--bin", "generate-types", ...args];
   } else {
-    executable = "tauri";
-    commandArgs = [command];
+    executable = usingBun ? "bun" : "tauri";
+    commandArgs = usingBun ? ["run", "--bun", "tauri", command] : [command];
     env.VERTEBRAE_BUNDLE_SIDECARS = "1";
     if (usingBun) {
       const prepare = "bun scripts/prepare-sidecars.mjs";
