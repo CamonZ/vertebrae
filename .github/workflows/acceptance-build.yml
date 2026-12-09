@@ -111,7 +111,15 @@ jobs:
           PYTHON
           )
           docker run --rm --network none --user 0 --entrypoint sh -v "$CACHE_DIR:/cache" "$image" -c \
-            'for dir in /cache/cargo/registry /cache/cargo/git /cache/npm /cache/forge/store /cache/forge/native-cache; do if [ -d "$dir" ]; then chmod -R a+rX "$dir"; fi; done'
+            '
+              if [ -d /cache/forge ]; then chmod a+x /cache/forge; fi
+              for dir in /cache/cargo/registry /cache/cargo/git /cache/npm /cache/forge/store /cache/forge/native-cache; do
+                if [ -d "$dir" ]; then chmod -R a+rX "$dir"; fi
+              done
+            '
+          # actions/cache reads these paths as the runner user.
+          namei -l "$CACHE_DIR/forge/store"
+          test -r "$CACHE_DIR/forge/store" && test -x "$CACHE_DIR/forge/store"
 
       - name: Save acceptance build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.build-cache.outputs.cache-hit != 'true'
