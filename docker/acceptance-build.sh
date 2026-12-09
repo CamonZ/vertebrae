@@ -9,6 +9,11 @@ mkdir -p /app/test-output
 rust_driver=${VTB_RUST_DRIVER:-cargo}
 if [ "$rust_driver" = forge ]; then
     export FORGE_HOME="${FORGE_HOME:-$HOME/.forge}"
+    export FORGE_NATIVE_CACHE="${FORGE_NATIVE_CACHE:-1}"
+    mkdir -p "$FORGE_HOME"
+    if [ "$(id -u)" -eq 0 ]; then
+        chown 0:0 "$FORGE_HOME"
+    fi
     export PATH="$FORGE_HOME/bin:$PATH"
     rustup component add llvm-tools-preview
     /app/scripts/install-forge.sh
@@ -40,3 +45,10 @@ fi
 
 acceptance_time build-mocks "$rust_driver" build --locked --quiet -p daemon-acceptance --bin mock-claude --bin mock-codex
 "$rust_driver" test --locked -p "$crate" --test "$test_name" --no-run --message-format=json > /app/test-output/build-tests.jsonl
+
+if [ "$rust_driver" = forge ]; then
+    "$FORGE_HOME/bin/forge" store status || true
+    if [ -n "${VTB_FORGE_GC_MAX_SIZE:-}" ]; then
+        "$FORGE_HOME/bin/forge" store gc --max-size "$VTB_FORGE_GC_MAX_SIZE"
+    fi
+fi

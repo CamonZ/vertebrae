@@ -166,6 +166,7 @@ class RunnerTests(unittest.TestCase):
     @patch.object(runner.subprocess, "run")
     def test_producer_builds_once_and_packages_one_suite_without_a_backend(self, _docker):
         self.env["VTB_RUST_DRIVER"] = "forge"
+        self.env["VTB_FORGE_GC_MAX_SIZE"] = "2G"
 
         def fake_build(args, env, output, phase):
             self.calls.append((phase, args))
@@ -181,7 +182,10 @@ class RunnerTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp, \
                 patch.object(runner, "source_fingerprint", return_value="same-checkout"), \
                 patch.object(runner, "run", side_effect=fake_build):
-            output = Path(tmp)
+            output = Path(tmp) / "output"
+            output.mkdir()
+            cache_dir = Path(tmp) / "cache"
+            self.env["VTB_ACCEPTANCE_BUILD_CACHE_DIR"] = str(cache_dir)
             status = runner.build_runtime("gui", self.env, output)
             manifest = json.loads((output / "runtime-manifest.json").read_text())
 
@@ -190,6 +194,11 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(manifest["suite"], "gui")
         self.assertEqual(manifest["source"], "same-checkout")
         self.assertIn("VTB_RUST_DRIVER=forge", self.calls[0][1])
+        self.assertIn("FORGE_HOME=/forge", self.calls[0][1])
+        self.assertIn("FORGE_NATIVE_CACHE=1", self.calls[0][1])
+        self.assertIn("VTB_FORGE_GC_MAX_SIZE=2G", self.calls[0][1])
+        self.assertIn(f"{cache_dir / 'forge'}:/forge", self.calls[0][1])
+        self.assertIn(f"{cache_dir / 'target'}:/app/target", self.calls[0][1])
         self.assertEqual(self.calls[0][1][-2:], ["/app/docker/acceptance-build.sh", "gui"])
         self.assertEqual(self.calls[1][1][-2:], ["gui", "/app/target/debug/deps/gui_acceptance-fixture"])
 

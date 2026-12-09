@@ -53,18 +53,22 @@ jobs:
         id: build-cache
         uses: actions/cache/restore@v5
         with:
-          path: ${{ runner.temp }}/acceptance-build-cache
-          key: acceptance-build-forge-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', 'docker/*test-runner.Dockerfile', 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
-          # Pull requests that change Cargo.lock fall back to the newest cache
-          # for the same toolchain and runner image. Master only reuses an exact
-          # lockfile match, so saved caches never accumulate stale artifacts.
+          path: |
+            ${{ runner.temp }}/acceptance-build-cache/cargo/registry
+            ${{ runner.temp }}/acceptance-build-cache/cargo/git
+            ${{ runner.temp }}/acceptance-build-cache/npm
+            ${{ runner.temp }}/acceptance-build-cache/forge/store
+            ${{ runner.temp }}/acceptance-build-cache/forge/native-cache
+          key: acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', 'docker/*test-runner.Dockerfile', 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          # Forge validates compilation inputs on each hit, including after a lockfile change.
           restore-keys: |
-            acceptance-build-forge-v1-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', 'docker/*test-runner.Dockerfile', 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-
-            ${{ github.event_name == 'pull_request' && format('acceptance-build-forge-v1-{0}-{1}-{2}-{3}-', runner.os, runner.arch, inputs.suite, hashFiles('rust-toolchain.toml', 'docker/*test-runner.Dockerfile', 'scripts/install-forge.sh')) || '' }}
+            acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', 'docker/*test-runner.Dockerfile', 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-
+            acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', 'docker/*test-runner.Dockerfile', 'scripts/install-forge.sh') }}-
 
       - name: Build suite runtime once
         env:
           VTB_RUST_DRIVER: forge
+          VTB_FORGE_GC_MAX_SIZE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && '2G' || '' }}
           VTB_ACCEPTANCE_BUILD_CACHE_DIR: ${{ runner.temp }}/acceptance-build-cache
           VTB_ACCEPTANCE_CACHE_KEY: build-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.suite }}
           VTB_ACCEPTANCE_OUTPUT: ${{ github.workspace }}/test-output/acceptance-build
@@ -106,11 +110,17 @@ jobs:
           print(f"vtb-acceptance-{sys.argv[2]}:{identity}")
           PYTHON
           )
-          docker run --rm --network none --user 0 --entrypoint chmod -v "$CACHE_DIR:/cache" "$image" -R a+rX /cache
+          docker run --rm --network none --user 0 --entrypoint sh -v "$CACHE_DIR:/cache" "$image" -c \
+            'for dir in /cache/cargo/registry /cache/cargo/git /cache/npm /cache/forge/store /cache/forge/native-cache; do if [ -d "$dir" ]; then chmod -R a+rX "$dir"; fi; done'
 
       - name: Save acceptance build cache
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.build-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
-          path: ${{ runner.temp }}/acceptance-build-cache
+          path: |
+            ${{ runner.temp }}/acceptance-build-cache/cargo/registry
+            ${{ runner.temp }}/acceptance-build-cache/cargo/git
+            ${{ runner.temp }}/acceptance-build-cache/npm
+            ${{ runner.temp }}/acceptance-build-cache/forge/store
+            ${{ runner.temp }}/acceptance-build-cache/forge/native-cache
           key: ${{ steps.build-cache.outputs.cache-primary-key }}

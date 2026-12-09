@@ -18,7 +18,6 @@ RUN printf '%s\n' \
     && apt-get -o APT::Update::Error-Mode=any update \
     && apt-get install -y --no-install-recommends \
       ca-certificates curl git build-essential pkg-config libssl-dev cmake libclang-dev \
-      gcc-aarch64-linux-gnu g++-aarch64-linux-gnu \
       libgtk-3-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev \
       file patchelf libfuse2t64 squashfs-tools desktop-file-utils xdg-utils rpm \
     && dpkg-query -W > /usr/local/share/release-packages.txt \
