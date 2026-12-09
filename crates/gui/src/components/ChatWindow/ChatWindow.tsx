@@ -844,6 +844,7 @@ export function ChatWindow({
                   worktreePath={worktreePath}
                   prBranch={worktreePath === prWorktree ? prBranch : null}
                   storyTicket={storyTicket}
+                  associatedTaskId={association.record.ticketId ?? null}
                   sessionId={sessionId}
                   onChangesLoaded={
                     worktreePath === evidenceCheckout

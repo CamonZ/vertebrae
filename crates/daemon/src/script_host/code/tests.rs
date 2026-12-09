@@ -194,10 +194,10 @@ impl Sacrum {
             .document()
             .map(|document| {
                 document["units"]
-                    .as_array()
+                    .as_object()
                     .unwrap()
-                    .iter()
-                    .map(|unit| unit["key"].as_str().unwrap().to_owned())
+                    .keys()
+                    .cloned()
                     .collect()
             })
             .unwrap_or_default();
@@ -583,7 +583,11 @@ async fn score_reads_only_misses_and_returns_catalog_findings() {
 
     assert!(!misses.is_empty());
     assert_eq!(seen.keys(), misses);
-    assert_eq!(sacrum.stored_keys(), after);
+    let mut merged = before.clone();
+    merged.extend(after.iter().cloned());
+    merged.sort();
+    merged.dedup();
+    assert_eq!(sacrum.stored_keys(), merged);
 
     assert!(
         seen.priorities()

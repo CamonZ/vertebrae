@@ -59,6 +59,6 @@ if [ $LINT_EXIT -ne 0 ] || [ $TYPECHECK_EXIT -ne 0 ]; then
 fi
 
 echo "==> Running GUI tests..."
-(cd crates/gui && bun run test --maxWorkers=2)
+(cd crates/gui && bun run test --maxWorkers=12)
 
 echo "All pre-commit checks passed!"

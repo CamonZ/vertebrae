@@ -386,15 +386,18 @@ impl Job {
             hash.update((bytes.len() as u64).to_le_bytes());
             hash.update(bytes);
         };
-        field(b"route/1");
+
+        field(b"route/2");
+        field(crate::pinned::version().as_bytes());
         field(&GENERATED_THRESHOLD.to_le_bytes());
-        field(self.gate.as_deref().unwrap_or_default().as_bytes());
+
         for pass in &self.passes {
-            field(pass.prompt.as_bytes());
+            hash_pass_content(&pass.prompt, &mut field);
             for head in &pass.heads {
                 field(head.name().as_bytes());
             }
         }
+
         format!("{:x}", hash.finalize())
     }
 
@@ -404,5 +407,31 @@ impl Job {
 
     pub(crate) fn gate(&self) -> Option<&str> {
         self.gate.as_deref()
+    }
+}
+
+fn hash_pass_content(prompt: &str, field: &mut impl FnMut(&[u8])) {
+    if !prompt.starts_with("[TASK:HUNK ") {
+        field(prompt.as_bytes());
+        return;
+    }
+
+    let Some((header, rest)) = prompt.split_once('\n') else {
+        field(prompt.as_bytes());
+        return;
+    };
+
+    let Some(diff_offset) = rest.rfind("\nDiff:\n") else {
+        field(prompt.as_bytes());
+        return;
+    };
+
+    field(header.as_bytes());
+
+    let diff = &rest[diff_offset + "\nDiff:\n".len()..];
+    for line in diff.split_inclusive('\n') {
+        if !line.starts_with("@@ ") {
+            field(line.as_bytes());
+        }
     }
 }

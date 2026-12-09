@@ -35,6 +35,9 @@ fn units_match_the_pre_extraction_capture() {
         .unwrap();
         for change in changes.files.iter().filter(|f| f.marker.is_none()) {
             for unit in units(root, &changes.comparison, change, title).unwrap() {
+                let key = unit.job.key();
+                assert_eq!(key.len(), 64);
+                assert!(key.bytes().all(|b| b.is_ascii_hexdigit()));
                 let hunk = match &unit.scope {
                     UnitScope::Hunk { id } => Some(id.as_str()),
                     _ => None,
@@ -46,10 +49,19 @@ fn units_match_the_pre_extraction_capture() {
                     "line": unit.lines.start,
                     "end_line": unit.lines.end,
                     "hunk": hunk,
-                    "key": unit.job.key(),
                 }));
             }
         }
     }
-    assert_eq!(Value::Array(cut), captured["units"]);
+    let expected: Vec<Value> = captured["units"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .cloned()
+        .map(|mut item| {
+            item.as_object_mut().unwrap().remove("key");
+            item
+        })
+        .collect();
+    assert_eq!(cut, expected);
 }

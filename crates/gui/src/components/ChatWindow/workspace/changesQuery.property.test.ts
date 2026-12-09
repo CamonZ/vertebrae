@@ -224,4 +224,10 @@ test("scores go to the linked ticket, naming the PR only for its published snaps
   expect(scoreTargetFor(null, snapshot, "ticket")).toEqual(unnamed);
   expect(scoreTargetFor(query, null, "ticket")).toEqual(unnamed);
   expect(scoreTargetFor(query, snapshot, null)).toBeNull();
+  for (const id of ["epic-1", "ticket-1", "task-1"]) {
+    expect(scoreTargetFor(null, snapshot, id)).toEqual({
+      kind: "ticket",
+      ticket_id: id,
+    });
+  }
 });
