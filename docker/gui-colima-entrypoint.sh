@@ -27,15 +27,15 @@ for attempt in $(seq 1 50); do
 done
 cd /app/crates/gui
 if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
-    acceptance_time npm-install npm ci --prefer-offline
+    acceptance_time bun-install bun install --frozen-lockfile
 fi
-npm run dev -- --host 127.0.0.1 &
+bun run --bun dev --host 127.0.0.1 &
 vite_pid=$!
 cd /app
 if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
-    acceptance_time build-sidecars env SIDECAR_PROFILE=debug node crates/gui/scripts/prepare-sidecars.mjs
-    acceptance_time build-gui env VERTEBRAE_BUNDLE_SIDECARS=1 cargo build --locked -p gui --bin gui --quiet
-    acceptance_time build-mocks cargo build --locked -p daemon-acceptance --bin mock-claude --bin mock-codex --quiet
+    acceptance_time build-sidecars env SIDECAR_PROFILE=debug bun crates/gui/scripts/prepare-sidecars.mjs
+    acceptance_time build-gui env VERTEBRAE_BUNDLE_SIDECARS=1 forge build --locked -p gui --bin gui --quiet
+    acceptance_time build-mocks forge build --locked -p daemon-acceptance --bin mock-claude --bin mock-codex --quiet
 fi
 # Component installation is a fixture; backend/project setup remains entirely UI-driven.
 mkdir -p "$HOME/.local/share/vertebrae/bin" "$HOME/.local/bin" /mocks
@@ -57,5 +57,5 @@ if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" = 1 ]; then
     cd /app/crates/gui-acceptance
     acceptance_time scenarios "$VTB_ACCEPTANCE_TEST_BINARY" --tags @colima
 else
-    acceptance_time scenarios cargo test --locked -p gui-acceptance --test gui_acceptance -- --tags @colima
+    acceptance_time scenarios forge test --locked -p gui-acceptance --test gui_acceptance -- --tags @colima
 fi

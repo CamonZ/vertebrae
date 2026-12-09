@@ -18,7 +18,7 @@ from contextlib import ExitStack, contextmanager
 
 ROOT = Path(__file__).resolve().parent.parent
 SUITES = {"cli": "test-runner", "gui": "gui-test-runner", "daemon": "daemon-test-runner"}
-CACHE_TYPES = ("cargo", "target", "rustup", "npm")
+CACHE_TYPES = ("cargo", "target", "rustup", "npm", "forge")
 DOCKERFILES = {"cli": "test-runner.Dockerfile", "gui": "gui-test-runner.Dockerfile",
                "daemon": "daemon-test-runner.Dockerfile"}
 IMAGE_REGISTRY = "ghcr.io/camonz"
@@ -389,9 +389,7 @@ def build_runtime(suite, env, output):
     mounts = ["-v", f"{ROOT}:/app", "-v", f"{output}:/app/test-output"]
 
     mount_specs = [("cargo", "/cargo"), ("target", "/app/target"),
-                   ("rustup", "/usr/local/rustup"), ("npm", "/npm-cache")]
-    if env.get("VTB_RUST_DRIVER") == "forge":
-        mount_specs.append(("forge", "/forge"))
+                   ("rustup", "/usr/local/rustup"), ("npm", "/npm-cache"), ("forge", "/forge")]
 
     for kind, target in mount_specs:
         if cache_directory and kind != "rustup":
@@ -410,16 +408,11 @@ def build_runtime(suite, env, output):
 
     build_container = f"{env['COMPOSE_PROJECT_NAME']}-build"
     build_tools = []
-    if env.get("VTB_RUST_DRIVER") == "forge":
-        build_tools = [
-            "-e", "VTB_RUST_DRIVER=forge",
-            "-e", "FORGE_HOME=/forge",
-            "-e", "FORGE_NATIVE_CACHE=1",
-        ]
-        if env.get("VTB_FORGE_GC_MAX_SIZE"):
-            build_tools.extend(["-e", f"VTB_FORGE_GC_MAX_SIZE={env['VTB_FORGE_GC_MAX_SIZE']}"])
+    for setting in ("VTB_FORGE_GC_MAX_AGE", "VTB_FORGE_GC_MAX_SIZE"):
+        if env.get(setting):
+            build_tools.extend(["-e", f"{setting}={env[setting]}"])
     container = ["docker", "run", "--rm", "--name", build_container, "--entrypoint", "/bin/bash", "-w", "/app",
-                 "-e", "CARGO_HOME=/cargo", "-e", "npm_config_cache=/npm-cache",
+                 "-e", "CARGO_HOME=/cargo",
                  *build_tools, *mounts, env[image_env(suite)]]
 
     status = prepare_images([suite], env, output)
@@ -470,7 +463,7 @@ def execute(suites, env, output):
     cache_directory = env.get("VTB_ACCEPTANCE_BUILD_CACHE_DIR")
 
     if cache_directory:
-        for kind in ("cargo", "target", "npm"):
+        for kind in ("cargo", "target", "npm", "forge"):
             directory = Path(cache_directory) / kind
             directory.mkdir(parents=True, exist_ok=True)
 

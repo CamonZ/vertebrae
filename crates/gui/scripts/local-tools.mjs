@@ -21,8 +21,8 @@ if (process.argv[1] === fileURLToPath(import.meta.url)) {
     commandArgs = [command];
     env.VERTEBRAE_BUNDLE_SIDECARS = "1";
     if (usingBun) {
-      const prepare = "bun run tauri:prepare-sidecars";
-      const build = { beforeBuildCommand: `${prepare} && bun run build` };
+      const prepare = "bun scripts/prepare-sidecars.mjs";
+      const build = { beforeBuildCommand: `${prepare} && bun run --bun build` };
       if (command === "dev") {
         const port = process.env.GUI_DEV_PORT || "1420";
         if (!/^\d+$/.test(port)) throw new Error("GUI_DEV_PORT must be a port number");

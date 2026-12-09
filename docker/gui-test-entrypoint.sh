@@ -48,7 +48,7 @@ done
 cd /app/crates/gui
 if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
     echo "==> Installing frontend dependencies..."
-    acceptance_time npm-install npm ci --prefer-offline
+    acceptance_time bun-install bun install --frozen-lockfile
 else
     echo "==> Using frontend dependencies from the prebuilt runtime"
 fi
@@ -56,11 +56,7 @@ fi
 # Start Vite dev server in the background — the debug Tauri binary connects to
 # localhost:1420 rather than serving embedded assets.
 echo "==> Starting Vite dev server on port 1420..."
-if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" = 1 ]; then
-    bun run dev &
-else
-    npm run dev &
-fi
+bun run --bun dev &
 VITE_PID=$!
 
 # Wait for Vite to be ready
@@ -82,13 +78,13 @@ cd /app
 # for the active target triple, so they must be present first.
 if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
     echo "==> Staging vtb/vtb-daemon/vtb-gate/vtb-scorer sidecars (debug)..."
-    acceptance_time build-sidecars env SIDECAR_PROFILE=debug node /app/crates/gui/scripts/prepare-sidecars.mjs
+    acceptance_time build-sidecars env SIDECAR_PROFILE=debug bun /app/crates/gui/scripts/prepare-sidecars.mjs
 
     # Build the Tauri app and mock-claude (debug mode for speed). The sidecars
     # were already built by the sidecar staging step above.
     echo "==> Building Tauri app, mock Claude/Codex binaries..."
-    acceptance_time build-gui env VERTEBRAE_BUNDLE_SIDECARS=1 cargo build --locked -p gui --bin gui --quiet
-    acceptance_time build-mocks cargo build --locked -p daemon-acceptance --bin mock-claude --bin mock-codex --quiet
+    acceptance_time build-gui env VERTEBRAE_BUNDLE_SIDECARS=1 forge build --locked -p gui --bin gui --quiet
+    acceptance_time build-mocks forge build --locked -p daemon-acceptance --bin mock-claude --bin mock-codex --quiet
 
 fi
 
@@ -151,7 +147,7 @@ done
 
 echo "==> Running GUI acceptance tests..."
 if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
-    acceptance_time build-tests cargo test --locked -p gui-acceptance --test gui_acceptance --no-run --message-format=json > /tmp/gui-acceptance-build.jsonl
+    acceptance_time build-tests forge test --locked -p gui-acceptance --test gui_acceptance --no-run --message-format=json > /tmp/gui-acceptance-build.jsonl
 fi
 status=0
 if [ "${GUI_ACCEPTANCE_PODMAN_ONLY:-0}" != 1 ]; then
@@ -159,7 +155,7 @@ if [ "${GUI_ACCEPTANCE_PODMAN_ONLY:-0}" != 1 ]; then
         cd /app/crates/gui-acceptance
         acceptance_time scenarios "$VTB_ACCEPTANCE_TEST_BINARY" "${feature_args[@]}" "$@" || status=$?
     else
-        acceptance_time scenarios cargo test --locked -p gui-acceptance --test gui_acceptance -- "${feature_args[@]}" "$@" || status=$?
+        acceptance_time scenarios forge test --locked -p gui-acceptance --test gui_acceptance -- "${feature_args[@]}" "$@" || status=$?
     fi
 fi
 podman_status=0

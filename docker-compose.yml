@@ -93,6 +93,7 @@ services:
     volumes:
       - .:/app
       - cargo-cache:/cargo
+      - forge-cache:/forge
       - target-cache:/app/target
     working_dir: /app
     command: ["/app/docker/test-entrypoint.sh"]
@@ -114,6 +115,7 @@ services:
     volumes:
       - .:/app
       - cargo-cache:/cargo
+      - forge-cache:/forge
       - target-cache:/app/target
       - ./crates/daemon-acceptance/mocks:/mocks
     working_dir: /app
@@ -141,7 +143,10 @@ services:
     volumes:
       - .:/app
       - cargo-cache:/cargo
+      - forge-cache:/forge
       - target-cache:/app/target
+      - npm-cache:/npm-cache
+      - gui-node-modules:/app/crates/gui/node_modules
       - ./crates/daemon-acceptance/mocks:/mocks
       - ./docker/gui-config.toml:/root/.config/vertebrae/config.toml.base:ro
     working_dir: /app
@@ -150,4 +155,7 @@ services:
 volumes:
   pgdata:
   cargo-cache:
+  forge-cache:
   target-cache:
+  npm-cache:
+  gui-node-modules:

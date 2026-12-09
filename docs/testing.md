@@ -17,8 +17,10 @@ object stores. It reuses compatible entries across lockfile changes and saves
 updated caches on `master`. The job summary records the restored key and store
 statistics. Compare the restore and Rust-check step durations together when
 evaluating the cache. GUI library tests and Clippy use the selected Rust
-driver. Formatting and instrumented coverage use Cargo. The coverage job
-caches C/C++ compilation with ccache and rebuilds instrumented Rust outputs.
+driver for compilation. Formatting runs through the selected driver and its
+rustfmt component. Coverage runs the tests with Forge's LLVM backend. CI caches
+instrumented Rust units in the Forge store and native objects with ccache.
+cargo-llvm-cov supplies the instrumentation flags and generates the report.
 It keeps the workspace-wide 75% line threshold. Both jobs
 must pass `Check & Test`. The local `rust` profile runs both Rust jobs' checks.
 
@@ -69,17 +71,11 @@ Invariant-style tests use [Hegel](https://hegel.dev) (`hegeltest`, a dev-depende
 
 ### Code Coverage
 
-Requires `cargo-llvm-cov` (`cargo install cargo-llvm-cov`).
+Requires Forge, cargo-llvm-cov, and the llvm-tools-preview Rust component.
 
 ```bash
-# Run tests with coverage report
-cargo llvm-cov --quiet --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance
-
-# Run with coverage threshold check (75% minimum, used in CI/pre-commit)
-cargo llvm-cov --quiet --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance --fail-under-lines 75
+scripts/validate.sh rust-coverage
 ```
-
-Note: `llvm-cov` runs tests internally — no need to run `cargo test` separately.
 
 ### Acceptance Tests
 
@@ -277,7 +273,7 @@ restore/load timings with pulls in CI to verify the benefit.
 cd crates/gui
 
 # Run tests once
-bun run test
+bun run --bun test
 
 # Run tests in watch mode
 bun run test:watch
@@ -553,8 +549,8 @@ millisecond scale. The initial weights come from Acceptance Tests run
 
 The runner creates a unique Compose project for every invocation and always
 tears it down, including its database and temporary GUI node_modules volume.
-The cache overlay keeps Cargo downloads, compiled targets, Rust toolchains, and
-npm downloads in external Docker volumes. These survive runtime teardown.
+The cache overlay keeps Cargo downloads, compiled targets, Rust toolchains,
+Forge objects, and Bun downloads in external Docker volumes. These survive runtime teardown.
 Local cache identity derives from the checkout path; GitHub-hosted CI supplies
 the run ID and attempt through `VTB_ACCEPTANCE_CACHE_KEY`. CI named volumes last
 for that disposable job; the job-private build directories described below can
@@ -619,7 +615,7 @@ under `test-output/`, or to `VTB_ACCEPTANCE_OUTPUT` when explicitly supplied.
 Use a distinct output directory for each run. CI uploads this directory even
 when a suite fails. Runner timings separate image preparation, backend startup,
 seeding, each suite, and cleanup. Entrypoint timings separate compilation from
-scenario execution; the latter includes an incremental Cargo freshness check.
+scenario execution; the latter includes an incremental Forge build check.
 GUI timings additionally record setup, scenario, cleanup, and screenshot costs.
 Scenario timing includes setup and cleanup; do not add these nested measurements
 together when computing total wall time.
@@ -693,14 +689,22 @@ VTB_ACCEPTANCE_OUTPUT="$PWD/test-output/gui-runtime" python3 scripts/acceptance.
 python3 scripts/acceptance.py gui --prebuilt "$PWD/test-output/gui-runtime/runtime.tar.gz" --shard-index 1 --shard-count 8
 ```
 
-CI restores job-private Cargo, target and Bun download caches in producer jobs and
-saves them on pushes to `master`. `VTB_ACCEPTANCE_BUILD_CACHE_DIR` enables bind mounts
-for those caches. Cache keys include runner platform, suite, dependency/toolchain/
-image inputs and commit, with a compatible restore prefix; pull requests that
-change `Cargo.lock` fall back to the newest cache for the same toolchain and
-runner image. Separate jobs never
-write a shared target directory. Ordinary local runs retain named-volume caches
-and the original build-and-test path. Explicit cache directories are locked, as
+Acceptance producers restore Cargo and Bun downloads, the Forge store, and the
+native object cache. Each producer builds in a job-private target directory.
+Pushes to `master` can save a new cache. CI Rust checks, acceptance producers
+and release builds expire Forge store entries older than seven days before
+saving. The previous 2 GB limit removed recently compiled units from larger
+stores even when it freed very few bytes.
+
+For a warm-run comparison, check the matched restore key, the Forge reuse count
+at the start and end of the job, and the units and bytes removed by GC. Compare
+the build phase durations and the archive transfer times separately.
+`VTB_ACCEPTANCE_BUILD_CACHE_DIR` enables bind mounts for producer caches.
+Acceptance keys include runner platform, suite, toolchain and image inputs,
+lockfile and commit, with restore prefixes for earlier compatible builds.
+Local source runs compile with Forge in the runner container and persist its store
+and native cache in the named Forge volume. GUI source runs use Bun for the frozen
+install, sidecars, and Vite. Explicit cache directories are locked, as
 are the checkout and named-volume cache identity. Runtime databases and GUI
 node_modules volumes remain disposable; the producer's temporary dependency volume
 is removed after packaging.
@@ -731,7 +735,7 @@ Adding features can rebalance partitions. Do not run shards concurrently in the
 same checkout/cache: the runner's exclusive locks remain enforced.
 
 CI also runs Rust validation/coverage, GUI static checks, and four Vitest file
-shards independently. Each Vitest shard has at most two workers; the full property
+shards independently. Each Vitest shard runs under Bun with at most two workers; the full property
 case counts and assertions are retained. Rust coverage stays in one job to preserve
 the aggregate 75% gate without duplicating tests or incorrectly combining partial
 coverage. The `Check & Test` and `Acceptance Tests` aggregate jobs require every

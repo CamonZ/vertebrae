@@ -19,7 +19,7 @@ EOF
 }
 
 run_rust_checks() {
-  cargo fmt --check
+  "$rust_driver" fmt --check
   echo "==> Clippy"
   time "$rust_driver" clippy --locked --workspace --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance -- -D warnings
   python3 scripts/check-rust-guidelines.py
@@ -29,9 +29,26 @@ run_rust_checks() {
   time "$rust_driver" test --locked -p gui --lib
 }
 
-run_rust_coverage() {
-  time cargo llvm-cov --workspace --exclude gui --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance --fail-under-lines 75
-}
+run_rust_coverage() (
+  local packages=(--workspace --exclude gui --exclude acceptance --exclude gui-acceptance --exclude daemon-acceptance)
+  if [[ $rust_driver == cargo ]]; then
+    time cargo llvm-cov "${packages[@]}" --fail-under-lines 75
+    return
+  fi
+
+  # Isolate test executables and profiles so stale binaries cannot affect the gate.
+  local target_parent=${CARGO_TARGET_DIR:-"$repo_root/target"}
+  mkdir -p "$target_parent"
+  CARGO_TARGET_DIR=$(mktemp -d "$(cd "$target_parent" && pwd)/coverage.XXXXXXXX")
+  export CARGO_TARGET_DIR
+  trap 'rm -rf "$CARGO_TARGET_DIR"' EXIT
+  local coverage_env
+  coverage_env=$(cargo llvm-cov show-env --sh --no-rustc-wrapper)
+  eval "$coverage_env"
+  time "$rust_driver" test --llvm --locked --tests "${packages[@]}"
+  # --no-run supports package exclusions in the report.
+  cargo llvm-cov --no-run "${packages[@]}" --fail-under-lines 75
+)
 
 run_rust() {
   run_rust_checks
@@ -48,7 +65,7 @@ run_gui() {
   (cd crates/gui && bun run lint:css)
   (cd crates/gui && bun run typecheck)
   (cd crates/gui && bun run typecheck:strict)
-  (cd crates/gui && bun run test)
+  (cd crates/gui && bun run --bun test)
 }
 
 mode=${1:-full}

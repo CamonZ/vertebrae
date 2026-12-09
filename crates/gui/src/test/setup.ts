@@ -9,6 +9,16 @@ import { usePendingCommentsStore } from "../stores/pendingCommentsStore";
 import { useComposerDraftStore } from "../stores/composerDraftStore";
 import { useChatSideColumnStore } from "../stores/chatSideColumnStore";
 
+// jsdom does not implement browser workers. Bun exposes its host Worker here,
+// which cannot load the Vite worker URLs generated for a browser.
+if ("Bun" in globalThis) {
+  Object.defineProperty(globalThis, "Worker", {
+    configurable: true,
+    writable: true,
+    value: undefined,
+  });
+}
+
 const createStorageMock = (): Storage => {
   let store: Record<string, string> = {};
 

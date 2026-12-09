@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Entrypoint for the daemon-acceptance test runner. Builds the binaries,
 # symlinks the provider mocks to the paths the daemon looks up,
-# writes the Sacrum config, and hands off to cargo test.
+# writes the Sacrum config, and hands off to forge test.
 
 set -euo pipefail
 feature_args=()
@@ -18,8 +18,8 @@ source /app/docker/acceptance-runtime.sh
 
 if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
     echo "==> Building vtb, vtb-daemon, and provider mocks..."
-    acceptance_time build-components cargo build --locked --quiet --bin vtb --bin vtb-daemon
-    acceptance_time build-mocks cargo build --locked --quiet -p daemon-acceptance --bin mock-claude --bin mock-codex
+    acceptance_time build-components forge build --locked --quiet --bin vtb --bin vtb-daemon
+    acceptance_time build-mocks forge build --locked --quiet -p daemon-acceptance --bin mock-claude --bin mock-codex
 fi
 
 echo "==> Installing mock-claude to /usr/local/bin/mock-claude..."
@@ -54,6 +54,6 @@ if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" = 1 ]; then
     cd /app/crates/daemon-acceptance
     acceptance_time scenarios "$VTB_ACCEPTANCE_TEST_BINARY" "${feature_args[@]}"
 else
-    acceptance_time build-tests cargo test --locked -p daemon-acceptance --test daemon_acceptance --no-run
-    acceptance_time scenarios cargo test --locked -p daemon-acceptance --test daemon_acceptance -- "${feature_args[@]}"
+    acceptance_time build-tests forge test --locked -p daemon-acceptance --test daemon_acceptance --no-run
+    acceptance_time scenarios forge test --locked -p daemon-acceptance --test daemon_acceptance -- "${feature_args[@]}"
 fi

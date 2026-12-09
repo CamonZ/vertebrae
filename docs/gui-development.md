@@ -800,14 +800,13 @@ which runs before Tauri starts Vite or builds the frontend. The Bun launchers
 select the local Rust driver for Tauri and its sidecars. Local `tauri:dev`
 defaults to debug sidecars. On a cold checkout, you can stage them before
 launching Tauri with `SIDECAR_PROFILE=debug bun run tauri:prepare-sidecars`.
-The base Tauri config
-uses npm and Cargo when invoked directly through npm, including older release refs.
+Direct npm invocations use the base Tauri configuration and Cargo.
 
 The wrapper's local bundle build uses `src-tauri/tauri.local.conf.json` to skip
 updater artifact generation and, on macOS, passes Tauri's `--no-sign` option.
 This keeps local packaging independent of release signing credentials. The
-release workflow invokes Tauri directly with the production configuration and
-continues to create signed updater artifacts.
+release workflow runs the Bun launcher with the production configuration to
+create signed updater artifacts.
 
 `prepare-sidecars.mjs` (run via `bun run tauri:prepare-sidecars`):
 

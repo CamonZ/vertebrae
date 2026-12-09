@@ -71,13 +71,29 @@ test("resolves linux/amd64 digest from both single-object and OCI index manifest
 });
 
 test("release workflow uses target-scoped GUI artifacts, Forge store cache, and omits Linux ARM64", async () => {
-  const workflow = await readFile(workflowPath, "utf8");
-  assert.match(workflow, /name: gui-\$\{\{ matrix\.target \}\}/);
-  assert.doesNotMatch(workflow, /aarch64-unknown-linux-gnu/);
+  const caller = await readFile(workflowPath, "utf8");
+  const workflow = await readFile(new URL("release-build.yml", workflowPath), "utf8");
+  assert.match(caller, /macos-build:\n    needs: metadata\n/);
+  assert.match(caller, /linux-build:\n    needs: \[metadata, linux-image\]/);
+  assert.match(caller, /publish:\n    needs: \[metadata, macos-build, linux-build\]/);
+  assert.match(workflow, /name: gui-\$\{\{ inputs\.target \}\}/);
+  assert.doesNotMatch(caller, /aarch64-unknown-linux-gnu/);
   assert.match(workflow, /FORGE_NATIVE_CACHE: '1'/);
   assert.match(workflow, /\.forge\/store/);
   assert.match(workflow, /\.forge\/native-cache/);
-  assert.match(workflow, /store gc --max-size 2G/);
+  assert.match(workflow, /store gc --older-than 7d/);
+});
+
+test("both release targets launch Tauri through the checked-out Bun package script", async () => {
+  const workflow = await readFile(new URL("release-build.yml", workflowPath), "utf8");
+  assert.doesNotMatch(workflow, /actions\/setup-node|\bnpm (?:ci|run)\b|\bnode \.\.\//);
+  assert.match(workflow, /VTB_RUST_DRIVER: forge/);
+  for (const os of ["macOS", "Linux"]) {
+    const start = workflow.indexOf(`      - name: Build GUI bundle (${os})`);
+    assert.notEqual(start, -1);
+    const step = workflow.slice(start, workflow.indexOf("\n      - ", start + 1));
+    assert.match(step, /bun run --bun tauri:build --target "\$TARGET"/);
+  }
 });
 
 function extractMasterManifestFetch(workflow) {

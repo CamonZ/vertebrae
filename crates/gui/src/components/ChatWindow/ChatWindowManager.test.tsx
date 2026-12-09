@@ -4027,6 +4027,7 @@ describe("ChatWindowManager", () => {
   });
 
   it("groups the maximized mini thread selector by project", async () => {
+    const user = userEvent.setup();
     vi.mocked(commands.getCurrentProjectPath).mockResolvedValue({
       status: "ok",
       data: "/new/project",
@@ -4080,10 +4081,10 @@ describe("ChatWindowManager", () => {
 
     expect(miniPanel.getByText("Old Project Chat")).toBeInTheDocument();
 
-    fireEvent.click(miniPanel.getByRole("button", { name: "new-project" }));
+    await user.click(miniPanel.getByRole("button", { name: "new-project" }));
 
     const rows = within(
-      miniPanel.getByRole("region", { name: "new-project chats" })
+      await miniPanel.findByRole("region", { name: "new-project chats" })
     ).getAllByRole("button", { name: /^Load local chat/ });
 
     expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
@@ -4092,9 +4093,11 @@ describe("ChatWindowManager", () => {
     ]);
     expect(useChatStore.getState().activeSessionId).toBe(oldProject);
 
-    fireEvent.click(miniPanel.getByRole("button", { name: "Unknown project" }));
+    await user.click(
+      miniPanel.getByRole("button", { name: "Unknown project" })
+    );
 
-    expect(miniPanel.getByText("No Project Chat")).toBeInTheDocument();
+    expect(await miniPanel.findByText("No Project Chat")).toBeInTheDocument();
   });
 
   it("shows chat harness indicators in the maximized mini thread selector", async () => {

@@ -11,8 +11,8 @@ if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" = 1 ]; then
     cd /app/crates/acceptance
     acceptance_time scenarios "$VTB_ACCEPTANCE_TEST_BINARY" --concurrency 8 "${feature_args[@]}"
 else
-    acceptance_time build-vtb cargo build --locked --bin vtb --bin vtb-daemon --quiet
-    acceptance_time build-mock cargo build --locked -p daemon-acceptance --bin mock-claude --quiet
-    acceptance_time build-tests cargo test --locked -p acceptance --test acceptance --no-run
-    acceptance_time scenarios cargo test --locked -p acceptance --test acceptance -- --concurrency 8 "${feature_args[@]}"
+    acceptance_time build-vtb forge build --locked --bin vtb --bin vtb-daemon --quiet
+    acceptance_time build-mock forge build --locked -p daemon-acceptance --bin mock-claude --quiet
+    acceptance_time build-tests forge test --locked -p acceptance --test acceptance --no-run
+    acceptance_time scenarios forge test --locked -p acceptance --test acceptance -- --concurrency 8 "${feature_args[@]}"
 fi

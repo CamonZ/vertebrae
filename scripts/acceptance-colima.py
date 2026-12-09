@@ -69,7 +69,7 @@ def main(argv=None):
         command = ["docker", "run", "--rm", "--name", run_id, "--network", "host", "--shm-size", "1g",
                    "-v", f"{ROOT}:/app", "-v", f"{home}:{home}", "-v", "/var/run/docker.sock:/var/run/docker.sock",
                    "-v", f"{output}:/app/test-output", "-e", f"HOME={home}", "-e", "CARGO_HOME=/cargo",
-                   "-e", "RUSTUP_HOME=/usr/local/rustup", "-e", "npm_config_cache=/npm-cache",
+                   "-e", "RUSTUP_HOME=/usr/local/rustup",
                    "-e", "GUI_ACCEPTANCE_SCREENSHOTS=all", "-e", "WEBKIT_DISABLE_SANDBOX_THIS_IS_DANGEROUS=1"]
         if prebuilt:
             # Each prebuilt run owns its extracted runtime. The container removes
@@ -77,7 +77,7 @@ def main(argv=None):
             command.extend(["-v", "/app/target", "-v", "/app/crates/gui/node_modules",
                             "-v", f"{prebuilt}:/acceptance-runtime.tar.gz:ro", "-e", "VTB_ACCEPTANCE_PREBUILT=1"])
         else:
-            for kind, target in [("cargo", "/cargo"), ("target", "/app/target"), ("rustup", "/usr/local/rustup"), ("npm", "/npm-cache"), ("colima-node", "/app/crates/gui/node_modules")]:
+            for kind, target in [("cargo", "/cargo"), ("forge", "/forge"), ("target", "/app/target"), ("rustup", "/usr/local/rustup"), ("npm", "/npm-cache"), ("colima-node", "/app/crates/gui/node_modules")]:
                 volume = f"{cache}-{kind}"
                 subprocess.run(["docker", "volume", "create", volume], check=True, stdout=subprocess.DEVNULL)
                 command.extend(["-v", f"{volume}:{target}"])
