@@ -554,7 +554,7 @@
       "tsc": 28
     },
     "src/components/MachineDiagram/flow/composite.property.test.ts": {
-      "tsc": 77
+      "tsc": 71
     },
     "src/components/MachineDiagram/flow/composite.test.ts": {
       "tsc": 13

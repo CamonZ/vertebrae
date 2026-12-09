@@ -134,10 +134,11 @@ async function laidOut(spec: FlowSpec, cache = true) {
   const layout = await layoutFlowComposite(compileFlowOrThrow(spec), {
     cache,
   });
-  return {
-    layout,
-    d: compileFlowOrThrow(spec, { layout: layoutFrom(layout) }).arrangements[0],
-  };
+  const d = compileFlowOrThrow(spec, { layout: layoutFrom(layout) })
+    .arrangements.at(0);
+  if (!d) throw new Error("the factory has no arrangement");
+
+  return { layout, d };
 }
 
 /**
@@ -366,6 +367,48 @@ test("a sibling translation preserves an inner rail at a rounding tie", async ()
   const after = await laidOut(specOf(withAddedStep(summary, 0)), false);
   const region = before.d.regions.find((g) => g.label === "w1")!;
   check(samePicture(before.d, after.d, region.id), "w1 changed inside");
+});
+
+test("a long handoff label still finds room beside two short ones", async () => {
+  const handoff = (
+    id: string,
+    from: string,
+    to: string,
+    label: string,
+    target: string | null = null
+  ) => ({
+    id,
+    from_workflow_id: from,
+    to_workflow_id: to,
+    target_step_id: target,
+    label,
+  });
+  const start = step("w00", "llm_inference", 0);
+  start.transitions_to = ["w01"];
+  const summary: PipelineSummary = {
+    workflows: [
+      {
+        ...workflow("w0", [start, step("w01", "finish", 1)]),
+        transitions: [handoff("h0", "w0", "w1", "ready")],
+      },
+      {
+        ...workflow("w1", [step("w10", "finish", 0)]),
+        transitions: [
+          handoff("h1", "w1", "w0", "ready"),
+          handoff(
+            "h2",
+            "w1",
+            "w0",
+            "review units complete, export the findings",
+            "w01"
+          ),
+        ],
+      },
+    ],
+  };
+
+  const { d } = await laidOut(specOf(summary), false);
+  geometry(d);
 });
 
 test(
