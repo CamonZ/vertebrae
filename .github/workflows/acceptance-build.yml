@@ -49,6 +49,14 @@ jobs:
         with:
           suite: ${{ inputs.suite }}
 
+      - name: Resolve suite runner Dockerfile
+        id: runner-input
+        working-directory: scripts
+        env:
+          SUITE: ${{ inputs.suite }}
+        run: |
+          python3 -c 'import os, acceptance; print("dockerfile=docker/" + acceptance.DOCKERFILES[os.environ["SUITE"]])' >> "$GITHUB_OUTPUT"
+
       - name: Restore acceptance build cache
         id: build-cache
         uses: actions/cache/restore@v5
@@ -59,11 +67,11 @@ jobs:
             ${{ runner.temp }}/acceptance-build-cache/npm
             ${{ runner.temp }}/acceptance-build-cache/forge/store
             ${{ runner.temp }}/acceptance-build-cache/forge/native-cache
-          key: acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', 'docker/*test-runner.Dockerfile', 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          key: acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           # Forge validates compilation inputs on each hit, including after a lockfile change.
           restore-keys: |
-            acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', 'docker/*test-runner.Dockerfile', 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-
-            acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', 'docker/*test-runner.Dockerfile', 'scripts/install-forge.sh') }}-
+            acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-
+            acceptance-build-forge-v2-${{ runner.os }}-${{ runner.arch }}-${{ inputs.suite }}-${{ hashFiles('rust-toolchain.toml', steps.runner-input.outputs.dockerfile, 'scripts/install-forge.sh') }}-
 
       - name: Build suite runtime once
         env:

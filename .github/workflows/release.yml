@@ -123,6 +123,21 @@ jobs:
       cache_epoch: ${{ inputs.cache_epoch || 'warm' }}
     secrets: inherit
 
+  check-macos-scorer:
+    needs: macos-build
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: gui-aarch64-apple-darwin
+          path: gui
+      - name: Check that the signed macOS update bundles the scorer
+        run: |
+          set -euo pipefail
+          for archive in gui/macos/*.app.tar.gz; do
+            tar -tzf "$archive" | grep -E '(^|/)Contents/MacOS/vtb-scorer$'
+          done
+
   linux-build:
     needs: [metadata, linux-image]
     permissions:
