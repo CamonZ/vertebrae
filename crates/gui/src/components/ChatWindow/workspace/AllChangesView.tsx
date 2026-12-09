@@ -85,6 +85,8 @@ import type { GithubDiffThreads } from "./githubReview/useReviewController";
 import { GithubReviewModelContext } from "./githubReview/includeThreads";
 import { SCORE_DOTS_CSS } from "./scoreDots/scoreDot";
 import { useScoreDots } from "./scoreDots/useScoreDots";
+import { hasTextSelection } from "../../../utils/textSelection";
+import { useScrollerFocusHandoff } from "./useScrollerFocusHandoff";
 
 export interface JumpTarget extends SourceLocation {
   /** Distinguishes repeated jumps to the same file. */
@@ -465,6 +467,7 @@ export default function AllChangesView({
       });
     },
   });
+  const scrollerFocus = useScrollerFocusHandoff(containerRef, review.enabled);
   const { annotationsFor, openComposer, onSelectionChange, selectedLinesFor } =
     review;
   const scoreSources = useMemo(
@@ -833,14 +836,13 @@ export default function AllChangesView({
           onClickCapture={gaps.onClickCapture}
           // Pierre's scroller is click-focusable; a click anywhere in the diff
           // lands in the line cursor instead, so arrows and PgUp/PgDn drive it.
-          onFocus={(event) => {
-            if (review.enabled && event.target === containerRef.current)
-              event.currentTarget.focus({ preventScroll: true });
-          }}
+          onPointerDown={scrollerFocus.onPointerDown}
+          onFocus={scrollerFocus.onFocus}
           onClick={(event) => {
             if (!review.enabled) return;
             const clicked = clickedCodeLine(event.nativeEvent, viewRef.current);
             if (clicked) placeCursor(clicked, false);
+            scrollerFocus.afterClick(event.currentTarget);
           }}
           className={`diff-line-cursor-host diff-line-cursor-host--changes flex min-h-0 flex-1 flex-col${lineFocus ? " changes-line-focus" : ""}`}
         >
@@ -907,6 +909,17 @@ export default function AllChangesView({
               const viewed = viewedPaths.has(path);
               const fileDiff = item.type === "diff" ? item.fileDiff : undefined;
               const semanticView = semantic.viewFor(path);
+
+              const toggleFold = () => {
+                if (collapsed) {
+                  expandPath(path);
+                  return;
+                }
+
+                review.clearInteraction(path);
+                setHandFolds((current) => new Map(current).set(path, "folded"));
+              };
+
               return (
                 <div
                   className="changes-diff-heading"
@@ -916,34 +929,33 @@ export default function AllChangesView({
                   data-semantic={semantic.status(path)}
                   {...{ [DIFF_CURSOR_ENTRY_ATTRIBUTE]: path }}
                 >
-                  <button
-                    type="button"
-                    ref={
-                      jumpTarget?.path === path && jumpTarget.focusHeader
-                        ? jumpHeader
-                        : undefined
-                    }
-                    className="changes-fold-button"
-                    aria-label={`Toggle diff for ${path}`}
-                    title={path}
-                    aria-expanded={!collapsed}
-                    onClick={() => {
-                      if (collapsed) {
-                        expandPath(path);
-                        return;
+                  <span className="changes-fold">
+                    <button
+                      type="button"
+                      ref={
+                        jumpTarget?.path === path && jumpTarget.focusHeader
+                          ? jumpHeader
+                          : undefined
                       }
-                      review.clearInteraction(path);
-                      setHandFolds((current) =>
-                        new Map(current).set(path, "folded")
-                      );
-                    }}
-                  >
-                    <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
-                    <span className="changes-diff-name">
+                      className="changes-fold-button"
+                      aria-label={`Toggle diff for ${path}`}
+                      title={path}
+                      aria-expanded={!collapsed}
+                      onClick={toggleFold}
+                    >
+                      <span aria-hidden="true">{collapsed ? "▸" : "▾"}</span>
+                    </button>
+                    <span
+                      className="changes-diff-name"
+                      title={path}
+                      onClick={() => {
+                        if (!hasTextSelection()) toggleFold();
+                      }}
+                    >
                       {fileDiff?.prevName && <>{fileDiff.prevName} → </>}
                       {fileDiff?.name ?? path}
                     </span>
-                  </button>
+                  </span>
                   {dots.fileDot(path)}
                   <FormattingBadge file={semantic.fileFor(path)} />
                   {github && path === item.id && (

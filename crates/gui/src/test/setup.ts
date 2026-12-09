@@ -8,6 +8,7 @@ import { queryClient } from "../query/queryClient";
 import { usePendingCommentsStore } from "../stores/pendingCommentsStore";
 import { useComposerDraftStore } from "../stores/composerDraftStore";
 import { useChatSideColumnStore } from "../stores/chatSideColumnStore";
+import { installComposedRanges } from "./composedRanges";
 
 // jsdom does not implement browser workers. Bun exposes its host Worker here,
 // which cannot load the Vite worker URLs generated for a browser.
@@ -131,6 +132,8 @@ class ResizeObserverMock {
 
 globalThis.ResizeObserver =
   ResizeObserverMock as unknown as typeof ResizeObserver;
+
+installComposedRanges();
 
 // Mock matchMedia
 Object.defineProperty(window, "matchMedia", {

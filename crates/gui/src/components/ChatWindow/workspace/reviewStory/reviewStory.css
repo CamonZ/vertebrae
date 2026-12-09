@@ -53,6 +53,13 @@
   width: 100%;
 }
 
+.review-story-chapter-title,
+.review-story-summary,
+.review-story-prose {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .review-story-about summary {
   cursor: pointer;
   font: 500 var(--text-secondary) / 1.5 var(--font-sans);

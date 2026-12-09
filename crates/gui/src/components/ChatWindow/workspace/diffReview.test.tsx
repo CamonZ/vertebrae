@@ -7,7 +7,9 @@ import {
   type ReactNode,
   type Ref,
 } from "react";
+import { DIFFS_TAG_NAME } from "@pierre/diffs";
 import { beforeEach, describe, expect, it, vi } from "vitest";
+import { selectInShadowTreeLikeWebKit } from "../../../test/composedRanges";
 import type { WorktreeChange } from "../../../bindings";
 import PatchFiles from "../../thread/toolChange/PatchFiles";
 import AllChangesRenderer, { type AllChangesViewProps } from "./AllChangesView";
@@ -690,6 +692,35 @@ describe("Changes keyboard line cursor", () => {
     });
     press("c", { metaKey: true });
     expect(writeText).toHaveBeenCalledWith("l3\nl4\nl5");
+  });
+
+  it("leaves Cmd+C to the browser while code inside a diff file is selected", () => {
+    const group = renderChanges();
+    press("ArrowDown");
+    const cursor = selected();
+
+    const host = document.createElement(DIFFS_TAG_NAME);
+    group.append(host);
+    const root = host.shadowRoot ?? host.attachShadow({ mode: "open" });
+    const line = document.createElement("div");
+    const code = document.createTextNode("const answer = 42;");
+    line.setAttribute("data-line", "3");
+    line.append(code);
+    root.append(line);
+
+    const range = document.createRange();
+    range.setStart(code, 6);
+    range.setEnd(code, 12);
+    const selection = selectInShadowTreeLikeWebKit(range);
+
+    expect(press("c", { metaKey: true })).toBe(true);
+    expect(writeText).not.toHaveBeenCalled();
+    expect(selected()).toEqual(cursor);
+
+    selection.mockRestore();
+
+    expect(press("c", { metaKey: true })).toBe(false);
+    expect(writeText).toHaveBeenCalledWith("l3");
   });
 
   it("starts the cursor from a focused file heading", () => {

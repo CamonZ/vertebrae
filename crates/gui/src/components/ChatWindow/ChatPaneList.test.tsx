@@ -26,6 +26,9 @@ vi.mock("./ChatWindow", () => ({
           data-testid="local-chat-composer"
           aria-label={`${sessionId} input`}
         />
+        <section data-chat-area="changes">
+          <p data-testid="changes-text">changed line</p>
+        </section>
       </div>
     );
   },
@@ -146,6 +149,17 @@ describe("ChatPaneList", () => {
 
     expect(focusPane).toHaveBeenCalledWith("pane-1");
     expect(document.activeElement).toBe(input);
+  });
+
+  it("leaves focus alone for a press in the side column so text can be selected", () => {
+    const { focusPane } = renderPaneList();
+    const pane = screen.getByTestId("chat-pane");
+
+    pane.focus();
+    fireEvent.mouseDown(screen.getByTestId("changes-text"));
+
+    expect(focusPane).toHaveBeenCalledWith("pane-1");
+    expect(document.activeElement).toBe(pane);
   });
 });
 

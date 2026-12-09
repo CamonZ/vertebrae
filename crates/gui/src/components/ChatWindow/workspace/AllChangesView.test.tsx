@@ -61,15 +61,16 @@ vi.mock("@pierre/diffs/react", async (importOriginal) => {
 
 const patch = (path: string) =>
   `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1 +1 @@\n-a\n+b\n`;
+const textFile: WorktreeChange = {
+  path: "a.ts",
+  old_path: null,
+  status: "modified",
+  marker: null,
+  totals: { additions: 1, deletions: 1, binary_files: 0 },
+  patch: patch("a.ts"),
+};
 const files: WorktreeChange[] = [
-  {
-    path: "a.ts",
-    old_path: null,
-    status: "modified",
-    marker: null,
-    totals: { additions: 1, deletions: 1, binary_files: 0 },
-    patch: patch("a.ts"),
-  },
+  textFile,
   {
     path: "image.png",
     old_path: null,
@@ -202,9 +203,9 @@ it("passes a workspace layout change to Pierre while preserving prepared diff it
   expect(renderedItems[0].fileDiff).toBe(diff);
 });
 
-const twoTextFiles = [
-  files[0],
-  { ...files[0], path: "b.ts", patch: patch("b.ts") },
+const twoTextFiles: WorktreeChange[] = [
+  textFile,
+  { ...textFile, path: "b.ts", patch: patch("b.ts") },
 ];
 
 it.each(["unified", "split"] as const)(
@@ -239,6 +240,27 @@ it.each(["unified", "split"] as const)(
     expect(heading).toHaveAttribute("aria-expanded", "false");
   }
 );
+
+it("folds from a click on the file name unless the click ends a text selection", () => {
+  render(
+    <AllChangesView files={twoTextFiles} jumpTarget={null} onOpen={vi.fn()} />
+  );
+  const toggle = screen.getByRole("button", { name: "Toggle diff for a.ts" });
+  const name = screen.getByText("a.ts", { selector: ".changes-diff-name" });
+
+  document.getSelection()?.selectAllChildren(name);
+  fireEvent.click(name);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+  expect(String(document.getSelection())).toBe("a.ts");
+
+  document.getSelection()?.removeAllRanges();
+  fireEvent.click(name);
+  expect(toggle).toHaveAttribute("aria-expanded", "false");
+  expect(renderedItems.map((item) => item.collapsed)).toEqual([true, false]);
+
+  fireEvent.click(name);
+  expect(toggle).toHaveAttribute("aria-expanded", "true");
+});
 
 it("retains folds on refresh and layout changes, discards removed paths, and expands jumps before scrolling", () => {
   const props = { files: twoTextFiles, jumpTarget: null, onOpen: vi.fn() };

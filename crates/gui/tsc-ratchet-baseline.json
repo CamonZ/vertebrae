@@ -269,7 +269,7 @@
       "tsc": 6
     },
     "src/components/ChatWindow/workspace/AllChangesView.test.tsx": {
-      "tsc": 23
+      "tsc": 13
     },
     "src/components/ChatWindow/workspace/AllChangesView.tsx": {
       "tsc": 11

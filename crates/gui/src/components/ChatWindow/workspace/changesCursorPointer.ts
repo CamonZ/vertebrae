@@ -1,6 +1,7 @@
 import type { SelectedLineRange, SelectionSide } from "@pierre/diffs";
 import type { CodeViewHandle } from "@pierre/diffs/react";
 import type { ReviewAnnotation } from "../../thread/toolChange/DiffCommentThread";
+import { hasTextSelection } from "../../../utils/textSelection";
 
 type View = CodeViewHandle<ReviewAnnotation, undefined> | null;
 type Selection = { id: string; range: SelectedLineRange } | null;
@@ -58,7 +59,7 @@ export function clickedCodeLine(event: MouseEvent, view: View): DiffLine | null 
     event.altKey
   )
     return null;
-  if (window.getSelection()?.isCollapsed === false) return null;
+  if (hasTextSelection()) return null;
 
   const path = event.composedPath();
   let line: HTMLElement | null = null;
