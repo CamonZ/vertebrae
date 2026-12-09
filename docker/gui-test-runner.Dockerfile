@@ -9,6 +9,14 @@ RUN git clone https://github.com/containers/podman.git /podman \
     && git checkout 1f951695466168db2c5aa98b990379574043f9f3 \
     && make BUILDTAGS="seccomp exclude_graphdriver_btrfs exclude_graphdriver_devicemapper containers_image_openpgp" bin/podman
 
+# Build the WebDriver executable with the same pinned Forge as the CI jobs.
+FROM rust:1.99.1-slim-trixie AS driver-build
+RUN apt-get update && apt-get install -y --no-install-recommends curl ca-certificates \
+    && curl -fsSL https://raw.githubusercontent.com/0xtlt/forge/971009de17c8291a6086274a6cd971573eedddd0/install.sh -o /tmp/install-forge.sh \
+    && sh /tmp/install-forge.sh --version v0.1.8 \
+    && /root/.forge/bin/forge install --locked --root /opt/driver tauri-driver@2.2.0 \
+    && /opt/driver/bin/tauri-driver --help
+
 # Matches rust-toolchain.toml so the image toolchain is the one Cargo uses.
 FROM rust:1.99.1-slim-trixie
 LABEL org.opencontainers.image.source=https://github.com/CamonZ/vertebrae
@@ -50,12 +58,7 @@ RUN useradd --create-home --uid 1000 --shell /bin/bash podmantest \
     && echo 'podmantest:100000:65536' > /etc/subuid \
     && echo 'podmantest:100000:65536' > /etc/subgid
 
-# Install Node.js 22.x LTS (needed for frontend build)
-RUN curl -fsSL https://deb.nodesource.com/setup_22.x | bash - \
-    && apt-get install -y --no-install-recommends nodejs \
-    && rm -rf /var/lib/apt/lists/*
-
-# GitHub acceptance producers and GUI shards use the pinned Bun release.
+# GUI acceptance uses Bun for installs, sidecar scripts, and Vite.
 ARG BUN_VERSION=1.4.2
 RUN set -eu; \
     case "$(dpkg --print-architecture)" in \
@@ -71,7 +74,7 @@ RUN set -eu; \
     test "$(bun --version)" = "$BUN_VERSION"
 
 # Install tauri-driver for WebDriver protocol support
-RUN cargo install tauri-driver
+COPY --from=driver-build /opt/driver/bin/tauri-driver /usr/local/cargo/bin/tauri-driver
 
 # Keep Docker binaries out of the final runner. Exercise the Docker-free provider.
 RUN python3 -m venv /opt/podman-compose \

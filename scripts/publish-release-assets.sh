@@ -131,7 +131,7 @@ copy_gui_asset darwin-aarch64 gui-aarch64-apple-darwin '*.app.tar.gz'
 copy_gui_asset linux-x86_64 gui-x86_64-unknown-linux-gnu '*.AppImage*'
 source gui-assets/paths.env
 
-node scripts/create-gui-update-manifest.mjs \
+bun scripts/create-gui-update-manifest.mjs \
   --version "$UPDATE_VERSION" \
   --build "$UPDATE_BUILD" \
   --base-url "https://github.com/$GITHUB_REPOSITORY/releases/download/$ARTIFACT_TAG" \
@@ -170,9 +170,9 @@ for target in \
     --gate "$(find "release-input/binaries-$target" -name 'vtb-gate-*' -type f | head -1)" \
     --scorer "$(find "release-input/binaries-$target" -name 'vtb-scorer-*' -type f | head -1)" \
   )
-  node scripts/create-release-manifest.mjs "${manifest_args[@]}" \
+  bun scripts/create-release-manifest.mjs "${manifest_args[@]}" \
     --format v2 --output "manifests/latest-v2-$target.json"
-  node scripts/create-release-manifest.mjs "${manifest_args[@]}" \
+  bun scripts/create-release-manifest.mjs "${manifest_args[@]}" \
     --format "$legacy_format" --output "manifests/latest-$target.json"
 done
 

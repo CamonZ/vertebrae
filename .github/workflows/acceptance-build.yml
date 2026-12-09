@@ -67,8 +67,7 @@ jobs:
 
       - name: Build suite runtime once
         env:
-          VTB_RUST_DRIVER: forge
-          VTB_FORGE_GC_MAX_SIZE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && '2G' || '' }}
+          VTB_FORGE_GC_MAX_AGE: ${{ github.event_name == 'push' && github.ref == 'refs/heads/master' && '7d' || '' }}
           VTB_ACCEPTANCE_BUILD_CACHE_DIR: ${{ runner.temp }}/acceptance-build-cache
           VTB_ACCEPTANCE_CACHE_KEY: build-${{ github.run_id }}-${{ github.run_attempt }}-${{ inputs.suite }}
           VTB_ACCEPTANCE_OUTPUT: ${{ github.workspace }}/test-output/acceptance-build

@@ -1,0 +1,226 @@
+name: Build release artifacts
+
+on:
+  workflow_call:
+    inputs:
+      target:
+        required: true
+        type: string
+      os:
+        required: true
+        type: string
+      channel:
+        required: true
+        type: string
+      channel_tag:
+        required: true
+        type: string
+      version:
+        required: true
+        type: string
+      build:
+        required: true
+        type: string
+      source_sha:
+        required: true
+        type: string
+      image:
+        type: string
+      cache_epoch:
+        default: warm
+        type: string
+
+jobs:
+  build:
+    name: Build ${{ inputs.target }}
+    permissions:
+      contents: read
+      packages: read
+    runs-on: ${{ inputs.os }}
+    container:
+      image: ${{ inputs.image }}
+      credentials:
+        username: ${{ github.actor }}
+        password: ${{ secrets.GITHUB_TOKEN }}
+    defaults:
+      run:
+        shell: bash
+    environment:
+      name: ${{ inputs.channel }}
+    env:
+      CARGO_TERM_COLOR: always
+      UPDATE_CHANNEL: ${{ inputs.channel }}
+      UPDATE_CHANNEL_TAG: ${{ inputs.channel_tag }}
+      UPDATE_VERSION: ${{ inputs.version }}
+      UPDATE_BUILD: ${{ inputs.build }}
+      UPDATE_SHA: ${{ inputs.source_sha }}
+      TAURI_UPDATE_PUBLIC_KEY: ${{ vars.TAURI_UPDATE_PUBLIC_KEY }}
+      FORGE_STORE: ${{ github.workspace }}/.forge/store
+      VTB_RUST_DRIVER: forge
+      FORGE_NATIVE_CACHE: '1'
+      TARGET: ${{ inputs.target }}
+      SIDECAR_PREBUILT_DIR: ${{ github.workspace }}/target/${{ inputs.target }}/release
+      APPIMAGE_EXTRACT_AND_RUN: '1'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ inputs.source_sha }}
+      - uses: dtolnay/rust-toolchain@1.99.1
+        with:
+          targets: ${{ inputs.target }}
+          components: llvm-tools-preview
+      - name: Configure Forge
+        id: build-tools
+        env:
+          RUST_CACHE_INPUTS: ${{ endsWith(inputs.target, '-linux-gnu') && hashFiles('docker/release.Dockerfile', '.cargo/config*', 'scripts/install-forge.sh') || hashFiles('.cargo/config*', 'scripts/install-forge.sh') }}
+        run: |
+          echo "cache-inputs=$RUST_CACHE_INPUTS" >> "$GITHUB_OUTPUT"
+          forge_home="${HOME}/.forge"
+          if [[ "$(id -u)" -eq 0 ]]; then
+            forge_home=/root/.forge
+          fi
+          echo "FORGE_HOME=$forge_home" >> "$GITHUB_ENV"
+          echo "$forge_home/bin" >> "$GITHUB_PATH"
+      - name: Restore Cargo downloads and Forge objects
+        id: rust-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .forge/store
+            ~/.forge/native-cache
+            /root/.forge/native-cache
+          key: release-forge-v1-forge-${{ inputs.cache_epoch }}-${{ inputs.os }}-${{ runner.arch }}-${{ inputs.target }}-rust1.99.1-release-${{ steps.build-tools.outputs.cache-inputs }}-${{ hashFiles('Cargo.lock') }}-${{ inputs.source_sha }}
+          # Forge validates compilation inputs on each hit, including after a lockfile change.
+          restore-keys: |
+            release-forge-v1-forge-${{ inputs.cache_epoch }}-${{ inputs.os }}-${{ runner.arch }}-${{ inputs.target }}-rust1.99.1-release-${{ steps.build-tools.outputs.cache-inputs }}-${{ hashFiles('Cargo.lock') }}-
+            release-forge-v1-forge-${{ inputs.cache_epoch }}-${{ inputs.os }}-${{ runner.arch }}-${{ inputs.target }}-rust1.99.1-release-${{ steps.build-tools.outputs.cache-inputs }}-
+      - name: Install Forge and inspect restored store
+        run: scripts/install-forge.sh
+      - name: Build uniquely identified component artifacts (once per target)
+        id: components
+        env:
+          TARGET: ${{ inputs.target }}
+        run: scripts/build-release-binaries.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: binaries-${{ inputs.target }}
+          path: release-assets/
+          retention-days: 7
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        with:
+          bun-version: 1.4.2
+      - name: Restore Bun downloads
+        id: bun-cache
+        uses: actions/cache@v4
+        with:
+          path: ~/.bun/install/cache
+          key: release-bun-1.4.2-${{ inputs.cache_epoch }}-${{ inputs.os }}-${{ runner.arch }}-${{ hashFiles('crates/gui/bun.lock') }}
+      - name: Install GUI dependencies
+        run: |
+          bun install --frozen-lockfile
+        working-directory: crates/gui
+      - name: Check that the updater accepts publisher-generated manifests
+        if: inputs.os == 'macos-26'
+        run: |
+          forge test --locked -p gui --lib \
+            update::tests::publisher_manifest_accepts_future_components_and_ignores_optional_metadata
+          forge test --locked -p gui --lib \
+            install::tests::legacy_upgrade_recognizes_only_an_existing_managed_core
+          forge test --locked -p vertebrae-installer \
+            binary_transaction_adds_a_component_to_a_legacy_install
+      - name: Set GUI bundle version
+        run: |
+          bun ../../scripts/configure-gui-release.mjs src-tauri/tauri.conf.json
+        working-directory: crates/gui
+      - name: Build GUI bundle (macOS)
+        if: inputs.os == 'macos-26'
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+          APPLE_CERTIFICATE: ${{ secrets.APPLE_CERTIFICATE }}
+          APPLE_CERTIFICATE_PASSWORD: ${{ secrets.APPLE_CERTIFICATE_PASSWORD }}
+          APPLE_SIGNING_IDENTITY: ${{ secrets.APPLE_SIGNING_IDENTITY }}
+          APPLE_API_KEY: ${{ secrets.APPLE_API_KEY }}
+          APPLE_API_ISSUER: ${{ secrets.APPLE_API_ISSUER }}
+          APPLE_KEY_P8: ${{ secrets.APPLE_KEY_P8 }}
+        run: |
+          set -euo pipefail
+          : "${APPLE_CERTIFICATE:?APPLE_CERTIFICATE is required}"
+          : "${APPLE_CERTIFICATE_PASSWORD:?APPLE_CERTIFICATE_PASSWORD is required}"
+          : "${APPLE_SIGNING_IDENTITY:?APPLE_SIGNING_IDENTITY is required}"
+          : "${APPLE_API_KEY:?APPLE_API_KEY is required}"
+          : "${APPLE_API_ISSUER:?APPLE_API_ISSUER is required}"
+          : "${APPLE_KEY_P8:?APPLE_KEY_P8 is required}"
+
+          key_path="$RUNNER_TEMP/apple-api-key.p8"
+          umask 077
+          printf '%s' "$APPLE_KEY_P8" > "$key_path"
+          chmod 600 "$key_path"
+          trap 'rm -f "$key_path"' EXIT
+          export APPLE_API_KEY_PATH="$key_path"
+
+          bun run --bun tauri:build --target "$TARGET"
+        working-directory: crates/gui
+      - name: Build GUI bundle (Linux)
+        if: endsWith(inputs.target, '-linux-gnu')
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          bun run --bun tauri:build --target "$TARGET"
+        working-directory: crates/gui
+      - name: Check that the signed macOS update bundles the scorer
+        if: inputs.os == 'macos-26'
+        run: |
+          set -o pipefail
+          for archive in target/"$TARGET"/release/bundle/macos/*.app.tar.gz; do
+            tar -tzf "$archive" | grep -E '(^|/)Contents/MacOS/vtb-scorer$'
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: gui-${{ inputs.target }}
+          path: target/${{ inputs.target }}/release/bundle/
+          retention-days: 7
+
+      - name: Record cache and build evidence
+        if: always()
+        env:
+          COMPONENT_BUILD_OUTCOME: ${{ steps.components.outcome }}
+          RUST_CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+          RUST_CACHE_MATCHED_KEY: ${{ steps.rust-cache.outputs.cache-matched-key }}
+          BUN_CACHE_HIT: ${{ steps.bun-cache.outputs.cache-hit }}
+          TARGET: ${{ inputs.target }}
+        run: |
+          {
+            echo "### Release build: $TARGET"
+            echo "Rust exact cache hit: ${RUST_CACHE_HIT:-false} (matched key: ${RUST_CACHE_MATCHED_KEY:-none})"
+            echo "Bun download cache hit: ${BUN_CACHE_HIT:-not used/miss}"
+            echo "Component build step: $COMPONENT_BUILD_OUTCOME (one invocation configured per target)"
+            echo "GUI hook uses SIDECAR_PREBUILT_DIR; check its staging records in the build log."
+            echo "See job step durations for compilation, packaging, and signing timings."
+            if [[ -x "$FORGE_HOME/bin/forge" ]]; then
+              echo
+              echo '```text'
+              "$FORGE_HOME/bin/forge" store status || true
+              echo '```'
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prune Forge cache
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          "$FORGE_HOME/bin/forge" store gc --older-than 7d
+
+      - name: Save Cargo downloads and Forge objects
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            .forge/store
+            ~/.forge/native-cache
+            /root/.forge/native-cache
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}

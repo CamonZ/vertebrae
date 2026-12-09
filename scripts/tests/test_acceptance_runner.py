@@ -165,8 +165,7 @@ class RunnerTests(unittest.TestCase):
 
     @patch.object(runner.subprocess, "run")
     def test_producer_builds_once_and_packages_one_suite_without_a_backend(self, _docker):
-        self.env["VTB_RUST_DRIVER"] = "forge"
-        self.env["VTB_FORGE_GC_MAX_SIZE"] = "2G"
+        self.env["VTB_FORGE_GC_MAX_AGE"] = "7d"
 
         def fake_build(args, env, output, phase):
             self.calls.append((phase, args))
@@ -193,10 +192,7 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual([phase for phase, _ in self.calls], ["build", "package"])
         self.assertEqual(manifest["suite"], "gui")
         self.assertEqual(manifest["source"], "same-checkout")
-        self.assertIn("VTB_RUST_DRIVER=forge", self.calls[0][1])
-        self.assertIn("FORGE_HOME=/forge", self.calls[0][1])
-        self.assertIn("FORGE_NATIVE_CACHE=1", self.calls[0][1])
-        self.assertIn("VTB_FORGE_GC_MAX_SIZE=2G", self.calls[0][1])
+        self.assertIn("VTB_FORGE_GC_MAX_AGE=7d", self.calls[0][1])
         self.assertIn(f"{cache_dir / 'forge'}:/forge", self.calls[0][1])
         self.assertIn(f"{cache_dir / 'target'}:/app/target", self.calls[0][1])
         self.assertEqual(self.calls[0][1][-2:], ["/app/docker/acceptance-build.sh", "gui"])
@@ -366,9 +362,9 @@ class RunnerTests(unittest.TestCase):
         self.assertEqual(status, 7)
         self.assertEqual([p for p, _ in self.calls], ["backend", "seed", "cli", "gui", "daemon", "cleanup"])
         self.assertEqual(self.calls[-1][1][-5:], ["down", "--timeout", "10", "--volumes", "--remove-orphans"])
-        self.assertEqual(volume_create.call_count, 4)
+        self.assertEqual(volume_create.call_count, 5)
         self.assertEqual([c.args[0][-1] for c in volume_create.call_args_list],
-                         ["test-cache-cargo", "test-cache-target", "test-cache-rustup", "test-cache-npm"])
+                         ["test-cache-cargo", "test-cache-target", "test-cache-rustup", "test-cache-npm", "test-cache-forge"])
 
     @patch.object(runner.subprocess, "run")
     def test_interrupt_still_cleans_up(self, _volume_create):

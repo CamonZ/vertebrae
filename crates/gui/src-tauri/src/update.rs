@@ -1079,7 +1079,7 @@ mod tests {
         for name in ["gui", "cli", "daemon", "gate", "scorer", "extra"] {
             fs::write(directory.path().join(name), name).unwrap();
         }
-        let output = std::process::Command::new("node")
+        let output = std::process::Command::new("bun")
             .arg(concat!(
                 env!("CARGO_MANIFEST_DIR"),
                 "/../../../scripts/create-release-manifest.mjs"

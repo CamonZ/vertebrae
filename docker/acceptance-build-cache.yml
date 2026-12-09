@@ -5,13 +5,16 @@ services:
   test-runner:
     volumes:
       - ${VTB_ACCEPTANCE_BUILD_CACHE_DIR:?build cache directory required}/cargo:/cargo
+      - ${VTB_ACCEPTANCE_BUILD_CACHE_DIR:?build cache directory required}/forge:/forge
       - ${VTB_ACCEPTANCE_BUILD_CACHE_DIR:?build cache directory required}/target:/app/target
   daemon-test-runner:
     volumes:
       - ${VTB_ACCEPTANCE_BUILD_CACHE_DIR:?build cache directory required}/cargo:/cargo
+      - ${VTB_ACCEPTANCE_BUILD_CACHE_DIR:?build cache directory required}/forge:/forge
       - ${VTB_ACCEPTANCE_BUILD_CACHE_DIR:?build cache directory required}/target:/app/target
   gui-test-runner:
     volumes:
       - ${VTB_ACCEPTANCE_BUILD_CACHE_DIR:?build cache directory required}/cargo:/cargo
+      - ${VTB_ACCEPTANCE_BUILD_CACHE_DIR:?build cache directory required}/forge:/forge
       - ${VTB_ACCEPTANCE_BUILD_CACHE_DIR:?build cache directory required}/target:/app/target
       - ${VTB_ACCEPTANCE_BUILD_CACHE_DIR:?build cache directory required}/npm:/npm-cache

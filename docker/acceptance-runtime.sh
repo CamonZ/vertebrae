@@ -21,4 +21,6 @@ if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" = 1 ]; then
         test -x /app/target/debug/vtb-scorer
         test -x /app/crates/gui/node_modules/.bin/vite
     fi
+else
+    source /app/docker/acceptance-forge.sh
 fi

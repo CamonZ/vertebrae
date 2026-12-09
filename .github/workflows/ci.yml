@@ -4,7 +4,7 @@ on:
   push:
     branches: [master]
   pull_request:
-    branches: [master, epic/a8dbc95c-atlas-machine-flow]
+    branches: [master]
 
 env:
   CARGO_TERM_COLOR: always
@@ -33,7 +33,14 @@ jobs:
           components: rustfmt, clippy, llvm-tools-preview
 
       - name: Install runner dependencies
-        run: apt-get update -qq && apt-get install -y --no-install-recommends build-essential cmake libclang-dev zstd
+        run: apt-get update -qq && apt-get install -y --no-install-recommends build-essential cmake libclang-dev zstd unzip
+
+      - name: Install Bun for the publisher compatibility test
+        uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+        env:
+          HOME: /home/podmantest
+        with:
+          bun-version: 1.4.2
 
       - name: Restore Cargo downloads and Forge objects
         id: rust-checks-cache
@@ -87,7 +94,7 @@ jobs:
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.rust-checks-cache.outputs.cache-hit != 'true'
         run: |
           runuser --preserve-environment -u podmantest -- env HOME=/home/podmantest \
-            forge store gc --max-size 2G
+            forge store gc --older-than 7d
 
       - name: Save Cargo downloads and Forge objects on master
         if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.rust-checks-cache.outputs.cache-hit != 'true'
@@ -111,8 +118,15 @@ jobs:
         with:
           components: llvm-tools-preview
 
+      - name: Install Forge
+        run: |
+          scripts/install-forge.sh
+          echo "$HOME/.forge/bin" >> "$GITHUB_PATH"
+
       - name: Install cargo-llvm-cov
-        uses: taiki-e/install-action@cargo-llvm-cov
+        uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-llvm-cov@0.9.1
 
       - name: Set up native compiler cache
         run: |
@@ -128,41 +142,48 @@ jobs:
             echo 'CMAKE_CXX_COMPILER_LAUNCHER=ccache'
           } >> "$GITHUB_ENV"
 
-      - name: Restore native coverage build cache
-        id: coverage-native-cache
+      - name: Restore Forge and native coverage caches
+        id: coverage-cache
         uses: actions/cache/restore@v4
         with:
-          path: ${{ runner.temp }}/llvm-cov-ccache
-          key: coverage-ccache-v1-ubuntu24.04-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
+          path: |
+            ~/.forge/store
+            ${{ runner.temp }}/llvm-cov-ccache
+          key: coverage-forge-v1-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', 'scripts/install-forge.sh') }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-${{ github.sha }}
           restore-keys: |
-            coverage-ccache-v1-ubuntu24.04-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
-            coverage-ccache-v1-ubuntu24.04-${{ runner.arch }}-
+            coverage-forge-v1-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', 'scripts/install-forge.sh') }}-${{ runner.arch }}-${{ hashFiles('Cargo.lock') }}-
+            coverage-forge-v1-ubuntu24.04-${{ hashFiles('rust-toolchain.toml', 'scripts/install-forge.sh') }}-${{ runner.arch }}-
 
-      # Instrumented Rust output is rebuilt. ccache only reuses native C/C++ objects.
       - name: Run instrumented tests and require 75% line coverage
         run: |
           ccache --zero-stats
           scripts/validate.sh rust-coverage
 
-      - name: Record native coverage cache use
-        if: always() && steps.coverage-native-cache.outcome == 'success'
-        run: ccache --show-stats >> "$GITHUB_STEP_SUMMARY"
+      - name: Record coverage cache use
+        if: always() && steps.coverage-cache.outcome == 'success'
+        env:
+          RESTORED_KEY: ${{ steps.coverage-cache.outputs.cache-matched-key }}
+        run: |
+          {
+            echo "Restored cache: ${RESTORED_KEY:-none}"
+            forge store status
+            ccache --show-stats
+          } >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Save native coverage build cache on master
-        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.coverage-native-cache.outputs.cache-hit != 'true'
+      - name: Save Forge and native coverage caches
+        if: github.event_name == 'push' && github.ref == 'refs/heads/master' && steps.coverage-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
-          path: ${{ runner.temp }}/llvm-cov-ccache
-          key: ${{ steps.coverage-native-cache.outputs.cache-primary-key }}
+          path: |
+            ~/.forge/store
+            ${{ runner.temp }}/llvm-cov-ccache
+          key: ${{ steps.coverage-cache.outputs.cache-primary-key }}
 
   gui-static:
     name: GUI static checks
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.2
@@ -172,7 +193,12 @@ jobs:
           key: ci-bun-1.4.2-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('crates/gui/bun.lock') }}
       - run: bun install --frozen-lockfile
         working-directory: crates/gui
-      - run: bun run test:sidecars && bun run test:cascade && bun run test:ratchet && bun run lint && bun run lint:css && bun run typecheck && bun run typecheck:strict
+      - run: |
+          bun test scripts/prepare-sidecars.test.mjs scripts/layer-cascade.test.mjs scripts/lint-ratchet.test.mjs
+          bun run --bun lint
+          bun run --bun lint:css
+          bun run --bun typecheck
+          bun run --bun typecheck:strict
         working-directory: crates/gui
       - name: Test acceptance orchestration contracts
         run: python3 -m unittest discover -s scripts/tests -p 'test_acceptance*.py'
@@ -186,9 +212,6 @@ jobs:
         shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
-        with:
-          node-version: 20
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
         with:
           bun-version: 1.4.2
@@ -199,7 +222,7 @@ jobs:
       - run: bun install --frozen-lockfile
         working-directory: crates/gui
       - name: Run GUI test shard
-        run: bun run test --shard=${{ matrix.shard }}/4 --maxWorkers=2
+        run: bun run --bun test --shard=${{ matrix.shard }}/4 --maxWorkers=2
         working-directory: crates/gui
 
   ci:
