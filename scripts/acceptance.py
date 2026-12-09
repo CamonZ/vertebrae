@@ -388,8 +388,12 @@ def build_runtime(suite, env, output):
     cache_directory = env.get("VTB_ACCEPTANCE_BUILD_CACHE_DIR")
     mounts = ["-v", f"{ROOT}:/app", "-v", f"{output}:/app/test-output"]
 
-    for kind, target in [("cargo", "/cargo"), ("target", "/app/target"),
-                         ("rustup", "/usr/local/rustup"), ("npm", "/npm-cache")]:
+    mount_specs = [("cargo", "/cargo"), ("target", "/app/target"),
+                   ("rustup", "/usr/local/rustup"), ("npm", "/npm-cache")]
+    if env.get("VTB_RUST_DRIVER") == "forge":
+        mount_specs.append(("forge", "/forge"))
+
+    for kind, target in mount_specs:
         if cache_directory and kind != "rustup":
             directory = Path(cache_directory) / kind
             directory.mkdir(parents=True, exist_ok=True)
@@ -405,7 +409,15 @@ def build_runtime(suite, env, output):
         mounts.extend(["-v", f"{node_volume}:/app/crates/gui/node_modules"])
 
     build_container = f"{env['COMPOSE_PROJECT_NAME']}-build"
-    build_tools = ["-e", "VTB_RUST_DRIVER=forge"] if env.get("VTB_RUST_DRIVER") == "forge" else []
+    build_tools = []
+    if env.get("VTB_RUST_DRIVER") == "forge":
+        build_tools = [
+            "-e", "VTB_RUST_DRIVER=forge",
+            "-e", "FORGE_HOME=/forge",
+            "-e", "FORGE_NATIVE_CACHE=1",
+        ]
+        if env.get("VTB_FORGE_GC_MAX_SIZE"):
+            build_tools.extend(["-e", f"VTB_FORGE_GC_MAX_SIZE={env['VTB_FORGE_GC_MAX_SIZE']}"])
     container = ["docker", "run", "--rm", "--name", build_container, "--entrypoint", "/bin/bash", "-w", "/app",
                  "-e", "CARGO_HOME=/cargo", "-e", "npm_config_cache=/npm-cache",
                  *build_tools, *mounts, env[image_env(suite)]]

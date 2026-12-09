@@ -118,8 +118,8 @@ copy_gui_asset() {
 }
 
 : > gui-assets/paths.env
-copy_gui_asset darwin-aarch64 gui-macos-26 '*.app.tar.gz'
-copy_gui_asset linux-x86_64 gui-ubuntu-22.04 '*.AppImage*'
+copy_gui_asset darwin-aarch64 gui-aarch64-apple-darwin '*.app.tar.gz'
+copy_gui_asset linux-x86_64 gui-x86_64-unknown-linux-gnu '*.AppImage*'
 source gui-assets/paths.env
 
 node scripts/create-gui-update-manifest.mjs \
@@ -148,7 +148,6 @@ fi
 mkdir -p manifests
 for target in \
   aarch64-apple-darwin \
-  aarch64-unknown-linux-gnu \
   x86_64-unknown-linux-gnu; do
   manifest_args=(
     --channel "$UPDATE_CHANNEL"

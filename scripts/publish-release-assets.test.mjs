@@ -183,17 +183,16 @@ async function writeFakeGh(binDirectory) {
 }
 
 async function writeReleaseInputs(releaseInput) {
-  await mkdir(join(releaseInput, "gui-macos-26"), { recursive: true });
-  await mkdir(join(releaseInput, "gui-ubuntu-22.04"), { recursive: true });
+  await mkdir(join(releaseInput, "gui-aarch64-apple-darwin"), { recursive: true });
+  await mkdir(join(releaseInput, "gui-x86_64-unknown-linux-gnu"), { recursive: true });
 
-  await writeFile(join(releaseInput, "gui-macos-26", "Vertebrae_1.2.3_arm64.app.tar.gz"), "mac app");
-  await writeFile(join(releaseInput, "gui-macos-26", "Vertebrae_1.2.3_arm64.app.tar.gz.sig"), "mac signature\n");
-  await writeFile(join(releaseInput, "gui-ubuntu-22.04", "Vertebrae_1.2.3_amd64.AppImage"), "linux app");
-  await writeFile(join(releaseInput, "gui-ubuntu-22.04", "Vertebrae_1.2.3_amd64.AppImage.sig"), "linux signature\n");
+  await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", "Vertebrae_1.2.3_arm64.app.tar.gz"), "mac app");
+  await writeFile(join(releaseInput, "gui-aarch64-apple-darwin", "Vertebrae_1.2.3_arm64.app.tar.gz.sig"), "mac signature\n");
+  await writeFile(join(releaseInput, "gui-x86_64-unknown-linux-gnu", "Vertebrae_1.2.3_amd64.AppImage"), "linux app");
+  await writeFile(join(releaseInput, "gui-x86_64-unknown-linux-gnu", "Vertebrae_1.2.3_amd64.AppImage.sig"), "linux signature\n");
 
   for (const target of [
     "aarch64-apple-darwin",
-    "aarch64-unknown-linux-gnu",
     "x86_64-unknown-linux-gnu",
   ]) {
     const targetDirectory = join(releaseInput, `binaries-${target}`);

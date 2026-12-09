@@ -91,8 +91,15 @@ jobs:
             docker push "$image"
             docker manifest inspect --verbose "$image" > "$manifest"
           fi
-          # Resolve the single-platform digest without downloading image layers.
-          digest="$(jq -er '.Descriptor.digest' "$manifest")"
+          # Resolve the linux/amd64 digest without downloading image layers.
+          # BuildKit may push either a single manifest object or an OCI index array.
+          digest="$(jq -er '
+            if type == "array" then
+              map(select(.Descriptor.platform.os == "linux" and .Descriptor.platform.architecture == "amd64"))[0].Descriptor.digest
+            else
+              .Descriptor.digest
+            end
+          ' "$manifest")"
           [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]
           printf 'image=%s@%s\n' "${image%:*}" "$digest" >> "$GITHUB_OUTPUT"
 
@@ -120,9 +127,8 @@ jobs:
       UPDATE_BUILD: ${{ needs.metadata.outputs.build }}
       UPDATE_SHA: ${{ needs.metadata.outputs.source_sha }}
       TAURI_UPDATE_PUBLIC_KEY: ${{ vars.TAURI_UPDATE_PUBLIC_KEY }}
-      CC_aarch64_unknown_linux_gnu: aarch64-linux-gnu-gcc
-      AR_aarch64_unknown_linux_gnu: aarch64-linux-gnu-ar
-      CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER: aarch64-linux-gnu-gcc
+      FORGE_STORE: ${{ github.workspace }}/.forge/store
+      FORGE_NATIVE_CACHE: '1'
       TARGET: ${{ matrix.target }}
       SIDECAR_PREBUILT_DIR: ${{ github.workspace }}/target/${{ matrix.target }}/release
       APPIMAGE_EXTRACT_AND_RUN: '1'
@@ -133,9 +139,6 @@ jobs:
           - target: aarch64-apple-darwin
             os: macos-26
             gui: true
-          - target: aarch64-unknown-linux-gnu
-            os: ubuntu-latest
-            gui: false
           - target: x86_64-unknown-linux-gnu
             os: ubuntu-latest
             gui: true
@@ -151,30 +154,35 @@ jobs:
         id: build-tools
         run: |
           if [[ -f scripts/install-forge.sh && -f crates/gui/bun.lock ]]; then
+            forge_home="${HOME}/.forge"
+            if [[ "$(id -u)" -eq 0 ]]; then
+              forge_home=/root/.forge
+            fi
+            export FORGE_HOME="$forge_home"
             scripts/install-forge.sh
-            echo "$HOME/.forge/bin" >> "$GITHUB_PATH"
+            echo "FORGE_HOME=$forge_home" >> "$GITHUB_ENV"
+            echo "$forge_home/bin" >> "$GITHUB_PATH"
             echo 'VTB_RUST_DRIVER=forge' >> "$GITHUB_ENV"
             echo 'bun=true' >> "$GITHUB_OUTPUT"
             echo 'rust=forge' >> "$GITHUB_OUTPUT"
           else
             echo 'rust=cargo' >> "$GITHUB_OUTPUT"
           fi
-      - name: Restore Rust downloads and build cache
+      - name: Restore Cargo downloads and Forge objects
         id: rust-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: |
             ~/.cargo/registry
             ~/.cargo/git
-            target/release/deps
-            target/release/build
-            target/release/.fingerprint
-            target/${{ matrix.target }}/release/deps
-            target/${{ matrix.target }}/release/build
-            target/${{ matrix.target }}/release/.fingerprint
-          key: release-v2-${{ steps.build-tools.outputs.rust }}-${{ inputs.cache_epoch || 'warm' }}-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.target }}-rust1.99.1-release-${{ hashFiles('docker/release.Dockerfile', 'Cargo.lock', '**/Cargo.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ needs.metadata.outputs.source_sha }}
+            ${{ github.workspace }}/.forge/store
+            ~/.forge/native-cache
+            /root/.forge/native-cache
+          key: release-forge-v1-${{ steps.build-tools.outputs.rust }}-${{ inputs.cache_epoch || 'warm' }}-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.target }}-rust1.99.1-release-${{ hashFiles('docker/release.Dockerfile', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-${{ needs.metadata.outputs.source_sha }}
+          # Forge validates compilation inputs on each hit, including after a lockfile change.
           restore-keys: |
-            release-v2-${{ steps.build-tools.outputs.rust }}-${{ inputs.cache_epoch || 'warm' }}-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.target }}-rust1.99.1-release-${{ hashFiles('docker/release.Dockerfile', 'Cargo.lock', '**/Cargo.toml', '.cargo/config*', 'scripts/install-forge.sh') }}-
+            release-forge-v1-${{ steps.build-tools.outputs.rust }}-${{ inputs.cache_epoch || 'warm' }}-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.target }}-rust1.99.1-release-${{ hashFiles('docker/release.Dockerfile', '.cargo/config*', 'scripts/install-forge.sh') }}-${{ hashFiles('Cargo.lock') }}-
+            release-forge-v1-${{ steps.build-tools.outputs.rust }}-${{ inputs.cache_epoch || 'warm' }}-${{ matrix.os }}-${{ runner.arch }}-${{ matrix.target }}-rust1.99.1-release-${{ hashFiles('docker/release.Dockerfile', '.cargo/config*', 'scripts/install-forge.sh') }}-
       - name: Build uniquely identified component artifacts (once per target)
         id: components
         env:
@@ -261,7 +269,7 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: matrix.gui
         with:
-          name: gui-${{ matrix.os }}
+          name: gui-${{ matrix.target }}
           path: target/${{ matrix.target }}/release/bundle/
           retention-days: 7
 
@@ -270,17 +278,41 @@ jobs:
         env:
           COMPONENT_BUILD_OUTCOME: ${{ steps.components.outcome }}
           RUST_CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
+          RUST_CACHE_MATCHED_KEY: ${{ steps.rust-cache.outputs.cache-matched-key }}
           BUN_CACHE_HIT: ${{ steps.bun-cache.outputs.cache-hit }}
           TARGET: ${{ matrix.target }}
         run: |
           {
             echo "### Release build: $TARGET"
-            echo "Rust exact cache hit: ${RUST_CACHE_HIT:-false} (partial restores appear in the cache log)"
+            echo "Rust exact cache hit: ${RUST_CACHE_HIT:-false} (matched key: ${RUST_CACHE_MATCHED_KEY:-none})"
             echo "Bun download cache hit: ${BUN_CACHE_HIT:-not used/miss}"
             echo "Component build step: $COMPONENT_BUILD_OUTCOME (one invocation configured per target)"
             echo "GUI hook uses SIDECAR_PREBUILT_DIR; check its staging records in the build log."
             echo "See job step durations for compilation, packaging, and signing timings."
+            if [[ -x "$FORGE_HOME/bin/forge" ]]; then
+              echo
+              echo '```text'
+              "$FORGE_HOME/bin/forge" store status || true
+              echo '```'
+            fi
           } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Prune Forge cache
+        if: steps.build-tools.outputs.rust == 'forge' && steps.rust-cache.outputs.cache-hit != 'true'
+        run: |
+          "$FORGE_HOME/bin/forge" store gc --max-size 2G
+
+      - name: Save Cargo downloads and Forge objects
+        if: steps.rust-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            ~/.cargo/registry
+            ~/.cargo/git
+            ${{ github.workspace }}/.forge/store
+            ~/.forge/native-cache
+            /root/.forge/native-cache
+          key: ${{ steps.rust-cache.outputs.cache-primary-key }}
 
   publish:
     needs: [metadata, build]

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { execFile } from "node:child_process";
+import { execFile, execFileSync } from "node:child_process";
 import { createServer } from "node:http";
 import { readFile } from "node:fs/promises";
 import { promisify } from "node:util";
@@ -41,6 +41,43 @@ test("fetches the master manifest through a release-asset redirect", async () =>
   } finally {
     await closeServer(server);
   }
+});
+
+test("resolves linux/amd64 digest from both single-object and OCI index manifests", async () => {
+  const workflow = await readFile(workflowPath, "utf8");
+  const jqFilter = workflow.match(/digest="\$\(jq -er '([\s\S]*?)' "\$manifest"\)"/)?.[1];
+  assert.ok(jqFilter, "the release workflow must extract the linux-image digest with jq");
+
+  const expectedDigest = "sha256:" + "a".repeat(64);
+  const singleObject = JSON.stringify({
+    Descriptor: { digest: expectedDigest, platform: { os: "linux", architecture: "amd64" } },
+  });
+  const ociIndexArray = JSON.stringify([
+    {
+      Descriptor: { digest: "sha256:" + "0".repeat(64), platform: { os: "unknown", architecture: "unknown" } },
+    },
+    {
+      Descriptor: { digest: expectedDigest, platform: { os: "linux", architecture: "amd64" } },
+    },
+  ]);
+
+  for (const payload of [singleObject, ociIndexArray]) {
+    const stdout = execFileSync("jq", ["-er", jqFilter], {
+      encoding: "utf8",
+      input: payload,
+    });
+    assert.equal(stdout.trim(), expectedDigest);
+  }
+});
+
+test("release workflow uses target-scoped GUI artifacts, Forge store cache, and omits Linux ARM64", async () => {
+  const workflow = await readFile(workflowPath, "utf8");
+  assert.match(workflow, /name: gui-\$\{\{ matrix\.target \}\}/);
+  assert.doesNotMatch(workflow, /aarch64-unknown-linux-gnu/);
+  assert.match(workflow, /FORGE_NATIVE_CACHE: '1'/);
+  assert.match(workflow, /\.forge\/store/);
+  assert.match(workflow, /\.forge\/native-cache/);
+  assert.match(workflow, /store gc --max-size 2G/);
 });
 
 function extractMasterManifestFetch(workflow) {
