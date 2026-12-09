@@ -1434,6 +1434,12 @@
   color: var(--color-fg-soft);
 }
 
+[slot^="annotation-"] :is(textarea, input) {
+  caret-color: auto;
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 /* Three disclosure levels: group, call preview, operation evidence and recorded data. */
 .tool-activity-group {
   margin: 8px 0 12px;
