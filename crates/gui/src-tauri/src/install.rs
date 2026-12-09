@@ -25,12 +25,14 @@
 
 use std::env;
 use std::fs;
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 use serde::{Deserialize, Serialize};
 use vertebrae_installer::{
-    data_bin_dir, install_binary, install_service, service_status_for_installation, symlink_path,
-    InstallerError, ServiceStatus,
+    bin_dir, data_bin_dir, data_dir, install_binary, install_service,
+    service_status_for_installation, symlink_path, BinaryTransaction, InstallerError,
+    ServiceStatus,
 };
 
 use crate::commands::CommandError;
@@ -45,6 +47,8 @@ const CLI_BIN: &str = "vtb";
 const DAEMON_BIN: &str = "vtb-daemon";
 const GATE_BIN: &str = "vtb-gate";
 pub(crate) const SCORER_BIN: &str = "vtb-scorer";
+const LEGACY_MANAGED_COMPONENTS: [&str; 3] = [CLI_BIN, DAEMON_BIN, GATE_BIN];
+const COMPONENTS_ADDED_ON_UPGRADE: [&str; 1] = [SCORER_BIN];
 
 // ---------------------------------------------------------------------------
 // Response types — these are auto-exported to TypeScript via tauri-specta.
@@ -159,6 +163,10 @@ pub async fn install_components(
         scorer,
     } = selection;
 
+    if !scorer {
+        record_upgrade_component_handled(&upgrade_component_marker(SCORER_BIN)?)?;
+    }
+
     for (selected, name) in [
         (cli, CLI_BIN),
         (daemon, DAEMON_BIN),
@@ -179,6 +187,102 @@ pub async fn install_components(
     }
 
     compute_status()
+}
+
+/// Adopt bundled components that the previous updater could not install.
+/// A managed core identifies an existing app install. Fresh installs still
+/// use the welcome screen, which records an explicit choice to skip a component.
+pub(crate) fn install_added_upgrade_components() -> Result<(), CommandError> {
+    let staged = data_bin_dir().map_err(installer_error)?;
+    let links = bin_dir().map_err(installer_error)?;
+    if !has_managed_legacy_components(&staged, &links) {
+        return Ok(());
+    }
+
+    for name in COMPONENTS_ADDED_ON_UPGRADE {
+        install_added_upgrade_component(name, &links)?;
+    }
+    Ok(())
+}
+
+fn install_added_upgrade_component(name: &str, links: &Path) -> Result<(), CommandError> {
+    let marker = upgrade_component_marker(name)?;
+    if !path_is_missing(&marker)? {
+        return Ok(());
+    }
+
+    // Serialize first launches. A failed activation leaves the marker absent
+    // so the next launch can retry.
+    let lock_path = marker.with_extension("lock");
+    let lock = open_upgrade_component_file(&lock_path, false).map_err(|error| CommandError {
+        message: format!("Could not open {}: {error}", lock_path.display()),
+    })?;
+    fs2::FileExt::lock_exclusive(&lock).map_err(|error| CommandError {
+        message: format!("Could not lock {}: {error}", lock_path.display()),
+    })?;
+    if !path_is_missing(&marker)? {
+        return Ok(());
+    }
+
+    if path_is_missing(&links.join(name))? && !is_on_path(name) {
+        let source = resolve_sidecar_path(name)?;
+        BinaryTransaction::activate(&[(name, &source)])
+            .map_err(installer_error)?
+            .commit();
+    }
+    record_upgrade_component_handled(&marker)
+}
+
+fn has_managed_legacy_components(staged: &Path, links: &Path) -> bool {
+    LEGACY_MANAGED_COMPONENTS.iter().all(|name| {
+        let binary = staged.join(name);
+        binary.is_file() && symlink_points_to_staged(&links.join(name), &binary)
+    })
+}
+
+fn upgrade_component_marker(name: &str) -> Result<PathBuf, CommandError> {
+    Ok(data_dir()
+        .map_err(installer_error)?
+        .join("upgrade-components")
+        .join(name))
+}
+
+fn path_is_missing(path: &Path) -> Result<bool, CommandError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(false),
+        Err(error) if error.kind() == ErrorKind::NotFound => Ok(true),
+        Err(error) => Err(CommandError {
+            message: format!("Could not inspect {}: {error}", path.display()),
+        }),
+    }
+}
+
+fn record_upgrade_component_handled(marker: &Path) -> Result<(), CommandError> {
+    open_upgrade_component_file(marker, true)
+        .map(drop)
+        .or_else(|error| {
+            if error.kind() == ErrorKind::AlreadyExists {
+                Ok(())
+            } else {
+                Err(error)
+            }
+        })
+        .map_err(|error| CommandError {
+            message: format!("Could not record upgrade for {}: {error}", marker.display()),
+        })
+}
+
+fn open_upgrade_component_file(path: &Path, exclusive: bool) -> std::io::Result<fs::File> {
+    let root = path
+        .parent()
+        .ok_or_else(|| std::io::Error::other("upgrade component path has no parent"))?;
+    fs::create_dir_all(root)?;
+    fs::OpenOptions::new()
+        .write(true)
+        .create(true)
+        .truncate(false)
+        .create_new(exclusive)
+        .open(path)
 }
 
 // ---------------------------------------------------------------------------
@@ -655,6 +759,35 @@ mod tests {
             !found,
             "is_on_path should reject {bin_name} when it's not executable"
         );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn legacy_upgrade_recognizes_only_an_existing_managed_core() {
+        let root = tempfile::tempdir().unwrap();
+        let staged = root.path().join("staged");
+        let links = root.path().join("links");
+        fs::create_dir(&staged).unwrap();
+        fs::create_dir(&links).unwrap();
+
+        assert!(!has_managed_legacy_components(&staged, &links));
+        for name in LEGACY_MANAGED_COMPONENTS {
+            let binary = staged.join(name);
+            fs::write(&binary, name).unwrap();
+            std::os::unix::fs::symlink(binary, links.join(name)).unwrap();
+        }
+        assert!(has_managed_legacy_components(&staged, &links));
+        assert!(path_is_missing(&links.join(SCORER_BIN)).unwrap());
+
+        let marker = root.path().join("migration").join(SCORER_BIN);
+        assert!(path_is_missing(&marker).unwrap());
+        record_upgrade_component_handled(&marker).unwrap();
+        record_upgrade_component_handled(&marker).unwrap();
+        assert!(!path_is_missing(&marker).unwrap());
+
+        fs::remove_file(links.join(CLI_BIN)).unwrap();
+        fs::write(links.join(CLI_BIN), b"external").unwrap();
+        assert!(!has_managed_legacy_components(&staged, &links));
     }
 
     #[test]

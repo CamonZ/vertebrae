@@ -217,6 +217,15 @@ jobs:
             npm ci
           fi
         working-directory: crates/gui
+      - name: Check that the updater accepts publisher-generated manifests
+        if: matrix.gui && matrix.os == 'macos-26'
+        run: |
+          "${VTB_RUST_DRIVER:-cargo}" test --locked -p gui --lib \
+            update::tests::publisher_manifest_accepts_future_components_and_ignores_optional_metadata
+          "${VTB_RUST_DRIVER:-cargo}" test --locked -p gui --lib \
+            install::tests::legacy_upgrade_recognizes_only_an_existing_managed_core
+          "${VTB_RUST_DRIVER:-cargo}" test --locked -p vertebrae-installer \
+            binary_transaction_adds_a_component_to_a_legacy_install
       - name: Set GUI bundle version
         if: matrix.gui
         run: node ../../scripts/configure-gui-release.mjs src-tauri/tauri.conf.json
@@ -266,6 +275,13 @@ jobs:
             npm run tauri:build -- --target "$TARGET"
           fi
         working-directory: crates/gui
+      - name: Check that the signed macOS update bundles the scorer
+        if: matrix.gui && matrix.os == 'macos-26'
+        run: |
+          set -o pipefail
+          for archive in target/"$TARGET"/release/bundle/macos/*.app.tar.gz; do
+            tar -tzf "$archive" | grep -E '(^|/)Contents/MacOS/vtb-scorer$'
+          done
       - uses: actions/upload-artifact@v4
         if: matrix.gui
         with:
@@ -333,9 +349,14 @@ jobs:
       - uses: actions/download-artifact@v4
         with:
           path: release-input
+      - name: Check release manifest compatibility
+        run: >-
+          node --test scripts/publish-release-assets.test.mjs
+          scripts/configure-gui-release.test.mjs scripts/release-workflow.test.mjs
       - name: Sign artifacts and publish channel metadata
         env:
           GH_TOKEN: ${{ github.token }}
           VTB_UPDATE_PRIVATE_KEY: ${{ secrets.VTB_UPDATE_PRIVATE_KEY }}
           VTB_UPDATE_PUBLIC_KEY: ${{ vars.VTB_UPDATE_PUBLIC_KEY }}
+          VTB_LEGACY_MANIFEST_FORMAT: ${{ vars.VTB_LEGACY_MANIFEST_FORMAT }}
         run: scripts/publish-release-assets.sh

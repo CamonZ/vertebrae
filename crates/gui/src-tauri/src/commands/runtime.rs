@@ -5,16 +5,7 @@ use tauri_plugin_updater::UpdaterExt;
 use url::Url;
 
 const UPDATE_RESPONSE_PREVIEW_LIMIT: usize = 256;
-const GUI_UPDATE_CHANNEL_ENDPOINTS: [(&str, &str); 2] = [
-    (
-        "master",
-        "https://github.com/CamonZ/vertebrae/releases/download/channel-master/gui-latest.json",
-    ),
-    (
-        "release",
-        "https://github.com/CamonZ/vertebrae/releases/download/channel-release/gui-latest.json",
-    ),
-];
+const GUI_UPDATE_CHANNELS: [&str; 2] = ["master", "release"];
 
 // ============================================================================
 // Runtime Status and Lifecycle Commands
@@ -85,10 +76,13 @@ pub struct GuiUpdateChannelStatus {
 pub async fn check_gui_update_channels(
     app_handle: tauri::AppHandle,
 ) -> Vec<GuiUpdateChannelStatus> {
-    let mut statuses = Vec::with_capacity(GUI_UPDATE_CHANNEL_ENDPOINTS.len());
+    let mut statuses = Vec::with_capacity(GUI_UPDATE_CHANNELS.len());
 
-    for (channel, endpoint) in GUI_UPDATE_CHANNEL_ENDPOINTS {
-        let status = check_gui_update_channel(&app_handle, channel, endpoint).await;
+    for channel in GUI_UPDATE_CHANNELS {
+        let status = match crate::update::gui_manifest_url(channel) {
+            Ok(endpoint) => check_gui_update_channel(&app_handle, channel, &endpoint).await,
+            Err(error) => unavailable_channel_status(channel, "", error.message),
+        };
         statuses.push(status);
     }
 

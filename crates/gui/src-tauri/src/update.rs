@@ -3,7 +3,7 @@
 //! Discovery is read-only. Approval verifies and stages every artifact,
 //! activates sidecars with rollback, then installs the GUI without relaunching.
 
-use std::collections::HashMap;
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -22,9 +22,7 @@ use vertebrae_installer::{
 use crate::commands::CommandError;
 use crate::disk::sha256_hex;
 
-const COMPONENT_MANIFEST_BASE: &str =
-    "https://github.com/CamonZ/vertebrae/releases/download/channel-";
-const GUI_MANIFEST_BASE: &str = "https://github.com/CamonZ/vertebrae/releases/download/channel-";
+const UPDATE_CHANNEL_BASE: &str = "https://github.com/CamonZ/vertebrae/releases/download/channel-";
 const TARGET_TRIPLE: &str = env!("TAURI_ENV_TARGET_TRIPLE");
 const COMPONENT_ORDER: [ComponentSpec; 4] = [
     ComponentSpec {
@@ -44,7 +42,8 @@ const COMPONENT_ORDER: [ComponentSpec; 4] = [
         binary_name: "vtb-scorer",
     },
 ];
-const SIGNED_COMPONENTS: [&str; 5] = ["gui", "cli", "daemon", "gate", "scorer"];
+const MANIFEST_SCHEMA: u32 = 2;
+const MAX_MANIFEST_BYTES: usize = 1024 * 1024;
 const GUI_COMPONENT_KEY: &str = "gui";
 /// The GUI's progress entry follows every managed component's.
 const GUI_PROGRESS: usize = COMPONENT_ORDER.len();
@@ -115,7 +114,7 @@ struct ReleaseManifest {
     schema: u32,
     channel: String,
     generated_at: String,
-    components: HashMap<String, ArtifactManifest>,
+    components: BTreeMap<String, ArtifactManifest>,
     signature: String,
     public_key: String,
 }
@@ -161,8 +160,7 @@ pub async fn apply_approved_component_update(
     }
     result.build = manifest
         .components
-        .values()
-        .next()
+        .get(GUI_COMPONENT_KEY)
         .map(|artifact| artifact.build.clone())
         .unwrap_or_default();
     result.compatibility = format!("{} / {}", TARGET_TRIPLE, version);
@@ -442,17 +440,40 @@ fn failed_result(
     result
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn validate_preflight(
     channel: &str,
     version: &str,
     expected_build: Option<&str>,
     manifest: &ReleaseManifest,
 ) -> Result<(), CommandError> {
-    if manifest.schema != 1 {
+    let required_space = validate_manifest(channel, version, expected_build, manifest)?;
+    for spec in COMPONENT_ORDER {
+        if !is_managed_or_absent(spec.binary_name)? {
+            return Err(update_error(format!(
+                "Component '{}' is not GUI-managed",
+                spec.manifest_key
+            )));
+        }
+    }
+    let root = data_dir().map_err(|error| update_error(error.to_string()))?;
+    fs::create_dir_all(&root).map_err(|error| update_error(error.to_string()))?;
+    if crate::disk::available_space(&root).map_err(|error| update_error(error.to_string()))?
+        < required_space
+    {
+        return Err(update_error(
+            "Not enough disk space for the verified release",
+        ));
+    }
+    Ok(())
+}
+
+fn validate_manifest(
+    channel: &str,
+    version: &str,
+    expected_build: Option<&str>,
+    manifest: &ReleaseManifest,
+) -> Result<u64, CommandError> {
+    if manifest.schema != MANIFEST_SCHEMA {
         return Err(update_error(format!(
             "Unsupported component manifest schema {}",
             manifest.schema
@@ -463,126 +484,103 @@ fn validate_preflight(
             "Selected update channel does not match the signed manifest",
         ));
     }
-    if version.is_empty()
-        || manifest
-            .components
-            .values()
-            .any(|artifact| artifact.version != version)
-    {
-        return Err(update_error(
-            "Selected release version does not match the signed artifacts",
-        ));
-    }
-    if let Some(build) = expected_build {
-        if manifest
-            .components
-            .values()
-            .any(|artifact| artifact.build != build)
-        {
+    verify_manifest_signature(manifest)?;
+    let names = COMPONENT_ORDER
+        .iter()
+        .map(|spec| spec.manifest_key)
+        .chain(std::iter::once(GUI_COMPONENT_KEY));
+    let mut required_space = MIN_FREE_SPACE;
+    for name in names {
+        let artifact = manifest.components.get(name).ok_or_else(|| {
+            update_error(format!(
+                "Signed manifest is missing required component '{name}'"
+            ))
+        })?;
+        if version.is_empty() || artifact.version != version {
+            return Err(update_error(
+                "Selected release version does not match the signed artifacts",
+            ));
+        }
+        if expected_build.is_some_and(|build| artifact.build != build) {
             return Err(update_error(
                 "Selected release build does not match the signed artifacts",
             ));
         }
+        validate_artifact_metadata(name, artifact, &manifest.public_key)?;
+        required_space = required_space
+            .checked_add(artifact.size)
+            .ok_or_else(|| update_error("Signed release size exceeds supported limits"))?;
     }
-    verify_manifest_signature(manifest)?;
-    for spec in COMPONENT_ORDER {
-        let artifact = manifest.components.get(spec.manifest_key).ok_or_else(|| {
-            update_error(format!(
-                "Signed manifest is missing required component '{}'",
-                spec.manifest_key
-            ))
-        })?;
-        if artifact.target != TARGET_TRIPLE {
-            return Err(update_error(format!(
-                "Component '{}' targets {}, expected {TARGET_TRIPLE}",
-                spec.manifest_key, artifact.target
-            )));
-        }
-        if artifact.url.parse::<Url>().is_err() || !artifact.url.starts_with("https://") {
-            return Err(update_error(format!(
-                "Component '{}' has an unsafe artifact URL",
-                spec.manifest_key
-            )));
-        }
-        if artifact.sha256.len() != 64
-            || !artifact
-                .sha256
-                .chars()
-                .all(|character| character.is_ascii_hexdigit())
-        {
-            return Err(update_error(format!(
-                "Component '{}' has an invalid SHA-256",
-                spec.manifest_key
-            )));
-        }
-        if artifact.public_key != manifest.public_key {
-            return Err(update_error(format!(
-                "Component '{}' has a different signing identity",
-                spec.manifest_key
-            )));
-        }
-        if !is_managed_or_absent(spec.binary_name)? {
-            return Err(update_error(format!(
-                "Component '{}' is not GUI-managed",
-                spec.manifest_key
-            )));
-        }
-    }
-    let gui = manifest
-        .components
-        .get(GUI_COMPONENT_KEY)
-        .ok_or_else(|| update_error("Signed manifest is missing required component 'gui'"))?;
-    if gui.target != TARGET_TRIPLE {
+    Ok(required_space)
+}
+
+fn validate_artifact_metadata(
+    name: &str,
+    artifact: &ArtifactManifest,
+    public_key: &str,
+) -> Result<(), CommandError> {
+    if artifact.target != TARGET_TRIPLE {
         return Err(update_error(format!(
-            "Component 'gui' targets {}, expected {TARGET_TRIPLE}",
-            gui.target
+            "Component '{name}' targets {}, expected {TARGET_TRIPLE}",
+            artifact.target
         )));
     }
-    if gui.url.parse::<Url>().is_err() || !gui.url.starts_with("https://") {
-        return Err(update_error("Component 'gui' has an unsafe artifact URL"));
+    if artifact.url.parse::<Url>().is_err() || !artifact.url.starts_with("https://") {
+        return Err(update_error(format!(
+            "Component '{name}' has an unsafe artifact URL"
+        )));
     }
-    if gui.sha256.len() != 64
-        || !gui
-            .sha256
-            .chars()
-            .all(|character| character.is_ascii_hexdigit())
+    if artifact.sha256.len() != 64 || !artifact.sha256.bytes().all(|byte| byte.is_ascii_hexdigit())
     {
-        return Err(update_error("Component 'gui' has an invalid SHA-256"));
+        return Err(update_error(format!(
+            "Component '{name}' has an invalid SHA-256"
+        )));
     }
-    if gui.public_key != manifest.public_key {
-        return Err(update_error(
-            "Component 'gui' has a different signing identity",
-        ));
-    }
-    let total_size: u64 = COMPONENT_ORDER
-        .iter()
-        .filter_map(|spec| manifest.components.get(spec.manifest_key))
-        .map(|artifact| artifact.size)
-        .sum::<u64>()
-        + gui.size;
-    let root = data_dir().map_err(|error| update_error(error.to_string()))?;
-    fs::create_dir_all(&root).map_err(|error| update_error(error.to_string()))?;
-    if crate::disk::available_space(&root).map_err(|error| update_error(error.to_string()))?
-        < total_size + MIN_FREE_SPACE
-    {
-        return Err(update_error(
-            "Not enough disk space for the verified release",
-        ));
+    if artifact.public_key != public_key {
+        return Err(update_error(format!(
+            "Component '{name}' has a different signing identity"
+        )));
     }
     Ok(())
 }
 
 fn verify_manifest_signature(manifest: &ReleaseManifest) -> Result<(), CommandError> {
-    let mut payload = format!(
-        "vertebrae-manifest-v1\nschema={}\nchannel={}\ngenerated_at={}\n",
-        manifest.schema, manifest.channel, manifest.generated_at
-    );
-    for component in SIGNED_COMPONENTS {
-        if let Some(artifact) = manifest.components.get(component) {
-            payload.push_str(&signature_payload(component, artifact));
-        }
-    }
-    verify_signature(&manifest.public_key, &payload, &manifest.signature)
+    verify_signature(
+        &manifest.public_key,
+        &manifest_signature_payload(manifest),
+        &manifest.signature,
+    )
+}
+
+fn manifest_signature_payload(manifest: &ReleaseManifest) -> String {
+    // Sign every entry, including ones this updater does not install. The
+    // publisher uses the same fixed field order and sorts ASCII component names.
+    let entries: Vec<_> = manifest
+        .components
+        .iter()
+        .map(|(name, artifact)| {
+            (
+                name,
+                &artifact.version,
+                &artifact.build,
+                &artifact.target,
+                &artifact.url,
+                &artifact.sha256,
+                artifact.size,
+                &artifact.signature,
+                &artifact.public_key,
+            )
+        })
+        .collect();
+    serde_json::json!([
+        "vertebrae-manifest-v2",
+        manifest.schema,
+        manifest.channel,
+        manifest.generated_at,
+        manifest.public_key,
+        entries,
+    ])
+    .to_string()
 }
 
 fn verify_artifact(
@@ -838,7 +836,20 @@ where
 
 async fn load_component_manifest(channel: &str) -> Result<ReleaseManifest, CommandError> {
     let url = manifest_url(channel)?;
-    let bytes = download_bytes(&url).await?;
+    let mut response = download(&url).await?;
+    let mut bytes = Vec::new();
+    while let Some(chunk) = response
+        .chunk()
+        .await
+        .map_err(|error| update_error(format!("Update download body failed: {error}")))?
+    {
+        if chunk.len() > MAX_MANIFEST_BYTES - bytes.len() {
+            return Err(update_error(
+                "Signed component manifest exceeds the size limit",
+            ));
+        }
+        bytes.extend_from_slice(&chunk);
+    }
     serde_json::from_slice(&bytes).map_err(|error| {
         update_error(format!(
             "Signed component manifest is invalid JSON: {error}"
@@ -931,18 +942,27 @@ fn manifest_url(channel: &str) -> Result<String, CommandError> {
         return Err(update_error("Unsupported update channel"));
     }
     Ok(format!(
-        "{COMPONENT_MANIFEST_BASE}{channel}/latest-{TARGET_TRIPLE}.json"
+        "{UPDATE_CHANNEL_BASE}{channel}/latest-v2-{TARGET_TRIPLE}.json"
     ))
 }
 
-fn gui_manifest_url(channel: &str) -> Result<String, CommandError> {
+pub(crate) fn gui_manifest_url(channel: &str) -> Result<String, CommandError> {
     if !matches!(channel, "master" | "release") {
         return Err(update_error("Unsupported update channel"));
     }
-    Ok(format!("{GUI_MANIFEST_BASE}{channel}/gui-latest.json"))
+    Ok(format!("{UPDATE_CHANNEL_BASE}{channel}/gui-latest-v2.json"))
 }
 
 async fn download_bytes(url: &str) -> Result<Vec<u8>, CommandError> {
+    download(url)
+        .await?
+        .bytes()
+        .await
+        .map(|bytes| bytes.to_vec())
+        .map_err(|error| update_error(format!("Update download body failed: {error}")))
+}
+
+async fn download(url: &str) -> Result<reqwest::Response, CommandError> {
     let client = reqwest::Client::builder()
         .timeout(Duration::from_secs(30))
         .build()
@@ -958,11 +978,7 @@ async fn download_bytes(url: &str) -> Result<Vec<u8>, CommandError> {
             response.status()
         )));
     }
-    response
-        .bytes()
-        .await
-        .map(|bytes| bytes.to_vec())
-        .map_err(|error| update_error(format!("Update download body failed: {error}")))
+    Ok(response)
 }
 
 fn make_staging_dir(version: &str, build: Option<&str>) -> Result<PathBuf, CommandError> {
@@ -999,7 +1015,7 @@ mod tests {
     fn fixture_manifest(signing_key: &SigningKey) -> ReleaseManifest {
         let public_key = base64::engine::general_purpose::STANDARD
             .encode(signing_key.verifying_key().as_bytes());
-        let mut components = HashMap::new();
+        let mut components = BTreeMap::new();
         for spec in COMPONENT_ORDER
             .iter()
             .copied()
@@ -1028,25 +1044,97 @@ mod tests {
             components.insert(spec.manifest_key.to_string(), artifact);
         }
         let mut manifest = ReleaseManifest {
-            schema: 1,
+            schema: MANIFEST_SCHEMA,
             channel: "release".to_string(),
             generated_at: "2026-08-10T00:00:00Z".to_string(),
             components,
             signature: String::new(),
             public_key,
         };
-        let mut payload = format!(
-            "vertebrae-manifest-v1\nschema={}\nchannel={}\ngenerated_at={}\n",
-            manifest.schema, manifest.channel, manifest.generated_at
+        manifest.signature = base64::engine::general_purpose::STANDARD.encode(
+            signing_key
+                .sign(manifest_signature_payload(&manifest).as_bytes())
+                .to_bytes(),
         );
-        for component in SIGNED_COMPONENTS {
-            if let Some(artifact) = manifest.components.get(component) {
-                payload.push_str(&signature_payload(component, artifact));
-            }
-        }
-        manifest.signature = base64::engine::general_purpose::STANDARD
-            .encode(signing_key.sign(payload.as_bytes()).to_bytes());
         manifest
+    }
+
+    #[test]
+    fn publisher_manifest_accepts_future_components_and_ignores_optional_metadata() {
+        let directory = tempfile::tempdir().unwrap();
+        let signing_key = SigningKey::from_bytes(&[7; 32]);
+        let public_key = base64::engine::general_purpose::STANDARD
+            .encode(signing_key.verifying_key().as_bytes());
+        // RFC 8410 PKCS#8 prefix for a 32-byte Ed25519 seed.
+        let mut private_der = vec![
+            0x30, 0x2e, 0x02, 0x01, 0x00, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x04, 0x22,
+            0x04, 0x20,
+        ];
+        private_der.extend(signing_key.to_bytes());
+        let private_key = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            base64::engine::general_purpose::STANDARD.encode(private_der)
+        );
+
+        for name in ["gui", "cli", "daemon", "gate", "scorer", "extra"] {
+            fs::write(directory.path().join(name), name).unwrap();
+        }
+        let output = std::process::Command::new("node")
+            .arg(concat!(
+                env!("CARGO_MANIFEST_DIR"),
+                "/../../../scripts/create-release-manifest.mjs"
+            ))
+            .current_dir(directory.path())
+            .env("VTB_UPDATE_PRIVATE_KEY", private_key)
+            .env("VTB_UPDATE_PUBLIC_KEY", public_key)
+            .args([
+                "--channel",
+                "master",
+                "--version",
+                "1.2.3",
+                "--build",
+                "build-7",
+                "--target",
+                TARGET_TRIPLE,
+                "--base-url",
+                "https://example.test/updates",
+                "--gui",
+                "gui",
+                "--cli",
+                "cli",
+                "--daemon",
+                "daemon",
+                "--gate",
+                "gate",
+                "--scorer",
+                "scorer",
+                "--component",
+                "an-extra-component=extra",
+                "--output",
+                "manifest.json",
+            ])
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}",
+            String::from_utf8_lossy(&output.stderr)
+        );
+
+        let bytes = fs::read(directory.path().join("manifest.json")).unwrap();
+        let mut json: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+        json["notes"] = serde_json::Value::Null;
+        json["components"]["cli"]["description"] = serde_json::json!("Optional metadata");
+        let manifest: ReleaseManifest = serde_json::from_value(json.clone()).unwrap();
+        let space = validate_manifest("master", "1.2.3", Some("build-7"), &manifest).unwrap();
+        assert_eq!(space, MIN_FREE_SPACE + 22);
+        verify_artifact("cli", &manifest.components["cli"], b"cli").unwrap();
+        assert!(verify_artifact("cli", &manifest.components["cli"], b"bad").is_err());
+
+        json["components"]["an-extra-component"]["url"] =
+            serde_json::json!("https://example.test/tampered");
+        let tampered: ReleaseManifest = serde_json::from_value(json).unwrap();
+        assert!(validate_manifest("master", "1.2.3", Some("build-7"), &tampered).is_err());
     }
 
     #[test]

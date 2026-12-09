@@ -13,6 +13,15 @@ set -euo pipefail
 : "${UPDATE_BUILD:?UPDATE_BUILD is required}"
 : "${GITHUB_REPOSITORY:?GITHUB_REPOSITORY is required}"
 
+legacy_format="${VTB_LEGACY_MANIFEST_FORMAT:-legacy-four}"
+case "$legacy_format" in
+  legacy-four|legacy-five) ;;
+  *)
+    echo "Unsupported legacy manifest format: $legacy_format" >&2
+    exit 1
+    ;;
+esac
+
 case "$UPDATE_CHANNEL" in
   master) release_label=edge ;;
   release) release_label=stable ;;
@@ -140,11 +149,6 @@ if [[ "$ARTIFACT_TAG" != "$CHANNEL_TAG" ]]; then
     --title "$UPDATE_CHANNEL channel" \
     --notes "Signed channel metadata"
 fi
-gh release upload "$CHANNEL_TAG" gui-assets/gui-latest.json --clobber
-if [[ "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then
-  record_kept_asset "gui-latest.json"
-fi
-
 mkdir -p manifests
 for target in \
   aarch64-apple-darwin \
@@ -165,18 +169,23 @@ for target in \
     --daemon "$(find "release-input/binaries-$target" -name 'vtb-daemon-*' -type f | head -1)" \
     --gate "$(find "release-input/binaries-$target" -name 'vtb-gate-*' -type f | head -1)" \
     --scorer "$(find "release-input/binaries-$target" -name 'vtb-scorer-*' -type f | head -1)" \
-    --output "manifests/latest-$target.json"
   )
-  node scripts/create-release-manifest.mjs "${manifest_args[@]}"
+  node scripts/create-release-manifest.mjs "${manifest_args[@]}" \
+    --format v2 --output "manifests/latest-v2-$target.json"
+  node scripts/create-release-manifest.mjs "${manifest_args[@]}" \
+    --format "$legacy_format" --output "manifests/latest-$target.json"
 done
 
-if [[ "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then
-  gh release upload "$CHANNEL_TAG" manifests/latest-*.json --clobber
-else
+if [[ "$ARTIFACT_TAG" != "$CHANNEL_TAG" ]]; then
   gh release upload "$ARTIFACT_TAG" manifests/latest-*.json --clobber=false
-  gh release upload "$CHANNEL_TAG" manifests/latest-*.json --clobber
 fi
+gh release upload "$CHANNEL_TAG" manifests/latest-*.json --clobber
+gh release upload "$CHANNEL_TAG" gui-assets/gui-latest.json --clobber
+cp gui-assets/gui-latest.json gui-assets/gui-latest-v2.json
+gh release upload "$CHANNEL_TAG" gui-assets/gui-latest-v2.json --clobber
 if [[ "$ARTIFACT_TAG" == "$CHANNEL_TAG" ]]; then
+  record_kept_asset "gui-latest.json"
+  record_kept_asset "gui-latest-v2.json"
   for manifest in manifests/latest-*.json; do
     record_kept_asset "$(basename "$manifest")"
   done

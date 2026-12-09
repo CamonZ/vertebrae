@@ -18,7 +18,7 @@ export function configureGuiRelease({
   config.version = version;
   config.plugins.updater.pubkey = validateTauriPublicKey(publicKey);
   config.plugins.updater.endpoints = [
-    `https://github.com/${repository}/releases/download/${channelTag}/gui-latest.json`,
+    `https://github.com/${repository}/releases/download/${channelTag}/gui-latest-v2.json`,
   ];
   writeFileSync(configPath, `${JSON.stringify(config, null, 2)}\n`);
 }
