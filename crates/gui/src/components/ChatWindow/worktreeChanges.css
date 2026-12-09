@@ -690,24 +690,34 @@
   color: var(--color-fg);
 }
 
-.changes-fold-button {
+.changes-fold {
   display: flex;
   align-items: center;
   gap: 8px;
   flex: 1;
   min-width: min(12ch, 100%);
+  align-self: stretch;
+}
+
+.changes-fold-button {
+  display: flex;
+  align-items: center;
   min-height: 28px;
   align-self: stretch;
   cursor: pointer;
-  text-align: left;
 }
 
 .changes-diff-name {
+  flex: 1;
+  min-width: 0;
   font-size: var(--text-content);
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
   font-family: var(--font-mono);
+  cursor: pointer;
+  -webkit-user-select: text;
+  user-select: text;
 }
 
 .comparison-filter {
@@ -721,8 +731,11 @@
     gap: 2px 4px;
   }
 
-  .changes-diff-heading .changes-fold-button {
+  .changes-diff-heading .changes-fold {
     flex-basis: 100%;
+  }
+
+  .changes-diff-heading .changes-fold-button {
     min-height: 20px;
   }
 

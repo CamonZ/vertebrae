@@ -194,6 +194,7 @@ const ChatPaneWindow = memo(function ChatPaneWindow({
       onMouseDownCapture={(event) => {
         focusPane(pane.id);
         const target = event.target as HTMLElement;
+        if (chatFocusAreaOf(target) === "side") return;
         if (
           target.closest(
             "button, input, select, textarea, a, [contenteditable='true']"

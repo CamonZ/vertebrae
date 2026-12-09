@@ -53,4 +53,6 @@
   flex-wrap: wrap;
   gap: 4px 12px;
   overflow-wrap: anywhere;
+  -webkit-user-select: text;
+  user-select: text;
 }

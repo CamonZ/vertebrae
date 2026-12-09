@@ -72,6 +72,7 @@ import {
   type LineSpan,
 } from "../components/thread/toolChange/diffLineMapper";
 import type { DiffCommentHome } from "../components/ChatWindow/assistantTextComments";
+import { hasTextSelection } from "../utils/textSelection";
 
 export type ReviewDiffAnnotation = DiffLineAnnotation<ReviewAnnotation>;
 
@@ -176,11 +177,6 @@ function writeClipboard(text: string) {
   navigator.clipboard.writeText(text).catch((error: unknown) => {
     console.error("Failed to copy selected code", error);
   });
-}
-
-function hasTextSelection(): boolean {
-  const selection = document.getSelection();
-  return !!selection && !selection.isCollapsed;
 }
 
 /**

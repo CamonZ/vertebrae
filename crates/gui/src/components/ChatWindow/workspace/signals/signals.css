@@ -143,6 +143,11 @@
   font-weight: 600;
 }
 
+.signal-hint :is(p, li) {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
 .signal-hint-frame,
 .signal-hint-heading {
   color: var(--color-fg-mute);
