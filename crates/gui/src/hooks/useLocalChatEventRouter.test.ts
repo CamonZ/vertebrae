@@ -167,6 +167,33 @@ describe("useLocalChatEventRouter route functions", () => {
     );
   });
 
+  it("retains the latest nonblank ACP title when the chat reopens", () => {
+    const store = useChatStore.getState();
+    const id = store.openSession("ACP chat", "/repo/root");
+    store.setBackendSessionId(id, "backend");
+    store.setProviderResumeId(id, "saved-session");
+
+    for (const [backend, title, expected] of [
+      ["backend", "Initial", "Initial"],
+      ["unrelated", "Wrong session", "Initial"],
+      ["backend", "Updated", "Updated"],
+      ["backend", "  ", "Updated"],
+    ] as const) {
+      routeLocalChatSessionTitleEvent({
+        backend_session_id: backend,
+        harness: "acp",
+        title,
+      });
+      expect(useChatStore.getState().sessions[id]).toMatchObject({ title: expected });
+    }
+
+    store.markSessionClosed(id);
+    resetChatStore({});
+    const reopened = store.openSession("ACP chat", "/repo/root");
+    expect(reopened).toBe(id);
+    expect(useChatStore.getState().sessions[reopened]).toMatchObject({ title: "Updated" });
+  });
+
   it("does not replace a manual title with a native title", () => {
     resetChatStore({
       session: makeSession({

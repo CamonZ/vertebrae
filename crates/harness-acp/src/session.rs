@@ -276,14 +276,15 @@ pub(crate) async fn start(
         actor.client.process.reap().await;
         return Err(error);
     }
-    if let Some(usage) = session.initial_usage
-        && let Err(error) = actor
+    for event in session.initial_events {
+        if let Err(error) = actor
             .client
-            .emit(usage, UpdateSemantics::Snapshot, &actor.correlation)
+            .emit(event, UpdateSemantics::Snapshot, &actor.correlation)
             .await
-    {
-        actor.client.process.reap().await;
-        return Err(error);
+        {
+            actor.client.process.reap().await;
+            return Err(error);
+        }
     }
     tokio::spawn(actor.run(receiver, close_receiver, closed_sender));
     Ok(Arc::new(Session {
@@ -337,9 +338,9 @@ impl Actor {
                             let params = &message["params"];
                             self.client.update_config(params);
                             if params["sessionId"] == self.client.agent_session
-                                && let Some((event @ Event::Usage(_), semantics)) = update(&params["update"])
+                                && let Some(event) = crate::updates::session_snapshot(&params["update"])
                             {
-                                self.client.emit(event, semantics, &self.correlation).await
+                                self.client.emit(event, UpdateSemantics::Snapshot, &self.correlation).await
                             } else {
                                 Ok(())
                             }

@@ -33,7 +33,7 @@ struct AgentSession {
     supports_steering: bool,
     supports_resume: bool,
     supports_close: bool,
-    initial_usage: Option<HarnessEventPayloadV1>,
+    initial_events: Vec<HarnessEventPayloadV1>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -226,6 +226,7 @@ impl AcpRuntime {
             };
             let mut history = history;
             let mut initial_usage = None;
+            let mut titles = BTreeMap::new();
             let session = process
                 .request_observing(2, method, params, |message| {
                     if let Some(record) = &mut history {
@@ -235,10 +236,13 @@ impl AcpRuntime {
                     if message["method"] == "session/update"
                         && let Some(session_id) = params["sessionId"].as_str()
                         && resume.is_none_or(|id| id == session_id)
-                        && let Some((usage @ HarnessEventPayloadV1::Usage(_), _)) =
-                            updates::update(&params["update"])
+                        && let Some(event) = updates::session_snapshot(&params["update"])
                     {
-                        initial_usage = Some((session_id.to_owned(), usage));
+                        if matches!(event, HarnessEventPayloadV1::Usage(_)) {
+                            initial_usage = Some((session_id.to_owned(), event));
+                        } else {
+                            titles.insert(session_id.to_owned(), event);
+                        }
                     }
                     Ok(())
                 })
@@ -259,6 +263,8 @@ impl AcpRuntime {
             let initial_usage = initial_usage
                 .filter(|(session_id, _)| session_id == &id)
                 .map(|(_, usage)| usage);
+            let title = updates::session_title(&session).or_else(|| titles.remove(&id));
+            let initial_events = initial_usage.into_iter().chain(title).collect();
             Ok(AgentSession {
                 id,
                 config,
@@ -267,7 +273,7 @@ impl AcpRuntime {
                 supports_close: initialized
                     .pointer("/agentCapabilities/sessionCapabilities/close")
                     .is_some_and(Value::is_object),
-                initial_usage,
+                initial_events,
             })
         });
         let result = tokio::select! {

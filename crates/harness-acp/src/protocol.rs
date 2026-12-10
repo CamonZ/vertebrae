@@ -13,6 +13,7 @@ use vertebrae_harness_core::{HarnessError, ReapMode, reap_process_tree, signal_p
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 
 pub(crate) struct Process {
+    pending_title: Option<Value>,
     child: Child,
     stdin: ChildStdin,
     stdout: FramedRead<ChildStdout, LinesCodec>,
@@ -78,6 +79,7 @@ impl Process {
             }
         });
         Ok(Self {
+            pending_title: None,
             stderr: Some(stderr),
             child,
             stdin,
@@ -86,6 +88,13 @@ impl Process {
     }
 
     pub(crate) async fn read(&mut self) -> Result<Value, HarnessError> {
+        if let Some(message) = self.pending_title.take() {
+            return Ok(message);
+        }
+        self.read_wire().await
+    }
+
+    async fn read_wire(&mut self) -> Result<Value, HarnessError> {
         let Some(line) = self.stdout.next().await else {
             let outcome = reap_process_tree(
                 &mut self.child,
@@ -164,10 +173,14 @@ impl Process {
         params: Value,
         mut observe: impl FnMut(&Value) -> Result<(), HarnessError>,
     ) -> Result<Value, HarnessError> {
+        let settings_session = match method {
+            "session/set_config_option" | "session/set_mode" => params["sessionId"].as_str(),
+            _ => None,
+        };
         self.write(json!({"jsonrpc":"2.0", "id":id, "method":method, "params":params}))
             .await?;
         loop {
-            let message = self.read().await?;
+            let message = self.read_wire().await?;
             if message["id"].as_u64() == Some(id) && message.get("method").is_none() {
                 return response(message, method);
             }
@@ -177,6 +190,15 @@ impl Process {
                 self.reject(id).await?;
             } else if message.get("method").is_some() {
                 observe(&message)?;
+                let params = &message["params"];
+                let update = &params["update"];
+                if settings_session.is_some_and(|id| params["sessionId"] == id)
+                    && message["method"] == "session/update"
+                    && update["sessionUpdate"] == "session_info_update"
+                    && super::updates::session_title(update).is_some()
+                {
+                    self.pending_title = Some(message);
+                }
             }
         }
     }

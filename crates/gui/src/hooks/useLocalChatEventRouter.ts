@@ -310,12 +310,16 @@ export function routeLocalChatSessionTitleEvent(
   if (!sessionId || !payload.title.trim()) return false;
 
   const store = useChatStore.getState();
-  store.setSessionTitleCandidate(sessionId, {
-    title: payload.title,
-    confidence: 1,
-    sufficientSignal: true,
-    userMessageCount: store.sessions[sessionId]?.titleUserMessageCount ?? 0,
-  });
+  store.setSessionTitleCandidate(
+    sessionId,
+    {
+      title: payload.title,
+      confidence: 1,
+      sufficientSignal: true,
+      userMessageCount: store.sessions[sessionId]?.titleUserMessageCount ?? 0,
+    },
+    { replaceGenerated: payload.harness === "acp" }
+  );
 
   return true;
 }
