@@ -12,6 +12,7 @@ import { SelectionDiscussionContext } from "../selectionDiscussionState";
 import {
   discussionFirstTurn,
   type SelectionThread,
+  type CodeSelection,
 } from "../selectionDiscussions";
 import type { ReviewAnnotation } from "../../thread/toolChange/DiffCommentThread";
 import DocumentEditor from "./DocumentEditor";
@@ -82,7 +83,7 @@ function FileFixture({
         selection: null,
         select: vi.fn(),
         discuss,
-        openDiscussion: vi.fn(),
+        discussEntity: vi.fn(),
         reopen: vi.fn(),
         send: vi.fn(),
         attach: vi.fn(),
@@ -208,11 +209,13 @@ it("keeps a late restore on its recorded turn even when other views show identic
 
 it("sends the recorded selection in the discussion's first turn", async () => {
   const modelRequest = vi.fn();
-  const discuss = vi.fn().mockImplementation(async (anchor, question) => {
-    const context = discussionFirstTurn(anchor, false, question);
-    modelRequest(context);
-    return true;
-  });
+  const discuss = vi
+    .fn()
+    .mockImplementation(async (anchor: CodeSelection, question: string) => {
+      const context = discussionFirstTurn({ anchor }, false, question);
+      modelRequest(context);
+      return true;
+    });
   const user = userEvent.setup();
   render(<FileFixture turn={oldTurn} discuss={discuss} />);
   const file = screen.getByLabelText(/File lines/);

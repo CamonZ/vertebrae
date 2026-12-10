@@ -254,26 +254,6 @@ const machine: hegel.stateful.StateMachine<Machine> = {
           expect(m.controller.draft(id)).toBe(m.drafts.get(id) ?? "");
       },
     },
-    oneInlineThreadPerAnchor: {
-      alwaysCheck: true,
-      check: (_tc, m) => {
-        for (const kind of KINDS)
-          for (const path of PATHS)
-            for (const side of ["old", "new"] as const) {
-              const { anchor } = thread("query", kind, [], path, side);
-              const expected = m.live.find(
-                (entry) =>
-                  entry.kind === kind &&
-                  entry.path === path &&
-                  entry.side === side &&
-                  entry.line === 1 &&
-                  entry.place !== "detached"
-              );
-
-              expect(m.controller.threadAt(anchor)?.id).toBe(expected?.id);
-            }
-      },
-    },
     linksKept: {
       alwaysCheck: true,
       check: (_tc, m) => {

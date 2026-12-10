@@ -814,8 +814,7 @@
       "@typescript-eslint/unbound-method": 1,
       "@typescript-eslint/restrict-template-expressions": 1,
       "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/no-unsafe-argument": 2
+      "@typescript-eslint/require-await": 2
     },
     "src/components/ChatWindow/workspace/DocumentEditor.tsx": {
       "complexity": 2,
