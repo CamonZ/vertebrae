@@ -1,8 +1,10 @@
 import { useChatAttention } from "../../hooks/useChatAttention";
 import { ChatAttentionDot } from "./ChatAttentionDot";
 import { CatalogSaveWarning } from "./CatalogSaveWarning";
+import type { PanelMotionProps } from "../../hooks/usePanelExitTransition";
 import {
   memo,
+  type CSSProperties,
   useCallback,
   useEffect,
   useId,
@@ -41,6 +43,7 @@ export type LocalChatSessionActivity = "thinking" | "compacting" | "stopping";
 
 interface LocalChatMiniPanelProps {
   width: number;
+  motion?: PanelMotionProps;
   activeSessionId: string;
   /** Run shown in the active pane, highlighted among run rows. */
   activeRunId?: string | null;
@@ -91,6 +94,7 @@ interface LocalChatMiniPanelProps {
  */
 export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   width,
+  motion,
   activeSessionId,
   activeRunId,
   activeProviderThreadId,
@@ -447,7 +451,8 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
       data-sidebar-width={width}
       aria-label="Local chat threads for active pane"
       className="hc-mini-history"
-      style={{ width: `${width}px` }}
+      {...motion}
+      style={{ width: `${width}px`, "--panel-width": width } as CSSProperties}
       tabIndex={-1}
       onKeyDown={handleHistoryKeyDown}
     >

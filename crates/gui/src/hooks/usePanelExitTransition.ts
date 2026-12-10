@@ -1,93 +1,103 @@
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useCallback, useEffect, useMemo, useState } from "react";
+import { useReducedMotion } from "./useReducedMotion";
+
+export const PANEL_SLIDE_MS = 280;
+
+export type PanelPhase = "closed" | "entering" | "open" | "closing";
+
+type MotionEndEvent = { target: EventTarget; currentTarget: EventTarget };
+
+export interface PanelMotionProps {
+  "data-motion"?: "entering" | "closing" | undefined;
+  inert?: boolean | undefined;
+  onTransitionEnd: (event: MotionEndEvent) => void;
+}
 
 interface PanelPresence {
   /** Render the panel node while true (stays true through the exit animation). */
   mounted: boolean;
   /** Apply the exit animation while true. */
   closing: boolean;
-  /**
-   * Attach to the panel root's `onAnimationEnd`. When the exit animation lands,
-   * the node unmounts — so the panel stays mounted for the *full* animation
-   * regardless of render/timer timing.
-   */
-  onAnimationEnd: (event: {
-    target: EventTarget;
-    currentTarget: EventTarget;
-  }) => void;
+  /** Attach to the panel root's `onAnimationEnd` (keyframe panels). */
+  onAnimationEnd: (event: MotionEndEvent) => void;
+  motionProps: PanelMotionProps;
+}
+
+export function nextPanelPhase(
+  phase: PanelPhase,
+  open: boolean,
+  reducedMotion: boolean
+): PanelPhase {
+  if (open) {
+    if (phase === "open" || phase === "entering") return phase;
+
+    return reducedMotion ? "open" : "entering";
+  }
+
+  if (phase === "closed" || phase === "closing") return phase;
+
+  return reducedMotion ? "closed" : "closing";
+}
+
+export function settledPanelPhase(phase: PanelPhase): PanelPhase {
+  if (phase === "entering") return "open";
+  if (phase === "closing") return "closed";
+
+  return phase;
 }
 
 /**
- * Defers unmount so a close animation can play. React removes a conditionally
- * rendered node synchronously, which would cut off any CSS exit keyframe — so
- * we keep `mounted` true after `open` flips false, flagging `closing`, and only
- * unmount when the exit animation actually ends (via `onAnimationEnd`). A
- * fallback timer (`durationMs` + margin) covers the cases where no animation
- * runs — `prefers-reduced-motion`, or a hidden tab — so the node can't get
- * stuck mounted. Re-opening mid-close cancels the pending unmount.
+ * Keeps a panel mounted while it animates in or out. React removes a
+ * conditionally rendered node synchronously, which would cut off its exit, so
+ * `mounted` stays true after `open` flips false and the node unmounts when
+ * its own animation or transition ends. The phase follows `open` during
+ * render, so a panel mounted by the same render already enters. A fallback timer (`durationMs` plus a
+ * margin) settles the phase when no end event arrives, as in a hidden tab.
+ * Reduced motion skips both phases. Toggling mid-animation reverses it.
  */
 export function usePanelExitTransition(
   open: boolean,
   durationMs: number
 ): PanelPresence {
-  const [presence, setPresence] = useState<{
-    mounted: boolean;
-    closing: boolean;
-  }>({ mounted: open, closing: false });
-  const timer = useRef<number | null>(null);
-  const mountedRef = useRef(presence.mounted);
-  mountedRef.current = presence.mounted;
-  const closingRef = useRef(presence.closing);
-  closingRef.current = presence.closing;
+  const reducedMotion = useReducedMotion();
+  const [phase, setPhase] = useState<PanelPhase>(open ? "open" : "closed");
+  const [seen, setSeen] = useState({ open, reducedMotion });
 
-  const clearTimer = () => {
-    if (timer.current !== null) {
-      clearTimeout(timer.current);
-      timer.current = null;
-    }
-  };
+  if (seen.open !== open || seen.reducedMotion !== reducedMotion) {
+    setSeen({ open, reducedMotion });
+    setPhase(nextPanelPhase(phase, open, reducedMotion));
+  }
 
-  const finishClose = useCallback(() => {
-    clearTimer();
-    setPresence((p) => (p.closing ? { mounted: false, closing: false } : p));
+  useEffect(() => {
+    if (phase !== "entering" && phase !== "closing") return;
+
+    const timer = window.setTimeout(() => {
+      setPhase(settledPanelPhase);
+    }, durationMs + 80);
+
+    return () => {
+      clearTimeout(timer);
+    };
+  }, [phase, durationMs]);
+
+  const onMotionEnd = useCallback((event: MotionEndEvent) => {
+    if (event.target === event.currentTarget) setPhase(settledPanelPhase);
   }, []);
 
-  useLayoutEffect(() => {
-    if (open) {
-      clearTimer();
-      setPresence({ mounted: true, closing: false });
-      return;
-    }
-    // open went false — if currently shown, drill out, then unmount.
-    if (!mountedRef.current) return;
-    setPresence({ mounted: true, closing: true });
-    clearTimer();
-    // Safety net: animationend may not fire (reduced motion, off-screen). Give
-    // the animation its full duration plus a margin, then force the unmount.
-    timer.current = window.setTimeout(finishClose, durationMs + 80);
-  }, [open, durationMs, finishClose]);
-
-  useEffect(() => () => clearTimer(), []);
-
-  const onAnimationEnd = useCallback(
-    (event: { target: EventTarget; currentTarget: EventTarget }) => {
-      // Only the panel root's own exit animation should trigger unmount — not a
-      // child's animation bubbling up.
-      if (event.target === event.currentTarget && closingRef.current) {
-        finishClose();
-      }
-    },
-    [finishClose]
+  const motionProps = useMemo<PanelMotionProps>(
+    () => ({
+      "data-motion":
+        phase === "entering" || phase === "closing" ? phase : undefined,
+      inert: phase === "closing" || undefined,
+      onTransitionEnd: onMotionEnd,
+    }),
+    [phase, onMotionEnd]
   );
 
   return {
-    mounted: presence.mounted,
-    closing: presence.closing,
-    onAnimationEnd,
+    mounted: phase !== "closed",
+    closing: phase === "closing",
+    onAnimationEnd: onMotionEnd,
+    motionProps,
   };
 }

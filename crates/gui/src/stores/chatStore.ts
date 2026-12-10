@@ -67,6 +67,7 @@ import {
   clearLastUsedLocalChatModelId,
   compareLocalChatSessionRecency,
   DEFAULT_LOCAL_CHAT_HARNESS,
+  discussedChatIds,
   findPersistedDefaultEmptyLocalChatSession,
   findPersistedGateChatSession,
   findPersistedLocalChatSession,
@@ -110,6 +111,7 @@ import {
 } from "../bindings";
 import { emptyChatAssociation } from "../utils/chatAssociation/defaultWorktree";
 import { forgetChatView } from "./chatViewMemory";
+import { sideColumnChatIds } from "./chatSideColumnStore";
 import { usePendingCommentsStore } from "./pendingCommentsStore";
 import { useComposerDraftStore } from "./composerDraftStore";
 import { useLocalChatDefaultsStore } from "../utils/localChatDefaults";
@@ -1231,16 +1233,28 @@ function upsertLocalSessionSummary(
   };
 }
 
+function workedInChatIds(
+  sessions: Record<string, ChatSession>
+): ReadonlySet<string> {
+  const discussed = discussedChatIds([
+    ...Object.values(allPersistedLocalChatSessions()),
+    ...Object.values(sessions),
+  ]);
+
+  return new Set([...discussed, ...sideColumnChatIds()]);
+}
+
 function findReusableDefaultEmptySession(
   sessions: Record<string, ChatSession>,
-  projectPath?: string | null
+  projectPath: string | null | undefined,
+  workedIn: ReadonlySet<string>
 ): ChatSession | null {
   return (
     Object.values(sessions)
       .filter(
         (session) =>
           isOpenLocalChatConversation(session) &&
-          isDefaultEmptyLocalChatSession(session) &&
+          isDefaultEmptyLocalChatSession(session, workedIn) &&
           projectPathMatches(session.projectPath, projectPath)
       )
       .sort(compareLocalChatSessionRecency)[0] ?? null
@@ -3162,9 +3176,11 @@ export const useChatStore = create<ChatStore>((set, get) => {
 
     startFreshSession: (label, projectPath, mainWorktree) => {
       if (isAutomaticLocalChatLabel(label)) {
+        const workedIn = workedInChatIds(get().sessions);
         const runtime = findReusableDefaultEmptySession(
           get().sessions,
-          projectPath
+          projectPath,
+          workedIn
         );
         if (runtime) {
           set((state) => ({
@@ -3175,8 +3191,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
           return runtime.id;
         }
 
-        const persisted =
-          findPersistedDefaultEmptyLocalChatSession(projectPath);
+        const persisted = findPersistedDefaultEmptyLocalChatSession(
+          projectPath,
+          workedIn
+        );
         if (persisted) {
           const hydrated = hydrateLocalSession({
             ...persisted,

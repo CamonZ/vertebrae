@@ -48,28 +48,55 @@
 }
 
 .chat-with-changes {
+  --side-handle-width: 2px;
   display: flex;
   flex-direction: row-reverse;
   overflow: auto;
+}
+.chat-with-changes:has(> .changes-side-panel[data-motion]) {
+  overflow: clip;
 }
 .main-conversation {
   flex: 1 1 0;
   min-width: 180px;
 }
 .changes-side-panel {
+  --side-panel-hidden: calc(
+    -1 * (var(--panel-width) * 1px + var(--side-handle-width))
+  );
   display: flex;
   flex-direction: column;
   flex: 0 0 55%;
   min-width: 180px;
+  margin-right: var(--side-panel-gutter, 0px);
   overflow: auto;
 }
-/* Keyboard resizes (⌥←/⌥→/⌥=) ease to the new width; SIDEBAR_EASE_MS
-   matches --t-base. */
-.changes-side-panel.is-easing {
+.changes-side-panel[data-motion] {
+  transition:
+    margin-right var(--t-slow) var(--ease),
+    opacity var(--t-slow) var(--ease);
+}
+.changes-side-panel[data-motion="closing"] {
+  margin-right: var(--side-panel-hidden);
+  opacity: 0;
+  transition-duration: var(--t-base);
+}
+@starting-style {
+  .changes-side-panel[data-motion="entering"] {
+    margin-right: var(--side-panel-hidden);
+    opacity: 0;
+  }
+}
+/* Keyboard jumps ease to the new width and drags trail the pointer;
+   SIDEBAR_EASE_MS matches --t-base and SIDEBAR_FOLLOW_MS --t-fast. */
+.changes-side-panel[data-resize="ease"] {
   transition: flex-basis var(--t-base) var(--ease);
 }
+.changes-side-panel[data-resize="follow"] {
+  transition: flex-basis var(--t-fast) var(--ease);
+}
 @media (prefers-reduced-motion: reduce) {
-  .changes-side-panel.is-easing,
+  .changes-side-panel[data-resize],
   .workspace-tabs > button,
   .workspace-tabs .changes-tab {
     transition: none;

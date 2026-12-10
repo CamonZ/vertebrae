@@ -1,6 +1,7 @@
 import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
 import { useDocumentStore } from "./workspace/documentStore";
 import { firePaneControl } from "../../test/paneControls";
+import { endPanelMotion, preferReducedMotion } from "../../test/panelMotion";
 import { describe, it, expect, beforeEach, vi } from "vitest";
 import {
   act,
@@ -23,7 +24,11 @@ import * as gs from "@hegeldev/hegel/generators";
 import { usePendingCommentsStore } from "../../stores/pendingCommentsStore";
 import { useChatStore } from "../../stores/chatStore";
 import type { ChatSession } from "../../stores/chatStore";
-import { commands } from "../../bindings";
+import { commands, type ReviewThread } from "../../bindings";
+import {
+  applyBackgroundUpdate,
+  EMPTY_BACKGROUND_WORK,
+} from "../../stores/backgroundWork";
 import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
 import {
   filePatch,
@@ -319,8 +324,16 @@ vi.mock("../../bindings", async () => {
         .fn()
         .mockResolvedValue({ status: "ok", data: "test-project" }),
       getTaskExecutions: vi.fn().mockResolvedValue({ status: "ok", data: [] }),
+      getProjects: vi.fn().mockResolvedValue({ status: "ok", data: [] }),
+      listReviewThreads: vi.fn().mockResolvedValue({ status: "ok", data: [] }),
+      mapReviewThreads: vi.fn().mockResolvedValue({ status: "ok", data: [] }),
+      readReviewAnchor: vi.fn().mockResolvedValue({ status: "ok", data: "" }),
     },
     events: {
+      reviewThreadChanged: { listen: vi.fn(() => Promise.resolve(() => {})) },
+      reviewThreadCatalogRecovered: {
+        listen: vi.fn(() => Promise.resolve(() => {})),
+      },
       localChatSessionInitEvent: {
         listen: vi.fn(() => Promise.resolve(() => {})),
       },
@@ -1054,6 +1067,7 @@ describe("ChatWindow diff review comments", () => {
             await screen.findByRole("complementary", { name: "Side column" })
           ).findByRole("region", { name: "Worktree changes" });
         await act(async () => {});
+        endPanelMotion();
         expect(
           screen.queryByRole("complementary", { name: "Side column" }) !== null,
           action
@@ -1548,6 +1562,7 @@ describe("ChatWindow diff review comments", () => {
     expect(seen.items[0].annotations).toHaveLength(1);
 
     firePaneControl("Changes");
+    endPanelMotion();
     await waitFor(() =>
       expect(
         (seen.fileDiff as unknown as { lineAnnotations: Annotated[] })
@@ -1663,6 +1678,7 @@ describe("ChatWindow diff review comments", () => {
       expect(screen.getByText("outdated")).toBeInTheDocument()
     );
     firePaneControl("Changes");
+    endPanelMotion();
     fireEvent.click(screen.getByTestId("local-chat-comment-icon-1"));
 
     expect(screen.getByTestId("local-chat-comment-popover")).toHaveTextContent(
@@ -1715,6 +1731,142 @@ describe("Side column shortcut registration", () => {
     localStorage.clear();
   });
 
+  function updateSession(patch: Partial<ChatSession>) {
+    const session = Object.values(useChatStore.getState().sessions).find(
+      ({ id }) => id === "test-session"
+    );
+    if (!session) throw new Error("expected the seeded session");
+
+    useChatStore.setState({
+      sessions: { "test-session": { ...session, ...patch } },
+    });
+  }
+
+  function restoreDiscussion() {
+    const row: ReviewThread = {
+      threadId: "restored",
+      revision: 1,
+      checkoutPath: "/worktree",
+      payload: {
+        parentChatId: "test-session",
+        path: "f.ts",
+        side: "RIGHT",
+        homeKind: "worktree",
+        toolUseId: null,
+        originalCommitId: "commit",
+        originalBlobId: "blob",
+        originalStartLine: 1,
+        originalLine: 1,
+        startLine: 1,
+        line: 1,
+        status: "open",
+        outdatedNoted: false,
+        originKind: "local",
+        originRef: null,
+      },
+    };
+
+    mockedCommands.getProjects.mockResolvedValueOnce({
+      status: "ok",
+      data: [{ path: "/project", project_id: "project-id", slug: "project" }],
+    });
+    mockedCommands.listReviewThreads.mockResolvedValueOnce({
+      status: "ok",
+      data: [row],
+    });
+  }
+
+  function runBackgroundWork() {
+    const backgroundWork = applyBackgroundUpdate(
+      EMPTY_BACKGROUND_WORK,
+      {
+        eventId: "e1",
+        workId: "dev",
+        generation: 0,
+        kind: "command",
+        providerKind: null,
+        status: "running",
+        description: "npm run dev",
+        progress: null,
+        launchToolId: null,
+        startedAt: null,
+        finishedAt: null,
+        error: null,
+        observedAt: "2026-11-13T12:00:00Z",
+        turnId: null,
+        threadId: null,
+      },
+      { live: true }
+    ).state;
+
+    updateSession({ backgroundWork });
+  }
+
+  it.each([
+    ["restored discussions", restoreDiscussion, "Discussions, 1"],
+    [
+      "running background work",
+      runBackgroundWork,
+      "Background tasks, 1 running",
+    ],
+  ])(
+    "opens on Changes over %s while the snapshot is still loading",
+    async (_, seed, seeded) => {
+      seedSession();
+      updateSession({ projectPath: "/project" });
+      seed();
+
+      const load = mockedCommands.loadWorktreeChanges.getMockImplementation();
+      if (!load) throw new Error("expected a loadWorktreeChanges fixture");
+
+      const pending: Array<() => Promise<unknown>> = [];
+      mockedCommands.loadWorktreeChanges.mockImplementation(
+        (...args) =>
+          new Promise((resolve) => {
+            pending.push(() => {
+              const loaded = load(...args);
+              resolve(loaded);
+              return loaded;
+            });
+          })
+      );
+
+      try {
+        let controls: SideColumnControls | null = null;
+        render(
+          <ChatWindow
+            sessionId="test-session"
+            registerSideColumn={(next) => {
+              controls = next;
+            }}
+          />
+        );
+
+        await screen.findByRole("button", { name: seeded });
+        act(() => {
+          expect(controls?.toggle()).toBe(true);
+        });
+        const column = screen.getByRole("complementary", {
+          name: "Side column",
+        });
+
+        expect(
+          within(column).getByRole("tab", { name: /Changes/ })
+        ).toHaveAttribute("aria-selected", "true");
+
+        await act(() =>
+          Promise.all(pending.splice(0).map((settle) => settle()))
+        );
+
+        expect(
+          within(column).getByRole("tab", { name: /Changes/ })
+        ).toHaveAttribute("aria-selected", "true");
+      } finally {
+        mockedCommands.loadWorktreeChanges.mockImplementation(load);
+      }
+    }
+  );
+
   it("only toggles Changes through the shortcut when its own worktree has changes", async () => {
     seedSession();
 
@@ -1762,6 +1914,7 @@ describe("Side column shortcut registration", () => {
       ).toBeVisible()
     );
     await act(async () => toggle?.());
+    endPanelMotion();
 
     expect(
       screen.queryByRole("complementary", { name: "Side column" })
@@ -1805,9 +1958,85 @@ describe("Side column shortcut registration", () => {
       screen.getByRole("complementary", { name: "Side column" })
     ).toBeVisible();
     act(() => toggle?.());
+    endPanelMotion();
     expect(
       screen.queryByRole("complementary", { name: "Side column" })
     ).toBeNull();
+  });
+
+  async function renderMainCheckoutColumn() {
+    seedSession();
+    updateSession({ projectPath: "/worktree" });
+
+    let controls: SideColumnControls | null = null;
+    render(
+      <ChatWindow
+        sessionId="test-session"
+        registerSideColumn={(next) => {
+          controls = next;
+        }}
+      />
+    );
+    await waitFor(() => {
+      expect(controls).not.toBeNull();
+    });
+
+    return {
+      toggle: () => {
+        act(() => {
+          controls?.toggle();
+        });
+      },
+      column: () =>
+        screen.queryByRole("complementary", { name: "Side column" }),
+    };
+  }
+
+  it("slides the column in and out, reversing cleanly mid-exit, and resizes and switches tabs without motion", async () => {
+    const side = await renderMainCheckoutColumn();
+
+    side.toggle();
+    expect(side.column()).toHaveAttribute("data-motion", "entering");
+    endPanelMotion();
+    expect(side.column()).not.toHaveAttribute("data-motion");
+
+    const handle = screen.getByRole("separator", {
+      name: "Resize side column",
+    });
+    fireEvent.keyDown(handle, { key: "ArrowLeft" });
+    fireEvent.click(screen.getByRole("tab", { name: /Discussions/ }));
+    expect(side.column()).not.toHaveAttribute("data-motion");
+
+    side.toggle();
+    expect(side.column()).toHaveAttribute("data-motion", "closing");
+    expect(side.column()).toHaveAttribute("inert");
+
+    side.toggle();
+    expect(side.column()).toHaveAttribute("data-motion", "entering");
+    expect(side.column()).not.toHaveAttribute("inert");
+    endPanelMotion();
+    expect(side.column()).not.toHaveAttribute("data-motion");
+
+    side.toggle();
+    endPanelMotion();
+    expect(side.column()).toBeNull();
+  });
+
+  it("shows and hides the column at once with reduced motion", async () => {
+    preferReducedMotion(true);
+
+    try {
+      const side = await renderMainCheckoutColumn();
+
+      side.toggle();
+      expect(side.column()).toBeVisible();
+      expect(side.column()).not.toHaveAttribute("data-motion");
+
+      side.toggle();
+      expect(side.column()).toBeNull();
+    } finally {
+      preferReducedMotion(false);
+    }
   });
 
   it("registers only the foreground pane, and has nothing to toggle without a checkout or content", async () => {

@@ -28,7 +28,7 @@ import type {
 } from "./compile";
 import { useFlowDrawings } from "./drawings";
 import { WorkingPart } from "./WorkingPart";
-import { useReducedMotion } from "../useReducedMotion";
+import { useReducedMotion } from "../../../hooks/useReducedMotion";
 import { hoverPreview, usePreviewClock } from "./hoverPreview";
 import { DrillMark } from "./DrillMark";
 import {

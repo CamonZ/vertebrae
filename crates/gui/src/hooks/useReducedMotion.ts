@@ -13,7 +13,9 @@ function subscribe(onChange: () => void) {
   const mq = media();
   if (!mq) return () => {};
   mq.addEventListener("change", onChange);
-  return () => mq.removeEventListener("change", onChange);
+  return () => {
+    mq.removeEventListener("change", onChange);
+  };
 }
 
 const snapshot = () => media()?.matches ?? false;

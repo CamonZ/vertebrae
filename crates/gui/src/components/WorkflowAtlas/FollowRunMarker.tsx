@@ -3,7 +3,7 @@ import type {
   DiagramTimeline,
 } from "../MachineDiagram/flow/compile";
 import { partCenter } from "./adapter/taskRunMotionModel";
-import { useReducedMotion } from "../MachineDiagram/useReducedMotion";
+import { useReducedMotion } from "../../hooks/useReducedMotion";
 import type { FollowState } from "./followState";
 
 /** Prefer the actual step connection. An inter-workflow handoff may instead

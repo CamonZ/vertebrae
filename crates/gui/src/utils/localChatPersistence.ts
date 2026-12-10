@@ -405,17 +405,31 @@ export function isAutomaticLocalChatLabel(label: string): boolean {
   return normalized === "New Chat" || normalized === "Project Chat";
 }
 
+export function discussedChatIds(
+  sessions: Iterable<ChatSession>
+): ReadonlySet<string> {
+  const parents = new Set<string>();
+  for (const { discussion } of sessions) {
+    if (discussion) parents.add(discussion.parentChatId);
+  }
+
+  return parents;
+}
+
 /** Automatic placeholders are safe to reuse or deduplicate. Explicitly named
- * empty sessions remain user-owned and are not treated as disposable. */
+ * empty sessions, and chats worked in through their discussions, remain
+ * user-owned and are not treated as disposable. */
 export function isDefaultEmptyLocalChatSession(
   session: Pick<
     ChatSession,
-    "label" | "messages" | "providerResumeId" | "messageCount"
-  >
+    "id" | "label" | "messages" | "providerResumeId" | "messageCount"
+  >,
+  discussed: ReadonlySet<string>
 ): boolean {
   return (
     isAutomaticLocalChatLabel(session.label) &&
-    !hasDurableLocalChatContent(session)
+    !hasDurableLocalChatContent(session) &&
+    !discussed.has(session.id)
   );
 }
 
@@ -642,9 +656,13 @@ function deduplicateDefaultEmptyLocalChatSessions(
   sessions: Record<string, ChatSession>
 ): { sessions: Record<string, ChatSession>; changed: boolean } {
   const deduplicated = { ...sessions };
+  const discussed = discussedChatIds(Object.values(sessions));
   const byProject = new Map<string | null, ChatSession[]>();
   for (const session of Object.values(deduplicated)) {
-    if (session.status !== "open" || !isDefaultEmptyLocalChatSession(session)) {
+    if (
+      session.status !== "open" ||
+      !isDefaultEmptyLocalChatSession(session, discussed)
+    ) {
       continue;
     }
     const projectKey = session.projectPath ?? null;
@@ -1035,14 +1053,18 @@ export function findPersistedGateChatSession(
 }
 
 export function findPersistedDefaultEmptyLocalChatSession(
-  projectPath?: string | null
+  projectPath?: string | null,
+  workedIn: ReadonlySet<string> = new Set()
 ): ChatSession | null {
+  const sessions = Object.values(readSessions());
+  const discussed = new Set([...discussedChatIds(sessions), ...workedIn]);
+
   return (
-    Object.values(readSessions())
+    sessions
       .filter(
         (session) =>
           isOpenLocalChatConversation(session) &&
-          isDefaultEmptyLocalChatSession(session) &&
+          isDefaultEmptyLocalChatSession(session, discussed) &&
           projectPathMatches(session.projectPath, projectPath)
       )
       .sort(compareLocalChatSessionRecency)[0] ?? null
