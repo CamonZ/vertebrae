@@ -1195,9 +1195,6 @@
     "src/components/thread/Thread.tsx": {
       "tsc": 6
     },
-    "src/components/thread/agentProseMarkdown.test.tsx": {
-      "tsc": 3
-    },
     "src/components/thread/completedMarkdownStability.test.tsx": {
       "tsc": 2
     },

@@ -393,6 +393,17 @@ export function StepDivider({
   );
 }
 
+function MessageCopyButton({ text }: { text: string }): ReactNode {
+  return (
+    <ClipboardIconButton
+      text={text}
+      label="Copy raw Markdown"
+      className="ev-reply-copy"
+      wrapperClassName="ms-auto"
+    />
+  );
+}
+
 // ===========================================================================
 // UserBody — human prompt or interpolated step prompt (also reused by system).
 // ===========================================================================
@@ -416,6 +427,7 @@ function UserBody({
     <div className="evbody">
       <div className="ev-promptline">
         <span className="ev-you">{label || (isPrompt ? "Prompt" : "You")}</span>
+        {!isPrompt && text ? <MessageCopyButton text={text} /> : null}
         {body ? (
           <button
             className={"ev-expand" + (open ? " open" : "")}
@@ -482,12 +494,7 @@ function AgentBody({
         {!reasoning &&
         typeof prose === "string" &&
         (lifecycle ? lifecycle === "completed" : !streaming) ? (
-          <ClipboardIconButton
-            text={prose}
-            label="Copy raw Markdown"
-            className="ev-reply-copy"
-            wrapperClassName="ms-auto"
-          />
+          <MessageCopyButton text={prose} />
         ) : null}
       </div>
       {tools.length ? (

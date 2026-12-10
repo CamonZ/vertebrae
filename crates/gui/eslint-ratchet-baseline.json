@@ -3335,7 +3335,7 @@
     },
     "src/components/thread/agentProseMarkdown.test.tsx": {
       "@typescript-eslint/no-misused-spread": 2,
-      "@typescript-eslint/no-confusing-void-expression": 2
+      "@typescript-eslint/no-confusing-void-expression": 1
     },
     "src/components/thread/completedMarkdownStability.test.tsx": {
       "@typescript-eslint/restrict-template-expressions": 5

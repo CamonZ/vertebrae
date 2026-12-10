@@ -58,7 +58,6 @@ describe("chat agent prose markdown rendering", () => {
       "```",
     ].join("\n");
     const messages: ChatMessage[] = [
-      { kind: "user", text: "show me a plan", timestamp: TS },
       {
         kind: "assistant",
         text: markdown,
@@ -111,7 +110,7 @@ describe("chat agent prose markdown rendering", () => {
     expect(prose.querySelector(".ev-cursor")).not.toBeInTheDocument();
   });
 
-  it("copies each completed block from its original markdown source", async () => {
+  it("copies each user message and completed reply from its original Markdown source", async () => {
     const first = [
       "",
       "| Name | Value |",
@@ -125,35 +124,39 @@ describe("chat agent prose markdown rendering", () => {
       'Payload {"nested": {"value": 1}}',
       "",
     ].join("\n");
+    const question = "**Show** a report  \n";
+    const followup = "Expand on `State`.\n\nKeep the table.";
     const second = "**A separate reply block**  \n";
     const writeText = vi.fn().mockResolvedValue(undefined);
     vi.stubGlobal("navigator", { ...navigator, clipboard: { writeText } });
 
+    const messages = [
+      { kind: "user", text: question, timestamp: TS },
+      { kind: "assistant", text: first, timestamp: TS, itemId: "first" },
+      { kind: "user", text: followup, timestamp: TS },
+      { kind: "assistant", text: second, timestamp: TS, itemId: "second" },
+    ] satisfies ChatMessage[];
+
     renderAsChatThread(
-      chatMessagesToThread(
-        [
-          { kind: "user", text: "Show a report", timestamp: TS },
-          { kind: "assistant", text: first, timestamp: TS, itemId: "first" },
-          { kind: "assistant", text: second, timestamp: TS, itemId: "second" },
-        ],
-        { collapsed: new Set<string>() }
-      )
+      chatMessagesToThread(messages, { collapsed: new Set<string>() })
     );
 
     expect(screen.getByRole("table")).toBeInTheDocument();
-    const [firstCopy, secondCopy] = screen.getAllByRole("button", {
-      name: "Copy raw Markdown",
-    });
-    expect(firstCopy).toHaveAttribute("data-focus-halo");
-    act(() => firstCopy.focus());
-    fireEvent.click(firstCopy);
-    expect(await screen.findByText("Copied")).toBeInTheDocument();
-    expect(firstCopy).toHaveFocus();
-    expect(firstCopy).toHaveAttribute("data-copy-status", "copied");
-    expect(writeText).toHaveBeenNthCalledWith(1, first);
-    fireEvent.click(secondCopy);
-    await waitFor(() => expect(screen.getAllByText("Copied")).toHaveLength(2));
-    expect(writeText.mock.calls).toEqual([[first], [second]]);
+    const buttons = screen.getAllByRole("button", { name: "Copy raw Markdown" });
+    expect(buttons).toHaveLength(messages.length);
+
+    for (const button of buttons) {
+      expect(button).toHaveAttribute("data-focus-halo");
+      act(() => button.focus());
+      fireEvent.click(button);
+
+      await waitFor(() =>
+        expect(button).toHaveAttribute("data-copy-status", "copied")
+      );
+      expect(button).toHaveFocus();
+    }
+
+    expect(writeText.mock.calls).toEqual(messages.map(({ text }) => [text]));
   });
 
   it("reports a clipboard failure in the reply action", async () => {
