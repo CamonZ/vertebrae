@@ -287,13 +287,13 @@ async fn story_scores(
     let services = state.services.read().await;
     let document = vertebrae_worktree_changes::scores::Store {
         artifacts: services.as_ref()?.artifacts(),
-        ticket,
+        task: ticket,
     }
     .load()
     .await
     .inspect_err(|error| tracing::warn!(%error, %ticket, "Could not load code scores"))
     .ok()??;
-    let same = document.scored.is_pull_request(
+    let same = document.is_pull_request(
         &(&request.pr).into(),
         request.base.as_deref()?,
         request.head.as_deref()?,
@@ -607,9 +607,26 @@ mod tests {
 
     #[test]
     fn classifier_hints_belong_only_to_the_matching_walk_hunk() {
-        let scores = serde_json::from_value(json!({"version":4,"model":"m","target":"commit","base":"b","head":"h",
-            "worktree":"/w","units":[{"path":"src/lib.rs","kind":"hunk","lines":{"start":1,"end":2},"hunk":"walk","key":"k",
-            "scores":{"gguf_sha256":"model","heads":{"hunk_importance":{"low":1.0}},"ui_hidden_probes":[]}}]})).unwrap();
+        let scores = serde_json::from_value(json!({
+            "version": 5,
+            "model": "m",
+            "units": {
+                "k": {
+                    "gguf_sha256": "model",
+                    "heads": {"hunk_importance": {"low": 1.0}},
+                    "ui_hidden_probes": []
+                }
+            },
+            "pull_request": {
+                "pr": {"owner": "o", "repo": "r", "number": 1},
+                "base": "b",
+                "head": "h",
+                "units": [
+                    {"path": "src/lib.rs", "kind": "hunk", "lines": {"start": 1, "end": 2}, "hunk": "walk", "key": "k"}
+                ]
+            }
+        }))
+        .unwrap();
         let mut matched = hunk("h1", "+one");
         matched.walk_id = Some("walk".into());
         let mut other = hunk("h2", "+two");

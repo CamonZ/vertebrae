@@ -106,22 +106,35 @@ async fn save_chat_diagram(
         .map_err(Into::into)
 }
 
-/// Refuse to attach `what` anywhere but a ticket of the active project.
+pub(crate) async fn require_active_task(
+    service: &VertebraeServices,
+    project_id: &str,
+    task_id: &str,
+    what: &str,
+) -> Result<vertebrae_core::Task, CommandError> {
+    let task = service
+        .tasks()
+        .get_task_without_lookups(crate::commands::parse_id(task_id)?)
+        .await?;
+    if task
+        .project_id
+        .is_some_and(|id| id.to_string() != project_id)
+    {
+        return Err(CommandError {
+            message: format!("{what} must be saved to a task in the active project."),
+        });
+    }
+    Ok(task)
+}
+
 pub(crate) async fn require_active_ticket(
     service: &VertebraeServices,
     project_id: &str,
     ticket_id: &str,
     what: &str,
 ) -> Result<vertebrae_core::Task, CommandError> {
-    let ticket = service
-        .tasks()
-        .get_task_without_lookups(crate::commands::parse_id(ticket_id)?)
-        .await?;
-    if ticket.level != vertebrae_core::Level::Ticket
-        || ticket
-            .project_id
-            .is_some_and(|id| id.to_string() != project_id)
-    {
+    let ticket = require_active_task(service, project_id, ticket_id, what).await?;
+    if ticket.level != vertebrae_core::Level::Ticket {
         return Err(CommandError {
             message: format!("{what} must be saved to a ticket in the active project."),
         });
@@ -646,5 +659,37 @@ mod tests {
         assert_eq!(artifacts.len(), 1_001);
         assert_eq!(artifacts.first().unwrap().filename, "artifact-0.txt");
         assert_eq!(artifacts.last().unwrap().filename, "artifact-1000.txt");
+    }
+
+    #[tokio::test]
+    async fn require_active_task_accepts_epic_ticket_and_task_in_active_project() {
+        let app = crate::commands::test_support::build_app_with_services();
+        let state = app.state::<AppState>();
+        let service = state.services.read().await.clone().unwrap();
+        let project_id = state
+            .sacrum_client
+            .read()
+            .await
+            .as_ref()
+            .unwrap()
+            .project_id()
+            .to_owned();
+
+        for level in [
+            vertebrae_core::Level::Epic,
+            vertebrae_core::Level::Ticket,
+            vertebrae_core::Level::Task,
+        ] {
+            let mut options = vertebrae_core::CreateTaskOptions::new(format!("Item {level:?}"));
+            options.level = Some(level.clone());
+            let created = service.tasks().create_task(options).await.unwrap();
+
+            let resolved =
+                require_active_task(&service, &project_id, &created.to_string(), "Code scores")
+                    .await
+                    .unwrap();
+            assert_eq!(resolved.id, created);
+            assert_eq!(resolved.level, level);
+        }
     }
 }

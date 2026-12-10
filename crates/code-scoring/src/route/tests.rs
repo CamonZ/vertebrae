@@ -709,3 +709,122 @@ fn only_test_files_look_for_a_subject() {
         );
     }
 }
+
+#[hegel::test]
+fn hunk_key_tracks_diff_lines_not_position_or_metadata(tc: TestCase) {
+    let old_start = tc.draw(gs::integers::<u32>().min_value(1).max_value(500));
+    let new_start = tc.draw(gs::integers::<u32>().min_value(1).max_value(500));
+    let shift = tc.draw(gs::integers::<u32>().min_value(1).max_value(200));
+    let value_a = tc.draw(gs::integers::<u32>().min_value(1).max_value(100));
+    let delta = tc.draw(gs::integers::<u32>().min_value(1).max_value(100));
+    let value_b = value_a + delta;
+
+    let body = format!(" fn f() {{\n-    let x = {value_a};\n+    let x = {value_b};\n }}\n");
+    let hunk_a = format!("@@ -{old_start},3 +{new_start},3 @@ fn f()\n{body}");
+    let hunk_b = format!(
+        "@@ -{},3 +{},3 @@ fn other()\n{body}",
+        old_start + shift,
+        new_start + shift
+    );
+    let hunk_changed = format!(
+        "@@ -{old_start},3 +{new_start},3 @@ fn f()\n fn f() {{\n-    let x = {value_a};\n+    let x = {};\n }}\n",
+        value_b + 1
+    );
+
+    let source_a = Source::new("src/a.rs", BODY);
+    let source_b = Source::new("src/b.rs", BODY);
+    let lines = HunkLines {
+        old: Some(LineSpan { start: 1, end: 3 }),
+        new: Some(LineSpan { start: 1, end: 3 }),
+    };
+
+    let job_a = source_a.hunk("Title A".into(), &[], lines, &hunk_a);
+    let job_b = source_b.hunk(
+        "Title B".into(),
+        &[],
+        HunkLines {
+            old: Some(LineSpan { start: 10, end: 12 }),
+            new: Some(LineSpan { start: 20, end: 22 }),
+        },
+        &hunk_b,
+    );
+    let job_changed = source_a.hunk(
+        "Title A".into(),
+        &[],
+        HunkLines {
+            old: Some(LineSpan { start: 1, end: 3 }),
+            new: Some(LineSpan { start: 1, end: 3 }),
+        },
+        &hunk_changed,
+    );
+
+    assert_eq!(job_a.key(), job_b.key());
+    assert_ne!(job_a.key(), job_changed.key());
+    assert!(job_a.passes[0].prompt.contains("Title: Title A"));
+    assert!(job_b.passes[0].prompt.contains("Title: Title B"));
+    assert!(job_a.passes[0].prompt.contains(&hunk_a));
+    assert!(job_b.passes[0].prompt.contains(&hunk_b));
+}
+
+#[hegel::test]
+fn function_block_file_and_diff_keys_track_own_content(tc: TestCase) {
+    let header_a = tc.draw(gs::integers::<u32>().min_value(1).max_value(100));
+    let header_b = header_a + tc.draw(gs::integers::<u32>().min_value(1).max_value(100));
+    let body_a = tc.draw(gs::integers::<u32>().min_value(1).max_value(100));
+    let body_b = body_a + tc.draw(gs::integers::<u32>().min_value(1).max_value(100));
+
+    let make_file = |header: u32, body: u32| {
+        format!(
+            "const HEADER: u32 = {header};\n\npub fn target(x: u32) -> u32 {{\n    x + {body}\n}}\n"
+        )
+    };
+
+    let text_a = make_file(header_a, body_a);
+    let text_shifted_header = make_file(header_b, body_a);
+    let text_changed_body = make_file(header_a, body_b);
+
+    let source_a = Source::new("src/lib.rs", text_a);
+    let source_header = Source::new("src/lib.rs", text_shifted_header);
+    let source_body = Source::new("src/lib.rs", text_changed_body);
+    let fn_span = LineSpan { start: 3, end: 5 };
+
+    assert_eq!(
+        source_a.function(fn_span).unwrap().key(),
+        source_header.function(fn_span).unwrap().key()
+    );
+    assert_ne!(
+        source_a.function(fn_span).unwrap().key(),
+        source_body.function(fn_span).unwrap().key()
+    );
+
+    assert_eq!(
+        source_a.block(fn_span).unwrap().key(),
+        source_header.block(fn_span).unwrap().key()
+    );
+    assert_ne!(
+        source_a.block(fn_span).unwrap().key(),
+        source_body.block(fn_span).unwrap().key()
+    );
+
+    assert_ne!(
+        source_a.file().unwrap().key(),
+        source_header.file().unwrap().key()
+    );
+    assert_ne!(
+        source_a.file().unwrap().key(),
+        source_body.file().unwrap().key()
+    );
+
+    let patch_a =
+        format!("@@ -1,1 +1,1 @@\n-const HEADER: u32 = 0;\n+const HEADER: u32 = {header_a};\n");
+    let patch_b =
+        format!("@@ -1,1 +1,1 @@\n-const HEADER: u32 = 999;\n+const HEADER: u32 = {header_a};\n");
+    assert_ne!(
+        source_a.diff(patch_a.clone()).unwrap().key(),
+        source_a.diff(patch_b).unwrap().key()
+    );
+    assert_ne!(
+        source_a.diff(patch_a.clone()).unwrap().key(),
+        source_header.diff(patch_a).unwrap().key()
+    );
+}

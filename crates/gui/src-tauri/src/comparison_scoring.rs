@@ -1,18 +1,15 @@
-//! Scores the snapshot Changes displays, in process, through the shared
-//! worktree-changes crate: it cuts and routes the units, reuses the
-//! ticket's `code-scores` artifact by key, and replaces it once a run is
-//! complete. Each caller owns its job and channel.
-use crate::commands::{require_active_ticket, AppState, ReviewStoryPr};
+use crate::commands::{require_active_task, AppState, ReviewStoryPr};
 use crate::install::SCORER_BIN;
 use crate::vertebrae_model::VertebraeModel;
 use serde::Deserialize;
-use std::{collections::HashMap, path::PathBuf, sync::Mutex};
+use std::{collections::HashMap, fmt, path::PathBuf, sync::Mutex};
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio_util::sync::CancellationToken;
 use vertebrae_code_scoring::{scorer::Client, wire::Priority, Scores, Signal};
+use vertebrae_core::VertebraeServices;
 use vertebrae_worktree_changes::{
     comparison::{ComparisonSnapshot, WorktreeChange},
-    scores::{self, PullRequest, Run, RunOutcome, Scored, Store, UnitScore},
+    scores::{self, PullRequest, Run, RunError, Scored, Store, UnitScore},
     units::UnitScope,
 };
 
@@ -36,6 +33,11 @@ impl Jobs {
         }
     }
 
+    fn finish(&self, id: &str) {
+        self.entries().remove(id);
+    }
+
+    #[cfg(test)]
     async fn run(
         &self,
         id: &str,
@@ -49,17 +51,16 @@ impl Jobs {
                 if let Err(error) = result { tracing::warn!(%error, "comparison scoring stopped"); }
             }
         }
-        self.entries().remove(id);
+        self.finish(id);
     }
 }
 
-/// The ticket whose artifact keeps a comparison's scores.
 #[derive(Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ScoreTarget {
-    /// Whatever snapshot is shown.
-    Ticket { ticket_id: String },
-    /// The shown snapshot is `pr`'s published base and head.
+    Ticket {
+        ticket_id: String,
+    },
     PullRequest {
         ticket_id: String,
         pr: ReviewStoryPr,
@@ -67,7 +68,7 @@ pub enum ScoreTarget {
 }
 
 impl ScoreTarget {
-    fn ticket_id(&self) -> &str {
+    fn task_id(&self) -> &str {
         match self {
             Self::Ticket { ticket_id } | Self::PullRequest { ticket_id, .. } => ticket_id,
         }
@@ -98,7 +99,6 @@ pub struct ComparisonScore {
     scope: UnitScope,
     line: u32,
     end_line: u32,
-    /// The review signals `scores` fire, strongest first.
     signals: Vec<Signal>,
     scores: Scores,
 }
@@ -116,52 +116,49 @@ impl From<&UnitScore> for ComparisonScore {
     }
 }
 
-/// The target ticket's title for hunk prompts (validating it is a ticket
-/// of the active project) and what its artifact will record.
-async fn ticket(state: &AppState, target: &ScoreTarget) -> Result<String, String> {
-    let services = state.services.read().await;
-    let service = services.as_ref().ok_or("No project selected")?;
-    let clients = state.sacrum_client.read().await;
-    let client = clients.as_ref().ok_or("No project selected")?;
-    let ticket = require_active_ticket(
-        service,
-        client.project_id(),
-        target.ticket_id(),
-        "Code scores",
-    )
-    .await
-    .map_err(|e| e.message)?;
-    Ok(ticket.title)
+enum ScoreStop {
+    Cancelled,
+    Scorer(vertebrae_code_scoring::scorer::Incompatible),
 }
 
-async fn previous(state: &AppState, ticket: &str) -> Option<scores::Document> {
-    let services = state.services.read().await;
-    let artifacts = services.as_ref()?.artifacts();
-    Store { artifacts, ticket }
-        .load()
-        .await
-        .inspect_err(|error| tracing::warn!(%error, %ticket, "Could not load code scores"))
-        .ok()?
-}
-
-async fn save(state: &AppState, ticket: &str, document: &scores::Document) -> Result<(), String> {
-    let services = state.services.read().await;
-    let service = services.as_ref().ok_or("No project selected")?;
-    Store {
-        artifacts: service.artifacts(),
-        ticket,
+impl fmt::Display for ScoreStop {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Cancelled => f.write_str("cancelled"),
+            Self::Scorer(error) => error.fmt(f),
+        }
     }
-    .save(document)
-    .await
-    .map_err(|e| e.to_string())
+}
+
+async fn resolve_target(
+    state: &AppState,
+    target: &ScoreTarget,
+) -> Result<(String, VertebraeServices), String> {
+    let services = {
+        let guard = state.services.read().await;
+        guard.clone().ok_or("No project selected")?
+    };
+    let project_id = {
+        let clients = state.sacrum_client.read().await;
+        clients
+            .as_ref()
+            .ok_or("No project selected")?
+            .project_id()
+            .to_owned()
+    };
+
+    let task = require_active_task(&services, &project_id, target.task_id(), "Code scores")
+        .await
+        .map_err(|e| e.message)?;
+
+    Ok((task.title, services))
 }
 
 #[tauri::command]
 #[specta::specta]
 #[expect(
     clippy::too_many_arguments,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+    reason = "Tauri command receives AppHandle and comparison scoring arguments"
 )]
 pub async fn start_comparison_scoring(
     app: AppHandle,
@@ -171,8 +168,6 @@ pub async fn start_comparison_scoring(
     results: Channel<ComparisonScore>,
     target: Option<ScoreTarget>,
 ) -> Result<Option<String>, String> {
-    // The scorer resolves the model itself; this only skips the run when
-    // no model is installed.
     if app
         .state::<VertebraeModel>()
         .ready_directory()
@@ -187,63 +182,90 @@ pub async fn start_comparison_scoring(
     if let Some(pr) = target.as_ref().and_then(ScoreTarget::pr) {
         pr.validate().map_err(|e| e.message)?;
     }
-    // Hunk prompts carry the ticket's title, never the PR's.
-    let title = match &target {
-        Some(target) => ticket(&app.state::<AppState>(), target).await?,
-        None => String::new(),
+
+    let (title, services) = match &target {
+        Some(target) => {
+            let (title, services) = resolve_target(&app.state::<AppState>(), target).await?;
+            (title, Some(services))
+        }
+        None => (String::new(), None),
     };
+
     let id = uuid::Uuid::new_v4().to_string();
     let token = app.state::<Jobs>().register(&id);
     let job = id.clone();
+
+    let scored = Scored::new(
+        &comparison,
+        target
+            .as_ref()
+            .and_then(ScoreTarget::pr)
+            .map(PullRequest::from),
+        worktree_path.clone(),
+    );
+    let run = Run {
+        root: PathBuf::from(worktree_path),
+        comparison,
+        files,
+        title,
+        scored,
+    };
+
+    let store_target = target
+        .as_ref()
+        .zip(services)
+        .map(|(target, services)| (target.task_id().to_owned(), services));
+
     tauri::async_runtime::spawn(async move {
-        let state = app.state::<AppState>();
-        let scored = Scored::new(
-            &comparison,
-            target
-                .as_ref()
-                .and_then(ScoreTarget::pr)
-                .map(PullRequest::from),
-            worktree_path.clone(),
-        );
-        let run = Run {
-            root: PathBuf::from(worktree_path),
-            comparison,
-            files,
-            title,
-            scored,
-        };
-        app.state::<Jobs>()
-            .run(&job, token, async {
-                let ticket = target.as_ref().map(ScoreTarget::ticket_id);
-                let previous = match ticket {
-                    Some(ticket) => previous(&state, ticket).await,
-                    None => None,
-                };
-                let outcome = scores::score(
-                    run,
-                    previous.as_ref(),
-                    |job| scorer.try_score(job),
-                    |unit| results.send(unit.into()).map_err(|e| e.to_string()),
-                )
-                .await
-                .map_err(|error| error.to_string())?;
-                let Some(ticket) = ticket else {
-                    return Ok(());
-                };
-                match outcome {
-                    RunOutcome::Complete(document) => save(&state, ticket, &document).await,
-                    RunOutcome::Incomplete(_) => Err(
-                        "Code scoring was incomplete; keeping the previous score artifact".into(),
-                    ),
-                }
-            })
-            .await;
+        run_scoring_job(run, scorer, results, store_target, token).await;
+        app.state::<Jobs>().finish(&job);
     });
+
     Ok(Some(id))
 }
 
-/// A client of the `vtb-scorer` bundled with this GUI, so the wire it speaks
-/// always matches; it starts the scorer when none is listening.
+async fn run_scoring_job(
+    run: Run,
+    scorer: Client,
+    results: Channel<ComparisonScore>,
+    store_target: Option<(String, VertebraeServices)>,
+    token: CancellationToken,
+) {
+    let store = store_target.as_ref().map(|(task, services)| Store {
+        artifacts: services.artifacts(),
+        task,
+    });
+
+    let result = scores::score(
+        run,
+        store.as_ref(),
+        |job| {
+            let token = token.clone();
+            let call = scorer.try_score(job);
+            async move {
+                tokio::select! {
+                    biased;
+                    () = token.cancelled() => Err(ScoreStop::Cancelled),
+                    outcome = call => outcome.map_err(ScoreStop::Scorer),
+                }
+            }
+        },
+        |unit| {
+            if token.is_cancelled() {
+                return Err("cancelled".into());
+            }
+            results.send(unit.into()).map_err(|e| e.to_string())
+        },
+    )
+    .await;
+
+    if let Err(error) = result {
+        if !matches!(error, RunError::Scorer(ScoreStop::Cancelled)) && !token.is_cancelled() {
+            tracing::warn!(%error, "comparison scoring stopped");
+        }
+    }
+}
+
 fn scorer() -> Result<Client, String> {
     let data_dir = vertebrae_installer::data_dir().map_err(|e| e.to_string())?;
     let program = crate::install::resolve_sidecar_path(SCORER_BIN).map_err(|e| e.message)?;

@@ -20,9 +20,7 @@ use vertebrae_code_scoring::{pinned, wire::Priority};
 use vertebrae_core::models::Task;
 use vertebrae_core::{ArtifactService, ServiceError, VertebraeServices};
 use vertebrae_worktree_changes::comparison::{self, WorktreeChanges};
-use vertebrae_worktree_changes::scores::{
-    self, Run, RunError, RunOutcome, Scored, Store, UnitScore,
-};
+use vertebrae_worktree_changes::scores::{self, Run, RunError, Scored, Store, UnitScore};
 use vertebrae_worktree_changes::{findings, units};
 
 use self::options::{ScoreOptions, TicketRef, Worktree};
@@ -239,50 +237,32 @@ struct Scoring {
     units: Vec<UnitScore>,
 }
 
-/// Runs `run` against the ticket's artifact, saving the document only when
-/// every unit was scored. A scorer that cannot score for this client at all
-/// stops the run before anything is saved.
 async fn scoring(
     artifacts: &dyn ArtifactService,
     ticket: vertebrae_core::TaskId,
     run: Run,
     scorer: &Client,
 ) -> Result<Scoring, HostError> {
-    let ticket = ticket.to_string();
+    let task = ticket.to_string();
     let store = Store {
         artifacts,
-        ticket: &ticket,
+        task: &task,
     };
-    let previous = store.load().await.map_err(transport)?;
 
-    let outcome = scores::score(
-        run,
-        previous.as_ref(),
-        |job| scorer.try_score(job),
-        |_| Ok(()),
-    )
-    .await
-    .map_err(|error| match error {
-        RunError::Scorer(incompatible) => {
-            HostError::from(UnavailableReason::Incompatible(incompatible))
-        }
-        RunError::Stopped(error) => transport(format!("Scoring stopped: {error}")),
-    })?;
+    let summary = scores::score(run, Some(&store), |job| scorer.try_score(job), |_| Ok(()))
+        .await
+        .map_err(|error| match error {
+            RunError::Scorer(incompatible) => {
+                HostError::from(UnavailableReason::Incompatible(incompatible))
+            }
+            RunError::Store(error) => transport(error),
+            RunError::Stopped(error) => transport(format!("Scoring stopped: {error}")),
+        })?;
 
-    match outcome {
-        RunOutcome::Complete(document) => {
-            store.save(&document).await.map_err(transport)?;
-
-            Ok(Scoring {
-                complete: true,
-                units: document.units,
-            })
-        }
-        RunOutcome::Incomplete(units) => Ok(Scoring {
-            complete: false,
-            units,
-        }),
-    }
+    Ok(Scoring {
+        complete: summary.complete,
+        units: summary.units,
+    })
 }
 
 fn transport(error: impl fmt::Display) -> HostError {

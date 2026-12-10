@@ -157,6 +157,7 @@ export function WorktreeChanges({
   sessionId,
   prBranch = null,
   storyTicket = null,
+  associatedTaskId = null,
 }: {
   ref?: Ref<HTMLElement>;
   /**
@@ -174,6 +175,7 @@ export function WorktreeChanges({
   prBranch?: string | null;
   /** Where the PR's review story is kept: the chat's ticket, if any. */
   storyTicket?: StoryTicket | null;
+  associatedTaskId?: string | null;
   sourceJump?: JumpTarget | null;
   turnDocument?: {
     nonce: number;
@@ -673,10 +675,10 @@ export function WorktreeChanges({
     open(selectedFile.path, view);
   };
 
-  const ticketId = storyTicket?.ticketId;
+  const scoreTaskId = associatedTaskId ?? storyTicket?.ticketId ?? null;
   const scoreTarget = useMemo(
-    () => scoreTargetFor(shown.query, comparison, ticketId),
-    [shown.query, comparison, ticketId]
+    () => scoreTargetFor(shown.query, comparison, scoreTaskId),
+    [shown.query, comparison, scoreTaskId]
   );
   const scores = useComparisonScores({
     target: scoreTarget,
