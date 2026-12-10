@@ -28,7 +28,7 @@ for line in sys.stdin:
     if method == "initialize":
         result = {"protocolVersion": 1, "agentCapabilities": {"loadSession": True}}
     elif method == "session/new":
-        result = {"sessionId": "saved-session", "modes": modes}
+        result = {"sessionId": "saved-session", "title": "Initial title", "modes": modes}
     elif method == "session/load":
         assert request["params"]["sessionId"] == "saved-session"
         for message_id, chunk in enumerate((
@@ -39,15 +39,19 @@ for line in sys.stdin:
                    content={"type": "text", "text": chunk})
         update("agent_message_chunk", content={"type": "text", "text": "history"})
         update("usage_update", used=31, size=200)
+        update("session_info_update", title="Restored title")
         result = {"modes": modes}
     elif method == "session/set_mode":
         mode = request["params"]["modeId"]
+        update("session_info_update", title=mode)
         result = {}
     elif method == "session/prompt":
         assert request["params"]["sessionId"] == "saved-session"
         assert mode == request["params"]["prompt"][0]["text"]
         update("usage_update", used=79, size=200)
         update("usage_update", used=41, size=200)
+        update("session_info_update", title="  ")
+        update("session_info_update", title="Turn title")
         result = {"stopReason": "end_turn"}
     else:
         raise AssertionError(method)

@@ -117,6 +117,17 @@ impl TextTracker {
     }
 }
 
+pub(crate) fn session_title(value: &Value) -> Option<Event> {
+    let title = value["title"].as_str()?.trim();
+    if title.is_empty() {
+        return None;
+    }
+
+    Some(Event::SessionTitle(vertebrae_harness_core::SessionTitle {
+        title: title.to_owned(),
+    }))
+}
+
 pub(crate) fn update(value: &Value) -> Option<(Event, UpdateSemantics)> {
     match value["sessionUpdate"].as_str()? {
         "agent_message_chunk" if value["content"]["type"] == "text" => Some((
@@ -129,20 +140,24 @@ pub(crate) fn update(value: &Value) -> Option<(Event, UpdateSemantics)> {
             }),
             UpdateSemantics::Delta,
         )),
+        _ => session_snapshot(value).map(|event| (event, UpdateSemantics::Snapshot)),
+    }
+}
+
+pub(crate) fn session_snapshot(value: &Value) -> Option<Event> {
+    match value["sessionUpdate"].as_str()? {
+        "session_info_update" => session_title(value),
         "usage_update" => {
             let size = value["size"].as_u64().filter(|size| *size > 0)?;
             let used = value["used"].as_u64()?;
-            Some((
-                Event::Usage(UsageEvent {
-                    turn_delta: None,
-                    session_snapshot: Some(SessionUsage {
-                        context_tokens: Some(used),
-                        context_window: Some(size),
-                        ..Default::default()
-                    }),
+            Some(Event::Usage(UsageEvent {
+                turn_delta: None,
+                session_snapshot: Some(SessionUsage {
+                    context_tokens: Some(used),
+                    context_window: Some(size),
+                    ..Default::default()
                 }),
-                UpdateSemantics::Snapshot,
-            ))
+            }))
         }
         _ => None,
     }

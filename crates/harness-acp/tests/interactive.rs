@@ -622,6 +622,9 @@ async fn load_only_agent_restores_id_exposes_legacy_modes_and_reports_context() 
     )
     .await
     .unwrap();
+    assert!(events.0.lock().await.iter().any(|event| matches!(
+        &event.payload, Event::SessionTitle(value) if value.title == "Initial title"
+    )));
     let id = original.provider_resume_id().unwrap().clone();
     original.close().await.unwrap();
 
@@ -681,6 +684,26 @@ async fn load_only_agent_restores_id_exposes_legacy_modes_and_reports_context() 
             .iter()
             .any(|event| matches!(event.payload, Event::Text(_)))
     );
+    let titles: Vec<_> = events
+        .iter()
+        .filter_map(|event| match &event.payload {
+            Event::SessionTitle(value) => Some(value.title.as_str()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        [
+            "Restored title",
+            "auto",
+            "Turn title",
+            "dangerously-skip-permissions",
+            "Turn title",
+            "ask",
+            "Turn title"
+        ]
+    );
+
     let usage: Vec<_> = events
         .iter()
         .filter_map(|event| match &event.payload {

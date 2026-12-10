@@ -105,8 +105,8 @@ pub(crate) fn run_once(
                 events: sequenced.clone(),
             };
             let result = async {
-                if let Some(usage) = session.initial_usage {
-                    client.emit(usage, UpdateSemantics::Snapshot, &correlation).await?;
+                for event in session.initial_events {
+                    client.emit(event, UpdateSemantics::Snapshot, &correlation).await?;
                 }
                 tokio::select! {
                     biased;
