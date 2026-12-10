@@ -2200,7 +2200,7 @@ it.each([
 
     act(() => liveDiscussion.send(threadId, "Waiting follow-up"));
 
-    expect(screen.getByTestId("thinking-indicator")).toHaveAttribute(
+    expect(await screen.findByTestId("thinking-indicator")).toHaveAttribute(
       "data-style",
       style
     );
@@ -3668,7 +3668,10 @@ it("sends each discussion of a GitHub thread to the main chat as its own attachm
   // Showing the thread asks Changes for it without opening anything.
   act(() => controller.reopen(null));
   act(() => liveDiscussion.revealGithub(GITHUB_THREAD));
-  expect(liveDiscussion.reveal?.githubThreadId).toBe(GITHUB_THREAD);
+  expect(liveDiscussion.reveal).toMatchObject({
+    kind: "github",
+    githubThreadId: GITHUB_THREAD,
+  });
   expect(liveDiscussion.activeId).toBeNull();
 });
 

@@ -194,7 +194,7 @@
       "tsc": 5
     },
     "src/components/ChatWindow/discussionList.property.test.ts": {
-      "tsc": 4
+      "tsc": 3
     },
     "src/components/ChatWindow/keyedLiveIsolation.test.tsx": {
       "tsc": 14

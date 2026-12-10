@@ -82,6 +82,7 @@ function FileFixture({
         selection: null,
         select: vi.fn(),
         discuss,
+        openDiscussion: vi.fn(),
         reopen: vi.fn(),
         send: vi.fn(),
         attach: vi.fn(),

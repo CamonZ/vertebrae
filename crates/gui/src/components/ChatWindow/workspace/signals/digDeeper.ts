@@ -20,8 +20,9 @@ export interface SignalScope {
 
 /**
  * The changed lines a discussion of a signal anchors to: the new-side rows of
- * the first hunk that shows any line of the scope, clipped to the scope.
- * Null when the diff shows none of its lines.
+ * the first hunk that shows any line of the scope, clipped to the scope; for
+ * the whole file, the first of those lines. Null when the diff shows none of
+ * its lines.
  */
 export function signalLines(
   file: FilePatch,
@@ -38,7 +39,7 @@ export function signalLines(
     if (lines.length)
       return {
         start: lines[0],
-        end: lines[lines.length - 1],
+        end: scope.end === undefined ? lines[0] : lines[lines.length - 1],
         side: "additions",
       };
   }
@@ -89,7 +90,7 @@ export function useDigDeeper(
   const ask = useCallback(
     (entry: ReviewEntry, signal: Signal) => {
       if (anchor)
-        void discussion?.discuss(anchor, signalQuestion(entry, signal));
+        void discussion?.openDiscussion(anchor, signalQuestion(entry, signal));
     },
     [anchor, discussion]
   );

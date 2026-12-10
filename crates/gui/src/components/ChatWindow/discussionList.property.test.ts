@@ -2,19 +2,24 @@ import { expect, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { MappedReviewThread, ReviewMappingStatus } from "../../bindings";
-import type { DiffCommentHome } from "./assistantTextComments";
-import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
-import { parsePatch } from "../thread/toolChange/diffLineMapper";
 import {
-  captureCodeSelection,
   discussionList,
   drawnOn,
   SelectionDiscussions,
   THREAD_PLACES,
   type DiscussionLink,
-  type SelectionThread,
   type ThreadPlace,
 } from "./selectionDiscussions";
+import {
+  KINDS,
+  PATHS,
+  ROWS,
+  TOOL_USE,
+  snapshot,
+  thread,
+  type Kind,
+  type Side,
+} from "./discussionFixture";
 
 /*
  * The side column's Discussions invariant (db5160ff, criterion 3): through
@@ -39,53 +44,7 @@ import {
  * not from the controller's statuses.
  */
 
-/** Lines 1–3 of each side are changed rows of `a` and `b`; 4–5 are outside. */
-const patch = (path: string) =>
-  `diff --git a/${path} b/${path}\n--- a/${path}\n+++ b/${path}\n@@ -1,3 +1,3 @@\n-o1\n-o2\n-o3\n+n1\n+n2\n+n3\n`;
-const FILES = parsePatch(patch("a") + patch("b"));
-const PATHS = ["a", "b"];
-const ROWS = 3;
-const snapshot: WorktreeSnapshot = { wholeBranch: true, files: FILES };
-type Side = "old" | "new";
-
-type Kind = "worktree" | "tool" | "file";
-const KINDS: Kind[] = ["worktree", "tool", "file"];
 const GITHUB_THREADS = ["PRRT_a", "PRRT_b"];
-const TOOL_USE = "tu-1";
-
-function thread(
-  id: string,
-  kind: Kind,
-  links: DiscussionLink[],
-  path: string,
-  side: Side
-): SelectionThread {
-  const home: DiffCommentHome =
-    kind === "tool"
-      ? { kind: "tool_call", toolUseId: TOOL_USE }
-      : { kind: "worktree", wholeBranch: true };
-  const captured = captureCodeSelection(
-    FILES[PATHS.indexOf(path)],
-    { start: 1, end: 1, side: side === "old" ? "deletions" : "additions" },
-    home
-  )!;
-  const anchor =
-    kind === "file"
-      ? { ...captured, fullFile: { checkout: "/w", turn: null } }
-      : captured;
-  return {
-    id,
-    anchor,
-    status: { kind: "inline" },
-    git: {
-      original: anchor,
-      capture: { originalBlobId: "blob", originalCommitId: "commit" },
-    },
-    outdatedNoted: false,
-    sessionId: null,
-    links,
-  };
-}
 
 /**
  * A link of either kind. A context link's comment is absent or null (the
@@ -140,10 +99,19 @@ interface Machine {
   }[];
   /** Model: unsent drafts by thread. */
   drafts: Map<string, string>;
-  /** Model: the open discussion, and the GitHub thread Changes was asked for. */
+  /** Model: the open discussion, and what Changes was asked to show. */
   activeId: string | null;
   reveal: string | null;
 }
+
+const revealKey = (
+  reveal: ReturnType<SelectionDiscussions["getSnapshot"]>["reveal"]
+) =>
+  reveal === null
+    ? null
+    : reveal.kind === "github"
+      ? `github:${reveal.githubThreadId}`
+      : `discussion:${reveal.id}`;
 
 const machine: hegel.stateful.StateMachine<Machine> = {
   rules: {
@@ -208,9 +176,11 @@ const machine: hegel.stateful.StateMachine<Machine> = {
     },
     open: (tc, m) => {
       tc.assume(m.live.length > 0);
-      const { id } = tc.draw(gs.sampledFrom(m.live));
-      m.controller.reopen(id);
+      const { id, kind } = tc.draw(gs.sampledFrom(m.live));
+      const reveal = tc.draw(gs.booleans());
+      m.controller.reopen(id, reveal);
       m.activeId = id;
+      if (reveal && kind === "worktree") m.reveal = `discussion:${id}`;
     },
     close: (_tc, m) => {
       m.controller.reopen(null);
@@ -237,7 +207,7 @@ const machine: hegel.stateful.StateMachine<Machine> = {
       // Changes is asked for the thread; nothing is opened.
       const id = tc.draw(gs.sampledFrom([...GITHUB_THREADS, "PRRT_sent"]));
       m.controller.revealGithub(id);
-      m.reveal = id;
+      m.reveal = `github:${id}`;
     },
     revealed: (tc, m) => {
       const pending = m.controller.getSnapshot().reveal;
@@ -279,9 +249,29 @@ const machine: hegel.stateful.StateMachine<Machine> = {
       check: (_tc, m) => {
         const state = m.controller.getSnapshot();
         expect(state.activeId).toBe(m.activeId);
-        expect(state.reveal?.githubThreadId ?? null).toBe(m.reveal);
+        expect(revealKey(state.reveal)).toBe(m.reveal);
         for (const { id } of m.live)
           expect(m.controller.draft(id)).toBe(m.drafts.get(id) ?? "");
+      },
+    },
+    oneInlineThreadPerAnchor: {
+      alwaysCheck: true,
+      check: (_tc, m) => {
+        for (const kind of KINDS)
+          for (const path of PATHS)
+            for (const side of ["old", "new"] as const) {
+              const { anchor } = thread("query", kind, [], path, side);
+              const expected = m.live.find(
+                (entry) =>
+                  entry.kind === kind &&
+                  entry.path === path &&
+                  entry.side === side &&
+                  entry.line === 1 &&
+                  entry.place !== "detached"
+              );
+
+              expect(m.controller.threadAt(anchor)?.id).toBe(expected?.id);
+            }
       },
     },
     linksKept: {

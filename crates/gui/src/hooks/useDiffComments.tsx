@@ -770,7 +770,8 @@ export function useDiffComments(
     const thread = discussion && discussionAt(current);
     if (thread && event.key === DISCUSSION_OPEN_KEY && plain) {
       event.preventDefault();
-      if (!event.repeat) discussion.reopen(thread.id, { focus: true });
+      if (!event.repeat)
+        discussion.reopen(thread.id, { focus: true, inPlace: true });
       return;
     }
     if (!thread && onOpenAt && event.key === DISCUSSION_OPEN_KEY && plain) {

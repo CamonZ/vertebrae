@@ -157,15 +157,8 @@ export function SelectionDiscussionProvider({
   };
   const hasDiscussionContext =
     state.selection !== null || state.threads.length > 0;
-  const [modelWanted, setModelWanted] = useState(false);
-  const choice = useDiscussionModel(
-    mainSelection,
-    hasDiscussionContext || modelWanted
-  );
-  const model = useMemo(
-    () => ({ ...choice, want: () => setModelWanted(true) }),
-    [choice]
-  );
+  const model = useDiscussionModel(mainSelection, hasDiscussionContext);
+  const { ready } = model;
 
   const callbacks = useRef({ onOpen, onAttach, onAttachGithub, githubThreads });
   callbacks.current = { onOpen, onAttach, onAttachGithub, githubThreads };
@@ -266,16 +259,16 @@ export function SelectionDiscussionProvider({
 
   const send = useCallback(
     async (id: string, text: string) => {
-      // Snapshot the selected provider/model before any asynchronous setup.
-      const thread = controller.thread(id);
       const question = text.trim();
+      if (!question || !parentChatId || !projectPath) return;
+
+      // Snapshot the selected provider/model before any asynchronous setup.
+      const choice = await ready();
+      const thread = controller.thread(id);
       if (
         choice.error !== null ||
         !thread ||
-        thread.status.kind === "unreadable" ||
-        !question ||
-        !parentChatId ||
-        !projectPath
+        thread.status.kind === "unreadable"
       )
         return;
 
@@ -349,7 +342,7 @@ export function SelectionDiscussionProvider({
     },
     [
       controller,
-      choice,
+      ready,
       githubThread,
       noteWriter,
       parentChatId,
@@ -374,12 +367,12 @@ export function SelectionDiscussionProvider({
     [controller]
   );
 
-  const begin = useCallback(
+  const start = useCallback(
     async (
       anchor: CodeSelection,
       question?: string,
       links: readonly DiscussionLink[] = []
-    ) => {
+    ): Promise<string | null> => {
       if (
         !(anchor.fullFile ? canAskFullFile : canAsk) ||
         !parentChatId ||
@@ -387,7 +380,7 @@ export function SelectionDiscussionProvider({
         capturing.current ||
         !supportsInlineDiscussion(anchor)
       )
-        return false;
+        return null;
       capturing.current = true;
       setAnchorError(null);
       // Where the user asked from (the draft composer or its button).
@@ -408,7 +401,7 @@ export function SelectionDiscussionProvider({
           })
         );
         if (!mounted.current || generation !== getProjectScopeGeneration())
-          return false;
+          return null;
         controller.ask(anchor, id, capture, wired);
         // The draft the user typed in gives way to the discussion's composer,
         // unless they moved focus elsewhere while the anchor was captured.
@@ -418,7 +411,7 @@ export function SelectionDiscussionProvider({
       } catch (error) {
         if (generation === getProjectScopeGeneration())
           reportCatalogError(error);
-        return false;
+        return null;
       } finally {
         capturing.current = false;
       }
@@ -427,7 +420,7 @@ export function SelectionDiscussionProvider({
           if (mounted.current) setAnchorError(errorMessage(error));
         });
       }
-      return true;
+      return id;
     },
     [
       canAsk,
@@ -440,6 +433,44 @@ export function SelectionDiscussionProvider({
       send,
       worktreePath,
     ]
+  );
+
+  const reopen = useCallback(
+    (id: string | null, options?: { focus?: boolean; inPlace?: boolean }) => {
+      const thread = id ? controller.thread(id) : undefined;
+      controller.reopen(id, !options?.inPlace);
+      setFocusRequest(id && options?.focus ? id : null);
+
+      if (!options?.inPlace && thread && anchorsInChanges(thread.anchor))
+        callbacks.current.onOpen();
+      if (thread?.sessionId) {
+        const store = useChatStore.getState();
+        const session = store.sessions[thread.sessionId];
+        if (session && !session.backendSessionId && !session.messages.length)
+          store.refreshProviderThreadSession(session.id);
+      }
+    },
+    [controller]
+  );
+
+  const latestStart = useRef(start);
+  latestStart.current = start;
+  const opening = useRef<Promise<void>>(Promise.resolve());
+
+  const openDiscussion = useCallback(
+    (anchor: CodeSelection, question: string) => {
+      const open = async () => {
+        const id =
+          controller.threadAt(anchor)?.id ??
+          (await latestStart.current(anchor, question));
+
+        if (id && mounted.current) reopen(id, { focus: true });
+      };
+
+      opening.current = opening.current.then(open).catch(reportCatalogError);
+      return opening.current;
+    },
+    [controller, reopen, reportCatalogError]
   );
 
   const github = useGithubDiscussionActions({
@@ -471,7 +502,8 @@ export function SelectionDiscussionProvider({
         controller.select(anchor);
         if (anchor) void checkAvailability();
       },
-      discuss: begin,
+      discuss: async (...args) => (await start(...args)) !== null,
+      openDiscussion,
       ...github,
       attach: (...args) => callbacks.current.onAttach(...args),
       // A worktree location names no chat; only tool-call ones do.
@@ -480,20 +512,7 @@ export function SelectionDiscussionProvider({
           ? reviewLocation(anchor, "", comparison())
           : null,
       canAttachGithub,
-      reopen: (id, options) => {
-        const thread = id ? controller.thread(id) : undefined;
-        controller.reopen(id);
-        setFocusRequest(id && options?.focus ? id : null);
-
-        if (!options?.inPlace && thread && anchorsInChanges(thread.anchor))
-          callbacks.current.onOpen();
-        if (thread?.sessionId) {
-          const store = useChatStore.getState();
-          const session = store.sessions[thread.sessionId];
-          if (session && !session.backendSessionId && !session.messages.length)
-            store.refreshProviderThreadSession(session.id);
-        }
-      },
+      reopen,
       send: (id, text) => {
         void send(id, text);
       },
@@ -522,7 +541,9 @@ export function SelectionDiscussionProvider({
     cancel,
     canAsk,
     canAskFullFile,
-    begin,
+    start,
+    openDiscussion,
+    reopen,
     github,
     comparison,
     canAttachGithub,

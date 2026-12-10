@@ -13,7 +13,7 @@ import {
   type ThreadAnchor,
 } from "./selectionDiscussions";
 import type { ReviewAnchorLocation } from "../../bindings";
-import type { DiscussionModelChoice } from "../../utils/inlineDiscussionModel";
+import type { DiscussionModel } from "../../utils/inlineDiscussionModel";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
 import type { PlacedThread } from "./workspace/githubReview/model";
 
@@ -36,6 +36,7 @@ export interface DiscussionActions {
     question: string,
     links?: readonly DiscussionLink[]
   ): Promise<boolean>;
+  openDiscussion(anchor: CodeSelection, question: string): Promise<void>;
   /**
    * Start a new private discussion of a GitHub review thread's lines that
    * reads the thread. Its existing discussions are `linkedTo` it.
@@ -73,7 +74,7 @@ export interface DiscussionActions {
   toggleCollapsed(id: string): void;
   /** The thread's composer took the focus `reopen` asked for. */
   focusTaken(id: string): void;
-  /** Changes showed the GitHub thread `reveal` asked for. */
+  /** Changes showed what `reveal` asked for. */
   revealed(nonce: number): void;
   /** Show a GitHub thread in Changes (a discussion's thread chip). */
   revealGithub(githubThreadId: string): void;
@@ -121,10 +122,8 @@ export const SelectionDiscussionContext = createContext<DiscussionValue | null>(
  * The discussion model, loaded once something needs it: a discussion, or
  * a caller that asks with `want` (a review story).
  */
-export type DiscussionModelValue = DiscussionModelChoice & { want(): void };
-
 export const SelectionDiscussionModelContext =
-  createContext<DiscussionModelValue | null>(null);
+  createContext<DiscussionModel | null>(null);
 
 /** What the header's Discussions toggle and the switcher count show. */
 export function useDiscussionSummary(): { count: number; alert: boolean } {

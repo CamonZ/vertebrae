@@ -103,7 +103,12 @@ export type DiscussionModelChoice =
       speedTier: string | null;
       personality: string | null;
     }
-  | { label: string; error: string };
+  | { label: string; error: string; loading?: true };
+
+export type DiscussionModel = DiscussionModelChoice & {
+  want: () => void;
+  ready: () => Promise<DiscussionModelChoice>;
+};
 
 export function resolveDiscussionModel(
   preference: InlineDiscussionPreference,
