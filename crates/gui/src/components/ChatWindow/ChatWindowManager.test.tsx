@@ -2,6 +2,7 @@ import { StrictMode } from "react";
 import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { clickPaneControl } from "../../test/paneControls";
+import { endPanelMotion } from "../../test/panelMotion";
 import {
   render,
   screen,
@@ -380,6 +381,7 @@ describe("ChatWindowManager", () => {
     );
 
     fireEvent.keyDown(window, { key: "b", metaKey: true });
+    endPanelMotion();
     expect(screen.queryByTestId("local-chat-mini-panel")).toBeNull();
     fireEvent.keyDown(window, { key: "b", metaKey: true });
     sidebar = within(screen.getByTestId("local-chat-mini-panel"));
@@ -3061,6 +3063,7 @@ describe("ChatWindowManager", () => {
     expect(useShellStore.getState().chatPanelPresentation).toBe("expanded");
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
     expect(useShellStore.getState().chatPanelPresentation).toBe("compact");
+    endPanelMotion();
     expect(sideColumn()).toBeNull();
 
     // Reopens on its last section, expanding the chat again.
@@ -3068,6 +3071,7 @@ describe("ChatWindowManager", () => {
     expect(selectedTab()).toHaveTextContent("Discussions");
     expect(useShellStore.getState().chatPanelPresentation).toBe("expanded");
     key({ key: "B", code: "KeyB" });
+    endPanelMotion();
     expect(sideColumn()).toBeNull();
     expect(useShellStore.getState().chatPanelPresentation).toBe("compact");
   });
@@ -4295,6 +4299,7 @@ describe("ChatWindowManager", () => {
     );
 
     await user.keyboard("{Escape}");
+    endPanelMotion();
     expect(
       screen.queryByRole("complementary", { name: "Side column" })
     ).toBeNull();
@@ -4414,6 +4419,7 @@ describe("ChatWindowManager", () => {
     search.focus();
 
     fireEvent.keyDown(search, { key: "b", metaKey: true });
+    endPanelMotion();
 
     expect(
       screen.queryByTestId("local-chat-mini-panel")

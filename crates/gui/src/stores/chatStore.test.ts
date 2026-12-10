@@ -4,9 +4,11 @@ import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
 import { doStartSession } from "../hooks/useLocalChat";
 import { usePendingCommentsStore } from "./pendingCommentsStore";
 import { chatFocusArea, saveChatFocusArea } from "./chatViewMemory";
+import { useChatSideColumnStore } from "./chatSideColumnStore";
 import { useChatStore, type ChatMessage } from "./chatStore";
 import {
   clearPersistedLocalChatSessions,
+  findPersistedDefaultEmptyLocalChatSession,
   isLocalChatSessionCleared,
   loadPersistedLocalChatSession,
   persistLocalChatSession,
@@ -29,6 +31,7 @@ describe("chatStore", () => {
     });
     localStorage.clear();
     clearPersistedLocalChatSessions();
+    useChatSideColumnStore.getState().forget();
     // Reset store to initial state
     useChatStore.setState({
       sessions: {},
@@ -2901,6 +2904,81 @@ describe("chatStore", () => {
       expect(second).not.toBe(first);
       expect(useChatStore.getState().sessions[first].messages).toHaveLength(1);
       expect(Object.keys(useChatStore.getState().sessions)).toHaveLength(2);
+    });
+
+    it("creates a new default session once the existing one has a discussion", () => {
+      const first = useChatStore
+        .getState()
+        .startFreshSession("New Chat", "/repo");
+      const discussion = useChatStore.getState().openDiscussionSession({
+        harness: "claude",
+        projectPath: "/repo",
+        discussionBinding: {
+          parentChatId: first,
+          reviewThreadId: "thread",
+          worktreePath: "/repo",
+        },
+      });
+      useChatStore.getState().addMessage(discussion, {
+        kind: "user",
+        text: "Why?",
+        timestamp: "2026-01-01T00:00:00Z",
+      });
+      const saved = Object.values(useChatStore.getState().sessions).find(
+        ({ id }) => id === discussion
+      );
+      if (!saved) throw new Error("expected the discussion session");
+      void persistLocalChatSession(saved);
+
+      const second = useChatStore
+        .getState()
+        .startFreshSession("New Chat", "/repo");
+
+      expect(second).not.toBe(first);
+      expect(findPersistedDefaultEmptyLocalChatSession("/repo")?.id).not.toBe(
+        first
+      );
+
+      useChatStore.setState({
+        sessions: {},
+        activeSessionId: null,
+        paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
+        panelOpen: false,
+        localSessionSummaries: {},
+      });
+
+      expect(
+        useChatStore.getState().startFreshSession("New Chat", "/repo")
+      ).not.toBe(first);
+    });
+
+    it("creates a new default session once the existing one's side column was used", () => {
+      const first = useChatStore
+        .getState()
+        .startFreshSession("New Chat", "/repo");
+      useChatSideColumnStore.getState().show(first, "changes");
+      useChatSideColumnStore.getState().close(first);
+
+      const second = useChatStore
+        .getState()
+        .startFreshSession("New Chat", "/repo");
+
+      expect(second).not.toBe(first);
+      expect(
+        useChatSideColumnStore.getState().bySession[second]
+      ).toBeUndefined();
+
+      useChatStore.setState({
+        sessions: {},
+        activeSessionId: null,
+        paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
+        panelOpen: false,
+        localSessionSummaries: {},
+      });
+
+      expect(
+        useChatStore.getState().startFreshSession("New Chat", "/repo")
+      ).not.toBe(first);
     });
 
     it("reuses a persisted default session after runtime state is cleared", () => {

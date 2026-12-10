@@ -48,7 +48,7 @@ import {
 } from "./timeline";
 import type { UniversalState } from "./universalStates";
 import { useTurnedTextLayout } from "./turnedTextLayout";
-import { useReducedMotion } from "./useReducedMotion";
+import { useReducedMotion } from "../../hooks/useReducedMotion";
 
 export {
   FOOTPRINT_SCALE,

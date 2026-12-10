@@ -10,8 +10,13 @@ import { isEditableShortcutTarget } from "../../../utils/keyboard";
 
 const CHANGES_SPLITTER_WIDTH = 2;
 const WIDTH_PRESETS = [1 / 3, 1 / 2, 2 / 3];
-/** How long a keyboard jump eases (keep in step with `.is-easing` in CSS). */
+/** How long a keyboard jump eases (keep in step with `--t-base` in CSS). */
 export const SIDEBAR_EASE_MS = 180;
+/** How far a drag trails the pointer (keep in step with `--t-fast` in CSS). */
+export const SIDEBAR_FOLLOW_MS = 100;
+
+/** How the width moves: easing to a jump, or trailing a drag. */
+export type ResizeMotion = "ease" | "follow";
 
 export function sidebarBounds(container: number) {
   const max = Math.max(36, Math.min(560, container - 180));
@@ -30,23 +35,30 @@ export function useSidebarResize(
   const drag = useRef<{ id: number; x: number; width: number } | null>(null);
   const [available, setAvailable] = useState(800);
   const [preferred, setPreferred] = useState(options.initial ?? 240);
-  // Keyboard jumps ease to their width; drags and window resizes follow
-  // the pointer and layout immediately.
-  const [easing, setEasing] = useState(false);
-  const easeTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(easeTimer.current), []);
-  const stopEasing = () => {
-    window.clearTimeout(easeTimer.current);
-    setEasing(false);
+  // Keyboard jumps ease to their width and drags trail the pointer briefly;
+  // window resizes follow the layout immediately.
+  const [motion, setMotion] = useState<ResizeMotion | null>(null);
+  const motionTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(motionTimer.current), []);
+
+  const startMotion = (next: ResizeMotion) => {
+    window.clearTimeout(motionTimer.current);
+    setMotion(next);
+  };
+  const settleMotion = (afterMs: number) => {
+    window.clearTimeout(motionTimer.current);
+    motionTimer.current = window.setTimeout(() => setMotion(null), afterMs);
   };
   const easeTo = (value: number) => {
-    window.clearTimeout(easeTimer.current);
-    setEasing(true);
+    startMotion("ease");
     setPreferred(value);
-    easeTimer.current = window.setTimeout(
-      () => setEasing(false),
-      SIDEBAR_EASE_MS + 40
-    );
+    settleMotion(SIDEBAR_EASE_MS + 40);
+  };
+  const endDrag = () => {
+    if (!drag.current) return;
+
+    drag.current = null;
+    settleMotion(SIDEBAR_FOLLOW_MS + 40);
   };
 
   // The keyed discussion provider can replace the container without remounting
@@ -67,6 +79,7 @@ export function useSidebarResize(
     return () => {
       active = false;
       observer?.disconnect();
+      if (drag.current) setMotion(null);
       drag.current = null;
     };
   }, []);
@@ -97,7 +110,7 @@ export function useSidebarResize(
       if (event.button !== 0) return;
 
       event.preventDefault();
-      stopEasing();
+      startMotion("follow");
       event.currentTarget.focus();
       event.currentTarget.setPointerCapture(event.pointerId);
       drag.current = { id: event.pointerId, x: event.clientX, width };
@@ -116,15 +129,11 @@ export function useSidebarResize(
     onPointerUp(event) {
       if (!drag.current || drag.current.id !== event.pointerId) return;
 
-      drag.current = null;
+      endDrag();
       event.currentTarget.releasePointerCapture(event.pointerId);
     },
-    onLostPointerCapture() {
-      drag.current = null;
-    },
-    onPointerCancel() {
-      drag.current = null;
-    },
+    onLostPointerCapture: endDrag,
+    onPointerCancel: endDrag,
     onKeyDown(event) {
       const next =
         event.key === "Home"
@@ -164,7 +173,7 @@ export function useSidebarResize(
     /** The observed container width. */
     available,
     width,
-    easing,
+    motion,
     handleProps,
     resizeBy,
     cycleWidth,

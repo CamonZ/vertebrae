@@ -31,7 +31,7 @@ import {
 import type { ArrangementName } from "./spec";
 import { useArrangementMorph } from "./useArrangementMorph";
 import { useFlowClock, type FlowClock } from "./useFlowClock";
-import { useReducedMotion } from "../useReducedMotion";
+import { useReducedMotion } from "../../../hooks/useReducedMotion";
 import { diagramFillClass, useDiagramBox } from "../../shared/diagramBox";
 import {
   beatAnnouncement,

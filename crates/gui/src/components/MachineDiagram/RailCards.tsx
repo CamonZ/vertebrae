@@ -1,7 +1,7 @@
 import { useMemo } from "react";
 import { Card } from "./Card";
 import { stateAt, type Timeline } from "./timeline";
-import { useReducedMotion } from "./useReducedMotion";
+import { useReducedMotion } from "../../hooks/useReducedMotion";
 
 export interface RailCardsProps {
   /** A diagram's rail layer (`DiagramTimeline.travel`): cards between parts, in diagram space. */

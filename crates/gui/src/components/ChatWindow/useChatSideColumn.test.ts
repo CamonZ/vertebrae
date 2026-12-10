@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import {
   useChatSideColumnStore,
   useSideColumnView,
-  type SideSection,
+  type SideCounts,
 } from "../../stores/chatSideColumnStore";
 import type { SideColumnControls } from "./ChatPaneList";
 import { useChatSideColumn } from "./useChatSideColumn";
@@ -15,11 +15,11 @@ const dirtyPaths = vi.hoisted(() => vi.fn<(worktree: string) => string[]>(() => 
 vi.mock("./workspace/documentStore", () => ({ dirtyPaths }));
 
 const SESSION = "chat";
-const NONE = { changes: 0, discussions: 0, background: 0 };
+const NONE: SideCounts = { changes: 0, discussions: 0, background: 0 };
 
 function setup({
   worktreePath = "/w" as string | null,
-  counts = NONE as Record<SideSection, number>,
+  counts = NONE,
   onDirty = vi.fn(),
 } = {}) {
   let controls: SideColumnControls | null = null;
@@ -54,14 +54,43 @@ afterEach(() => {
 });
 
 describe("useChatSideColumn", () => {
-  it("⌘⇧B opens on the first section with content, then closes", () => {
-    const { controls } = setup({ counts: { ...NONE, discussions: 2 } });
+  it.each([
+    {
+      checkout: "/w",
+      counts: { changes: null, discussions: 2, background: 0 },
+      opens: "changes",
+    },
+    {
+      checkout: "/w",
+      counts: { changes: null, discussions: 0, background: 1 },
+      opens: "changes",
+    },
+    {
+      checkout: "/w",
+      counts: { changes: 0, discussions: 2, background: 1 },
+      opens: "changes",
+    },
+    {
+      checkout: null,
+      counts: { changes: null, discussions: 2, background: 1 },
+      opens: "discussions",
+    },
+    {
+      checkout: null,
+      counts: { changes: null, discussions: 0, background: 1 },
+      opens: "background",
+    },
+  ] as const)(
+    "⌘⇧B with checkout $checkout and counts $counts opens $opens, then closes",
+    ({ checkout, counts, opens }) => {
+      const { controls } = setup({ worktreePath: checkout, counts });
 
-    act(() => void controls().toggle());
-    expect(view()).toMatchObject({ open: true, section: "discussions" });
-    act(() => void controls().toggle());
-    expect(view()).toMatchObject({ open: false, section: "discussions" });
-  });
+      act(() => void controls().toggle());
+      expect(view()).toMatchObject({ open: true, section: opens });
+      act(() => void controls().toggle());
+      expect(view()).toMatchObject({ open: false, section: opens });
+    }
+  );
 
   it("⌃⌘1–3 show a section, close it when shown, and refuse Changes without a checkout", () => {
     const { controls } = setup({ worktreePath: null });

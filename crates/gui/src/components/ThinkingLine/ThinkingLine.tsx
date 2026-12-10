@@ -7,7 +7,7 @@ import {
   type CSSProperties,
   type RefObject,
 } from "react";
-import { useReducedMotion } from "../MachineDiagram/useReducedMotion";
+import { useReducedMotion } from "../../hooks/useReducedMotion";
 import {
   getThinkingLineRenderer,
   type ThinkingLineHandle,

@@ -10,6 +10,7 @@ import {
   getPaneControl,
   hasPaneControl,
 } from "../../test/paneControls";
+import { endPanelMotion } from "../../test/panelMotion";
 import { useProviderSettingsStore } from "../../stores/providerSettingsStore";
 import { useLocalChatDefaultsStore } from "../../utils/localChatDefaults";
 import { withBuiltinProviders } from "../../test/localChatCatalog";
@@ -493,6 +494,7 @@ describe("ChatWindow", () => {
       fireEvent.keyDown(handle, { key: "End" });
       expect(handle).toHaveAttribute("aria-valuenow", "1218");
       firePaneControl("Changes");
+      endPanelMotion();
       expect(
         screen.queryByRole("separator", { name: "Resize side column" })
       ).toBeNull();
@@ -697,6 +699,7 @@ describe("ChatWindow", () => {
 
     firePaneControl("Changes");
     fireEvent.click(await screen.findByRole("button", { name: "Discard" }));
+    endPanelMotion();
 
     // Closed Changes returns to the overflow menu.
     expect(screen.queryByTestId("local-chat-view-changes")).toBeNull();

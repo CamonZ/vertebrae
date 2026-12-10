@@ -8,6 +8,7 @@ import {
   cycleSection,
   SIDE_SECTION_LABEL,
   SIDE_SECTIONS,
+  type SideCounts,
   type SideSection,
 } from "../../stores/chatSideColumnStore";
 import { useDiscussionSummary } from "./selectionDiscussionState";
@@ -18,8 +19,6 @@ import { CHAT_AREA_ATTRIBUTE } from "./chatAreas";
  * column expands the chat instead (69c30538).
  */
 export const SIDE_COLUMN_BESIDE_MIN_WIDTH = 1100;
-
-export type SideCounts = Record<SideSection, number | null>;
 
 /**
  * A chat's side column: Changes · Discussions · Background tasks behind one

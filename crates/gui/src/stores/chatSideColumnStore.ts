@@ -87,19 +87,24 @@ export function cycleSection(
   return null;
 }
 
+export type SideCounts = Readonly<Record<SideSection, number | null>>;
+
 /**
  * Where the column opens: its last section when that is still available,
- * else the first with content, else the first available one.
+ * else Changes for a chat with a checkout, else the first section with
+ * content, else the first available one. An unknown count holds no content.
  */
 export function openingSection(
   last: SideSection | null,
-  counts: Readonly<Record<SideSection, number>>,
+  counts: SideCounts,
   available: (section: SideSection) => boolean = () => true
 ): SideSection | null {
   if (last && available(last)) return last;
+  if (available("changes")) return "changes";
+
   return (
     SIDE_SECTIONS.find(
-      (section) => available(section) && counts[section] > 0
+      (section) => available(section) && (counts[section] ?? 0) > 0
     ) ??
     SIDE_SECTIONS.find(available) ??
     null
@@ -191,6 +196,16 @@ export const useChatSideColumnStore = create<SideColumnState>((set) => ({
       return { bySession };
     }),
 }));
+
+export function sideColumnChatIds(): ReadonlySet<string> {
+  const { bySession } = useChatSideColumnStore.getState();
+
+  return new Set(
+    Object.entries(bySession)
+      .filter(([, view]) => view.section !== null)
+      .map(([id]) => id)
+  );
+}
 
 export function useSideColumnView(sessionId: string): SideColumnView {
   return useChatSideColumnStore((state) => viewOf(state, sessionId));

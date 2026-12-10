@@ -10,8 +10,13 @@ import {
   openingSection,
   useChatSideColumnStore,
   type SideColumnView,
+  type SideCounts,
   type SideSection,
 } from "../../stores/chatSideColumnStore";
+import {
+  PANEL_SLIDE_MS,
+  usePanelExitTransition,
+} from "../../hooks/usePanelExitTransition";
 import type { SideColumnControls } from "./ChatPaneList";
 import { CHAT_AREA_ATTRIBUTE } from "./chatAreas";
 import { dirtyPaths } from "./workspace/documentStore";
@@ -43,8 +48,8 @@ export function useChatSideColumn({
   worktreePath: string | null | undefined;
   /** The main checkout's Changes compares other refs, so it opens clean. */
   isMainCheckout: boolean;
-  /** What each section holds; the column opens on one with content. */
-  counts: Readonly<Record<SideSection, number>>;
+  /** What each section holds; null while it is not known yet. */
+  counts: SideCounts;
   /** Hands ⌘⇧B and ⌃⌘1–3 the controls while this chat is in front. */
   register?: (controls: SideColumnControls | null) => void;
   /** The column; a section shown by a user action takes the keyboard. */
@@ -68,6 +73,12 @@ export function useChatSideColumn({
     view.open && !evidenceShown && (view.section !== "changes" || changesShown)
       ? view.section
       : null;
+
+  const presence = usePanelExitTransition(
+    shownSection !== null,
+    PANEL_SLIDE_MS
+  );
+  const panelSection = shownSection ?? (presence.mounted ? view.section : null);
 
   const available = useCallback(
     (section: SideSection) => section !== "changes" || !!worktreePath,
@@ -169,13 +180,21 @@ export function useChatSideColumn({
       requestClose();
       return true;
     }
-    const hasContent = Object.values(counts).some((count) => count > 0);
+    const hasContent = Object.values(counts).some((count) => (count ?? 0) > 0);
     if (!view.section && !hasContent) return openChangesIfAny();
     const section = openingSection(view.section, counts, available);
     if (!section) return false;
     select(section, true);
     return true;
-  }, [shownSection, counts, view.section, available, requestClose, select, openChangesIfAny]);
+  }, [
+    shownSection,
+    counts,
+    view.section,
+    available,
+    requestClose,
+    select,
+    openChangesIfAny,
+  ]);
 
   /** ⌃⌘1–3: a header toggle from the keyboard. */
   const toggleSection = useCallback(
@@ -237,6 +256,8 @@ export function useChatSideColumn({
   return {
     changesShown,
     shownSection,
+    panelSection,
+    panelMotion: presence.motionProps,
     available,
     requestClose,
     select,

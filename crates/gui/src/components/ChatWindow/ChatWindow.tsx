@@ -50,6 +50,7 @@ import { useBackgroundTask } from "../../background/useBackgroundTask";
 import type { BackgroundTask } from "../../background/types";
 import {
   Profiler,
+  type CSSProperties,
   useCallback,
   useEffect,
   useMemo,
@@ -701,7 +702,7 @@ export function ChatWindow({
     : null;
   const sectionCounts = useMemo(
     () => ({
-      changes: changedFiles ?? 0,
+      changes: changedFiles,
       discussions: discussions.count,
       background: backgroundRunning,
     }),
@@ -729,7 +730,7 @@ export function ChatWindow({
       if (section !== "changes") setSourceRequest(null);
     },
   });
-  const shownSection = side.shownSection;
+  const { shownSection, panelSection } = side;
 
   const conversationRef = useRef<HTMLDivElement>(null);
   const find = usePaneFind(conversationRef);
@@ -749,11 +750,12 @@ export function ChatWindow({
   // The side column always sits beside the transcript (shown, it expands the
   // chat). Narrow, source evidence replaces the transcript as the chat's view.
   const sidePlacement =
-    shownSection || panelResize.available >= SIDE_COLUMN_BESIDE_MIN_WIDTH
+    panelSection || panelResize.available >= SIDE_COLUMN_BESIDE_MIN_WIDTH
       ? "beside"
       : "view";
   const panelProps = {
-    className: `changes-side-panel${panelResize.easing ? " is-easing" : ""}`,
+    className: "changes-side-panel",
+    "data-resize": panelResize.motion ?? undefined,
     style:
       sidePlacement === "beside" ? { flexBasis: panelResize.width } : undefined,
   };
@@ -827,10 +829,21 @@ export function ChatWindow({
         data-changes-open={shownSection !== null || shownEvidence != null}
         data-side-placement={sidePlacement}
       >
-        {shownSection && (
-          <aside ref={sideRef} aria-label="Side column" {...panelProps}>
+        {panelSection && (
+          <aside
+            ref={shownSection ? sideRef : undefined}
+            aria-label="Side column"
+            {...panelProps}
+            {...side.panelMotion}
+            style={
+              {
+                flexBasis: panelResize.width,
+                "--panel-width": panelResize.width,
+              } as CSSProperties
+            }
+          >
             <ChatSideColumn
-              section={shownSection}
+              section={panelSection}
               counts={{
                 changes: changedFiles,
                 background: backgroundRunning,
@@ -838,7 +851,7 @@ export function ChatWindow({
               available={side.available}
               onSection={side.select}
             >
-              {shownSection === "changes" && worktreePath ? (
+              {panelSection === "changes" && worktreePath ? (
                 <WorktreeChanges
                   key={`${sessionId}:${worktreePath}`}
                   worktreePath={worktreePath}
@@ -882,11 +895,11 @@ export function ChatWindow({
                     );
                   }}
                 />
-              ) : shownSection === "discussions" ? (
+              ) : panelSection === "discussions" ? (
                 <SideDiscussions />
-              ) : (
+              ) : panelSection === "background" ? (
                 <BackgroundActivityPanel work={backgroundWork} />
-              )}
+              ) : null}
             </ChatSideColumn>
           </aside>
         )}
@@ -907,7 +920,7 @@ export function ChatWindow({
             />
           </aside>
         )}
-        {(shownSection || shownEvidence) && sidePlacement === "beside" && (
+        {(panelSection || shownEvidence) && sidePlacement === "beside" && (
           <div {...panelResize.handleProps} className="changes-resize-handle" />
         )}
         {worktreePath && (

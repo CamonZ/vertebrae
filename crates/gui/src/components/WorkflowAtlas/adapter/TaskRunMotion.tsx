@@ -11,7 +11,7 @@
 import { useEffect, useRef, useState, type RefObject } from "react";
 import type { PipelineSummary } from "../../../bindings";
 import type { DiagramTimeline } from "../../MachineDiagram/flow/compile";
-import { useReducedMotion } from "../../MachineDiagram/useReducedMotion";
+import { useReducedMotion } from "../../../hooks/useReducedMotion";
 import type { AtlasMachineFlow } from "./buildMachineFlow";
 import {
   ARRIVE_MS,

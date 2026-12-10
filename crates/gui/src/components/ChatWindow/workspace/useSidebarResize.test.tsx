@@ -1,7 +1,11 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { StrictMode } from "react";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { SIDEBAR_EASE_MS, useSidebarResize } from "./useSidebarResize";
+import {
+  SIDEBAR_EASE_MS,
+  SIDEBAR_FOLLOW_MS,
+  useSidebarResize,
+} from "./useSidebarResize";
 
 beforeEach(() => {
   vi.spyOn(HTMLElement.prototype, "getBoundingClientRect").mockReturnValue({
@@ -280,14 +284,14 @@ it("resizes the Changes panel by tenths and cycles preset widths", () => {
   expect(handle).toHaveAttribute("aria-valuenow", "267");
 });
 
-it("eases keyboard jumps but follows drags immediately", () => {
+it("eases keyboard jumps and trails drags, settling once each ends", () => {
   vi.useFakeTimers();
   vi.stubGlobal("PointerEvent", MouseEvent);
   function Fixture() {
-    const { containerRef, handleProps, resizeBy, cycleWidth, easing } =
+    const { containerRef, handleProps, resizeBy, cycleWidth, motion } =
       useSidebarResize({ initial: 400, side: "right" });
     return (
-      <div ref={containerRef} data-easing={easing}>
+      <div ref={containerRef} data-resize={motion ?? "none"}>
         <div {...handleProps} />
         <button onClick={() => resizeBy(1)}>grow</button>
         <button onClick={cycleWidth}>cycle</button>
@@ -298,25 +302,38 @@ it("eases keyboard jumps but follows drags immediately", () => {
   const root = container.firstElementChild!;
   const handle = screen.getByRole("separator");
   handle.setPointerCapture = vi.fn();
+  handle.releasePointerCapture = vi.fn();
+  const elapse = (ms: number) => {
+    act(() => {
+      vi.advanceTimersByTime(ms);
+    });
+  };
 
   try {
-    expect(root).toHaveAttribute("data-easing", "false");
+    expect(root).toHaveAttribute("data-resize", "none");
     fireEvent.click(screen.getByRole("button", { name: "grow" }));
-    expect(root).toHaveAttribute("data-easing", "true");
-    act(() => vi.advanceTimersByTime(SIDEBAR_EASE_MS + 40));
-    expect(root).toHaveAttribute("data-easing", "false");
+    expect(root).toHaveAttribute("data-resize", "ease");
+    elapse(SIDEBAR_EASE_MS + 40);
+    expect(root).toHaveAttribute("data-resize", "none");
 
     fireEvent.click(screen.getByRole("button", { name: "cycle" }));
-    expect(root).toHaveAttribute("data-easing", "true");
-    // Grabbing the splitter mid-ease hands control straight to the pointer.
-    fireEvent.pointerDown(handle, { button: 0, clientX: 300 });
-    expect(root).toHaveAttribute("data-easing", "false");
+    expect(root).toHaveAttribute("data-resize", "ease");
+    fireEvent.pointerDown(handle, { button: 0, clientX: 300, pointerId: 1 });
+    expect(root).toHaveAttribute("data-resize", "follow");
+    elapse(SIDEBAR_EASE_MS + 40);
+    fireEvent.pointerMove(handle, { clientX: 250, pointerId: 1 });
+    expect(root).toHaveAttribute("data-resize", "follow");
+
+    fireEvent.pointerUp(handle, { clientX: 250, pointerId: 1 });
+    expect(root).toHaveAttribute("data-resize", "follow");
+    elapse(SIDEBAR_FOLLOW_MS + 40);
+    expect(root).toHaveAttribute("data-resize", "none");
 
     fireEvent.keyDown(handle, { key: "End" });
-    expect(root).toHaveAttribute("data-easing", "true");
-    act(() => vi.advanceTimersByTime(SIDEBAR_EASE_MS + 40));
+    expect(root).toHaveAttribute("data-resize", "ease");
+    elapse(SIDEBAR_EASE_MS + 40);
     fireEvent.keyDown(handle, { key: "ArrowLeft" });
-    expect(root).toHaveAttribute("data-easing", "false");
+    expect(root).toHaveAttribute("data-resize", "none");
   } finally {
     vi.useRealTimers();
   }

@@ -12,7 +12,10 @@ import {
 } from "react";
 import { isRunPane, useChatStore } from "../../stores/chatStore";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
-import { usePanelExitTransition } from "../../hooks/usePanelExitTransition";
+import {
+  PANEL_SLIDE_MS,
+  usePanelExitTransition,
+} from "../../hooks/usePanelExitTransition";
 import { doCloseSession } from "../../hooks/useLocalChat";
 import { useChatPanelLayout } from "../../hooks/useChatPanelLayout";
 import {
@@ -760,6 +763,7 @@ export function ChatWindowManager({
     open,
     EXIT_MS
   );
+  const history = usePanelExitTransition(historyVisible, PANEL_SLIDE_MS);
 
   // Publish before paint so every page-local FloatingDetailPanel follows the
   // chat width without a visible frame at the old right inset. `mounted` stays
@@ -810,9 +814,10 @@ export function ChatWindowManager({
       />
       {shownPane && (
         <div className="hc-panel-main">
-          {isMaximized && historyVisible && (
+          {isMaximized && history.mounted && (
             <LocalChatMiniPanel
               width={effectiveHistoryWidth}
+              motion={history.motionProps}
               activeSessionId={
                 isRunPane(shownPane)
                   ? ""

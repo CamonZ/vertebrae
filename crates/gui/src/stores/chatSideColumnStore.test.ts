@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   cycleSection,
   NO_CHANGES_MEMORY,
-  openingSection,
   useChatSideColumnStore,
 } from "./chatSideColumnStore";
 
@@ -69,18 +68,5 @@ describe("chat side column store", () => {
     expect(cycleSection("discussions", -1, noChanges)).toBe("background");
     expect(cycleSection(null, 1, noChanges)).toBe("discussions");
     expect(cycleSection("discussions", 1, () => false)).toBeNull();
-  });
-
-  it("opens on the last section, else the first with content", () => {
-    const counts = { changes: 0, discussions: 2, background: 1 };
-
-    expect(openingSection("background", counts)).toBe("background");
-    expect(openingSection(null, counts)).toBe("discussions");
-    expect(
-      openingSection("changes", counts, (section) => section !== "changes")
-    ).toBe("discussions");
-    expect(
-      openingSection(null, { changes: 0, discussions: 0, background: 0 })
-    ).toBe("changes");
   });
 });

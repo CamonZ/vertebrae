@@ -1787,8 +1787,28 @@
   padding: var(--s-2);
 }
 .hc-panel[data-maximized] .hc-mini-history {
+  --history-hidden: calc(-1 * (var(--panel-width) * 1px + var(--s-2)));
   border-radius: var(--r-lg);
   background: var(--surface-recessed);
+}
+.hc-panel[data-maximized] .hc-mini-history[data-motion] {
+  transition:
+    margin-left var(--t-slow) var(--ease),
+    opacity var(--t-slow) var(--ease);
+}
+.hc-panel[data-maximized] .hc-mini-history[data-motion="closing"] {
+  margin-left: var(--history-hidden);
+  opacity: 0;
+  transition-duration: var(--t-base);
+}
+@starting-style {
+  .hc-panel[data-maximized] .hc-mini-history[data-motion="entering"] {
+    margin-left: var(--history-hidden);
+    opacity: 0;
+  }
+}
+.hc-panel .hc-mini-history[data-motion] ~ .hc-history-resize-handle {
+  visibility: hidden;
 }
 /* The resize handle keeps its hit area, now centred in the 8px gutter. */
 .hc-panel[data-maximized] .hc-history-resize-handle {
@@ -1802,8 +1822,12 @@
     var(--shadow-1),
     inset 0 1px 0 var(--edge-lit);
 }
+.hc-panel[data-maximized] .chat-with-changes {
+  --side-handle-width: var(--s-2);
+}
 .hc-panel[data-maximized] .changes-side-panel {
-  margin: 0 var(--s-2) var(--s-2) 0;
+  --side-panel-gutter: var(--s-2);
+  margin-bottom: var(--s-2);
   border-radius: var(--r-lg);
   background: var(--surface-well);
 }

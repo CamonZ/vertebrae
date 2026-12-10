@@ -1,6 +1,6 @@
 import { useEffect, useState } from "react";
 import type { Timeline } from "../timeline";
-import { useReducedMotion } from "../useReducedMotion";
+import { useReducedMotion } from "../../../hooks/useReducedMotion";
 import {
   clockStep,
   initialClock,
