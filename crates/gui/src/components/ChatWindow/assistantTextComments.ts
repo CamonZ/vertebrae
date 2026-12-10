@@ -1,6 +1,8 @@
 export const ASSISTANT_RESPONSE_SELECTOR =
   "[data-local-chat-assistant-response-id]";
 
+export const TRANSCRIPT_COMMENTS_ATTRIBUTE = "data-transcript-comments";
+
 export interface TextSelectionAnchor {
   /** Stable assistant response identity, preferring the provider item id. */
   responseId: string;
@@ -31,6 +33,11 @@ export type DiffCommentHome =
       toolName?: string;
     };
 
+/** The discussion a comment was written in, and the reply text it quotes. */
+export interface DiscussionCommentOrigin extends TextSelectionAnchor {
+  id: string;
+}
+
 /**
  * A line comment on a diff: attached to path, side and line range of its home
  * patch, never to quoted text or file contents.
@@ -38,6 +45,7 @@ export type DiffCommentHome =
 export interface PendingDiffComment {
   /** Exact selected code for an explicit main-composer attachment. */
   selectionCode?: string;
+  discussion?: DiscussionCommentOrigin;
   kind: "diff";
   id: string;
   body: string;
@@ -95,6 +103,15 @@ export type PendingCodeComment =
 
 export type PendingComment = PendingTextComment | PendingCodeComment;
 
+/** The transcript text a comment quotes: its own, or its discussion's reply. */
+export function transcriptQuote(
+  comment: PendingComment
+): TextSelectionAnchor | null {
+  if (comment.kind === "text") return comment;
+
+  return comment.kind === "diff" ? (comment.discussion ?? null) : null;
+}
+
 const CONTEXT_LENGTH = 80;
 const ENTRY_INDENT = "   ";
 
@@ -142,6 +159,19 @@ function contextAroundQuote(
   };
 }
 
+function ownedResponse(range: Range, transcript: HTMLElement) {
+  const response = responseFor(range.startContainer);
+  if (
+    !response ||
+    response !== responseFor(range.endContainer) ||
+    !transcript.contains(response)
+  )
+    return null;
+
+  const owner = response.closest(`[${TRANSCRIPT_COMMENTS_ATTRIBUTE}]`);
+  return owner && owner !== transcript ? null : response;
+}
+
 /**
  * Resolve a browser text selection to one completed assistant response.
  * Rendered DOM text is used for the quote and local context; Markdown source
@@ -154,15 +184,8 @@ export function textSelectionToAnchor(
   if (!selection || selection.rangeCount === 0) return null;
 
   const range = selection.getRangeAt(0);
-  const startResponse = responseFor(range.startContainer);
-  const endResponse = responseFor(range.endContainer);
-  if (
-    !startResponse ||
-    startResponse !== endResponse ||
-    !transcript.contains(startResponse)
-  ) {
-    return null;
-  }
+  const startResponse = ownedResponse(range, transcript);
+  if (!startResponse) return null;
 
   const quote = selection.toString();
   if (!quote.trim()) return null;
@@ -274,6 +297,7 @@ function textCommentEntry(comment: PendingTextComment, number: number): string {
 
 /** The label a message and a chip give the patch a diff comment lives on. */
 export function diffCommentHomeLabel(comment: PendingDiffComment): string {
+  if (comment.discussion) return "Discussion";
   if (comment.home.kind === "worktree") return "All Changes";
   const name = comment.home.toolName?.trim();
   return name
@@ -370,9 +394,18 @@ function diffCommentEntry(comment: PendingDiffComment, number: number): string {
       `${fence}diff`,
       ...hunk.split("\n"),
       fence,
+      ...discussionLines(comment.discussion),
       ...replyLines(comment.body),
     ]),
   ].join("\n");
+}
+
+function discussionLines(
+  origin: DiscussionCommentOrigin | undefined
+): string[] {
+  if (!origin) return [];
+
+  return ["", `From discussion ${origin.id}:`, ...quoted("", origin.quote)];
 }
 
 /** `<where> · path:lines (side)`: a code comment's heading everywhere it shows. */

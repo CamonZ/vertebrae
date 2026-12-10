@@ -74,6 +74,10 @@ function currentPlatform(): string {
   return typeof navigator === "undefined" ? "" : navigator.platform;
 }
 
+export function commentShortcutText(platform = currentPlatform()): string {
+  return isApplePlatform(platform) ? "⌘↵" : "Ctrl+Enter";
+}
+
 function accessibleKeyName(key: string): string {
   if (key === "/") return "slash";
   if (key === "?") return "question mark";

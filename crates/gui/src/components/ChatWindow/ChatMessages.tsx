@@ -14,7 +14,6 @@ import {
   useState,
   type ReactNode,
 } from "react";
-import { createPortal } from "react-dom";
 import { commands, type LocalChatGateBinding } from "../../bindings";
 import type {
   ChatCompactionSummary,
@@ -37,107 +36,25 @@ import {
   type ChatShortcutDefinition,
 } from "./chatShortcuts";
 import {
-  textSelectionToAnchor,
+  TRANSCRIPT_COMMENTS_ATTRIBUTE,
   type PendingTextComment,
   type TextSelectionAnchor,
 } from "./assistantTextComments";
-import { useCommentHighlights, useDraftHighlight } from "./commentHighlight";
-import { CommentHighlightMarkers } from "./CommentHighlightMarkers";
-import { useCommentHover } from "./useCommentHover";
-import { TranscriptCommentCard } from "./TranscriptCommentCard";
-import { VIEWPORT_GUTTER_PX } from "./commentCardPlacement";
+import { TranscriptCommentMarks } from "./TranscriptCommentMarks";
 import { useScrollFollow } from "./useScrollFollow";
 import { restoreChatScroll, saveChatScroll } from "../../stores/chatViewMemory";
 import { hasInlineScrollFollow } from "./useInlineScrollFollow";
-import { useTranscriptCursor } from "./useTranscriptCursor";
-import { focusBelowTranscript, focusPaneComposer } from "./chatAreas";
+import { useTranscriptComments } from "./useTranscriptComments";
+import {
+  focusBelowTranscript,
+  focusPaneComposer,
+  isAreaKey,
+} from "./chatAreas";
 import "./chatComments.css";
 import "./transcriptCursor.css";
 
 const LOCAL_CHAT_SCROLL_TO_SPAWN_EVENT = "local-chat-scroll-to-spawn";
 const HISTORY_LOAD_THRESHOLD_PX = 240;
-const COMMENT_TRIGGER_WIDTH_PX = 144;
-const COMMENT_TRIGGER_HEIGHT_PX = 28;
-
-interface SelectionAction {
-  anchor: TextSelectionAnchor;
-  /** The live selected range; it follows the transcript as it scrolls. */
-  range: Range;
-  /** The selection was made from its end towards its start. */
-  backward: boolean;
-}
-
-function clamp(value: number, min: number, max: number) {
-  return Math.max(min, Math.min(value, max));
-}
-
-/** The line box where the selection ended, which is where the pointer is. */
-function selectionEdge(action: SelectionAction): DOMRect | null {
-  const range = action.range;
-  const rects =
-    typeof range.getClientRects === "function"
-      ? [...range.getClientRects()].filter((rect) => rect.width || rect.height)
-      : [];
-  if (rects.length) return action.backward ? rects[0] : rects[rects.length - 1];
-  return typeof range.getBoundingClientRect === "function"
-    ? range.getBoundingClientRect()
-    : null;
-}
-
-/**
- * The Comment pill sits just past where the selection ended: below its last
- * line when dragged forward, above its first line when dragged backward, so
- * it never covers the text the user selected.
- */
-function triggerPosition(action: SelectionAction) {
-  const edge = selectionEdge(action) ?? new DOMRect();
-  const top = action.backward
-    ? edge.top - COMMENT_TRIGGER_HEIGHT_PX - 6
-    : edge.bottom + 6;
-  const bottomLimit =
-    window.innerHeight - COMMENT_TRIGGER_HEIGHT_PX - VIEWPORT_GUTTER_PX;
-  const bounds = action.range.getBoundingClientRect?.() ?? edge;
-  const oppositeTop = action.backward
-    ? bounds.bottom + 6
-    : bounds.top - COMMENT_TRIGGER_HEIGHT_PX - 6;
-  const left = action.backward
-    ? edge.left
-    : edge.right - COMMENT_TRIGGER_WIDTH_PX / 2;
-  return {
-    top: clamp(
-      top < VIEWPORT_GUTTER_PX || top > bottomLimit ? oppositeTop : top,
-      VIEWPORT_GUTTER_PX,
-      bottomLimit
-    ),
-    width: COMMENT_TRIGGER_WIDTH_PX,
-    left: clamp(
-      left,
-      VIEWPORT_GUTTER_PX,
-      window.innerWidth - COMMENT_TRIGGER_WIDTH_PX - VIEWPORT_GUTTER_PX
-    ),
-  };
-}
-
-/** Where the selection is now, for placing the comment card. */
-function editorAnchor(action: SelectionAction) {
-  const edge = selectionEdge(action) ?? new DOMRect();
-  return {
-    edge,
-    selection: action.range.getBoundingClientRect?.() ?? edge,
-  };
-}
-
-function isBackward(selection: Selection): boolean {
-  const { anchorNode, focusNode } = selection;
-  if (!anchorNode || !focusNode) return false;
-  if (anchorNode === focusNode)
-    return selection.focusOffset < selection.anchorOffset;
-  return !!(
-    anchorNode.compareDocumentPosition(focusNode) &
-    Node.DOCUMENT_POSITION_PRECEDING
-  );
-}
-
 const NO_TEXT_COMMENTS: readonly PendingTextComment[] = [];
 const NO_COMMENT_NUMBERS: ReadonlyMap<string, number> = new Map();
 
@@ -558,21 +475,23 @@ export function ChatMessages({
   );
   const messagesContainerRef = useRef<HTMLDivElement>(null);
   const contentRef = useRef<HTMLDivElement>(null);
-  const commentTriggerRef = useRef<HTMLButtonElement>(null);
   const cursorOverlayRef = useRef<HTMLDivElement>(null);
-  const cursor = useTranscriptCursor({
+  const {
+    cursor,
+    trackSelection,
+    overlays: commentOverlays,
+  } = useTranscriptComments({
     viewportRef: messagesContainerRef,
     contentRef,
     overlayRef: cursorOverlayRef,
+    resetKey: sessionId,
     // A disabled composer cannot take focus; then just leave the transcript.
     onExit: () => {
       const transcript = messagesContainerRef.current;
       if (!focusPaneComposer(transcript)) transcript?.blur();
     },
+    onAddComment,
   });
-  const { clear: clearCursor, resume: resumeCursor } = cursor;
-  // The comment card was opened from the caret; closing it goes back.
-  const commentFromCursorRef = useRef(false);
 
   const loadingOlderRef = useRef(isLoadingOlderMessages);
   loadingOlderRef.current = isLoadingOlderMessages;
@@ -607,208 +526,12 @@ export function ChatMessages({
   const [projectRoots, setProjectRoots] = useState<readonly string[]>(
     projectPath ? [projectPath] : []
   );
-  const [selectionAction, setSelectionAction] =
-    useState<SelectionAction | null>(null);
-  const [commentEditorOpen, setCommentEditorOpen] = useState(false);
-  const [commentDraft, setCommentDraft] = useState("");
-  // Re-render on transcript scroll so the pill and editor follow the text.
-  const [, setLayoutTick] = useState(0);
-  // The pill waits until a pointer selection is finished; shown mid-drag it
-  // would sit under the pointer and get in the way of the selection.
-  const pointerSelectingRef = useRef(false);
-  const updateTextSelection = useCallback(() => {
-    if (commentEditorOpen || pointerSelectingRef.current) {
-      return;
-    }
-    const transcript = messagesContainerRef.current;
-    const selection = window.getSelection();
-    if (!transcript || !selection || selection.isCollapsed) {
-      // Moving keyboard focus to the trigger can collapse the webview selection.
-      if (document.activeElement === commentTriggerRef.current) return;
-      setSelectionAction(null);
-      return;
-    }
-
-    const anchor = textSelectionToAnchor(selection, transcript);
-    if (!anchor) {
-      setSelectionAction(null);
-      return;
-    }
-
-    setSelectionAction({
-      anchor,
-      range: selection.getRangeAt(0).cloneRange(),
-      backward: isBackward(selection),
-    });
-  }, [commentEditorOpen]);
-  useEffect(() => {
-    const begin = (event: PointerEvent) => {
-      if (
-        event.button > 0 ||
-        !(event.target instanceof Node) ||
-        !messagesContainerRef.current?.contains(event.target)
-      )
-        return;
-      pointerSelectingRef.current = true;
-      if (!commentEditorOpen) setSelectionAction(null);
-    };
-    const end = () => {
-      if (!pointerSelectingRef.current) return;
-      pointerSelectingRef.current = false;
-      // Double and triple clicks extend the selection after pointerup.
-      setTimeout(updateTextSelection, 0);
-    };
-    document.addEventListener("pointerdown", begin, true);
-    document.addEventListener("pointerup", end, true);
-    document.addEventListener("pointercancel", end, true);
-    return () => {
-      document.removeEventListener("pointerdown", begin, true);
-      document.removeEventListener("pointerup", end, true);
-      document.removeEventListener("pointercancel", end, true);
-    };
-  }, [updateTextSelection, commentEditorOpen]);
-  useEffect(() => {
-    const container = messagesContainerRef.current;
-    if (!selectionAction || !container) return;
-    let frame = 0;
-    const follow = () => {
-      cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => setLayoutTick((tick) => tick + 1));
-    };
-    container.addEventListener("scroll", follow, { passive: true });
-    window.addEventListener("resize", follow);
-    return () => {
-      cancelAnimationFrame(frame);
-      container.removeEventListener("scroll", follow);
-      window.removeEventListener("resize", follow);
-    };
-  }, [selectionAction]);
   const highlightRevision = useMemo(
     () => [messages, streamingAssistant],
     [messages, streamingAssistant]
   );
-  const commentRangesRef = useRef<ReadonlyMap<string, Range>>(new Map());
-  const hoveredCommentId = useCommentHover(
-    messagesContainerRef,
-    commentRangesRef,
-    textComments.length > 0 && !!onOpenComment
-  );
-  useCommentHighlights(
-    messagesContainerRef,
-    textComments,
-    activeCommentId,
-    highlightRevision,
-    hoveredCommentId,
-    commentRangesRef
-  );
-  // The selection is dropped when the card's textarea takes focus; keep what
-  // is being commented on marked until the card closes.
-  useDraftHighlight(
-    commentEditorOpen && selectionAction ? selectionAction.range : null
-  );
   // Tool calls with file changes render as diffs; warm Pierre ahead of them.
   useEffect(preloadDiffRenderer, []);
-  // The pill (and so the card) opens from an explicit gesture only: a
-  // finished pointer selection (pointerup/mouseup) or keyboard selection
-  // (caret mode, or key-up). A bare selectionchange may only refresh or clear
-  // a selection the pill already follows, so a stale selection that merely
-  // changes under the pointer never raises it.
-  const followsSelectionRef = useRef(false);
-  const followsSelection = selectionAction !== null || cursor.state !== "off";
-  useLayoutEffect(() => {
-    followsSelectionRef.current = followsSelection;
-  }, [followsSelection]);
-  useEffect(() => {
-    const onSelectionChange = () => {
-      if (!followsSelectionRef.current) return;
-      updateTextSelection();
-    };
-    document.addEventListener("selectionchange", onSelectionChange);
-    return () =>
-      document.removeEventListener("selectionchange", onSelectionChange);
-  }, [updateTextSelection]);
-  useEffect(() => {
-    setSelectionAction(null);
-    setCommentEditorOpen(false);
-    setCommentDraft("");
-    window.getSelection()?.removeAllRanges();
-    clearCursor();
-  }, [sessionId, clearCursor]);
-  const cursorState = cursor.state;
-  const openCommentEditor = useCallback(() => {
-    commentFromCursorRef.current = cursorState !== "off";
-    setCommentDraft("");
-    setCommentEditorOpen(true);
-  }, [cursorState]);
-  /** Close the card without a comment; the selection and caret come back. */
-  const cancelCommentEditor = useCallback(() => {
-    setCommentEditorOpen(false);
-    if (!commentFromCursorRef.current || !selectionAction) return;
-    commentFromCursorRef.current = false;
-    const { range, backward } = selectionAction;
-    requestAnimationFrame(() => {
-      // Focus first: focusing can reset the document selection.
-      resumeCursor();
-      const [base, extent] = backward
-        ? [range.endContainer, range.startContainer]
-        : [range.startContainer, range.endContainer];
-      window
-        .getSelection()
-        ?.setBaseAndExtent(
-          base,
-          backward ? range.endOffset : range.startOffset,
-          extent,
-          backward ? range.startOffset : range.endOffset
-        );
-    });
-  }, [resumeCursor, selectionAction]);
-  const commentShortcut = /Mac|iPhone|iPad|iPod/.test(navigator.platform)
-    ? "⌘↵"
-    : "Ctrl+Enter";
-  useEffect(() => {
-    if (!selectionAction || commentEditorOpen) return;
-    const handleSelectionKey = (event: KeyboardEvent) => {
-      if (
-        event.defaultPrevented ||
-        event.isComposing ||
-        event.repeat ||
-        event.altKey ||
-        event.shiftKey ||
-        (event.target instanceof HTMLElement &&
-          event.target.closest("input, textarea, [contenteditable=true]"))
-      )
-        return;
-      if (
-        event.key === "Tab" &&
-        !event.metaKey &&
-        !event.ctrlKey &&
-        (event.target === document.body ||
-          event.target === messagesContainerRef.current)
-      ) {
-        event.preventDefault();
-        commentTriggerRef.current?.focus();
-      } else if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
-        event.preventDefault();
-        openCommentEditor();
-      }
-    };
-    document.addEventListener("keydown", handleSelectionKey);
-    return () => document.removeEventListener("keydown", handleSelectionKey);
-  }, [selectionAction, commentEditorOpen, openCommentEditor]);
-  const submitCommentDraft = useCallback(() => {
-    const body = commentDraft.trim();
-    if (!selectionAction || !body) return;
-
-    onAddComment(selectionAction.anchor, body);
-    setCommentDraft("");
-    setCommentEditorOpen(false);
-    setSelectionAction(null);
-    window.getSelection()?.removeAllRanges();
-    if (commentFromCursorRef.current) {
-      commentFromCursorRef.current = false;
-      resumeCursor();
-    }
-  }, [commentDraft, onAddComment, resumeCursor, selectionAction]);
   const registerMessageRef = useCallback(
     (id: string, element: HTMLElement | null) => {
       if (element) {
@@ -1034,6 +757,7 @@ export function ChatMessages({
           className="min-h-0 flex-1 overflow-y-auto p-4"
           data-testid="chat-messages-scroll"
           data-transcript-viewport
+          {...{ [TRANSCRIPT_COMMENTS_ATTRIBUTE]: "" }}
           tabIndex={-1}
           role="region"
           aria-label="Conversation transcript"
@@ -1059,11 +783,8 @@ export function ChatMessages({
           }}
           onKeyDown={(event) => {
             if (
-              event.key === "ArrowDown" &&
-              event.metaKey &&
-              event.altKey &&
-              !event.shiftKey &&
-              event.target === event.currentTarget
+              event.target === event.currentTarget &&
+              isAreaKey(event, "ArrowDown")
             ) {
               // ⌘⌥↓: down to the pending comments, else the composer.
               if (focusBelowTranscript(event.currentTarget))
@@ -1073,8 +794,8 @@ export function ChatMessages({
             onScrollKeyDown(event.nativeEvent);
             cursor.onKeyDown(event);
           }}
-          onMouseUp={updateTextSelection}
-          onKeyUp={updateTextSelection}
+          onMouseUp={trackSelection}
+          onKeyUp={trackSelection}
           onScroll={(event) => {
             const container = event.currentTarget;
             if (hasInlineScrollFollow(container)) {
@@ -1103,17 +824,14 @@ export function ChatMessages({
           >
             <span className="transcript-cursor-caret" />
           </div>
-          {textComments.length > 0 && onOpenComment ? (
-            <CommentHighlightMarkers
-              viewportRef={messagesContainerRef}
-              rangesRef={commentRangesRef}
-              hoveredId={hoveredCommentId}
-              activeId={activeCommentId}
-              numbers={commentNumbers}
-              revision={highlightRevision}
-              onOpen={onOpenComment}
-            />
-          ) : null}
+          <TranscriptCommentMarks
+            viewportRef={messagesContainerRef}
+            comments={textComments}
+            activeId={activeCommentId}
+            numbers={commentNumbers}
+            revision={highlightRevision}
+            onOpen={onOpenComment}
+          />
           {isEmpty && !isActive && !isLoadingInitialHistory && (
             <ChatEmptyState notice={notice} />
           )}
@@ -1192,61 +910,7 @@ export function ChatMessages({
             )}
             {footer}
           </div>
-          {selectionAction && !commentEditorOpen
-            ? createPortal(
-                <button
-                  type="button"
-                  ref={commentTriggerRef}
-                  className="chat-comment-trigger"
-                  data-focus-halo="surface"
-                  data-testid="local-chat-add-comment"
-                  aria-label="Add comment"
-                  title={`Comment on the selected text (${commentShortcut})`}
-                  aria-keyshortcuts="Meta+Enter Control+Enter"
-                  style={triggerPosition(selectionAction)}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onBlur={() => {
-                    if (window.getSelection()?.isCollapsed) {
-                      setSelectionAction(null);
-                    }
-                  }}
-                  onClick={openCommentEditor}
-                >
-                  <svg
-                    aria-hidden="true"
-                    width="16"
-                    height="16"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={1.5}
-                    viewBox="0 0 24 24"
-                  >
-                    <path d="M20.5 11.5a8.5 8.5 0 0 1-8.5 8.5 8.6 8.6 0 0 1-4-.95L3 20l.95-4.55A8.5 8.5 0 1 1 20.5 11.5Z" />
-                    <path d="M12 8.5v6M9 11.5h6" />
-                  </svg>
-                  Comment
-                  <kbd className="chat-comment-kbd" aria-hidden="true">
-                    {commentShortcut}
-                  </kbd>
-                </button>,
-                document.body
-              )
-            : null}
-          {selectionAction && commentEditorOpen
-            ? createPortal(
-                <TranscriptCommentCard
-                  {...editorAnchor(selectionAction)}
-                  quote={selectionAction.anchor.quote.trim()}
-                  draft={commentDraft}
-                  onDraftChange={setCommentDraft}
-                  onSubmit={submitCommentDraft}
-                  onCancel={cancelCommentEditor}
-                />,
-                document.body
-              )
-            : null}
+          {commentOverlays}
         </div>
       </MarkdownProjectRootProvider>
     </VtbEntityCopyProvider>

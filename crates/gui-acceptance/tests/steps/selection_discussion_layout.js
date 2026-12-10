@@ -52,6 +52,16 @@ const contrast = (foreground, background) => {
   return (lighter + 0.05) / (darker + 0.05);
 };
 
+const paintedBackground = (element) => {
+  for (let node = element; node; node = node.parentElement) {
+    const color = getComputedStyle(node).backgroundColor;
+    const alpha = color.match(/[\d.]+/g)?.[3];
+    if (color !== "transparent" && alpha !== "0") return color;
+  }
+
+  return threadBackground;
+};
+
 // Rows come from the main chat's Thread renderer; they must stay legible and
 // inside the inline card at every width.
 const userMessages = [...messages.querySelectorAll(".evrow--user")];
@@ -134,11 +144,10 @@ const labelContrast = labels.every((node) => {
 });
 
 const composer = thread.querySelector("textarea");
-const composerStyle = getComputedStyle(composer);
 const placeholderStyle = getComputedStyle(composer, "::placeholder");
 const placeholderTextContrast = contrast(
   placeholderStyle.color,
-  composerStyle.backgroundColor,
+  paintedBackground(composer),
 );
 const placeholderContrast = placeholderTextContrast >= 4.5;
 

@@ -230,10 +230,21 @@
 }
 
 .selection-mini-messages {
+  position: relative;
   padding-top: 16px;
   overflow-wrap: anywhere;
   -webkit-user-select: text;
   user-select: text;
+}
+
+/* Queued comments sit inside the input, as in the main chat's composer. */
+.selection-mini-input {
+  border: 1px solid transparent;
+  border-radius: var(--radius-lg);
+  background: var(--color-bg-1);
+}
+.selection-mini-input .chat-comment-chips {
+  padding: 8px 8px 0;
 }
 
 /* The transcript renders through the main chat's Thread rows. */
@@ -291,9 +302,8 @@
 .selection-mini-thread .selection-mini-composer textarea {
   min-height: 84px;
   padding: 10px 12px;
-  border-color: transparent;
-  border-radius: var(--radius-lg);
-  background: var(--color-bg-1);
+  border: 0;
+  background: transparent;
 }
 
 /* A plain-file annotation shares its viewport with the line-number gutter. */

@@ -32,16 +32,18 @@ function renderPane(
         streamingAssistant={null}
         onAddComment={onAddComment}
       />
-      {pendingComment ? (
-        <button type="button" className="chat-comment-chip" tabIndex={0}>
-          1
-        </button>
-      ) : null}
-      <textarea
-        data-testid="local-chat-composer"
-        aria-label="Message"
-        disabled={composerDisabled}
-      />
+      <div className="hc-foot">
+        {pendingComment ? (
+          <button type="button" className="chat-comment-chip" tabIndex={0}>
+            1
+          </button>
+        ) : null}
+        <textarea
+          data-testid="local-chat-composer"
+          aria-label="Message"
+          disabled={composerDisabled}
+        />
+      </div>
     </div>
   );
   const transcript = screen.getByTestId("chat-messages-scroll");

@@ -24,6 +24,7 @@ import type { SideColumnControls } from "./ChatPaneList";
 import { useChatSideColumn } from "./useChatSideColumn";
 import { useSideColumnView } from "../../stores/chatSideColumnStore";
 import {
+  EMPTY_DISCUSSION_DRAFT,
   captureCodeSelection,
   type SelectionThread,
   type ThreadStatus,
@@ -124,7 +125,7 @@ function Discussions({
       canAttachGithub: false,
       attachGithub: vi.fn(),
       revealed: vi.fn(),
-      draft: () => "",
+      draft: () => EMPTY_DISCUSSION_DRAFT,
       setDraft: vi.fn(),
       linkedTo: () => [],
       revealGithub: vi.fn(),

@@ -10,6 +10,7 @@ import {
 } from "../restoreSelectionDiscussions";
 import { SelectionDiscussionContext } from "../selectionDiscussionState";
 import {
+  EMPTY_DISCUSSION_DRAFT,
   discussionFirstTurn,
   type SelectionThread,
   type CodeSelection,
@@ -99,7 +100,7 @@ function FileFixture({
         canAttachGithub: false,
         attachGithub: vi.fn(),
         revealed: vi.fn(),
-        draft: vi.fn(() => ""),
+        draft: vi.fn(() => EMPTY_DISCUSSION_DRAFT),
         setDraft: vi.fn(),
         linkedTo: vi.fn(() => []),
         revealGithub: vi.fn(),

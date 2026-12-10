@@ -3820,7 +3820,9 @@ it("sends each discussion of a GitHub thread to the main chat as its own attachm
   render(githubTree({ onAttachGithub }));
   const first = await discussGithubThread();
   const second = await discussGithubThread("New discussion");
-  act(() => controller.setDraft(first.id, "Draft question"));
+  act(() =>
+    controller.setDraft(first.id, { question: "Draft question", comments: [] })
+  );
   act(() => liveDiscussion.attachThread(first.id, ""));
   act(() => liveDiscussion.attachThread(second.id, ""));
 
@@ -3850,7 +3852,7 @@ it("sends each discussion of a GitHub thread to the main chat as its own attachm
   // Nothing is sent, and the discussion's draft stays.
   expect(commands.createLocalChatSession).not.toHaveBeenCalled();
   expect(commands.sendLocalChatMessage).not.toHaveBeenCalled();
-  expect(controller.draft(first.id)).toBe("Draft question");
+  expect(controller.draft(first.id).question).toBe("Draft question");
 
   // Showing the thread asks Changes for it without opening anything.
   act(() => controller.reopen(null));

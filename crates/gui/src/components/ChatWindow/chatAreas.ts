@@ -1,5 +1,22 @@
 import type { FocusEvent } from "react";
 
+/** ⌘⌥↑ or ⌘⌥↓: up or down between a chat's transcript, comments and input. */
+export function isAreaKey(
+  event: Pick<
+    KeyboardEvent,
+    "key" | "metaKey" | "altKey" | "shiftKey" | "ctrlKey"
+  >,
+  key: "ArrowUp" | "ArrowDown"
+): boolean {
+  return (
+    event.key === key &&
+    event.metaKey &&
+    event.altKey &&
+    !event.shiftKey &&
+    !event.ctrlKey
+  );
+}
+
 const COMPOSER_SELECTOR = '[data-testid="local-chat-composer"]';
 
 /**
@@ -99,7 +116,7 @@ export function focusPaneComposer(from: Element | null): boolean {
   return document.activeElement === composer;
 }
 
-const PENDING_COMMENT_SELECTOR = ".chat-comment-chip";
+const PENDING_COMMENT_SELECTOR = ".hc-foot .chat-comment-chip";
 
 function paneOf(from: Element | null): Element | null {
   return from?.closest("[data-pane-id]") ?? null;

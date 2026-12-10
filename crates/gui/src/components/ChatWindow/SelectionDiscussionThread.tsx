@@ -2,7 +2,15 @@
  * An inline discussion as it shows in a diff, the Discussions section or a
  * GitHub thread's card: its transcript, composer and turn controls.
  */
-import { useContext, useEffect, useRef, useState, type ReactNode } from "react";
+import {
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useRef,
+  useState,
+  type ReactNode,
+} from "react";
 import { useInlineScrollFollow } from "./useInlineScrollFollow";
 import { useUIStore } from "../../stores/uiStore";
 import { ThinkingIndicator } from "./ThinkingIndicator";
@@ -12,17 +20,26 @@ import {
   type ActiveChatTurn,
 } from "../../stores/chatStore";
 import {
+  EMPTY_DISCUSSION_DRAFT,
   anchorNotice,
   contextThreads,
   selectionLabel,
   type CodeSelection,
+  type DiscussionDraft,
   type DiscussionLink,
   type DiscussionState,
 } from "./selectionDiscussions";
-import { Chip } from "../atoms/Chip";
 import { useGithubWrites } from "./workspace/githubReview/threadWritesContext";
 import { authorOf } from "./workspace/githubReview/model";
-import { ChatTranscript } from "./ChatMessages";
+import { Chip } from "../atoms/Chip";
+import { DiscussionTranscript } from "./DiscussionTranscript";
+import { PendingCommentChips } from "./PendingCommentChips";
+import { focusPendingComments } from "./pendingComments";
+import { isAreaKey } from "./chatAreas";
+import {
+  formatTextCommentsForReply,
+  type TextSelectionAnchor,
+} from "./assistantTextComments";
 import { collapseTurns, earlierTurnsLabel } from "./discussionTurns";
 import {
   DISCUSSION_ASK_SHORTCUT,
@@ -101,16 +118,25 @@ export function MiniThread({
   code?: ReactNode;
 }) {
   // A closed discussion keeps its unsent question for when it reopens.
-  const [question, setQuestionState] = useState(() =>
-    discussion.draft(thread.id)
-  );
+  const [draft, setDraftState] = useState(() => discussion.draft(thread.id));
+  const setDraft = (next: DiscussionDraft) => {
+    setDraftState(next);
+    discussion.setDraft(thread.id, next);
+  };
+  const { question, comments } = draft;
   const setQuestion = (text: string) => {
-    setQuestionState(text);
-    discussion.setDraft(thread.id, text);
+    setDraft({ ...draft, question: text });
   };
   // It reads GitHub threads: Send to main chat sends it with the thread.
   const github = contextThreads(thread).length > 0;
   const composerRef = useRef<HTMLTextAreaElement>(null);
+  const transcriptRef = useRef<HTMLDivElement>(null);
+  const transcriptOf = useCallback(() => transcriptRef.current, []);
+  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
+  const [openCommentRequest, setOpenCommentRequest] = useState<{
+    id: string;
+    nonce: number;
+  } | null>(null);
   useKeepFocus(composerRef);
   const thinkingStyle = useUIStore((state) => state.thinkingIndicatorStyle);
   const choice = useContext(SelectionDiscussionModelContext);
@@ -160,11 +186,81 @@ export function MiniThread({
   };
   const unreadable = thread.status.kind === "unreadable";
   const canAsk =
-    !unreadable && !activeTurn && !!question.trim() && !choice?.error;
+    !unreadable &&
+    !activeTurn &&
+    (!!question.trim() || comments.length > 0) &&
+    !choice?.error;
   const ask = () => {
     if (!canAsk) return;
-    discussion.send(thread.id, question);
-    setQuestion("");
+
+    discussion.send(
+      thread.id,
+      comments.length
+        ? formatTextCommentsForReply(comments, question)
+        : question
+    );
+    setDraft(EMPTY_DISCUSSION_DRAFT);
+  };
+
+  const addComment = (anchor: TextSelectionAnchor, body: string) => {
+    setDraft({
+      ...draft,
+      comments: [
+        ...comments,
+        { ...anchor, kind: "text", id: crypto.randomUUID(), body },
+      ],
+    });
+
+    requestAnimationFrame(() => {
+      if (document.activeElement === document.body)
+        composerRef.current?.focus();
+    });
+  };
+  const updateComment = (id: string, body: string) => {
+    setDraft({
+      ...draft,
+      comments: comments.map((comment) =>
+        comment.id === id ? { ...comment, body } : comment
+      ),
+    });
+  };
+  const removeComment = (id: string) => {
+    setDraft({
+      ...draft,
+      comments: comments.filter((comment) => comment.id !== id),
+    });
+  };
+  const commentNumbers = useMemo(
+    () => new Map(comments.map((comment, index) => [comment.id, index + 1])),
+    [comments]
+  );
+  const openComment = useCallback((id: string) => {
+    setOpenCommentRequest((current) => ({
+      id,
+      nonce: (current?.nonce ?? 0) + 1,
+    }));
+  }, []);
+  const focusComposer = () => {
+    composerRef.current?.focus();
+  };
+  const focusComments = () =>
+    focusPendingComments(composerRef.current?.form ?? null);
+
+  const { commentToMain } = discussion;
+  const sendCommentToMain =
+    commentToMain && !unreadable
+      ? (anchor: TextSelectionAnchor, body: string) => {
+          commentToMain(thread.id, anchor, body);
+        }
+      : undefined;
+
+  const enterTranscript = () => {
+    const transcript = transcriptRef.current;
+    if (!transcript || !session) return false;
+
+    if (document.activeElement === transcript) transcript.blur();
+    transcript.focus({ preventScroll: true });
+    return true;
   };
   const sendToMain = () => {
     if (unreadable) return;
@@ -300,29 +396,35 @@ export function MiniThread({
           </pre>
         )}
       <DiscussionModelNotice />
-      <div className="selection-mini-messages">
-        {hidden && (
-          <button
-            type="button"
-            className="selection-mini-earlier"
-            title={`Show all turns (${collapseKeys})`}
-            onClick={toggleCollapsed}
-          >
-            <span aria-hidden="true">▸</span>
-            {earlierTurnsLabel(hidden.earlier)}
-          </button>
-        )}
-        {session && (
-          <ChatTranscript
-            sessionId={session.id}
-            messages={hidden?.latest ?? session.messages}
-            // Discussions show no model labels; the composer owns that choice.
-            assistantLabel="Assistant"
-            isActive={!!session.backendSessionId}
-            streamingAssistant={session.streamingAssistant ?? null}
-          />
-        )}
-      </div>
+      <DiscussionTranscript
+        viewportRef={transcriptRef}
+        session={session}
+        messages={hidden?.latest ?? session?.messages ?? NO_MESSAGES}
+        earlier={
+          hidden && (
+            <button
+              type="button"
+              className="selection-mini-earlier"
+              title={`Show all turns (${collapseKeys})`}
+              onClick={toggleCollapsed}
+            >
+              <span aria-hidden="true">▸</span>
+              {earlierTurnsLabel(hidden.earlier)}
+            </button>
+          )
+        }
+        discussionId={thread.id}
+        comments={comments}
+        activeCommentId={activeCommentId}
+        commentNumbers={commentNumbers}
+        onOpenComment={openComment}
+        onExit={focusComposer}
+        onBelow={() => {
+          if (!focusComments()) focusComposer();
+        }}
+        onAddComment={addComment}
+        onSendToMain={sendCommentToMain}
+      />
       {activeTurn && (
         <div className="selection-mini-thinking">
           <ThinkingIndicator
@@ -348,28 +450,51 @@ export function MiniThread({
           ask();
         }}
       >
-        <textarea
-          ref={composerRef}
-          {...focusKeepProps}
-          aria-label="Ask about selected code"
-          value={question}
-          onChange={(event) => setQuestion(event.target.value)}
-          rows={3}
-          placeholder={
-            github && !session?.messages.length
-              ? "Ask privately about these lines and the thread…"
-              : "Ask a follow-up question…"
-          }
-          onKeyDown={(event) => {
-            if (event.nativeEvent.isComposing) return;
-            if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey))
-              return;
-            event.preventDefault();
-            if (event.repeat) return;
-            if (event.shiftKey) sendToMain();
-            else ask();
-          }}
-        />
+        <div className="selection-mini-input" data-focus-halo="within">
+          {comments.length > 0 && (
+            <PendingCommentChips
+              pendingComments={comments}
+              destination="question"
+              testId="selection-mini-pending-comments"
+              onUpdateComment={updateComment}
+              onRemoveComment={removeComment}
+              onActiveCommentChange={setActiveCommentId}
+              openCommentRequest={openCommentRequest}
+              transcriptOf={transcriptOf}
+              onLeaveUp={enterTranscript}
+              onLeaveDown={focusComposer}
+            />
+          )}
+          <textarea
+            ref={composerRef}
+            {...focusKeepProps}
+            aria-label="Ask about selected code"
+            value={question}
+            onChange={(event) => setQuestion(event.target.value)}
+            rows={3}
+            placeholder={
+              github && !session?.messages.length
+                ? "Ask privately about these lines and the thread…"
+                : "Ask a follow-up question…"
+            }
+            onKeyDown={(event) => {
+              if (event.nativeEvent.isComposing) return;
+
+              if (isAreaKey(event, "ArrowUp")) {
+                if (focusComments() || enterTranscript())
+                  event.preventDefault();
+                return;
+              }
+
+              if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey))
+                return;
+              event.preventDefault();
+              if (event.repeat) return;
+              if (event.shiftKey) sendToMain();
+              else ask();
+            }}
+          />
+        </div>
         <div className="diff-comment-editor-actions selection-mini-actions">
           {activeTurn && (
             <button

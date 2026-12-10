@@ -17,7 +17,10 @@ import {
   type GithubReviewThread,
   type LocalChatHarnessKind,
 } from "../../bindings";
-import type { PendingGithubThreadComment } from "./assistantTextComments";
+import type {
+  DiscussionCommentOrigin,
+  PendingGithubThreadComment,
+} from "./assistantTextComments";
 import { githubDiscussionContext } from "./workspace/githubReview/githubDiscussion";
 import { errorMessage } from "../../query/commandResult";
 import {
@@ -42,6 +45,7 @@ import {
   anchorsInChanges,
   contextThreads,
   discussionTurn,
+  isOutdated,
   wireLink,
   type CodeSelection,
   type DiscussionLink,
@@ -72,6 +76,7 @@ export function SelectionDiscussionProvider({
   personality,
   onOpen,
   onAttach,
+  onAttachComment,
   onAttachGithub,
   githubThreads,
   snapshot,
@@ -96,6 +101,14 @@ export function SelectionDiscussionProvider({
   /** Show the chat's Changes, where an inline thread's anchor is. */
   onOpen(): void;
   onAttach(anchor: CodeSelection, outdated?: boolean, question?: string): void;
+  onAttachComment?:
+    | ((
+        anchor: CodeSelection,
+        outdated: boolean,
+        body: string,
+        origin: DiscussionCommentOrigin
+      ) => void)
+    | undefined;
   /** Send to main chat for a GitHub thread's discussion. */
   onAttachGithub?(comment: PendingGithubThreadComment): void;
   /** The PR's review threads as last read (`useWorktreePr`). */
@@ -162,8 +175,20 @@ export function SelectionDiscussionProvider({
   const model = useDiscussionModel(mainSelection, hasDiscussionContext);
   const { ready } = model;
 
-  const callbacks = useRef({ onOpen, onAttach, onAttachGithub, githubThreads });
-  callbacks.current = { onOpen, onAttach, onAttachGithub, githubThreads };
+  const callbacks = useRef({
+    onOpen,
+    onAttach,
+    onAttachComment,
+    onAttachGithub,
+    githubThreads,
+  });
+  callbacks.current = {
+    onOpen,
+    onAttach,
+    onAttachComment,
+    onAttachGithub,
+    githubThreads,
+  };
   const githubThread = useCallback(
     (id: string | null) =>
       id === null
@@ -526,6 +551,7 @@ export function SelectionDiscussionProvider({
   // Only whether the chat takes GitHub threads matters here: its callback
   // is a new function each render and is read through `callbacks`.
   const canAttachGithub = !!onAttachGithub;
+  const canCommentToMain = !!onAttachComment;
   const actions = useMemo<DiscussionActions>(() => {
     return {
       canAsk,
@@ -550,6 +576,19 @@ export function SelectionDiscussionProvider({
       discussEntity,
       ...github,
       attach: (...args) => callbacks.current.onAttach(...args),
+      commentToMain: canCommentToMain
+        ? (id, quote, body) => {
+            const thread = controller.thread(id);
+            if (!thread || thread.status.kind === "unreadable") return;
+
+            callbacks.current.onAttachComment?.(
+              thread.anchor,
+              isOutdated(thread),
+              body,
+              { ...quote, quote: quote.quote.trim(), id }
+            );
+          }
+        : undefined,
       // A worktree location names no chat; only tool-call ones do.
       locate: (anchor) =>
         anchor.home.kind === "worktree" && !anchor.fullFile
@@ -578,7 +617,7 @@ export function SelectionDiscussionProvider({
       },
       linkedTo: (threadId) => controller.linkedTo(threadId),
       draft: (id) => controller.draft(id),
-      setDraft: (id, text) => controller.setDraft(id, text),
+      setDraft: (id, draft) => controller.setDraft(id, draft),
     };
   }, [
     controller,
@@ -594,6 +633,7 @@ export function SelectionDiscussionProvider({
     github,
     comparison,
     canAttachGithub,
+    canCommentToMain,
     reconcile,
     checkAvailability,
   ]);

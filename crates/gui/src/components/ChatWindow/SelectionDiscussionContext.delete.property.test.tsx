@@ -37,7 +37,7 @@ const TARGETED = {
 
   draft: (_, target) => {
     act(() => {
-      discussion().setDraft(target, "Unsent");
+      discussion().setDraft(target, { question: "Unsent", comments: [] });
     });
 
     return Promise.resolve();
@@ -109,7 +109,7 @@ function expectDeletedForgotten(model: Model) {
 
   for (const id of model.deleted) {
     expect(sessionsOf(id)).toEqual([]);
-    expect(model.controller.draft(id)).toBe("");
+    expect(model.controller.draft(id).question).toBe("");
   }
 
   for (const id of model.deletedSessions) {
