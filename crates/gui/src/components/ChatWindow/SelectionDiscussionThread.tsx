@@ -41,6 +41,7 @@ import { focusKeepProps } from "../../utils/focusKeep";
 import { useKeepFocus } from "../../hooks/useKeepFocus";
 import { OWNS_ESCAPE_ATTRIBUTE } from "../../hooks/useGlassPanel";
 import { useDiscussionGithub } from "./workspace/githubReview/DiscussionGithub";
+import { DeleteDiscussionButton } from "./DeleteDiscussionButton";
 
 const collapseKeys = shortcutText(DISCUSSION_COLLAPSE_SHORTCUT);
 const askKeys = shortcutText(DISCUSSION_ASK_SHORTCUT);
@@ -264,6 +265,10 @@ export function MiniThread({
             />
           </svg>
         </button>
+        <DeleteDiscussionButton
+          label={selectionLabel(thread.anchor)}
+          onDelete={() => discussion.deleteDiscussion(thread.id)}
+        />
         <button
           type="button"
           className="selection-mini-close"

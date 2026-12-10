@@ -13,6 +13,7 @@ import {
 import { QuoteGlyph } from "./commentIcons";
 import { SideEmptyState } from "./SideEmptyState";
 import { LockGlyph, MiniThread } from "./SelectionDiscussionThread";
+import { DeleteDiscussionButton } from "./DeleteDiscussionButton";
 import {
   anchorNotice,
   codeUnderDiscussion,
@@ -348,32 +349,38 @@ function DiscussionRow({
   const github = reads > 0;
   return (
     <li className="side-discussion" data-thread-id={thread.id}>
-      <button
-        type="button"
-        className="side-discussion-row"
-        data-private={github ? "" : undefined}
-        {...{ [ROW_ATTRIBUTE]: thread.id }}
-        aria-label={`Discussion on ${label}${github ? `, reads ${reads === 1 ? "a GitHub thread" : `${reads} GitHub threads`}` : ""}${notice ? `, ${notice.label}` : ""}`}
-        aria-keyshortcuts={
-          showsInChanges(place)
-            ? `Enter ${DISCUSSION_OPEN_KEY} Meta+C`
-            : "Enter Meta+C"
-        }
-        title={
-          showsInChanges(place)
-            ? `Open discussion (↵) · show in Changes (o) · copy code (⌘C)`
-            : `Open discussion (↵) · copy ${detached ? "original " : ""}code (⌘C)`
-        }
-        onClick={() =>
-          discussion.reopen(thread.id, { focus: true, inPlace: true })
-        }
-      >
-        {github && <LockGlyph />}
-        <span className="side-discussion-anchor">{label}</span>
-        {notice && (
-          <span className="selection-mini-outdated">{notice.label}</span>
-        )}
-      </button>
+      <div className="side-discussion-line">
+        <button
+          type="button"
+          className="side-discussion-row"
+          data-private={github ? "" : undefined}
+          {...{ [ROW_ATTRIBUTE]: thread.id }}
+          aria-label={`Discussion on ${label}${github ? `, reads ${reads === 1 ? "a GitHub thread" : `${reads} GitHub threads`}` : ""}${notice ? `, ${notice.label}` : ""}`}
+          aria-keyshortcuts={
+            showsInChanges(place)
+              ? `Enter ${DISCUSSION_OPEN_KEY} Meta+C`
+              : "Enter Meta+C"
+          }
+          title={
+            showsInChanges(place)
+              ? `Open discussion (↵) · show in Changes (o) · copy code (⌘C)`
+              : `Open discussion (↵) · copy ${detached ? "original " : ""}code (⌘C)`
+          }
+          onClick={() =>
+            discussion.reopen(thread.id, { focus: true, inPlace: true })
+          }
+        >
+          {github && <LockGlyph />}
+          <span className="side-discussion-anchor">{label}</span>
+          {notice && (
+            <span className="selection-mini-outdated">{notice.label}</span>
+          )}
+        </button>
+        <DeleteDiscussionButton
+          label={label}
+          onDelete={() => discussion.deleteDiscussion(thread.id)}
+        />
+      </div>
       {detached && thread.status.kind !== "unreadable" && (
         <pre
           className="side-discussion-code"

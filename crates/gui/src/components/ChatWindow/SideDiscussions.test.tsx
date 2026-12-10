@@ -116,6 +116,7 @@ function Discussions({
       reopen,
       send: vi.fn(),
       cancel: vi.fn(),
+      deleteDiscussion: vi.fn(async () => {}),
       reconcile: vi.fn(),
       reveal: null,
       discussGithub: vi.fn(async () => ({ opened: true as const, id: "d-1" })),

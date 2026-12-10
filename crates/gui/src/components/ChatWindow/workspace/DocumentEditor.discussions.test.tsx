@@ -88,6 +88,7 @@ function FileFixture({
         send: vi.fn(),
         attach: vi.fn(),
         cancel: vi.fn(),
+        deleteDiscussion: vi.fn(async () => {}),
         reconcile: vi.fn(),
         toggleCollapsed: vi.fn(),
         focusTaken: vi.fn(),
