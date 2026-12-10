@@ -496,6 +496,12 @@ button:has(> .selection-chip-label) {
   background: var(--color-bg-hover);
   color: var(--color-fg);
 }
+.side-discussion-line {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+}
+
 .side-discussion-anchor {
   flex: 1;
   min-width: 0;

@@ -232,7 +232,7 @@ export function SelectionDiscussionProvider({
   const reportMapping = useCallback((error: unknown | null) => {
     setMappingError(error === null ? null : errorMessage(error));
   }, []);
-  const { mapSnapshot, noteWriter, comparison, saveLinks } =
+  const { mapSnapshot, noteWriter, comparison, saveLinks, deleteDiscussion } =
     useSelectionDiscussionCatalog({
       controller,
       projectPath,
@@ -561,6 +561,7 @@ export function SelectionDiscussionProvider({
         void send(id, text);
       },
       cancel,
+      deleteDiscussion: (id) => deleteDiscussion(id).catch(reportCatalogError),
       reconcile,
       toggleCollapsed: (id) =>
         setCollapsed((current) => {
@@ -583,6 +584,8 @@ export function SelectionDiscussionProvider({
     controller,
     send,
     cancel,
+    deleteDiscussion,
+    reportCatalogError,
     canAsk,
     canAskFullFile,
     inLine,

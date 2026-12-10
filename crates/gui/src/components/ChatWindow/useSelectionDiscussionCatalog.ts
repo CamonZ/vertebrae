@@ -7,7 +7,7 @@ import {
   type ReviewMappingRequest,
 } from "../../bindings";
 import { unwrapCommand } from "../../query/commandResult";
-import { useChatStore } from "../../stores/chatStore";
+import { useChatStore, type ChatSession } from "../../stores/chatStore";
 import {
   getProjectScopeGeneration,
   useProjectScopeGeneration,
@@ -80,6 +80,7 @@ export function useSelectionDiscussionCatalog({
         | { kind: "add_links"; links: ReviewThreadLink[] }
         | { kind: "remove_link"; link: ReviewThreadLink }
     ): Promise<void>;
+    delete(threadId: string): Promise<void>;
   }>(null);
 
   useEffect(() => {
@@ -98,6 +99,7 @@ export function useSelectionDiscussionCatalog({
     const following = new Set<string>();
     const followAgain = new Set<string>();
     const followed = new Set<string>();
+    const retiring = new Map<string, Promise<void>>();
     const release: (() => void)[] = [];
     const current = () =>
       !disposed && generation === getProjectScopeGeneration();
@@ -236,12 +238,23 @@ export function useSelectionDiscussionCatalog({
       return projects.find(({ path }) => path === projectPath)?.project_id;
     })();
 
+    async function catalogProject() {
+      const project = await projectLookup;
+      if (!project)
+        throw new Error("Could not find the project for the discussion.");
+
+      return project;
+    }
+
     scope.current = {
       async saveLinks(id, update) {
-        const project = await projectLookup;
-        if (!project)
-          throw new Error("Could not find the project for the discussion.");
+        const project = await catalogProject();
         await unwrapCommand(commands.putReviewThread(project, id, update));
+      },
+      async delete(id) {
+        const project = await catalogProject();
+        await unwrapCommand(commands.tombstoneReviewThread(project, id));
+        await retire(id);
       },
       reconcile(next, changed) {
         map(next);
@@ -366,37 +379,28 @@ export function useSelectionDiscussionCatalog({
     }
 
     function retire(id: string) {
-      if (rows.isDeleted(id)) return;
+      const pending = retiring.get(id) ?? removeDiscussion(id);
+      retiring.set(id, pending);
+
+      return pending;
+    }
+
+    async function removeDiscussion(id: string) {
       const row = rows.row(id);
       if (row) snippets.delete(snippetKey(row));
       rows.delete(id);
       positions.remove(id);
+
       const removed = controller.remove(id);
       const threadBinding = {
         ...binding,
         worktreePath: removed?.anchor.fullFile?.checkout ?? worktreePath,
       };
-      const store = useChatStore.getState();
-      const sessions = Object.values(store.sessions).filter((session) =>
-        matchesDiscussion(session, threadBinding, id)
+      const sessions = Object.values(useChatStore.getState().sessions).filter(
+        (session) => matchesDiscussion(session, threadBinding, id)
       );
-      for (const session of sessions) {
-        if (session.backendSessionId) {
-          void commands
-            .closeLocalChatSession(session.backendSessionId)
-            .then((result) => {
-              if (
-                result.status === "error" &&
-                !("SessionNotFound" in result.error)
-              )
-                reportCurrent(
-                  new Error("Could not close the deleted discussion process.")
-                );
-            })
-            .catch(reportCurrent);
-        }
-        store.closeSession(session.id);
-      }
+
+      await Promise.all(sessions.map(deleteSession));
     }
 
     const stopListening = () => {
@@ -433,7 +437,7 @@ export function useSelectionDiscussionCatalog({
               if (payload.thread) {
                 rows.recordEvent(payload.threadId);
                 observe(payload.thread);
-              } else retire(payload.threadId);
+              } else void retire(payload.threadId).catch(reportCurrent);
             })
           ),
           register(
@@ -504,6 +508,10 @@ export function useSelectionDiscussionCatalog({
   }, []);
   const noteWriter = useCallback(() => scope.current?.noteWriter(), []);
   const comparison = useCallback(() => snapshot.current?.comparison, []);
+  const deleteDiscussion = useCallback(
+    (id: string) => scope.current?.delete(id) ?? catalogClosed(),
+    []
+  );
   /** Saves links of a discussion (or removes one); rejects when that failed. */
   const saveLinks = useCallback(
     (
@@ -515,8 +523,34 @@ export function useSelectionDiscussionCatalog({
         "add" in change
           ? { kind: "add_links", links: change.add.map(wireLink) }
           : { kind: "remove_link", link: wireLink(change.remove) }
-      ) ?? Promise.reject(new Error("The discussion catalog is not open.")),
+      ) ?? catalogClosed(),
     []
   );
-  return { mapSnapshot, noteWriter, comparison, saveLinks };
+  return { mapSnapshot, noteWriter, comparison, saveLinks, deleteDiscussion };
+}
+
+function catalogClosed() {
+  return Promise.reject(new Error("The discussion catalog is not open."));
+}
+
+async function deleteSession({ id, backendSessionId }: ChatSession) {
+  const store = useChatStore.getState();
+
+  try {
+    await stopProcess(backendSessionId);
+    store.setBackendSessionId(id, null);
+  } finally {
+    await store.deleteLocalSession(id, (session) =>
+      stopProcess(session.backendSessionId)
+    );
+  }
+}
+
+async function stopProcess(backendSessionId: string | null | undefined) {
+  if (!backendSessionId) return;
+
+  const result = await commands.closeLocalChatSession(backendSessionId);
+
+  if (result.status === "error" && !("SessionNotFound" in result.error))
+    throw new Error("Could not stop the deleted discussion's process.");
 }

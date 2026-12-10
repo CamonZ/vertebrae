@@ -74,6 +74,7 @@ export interface DiscussionActions {
   ): void;
   send(id: string, text: string): void;
   cancel(id: string): void;
+  deleteDiscussion(id: string): Promise<void>;
   reconcile(snapshot: WorktreeSnapshot): void;
   /** Show only the latest response of a thread, or every turn again. */
   toggleCollapsed(id: string): void;
