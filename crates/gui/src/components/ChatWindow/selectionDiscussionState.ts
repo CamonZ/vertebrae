@@ -7,12 +7,14 @@ import {
 import {
   SelectionDiscussions,
   type CodeSelection,
+  type DiscussionDraft,
   type DiscussionLink,
   type DiscussionState,
   type SelectionThread,
   type ThreadAnchor,
 } from "./selectionDiscussions";
 import type { ReviewAnchorLocation } from "../../bindings";
+import type { TextSelectionAnchor } from "./assistantTextComments";
 import type { CodeEntity } from "./codeEntity";
 import type { DiscussionModel } from "../../utils/inlineDiscussionModel";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
@@ -60,6 +62,9 @@ export interface DiscussionActions {
    * thread, that thread with the discussion.
    */
   attachThread(id: string, question: string): void;
+  commentToMain?:
+    | ((id: string, quote: TextSelectionAnchor, body: string) => void)
+    | undefined;
   /** Whether Send to main chat is offered for GitHub threads here. */
   canAttachGithub: boolean;
   /** Send to main chat for a GitHub thread, alone. */
@@ -93,8 +98,8 @@ export interface DiscussionActions {
   /** Remove one link; a failed save says why. */
   unlink(id: string, link: DiscussionLink): Promise<void>;
   /** A thread's unsent question, kept while it is closed. */
-  draft(id: string): string;
-  setDraft(id: string, text: string): void;
+  draft(id: string): DiscussionDraft;
+  setDraft(id: string, draft: DiscussionDraft): void;
 }
 
 /** Presentation-only state, kept per thread while the pane is open. */

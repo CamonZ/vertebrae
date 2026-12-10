@@ -1270,7 +1270,7 @@ describe("ChatComposer", () => {
       expect(popover).toHaveTextContent("Why was this removed?");
     });
 
-    it("shows chips with a kind icon, full text in the title and a remove button", () => {
+    it("shows chips with their number, a kind icon, full text in the title and a remove button", () => {
       const onRemoveComment = vi.fn();
       render(
         <ChatComposer
@@ -1283,8 +1283,12 @@ describe("ChatComposer", () => {
       const [textChip, diffChip] = [1, 2].map((n) =>
         screen.getByTestId(`local-chat-comment-icon-${n}`)
       );
-      // No bare visible index; the kind icon leads instead.
-      expect(textChip.querySelector(".chat-comment-chip-number")).toBeNull();
+      // The number its transcript marker shows.
+      expect(
+        [textChip, diffChip].map(
+          (chip) => chip.querySelector(".chat-comment-chip-number")?.textContent
+        )
+      ).toEqual(["1", "2"]);
       expect(
         textChip.querySelector(".chat-comment-chip-icon svg")
       ).not.toBeNull();

@@ -132,7 +132,11 @@
 ::highlight(vtb-comment) {
   background-color: var(--comment-tint-rest);
   text-decoration: underline;
-  text-decoration-color: color-mix(in oklch, var(--color-accent) 55%, transparent);
+  text-decoration-color: color-mix(
+    in oklch,
+    var(--color-accent) 55%,
+    transparent
+  );
   text-decoration-thickness: 1px;
   text-underline-offset: 3px;
 }
@@ -219,7 +223,11 @@
   /* Border and ring come from the focus halo (data-focus-halo="surface"). */
   border: 1px solid;
   border-radius: 8px;
-  background: color-mix(in oklch, var(--color-primary) 12%, var(--comment-float));
+  background: color-mix(
+    in oklch,
+    var(--color-primary) 12%,
+    var(--comment-float)
+  );
   color: var(--color-fg);
   font: 600 var(--text-secondary)/1 var(--font-sans);
   --surface-shadow: var(--comment-pill-shadow);
@@ -227,7 +235,11 @@
   animation: chat-comment-in 120ms ease-out;
 }
 .chat-comment-trigger:hover {
-  background: color-mix(in oklch, var(--color-primary) 24%, var(--comment-float));
+  background: color-mix(
+    in oklch,
+    var(--color-primary) 24%,
+    var(--comment-float)
+  );
 }
 .chat-comment-trigger kbd {
   margin-left: auto;
@@ -371,6 +383,7 @@
 .chat-comment-card-footer {
   display: flex;
   align-items: center;
+  justify-content: flex-end;
   gap: 6px;
   padding: 8px;
 }
@@ -384,6 +397,9 @@
   font: 400 var(--text-meta)/1.4 var(--font-sans);
 }
 .chat-comment-button {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
   height: 26px;
   padding: 0 10px;
   border: 0;
@@ -405,6 +421,13 @@
 .chat-comment-button[data-primary]:hover:not(:disabled) {
   background: var(--color-primary-hover);
   color: var(--color-on-primary);
+}
+.chat-comment-button .chat-comment-kbd {
+  min-width: 0;
+  height: 16px;
+  border-color: color-mix(in oklch, currentColor 30%, transparent);
+  color: inherit;
+  opacity: 0.75;
 }
 .chat-comment-button:disabled {
   opacity: 0.45;
@@ -465,6 +488,22 @@
   border-color: var(--color-accent);
   background: var(--comment-chip-surface-hover);
   color: var(--color-fg);
+}
+/* The number its transcript marker shows. */
+.chat-comment-chip-number {
+  display: grid;
+  flex: none;
+  place-items: center;
+  width: 16px;
+  height: 16px;
+  border: 1px solid var(--comment-line);
+  border-radius: 999px;
+  color: var(--color-fg-soft);
+  font: 500 var(--text-meta)/1 var(--font-mono);
+}
+.chat-comment-chip[aria-expanded="true"] .chat-comment-chip-number {
+  border-color: var(--color-accent);
+  color: var(--color-accent);
 }
 .chat-comment-chip-icon {
   display: inline-flex;

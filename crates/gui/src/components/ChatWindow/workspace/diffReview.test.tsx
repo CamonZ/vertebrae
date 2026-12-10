@@ -32,6 +32,7 @@ import {
   numbered,
 } from "../../thread/toolChange/diffPatchBuilder.test.helpers";
 import type { PendingComment } from "../assistantTextComments";
+import { EMPTY_DISCUSSION_DRAFT } from "../selectionDiscussions";
 import {
   SelectionDiscussionActionsContext,
   type DiscussionActions,
@@ -601,7 +602,7 @@ describe("Changes keyboard line cursor", () => {
     canAttachGithub: false,
     attachGithub: vi.fn(),
     revealed: vi.fn(),
-    draft: vi.fn(() => ""),
+    draft: vi.fn(() => EMPTY_DISCUSSION_DRAFT),
     setDraft: vi.fn(),
     linkedTo: vi.fn(() => []),
     revealGithub: vi.fn(),

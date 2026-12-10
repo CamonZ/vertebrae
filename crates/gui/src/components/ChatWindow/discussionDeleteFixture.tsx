@@ -1,5 +1,5 @@
 import { act, render } from "@testing-library/react";
-import { useContext, type ContextType } from "react";
+import { useContext, type ComponentProps, type ContextType } from "react";
 import { vi } from "vitest";
 import {
   commands,
@@ -15,6 +15,10 @@ import {
   clearPersistedLocalChatSessions,
 } from "../../utils/localChatPersistence";
 import { ROWS, snapshot } from "./discussionFixture";
+import {
+  MainChatCommentsContext,
+  type MainChatComments,
+} from "./mainChatComments";
 import { SelectionDiscussionProvider } from "./SelectionDiscussionContext";
 import { InlineSelectionDiscussion } from "./SelectionDiscussionThread";
 import { SelectionDiscussionContext } from "./selectionDiscussionState";
@@ -209,23 +213,40 @@ function Threads() {
   ));
 }
 
-export function renderChat(controller = new SelectionDiscussions()) {
-  return render(
-    <SelectionDiscussionProvider
-      controller={controller}
-      snapshot={null}
-      worktreePath="/w"
-      parentChatId="parent"
-      projectPath="/project"
-      harness="claude"
-      onOpen={vi.fn()}
-      onAttach={vi.fn()}
-    >
-      <Probe />
-      <SideDiscussions />
-      <Threads />
-    </SelectionDiscussionProvider>
+export function renderChat(
+  controller = new SelectionDiscussions(),
+  onAttachComment?: ComponentProps<
+    typeof SelectionDiscussionProvider
+  >["onAttachComment"]
+) {
+  const chat = (main: MainChatComments | null) => (
+    <MainChatCommentsContext.Provider value={main}>
+      <SelectionDiscussionProvider
+        controller={controller}
+        snapshot={null}
+        worktreePath="/w"
+        parentChatId="parent"
+        projectPath="/project"
+        harness="claude"
+        onOpen={vi.fn()}
+        onAttach={vi.fn()}
+        onAttachComment={onAttachComment}
+      >
+        <Probe />
+        <SideDiscussions />
+        <Threads />
+      </SelectionDiscussionProvider>
+    </MainChatCommentsContext.Provider>
   );
+  const view = render(chat(null));
+
+  return {
+    ...view,
+    /** Queue the main chat's pending comments, as its composer would. */
+    setMainComments: (main: MainChatComments) => {
+      view.rerender(chat(main));
+    },
+  };
 }
 
 export const settle = () =>

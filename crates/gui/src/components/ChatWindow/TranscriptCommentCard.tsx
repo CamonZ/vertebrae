@@ -32,6 +32,7 @@ interface TranscriptCommentCardProps {
   draft: string;
   onDraftChange: (draft: string) => void;
   onSubmit: () => void;
+  onSendToMain?: (() => void) | undefined;
   onCancel: () => void;
 }
 
@@ -47,6 +48,7 @@ export function TranscriptCommentCard({
   draft,
   onDraftChange,
   onSubmit,
+  onSendToMain,
   onCancel,
 }: TranscriptCommentCardProps) {
   const cardRef = useRef<HTMLDivElement>(null);
@@ -150,29 +152,53 @@ export function TranscriptCommentCard({
           if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey))
             return;
           event.preventDefault();
-          onSubmit();
+
+          if (event.shiftKey && onSendToMain) onSendToMain();
+          else onSubmit();
         }}
         autoFocus
         rows={3}
       />
       <div className="chat-comment-card-footer">
-        <CommentShortcutHint action="add" />
+        {!onSendToMain && <CommentShortcutHint action="add" />}
         <button
           type="button"
           className="chat-comment-button"
+          title="Cancel (esc)"
           onClick={onCancel}
         >
           Cancel
         </button>
+        {onSendToMain && (
+          <button
+            type="button"
+            data-testid="local-chat-send-comment-to-main"
+            className="chat-comment-button"
+            disabled={!draft.trim()}
+            aria-keyshortcuts="Meta+Shift+Enter"
+            onClick={onSendToMain}
+          >
+            Send to main chat
+            <kbd className="chat-comment-kbd" aria-hidden="true">
+              ⇧⌘↵
+            </kbd>
+          </button>
+        )}
         <button
           type="button"
           data-testid="local-chat-save-comment"
           className="chat-comment-button"
           data-primary=""
           disabled={!draft.trim()}
+          aria-keyshortcuts="Meta+Enter"
           onClick={onSubmit}
         >
-          Add to reply
+          {onSendToMain ? "Add" : "Add to reply"}
+          {onSendToMain && (
+            <kbd className="chat-comment-kbd" aria-hidden="true">
+              ⌘↵
+            </kbd>
+          )}
         </button>
       </div>
     </div>

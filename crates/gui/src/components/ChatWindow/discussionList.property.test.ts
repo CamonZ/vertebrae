@@ -164,13 +164,13 @@ const machine: hegel.stateful.StateMachine<Machine> = {
       m.live.splice(index, 1);
       m.drafts.delete(id);
       if (m.activeId === id) m.activeId = null;
-      expect(m.controller.draft(id)).toBe("");
+      expect(m.controller.draft(id).question).toBe("");
     },
     draft: (tc, m) => {
       tc.assume(m.live.length > 0);
       const { id } = tc.draw(gs.sampledFrom(m.live));
       const text = tc.draw(gs.sampledFrom(["", "why?", "and here"]));
-      m.controller.setDraft(id, text);
+      m.controller.setDraft(id, { question: text, comments: [] });
       if (text) m.drafts.set(id, text);
       else m.drafts.delete(id);
     },
@@ -251,7 +251,7 @@ const machine: hegel.stateful.StateMachine<Machine> = {
         expect(state.activeId).toBe(m.activeId);
         expect(revealKey(state.reveal)).toBe(m.reveal);
         for (const { id } of m.live)
-          expect(m.controller.draft(id)).toBe(m.drafts.get(id) ?? "");
+          expect(m.controller.draft(id).question).toBe(m.drafts.get(id) ?? "");
       },
     },
     linksKept: {

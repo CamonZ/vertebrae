@@ -7,7 +7,9 @@ import type { GithubDiscussionContext } from "./workspace/githubReview/githubDis
 import type { SelectedLineRange } from "@pierre/diffs";
 import type {
   DiffCommentHome,
+  DiscussionCommentOrigin,
   PendingDiffComment,
+  PendingTextComment,
 } from "./assistantTextComments";
 import {
   canonicalPath,
@@ -149,6 +151,16 @@ export type ThreadStatus =
   | { kind: "unreadable"; message: string }
   | { kind: "unavailable"; lastKnown: "open" | "outdated" };
 
+export interface DiscussionDraft {
+  question: string;
+  comments: readonly PendingTextComment[];
+}
+
+export const EMPTY_DISCUSSION_DRAFT: DiscussionDraft = {
+  question: "",
+  comments: [],
+};
+
 export function isOutdated({ status }: SelectionThread): boolean {
   return (
     status.kind === "outdated" ||
@@ -164,7 +176,8 @@ export function selectionAttachment(
   anchor: CodeSelection,
   id: string,
   body: string,
-  outdated: boolean
+  outdated: boolean,
+  discussion?: DiscussionCommentOrigin
 ): PendingDiffComment | null {
   const comment: PendingDiffComment | null = anchor.fullFile
     ? {
@@ -186,7 +199,14 @@ export function selectionAttachment(
         body,
         id,
       });
-  return comment && { ...comment, selectionCode: anchor.code, outdated };
+  return (
+    comment && {
+      ...comment,
+      selectionCode: anchor.code,
+      outdated,
+      ...(discussion && { discussion }),
+    }
+  );
 }
 
 /** Whether a selection anchors in the chat's Changes view (its home there). */
@@ -496,7 +516,7 @@ export class SelectionDiscussions {
   private anchors: readonly ThreadAnchor[] = [];
   private revealNonce = 0;
   /** Unsent follow-up questions, kept while a thread is closed. Not published. */
-  private drafts = new Map<string, string>();
+  private drafts = new Map<string, DiscussionDraft>();
   private listeners = new Set<() => void>();
 
   subscribe = (listener: () => void) => {
@@ -642,12 +662,12 @@ export class SelectionDiscussions {
     );
   }
 
-  draft(id: string): string {
-    return this.drafts.get(id) ?? "";
+  draft(id: string): DiscussionDraft {
+    return this.drafts.get(id) ?? EMPTY_DISCUSSION_DRAFT;
   }
 
-  setDraft(id: string, text: string) {
-    if (text) this.drafts.set(id, text);
+  setDraft(id: string, draft: DiscussionDraft) {
+    if (draft.question || draft.comments.length) this.drafts.set(id, draft);
     else this.drafts.delete(id);
   }
 

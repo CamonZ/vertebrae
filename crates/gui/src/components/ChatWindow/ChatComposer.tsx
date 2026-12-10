@@ -1,12 +1,5 @@
 import { CatalogSaveWarning } from "./CatalogSaveWarning";
-import {
-  useEffect,
-  useRef,
-  useState,
-  type ComponentPropsWithRef,
-  type RefObject,
-} from "react";
-import { createPortal } from "react-dom";
+import { useEffect, useRef, useState, type RefObject } from "react";
 import { ChatInput } from "../ChatInput";
 import { ContextRing } from "./ContextRing";
 import type {
@@ -16,69 +9,14 @@ import type {
 } from "../../bindings";
 import type { ChatSession } from "../../stores/chatStore";
 import {
-  codeCommentHeading,
-  diffCommentHomeLabel,
-  diffCommentLocation,
   formatTextCommentsForReply,
-  lineRangeSuffix,
-  replyHunk,
-  type PendingCodeComment,
   type PendingComment,
 } from "./assistantTextComments";
-import { CommentShortcutHint } from "./CommentShortcutHint";
-import { useCommentCardAnchor } from "./useCommentCardAnchor";
 import { focusPaneTranscript } from "./chatAreas";
-import {
-  CloseGlyph,
-  CodeGlyph,
-  EditGlyph,
-  QuoteGlyph,
-  TrashGlyph,
-} from "./commentIcons";
-import "./chatComments.css";
+import { PendingCommentChips } from "./PendingCommentChips";
+import { focusPendingComments } from "./pendingComments";
+import { isAttachment, mainChatTranscriptOf } from "./pendingComments";
 
-function CommentCard(props: ComponentPropsWithRef<"div">) {
-  // The mini panel's backdrop filter makes fixed children panel-relative.
-  return createPortal(
-    <div
-      {...props}
-      className="chat-comment-card chat-comment-card-fixed chat-comment-card-chip"
-      data-focus-halo="surface"
-      data-owns-escape=""
-    />,
-    document.body
-  );
-}
-
-/** What Send to main chat attached; its own text is optional. */
-function isAttachment(comment: PendingComment): boolean {
-  return (
-    comment.kind === "github_thread" ||
-    (comment.kind === "diff" && comment.selectionCode !== undefined)
-  );
-}
-
-/** The in-diff bubble of a diff comment, when the diff is on screen. */
-function diffBubbleFor(
-  chips: HTMLElement | null,
-  comment: PendingComment
-): HTMLElement | null {
-  if (comment.kind !== "diff") return null;
-  const workspace = chips?.closest(".chat-with-changes");
-  return (
-    Array.from(
-      workspace?.querySelectorAll<HTMLElement>("[data-diff-comment-id]") ?? []
-    ).find((element) => element.dataset.diffCommentId === comment.id) ?? null
-  );
-}
-
-/** `file.ts:12-14` for a chip; the full path is in the popover. */
-function chipDiffLabel(comment: PendingCodeComment): string {
-  const name = comment.path.split("/").pop() || comment.path;
-  const label = `${name}${lineRangeSuffix(comment)}`;
-  if (comment.kind !== "github_thread") return label;
-  return `${label} · ${comment.discussionId ? "thread + discussion" : "thread"}`;
-}
 import {
   LOCAL_CHAT_HARNESS_UNAVAILABLE_MESSAGE,
   LOCAL_CHAT_UNAVAILABLE_MESSAGE,
@@ -267,16 +205,6 @@ export function ChatComposer({
   onPermissionModeChange,
   modelSettingsHandle,
 }: ChatComposerProps) {
-  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
-  const [pinnedCommentId, setPinnedCommentId] = useState<string | null>(null);
-  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
-  const [editingCommentBody, setEditingCommentBody] = useState("");
-  const [chipFocusIndex, setChipFocusIndex] = useState<number | null>(null);
-  const [keyboardChipId, setKeyboardChipId] = useState<string | null>(null);
-  const chipRefs = useRef<(HTMLButtonElement | null)[]>([]);
-  const pointerFocusRef = useRef(false);
-  const commentsAccessoryRef = useRef<HTMLDivElement | null>(null);
-  const commentCardRef = useRef<HTMLDivElement>(null);
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const modelSettingsRef = useRef<HTMLDivElement | null>(null);
   const modelSettingsTriggerRef = useRef<HTMLButtonElement | null>(null);
@@ -313,44 +241,6 @@ export function ChatComposer({
       )
       ?.focus();
   }, [modelSettingsOpen]);
-  useEffect(() => {
-    if (!openCommentRequest) return;
-    setPinnedCommentId(openCommentRequest.id);
-    setActiveCommentId(openCommentRequest.id);
-  }, [openCommentRequest]);
-  useEffect(() => {
-    if (
-      pinnedCommentId &&
-      !pendingComments.some((comment) => comment.id === pinnedCommentId)
-    ) {
-      setPinnedCommentId(null);
-      setActiveCommentId(null);
-      setEditingCommentId(null);
-    }
-  }, [pendingComments, pinnedCommentId]);
-  useEffect(() => {
-    if (
-      !pinnedCommentId ||
-      !pendingComments.some((comment) => comment.id === pinnedCommentId)
-    ) {
-      return;
-    }
-
-    const dismissPinnedComment = (event: PointerEvent) => {
-      const target = event.target;
-      if (
-        target instanceof Node &&
-        !commentsAccessoryRef.current?.contains(target) &&
-        !commentCardRef.current?.contains(target)
-      ) {
-        setPinnedCommentId(null);
-        setActiveCommentId(null);
-      }
-    };
-    document.addEventListener("pointerdown", dismissPinnedComment);
-    return () =>
-      document.removeEventListener("pointerdown", dismissPinnedComment);
-  }, [pendingComments, pinnedCommentId]);
   const availableReasoningEfforts =
     reasoningEfforts ?? visibleHarness?.reasoning_efforts ?? [];
   const availablePermissionModes = permissionModeOptions(
@@ -450,437 +340,23 @@ export function ChatComposer({
     if (canSendMessage) onSend(message);
     else onStartSession(message);
   };
-  const shownCommentId = pinnedCommentId ?? activeCommentId;
-  useCommentCardAnchor(
-    commentCardRef,
-    commentsAccessoryRef,
-    pendingComments.find((comment) => comment.id === shownCommentId)
-  );
-  useEffect(() => {
-    onActiveCommentChange?.(shownCommentId);
-  }, [shownCommentId, onActiveCommentChange]);
-  const closeCommentPopover = () => {
-    setPinnedCommentId(null);
-    setActiveCommentId(null);
-    setEditingCommentId(null);
-  };
-  const saveEditedComment = (comment: PendingComment) => {
-    const body = editingCommentBody.trim();
-    if (!body && !isAttachment(comment)) return;
-    onUpdateComment?.(comment.id, body);
-    setEditingCommentId(null);
-  };
-
-  // Keyboard navigation: the chip row is one Tab stop (roving tabindex);
-  // ⌘⌥↑ from the input enters it, since plain ↑/↓ belong to message history;
-  // ⌘⌥↑ again goes on to the transcript.
-  const rovingIndex = Math.min(
-    chipFocusIndex ?? pendingComments.length - 1,
-    pendingComments.length - 1
-  );
-  // A new set of comments starts from the last chip again.
-  if (!pendingComments.length && chipFocusIndex !== null)
-    setChipFocusIndex(null);
-  const focusChip = (index: number) => {
-    const target = Math.max(0, Math.min(index, pendingComments.length - 1));
-    setChipFocusIndex(target);
-    chipRefs.current[target]?.focus();
-  };
-  const leaveChips = () => {
-    closeCommentPopover();
-    inputRef.current?.focus();
-  };
-  const startEditing = (comment: PendingComment) => {
-    // The diff shows this comment's own bubble; edit there, not in a
-    // second floating editor.
-    const bubble = diffBubbleFor(commentsAccessoryRef.current, comment);
-    const edit = bubble?.querySelector<HTMLButtonElement>(
-      'button[aria-label="Edit diff comment"]'
-    );
-    if (edit) {
-      setActiveCommentId(comment.id);
-      edit.click();
-      return;
-    }
-    setPinnedCommentId(comment.id);
-    setActiveCommentId(comment.id);
-    setEditingCommentId(comment.id);
-    setEditingCommentBody(comment.body);
-  };
-  const stopEditing = (index: number) => {
-    setEditingCommentId(null);
-    // The editor unmounts; keep the keyboard user on the chip they edited.
-    requestAnimationFrame(() => chipRefs.current[index]?.focus());
-  };
-  const removeFromKeyboard = (index: number) => {
-    onRemoveComment?.(pendingComments[index].id);
-    closeCommentPopover();
-    if (pendingComments.length === 1) {
-      inputRef.current?.focus();
-      return;
-    }
-    // After removal the following chip takes this index.
-    const next = Math.min(index, pendingComments.length - 2);
-    setChipFocusIndex(next);
-    requestAnimationFrame(() => chipRefs.current[next]?.focus());
-  };
-  const handleChipKeyDown = (
-    event: React.KeyboardEvent<HTMLButtonElement>,
-    comment: PendingComment,
-    index: number
-  ) => {
-    const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
-    switch (event.key) {
-      case "ArrowLeft":
-        if (!plain) return;
-        focusChip(index - 1);
-        break;
-      case "ArrowRight":
-        if (!plain) return;
-        focusChip(index + 1);
-        break;
-      case "Home":
-        focusChip(0);
-        break;
-      case "End":
-        focusChip(pendingComments.length - 1);
-        break;
-      case "Enter":
-      case "e":
-      case "E":
-        if (!plain) return;
-        startEditing(comment);
-        break;
-      case "Backspace":
-      case "Delete":
-        removeFromKeyboard(index);
-        break;
-      case "Escape":
-        closeCommentPopover();
-        break;
-      case "ArrowDown":
-        if (!(event.metaKey && event.altKey)) return;
-        leaveChips();
-        break;
-      case "ArrowUp":
-        if (!(event.metaKey && event.altKey)) return;
-        if (!focusPaneTranscript(event.currentTarget)) return;
-        closeCommentPopover();
-        break;
-      default:
-        return;
-    }
-    event.preventDefault();
-    event.stopPropagation();
-  };
 
   const commentsAccessory = pendingComments.length ? (
-    <div
-      ref={commentsAccessoryRef}
-      className="chat-comment-chips"
-      data-owns-escape=""
-      data-testid="local-chat-pending-comments"
-      aria-label={`${pendingComments.length} comments queued for your reply`}
-    >
-      {pendingComments.map((comment, index) => {
-        const commentNumber = index + 1;
-        const isPinned = pinnedCommentId === comment.id;
-        const isActive = pinnedCommentId
-          ? isPinned
-          : activeCommentId === comment.id;
-        const isEditing = editingCommentId === comment.id;
-        const popoverId = `local-chat-comment-details-${comment.id}`;
-        // A diff comment whose bubble is on screen is highlighted there (it
-        // follows the active chip) instead of a floating duplicate card.
-        const showCard =
-          isActive &&
-          (isEditing || !diffBubbleFor(commentsAccessoryRef.current, comment));
-        const chipText =
-          comment.kind !== "text"
-            ? `${codeCommentHeading(comment)}${
-                comment.kind === "github_thread" && comment.discussionId
-                  ? " · thread + private discussion"
-                  : ""
-              }${comment.body.trim() ? `: ${comment.body.trim()}` : ""}`
-            : `“${comment.quote.replace(/\s+/g, " ").trim()}”${
-                comment.body.trim() ? `: ${comment.body.trim()}` : ""
-              }`;
-
-        return (
-          <div
-            key={comment.id}
-            className="chat-comment-chip-wrap"
-            data-testid="local-chat-pending-comment"
-            onMouseEnter={() => setActiveCommentId(comment.id)}
-            onMouseLeave={(event) => {
-              if (
-                !isPinned &&
-                !event.currentTarget.contains(document.activeElement)
-              ) {
-                setActiveCommentId((current) =>
-                  current === comment.id ? null : current
-                );
-              }
-            }}
-            onFocusCapture={() => {
-              setActiveCommentId(comment.id);
-              if (pinnedCommentId && pinnedCommentId !== comment.id) {
-                setPinnedCommentId(null);
-              }
-            }}
-            onBlurCapture={(event) => {
-              const nextTarget = event.relatedTarget;
-              if (
-                !isPinned &&
-                (!(nextTarget instanceof Node) ||
-                  !event.currentTarget.contains(nextTarget))
-              ) {
-                if (!event.currentTarget.matches(":hover")) {
-                  setActiveCommentId((current) =>
-                    current === comment.id ? null : current
-                  );
-                }
-              }
-            }}
-          >
-            <button
-              type="button"
-              ref={(element) => {
-                chipRefs.current[index] = element;
-              }}
-              tabIndex={index === rovingIndex ? 0 : -1}
-              onKeyDown={(event) => handleChipKeyDown(event, comment, index)}
-              onPointerDown={() => {
-                pointerFocusRef.current = true;
-              }}
-              onFocus={() => {
-                setChipFocusIndex(index);
-                // Key hints are for keyboard focus only. After a click the
-                // hint would vanish on the next press elsewhere in the card,
-                // shifting the card under the pointer mid-click.
-                if (!pointerFocusRef.current) setKeyboardChipId(comment.id);
-                pointerFocusRef.current = false;
-              }}
-              onBlur={() =>
-                setKeyboardChipId((current) =>
-                  current === comment.id ? null : current
-                )
-              }
-              className="chat-comment-chip"
-              data-testid={`local-chat-comment-icon-${commentNumber}`}
-              aria-label={`Comment ${commentNumber} details`}
-              aria-controls={showCard ? popoverId : undefined}
-              aria-expanded={showCard}
-              aria-pressed={isPinned}
-              title={chipText}
-              onClick={() => {
-                if (isPinned) {
-                  closeCommentPopover();
-                } else {
-                  setPinnedCommentId(comment.id);
-                  setActiveCommentId(comment.id);
-                  onNavigateComment?.(comment.id);
-                }
-              }}
-            >
-              <span className="chat-comment-chip-icon" aria-hidden="true">
-                {comment.kind !== "text" ? <CodeGlyph /> : <QuoteGlyph />}
-              </span>
-              {comment.kind !== "text" ? (
-                <span className="chat-comment-chip-label">
-                  {comment.kind === "diff" &&
-                    comment.selectionCode !== undefined && (
-                      <span className="selection-chip-label sr-only">
-                        {diffCommentLocation(comment)}
-                      </span>
-                    )}
-                  <span className="mono">{chipDiffLabel(comment)}</span>
-                </span>
-              ) : (
-                <span className="chat-comment-chip-label">
-                  “{comment.quote.replace(/\s+/g, " ").trim()}”
-                </span>
-              )}
-            </button>
-            <button
-              type="button"
-              tabIndex={-1}
-              className="chat-comment-chip-remove"
-              aria-label={`Remove comment ${commentNumber} from reply`}
-              title={`Remove comment ${commentNumber} from reply`}
-              onClick={() => {
-                onRemoveComment?.(comment.id);
-                closeCommentPopover();
-                setChipFocusIndex(
-                  Math.max(0, Math.min(index, pendingComments.length - 2))
-                );
-              }}
-            >
-              <CloseGlyph />
-            </button>
-            {showCard ? (
-              <CommentCard
-                ref={commentCardRef}
-                id={popoverId}
-                role="group"
-                aria-label={`Comment ${commentNumber} details`}
-                data-testid="local-chat-comment-popover"
-                onKeyDown={(event) => {
-                  if (event.key === "Escape") closeCommentPopover();
-                }}
-              >
-                <div className="chat-comment-card-header">
-                  <span className="chat-comment-card-title">
-                    {comment.kind === "github_thread" ? (
-                      codeCommentHeading(comment)
-                    ) : comment.kind === "diff" ? (
-                      <>
-                        {diffCommentHomeLabel(comment)} ·{" "}
-                        <span className="mono">
-                          {diffCommentLocation(comment)}
-                        </span>{" "}
-                        ({comment.side}){comment.outdated ? " · outdated" : ""}
-                      </>
-                    ) : (
-                      "Selected text"
-                    )}
-                  </span>
-                  {!isEditing ? (
-                    <>
-                      <button
-                        type="button"
-                        aria-label={`Edit comment ${commentNumber}`}
-                        title={`Edit comment ${commentNumber}`}
-                        className="chat-comment-icon-button"
-                        onClick={() => startEditing(comment)}
-                      >
-                        <EditGlyph />
-                      </button>
-                      <button
-                        type="button"
-                        aria-label={`Remove comment ${commentNumber}`}
-                        title={`Remove comment ${commentNumber}`}
-                        className="chat-comment-icon-button"
-                        data-tone="danger"
-                        onClick={() => {
-                          onRemoveComment?.(comment.id);
-                          closeCommentPopover();
-                        }}
-                      >
-                        <TrashGlyph />
-                      </button>
-                    </>
-                  ) : null}
-                </div>
-                {comment.kind === "github_thread" &&
-                !comment.code ? null : comment.kind !== "text" ? (
-                  <pre
-                    className="chat-comment-quote chat-comment-quote-code"
-                    data-testid="local-chat-comment-hunk"
-                  >
-                    {comment.kind === "diff"
-                      ? replyHunk(comment)
-                      : comment.code}
-                  </pre>
-                ) : (
-                  <blockquote className="chat-comment-quote">
-                    {comment.contextBefore ? (
-                      <span>{comment.contextBefore}</span>
-                    ) : null}
-                    <mark>{comment.quote}</mark>
-                    {comment.contextAfter ? (
-                      <span>{comment.contextAfter}</span>
-                    ) : null}
-                  </blockquote>
-                )}
-                {isEditing ? (
-                  <>
-                    <textarea
-                      aria-label={`Edit comment ${commentNumber}`}
-                      data-testid="local-chat-comment-editor"
-                      className="chat-comment-textarea"
-                      value={editingCommentBody}
-                      autoFocus
-                      // Continue the existing text rather than prepend to it.
-                      onFocus={(event) => {
-                        const end = event.currentTarget.value.length;
-                        event.currentTarget.setSelectionRange(end, end);
-                      }}
-                      onChange={(event) =>
-                        setEditingCommentBody(event.target.value)
-                      }
-                      onKeyDown={(event) => {
-                        if (event.key === "Escape") {
-                          event.preventDefault();
-                          event.stopPropagation();
-                          stopEditing(index);
-                        } else if (
-                          event.key === "Enter" &&
-                          (event.metaKey || event.ctrlKey)
-                        ) {
-                          event.preventDefault();
-                          saveEditedComment(comment);
-                        }
-                      }}
-                      rows={3}
-                    />
-                    <div className="chat-comment-card-footer">
-                      <CommentShortcutHint action="save" />
-                      <button
-                        type="button"
-                        className="chat-comment-button"
-                        aria-label={`Cancel editing comment ${commentNumber}`}
-                        title={`Cancel editing comment ${commentNumber}`}
-                        onClick={() => stopEditing(index)}
-                      >
-                        Cancel
-                      </button>
-                      <button
-                        type="button"
-                        className="chat-comment-button"
-                        data-primary=""
-                        aria-label={`Save comment ${commentNumber}`}
-                        title={`Save comment ${commentNumber}`}
-                        data-testid="local-chat-save-edited-comment"
-                        disabled={
-                          !editingCommentBody.trim() && !isAttachment(comment)
-                        }
-                        onClick={() => saveEditedComment(comment)}
-                      >
-                        Save
-                      </button>
-                    </div>
-                  </>
-                ) : (
-                  <p
-                    className="chat-comment-body"
-                    data-testid="local-chat-comment-body"
-                    data-empty={comment.body.trim() ? undefined : ""}
-                  >
-                    {comment.body.trim()
-                      ? comment.body
-                      : "No comment — attached as context"}
-                  </p>
-                )}
-                {keyboardChipId === comment.id && !isEditing ? (
-                  <div
-                    className="chat-comment-card-footer"
-                    data-testid="local-chat-comment-keys"
-                  >
-                    <span className="chat-comment-hint" aria-hidden="true">
-                      <kbd className="chat-comment-kbd">←→</kbd> move ·
-                      <kbd className="chat-comment-kbd">↵</kbd> edit ·
-                      <kbd className="chat-comment-kbd">⌫</kbd> remove ·
-                      <kbd className="chat-comment-kbd">esc</kbd> close
-                    </span>
-                  </div>
-                ) : null}
-              </CommentCard>
-            ) : null}
-          </div>
-        );
-      })}
-    </div>
+    <PendingCommentChips
+      pendingComments={pendingComments}
+      destination="reply"
+      testId="local-chat-pending-comments"
+      onUpdateComment={onUpdateComment}
+      onRemoveComment={onRemoveComment}
+      onNavigateComment={onNavigateComment}
+      onActiveCommentChange={onActiveCommentChange}
+      openCommentRequest={openCommentRequest}
+      transcriptOf={mainChatTranscriptOf}
+      onLeaveUp={focusPaneTranscript}
+      onLeaveDown={() => {
+        inputRef.current?.focus();
+      }}
+    />
   ) : null;
 
   return (
@@ -896,8 +372,11 @@ export function ChatComposer({
         )
           return;
         // ⌘⌥↑ climbs the pane: comments, then the transcript.
-        if (pendingComments.length) focusChip(rovingIndex);
-        else if (!focusPaneTranscript(inputRef.current)) return;
+        if (
+          !focusPendingComments(event.currentTarget) &&
+          !focusPaneTranscript(inputRef.current)
+        )
+          return;
         event.preventDefault();
       }}
     >

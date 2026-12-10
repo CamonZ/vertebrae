@@ -11,7 +11,7 @@ import {
   type PendingGithubThreadComment,
   type PendingTextComment,
 } from "./assistantTextComments";
-import { parseSentComments } from "./sentCommentSet";
+import { parseSentComments, type SentComment } from "./sentCommentSet";
 
 /*
  * The user turn reads its comment cards back out of the exact text the
@@ -95,6 +95,36 @@ function drawDiff(tc: TestCase, id: string): PendingDiffComment {
   };
 }
 
+function drawDiscussion(tc: TestCase, id: string): PendingDiffComment {
+  return {
+    ...drawDiff(tc, id),
+    selectionCode: "code",
+    discussion: {
+      id: `discussion-${id}`,
+      responseId: `reply-${id}`,
+      itemId: null,
+      quote: drawWords(tc, 12).trim(),
+      contextBefore: "",
+      contextAfter: "",
+    },
+  };
+}
+
+function expectedBody(comment: PendingComment): string {
+  const body = comment.body.trim();
+  if (comment.kind !== "diff" || !comment.discussion) return body;
+
+  const quote = comment.discussion.quote
+    .split("\n")
+    .map((line) => (line ? `> ${line}` : ">"));
+
+  return [
+    `From discussion ${comment.discussion.id}:`,
+    ...quote,
+    ...(body ? ["", body] : []),
+  ].join("\n");
+}
+
 /** A GitHub thread and its private discussion, as Send to main chat attaches it. */
 function drawGithub(tc: TestCase, id: string): PendingGithubThreadComment {
   const start = tc.draw(gs.integers({ minValue: 1, maxValue: 400 }));
@@ -148,6 +178,54 @@ function drawGithub(tc: TestCase, id: string): PendingGithubThreadComment {
   };
 }
 
+function expectGithubThread(
+  sent: SentComment,
+  comment: PendingGithubThreadComment
+) {
+  // Read back as a code comment: its heading, code and the thread,
+  // discussion and note as the text, in that order.
+  expect(sent).toMatchObject({
+    kind: "diff",
+    home:
+      comment.author === null
+        ? "GitHub thread"
+        : `GitHub thread from ${comment.author}`,
+    path: comment.path,
+    startLine: comment.startLine,
+    endLine: comment.endLine,
+    side: comment.side,
+    outdated: false,
+    hunk: comment.code,
+  });
+  const parts = [
+    ...comment.comments.map(({ author }) => `**${author}:**`),
+    ...comment.turns.map(({ role }) =>
+      role === "user" ? "**You:**" : "**Assistant:**"
+    ),
+    comment.body.trim(),
+  ];
+  let from = 0;
+  for (const part of parts) {
+    const at = sent.body.indexOf(part, from);
+    expect(at).toBeGreaterThanOrEqual(0);
+    from = at + part.length;
+  }
+  if (comment.body.trim())
+    expect(sent.body.endsWith(comment.body.trim())).toBe(true);
+}
+
+const KINDS = ["text", "diff", "discussion", "github_thread"] as const;
+
+const DRAW: Record<
+  (typeof KINDS)[number],
+  (tc: TestCase, id: string) => PendingComment
+> = {
+  text: drawText,
+  diff: drawDiff,
+  discussion: drawDiscussion,
+  github_thread: drawGithub,
+};
+
 describe("sent comment set", () => {
   test("parses every formatted message back into its comments", () =>
     hegel.test(
@@ -156,14 +234,9 @@ describe("sent comment set", () => {
         const comments: PendingComment[] = Array.from(
           { length: count },
           (_, index) => {
-            const kind = tc.draw(
-              gs.sampledFrom(["text", "diff", "github_thread"] as const)
-            );
-            return kind === "text"
-              ? drawText(tc, `c${index}`)
-              : kind === "diff"
-                ? drawDiff(tc, `c${index}`)
-                : drawGithub(tc, `c${index}`);
+            const kind = tc.draw(gs.sampledFrom(KINDS));
+
+            return DRAW[kind](tc, `c${String(index)}`);
           }
         );
         for (const comment of comments)
@@ -178,43 +251,15 @@ describe("sent comment set", () => {
         expect(set!.comments).toHaveLength(comments.length);
 
         set!.comments.forEach((sent, index) => {
-          const comment = comments[index];
+          const comment = comments.at(index);
+          if (!comment) throw new Error("Read back more comments than sent.");
           expect(sent.number).toBe(index + 1);
           if (comment.kind === "github_thread") {
-            // Read back as a code comment: its heading, code and the thread,
-            // discussion and note as the text, in that order.
-            expect(sent).toMatchObject({
-              kind: "diff",
-              home:
-                comment.author === null
-                  ? "GitHub thread"
-                  : `GitHub thread from ${comment.author}`,
-              path: comment.path,
-              startLine: comment.startLine,
-              endLine: comment.endLine,
-              side: comment.side,
-              outdated: false,
-              hunk: comment.code,
-            });
-            const parts = [
-              ...comment.comments.map(({ author }) => `**${author}:**`),
-              ...comment.turns.map(({ role }) =>
-                role === "user" ? "**You:**" : "**Assistant:**"
-              ),
-              comment.body.trim(),
-            ];
-            let from = 0;
-            for (const part of parts) {
-              const at = sent.body.indexOf(part, from);
-              expect(at).toBeGreaterThanOrEqual(0);
-              from = at + part.length;
-            }
-            if (comment.body.trim())
-              expect(sent.body.endsWith(comment.body.trim())).toBe(true);
+            expectGithubThread(sent, comment);
             return;
           }
           expect(sent.kind).toBe(comment.kind);
-          expect(sent.body).toBe(comment.body.trim());
+          expect(sent.body).toBe(expectedBody(comment));
           if (comment.kind === "diff" && sent.kind === "diff") {
             expect(sent).toMatchObject({
               path: comment.path,
@@ -224,6 +269,7 @@ describe("sent comment set", () => {
               outdated: comment.outdated,
               hunk: replyHunk(comment),
             });
+            if (comment.discussion) expect(sent.home).toBe("Discussion");
           } else if (comment.kind === "text" && sent.kind === "text") {
             expect(strip(sent.selection)).toBe(strip(comment.quote));
             expect(

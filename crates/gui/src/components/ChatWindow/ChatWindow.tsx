@@ -92,7 +92,12 @@ import {
   usePendingComments,
   usePendingCommentsStore,
 } from "../../stores/pendingCommentsStore";
+import {
+  MainChatCommentsContext,
+  type MainChatComments,
+} from "./mainChatComments";
 import type {
+  DiscussionCommentOrigin,
   PendingComment,
   PendingDiffComment,
   PendingGithubThreadComment,
@@ -305,9 +310,16 @@ export function ChatWindow({
   const toolAnnotations = useChatStore(
     (state) => state.sessions[sessionId]?.toolAnnotations
   );
-  const hasDiffComments = pendingComments.some(
-    (comment) => comment.kind === "diff"
+  // A comment from a discussion shows on the reply it quotes, not in the diff.
+  const diffComments = useMemo(
+    () =>
+      pendingComments.filter(
+        (comment): comment is PendingDiffComment =>
+          comment.kind === "diff" && !comment.discussion
+      ),
+    [pendingComments]
   );
+  const hasDiffComments = diffComments.length > 0;
   const toolChainTask = useMemo<Extract<
     BackgroundTask,
     { kind: "tool_chain" }
@@ -325,8 +337,8 @@ export function ChatWindow({
   const worktreeSnapshot =
     worktreeState?.sessionId === scopeId ? worktreeState.snapshot : null;
   const placements = useMemo(
-    () => computePlacements(pendingComments, toolChain, worktreeSnapshot),
-    [pendingComments, toolChain, worktreeSnapshot]
+    () => computePlacements(diffComments, toolChain, worktreeSnapshot),
+    [diffComments, toolChain, worktreeSnapshot]
   );
   const focus = focusState?.sessionId === sessionId ? focusState.focus : null;
   const activeCommentId =
@@ -350,6 +362,15 @@ export function ChatWindow({
       setOpenCommentRequest({ sessionId, id, nonce: nextFocusNonce++ }),
     [sessionId]
   );
+  const mainChatComments = useMemo<MainChatComments>(
+    () => ({
+      comments: pendingComments,
+      activeId: activeCommentId,
+      numbers: commentNumbers,
+      open: handleOpenComment,
+    }),
+    [pendingComments, activeCommentId, commentNumbers, handleOpenComment]
+  );
   const textComments = useMemo(
     () =>
       pendingComments.filter(
@@ -359,9 +380,7 @@ export function ChatWindow({
   );
   const diffReview = useMemo<DiffReviewValue>(
     () => ({
-      comments: pendingComments.filter(
-        (comment): comment is PendingDiffComment => comment.kind === "diff"
-      ),
+      comments: diffComments,
       placements,
       chain: toolChain,
       worktree: worktreeSnapshot,
@@ -372,7 +391,7 @@ export function ChatWindow({
       removeComment: handleRemoveComment,
     }),
     [
-      pendingComments,
+      diffComments,
       placements,
       toolChain,
       worktreeSnapshot,
@@ -528,20 +547,28 @@ export function ChatWindow({
     ownWorktreePath,
   ]);
   const discussions = useChatDiscussions(discussionKey);
-  const attachSelection = (
+  const stageSelection = (
     anchor: CodeSelection,
-    outdated = false,
-    body = ""
+    outdated: boolean,
+    body: string,
+    discussion?: DiscussionCommentOrigin
   ) => {
     const attachment = selectionAttachment(
       anchor,
       `local-comment-${nextPendingCommentId++}`,
       body,
-      outdated
+      outdated,
+      discussion
     );
     if (attachment)
       updatePendingComments((comments) => [...comments, attachment]);
-
+  };
+  const attachSelection = (
+    anchor: CodeSelection,
+    outdated = false,
+    body = ""
+  ) => {
+    stageSelection(anchor, outdated, body);
     inputRef.current?.focus();
   };
   // Sending a GitHub thread (alone, or with one of its discussions) again
@@ -574,10 +601,13 @@ export function ChatWindow({
         return;
       }
       if (comment?.kind !== "diff") return;
-      setFocusState({
-        sessionId,
-        focus: { commentId: id, nonce: nextFocusNonce++ },
-      });
+      if (comment.discussion)
+        discussions.controller.reopen(comment.discussion.id);
+      else
+        setFocusState({
+          sessionId,
+          focus: { commentId: id, nonce: nextFocusNonce++ },
+        });
       if (comment.home.kind === "worktree") {
         if (!ownWorktreePath) return;
         setSourceRequest(null);
@@ -960,16 +990,13 @@ export function ChatWindow({
           {gate && gateStatus && (
             <GateChatStatusBar stepName={gate.step_name} status={gateStatus} />
           )}
-          {gate &&
-            gateStatus &&
-            gateDraft &&
-            gateFields.length > 0 && (
-              <GateDraftProgress
-                fields={gateFields}
-                draft={gateDraft}
-                attempt={gateStatus.attempt}
-              />
-            )}
+          {gate && gateStatus && gateDraft && gateFields.length > 0 && (
+            <GateDraftProgress
+              fields={gateFields}
+              draft={gateDraft}
+              attempt={gateStatus.attempt}
+            />
+          )}
           {preparedChain.error && (
             <div role="alert">
               Diff comments could not be prepared: {preparedChain.error}{" "}
@@ -1091,30 +1118,35 @@ export function ChatWindow({
       value={evidenceCheckout ? openSource : undefined}
     >
       <DiffReviewContext.Provider value={diffReview}>
-        <GithubWritesContext.Provider value={githubWrites}>
-          <SelectionDiscussionProvider
-            key={discussionKey}
-            controller={discussions.controller}
-            worktreePath={ownWorktreePath ?? worktreePath ?? ""}
-            parentChatId={sessionId}
-            projectPath={chat.session.projectPath}
-            harness={chat.session.harness}
-            providerId={chat.session.providerId ?? undefined}
-            modelId={chat.session.selectedModelId}
-            reasoningEffort={chat.session.selectedReasoningEffort}
-            speedTier={chat.session.selectedSpeedTier}
-            personality={chat.session.selectedPersonality}
-            snapshot={worktreeSnapshot}
-            onOpen={() => side.select("changes")}
-            onAttach={attachSelection}
-            onAttachGithub={attachGithubThread}
-            githubThreads={worktreePr.reviewThreads.data?.threads}
-          >
-            <FileReferenceNavigationContext.Provider value={openFileReference}>
-              {content}
-            </FileReferenceNavigationContext.Provider>
-          </SelectionDiscussionProvider>
-        </GithubWritesContext.Provider>
+        <MainChatCommentsContext.Provider value={mainChatComments}>
+          <GithubWritesContext.Provider value={githubWrites}>
+            <SelectionDiscussionProvider
+              key={discussionKey}
+              controller={discussions.controller}
+              worktreePath={ownWorktreePath ?? worktreePath ?? ""}
+              parentChatId={sessionId}
+              projectPath={chat.session.projectPath}
+              harness={chat.session.harness}
+              providerId={chat.session.providerId ?? undefined}
+              modelId={chat.session.selectedModelId}
+              reasoningEffort={chat.session.selectedReasoningEffort}
+              speedTier={chat.session.selectedSpeedTier}
+              personality={chat.session.selectedPersonality}
+              snapshot={worktreeSnapshot}
+              onOpen={() => side.select("changes")}
+              onAttach={attachSelection}
+              onAttachComment={stageSelection}
+              onAttachGithub={attachGithubThread}
+              githubThreads={worktreePr.reviewThreads.data?.threads}
+            >
+              <FileReferenceNavigationContext.Provider
+                value={openFileReference}
+              >
+                {content}
+              </FileReferenceNavigationContext.Provider>
+            </SelectionDiscussionProvider>
+          </GithubWritesContext.Provider>
+        </MainChatCommentsContext.Provider>
       </DiffReviewContext.Provider>
     </EvidenceNavigationContext.Provider>
   );

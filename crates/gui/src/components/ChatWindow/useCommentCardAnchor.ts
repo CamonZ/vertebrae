@@ -1,5 +1,5 @@
 import { useLayoutEffect, type RefObject } from "react";
-import type { PendingComment } from "./assistantTextComments";
+import { transcriptQuote, type PendingComment } from "./assistantTextComments";
 import { findQuoteRange } from "./commentHighlight";
 
 const GAP = 8;
@@ -17,13 +17,19 @@ function diffQuoteLine(comment: HTMLElement): HTMLElement | null {
 export function useCommentCardAnchor(
   cardRef: RefObject<HTMLDivElement | null>,
   chipsRef: RefObject<HTMLDivElement | null>,
-  comment: PendingComment | undefined
+  comment: PendingComment | undefined,
+  transcriptOf: (
+    chips: HTMLElement,
+    comment: PendingComment
+  ) => HTMLElement | null
 ) {
   useLayoutEffect(() => {
     const card = cardRef.current;
     const chips = chipsRef.current;
     if (!card || !chips || !comment) return;
-    const workspace = chips.closest(".chat-with-changes");
+    const workspace =
+      chips.closest(".chat-with-changes") ?? transcriptOf(chips, comment);
+    const quoted = transcriptQuote(comment);
 
     let surface: HTMLElement | null = null;
     let pane: Element | null = null;
@@ -40,7 +46,7 @@ export function useCommentCardAnchor(
     };
     const position = () => {
       if (!surface || !pane) return placeAboveChips();
-      const diffLine = comment.kind === "diff" ? diffQuoteLine(surface) : null;
+      const diffLine = quoted ? null : diffQuoteLine(surface);
       const quoteRects = quote?.getClientRects?.();
       const line = diffLine?.getBoundingClientRect() ?? quoteRects?.[0];
       if (!line?.height) return placeAboveChips();
@@ -55,9 +61,9 @@ export function useCommentCardAnchor(
       if (reveal) {
         reveal = false;
         if (line.top < bounds.top || line.bottom > bounds.bottom) {
-          if (comment.kind === "text") {
+          if (quoted) {
             // Center the first line itself, even inside a very long paragraph.
-            surface.scrollTop += line.top - (top + bottom - line.height) / 2;
+            pane.scrollTop += line.top - (top + bottom - line.height) / 2;
           } else {
             diffLine?.scrollIntoView?.({ block: "center" });
           }
@@ -88,29 +94,23 @@ export function useCommentCardAnchor(
         : new ResizeObserver(schedule);
     const resolve = () => {
       if (!workspace) return;
-      const next =
-        comment.kind === "text"
-          ? workspace.querySelector<HTMLElement>("[data-transcript-viewport]")
-          : (Array.from(
-              workspace.querySelectorAll<HTMLElement>("[data-diff-comment-id]")
-            ).find((element) => element.dataset.diffCommentId === comment.id) ??
-            null);
+      const next = quoted
+        ? transcriptOf(chips, comment)
+        : (Array.from(
+            workspace.querySelectorAll<HTMLElement>("[data-diff-comment-id]")
+          ).find((element) => element.dataset.diffCommentId === comment.id) ??
+          null);
       const nextPane =
-        comment.kind === "text"
-          ? next
-          : (next?.closest(
-              ".changes-code-view, .evdiff-scroll, .changes-side-panel, [data-transcript-viewport]"
-            ) ?? null);
+        next?.closest(
+          ".changes-code-view, .evdiff-scroll, .changes-side-panel, [data-transcript-viewport]"
+        ) ?? next;
       if (nextPane !== pane) {
         if (pane) resize?.unobserve(pane);
         pane = nextPane;
         if (pane) resize?.observe(pane);
       }
       surface = next;
-      quote =
-        surface && comment.kind === "text"
-          ? findQuoteRange(surface, comment)
-          : null;
+      quote = surface && quoted ? findQuoteRange(surface, quoted) : null;
       schedule();
     };
     const mutations = new MutationObserver(resolve);
@@ -139,5 +139,5 @@ export function useCommentCardAnchor(
       window.removeEventListener("scroll", schedule, true);
       window.removeEventListener("resize", schedule);
     };
-  }, [cardRef, chipsRef, comment]);
+  }, [cardRef, chipsRef, comment, transcriptOf]);
 }

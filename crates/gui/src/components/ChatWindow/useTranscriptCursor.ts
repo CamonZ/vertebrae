@@ -59,6 +59,23 @@ function prefersReducedMotion(): boolean {
   );
 }
 
+function scrollerOf(viewport: HTMLElement): HTMLElement {
+  for (
+    let element: HTMLElement | null = viewport;
+    element;
+    element = element.parentElement
+  ) {
+    const { overflowY } = getComputedStyle(element);
+    if (
+      element.scrollHeight > element.clientHeight &&
+      (overflowY === "auto" || overflowY === "scroll")
+    )
+      return element;
+  }
+
+  return viewport;
+}
+
 function transcriptSelection(content: HTMLElement): Selection | null {
   const selection = window.getSelection();
   if (
@@ -182,15 +199,16 @@ export function useTranscriptCursor({
     (box: LineBox | null, glide = false) => {
       const viewport = viewportRef.current;
       if (!viewport || !box) return;
-      const origin = viewport.getBoundingClientRect();
-      const margin = Math.min(FOLLOW_MARGIN_PX, viewport.clientHeight / 4);
+      const scroller = scrollerOf(viewport);
+      const origin = scroller.getBoundingClientRect();
+      const margin = Math.min(FOLLOW_MARGIN_PX, scroller.clientHeight / 4);
       let delta = 0;
       if (box.top < origin.top + margin) delta = box.top - origin.top - margin;
-      else if (box.bottom > origin.top + viewport.clientHeight - margin)
-        delta = box.bottom - (origin.top + viewport.clientHeight - margin);
+      else if (box.bottom > origin.top + scroller.clientHeight - margin)
+        delta = box.bottom - (origin.top + scroller.clientHeight - margin);
       if (Math.abs(delta) < 1) return;
-      viewport.scrollTo({
-        top: viewport.scrollTop + delta,
+      scroller.scrollTo({
+        top: scroller.scrollTop + delta,
         behavior: glide && !prefersReducedMotion() ? "smooth" : "auto",
       });
     },
