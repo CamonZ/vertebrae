@@ -1240,7 +1240,7 @@ describe("doStartSession", () => {
     );
   });
 
-  it("starts a discussion read-only and never infers its title", async () => {
+  it("starts a discussion as one and never infers its title", async () => {
     const deps = {
       setBackendSessionId: vi.fn(),
       addMessage: vi.fn(),
@@ -1264,7 +1264,7 @@ describe("doStartSession", () => {
     );
 
     expect(mockedCommands.createLocalChatSession).toHaveBeenCalledWith(
-      expect.objectContaining({ read_only: true })
+      expect.objectContaining({ discussion: true })
     );
     expect(mockedCommands.inferLocalChatSessionTitle).not.toHaveBeenCalled();
   });

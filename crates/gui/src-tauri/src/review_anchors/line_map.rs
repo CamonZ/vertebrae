@@ -38,7 +38,23 @@ impl ReviewLineRange {
 struct Hunk {
     old_start: u32,
     old_lines: u32,
+    new_start: u32,
     new_lines: u32,
+}
+
+impl Hunk {
+    /// The hunk's old and new lines as half-open line spans. An empty span
+    /// sits before the line after the one git reports.
+    fn spans(self) -> ((i64, i64), (i64, i64)) {
+        let span = |start: u32, lines: u32| {
+            let start = i64::from(start) + i64::from(lines == 0);
+            (start, start + i64::from(lines))
+        };
+        (
+            span(self.old_start, self.old_lines),
+            span(self.new_start, self.new_lines),
+        )
+    }
 }
 
 /// The changes from `original` to `current`, computed once to map many
@@ -60,6 +76,7 @@ impl<'a> LineMap<'a> {
                 Ok(Hunk {
                     old_start: hunk.old_start(),
                     old_lines: hunk.old_lines(),
+                    new_start: hunk.new_start(),
                     new_lines: hunk.new_lines(),
                 })
             })
@@ -107,6 +124,45 @@ impl<'a> LineMap<'a> {
                 .map_err(|_| AnchorError::InvalidRange)?,
         };
         Ok((mapped.slice(self.current).ok() == Some(anchored)).then_some(mapped))
+    }
+
+    /// The lines of `current` that `range` became: the range widened over
+    /// every edit that changed, removed or inserted lines within it. `None`
+    /// when the edits removed all of its lines.
+    pub(crate) fn follow(
+        &self,
+        range: ReviewLineRange,
+    ) -> Result<Option<ReviewLineRange>, AnchorError> {
+        range.slice(self.original)?;
+        let (start, end) = (i64::from(range.start_line), i64::from(range.line) + 1);
+        let mut offset = 0;
+        let mut followed: Option<(i64, i64)> = None;
+
+        for hunk in &self.hunks {
+            let ((old_start, old_end), (_, new_end)) = hunk.spans();
+            let inside = if old_start == old_end {
+                start < old_start && old_start < end
+            } else {
+                old_start < end && old_end > start
+            };
+            if inside {
+                let from = followed.map_or(start.min(old_start) + offset, |(from, _)| from);
+                followed = Some((from, end.max(old_end) + new_end - old_end));
+            } else if old_start >= end {
+                break;
+            }
+            offset = new_end - old_end;
+        }
+
+        let (from, to) = followed.unwrap_or((start + offset, end + offset));
+        if to <= from {
+            return Ok(None);
+        }
+        let line = |line: i64| u32::try_from(line).map_err(|_| AnchorError::InvalidRange);
+        Ok(Some(ReviewLineRange {
+            start_line: line(from)?,
+            line: line(to - 1)?,
+        }))
     }
 
     /// The lines of `range` that an edit changed or removed: those that do

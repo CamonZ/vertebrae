@@ -224,6 +224,7 @@ fn create_builder() -> Builder {
             commands::chat_catalog::check_review_anchor_worktree,
             commands::chat_catalog::capture_review_anchor,
             commands::chat_catalog::map_review_threads,
+            commands::chat_catalog::follow_discussion_edit,
             commands::chat_catalog::map_review_selection,
             commands::chat_catalog::read_review_anchor,
             commands::chat_catalog::list_review_threads,

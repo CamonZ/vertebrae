@@ -29,15 +29,9 @@ pub const DEFAULT_CLAUDE_MODELS: &[(&str, &str)] = &[
 
 pub const CLAUDE_REASONING_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
-/// Claude tools a read-only discussion may use: they inspect files under the
+/// Claude tools a read-only run may use: they inspect files under the
 /// working directory and never change state.
 pub const CLAUDE_READ_ONLY_TOOLS: &[&str] = &["Read", "Grep", "Glob"];
-
-/// Whether `tool_name` is exactly one of [`CLAUDE_READ_ONLY_TOOLS`]. Names are
-/// matched verbatim: case or whitespace variants are different tools.
-pub fn is_claude_read_only_tool(tool_name: &str) -> bool {
-    CLAUDE_READ_ONLY_TOOLS.contains(&tool_name)
-}
 
 pub(crate) fn claude_model_supports_fast_mode(model: &str) -> bool {
     matches!(
@@ -378,7 +372,7 @@ impl ClaudeProviderConfig {
         Ok(())
     }
 
-    /// Discussion runtimes expose only [`CLAUDE_READ_ONLY_TOOLS`]: no
+    /// Read-only runtimes expose only [`CLAUDE_READ_ONLY_TOOLS`]: no
     /// mutating built-ins, no MCP servers, plugins, skills, agents or hooks.
     /// Without a permission prompt tool, Claude denies any request that needs
     /// approval, so reads stay inside the working directory.
@@ -768,28 +762,6 @@ mod tests {
             .filter(|pair| pair[0] == flag)
             .map(|pair| pair[1].as_str())
             .collect()
-    }
-
-    #[test]
-    fn read_only_tool_set_is_exactly_read_grep_glob() {
-        assert_eq!(super::CLAUDE_READ_ONLY_TOOLS, ["Read", "Grep", "Glob"]);
-        for tool in ["Read", "Grep", "Glob"] {
-            assert!(super::is_claude_read_only_tool(tool), "{tool}");
-        }
-        for tool in [
-            "Write",
-            "Edit",
-            "MultiEdit",
-            "NotebookEdit",
-            "Bash",
-            "mcp__vtb-gate__permission_prompt",
-            "read",
-            " Read",
-            "Read ",
-            "",
-        ] {
-            assert!(!super::is_claude_read_only_tool(tool), "{tool:?}");
-        }
     }
 
     #[test]

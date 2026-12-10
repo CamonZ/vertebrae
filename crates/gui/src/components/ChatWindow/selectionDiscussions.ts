@@ -63,7 +63,7 @@ export interface SelectionThread {
   /** Whether the agent has been told the context is outdated. */
   outdatedNoted: boolean;
 
-  /** The read-only chat session the conversation runs in, once asked. */
+  /** The chat session the conversation runs in, once asked. */
   sessionId: string | null;
 
   /**
@@ -271,10 +271,15 @@ export function mergeDiscussion(
   previous: SelectionThread | undefined,
   restored: SelectionThread
 ): SelectionThread {
+  const sameCapture =
+    previous?.git.capture.originalBlobId ===
+    restored.git.capture.originalBlobId;
+
   return {
     ...restored,
     sessionId: restored.sessionId ?? previous?.sessionId ?? null,
-    outdatedNoted: restored.outdatedNoted || previous?.outdatedNoted === true,
+    outdatedNoted:
+      restored.outdatedNoted || (sameCapture && previous.outdatedNoted),
   };
 }
 
@@ -400,7 +405,7 @@ export const OUTDATED_CONTEXT_NOTE =
 
 /**
  * The first turn's payload: the anchored selection as JSON (arbitrary code
- * cannot close a fence) and the question. The read-only policy is the
+ * cannot close a fence) and the question. The discussion policy is the
  * session's developer instructions, not part of any turn.
  */
 export function discussionFirstTurn(
@@ -477,7 +482,7 @@ export function discussionTurn(
 /**
  * One controller belongs to one mounted session/worktree provider. It owns
  * the selection and its anchored threads; each thread's conversation is a
- * read-only chat session driven by the local chat lifecycle.
+ * chat session driven by the local chat lifecycle.
  */
 export class SelectionDiscussions {
   private state: DiscussionState = {

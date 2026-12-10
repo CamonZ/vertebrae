@@ -17,7 +17,9 @@ import {
   matchesDiscussion,
   placeWorktreeDiscussions,
   readSavedDiscussion,
+  sameCapture,
   savedLinks,
+  snippetKey,
 } from "./restoreSelectionDiscussions";
 import { reviewLocation, reviewRange, unwrapAnchor } from "./reviewAnchors";
 import {
@@ -32,6 +34,7 @@ import {
   wireLink,
   type DiscussionLink,
   type SelectionDiscussions,
+  type SelectionThread,
 } from "./selectionDiscussions";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
 
@@ -42,6 +45,20 @@ interface Options {
   worktreePath: string;
   report(error: unknown): void;
   reportMapping(error: unknown | null): void;
+}
+
+/** A discussion in a worktree diff, once asked, can edit the lines it is on. */
+function followsOwnEdits(
+  thread: SelectionThread
+): thread is SelectionThread & { sessionId: string } {
+  const { original } = thread.git;
+  return (
+    !!thread.sessionId &&
+    original.home.kind === "worktree" &&
+    !original.fullFile &&
+    original.side === "new" &&
+    thread.status.kind !== "unreadable"
+  );
 }
 
 export function useSelectionDiscussionCatalog({
@@ -78,6 +95,9 @@ export function useSelectionDiscussionCatalog({
     const rows = new SelectionDiscussionCatalogRows();
     const snippets = new Map<string, Promise<string>>();
     const positions = new SelectionDiscussionPositions();
+    const following = new Set<string>();
+    const followAgain = new Set<string>();
+    const followed = new Set<string>();
     const release: (() => void)[] = [];
     const current = () =>
       !disposed && generation === getProjectScopeGeneration();
@@ -85,28 +105,35 @@ export function useSelectionDiscussionCatalog({
       if (current()) report(error);
     };
 
+    function mappingRequest(
+      { id, git }: SelectionThread,
+      next: WorktreeSnapshot | null
+    ): ReviewMappingRequest {
+      return {
+        threadId: id,
+        originalBlobId: git.capture.originalBlobId,
+        range: reviewRange(git.original),
+        location: reviewLocation(git.original, parent, next?.comparison),
+      };
+    }
+
     function map(next: WorktreeSnapshot | null, ids?: ReadonlySet<string>) {
       if (!ids) snapshotVersion++;
       const version = snapshotVersion;
       const byCheckout = new Map<string, ReviewMappingRequest[]>();
-      for (const { id, git, status } of controller.getSnapshot().threads) {
-        const { original } = git;
+      for (const thread of controller.getSnapshot().threads) {
+        const { original } = thread.git;
         if (
           original.home.kind !== "worktree" ||
           original.fullFile?.turn ||
           (!next && !original.fullFile) ||
-          status.kind === "unreadable" ||
-          (ids && !ids.has(id))
+          thread.status.kind === "unreadable" ||
+          (ids && !ids.has(thread.id))
         )
           continue;
         const checkout = original.fullFile?.checkout ?? worktreePath;
         const requests = byCheckout.get(checkout) ?? [];
-        requests.push({
-          threadId: id,
-          originalBlobId: git.capture.originalBlobId,
-          range: reviewRange(original),
-          location: reviewLocation(original, parent, next?.comparison),
-        });
+        requests.push(mappingRequest(thread, next));
         byCheckout.set(checkout, requests);
       }
       if (!byCheckout.size) return;
@@ -126,8 +153,49 @@ export function useSelectionDiscussionCatalog({
           const failed = results.find((result) => result.status === "rejected");
           reportMapping(failed?.reason ?? null);
           for (const { threadId } of live) savePosition(threadId);
+          for (const { threadId, status } of live)
+            if (status === "outdated") followOnce(threadId);
         })
         .catch(reportCurrent);
+    }
+
+    /**
+     * Moves a discussion's anchor onto the lines its own edit left, so the
+     * thread stays on the code it changed. Changes and the edit's record
+     * arrive in either order, so both ask; one request per thread runs,
+     * and an edit recorded meanwhile asks again once it settles.
+     */
+    function follow(id: string) {
+      const thread = controller.thread(id);
+      if (!projectId || !thread || !followsOwnEdits(thread)) return;
+      if (following.has(id)) {
+        followAgain.add(id);
+        return;
+      }
+      following.add(id);
+      void unwrapAnchor(
+        commands.followDiscussionEdit({
+          projectId,
+          worktree: worktreePath,
+          sessionId: thread.sessionId,
+          thread: mappingRequest(thread, snapshot.current),
+        })
+      )
+        .catch(reportCurrent)
+        .finally(() => {
+          following.delete(id);
+          if (followAgain.delete(id) && current()) follow(id);
+        });
+    }
+
+    /** An outdated thread asks once per anchor: its edit may predate this view. */
+    function followOnce(id: string) {
+      const thread = controller.thread(id);
+      if (!thread) return;
+      const key = `${id}:${thread.git.capture.originalBlobId}`;
+      if (followed.has(key)) return;
+      followed.add(key);
+      follow(id);
     }
 
     function savePosition(id: string) {
@@ -231,7 +299,9 @@ export function useSelectionDiscussionCatalog({
           controller.sent(id, session.id, false);
         return;
       }
-      const preservePending = positions.preservesProjection(id);
+      const recaptured = !!previous && !sameCapture(previous, row);
+      if (recaptured) snippets.delete(snippetKey(previous));
+      const preservePending = !recaptured && positions.preservesProjection(id);
       positions.observe(id, row.payload);
       rows.set(row);
       const sessions = Object.values(useChatStore.getState().sessions);
@@ -249,6 +319,7 @@ export function useSelectionDiscussionCatalog({
         latest &&
         latest.status.kind !== "unreadable" &&
         !record.readError &&
+        !recaptured &&
         (preservePending ||
           (previous && samePosition(previous.payload, row.payload)));
       controller.restore([
@@ -257,7 +328,8 @@ export function useSelectionDiscussionCatalog({
           : restored,
       ]);
       return (
-        !record.readError && (!previous || latest?.status.kind === "unreadable")
+        !record.readError &&
+        (!previous || recaptured || latest?.status.kind === "unreadable")
       );
     }
 
@@ -295,9 +367,10 @@ export function useSelectionDiscussionCatalog({
 
     function retire(id: string) {
       if (rows.isDeleted(id)) return;
+      const row = rows.row(id);
+      if (row) snippets.delete(snippetKey(row));
       rows.delete(id);
       positions.remove(id);
-      snippets.delete(id);
       const removed = controller.remove(id);
       const threadBinding = {
         ...binding,
@@ -361,6 +434,22 @@ export function useSelectionDiscussionCatalog({
                 rows.recordEvent(payload.threadId);
                 observe(payload.thread);
               } else retire(payload.threadId);
+            })
+          ),
+          register(
+            events.localChatAnnotationEvent.listen(({ payload }) => {
+              if (
+                !current() ||
+                !listening ||
+                payload.annotation.kind !== "worktree_delta"
+              )
+                return;
+              const thread = controller
+                .getSnapshot()
+                .threads.find(
+                  ({ sessionId }) => sessionId === payload.session_id
+                );
+              if (thread) follow(thread.id);
             })
           ),
           register(

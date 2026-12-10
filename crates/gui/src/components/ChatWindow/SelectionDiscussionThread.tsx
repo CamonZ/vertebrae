@@ -228,7 +228,6 @@ export function MiniThread({
           </svg>
           <span>{selectionLabel(thread.anchor)}</span>
         </button>
-        <span className="selection-mini-badge">Read only</span>
         {notice && (
           <span className="selection-mini-outdated" role="status">
             {notice.label}

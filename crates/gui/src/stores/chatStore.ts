@@ -93,6 +93,7 @@ import {
   type AssistantMessageLifecycle,
 } from "../types/conversation";
 import type { LocalChatSessionSummary } from "../utils/localChatPersistence";
+import { harnessPermissionMode } from "../utils/permissionMode";
 import type {
   JsonValue,
   LoadLocalChatSessionReplayOutput,
@@ -550,8 +551,8 @@ export interface ChatSession {
   /** Runtime-only progressive provider transcript replay state. */
   providerReplay?: ProviderReplayState;
   /**
-   * Read-only selection discussion. It runs through the local
-   * chat lifecycle, and only the inline review thread can open it.
+   * Selection discussion. It runs through the local chat lifecycle with its
+   * parent chat's permissions, and only the inline review thread can open it.
    */
   discussion?: LocalChatDiscussionBinding;
   /** Runtime-only Vertebrae annotations keyed by provider tool id, then kind. */
@@ -643,7 +644,7 @@ interface ChatStoreActions {
     projectPath: string,
     mainWorktree?: AssociationWorktree | null
   ) => string;
-  /** Add a hidden read-only discussion session. */
+  /** Add a hidden discussion session. */
   openDiscussionSession: (input: {
     discussionBinding: LocalChatDiscussionBinding;
     harness: LocalChatHarnessKind;
@@ -1121,12 +1122,6 @@ function createProviderThreadSession(input: {
   };
 }
 
-const CODEX_PERMISSION_MODES = new Set<PermissionMode>([
-  "default",
-  "auto",
-  "bypassPermissions",
-]);
-
 function hydrateLocalSession(session: ChatSession): ChatSession {
   const title = session.title?.trim() ? session.title : null;
   const messages = sanitizeSessionMessages(
@@ -1134,11 +1129,7 @@ function hydrateLocalSession(session: ChatSession): ChatSession {
     session.providerResumeId
   );
   const harness = session.harness ?? DEFAULT_LOCAL_CHAT_HARNESS;
-  const permissionMode =
-    harness === "codex" &&
-    !CODEX_PERMISSION_MODES.has(session.permissionMode ?? "default")
-      ? "default"
-      : (session.permissionMode ?? "default");
+  const permissionMode = harnessPermissionMode(harness, session.permissionMode);
   return {
     ...session,
     messages,

@@ -67,7 +67,7 @@ forge test --quiet -p vertebrae-cli
 
 ### Property tests
 
-Invariant-style tests use [Hegel](https://hegel.dev) (`hegeltest`, a dev-dependency of the GUI crate), for example `recorder/properties.rs` in the worktree-delta recorder. They need Rust 1.86+ and build the Hegel engine through a nested `cargo` run, so the first build needs network access to crates.io. Hegel writes its failure database to `.hegel/` next to the crate (gitignored). `scripts/validate.sh rust` runs them with the rest of the GUI lib tests in one `cargo test -p gui --lib` call; the GUI crate is excluded from workspace coverage.
+Invariant-style tests use [Hegel](https://hegel.dev) (`hegeltest`, a dev-dependency of the GUI crate), for example `recorder/properties.rs` in the worktree-delta recorder. They need Rust 1.86+ and build the Hegel engine through a nested `cargo` run, so the first build needs network access to crates.io. Hegel writes its failure database to `.hegel/` next to the crate (gitignored). `scripts/validate.sh rust` runs them with the rest of the GUI lib tests in one `forge test --locked -p gui --lib` call; the GUI crate is excluded from workspace coverage.
 
 ### Code Coverage
 
@@ -375,7 +375,7 @@ official digest-pinned image for the update portion:
 
 ```bash
 VERTEBRAE_TEST_SACRUM_UPDATE_IMAGE_REF='<second-official-sacrum-digest>' \
-cargo test -p gui --lib docker_smoke_fresh_stack_covers_provisioning_persistence_and_updates \
+forge test -p gui --lib docker_smoke_fresh_stack_covers_provisioning_persistence_and_updates \
   -- --ignored --nocapture
 ```
 
@@ -388,7 +388,7 @@ volume already exists, and destroys the test-created legacy volume when complete
 
 ```bash
 VERTEBRAE_TEST_ALLOW_LEGACY_STACK=1 \
-cargo test -p gui --lib docker_smoke_adopts_dev_backend_without_reseeding_or_replacing_v17_volume \
+forge test -p gui --lib docker_smoke_adopts_dev_backend_without_reseeding_or_replacing_v17_volume \
   -- --ignored --nocapture
 ```
 
@@ -472,7 +472,7 @@ digest for the update portion:
 VERTEBRAE_TEST_PODMAN=1 \
 VERTEBRAE_TEST_NON_LOOPBACK_HOST='<this-host-non-loopback-ip>' \
 VERTEBRAE_TEST_SACRUM_UPDATE_IMAGE_REF='<second-official-sacrum-digest>' \
-cargo test -p gui --lib podman_smoke_provision_reopen_update_and_volume_preservation \
+forge test -p gui --lib podman_smoke_provision_reopen_update_and_volume_preservation \
   -- --ignored --nocapture
 ```
 

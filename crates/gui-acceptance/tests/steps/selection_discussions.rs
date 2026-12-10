@@ -72,20 +72,45 @@ fn discussion_prompts() -> Vec<String> {
         .collect()
 }
 
-/// Launches of the restricted discussion runtime.
-fn discussion_launches() -> Vec<Vec<String>> {
-    harness_capture("invocations.jsonl")
-        .into_iter()
-        .filter_map(|invocation| {
-            let args: Vec<String> = invocation
-                .as_array()?
-                .iter()
-                .filter_map(|arg| arg.as_str().map(ToOwned::to_owned))
-                .collect();
+fn launch_args(invocation: &Value) -> Option<Vec<String>> {
+    let args = invocation
+        .as_array()?
+        .iter()
+        .filter_map(|arg| arg.as_str().map(ToOwned::to_owned))
+        .collect();
 
-            args.iter().any(|arg| arg == "--safe-mode").then_some(args)
+    Some(args)
+}
+
+/// New inline discussion runtimes. A resumed runtime keeps the system prompt
+/// it was created with, so it carries no instructions to recognise it by.
+fn discussion_launches() -> Vec<Vec<String>> {
+    launches_since_reset()
+        .into_iter()
+        .filter(|args| {
+            flag_values(args, "--append-system-prompt")
+                .iter()
+                .any(|prompt| prompt.contains("# Selection discussion"))
         })
         .collect()
+}
+
+fn launches_since_reset() -> Vec<Vec<String>> {
+    harness_capture("invocations.jsonl")
+        .iter()
+        .filter_map(launch_args)
+        .collect()
+}
+
+fn main_chat_launch() -> Vec<String> {
+    // Setup also launches one-shot runs, such as the title classifier. Only a
+    // chat runtime takes its turns on stdin.
+    harness_capture("main_invocations.jsonl")
+        .iter()
+        .rev()
+        .filter_map(launch_args)
+        .find(|args| args.iter().any(|arg| arg == "--input-format"))
+        .expect("the main conversation launched during fixture setup")
 }
 
 fn flag_values<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
@@ -93,6 +118,21 @@ fn flag_values<'a>(args: &'a [String], flag: &str) -> Vec<&'a str> {
         .filter(|pair| pair[0] == flag)
         .map(|pair| pair[1].as_str())
         .collect()
+}
+
+/// The app saves UI preferences, such as the inline discussion model, in
+/// WebKit storage that outlives a scenario's app process.
+pub async fn reset_ui_preferences(world: &GuiWorld) {
+    let Some(wd) = world.webdriver.as_ref() else {
+        return;
+    };
+    let client = wd.lock().await;
+    let _ = client
+        .execute(
+            "window.localStorage.removeItem('vertebrae-ui-storage');",
+            vec![],
+        )
+        .await;
 }
 
 #[given("a Changes selection fixture is open beside a drafted main conversation")]
@@ -329,6 +369,10 @@ async fn selection_fixture(world: &mut GuiWorld, unborn: bool, source_link: &str
     if !unborn {
         scroll_into_earlier_history(&client).await;
     }
+
+    let capture = std::path::Path::new(gui_acceptance::HARNESS_CAPTURE_DIR);
+    let main_launches = std::fs::read(capture.join("invocations.jsonl")).unwrap_or_default();
+    std::fs::write(capture.join("main_invocations.jsonl"), main_launches).unwrap();
 
     // The initial conversation is fixture setup. Observe only subsequent turns.
     for filename in ["stdin_turns.jsonl", "invocations.jsonl"] {
@@ -983,7 +1027,7 @@ async fn ask(world: &mut GuiWorld) {
     }
 }
 
-#[then("the discussion is one read-only session whose follow-up carries only the question")]
+#[then("the discussion is one session whose follow-up carries only the question")]
 async fn discussion_context(_world: &mut GuiWorld) {
     let prompts = discussion_prompts();
 
@@ -1010,7 +1054,7 @@ async fn discussion_context(_world: &mut GuiWorld) {
     assert_eq!(
         launches.len(),
         1,
-        "a thread must launch one restricted runtime: {launches:#?}"
+        "a thread must launch one runtime: {launches:#?}"
     );
 }
 
@@ -1382,9 +1426,14 @@ async fn verify_resume_after_restart(world: &mut GuiWorld, outdated: bool) {
     })
     .await
     .unwrap();
-    let launches = discussion_launches();
-    assert_eq!(launches.len(), 2);
-    assert!(launches[1].contains(&format!("--resume={resume_id}")));
+    let resume = format!("--resume={resume_id}");
+    let resumed = launches_since_reset()
+        .into_iter()
+        .filter(|args| args.contains(&resume))
+        .count();
+
+    assert_eq!(discussion_launches().len(), 1);
+    assert_eq!(resumed, 1);
     let after = persisted_discussion(&client, world.temp_dir.as_deref().unwrap()).await;
     assert_eq!(after["id"], before["id"]);
     assert_eq!(after["discussionBinding"], before["discussionBinding"]);
@@ -1810,39 +1859,64 @@ async fn read_tool_rendered(world: &mut GuiWorld) {
     world.screenshot(&client, "inline-read-tool").await;
 }
 
-#[then("the discussion launch exposes only read-only tools")]
-async fn read_only_launch(_world: &mut GuiWorld) {
+#[then("the discussion launch has the main chat's tools and permissions")]
+async fn discussion_launch_matches_main(_world: &mut GuiWorld) {
     let launches = discussion_launches();
 
     assert_eq!(launches.len(), 1, "discussion launches: {launches:#?}");
 
-    let args = &launches[0];
+    let discussion = &launches[0];
+    let main = main_chat_launch();
 
-    assert_eq!(flag_values(args, "--tools"), ["Read,Grep,Glob"], "{args:?}");
-    assert_eq!(
-        flag_values(args, "--mcp-config"),
-        [r#"{"mcpServers":{}}"#],
-        "{args:?}"
-    );
-    assert_eq!(
-        flag_values(args, "--permission-mode"),
-        ["default"],
-        "{args:?}"
-    );
-    for absent in [
+    for flag in [
+        "--permission-mode",
+        "--setting-sources",
+        "--tools",
         "--plugin-dir",
-        "--permission-prompt-tool",
-        "--allow-dangerously-skip-permissions",
     ] {
-        assert!(!args.iter().any(|arg| arg == absent), "{absent}: {args:?}");
+        assert_eq!(
+            flag_values(discussion, flag),
+            flag_values(&main, flag),
+            "{flag}: discussion {discussion:?}, main {main:?}"
+        );
     }
-    for tool in ["Write", "Edit", "MultiEdit", "NotebookEdit", "Bash"] {
-        let exposed = args
-            .iter()
-            .any(|arg| arg.split(',').any(|item| item == tool));
+    for flag in ["--mcp-config", "--permission-prompt-tool", "--safe-mode"] {
+        assert_eq!(
+            discussion.iter().any(|arg| arg == flag),
+            main.iter().any(|arg| arg == flag),
+            "{flag}: discussion {discussion:?}, main {main:?}"
+        );
+    }
 
-        assert!(!exposed, "read-only launch exposed {tool}: {args:?}");
-    }
+    let instructions = flag_values(discussion, "--append-system-prompt");
+    let main_instructions = flag_values(&main, "--append-system-prompt");
+
+    assert!(
+        instructions.iter().any(|text| {
+            text.contains("# Selection discussion")
+                && main_instructions.iter().all(|main| text.starts_with(main))
+        }),
+        "discussion instructions: {instructions:?}, main: {main_instructions:?}"
+    );
+}
+
+#[then("inline discussions follow the main chat model")]
+async fn follows_main_model(world: &mut GuiWorld) {
+    let client = world.webdriver.as_ref().unwrap().lock().await;
+    let mode = client
+        .execute(
+            r#"const stored = window.localStorage.getItem("vertebrae-ui-storage");
+            return JSON.parse(stored ?? "null")?.state?.inlineDiscussionPreference?.mode ?? "follow";"#,
+            vec![],
+        )
+        .await
+        .unwrap();
+
+    assert_eq!(
+        mode,
+        json!("follow"),
+        "an earlier scenario's inline model preference leaked"
+    );
 }
 
 /// Control only the session transport so waiting, text takeover and failure have
@@ -1919,7 +1993,7 @@ async fn themed_layout(world: &mut GuiWorld) {
           window.__inlineTransport = state;
 
           commands.createLocalChatSession = input => {
-            if (!input.read_only) return state.create(input);
+            if (!input.discussion) return state.create(input);
 
             return new Promise((resolve, reject) => {
               state.turns.push({ input, resolve, reject });

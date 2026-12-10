@@ -14,8 +14,7 @@ use vertebrae_harness_core::{
 use crate::helpers::build_augmented_path_from;
 use crate::local_chat::binaries::ProviderBinaries;
 use crate::local_chat::{
-    discussion_developer_instructions, session_developer_instructions, HarnessCreateSessionInput,
-    LocalChatEvent, LocalChatGateBinding, LocalChatHarness, LocalChatHarnessInfo,
+    HarnessCreateSessionInput, LocalChatEvent, LocalChatHarness, LocalChatHarnessInfo,
     LocalChatHarnessKind, LocalChatProviderSelection, LocalChatRuntime, LocalChatSessionError,
     LocalChatSessionErrorEvent, LocalChatTurnSettings,
 };
@@ -182,11 +181,10 @@ impl LocalChatHarness for CodexLocalChatHarness {
         let sink_model = model.clone();
         let reasoning_effort =
             requested_reasoning_effort(input.reasoning_effort.as_deref()).map(str::to_owned);
-        let speed_tier = input.speed_tier.as_deref().and_then(SpeedTier::parse);
         let (personality, personality_warning) = resolve_codex_personality(
             &self.info().await,
             input.model_id.as_deref(),
-            input.personality,
+            input.personality.clone(),
         );
         if let Some(warning) = personality_warning {
             emit_warning(&runtime, &backend_session_id, warning);
@@ -199,20 +197,7 @@ impl LocalChatHarness for CodexLocalChatHarness {
             permission_mode,
             ..AgentConfig::default()
         };
-        let mut request = codex_start_request(
-            &backend_session_id,
-            input.provider_resume_id,
-            input.working_dir,
-            model,
-            reasoning_effort,
-            speed_tier,
-            personality,
-            input.gate.as_ref(),
-        );
-        request.config.read_only = input.read_only;
-        if input.read_only {
-            request.config.developer_instructions = Some(discussion_developer_instructions());
-        }
+        let mut request = codex_start_request(&input, model, reasoning_effort, personality);
         let adapter = Arc::new(
             LocalChatHarnessEventSink::new(
                 backend_session_id.clone(),
@@ -598,31 +583,32 @@ fn resolve_codex_personality(
 }
 
 /// Builds the Codex session start request. Every new session carries the
-/// shared local-chat developer instructions, including the agent-context index,
-/// plus the gate protocol for gate chats.
-#[allow(clippy::too_many_arguments)]
+/// session's developer instructions: the shared local-chat instructions,
+/// including the agent-context index, plus its gate protocol or discussion
+/// context.
 fn codex_start_request(
-    backend_session_id: &str,
-    resume_id: Option<String>,
-    working_dir: Option<String>,
+    input: &HarnessCreateSessionInput,
     model: Option<String>,
     reasoning_effort: Option<String>,
-    speed_tier: Option<SpeedTier>,
     personality: Option<String>,
-    gate: Option<&LocalChatGateBinding>,
 ) -> StartSessionRequest {
+    let backend_session_id = &input.backend_session_id;
+
     StartSessionRequest {
-        session_id: SessionId::new(backend_session_id),
+        session_id: SessionId::new(backend_session_id.as_str()),
         stream_id: StreamId::new(format!("local-chat:{backend_session_id}")),
-        mode: resume_id.map_or(SessionMode::New, |id| SessionMode::Resume(id.into())),
+        mode: input
+            .provider_resume_id
+            .clone()
+            .map_or(SessionMode::New, |id| SessionMode::Resume(id.into())),
         config: vertebrae_harness_core::RequestConfig {
             verbosity: None,
-            working_directory: working_dir.map(PathBuf::from),
+            working_directory: input.working_dir.as_ref().map(PathBuf::from),
             model,
             reasoning_effort,
-            speed_tier,
+            speed_tier: input.speed_tier.as_deref().and_then(SpeedTier::parse),
             personality,
-            developer_instructions: Some(session_developer_instructions(gate)),
+            developer_instructions: Some(input.developer_instructions()),
             ..Default::default()
         },
     }
@@ -659,16 +645,30 @@ fn emit_error(runtime: &LocalChatRuntime, backend_session_id: &str, error: Strin
 mod tests {
     use super::*;
 
+    fn chat_input() -> HarnessCreateSessionInput {
+        HarnessCreateSessionInput {
+            discussion: false,
+            backend_session_id: "backend-codex".into(),
+            working_dir: Some("/tmp/codex-work".into()),
+            initial_prompt: None,
+            provider_resume_id: Some("resume-1".into()),
+            model_id: None,
+            reasoning_effort: None,
+            speed_tier: Some("fast".into()),
+            permission_mode: None,
+            personality: None,
+            provider: None,
+            provider_id: None,
+            gate: None,
+        }
+    }
+
     #[test]
     fn start_request_carries_reference_instructions_and_agent_context_index() {
         let request = codex_start_request(
-            "backend-codex",
-            Some("resume-1".into()),
-            Some("/tmp/codex-work".into()),
+            &chat_input(),
             Some("gpt-test".into()),
             Some("high".into()),
-            Some(SpeedTier::Fast),
-            None,
             None,
         );
 
@@ -682,6 +682,7 @@ mod tests {
             request.config.working_directory.as_deref(),
             Some(std::path::Path::new("/tmp/codex-work"))
         );
+        assert_eq!(request.config.speed_tier, Some(SpeedTier::Fast));
         let instructions = request
             .config
             .developer_instructions
@@ -694,6 +695,34 @@ mod tests {
             "(<{}>)",
             docs_root.join("permissions.md").display()
         )));
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn a_discussion_starts_like_its_parent_chat_apart_from_its_instructions(tc: hegel::TestCase) {
+        let chat = crate::local_chat::harness::generated_chat_input(&tc);
+        let discussion = HarnessCreateSessionInput {
+            discussion: true,
+            ..chat.clone()
+        };
+        let start = |input: &HarnessCreateSessionInput| {
+            codex_start_request(
+                input,
+                chat.model_id.clone(),
+                chat.reasoning_effort.clone(),
+                chat.personality.clone(),
+            )
+        };
+
+        let mut chat_request = start(&chat);
+        let mut discussion_request = start(&discussion);
+
+        assert_eq!(
+            discussion_request.config.developer_instructions.take(),
+            Some(crate::local_chat::discussion_developer_instructions())
+        );
+        chat_request.config.developer_instructions = None;
+        assert_eq!(discussion_request, chat_request);
+        assert!(!discussion_request.config.read_only);
     }
 
     #[test]
@@ -739,40 +768,6 @@ mod tests {
         );
         assert_eq!(listed.model.as_deref(), Some("glm-5"));
         assert_eq!(unlisted.model, None);
-    }
-
-    #[test]
-    fn start_request_appends_the_gate_protocol_for_gate_chats() {
-        let gate = LocalChatGateBinding {
-            task_run_id: "run-1".into(),
-            step_name: "approve".into(),
-            execution_id: "exec-1".into(),
-            artifact: "approval".into(),
-            role: None,
-            question: Some("Ship it?".into()),
-            output_schema: None,
-            revision: None,
-            draftable: None,
-            draft: None,
-        };
-
-        let request = codex_start_request(
-            "backend-codex",
-            None,
-            None,
-            None,
-            None,
-            None,
-            None,
-            Some(&gate),
-        );
-
-        assert_eq!(
-            request.config.developer_instructions,
-            Some(crate::local_chat::session_developer_instructions(Some(
-                &gate
-            )))
-        );
     }
 
     #[test]

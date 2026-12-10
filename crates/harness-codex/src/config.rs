@@ -37,7 +37,7 @@ fn is_false(value: &bool) -> bool {
 }
 
 impl CodexPermissionConfig {
-    /// Lock discussion sessions to the native read-only sandbox, without escalation.
+    /// Lock read-only runs to the native read-only sandbox, without escalation.
     pub fn restrict_to_read_only(&mut self) {
         self.read_only = true;
         self.permissions = None;

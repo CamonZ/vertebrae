@@ -592,3 +592,64 @@ fn links_are_refused_beyond_what_sacrum_keeps_and_name_their_fault() {
         ReviewThreadLinkError::InvalidNodeId.message()
     );
 }
+
+/// A rebase replaces exactly the captured anchor and its position, and
+/// clears the outdated note so a later outside change is noted again; it
+/// applies only to a live thread still anchored on the blob it moved from.
+#[hegel::test(test_cases = 200)]
+fn a_rebase_moves_only_the_anchor_it_started_from(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    let line = |tc: &hegel::TestCase| tc.draw(gs::integers::<u32>().min_value(1).max_value(50));
+    let range = |tc: &hegel::TestCase| {
+        let start_line = line(tc);
+        ReviewLineRange {
+            start_line,
+            line: start_line + tc.draw(gs::integers::<u32>().max_value(5)),
+        }
+    };
+    let mut stored = linked_anchor(vec![ReviewThreadLink::context("PRRT_kwDOA".into())]);
+    stored.status = ReviewThreadStatus::Outdated;
+    stored.start_line = None;
+    stored.line = None;
+    stored.outdated_noted = true;
+    let mut record = Record::default();
+    record.remote.payload = stored.clone().into_wire();
+    let deleted = tc.draw(gs::booleans());
+    if deleted {
+        record.remote.payload["deleted"] = json!(true);
+    }
+    let same_blob = tc.draw(gs::booleans());
+    let rebase = AnchorRebase {
+        from_blob: if same_blob { "blob" } else { "other" }.into(),
+        commit: "head".into(),
+        blob: "edited".into(),
+        range: range(&tc),
+        position: tc.draw(gs::booleans()).then(|| range(&tc)),
+    };
+
+    let rebased = rebase_anchor(Some(&record), &rebase);
+    assert!(rebase_anchor(None, &rebase).is_none());
+    if deleted || !same_blob {
+        assert!(rebased.is_none());
+        return;
+    }
+    let rebased: ReviewThreadInput = serde_json::from_value(rebased.unwrap()).unwrap();
+    assert_eq!(
+        rebased,
+        ReviewThreadInput {
+            original_commit_id: "head".into(),
+            original_blob_id: "edited".into(),
+            original_start_line: rebase.range.start_line,
+            original_line: rebase.range.line,
+            start_line: rebase.position.map(|position| position.start_line),
+            line: rebase.position.map(|position| position.line),
+            status: if rebase.position.is_some() {
+                ReviewThreadStatus::Open
+            } else {
+                ReviewThreadStatus::Outdated
+            },
+            outdated_noted: false,
+            ..stored
+        }
+    );
+}
