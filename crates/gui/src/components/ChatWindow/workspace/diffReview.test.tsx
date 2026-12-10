@@ -585,7 +585,7 @@ describe("Changes keyboard line cursor", () => {
     canAsk: true,
     select: vi.fn(),
     discuss: vi.fn(() => Promise.resolve(true)),
-    openDiscussion: vi.fn(() => Promise.resolve()),
+    discussEntity: vi.fn(() => Promise.resolve()),
     attach: vi.fn(),
     reopen: vi.fn(),
     send: vi.fn(),

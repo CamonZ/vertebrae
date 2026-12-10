@@ -20,17 +20,24 @@ const signal: Signal = {
   band: "strong",
 };
 const { probe } = reviewEntry(signal.head, signal.probe)!;
-const openDiscussion = vi.fn(async () => undefined);
-const actions = { canAsk: true, openDiscussion } as unknown as DiscussionActions;
+const entity = {
+  kind: "function",
+  path: "a.ts",
+  name: "parse",
+  start: 11,
+  end: 20,
+} as const;
+const discussEntity = vi.fn(async () => undefined);
+const actions = { canAsk: true, discussEntity } as unknown as DiscussionActions;
 
-afterEach(() => openDiscussion.mockClear());
+afterEach(() => discussEntity.mockClear());
 
 function renderChips(discussion: DiscussionActions | null = actions) {
   render(
     <SelectionDiscussionActionsContext.Provider value={discussion}>
       <ScopedSignalChips
         signals={[signal]}
-        scope={{ start: 11, end: 20 }}
+        entity={entity}
         file={file}
         label="Function signals"
       />
@@ -61,10 +68,12 @@ it("explains a pinned signal and digs deeper into the scope's changed lines", as
   expect(hint).toHaveTextContent(probe.review!.guidance);
 
   await user.click(within(hint).getByRole("button", { name: "Dig deeper" }));
-  expect(openDiscussion).toHaveBeenCalledTimes(1);
-  const [anchor, question] = openDiscussion.mock.calls[0] as unknown as [
+  expect(discussEntity).toHaveBeenCalledTimes(1);
+  const [anchor, discussed, { first, followUp }] = discussEntity.mock
+    .calls[0] as unknown as [
     { path: string; side: string; startLine: number; endLine: number },
-    string,
+    typeof entity,
+    { first: string; followUp: string },
   ];
   // The scope starts at 11; the hunk shows new lines 10–13.
   expect(anchor).toMatchObject({
@@ -73,10 +82,12 @@ it("explains a pinned signal and digs deeper into the scope's changed lines", as
     startLine: 11,
     endLine: 13,
   });
-  expect(question).toContain(probe.label);
-  // A raw score reads as a probability the classifier does not calibrate.
-  expect(question).not.toMatch(/\d+%/);
-  for (const check of probe.review!.verify) expect(question).toContain(check);
+  expect(discussed).toEqual(entity);
+  for (const question of [first, followUp]) {
+    expect(question).toContain(probe.label);
+    expect(question).not.toMatch(/\d+%/);
+    for (const check of probe.review!.verify) expect(question).toContain(check);
+  }
   expect(screen.queryByRole("dialog")).toBeNull();
 });
 
@@ -116,7 +127,7 @@ it("keeps a scope's many moderate signals behind a count that lists them in plac
   render(
     <ScopedSignalChips
       signals={[signal, ...hidden]}
-      scope={{ start: 11, end: 20 }}
+      entity={entity}
       file={file}
       label="Whole file signals"
       moderateVisible={0}

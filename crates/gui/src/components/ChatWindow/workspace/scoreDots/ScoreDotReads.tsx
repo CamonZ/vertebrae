@@ -90,7 +90,7 @@ export function FileDotRead({
     >
       <ScopedSignalChips
         signals={score.signals}
-        scope={{ start: 1 }}
+        entity={{ kind: "file", path: score.path }}
         file={file}
         label="Whole file signals"
         tag="Whole file"

@@ -58,6 +58,19 @@ export function reviewEntry(
   return entry?.probe.review ? (entry as ReviewEntry) : undefined;
 }
 
+export interface Finding {
+  signal: Signal;
+  entry: ReviewEntry;
+}
+
+export function findings(signals: readonly Signal[]): Finding[] {
+  return signals.flatMap((signal) => {
+    const entry = reviewEntry(signal.head, signal.probe);
+
+    return entry ? [{ signal, entry }] : [];
+  });
+}
+
 export function firesAny(signals: readonly Signal[]): boolean {
   return signals.some((signal) => reviewEntry(signal.head, signal.probe));
 }

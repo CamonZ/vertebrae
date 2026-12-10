@@ -922,6 +922,9 @@ it("leaves focus where the user moved it while the discussion was starting", asy
   document.body.append(elsewhere);
   elsewhere.focus();
 
+  await waitFor(() => {
+    expect(capture).toBeDefined();
+  });
   await act(async () =>
     capture({
       status: "ok",

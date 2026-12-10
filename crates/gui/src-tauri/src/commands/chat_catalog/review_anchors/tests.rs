@@ -132,6 +132,61 @@ fn subject_decides_the_catalog_home_and_links(tc: hegel::TestCase) {
     }
 }
 
+fn entity_of(tc: &hegel::TestCase) -> ReviewCodeEntity {
+    let path: String = tc.draw(gs::text().min_size(1).max_size(12));
+    let start = tc.draw(gs::integers::<u32>().min_value(1).max_value(500));
+    let end = start + tc.draw(gs::integers::<u32>().max_value(40));
+    match tc.draw(gs::integers::<u8>().max_value(3)) {
+        0 => ReviewCodeEntity::Function {
+            path,
+            name: tc.draw(gs::optional(gs::text().max_size(10))),
+            start,
+            end,
+        },
+        1 => ReviewCodeEntity::Block { path, start, end },
+        2 => ReviewCodeEntity::File { path },
+        _ => ReviewCodeEntity::Diff { path },
+    }
+}
+
+#[hegel::test(test_cases = 200)]
+fn a_code_entity_is_kept_as_its_worktree_discussion_origin(tc: hegel::TestCase) {
+    let source = source_of(&tc);
+    let entity = entity_of(&tc);
+    let snippet: String = tc.draw(gs::text().max_size(12));
+    let selected: String = tc.draw(gs::text().max_size(12));
+    let subject = ReviewAnchorSubject::CodeEntity {
+        selected_text: selected.clone(),
+        entity: entity.clone(),
+    };
+
+    assert_eq!(
+        subject_matches(&snippet, &subject),
+        selected_text_matches(&snippet, &selected)
+    );
+
+    match (catalog_home(&source, &subject, Vec::new()), &source) {
+        (Ok(home), ReviewAnchorSource::Worktree { .. }) => {
+            assert_eq!(home.home_kind, ReviewThreadHome::Worktree);
+            assert_eq!(home.tool_use_id, None);
+            assert!(home.links.is_empty());
+
+            let origin = home.origin_ref.expect("an entity origin");
+            let kept = origin.strip_prefix("entity:").expect("the entity prefix");
+
+            assert_eq!(
+                serde_json::from_str::<ReviewCodeEntity>(kept).unwrap(),
+                entity
+            );
+        }
+        (Ok(_), _) => panic!("code entities anchor only on worktree content"),
+        (Err(error), source) => {
+            assert!(matches!(error, ReviewAnchorError::ContentUnavailable));
+            assert!(!matches!(source, ReviewAnchorSource::Worktree { .. }));
+        }
+    }
+}
+
 fn working_location(path: &str) -> ReviewAnchorLocation {
     ReviewAnchorLocation {
         path: path.into(),

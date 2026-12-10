@@ -13,6 +13,7 @@ import {
   type ThreadAnchor,
 } from "./selectionDiscussions";
 import type { ReviewAnchorLocation } from "../../bindings";
+import type { CodeEntity } from "./codeEntity";
 import type { DiscussionModel } from "../../utils/inlineDiscussionModel";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
 import type { PlacedThread } from "./workspace/githubReview/model";
@@ -36,7 +37,11 @@ export interface DiscussionActions {
     question: string,
     links?: readonly DiscussionLink[]
   ): Promise<boolean>;
-  openDiscussion(anchor: CodeSelection, question: string): Promise<void>;
+  discussEntity(
+    anchor: CodeSelection,
+    entity: CodeEntity,
+    questions: { first: string; followUp: string }
+  ): Promise<void>;
   /**
    * Start a new private discussion of a GitHub review thread's lines that
    * reads the thread. Its existing discussions are `linkedTo` it.

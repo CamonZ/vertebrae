@@ -2,6 +2,7 @@ import type { ComparisonScore, Signal } from "../../../bindings";
 import { fileRows, type FileContext } from "../../thread/toolChange/diffGaps";
 import type { FilePatch } from "../../thread/toolChange/diffLineMapper";
 import { firesAny } from "./signals/probeCatalog";
+import type { CodeEntity } from "../codeEntity";
 
 type ScopeScore = ComparisonScore & { kind: ScopeSignals["scope"] };
 const isScope = (score: ComparisonScore): score is ScopeScore =>
@@ -46,6 +47,7 @@ export function scoredScopes(
       const anchor = lines.find((line) => line >= score.line);
       if (anchor === undefined || anchor > score.end_line) continue;
       signals.push({
+        path,
         anchor,
         start: score.line,
         end: score.end_line,
@@ -65,10 +67,23 @@ export function scoredScopes(
 /** The signals one block or function fires, under the first line shown. */
 export interface ScopeSignals {
   scope: "block" | "function";
+  path: string;
   /** A function's name, where the file's declarations are known. */
   name?: string;
   anchor: number;
   start: number;
   end: number;
   signals: Signal[];
+}
+
+export function scopeEntity({
+  scope,
+  path,
+  name,
+  start,
+  end,
+}: ScopeSignals): CodeEntity {
+  return scope === "function"
+    ? { kind: "function", path, name: name ?? null, start, end }
+    : { kind: "block", path, start, end };
 }

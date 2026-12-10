@@ -10,6 +10,7 @@ import {
   type SelectionThread,
 } from "./selectionDiscussions";
 import { unwrapAnchor } from "./reviewAnchors";
+import { entityFromOrigin } from "./codeEntity";
 
 /** A saved discussion's links, as the catalog has them. */
 export function savedLinks(
@@ -154,6 +155,7 @@ export function placeWorktreeDiscussions(
       readError,
     }) => {
       const side = payload.side === "LEFT" ? "old" : "new";
+      const entity = entityFromOrigin(payload.originRef);
       const home =
         savedHome.kind === "worktree"
           ? { ...savedHome, wholeBranch: snapshot?.wholeBranch ?? false }
@@ -210,6 +212,7 @@ export function placeWorktreeDiscussions(
         outdatedNoted: payload.outdatedNoted,
         sessionId,
         links: savedLinks(payload),
+        ...(entity && { entity }),
       };
     }
   );

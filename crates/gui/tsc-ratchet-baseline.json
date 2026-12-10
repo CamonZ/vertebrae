@@ -422,7 +422,7 @@
       "tsc": 1
     },
     "src/components/ChatWindow/workspace/signals/digDeeper.ts": {
-      "tsc": 4
+      "tsc": 2
     },
     "src/components/ChatWindow/workspace/sourceRoute.property.test.ts": {
       "tsc": 2

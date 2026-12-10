@@ -242,7 +242,7 @@ export function useScoreDots({
             {own?.change && (
               <ScopedSignalChips
                 signals={own.change.signals}
-                scope={{ start: 1 }}
+                entity={{ kind: "diff", path }}
                 file={file}
                 label="Change signals"
                 tag="This change"

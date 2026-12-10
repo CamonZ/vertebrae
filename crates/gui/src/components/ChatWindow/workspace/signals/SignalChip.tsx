@@ -10,7 +10,13 @@ import {
 } from "react";
 import { createPortal } from "react-dom";
 import type { ProbeScope, Signal } from "../../../../bindings";
-import { reviewEntry, SCOPE_NAMES, type ReviewEntry } from "./probeCatalog";
+import {
+  findings,
+  reviewEntry,
+  SCOPE_NAMES,
+  type Finding,
+  type ReviewEntry,
+} from "./probeCatalog";
 import "./signals.css";
 
 const HOVER_OPEN_MS = 400;
@@ -279,8 +285,6 @@ export function SignalChip({ signal, onDigDeeper }: SignalChipProps) {
   );
 }
 
-type Fired = { signal: Signal; entry: ReviewEntry };
-
 const keyOf = (signal: Signal) => signal.head + "/" + signal.probe;
 
 /**
@@ -294,9 +298,9 @@ function SignalOverflow({
   onDigDeeper,
 }: {
   /** Every signal of the scope, strongest first. */
-  fired: readonly Fired[];
+  fired: readonly Finding[];
   /** Those with no chip of their own. */
-  hidden: readonly Fired[];
+  hidden: readonly Finding[];
   label: string;
   onDigDeeper?: DigDeeper;
 }) {
@@ -402,12 +406,9 @@ export function SignalChips({
   moderateVisible?: number;
   onDigDeeper?: DigDeeper;
 }) {
-  const fired = signals.flatMap((signal): Fired[] => {
-    const entry = reviewEntry(signal.head, signal.probe);
-    return entry ? [{ signal, entry }] : [];
-  });
+  const fired = findings(signals);
   if (!fired.length) return null;
-  const visible: Fired[] = [];
+  const visible: Finding[] = [];
   let moderate = 0;
   for (const item of fired) {
     if (visible.length >= maxVisible) break;

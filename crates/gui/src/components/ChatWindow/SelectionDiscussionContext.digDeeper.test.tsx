@@ -7,110 +7,32 @@ import {
   commands,
   type CapturedReviewAnchor,
   type LocalChatHarnessCatalog,
-  type Signal,
 } from "../../bindings";
 import { useChatStore } from "../../stores/chatStore";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
 import { useUIStore } from "../../stores/uiStore";
-import { parsePatch } from "../thread/toolChange/diffLineMapper";
 import { SelectionDiscussionProvider } from "./SelectionDiscussionContext";
 import { SelectionDiscussionContext } from "./selectionDiscussionState";
 import { SelectionDiscussions } from "./selectionDiscussions";
-import { reviewEntry } from "./workspace/signals/probeCatalog";
 import { ScopedSignalChips } from "./workspace/signals/ScopeSignals";
+import { entityKey, entityName } from "./codeEntity";
+import {
+  deferred,
+  ENTITIES,
+  ENTITY_NAMES,
+  file,
+  handSelection,
+  labelOf,
+  labels,
+  signals,
+  type Entity,
+} from "../../test/digDeeperFixture";
 
-vi.mock("../../bindings", () => {
-  const listener = () => ({
-    listen: vi.fn(() => Promise.resolve(() => {})),
-  });
-
-  return {
-    commands: {
-      getSupportedLocalChatHarnesses: vi.fn(),
-      createLocalChatSession: vi.fn(),
-      sendLocalChatMessage: vi.fn(() =>
-        Promise.resolve({ status: "ok", data: null })
-      ),
-      interruptLocalChatTurn: vi.fn(() =>
-        Promise.resolve({ status: "ok", data: null })
-      ),
-      closeLocalChatSession: vi.fn(() => Promise.resolve({ status: "ok" })),
-      checkReviewAnchorWorktree: vi.fn(),
-      captureReviewAnchor: vi.fn(),
-      mapReviewThreads: vi.fn(() =>
-        Promise.resolve({ status: "ok", data: [] })
-      ),
-      listReviewThreads: vi.fn(() =>
-        Promise.resolve({ status: "ok", data: [] })
-      ),
-      putReviewThread: vi.fn(() =>
-        Promise.resolve({ status: "ok", data: null })
-      ),
-      readReviewAnchor: vi.fn(() =>
-        Promise.resolve({ status: "ok", data: "" })
-      ),
-      loadLocalChatSessionIndex: vi.fn(() =>
-        Promise.resolve({ status: "ok", data: [] })
-      ),
-      getProjects: vi.fn(() => Promise.resolve({ status: "ok", data: [] })),
-    },
-    events: {
-      localChatTextEvent: listener(),
-      localChatSessionEndEvent: listener(),
-      localChatSessionErrorEvent: listener(),
-      localChatToolCallEvent: listener(),
-      localChatToolResultEvent: listener(),
-      localChatSessionInitEvent: listener(),
-      localChatTurnStartedEvent: listener(),
-      localChatSessionTitleEvent: listener(),
-      localChatSessionUsageEvent: listener(),
-      localChatFileChangeEvent: listener(),
-      permissionRequestEvent: listener(),
-      localChatSessionWarningEvent: listener(),
-      localChatCompactionEvent: listener(),
-      localChatAnnotationEvent: listener(),
-      reviewThreadChanged: listener(),
-      reviewThreadCatalogRecovered: listener(),
-    },
-  };
-});
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((settle) => {
-    resolve = settle;
-  });
-
-  return { promise, resolve };
-}
-
-const [file] = parsePatch(
-  "diff --git a/a.test.ts b/a.test.ts\n--- a/a.test.ts\n+++ b/a.test.ts\n@@ -10,2 +10,4 @@\n a\n+b\n+c\n d\n"
+vi.mock("../../bindings", async () =>
+  (await import("../../test/discussionBindingsMock")).discussionBindingsMock()
 );
 
-const signal: Signal = {
-  head: "aposd_fn",
-  probe: "s6_8_many_edge_case_branches",
-  confidence: 0.86,
-  band: "strong",
-};
-
-const entry = reviewEntry(signal.head, signal.probe);
-if (!entry) throw new Error("The fixture signal has no review entry");
-
-const { probe } = entry;
 const mockedCommands = vi.mocked(commands);
-
-const SCOPES = {
-  file: { label: "Whole file signals", scope: { start: 1 }, lines: [10, 10] },
-  function: {
-    label: "Function signals",
-    scope: { start: 11, end: 20 },
-    lines: [11, 13],
-  },
-} as const;
-
-type Scope = keyof typeof SCOPES;
 
 let discussion!: NonNullable<ContextType<typeof SelectionDiscussionContext>>;
 
@@ -140,11 +62,11 @@ function renderChanges() {
       onAttach={vi.fn()}
     >
       <Probe />
-      {Object.values(SCOPES).map(({ label, scope }) => (
+      {Object.values(ENTITIES).map(({ label, entity }) => (
         <ScopedSignalChips
           key={label}
-          signals={[signal]}
-          scope={scope}
+          signals={signals}
+          entity={entity}
           file={file}
           label={label}
         />
@@ -153,11 +75,14 @@ function renderChanges() {
   );
 }
 
-function digDeeper(scope: Scope) {
-  const chips = screen.getByRole("group", { name: SCOPES[scope].label });
+function digDeeper(entity: Entity, finding: number) {
+  const chips = screen.getByRole("group", { name: ENTITIES[entity].label });
+  const band = signals[finding]?.band ?? "";
 
   fireEvent.click(
-    within(chips).getByRole("button", { name: `${probe.label}, strong signal` })
+    within(chips).getByRole("button", {
+      name: `${labelOf(finding)}, ${band} signal`,
+    })
   );
   fireEvent.click(
     within(screen.getByRole("dialog")).getByRole("button", {
@@ -230,95 +155,165 @@ afterEach(() => {
   useChatStore.getState().reset();
 });
 
-it("starts one discussion with its question on the first Dig deeper click while providers load", async () => {
-  renderChanges();
-  await settle();
+type Step =
+  | { kind: "click"; entity: Entity; finding: number }
+  | { kind: "select"; line: number }
+  | { kind: "close" | "capture" | "catalog" | "settle" };
 
-  digDeeper("file");
-  await resolveCaptures();
+const STEP = gs.oneOf<Step>(
+  gs.record({
+    kind: gs.just("click" as const),
+    entity: gs.sampledFrom(ENTITY_NAMES),
+    finding: gs.integers({ minValue: 0, maxValue: signals.length - 1 }),
+  }),
+  gs.record({
+    kind: gs.just("select" as const),
+    line: gs.integers({ minValue: 10, maxValue: 13 }),
+  }),
+  gs.record({
+    kind: gs.sampledFrom(["close", "capture", "catalog", "settle"] as const),
+  })
+);
 
-  expect(discussion.threads).toHaveLength(1);
-  expect(startedPrompts()).toEqual([]);
-
+const resolveCatalog = () => {
   catalog.resolve({ status: "ok", data: inlineDiscussionCatalog });
-  await settle();
+};
 
-  const thread = discussion.threads.at(0);
-  if (!thread) throw new Error("Dig deeper started no discussion");
+interface Asked {
+  clicks: Map<Entity, number[]>;
+  selections: string[];
+}
 
-  const prompts = startedPrompts();
+function apply(step: Step, { clicks, selections }: Asked) {
+  switch (step.kind) {
+    case "click":
+      digDeeper(step.entity, step.finding);
+      clicks.set(step.entity, [
+        ...(clicks.get(step.entity) ?? []),
+        step.finding,
+      ]);
+      return;
+    case "select": {
+      const question = `Hand question ${String(selections.length)}`;
+      selections.push(question);
+      void discussion.discuss(handSelection(step.line), question);
+      return;
+    }
+    case "close":
+      act(() => {
+        discussion.reopen(null);
+      });
+      return;
+    case "capture":
+      resolveNextCapture();
+      return;
+    case "catalog":
+      resolveCatalog();
+      return;
+    case "settle":
+      return;
+  }
+}
 
-  expect(thread.anchor).toMatchObject({ startLine: 10, endLine: 10 });
-  expect(userMessages(thread.sessionId)).toHaveLength(1);
-  expect(prompts).toHaveLength(1);
-  expect(prompts[0]).toContain("Question: A quick heuristic");
-  expect(prompts[0]).toContain(probe.label);
-  expect(discussion.activeId).toBe(thread.id);
-  expect(discussion.focusRequest).toBe(thread.id);
+function expectEntityDiscussion(name: Entity, asked: readonly number[]) {
+  const { entity } = ENTITIES[name];
+  const thread = discussion.threads.find(
+    (candidate) =>
+      candidate.entity && entityKey(candidate.entity) === entityKey(entity)
+  );
+  if (!thread) throw new Error(`No discussion of the ${name}`);
+
+  const [first = "", ...followUps] = userMessages(thread.sessionId);
+  const prompt = startedPrompts().find((text) => text.includes(first)) ?? "";
+
+  expect(1 + followUps.length).toBe(asked.length);
+  expect(prompt).toContain(`"scope":${JSON.stringify(entityName(entity))}`);
+  for (const label of labels) expect(first).toContain(label);
+  followUps.forEach((question, index) => {
+    expect(question).toContain(`Look closer at “${labelOf(asked[index + 1])}”`);
+  });
+
+  return thread;
+}
+
+function expectHandDiscussions(selections: readonly string[]) {
+  const asked = discussion.threads
+    .filter(({ entity }) => !entity)
+    .map(({ sessionId }) => userMessages(sessionId)[0] ?? "");
+
+  expect(asked.sort()).toEqual([...selections].sort());
+}
+
+function expectOneDiscussionPerEntity(
+  steps: readonly Step[],
+  { clicks, selections }: Asked
+) {
+  const subjects = mockedCommands.captureReviewAnchor.mock.calls.map(
+    ([request]) => request.subject
+  );
+  const keys = discussion.threads.flatMap(({ entity }) =>
+    entity ? [entityKey(entity)] : []
+  );
+  const clicked = [...clicks.keys()];
+
+  expect(keys.sort()).toEqual(
+    clicked.map((name) => entityKey(ENTITIES[name].entity)).sort()
+  );
+  expect(startedPrompts()).toHaveLength(clicks.size + selections.length);
+  expect(
+    subjects.filter((subject) => subject.kind === "code_entity")
+  ).toHaveLength(clicks.size);
+
+  const threads = clicked.map((name) =>
+    expectEntityDiscussion(name, clicks.get(name) ?? [])
+  );
+  const kinds = steps.map(({ kind }) => kind);
+  const last = steps.filter((step) => step.kind === "click").at(-1);
+  const active = last && threads[clicked.indexOf(last.entity)];
+
+  const lastClick = kinds.lastIndexOf("click");
+
+  if (
+    !active ||
+    kinds.lastIndexOf("close") > lastClick ||
+    kinds.lastIndexOf("select") > lastClick
+  )
+    return;
+
+  expect(discussion.activeId).toBe(active.id);
+  expect(discussion.focusRequest).toBe(active.id);
   expect(discussion.reveal).toMatchObject({
     kind: "discussion",
-    id: thread.id,
+    id: active.id,
   });
-  expect(onOpen).toHaveBeenCalled();
-});
+}
 
-it("generated Dig deeper clicks start one discussion per anchor, each with its question sent", async () => {
-  const STEPS = [
-    "click file",
-    "click function",
-    "capture",
-    "catalog",
-    "settle",
-  ];
-
+it("generated Dig deeper clicks and hand selections each get their discussion, one per entity", async () => {
   await hegel.testAsync(
     async (tc) => {
-      mockedCommands.createLocalChatSession.mockClear();
+      vi.clearAllMocks();
       useChatStore.getState().reset();
       catalog = deferred();
       captures = [];
 
-      const steps = tc.draw(
-        gs.arrays(gs.sampledFrom(STEPS), { minSize: 1, maxSize: 12 })
-      );
-      const clicked = new Set<Scope>();
+      const steps = tc.draw(gs.arrays(STEP, { minSize: 1, maxSize: 14 }));
+      const asked: Asked = { clicks: new Map(), selections: [] };
       const view = renderChanges();
 
       try {
         await settle();
 
         for (const step of steps) {
-          if (step === "click file" || step === "click function") {
-            const scope = step === "click file" ? "file" : "function";
-            digDeeper(scope);
-            clicked.add(scope);
-          }
-          if (step === "capture") resolveNextCapture();
-          if (step === "catalog")
-            catalog.resolve({ status: "ok", data: inlineDiscussionCatalog });
+          apply(step, asked);
           await settle();
         }
 
-        catalog.resolve({ status: "ok", data: inlineDiscussionCatalog });
+        resolveCatalog();
         await resolveCaptures();
         await settle();
 
-        const anchored = discussion.threads.map(({ anchor }) => [
-          anchor.startLine,
-          anchor.endLine,
-        ]);
-
-        expect(anchored.sort()).toEqual(
-          [...clicked].map((scope) => [...SCOPES[scope].lines]).sort()
-        );
-        expect(startedPrompts()).toHaveLength(clicked.size);
-
-        for (const thread of discussion.threads) {
-          const sent = userMessages(thread.sessionId);
-
-          expect(sent).toHaveLength(1);
-          expect(sent[0]).toContain(probe.label);
-        }
+        expectHandDiscussions(asked.selections);
+        expectOneDiscussionPerEntity(steps, asked);
       } finally {
         view.unmount();
       }

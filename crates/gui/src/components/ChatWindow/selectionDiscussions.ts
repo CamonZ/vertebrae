@@ -23,6 +23,7 @@ import {
   type ReviewSurface,
   type WorktreeSnapshot,
 } from "../thread/toolChange/diffComments";
+import { entityContext, sameEntity, type CodeEntity } from "./codeEntity";
 
 export interface FullFileSource {
   checkout: string;
@@ -71,6 +72,8 @@ export interface SelectionThread {
    * keeps its own anchor beside the threads on its lines.
    */
   links: readonly DiscussionLink[];
+
+  entity?: CodeEntity;
 }
 
 /** A discussion's link to a GitHub thread (or, posted, one reply). */
@@ -401,17 +404,22 @@ export const OUTDATED_CONTEXT_NOTE =
  * session's developer instructions, not part of any turn.
  */
 export function discussionFirstTurn(
-  anchor: CodeSelection,
+  { anchor, entity }: Pick<SelectionThread, "anchor" | "entity">,
   outdated: boolean,
   question: string,
   github: readonly GithubDiscussionContext[] = []
 ): string {
+  const subject = entity
+    ? entityContext(entity)
+    : {
+        path: anchor.path,
+        side: anchor.side,
+        startLine: anchor.startLine,
+        endLine: anchor.endLine,
+        code: anchor.code,
+      };
   const context = {
-    path: anchor.path,
-    side: anchor.side,
-    startLine: anchor.startLine,
-    endLine: anchor.endLine,
-    code: anchor.code,
+    ...subject,
     outdated,
     ...(github.length ? { githubThreads: github } : {}),
   };
@@ -450,7 +458,7 @@ export function discussionTurn(
   if (!continues)
     return {
       payload: discussionFirstTurn(
-        thread.anchor,
+        thread,
         isOutdated(thread),
         question,
         github
@@ -512,7 +520,8 @@ export class SelectionDiscussions {
     anchor: CodeSelection,
     id: string,
     { originalCommitId, originalBlobId }: ReviewAnchorIds,
-    links: readonly DiscussionLink[] = []
+    links: readonly DiscussionLink[] = [],
+    entity?: CodeEntity
   ): string {
     // Capture can publish a catalog event before its command returns.
     if (this.thread(id)) {
@@ -528,6 +537,7 @@ export class SelectionDiscussions {
       outdatedNoted: false,
       sessionId: null,
       links,
+      ...(entity && { entity }),
     };
     const threads = [...this.state.threads, thread];
     const nextState = { ...this.state, activeId: id, threads };
@@ -585,10 +595,9 @@ export class SelectionDiscussions {
     });
   }
 
-  threadAt(anchor: CodeSelection): SelectionThread | undefined {
+  threadFor(entity: CodeEntity): SelectionThread | undefined {
     return this.state.threads.find(
-      (thread) =>
-        thread.status.kind === "inline" && sameAnchor(thread.anchor, anchor)
+      (thread) => thread.entity && sameEntity(thread.entity, entity)
     );
   }
 

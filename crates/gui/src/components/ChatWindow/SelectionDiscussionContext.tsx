@@ -30,6 +30,7 @@ import {
   getLocalChatLifecycle,
   isLocalChatLifecycleBusy,
   useChatStore,
+  type LocalChatLifecycle,
 } from "../../stores/chatStore";
 import {
   currentBackendSessionId,
@@ -46,6 +47,7 @@ import {
   type DiscussionLink,
 } from "./selectionDiscussions";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
+import type { CodeEntity } from "./codeEntity";
 import {
   SelectionDiscussionModelContext,
   SelectionDiscussionContext,
@@ -185,6 +187,7 @@ export function SelectionDiscussionProvider({
           thread.id !== activeId &&
           session &&
           session.backendSessionId &&
+          !session.queuedMessages?.length &&
           getLocalChatLifecycle(session) === "idle" &&
           !closing.has(session.backendSessionId)
         ) {
@@ -258,7 +261,7 @@ export function SelectionDiscussionProvider({
   }, [snapshot]);
 
   const send = useCallback(
-    async (id: string, text: string) => {
+    async (id: string, text: string, { queue = false } = {}) => {
       const question = text.trim();
       if (!question || !parentChatId || !projectPath) return;
 
@@ -281,13 +284,34 @@ export function SelectionDiscussionProvider({
           { projectPath, parentChatId, worktreePath: checkout },
           id
         );
-      // One turn at a time, and never into a process that is closing.
-      if (
-        session &&
-        (session.activeTurn ||
-          isLocalChatLifecycleBusy(getLocalChatLifecycle(session)))
-      )
+      const lifecycle = session && getLocalChatLifecycle(session);
+      const answering =
+        !!session?.activeTurn ||
+        (!!lifecycle && ANSWERING_LIFECYCLES.includes(lifecycle));
+      const stopping = session?.activeTurn?.phase === "stopping";
+
+      if (answering && (!queue || stopping)) return;
+      if (!answering && lifecycle && isLocalChatLifecycleBusy(lifecycle))
         return;
+
+      const github = contextThreads(thread).flatMap((threadId) => {
+        const read = githubThread(threadId);
+        return read ? [githubDiscussionContext(read)] : [];
+      });
+      const userMessage = {
+        kind: "user" as const,
+        text: question,
+        timestamp: new Date().toISOString(),
+      };
+
+      if (session && answering) {
+        const turn = discussionTurn(thread, true, question, github);
+
+        controller.sent(id, session.id, turn.notesOutdated);
+        store.enqueueQueuedMessage(session.id, turn.payload);
+        store.addMessage(session.id, userMessage);
+        return;
+      }
 
       const sameProvider =
         session?.harness === choice.harness &&
@@ -314,20 +338,11 @@ export function SelectionDiscussionProvider({
 
       const continues =
         !!session && (!!session.backendSessionId || !!session.providerResumeId);
-      // Every turn reads its context threads as last read.
-      const github = contextThreads(thread).flatMap((threadId) => {
-        const read = githubThread(threadId);
-        return read ? [githubDiscussionContext(read)] : [];
-      });
       const turn = discussionTurn(thread, continues, question, github);
 
       controller.sent(id, sessionId, false);
       const writer = noteWriter();
-      store.addMessage(sessionId, {
-        kind: "user",
-        text: question,
-        timestamp: new Date().toISOString(),
-      });
+      store.addMessage(sessionId, userMessage);
       const delivered = await deliverLocalChatTurn(sessionId, turn.payload);
       if (delivered && turn.notesOutdated) {
         if (mounted.current && controller.thread(id))
@@ -371,7 +386,8 @@ export function SelectionDiscussionProvider({
     async (
       anchor: CodeSelection,
       question?: string,
-      links: readonly DiscussionLink[] = []
+      links: readonly DiscussionLink[] = [],
+      entity?: CodeEntity
     ): Promise<string | null> => {
       if (
         !(anchor.fullFile ? canAskFullFile : canAsk) ||
@@ -383,8 +399,6 @@ export function SelectionDiscussionProvider({
         return null;
       capturing.current = true;
       setAnchorError(null);
-      // Where the user asked from (the draft composer or its button).
-      const origin = document.activeElement;
       const id = crypto.randomUUID();
       const generation = getProjectScopeGeneration();
       const wired = links.map(wireLink);
@@ -395,19 +409,16 @@ export function SelectionDiscussionProvider({
             threadId: id,
             location: reviewLocation(anchor, parentChatId, comparison()),
             range: reviewRange(anchor),
-            subject: { kind: "selection", selectedText: anchor.code },
+            subject: entity
+              ? { kind: "code_entity", selectedText: anchor.code, entity }
+              : { kind: "selection", selectedText: anchor.code },
             parent: { chatId: parentChatId, projectPath },
             ...(links.length > 0 && { links: wired }),
           })
         );
         if (!mounted.current || generation !== getProjectScopeGeneration())
           return null;
-        controller.ask(anchor, id, capture, wired);
-        // The draft the user typed in gives way to the discussion's composer,
-        // unless they moved focus elsewhere while the anchor was captured.
-        const active = document.activeElement;
-        if (active === origin || !active || active === document.body)
-          setFocusRequest(id);
+        controller.ask(anchor, id, capture, wired, entity);
       } catch (error) {
         if (generation === getProjectScopeGeneration())
           reportCatalogError(error);
@@ -457,20 +468,41 @@ export function SelectionDiscussionProvider({
   latestStart.current = start;
   const opening = useRef<Promise<void>>(Promise.resolve());
 
-  const openDiscussion = useCallback(
-    (anchor: CodeSelection, question: string) => {
-      const open = async () => {
-        const id =
-          controller.threadAt(anchor)?.id ??
-          (await latestStart.current(anchor, question));
+  const inLine = useCallback(
+    <T,>(task: () => Promise<T>, fallback: T): Promise<T> => {
+      const run = opening.current.then(task).catch((error: unknown) => {
+        reportCatalogError(error);
+        return fallback;
+      });
 
-        if (id && mounted.current) reopen(id, { focus: true });
+      opening.current = run.then(() => undefined);
+      return run;
+    },
+    [reportCatalogError]
+  );
+
+  const discussEntity = useCallback(
+    (
+      anchor: CodeSelection,
+      entity: CodeEntity,
+      { first, followUp }: { first: string; followUp: string }
+    ) => {
+      const open = async () => {
+        const existing = controller.threadFor(entity)?.id;
+        const id =
+          existing ?? (await latestStart.current(anchor, first, [], entity));
+
+        if (!id || !mounted.current) return;
+
+        reopen(id, { focus: true });
+
+        if (existing)
+          void send(id, followUp, { queue: true }).catch(reportCatalogError);
       };
 
-      opening.current = opening.current.then(open).catch(reportCatalogError);
-      return opening.current;
+      return inLine(open, undefined);
     },
-    [controller, reopen, reportCatalogError]
+    [controller, inLine, reopen, reportCatalogError, send]
   );
 
   const github = useGithubDiscussionActions({
@@ -502,8 +534,20 @@ export function SelectionDiscussionProvider({
         controller.select(anchor);
         if (anchor) void checkAvailability();
       },
-      discuss: async (...args) => (await start(...args)) !== null,
-      openDiscussion,
+      discuss: (...args) => {
+        const origin = document.activeElement;
+
+        return inLine(async () => {
+          const id = await latestStart.current(...args);
+          if (!id) return false;
+
+          const active = document.activeElement;
+          if (active === origin || !active || active === document.body)
+            setFocusRequest(id);
+          return true;
+        }, false);
+      },
+      discussEntity,
       ...github,
       attach: (...args) => callbacks.current.onAttach(...args),
       // A worktree location names no chat; only tool-call ones do.
@@ -541,8 +585,8 @@ export function SelectionDiscussionProvider({
     cancel,
     canAsk,
     canAskFullFile,
-    start,
-    openDiscussion,
+    inLine,
+    discussEntity,
     reopen,
     github,
     comparison,
@@ -594,6 +638,13 @@ export function SelectionDiscussionProvider({
     </SelectionDiscussionModelContext.Provider>
   );
 }
+
+const ANSWERING_LIFECYCLES: readonly LocalChatLifecycle[] = [
+  "starting",
+  "resuming",
+  "sending",
+  "streaming",
+];
 
 /** Interrupt the in-flight turn; the process and conversation stay live. */
 async function interrupt(sessionId: string, backendSessionId: string) {

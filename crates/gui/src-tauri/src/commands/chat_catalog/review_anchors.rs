@@ -105,8 +105,10 @@ pub struct ReviewAnchorParent {
 }
 
 /// What a discussion is about: code the user selected (checked against what
-/// is captured), or the lines a GitHub review thread is on, whose anchor
-/// GitHub owns, so the captured lines are read here rather than sent.
+/// is captured), a scored code entity anchored on the lines of it the diff
+/// shows (checked the same way), or the lines a GitHub review thread is on,
+/// whose anchor GitHub owns, so the captured lines are read here rather than
+/// sent.
 #[derive(Deserialize, specta::Type)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ReviewAnchorSubject {
@@ -114,11 +116,40 @@ pub enum ReviewAnchorSubject {
         #[serde(rename = "selectedText")]
         selected_text: String,
     },
+    CodeEntity {
+        #[serde(rename = "selectedText")]
+        selected_text: String,
+        entity: ReviewCodeEntity,
+    },
     GithubThread {
         #[serde(rename = "githubThreadId")]
         github_thread_id: String,
     },
 }
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ReviewCodeEntity {
+    Function {
+        path: String,
+        name: Option<String>,
+        start: u32,
+        end: u32,
+    },
+    Block {
+        path: String,
+        start: u32,
+        end: u32,
+    },
+    File {
+        path: String,
+    },
+    Diff {
+        path: String,
+    },
+}
+
+const ENTITY_ORIGIN: &str = "entity:";
 
 /// A link's thread and comment are GitHub node IDs, checked as the adapter
 /// checks the threads it writes to.
@@ -184,14 +215,22 @@ fn catalog_home(
             )
         }
     };
+    let worktree = matches!(source, ReviewAnchorSource::Worktree { .. });
     let own = match subject {
         ReviewAnchorSubject::GithubThread { github_thread_id } => {
-            if !matches!(source, ReviewAnchorSource::Worktree { .. })
-                || !valid_github_node_id(github_thread_id)
-            {
+            if !worktree || !valid_github_node_id(github_thread_id) {
                 return Err(ReviewAnchorError::ContentUnavailable);
             }
             Some(ReviewThreadLink::context(github_thread_id.clone()))
+        }
+        ReviewAnchorSubject::CodeEntity { entity, .. } => {
+            if !worktree {
+                return Err(ReviewAnchorError::ContentUnavailable);
+            }
+            let entity =
+                serde_json::to_string(entity).map_err(|_| ReviewAnchorError::ContentUnavailable)?;
+            catalog.origin_ref = Some(format!("{ENTITY_ORIGIN}{entity}"));
+            None
         }
         ReviewAnchorSubject::Selection { .. } => None,
     };
@@ -203,7 +242,8 @@ fn catalog_home(
 /// Whether the captured lines are what the discussion is about.
 fn subject_matches(snippet: &str, subject: &ReviewAnchorSubject) -> bool {
     match subject {
-        ReviewAnchorSubject::Selection { selected_text } => {
+        ReviewAnchorSubject::Selection { selected_text }
+        | ReviewAnchorSubject::CodeEntity { selected_text, .. } => {
             selected_text_matches(snippet, selected_text)
         }
         ReviewAnchorSubject::GithubThread { .. } => true,

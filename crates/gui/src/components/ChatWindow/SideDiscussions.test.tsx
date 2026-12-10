@@ -111,7 +111,7 @@ function Discussions({
       canAsk: true,
       select: vi.fn(),
       discuss: vi.fn(async () => true),
-      openDiscussion: vi.fn(() => Promise.resolve()),
+      discussEntity: vi.fn(() => Promise.resolve()),
       attach: vi.fn(),
       reopen,
       send: vi.fn(),

@@ -96,7 +96,7 @@ export function HunkRead({
       {importance && <HunkImportance importance={importance} />}
       <ScopedSignalChips
         signals={signals}
-        scope={newLines ?? { start: 0, end: -1 }}
+        entity={{ kind: "diff", path: step.path }}
         file={file}
         label="Change signals"
         tag="This file’s change"
@@ -106,7 +106,13 @@ export function HunkRead({
         <ScopedSignalChips
           key={fn.line}
           signals={fn.signals}
-          scope={{ start: fn.line, end: fn.end_line }}
+          entity={{
+            kind: "function",
+            path: step.path,
+            name: null,
+            start: fn.line,
+            end: fn.end_line,
+          }}
           file={file}
           label={`Function signals, lines ${fn.line}–${fn.end_line}`}
           tag={`Function L${fn.line}–${fn.end_line}`}

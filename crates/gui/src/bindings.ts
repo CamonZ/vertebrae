@@ -3655,11 +3655,14 @@ links?: ReviewThreadLink[] }
 export type ReviewAnchorSource = { kind: "worktree"; commit: string | null } | { kind: "full_file"; turn: ReviewAnchorTurn | null } | { kind: "tool_call"; chatId: string; toolUseId: string }
 /**
  * What a discussion is about: code the user selected (checked against what
- * is captured), or the lines a GitHub review thread is on, whose anchor
- * GitHub owns, so the captured lines are read here rather than sent.
+ * is captured), a scored code entity anchored on the lines of it the diff
+ * shows (checked the same way), or the lines a GitHub review thread is on,
+ * whose anchor GitHub owns, so the captured lines are read here rather than
+ * sent.
  */
-export type ReviewAnchorSubject = { kind: "selection"; selectedText: string } | { kind: "github_thread"; githubThreadId: string }
+export type ReviewAnchorSubject = { kind: "selection"; selectedText: string } | { kind: "code_entity"; selectedText: string; entity: ReviewCodeEntity } | { kind: "github_thread"; githubThreadId: string }
 export type ReviewAnchorTurn = { sessionId: string; turnId: string }
+export type ReviewCodeEntity = { kind: "function"; path: string; name: string | null; start: number; end: number } | { kind: "block"; path: string; start: number; end: number } | { kind: "file"; path: string } | { kind: "diff"; path: string }
 /**
  * Lines `start_line..=line`, 1-based.
  */
