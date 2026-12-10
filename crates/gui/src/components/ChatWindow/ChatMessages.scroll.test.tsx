@@ -293,6 +293,31 @@ it("follows bottom elastic rebound, shrink, and viewport-only reflow", () => {
   b.unmount();
 });
 
+it.each(["wheel first", "scroll first"])(
+  "preserves the reading position across a resize with %s",
+  (order) => {
+    const b = browser();
+    b.settle();
+
+    const wheelUp = () => fireEvent.wheel(b.container, { deltaY: -1080 });
+    if (order === "wheel first") wheelUp();
+    b.container.scrollTop = 20;
+    b.scroll();
+    if (order === "scroll first") wheelUp();
+
+    b.geometry(1400);
+    b.settle();
+    expect(b.top).toBe(20);
+
+    b.container.scrollTop = b.max();
+    b.scroll();
+    b.geometry(1500);
+    b.settle();
+    expect(b.top).toBe(b.max());
+    b.unmount();
+  }
+);
+
 it.each(["touch", "scrollbar"])(
   "keeps %s intent across small movements inside the tolerance",
   (input) => {
