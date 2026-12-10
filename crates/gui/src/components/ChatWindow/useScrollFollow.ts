@@ -56,10 +56,24 @@ export function useScrollFollow(
     }, 32);
   }, [viewportRef, targetTop, blocked]);
 
+  const nearTarget = useCallback(
+    (viewport: HTMLElement, top: number, max: number) =>
+      Math.abs(Math.max(0, Math.min(targetTop(viewport), max)) - top) <=
+      TOLERANCE_PX,
+    [targetTop]
+  );
+
   const beginUserScroll = useCallback(() => {
     userScroll.current = true;
     cancel();
-  }, [cancel]);
+
+    const viewport = viewportRef.current;
+    if (viewport && !gesture.current) {
+      const max = Math.max(0, viewport.scrollHeight - viewport.clientHeight);
+      const top = Math.max(0, Math.min(viewport.scrollTop, max));
+      if (!nearTarget(viewport, top, max)) following.current = false;
+    }
+  }, [cancel, nearTarget, viewportRef]);
 
   const beginGesture = useCallback(() => {
     gesture.current = true;
@@ -81,13 +95,6 @@ export function useScrollFollow(
         beginUserScroll();
     },
     [beginUserScroll]
-  );
-
-  const nearTarget = useCallback(
-    (viewport: HTMLElement, top: number, max: number) =>
-      Math.abs(Math.max(0, Math.min(targetTop(viewport), max)) - top) <=
-      TOLERANCE_PX,
-    [targetTop]
   );
 
   const onScroll = useCallback(
