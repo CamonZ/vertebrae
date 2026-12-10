@@ -184,7 +184,7 @@ fn create_input(
     backend_session_id: &str,
 ) -> CreateLocalChatSessionInput {
     CreateLocalChatSessionInput {
-        read_only: false,
+        discussion: false,
         harness,
         backend_session_id: backend_session_id.to_string(),
         chat_session_id: "chat-1".to_string(),
@@ -463,7 +463,7 @@ async fn manager_routes_create_send_and_close_through_registry() {
         claude_calls,
         vec![
             MockCall::Create(HarnessCreateSessionInput {
-                read_only: false,
+                discussion: false,
                 backend_session_id: "backend-claude".to_string(),
                 working_dir: Some("/tmp/project".to_string()),
                 initial_prompt: Some("hello".to_string()),
@@ -492,7 +492,7 @@ async fn manager_routes_create_send_and_close_through_registry() {
         codex_calls,
         vec![
             MockCall::Create(HarnessCreateSessionInput {
-                read_only: false,
+                discussion: false,
                 backend_session_id: "backend-codex".to_string(),
                 working_dir: Some("/tmp/project".to_string()),
                 initial_prompt: Some("hello".to_string()),
@@ -518,8 +518,7 @@ async fn manager_routes_create_send_and_close_through_registry() {
 async fn interrupt_routes_to_the_owning_harness_and_keeps_the_session() {
     let claude = MockHarness::new(LocalChatHarnessKind::Claude);
     let manager = LocalChatSessionManager::with_harnesses_for_tests(vec![Arc::new(claude.clone())]);
-    let mut input = create_input(LocalChatHarnessKind::Claude, "discussion");
-    input.read_only = true;
+    let input = create_input(LocalChatHarnessKind::Claude, "discussion");
     manager
         .create_session_with_runtime(input, LocalChatRuntime::inert_for_tests())
         .await

@@ -599,3 +599,167 @@ fn retained_blob_survives_gc_and_release_is_idempotent() {
     release(&repo, thread).unwrap();
     assert!(repo.find_reference(&ref_name(thread)).is_err());
 }
+
+fn committed_repository(contents: &str) -> (tempfile::TempDir, Repository) {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = Repository::init(dir.path()).unwrap();
+    std::fs::write(dir.path().join("a"), contents).unwrap();
+    git(dir.path(), &["add", "a"]);
+    git(
+        dir.path(),
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.test",
+            "commit",
+            "-m",
+            "fixture",
+        ],
+    );
+    (dir, repo)
+}
+
+fn numbered(lines: impl Iterator<Item = i64>, name: &str) -> String {
+    lines.map(|index| format!("{name}-{index}\n")).collect()
+}
+
+/// A discussion whose recorded edit replaced lines `from..to` of its file
+/// with new lines keeps its anchor when the edit left its lines alone, and
+/// otherwise moves onto every line the edit left in their place. Edits it
+/// did not record (the main chat's) never move it; one made after its own
+/// edit decides only whether the moved anchor is still open there.
+#[hegel::test(test_cases = 40)]
+fn a_discussion_follows_only_its_own_edit_of_its_lines(tc: hegel::TestCase) {
+    use crate::local_chat::annotations::LocalChatAnnotation;
+    use serde_json::json;
+
+    let count = tc.draw(gs::integers::<i64>().min_value(2).max_value(12));
+    let start = tc.draw(gs::integers::<i64>().min_value(0).max_value(count - 1));
+    let end = tc.draw(gs::integers::<i64>().min_value(start + 1).max_value(count));
+    let from = tc.draw(gs::integers::<i64>().min_value(0).max_value(count));
+    let to = tc.draw(gs::integers::<i64>().min_value(from).max_value(count));
+    let inserted = tc.draw(gs::integers::<i64>().min_value(0).max_value(3));
+    tc.assume(to > from || inserted > 0);
+    let recorded = tc.draw(gs::booleans());
+    let main_chat = tc.draw(gs::sampled_from(vec!["idle", "prepends", "rewrites"]));
+
+    let inside = if from == to {
+        start < from && from < end
+    } else {
+        from < end && to > start
+    };
+    let (kept_start, kept_end) = (start.min(from), end.max(to) + inserted - (to - from));
+    let original = numbered(0..count, "line");
+    let edited =
+        numbered(0..from, "line") + &numbered(0..inserted, "new") + &numbered(to..count, "line");
+    let worktree = match main_chat {
+        "prepends" => format!("main\n{edited}"),
+        "rewrites" => edited
+            .lines()
+            .enumerate()
+            .map(|(index, line)| {
+                if index as i64 == kept_start {
+                    "main"
+                } else {
+                    line
+                }
+                .to_owned()
+                    + "\n"
+            })
+            .collect(),
+        _ => edited.clone(),
+    };
+    let (dir, repo) = committed_repository(&original);
+    std::fs::write(dir.path().join("a"), &worktree).unwrap();
+
+    let thread_id = Uuid::new_v4();
+    let thread = ReviewMappingRequest {
+        thread_id,
+        original_blob_id: capture(&repo, thread_id, original.as_bytes())
+            .unwrap()
+            .to_string(),
+        range: ReviewLineRange {
+            start_line: start as u32 + 1,
+            line: end as u32,
+        },
+        location: working_location("a"),
+    };
+    let entries: Vec<_> = recorded
+        .then(|| {
+            LocalChatAnnotation::new(
+                "discussion",
+                "edit",
+                "worktree_delta",
+                json!({
+                    "worktree": dir.path().to_string_lossy(),
+                    "files": [{"path": "a"}],
+                    "review_post_images": {"a": edited},
+                }),
+            )
+        })
+        .into_iter()
+        .collect();
+
+    let head = anchors::open_head(&repo).unwrap();
+    let followed = followed_edit(&repo, head, &thread, &entries).unwrap();
+
+    if !recorded || !inside || kept_end <= kept_start {
+        assert!(followed.is_none());
+        return;
+    }
+    let followed = followed.unwrap();
+    let kept = ReviewLineRange {
+        start_line: kept_start as u32 + 1,
+        line: kept_end as u32,
+    };
+    assert_eq!(followed.post_image, edited.as_bytes());
+    assert_eq!(followed.range, kept);
+    assert_eq!(
+        followed.position,
+        match main_chat {
+            "prepends" => Some(ReviewLineRange {
+                start_line: kept.start_line + 1,
+                line: kept.line + 1,
+            }),
+            "rewrites" => None,
+            _ => Some(kept),
+        }
+    );
+}
+
+/// Only the discussion's latest edit of the file, recorded in this
+/// checkout, is followed: another checkout's or another file's edit is not.
+#[test]
+fn only_the_latest_edit_of_the_file_in_this_checkout_is_followed() {
+    use crate::local_chat::annotations::LocalChatAnnotation;
+    use serde_json::json;
+
+    let (dir, _repo) = committed_repository("one\n");
+    let checkout = dir.path().canonicalize().unwrap();
+    let elsewhere = tempfile::tempdir().unwrap();
+    let delta = |worktree: &Path, path: &str, image: &str| {
+        LocalChatAnnotation::new(
+            "discussion",
+            format!("{}-{path}-{image}", worktree.display()),
+            "worktree_delta",
+            json!({
+                "worktree": worktree.to_string_lossy(),
+                "files": [{"path": path}],
+                "review_post_images": {path: image},
+            }),
+        )
+    };
+    let entries = vec![
+        delta(dir.path(), "a", "first\n"),
+        delta(dir.path(), "a", "latest\n"),
+        delta(elsewhere.path(), "a", "other checkout\n"),
+        delta(dir.path(), "b", "other file\n"),
+    ];
+
+    assert_eq!(
+        discussion_post_image(&entries, &checkout, "a").as_deref(),
+        Some(&b"latest\n"[..])
+    );
+    assert!(discussion_post_image(&entries[2..], &checkout, "a").is_none());
+}

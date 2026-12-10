@@ -8,7 +8,7 @@ use vertebrae_worktree_changes::files as worktree_files;
 
 use crate::{
     local_chat::{
-        annotations::LocalChatAnnotationStore,
+        annotations::{LocalChatAnnotation, LocalChatAnnotationStore},
         file_history::{self, HistoryRead},
     },
     review_anchors::{self as anchors, AnchorError},
@@ -17,8 +17,8 @@ use crate::{
 pub use crate::review_anchors::ReviewLineRange;
 
 use super::review_threads::{
-    merged_links, ReviewThreadHome, ReviewThreadInput, ReviewThreadLink, ReviewThreadOrigin,
-    ReviewThreadSide, ReviewThreadStatus, ThreadWrite,
+    merged_links, rebase_anchor, write_thread, AnchorRebase, ReviewThreadHome, ReviewThreadInput,
+    ReviewThreadLink, ReviewThreadOrigin, ReviewThreadSide, ReviewThreadStatus, ThreadWrite,
 };
 use super::AppState;
 
@@ -603,23 +603,29 @@ fn mapping_status(
     }
 }
 
+/// The thread's retained blob, when it is still the one the catalog names.
+fn retained_blob<'r>(
+    repo: &'r Repository,
+    thread: &ReviewMappingRequest,
+) -> Result<git2::Blob<'r>, ReviewAnchorError> {
+    let retained = repo
+        .refname_to_id(&ref_name(thread.thread_id))
+        .map_err(|error| {
+            if error.code() == ErrorCode::NotFound {
+                ReviewAnchorError::ContentUnavailable
+            } else {
+                error.into()
+            }
+        })?;
+    if retained != Oid::from_str(&thread.original_blob_id)? {
+        return Err(ReviewAnchorError::ContentUnavailable);
+    }
+    Ok(repo.find_blob(retained)?)
+}
+
 fn map_thread(repo: &Repository, head: Oid, thread: ReviewMappingRequest) -> MappedReviewThread {
-    let mapped = (|| {
-        let retained = repo
-            .refname_to_id(&ref_name(thread.thread_id))
-            .map_err(|error| {
-                if error.code() == ErrorCode::NotFound {
-                    ReviewAnchorError::ContentUnavailable
-                } else {
-                    error.into()
-                }
-            })?;
-        if retained != Oid::from_str(&thread.original_blob_id)? {
-            return Err(ReviewAnchorError::ContentUnavailable);
-        }
-        let blob = repo.find_blob(retained)?;
-        map_onto(repo, head, blob.content(), thread.range, &thread.location)
-    })();
+    let mapped = retained_blob(repo, &thread)
+        .and_then(|blob| map_onto(repo, head, blob.content(), thread.range, &thread.location));
     let (status, range) = mapping_status(mapped);
     MappedReviewThread {
         thread_id: thread.thread_id,
@@ -662,6 +668,177 @@ fn map_selection(
         start_line: range.map(|range| range.start_line),
         line: range.map(|range| range.line),
         status,
+    }
+}
+
+/// The file as the discussion's latest edit of it in `checkout` left it.
+fn discussion_post_image(
+    entries: &[LocalChatAnnotation],
+    checkout: &std::path::Path,
+    relative: &str,
+) -> Option<Vec<u8>> {
+    let same_checkout = |entry: &&LocalChatAnnotation| {
+        entry.payload["worktree"]
+            .as_str()
+            .and_then(|worktree| std::path::Path::new(worktree).canonicalize().ok())
+            .is_some_and(|worktree| worktree == checkout)
+    };
+    let edited = |entry: &&LocalChatAnnotation| {
+        entry.payload["files"]
+            .as_array()
+            .is_some_and(|files| files.iter().any(|file| file["path"] == relative))
+    };
+    let latest = entries
+        .iter()
+        .rev()
+        .filter(|entry| entry.kind == "worktree_delta")
+        .filter(same_checkout)
+        .find(edited)?;
+    latest.payload["review_post_images"][relative]
+        .as_str()
+        .map(|text| text.as_bytes().to_vec())
+}
+
+/// Where a worktree discussion's anchor moves after its own edit changed
+/// the anchored lines: onto the edited file, over the lines the edit left.
+struct FollowedEdit {
+    post_image: Vec<u8>,
+    range: ReviewLineRange,
+    position: Option<ReviewLineRange>,
+}
+
+fn followed_edit(
+    repo: &Repository,
+    head: Oid,
+    thread: &ReviewMappingRequest,
+    entries: &[LocalChatAnnotation],
+) -> Result<Option<FollowedEdit>, ReviewAnchorError> {
+    let location = &thread.location;
+    if location.side != ReviewThreadSide::Right
+        || !matches!(
+            location.source,
+            ReviewAnchorSource::Worktree { commit: None }
+        )
+    {
+        return Ok(None);
+    }
+    let relative =
+        worktree_files::relative(&location.path).map_err(|_| ReviewAnchorError::InvalidPath)?;
+    let checkout = repo
+        .workdir()
+        .ok_or(ReviewAnchorError::NotRepository)?
+        .canonicalize()
+        .map_err(|_| ReviewAnchorError::NotRepository)?;
+    let Some(post_image) = discussion_post_image(entries, &checkout, &relative) else {
+        return Ok(None);
+    };
+
+    let blob = match retained_blob(repo, thread) {
+        Err(ReviewAnchorError::ContentUnavailable) => return Ok(None),
+        retained => retained?,
+    };
+    let edit = anchors::LineMap::new(blob.content(), &post_image)?;
+    if edit.map(thread.range)?.is_some() {
+        return Ok(None);
+    }
+    let Some(range) = edit.follow(thread.range)? else {
+        return Ok(None);
+    };
+
+    let position = map_onto(repo, head, &post_image, range, location)?;
+    Ok(Some(FollowedEdit {
+        post_image,
+        range,
+        position,
+    }))
+}
+
+/// A discussion (chat session `session_id`) on `thread`, in `worktree`.
+#[derive(Deserialize, specta::Type)]
+#[serde(rename_all = "camelCase")]
+pub struct DiscussionEditRequest {
+    project_id: String,
+    worktree: String,
+    session_id: String,
+    thread: ReviewMappingRequest,
+}
+
+/// Moves a worktree discussion's anchor onto the lines its own latest edit
+/// left, when that edit changed the anchored lines. Its thread then stays
+/// on the code it changed rather than turning outdated. Whether it moved.
+#[tauri::command]
+#[specta::specta]
+pub async fn follow_discussion_edit(
+    app: AppHandle,
+    state: State<'_, AppState>,
+    annotations: State<'_, LocalChatAnnotationStore>,
+    request: DiscussionEditRequest,
+) -> Result<bool, ReviewAnchorError> {
+    let DiscussionEditRequest {
+        project_id,
+        worktree,
+        session_id,
+        thread,
+    } = request;
+    let entries = annotations
+        .load(&session_id)
+        .map_err(|_| ReviewAnchorError::ContentUnavailable)?;
+    let thread_id = thread.thread_id;
+    let from_blob = thread.original_blob_id.clone();
+    let checkout = worktree.clone();
+    let followed = git_job(move || {
+        let (repo, head) = open(&checkout)?;
+        let Some(edit) = followed_edit(&repo, head, &thread, &entries)? else {
+            return Ok(None);
+        };
+        let blob = repo.blob(&edit.post_image)?;
+        repo.reference(&ref_name(thread_id), blob, true, "follow discussion edit")?;
+        Ok(Some(AnchorRebase {
+            from_blob,
+            commit: head.to_string(),
+            blob: blob.to_string(),
+            range: edit.range,
+            position: edit.position,
+        }))
+    })
+    .await?;
+    let Some(rebase) = followed else {
+        return Ok(false);
+    };
+
+    let mut moved = false;
+    let mut cataloged = None;
+    let written = write_thread(&app, &state, &project_id, thread_id, |current| {
+        cataloged = current
+            .and_then(|record| record.visible()["original_blob_id"].as_str())
+            .map(str::to_owned);
+        let payload = rebase_anchor(current, &rebase);
+        moved = payload.is_some();
+        Ok(payload)
+    })
+    .await;
+    if !moved || written.is_err() {
+        let kept = cataloged.unwrap_or_else(|| rebase.from_blob.clone());
+        restore_ref(worktree, thread_id, kept).await;
+    }
+    written.map_err(|_| ReviewAnchorError::CatalogUnavailable)?;
+    Ok(moved)
+}
+
+async fn restore_ref(worktree: String, thread_id: Uuid, blob: String) {
+    let restored = git_job(move || {
+        let repo = repository(&worktree)?;
+        repo.reference(
+            &ref_name(thread_id),
+            Oid::from_str(&blob)?,
+            true,
+            "restore review thread anchor",
+        )?;
+        Ok(())
+    })
+    .await;
+    if restored.is_err() {
+        tracing::warn!(%thread_id, "review_anchor_restore_failed");
     }
 }
 

@@ -1358,6 +1358,19 @@ async mapReviewThreads(worktree: string, threads: ReviewMappingRequest[]) : Prom
 }
 },
 /**
+ * Moves a worktree discussion's anchor onto the lines its own latest edit
+ * left, when that edit changed the anchored lines. Its thread then stays
+ * on the code it changed rather than turning outdated. Whether it moved.
+ */
+async followDiscussionEdit(request: DiscussionEditRequest) : Promise<Result<boolean, ReviewAnchorError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("follow_discussion_edit", { request }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Where lines `range` of the shown worktree `from` are in `onto` (such as
  * the PR's published side), unchanged. Reads only: nothing is retained or
  * saved.
@@ -2409,11 +2422,7 @@ export type ComparisonChoice = { label: string; endpoint: ComparisonEndpoint }
  */
 export type ComparisonEndpoint = { kind: "working_tree" } | { kind: "head" } | { kind: "ref"; value: string } | { kind: "worktree"; value: string }
 export type ComparisonRequest = { base: ComparisonEndpoint | null; target: ComparisonEndpoint; merge_base: boolean }
-export type ComparisonScore = ({ kind: "hunk"; hunk: string } | { kind: "diff" } | { kind: "block" } | { kind: "function" } | { kind: "file" }) & { path: string; line: number; end_line: number; 
-/**
- * The review signals `scores` fire, strongest first.
- */
-signals: Signal[]; scores: Scores }
+export type ComparisonScore = ({ kind: "hunk"; hunk: string } | { kind: "diff" } | { kind: "block" } | { kind: "function" } | { kind: "file" }) & { path: string; line: number; end_line: number; signals: Signal[]; scores: Scores }
 export type ComparisonSnapshot = { base_commit: string; selected_base_commit: string; target_commit: string; working_tree: boolean; merge_base: boolean }
 /**
  * State of a single component (one of `vtb`, `vtb-daemon`, `vtb-gate`, `vtb-scorer`) on
@@ -2464,11 +2473,7 @@ fires_at: number;
  * A fired signal is strong from this confidence.
  */
 strong_at: number }
-export type CreateLocalChatSessionInput = { 
-/**
- * A selection discussion has a permanently restricted runtime.
- */
-read_only?: boolean; harness: LocalChatHarnessKind; backend_session_id: string; 
+export type CreateLocalChatSessionInput = { discussion?: boolean; harness: LocalChatHarnessKind; backend_session_id: string; 
 /**
  * Persistent chat session this runtime serves; Vertebrae-owned
  * records such as tool-call annotations are keyed by it.
@@ -2602,6 +2607,10 @@ path: string;
  */
 kind: EntryKind; symlink: boolean }
 export type DirectoryListing = { path: string; entries: DirectoryEntry[]; truncated: boolean }
+/**
+ * A discussion (chat session `session_id`) on `thread`, in `worktree`.
+ */
+export type DiscussionEditRequest = { projectId: string; worktree: string; sessionId: string; thread: ReviewMappingRequest }
 /**
  * The discussion model: a chat harness, its provider and model.
  */
@@ -3824,18 +3833,7 @@ export type ScopeSegment = { kind: DeclarationKind;
  * a word for the kind where there is none.
  */
 keyword: string; name: string; old_line: number | null; new_line: number | null }
-/**
- * The ticket whose artifact keeps a comparison's scores.
- */
-export type ScoreTarget = 
-/**
- * Whatever snapshot is shown.
- */
-{ kind: "ticket"; ticket_id: string } | 
-/**
- * The shown snapshot is `pr`'s published base and head.
- */
-{ kind: "pull_request"; ticket_id: string; pr: ReviewStoryPr }
+export type ScoreTarget = { kind: "ticket"; ticket_id: string } | { kind: "pull_request"; ticket_id: string; pr: ReviewStoryPr }
 export type Scores = { gguf_sha256: string; heads: Partial<{ [key in string]: Partial<{ [key in string]: number }> }>; ui_hidden_probes: string[] }
 export type SecretEdit = { action: "keep" } | { action: "replace"; value: string } | { action: "clear" } | { action: "migrate" }
 /**

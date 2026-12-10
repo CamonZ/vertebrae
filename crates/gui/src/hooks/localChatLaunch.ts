@@ -1,10 +1,11 @@
 import { commands } from "../bindings";
-import type { CreateLocalChatSessionInput } from "../bindings";
+import type { CreateLocalChatSessionInput, PermissionMode } from "../bindings";
 import { useChatStandbyStore } from "../stores/chatStandbyStore";
 import { useChatStore } from "../stores/chatStore";
 import type { ChatSession } from "../stores/chatStore";
 import { gateChatAcceptsSubmission } from "../utils/gateChat";
 import { DEFAULT_LOCAL_CHAT_HARNESS } from "../utils/localChatPersistence";
+import { harnessPermissionMode } from "../utils/permissionMode";
 import { associationRecordingTarget } from "./useChatAssociation";
 
 /**
@@ -17,7 +18,7 @@ export function sessionLaunchInput(
   workingDir: string | null
 ): CreateLocalChatSessionInput {
   const { worktreePath, branch } = associationRecordingTarget(
-    session.association
+    governingChat(session).association
   );
   const speedTier = session.selectedSpeedTier ?? null;
   return {
@@ -34,16 +35,32 @@ export function sessionLaunchInput(
     model_id: session.selectedModelId ?? null,
     reasoning_effort: session.selectedReasoningEffort ?? null,
     ...(speedTier ? { speed_tier: speedTier } : {}),
-    permission_mode: session.permissionMode ?? "default",
+    permission_mode: sessionPermissionMode(session),
     personality: session.selectedPersonality ?? null,
     ...(session.providerId ? { provider_id: session.providerId } : {}),
-    ...(session.discussion ? { read_only: true } : {}),
+    ...(session.discussion ? { discussion: true } : {}),
     // A gate that no longer waits would fail validation; the chat resumes
     // unbound and re-entry rebinds it live.
     ...(session.gate && gateChatAcceptsSubmission(session.gateStatus)
       ? { gate: session.gate }
       : {}),
   };
+}
+
+export function governingChat(session: ChatSession): ChatSession {
+  const parentChatId = session.discussion?.parentChatId;
+  const sessions: Partial<Record<string, ChatSession>> =
+    useChatStore.getState().sessions;
+
+  return (parentChatId && sessions[parentChatId]) || session;
+}
+
+export function sessionPermissionMode(session: ChatSession): PermissionMode {
+  const governing = governingChat(session);
+
+  return governing === session
+    ? (session.permissionMode ?? "default")
+    : harnessPermissionMode(session.harness, governing.permissionMode);
 }
 
 /** Where `session`'s backend session runs, when the session says. */

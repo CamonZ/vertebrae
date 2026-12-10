@@ -330,15 +330,6 @@ pub struct HarnessRuntimeFactory {
 mod decision_model;
 pub use decision_model::ResolvedDecisionModel;
 
-/// Whether a read-only discussion may approve a provider tool request named
-/// `tool_name`. Each adapter owns its read-only set: Claude exposes
-/// [`vertebrae_harness_claude::CLAUDE_READ_ONLY_TOOLS`]; Codex reads files
-/// inside its native read-only sandbox and never asks for approval, so it
-/// contributes nothing to approve. Names match verbatim.
-pub fn read_only_tool_permitted(tool_name: &str) -> bool {
-    vertebrae_harness_claude::is_claude_read_only_tool(tool_name)
-}
-
 pub use vertebrae_harness_acp::{AcpRuntime, Discovery as AcpDiscovery};
 
 /// Validated executable and literal arguments for an ACP agent.
@@ -495,10 +486,7 @@ impl HarnessRuntimeFactory {
         if options.request_config.read_only
             && !matches!(resolved.harness, StepHarness::Claude | StepHarness::Codex)
         {
-            let message = format!(
-                "read-only discussion policy is unsupported by '{}'",
-                resolved.harness
-            );
+            let message = format!("read-only policy is unsupported by '{}'", resolved.harness);
 
             return Err(HarnessError::Unsupported(message));
         }
@@ -1378,26 +1366,6 @@ mod tests {
             .filter(|pair| pair[0] == flag)
             .map(|pair| pair[1].as_str())
             .collect()
-    }
-
-    #[test]
-    fn read_only_tool_permission_follows_the_adapter_read_only_set() {
-        for tool in ["Read", "Grep", "Glob"] {
-            assert!(read_only_tool_permitted(tool), "{tool}");
-        }
-        for tool in [
-            "Write",
-            "Edit",
-            "MultiEdit",
-            "NotebookEdit",
-            "Bash",
-            "Shell",
-            "WebFetch",
-            "mcp__vtb-gate__permission_prompt",
-            "glob",
-        ] {
-            assert!(!read_only_tool_permitted(tool), "{tool}");
-        }
     }
 
     /// Launch policy: caller-supplied agent options can never widen the

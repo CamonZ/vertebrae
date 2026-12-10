@@ -333,9 +333,10 @@ impl LocalChatHarness for AcpLocalChatHarness {
         input: HarnessCreateSessionInput,
         runtime: LocalChatRuntime,
     ) -> Result<(), LocalChatSessionError> {
-        if input.read_only || input.gate.is_some() {
+        if input.gate.is_some() {
             return Err(LocalChatSessionError::UnsupportedHarness(self.kind()));
         }
+        let developer_instructions = input.developer_instructions();
         let adapter = Self::configured_adapter(self.config_path.clone(), input.provider_id).await?;
         let id = input.backend_session_id;
         let events = Arc::new(
@@ -358,10 +359,8 @@ impl LocalChatHarness for AcpLocalChatHarness {
                         .provider_resume_id
                         .map_or(SessionMode::New, |id| SessionMode::Resume(id.into())),
                     config: RequestConfig {
+                        developer_instructions: Some(developer_instructions),
                         working_directory: input.working_dir.map(PathBuf::from),
-                        developer_instructions: Some(
-                            crate::local_chat::session_developer_instructions(input.gate.as_ref()),
-                        ),
                         ..Default::default()
                     },
                 },
@@ -673,7 +672,7 @@ for line in sys.stdin:
             harness
                 .create_session(
                     HarnessCreateSessionInput {
-                        read_only: false,
+                        discussion: false,
                         backend_session_id: name.into(),
                         working_dir: Some(directory.path().to_str().unwrap().into()),
                         initial_prompt: None,

@@ -168,7 +168,6 @@
   text-underline-offset: 3px;
 }
 
-.selection-mini-badge,
 .selection-mini-outdated {
   flex-shrink: 0;
   padding: 0 7px;

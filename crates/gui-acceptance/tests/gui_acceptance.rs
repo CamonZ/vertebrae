@@ -632,6 +632,7 @@ async fn main() {
                 {
                     steps::gate_chat::reset_default_local_chat_provider(world).await;
                     steps::gate_chat::reset_gate_steering_thresholds(world).await;
+                    steps::selection_discussions::reset_ui_preferences(world).await;
                 }
 
                 // Own one app/WebKit network process per scenario. A cancelled

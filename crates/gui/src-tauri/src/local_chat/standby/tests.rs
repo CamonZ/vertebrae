@@ -198,7 +198,7 @@ fn input(
     first_turn: Option<&str>,
 ) -> CreateLocalChatSessionInput {
     CreateLocalChatSessionInput {
-        read_only: false,
+        discussion: false,
         harness: LocalChatHarnessKind::Claude,
         backend_session_id: id.into(),
         chat_session_id: chat.into(),

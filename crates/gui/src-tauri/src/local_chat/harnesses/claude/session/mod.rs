@@ -34,10 +34,10 @@ use crate::local_chat::harnesses::claude::args::{
 };
 use crate::local_chat::harnesses::shared::core_permission_mode;
 use crate::local_chat::{
-    discussion_developer_instructions, session_developer_instructions, HarnessCreateSessionInput,
-    LocalChatEvent, LocalChatEventSink, LocalChatHarnessKind, LocalChatPersonalityOption,
-    LocalChatProviderSelection, LocalChatRuntime, LocalChatSessionError,
-    LocalChatSessionErrorEvent, LocalChatSessionWarningEvent, LocalChatTurnSettings,
+    HarnessCreateSessionInput, LocalChatEvent, LocalChatEventSink, LocalChatHarnessKind,
+    LocalChatPersonalityOption, LocalChatProviderSelection, LocalChatRuntime,
+    LocalChatSessionError, LocalChatSessionErrorEvent, LocalChatSessionWarningEvent,
+    LocalChatTurnSettings,
 };
 use crate::shell_environment::{user_shell_environment, ShellEnvironment};
 use crate::telemetry;
@@ -923,18 +923,13 @@ impl ClaudeSessionRuntime {
                     SessionMode::Resume(ProviderResumeId::new(id))
                 }),
             config: RequestConfig {
-                read_only: input.read_only,
                 verbosity: None,
                 working_directory: Some(working_dir),
                 model,
                 reasoning_effort: input.reasoning_effort.clone(),
                 speed_tier: input.speed_tier.as_deref().and_then(SpeedTier::parse),
                 personality,
-                developer_instructions: Some(if input.read_only {
-                    discussion_developer_instructions()
-                } else {
-                    session_developer_instructions(input.gate.as_ref())
-                }),
+                developer_instructions: Some(input.developer_instructions()),
                 ..RequestConfig::default()
             },
         };

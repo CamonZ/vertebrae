@@ -134,3 +134,77 @@ fn numbered_lines_clamp_and_drop_line_endings() {
     assert_eq!(numbered_lines(text, 2, 2), vec![(2, "two".into())]);
     assert!(numbered_lines(text, 4, 9).is_empty());
 }
+
+/// One edit replaces original lines `from..to` (0-based, half-open) with
+/// `inserted` new lines; every line is distinct, so git's diff is exactly
+/// that edit. The range follows to the new lines when the edit is inside
+/// or overlaps it, and to its shifted lines otherwise.
+#[hegel::test(test_cases = 300)]
+fn following_a_range_matches_a_single_edit_oracle(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    let count = tc.draw(gs::integers::<i64>().min_value(1).max_value(20));
+    let start = tc.draw(gs::integers::<i64>().min_value(0).max_value(count - 1));
+    let end = tc.draw(gs::integers::<i64>().min_value(start + 1).max_value(count));
+    let from = tc.draw(gs::integers::<i64>().min_value(0).max_value(count));
+    let to = tc.draw(gs::integers::<i64>().min_value(from).max_value(count));
+    let inserted = tc.draw(gs::integers::<i64>().min_value(0).max_value(4));
+    tc.assume(to > from || inserted > 0);
+
+    let original: String = (0..count).map(|index| format!("line-{index}\n")).collect();
+    let current: String = (0..from)
+        .map(|index| format!("line-{index}\n"))
+        .chain((0..inserted).map(|index| format!("new-{index}\n")))
+        .chain((to..count).map(|index| format!("line-{index}\n")))
+        .collect();
+    let shift = inserted - (to - from);
+    let inside = if from == to {
+        start < from && from < end
+    } else {
+        from < end && to > start
+    };
+    let (followed_start, followed_end) = if inside {
+        (start.min(from), end.max(to) + shift)
+    } else if to <= start {
+        (start + shift, end + shift)
+    } else {
+        (start, end)
+    };
+    let expected = (followed_end > followed_start).then(|| ReviewLineRange {
+        start_line: followed_start as u32 + 1,
+        line: followed_end as u32,
+    });
+
+    let range = ReviewLineRange {
+        start_line: start as u32 + 1,
+        line: end as u32,
+    };
+    let map = LineMap::new(original.as_bytes(), current.as_bytes()).unwrap();
+    assert_eq!(map.follow(range).unwrap(), expected);
+}
+
+/// A range no edit touches follows exactly where it maps.
+#[hegel::test]
+fn following_an_untouched_range_is_mapping_it(tc: hegel::TestCase) {
+    use hegel::generators as gs;
+    let lines = |tc: &hegel::TestCase| -> String {
+        tc.draw(gs::vecs(gs::integers::<u8>().max_value(5)).max_size(12))
+            .into_iter()
+            .map(|line| format!("{line}\n"))
+            .collect()
+    };
+    let original = lines(&tc);
+    let current = lines(&tc);
+    let count = original.lines().count() as u32;
+    tc.assume(count > 0);
+    let start = tc.draw(gs::integers::<u32>().min_value(1).max_value(count));
+    let line = tc.draw(gs::integers::<u32>().min_value(start).max_value(count));
+    let range = ReviewLineRange {
+        start_line: start,
+        line,
+    };
+
+    let map = LineMap::new(original.as_bytes(), current.as_bytes()).unwrap();
+    if let Some(mapped) = map.map(range).unwrap() {
+        assert_eq!(map.follow(range).unwrap(), Some(mapped));
+    }
+}

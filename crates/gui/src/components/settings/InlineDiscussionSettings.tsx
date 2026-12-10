@@ -274,7 +274,7 @@ export function InlineDiscussionSettings({
         )}
       </div>
       <p className="text-content text-[var(--color-fg-soft)]">
-        Inline discussions always use the enforced read-only permission policy.
+        Inline discussions follow the permissions of the chat they belong to.
         Model changes reset options the new model does not support.
       </p>
       {storageError && (

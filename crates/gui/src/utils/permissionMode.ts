@@ -1,4 +1,4 @@
-import type { PermissionMode } from "../bindings";
+import type { LocalChatHarnessKind, PermissionMode } from "../bindings";
 
 const PERMISSION_MODES: readonly PermissionMode[] = [
   "acceptEdits",
@@ -25,4 +25,21 @@ export function parsePermissionMode(
     return value as PermissionMode;
   }
   return LEGACY_PERMISSION_MODES[value];
+}
+
+const CODEX_PERMISSION_MODES: ReadonlySet<PermissionMode> = new Set([
+  "default",
+  "auto",
+  "bypassPermissions",
+]);
+
+export function harnessPermissionMode(
+  harness: LocalChatHarnessKind,
+  mode: PermissionMode | null | undefined
+): PermissionMode {
+  const requested = mode ?? "default";
+
+  return harness === "codex" && !CODEX_PERMISSION_MODES.has(requested)
+    ? "default"
+    : requested;
 }

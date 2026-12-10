@@ -541,9 +541,6 @@ impl LocalChatSessionManager {
     async fn bind_session(&self, input: &CreateLocalChatSessionInput, runtime: &LocalChatRuntime) {
         let backend_session_id = &input.backend_session_id;
         let permission_bridge = runtime.permission_bridge();
-        if input.read_only {
-            permission_bridge.bind_read_only(backend_session_id);
-        }
         if let Some(gate) = &input.gate {
             permission_bridge.bind_gate(backend_session_id, gate.clone());
         }
@@ -846,7 +843,6 @@ impl LocalChatSessionManager {
             self.permission_bridge
                 .fail_pending_permissions_for_session(session_id, permission_message);
             self.permission_bridge.unbind_gate(session_id);
-            self.permission_bridge.unbind_read_only(session_id);
         }
         self.recordings.end_all();
 
@@ -957,7 +953,6 @@ impl LocalChatSessionManager {
         {
             registry.remove(backend_session_id);
             self.permission_bridge.unbind_gate(backend_session_id);
-            self.permission_bridge.unbind_read_only(backend_session_id);
             self.recordings.end(backend_session_id);
         }
     }

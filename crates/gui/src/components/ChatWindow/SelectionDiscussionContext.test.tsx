@@ -25,6 +25,7 @@ import type {
   LocalChatToolCallEvent,
   LocalChatToolResultEvent,
   LocalChatTurnStartedEvent,
+  PermissionRequestEvent,
 } from "../../bindings";
 import { commands, events, type ReviewThread } from "../../bindings";
 import { useChatStore } from "../../stores/chatStore";
@@ -39,6 +40,7 @@ import {
   SelectionDiscussions,
   captureCodeSelection,
   isOutdated,
+  type SelectionThread,
 } from "./selectionDiscussions";
 import { parsePatch } from "../thread/toolChange/diffLineMapper";
 import { SideDiscussions } from "./SideDiscussions";
@@ -65,6 +67,9 @@ const transport = vi.hoisted(() => ({
   started: null as
     | ((event: { payload: LocalChatTurnStartedEvent }) => void)
     | null,
+  permission: null as
+    | ((event: { payload: PermissionRequestEvent }) => void)
+    | null,
   unlisten: vi.fn(),
 }));
 
@@ -88,6 +93,9 @@ vi.mock("../../bindings", () => {
       getProjects: vi.fn(async () => ({ status: "ok", data: [] })),
       captureReviewAnchor: vi.fn(),
       mapReviewThreads: vi.fn(),
+      followDiscussionEdit: vi.fn(() =>
+        Promise.resolve({ status: "ok", data: true })
+      ),
       loadLocalChatSessionIndex: vi.fn(async () => ({
         status: "ok",
         data: [],
@@ -95,6 +103,9 @@ vi.mock("../../bindings", () => {
       listReviewThreads: vi.fn(async () => ({ status: "ok", data: [] })),
       readReviewAnchor: vi.fn(async () => ({ status: "ok", data: "selected" })),
       putReviewThread: vi.fn(async () => ({ status: "ok", data: null })),
+      resolvePermissionRequest: vi.fn(() =>
+        Promise.resolve({ status: "ok", data: null })
+      ),
     },
     events: {
       localChatTextEvent: listener("text"),
@@ -107,7 +118,7 @@ vi.mock("../../bindings", () => {
       localChatSessionTitleEvent: listener(),
       localChatSessionUsageEvent: listener(),
       localChatFileChangeEvent: listener(),
-      permissionRequestEvent: listener(),
+      permissionRequestEvent: listener("permission"),
       localChatSessionWarningEvent: listener(),
       localChatCompactionEvent: listener(),
       localChatAnnotationEvent: listener(),
@@ -386,7 +397,7 @@ it("selection, opening a thread and attaching are passive; explicit asks capture
 
   const selectedCodeMatcher = expect.stringContaining('"code":"selected"');
   const requestMatcher = expect.objectContaining({
-    read_only: true,
+    discussion: true,
     working_dir: "/A",
     provider_resume_id: null,
     initial_prompt: selectedCodeMatcher,
@@ -1141,7 +1152,7 @@ it("generated provider journeys observe command dispatch and retire responses ac
                   current.state === "closed" && current.resumeId !== null;
 
                 expect(input).toMatchObject({
-                  read_only: true,
+                  discussion: true,
                   working_dir: `/${scope()}`,
                   provider_resume_id: resumes ? current.resumeId : null,
                 });
@@ -1764,7 +1775,7 @@ it("keeps the captured provider when switching away from a dedicated model", asy
     harness: "codex",
     provider_id: "custom",
     model_id: "dedicated",
-    read_only: true,
+    discussion: true,
     working_dir: "/A",
   });
 
@@ -1983,7 +1994,7 @@ it("captures the provider and model when the question is asked", async () => {
       harness: "codex",
       provider_id: "custom",
       model_id: "dedicated",
-      read_only: true,
+      discussion: true,
     })
   );
 });
@@ -2054,11 +2065,10 @@ it("sends custom effort and speed without applying a removed personality prefere
   await send();
 
   const request = expect.objectContaining({
-    read_only: true,
+    discussion: true,
     reasoning_effort: "high",
     speed_tier: "fast",
     personality: null,
-    // The harness's read-only policy owns permissions for discussions.
     permission_mode: "default",
   });
 
@@ -2465,6 +2475,54 @@ it("renders a discussion's tool calls, results and errors with the main chat's T
   view.unmount();
 });
 
+it.each([
+  { button: "Approve", behavior: "allow", outcome: "approved" },
+  { button: "Deny", behavior: "deny", outcome: "denied" },
+])(
+  "answers a discussion's permission prompt from its thread: $button",
+  async ({ button, behavior, outcome }) => {
+    render(fixture());
+    await open();
+
+    const id = await send("Run the tests");
+
+    act(() =>
+      transport.permission?.({
+        payload: {
+          request_id: "permission-1",
+          session_id: id,
+          tool_name: "Bash",
+          tool_use_id: "bash-1",
+          input: { command: "cargo test" },
+          message: "Run cargo test?",
+        },
+      })
+    );
+
+    const thread = screen.getByTestId("selection-mini-thread");
+    const prompt = within(thread).getByRole("region", {
+      name: "Permission required: Bash",
+    });
+
+    fireEvent.click(within(prompt).getByRole("button", { name: button }));
+
+    await within(thread).findByRole("region", {
+      name: `Permission ${outcome}: Bash`,
+    });
+    expect(vi.mocked(commands).resolvePermissionRequest.mock.calls).toEqual([
+      [
+        {
+          request_id: "permission-1",
+          behavior,
+          message: behavior === "deny" ? "Denied from Vertebrae GUI" : null,
+          updated_input:
+            behavior === "allow" ? { command: "cargo test" } : null,
+        },
+      ],
+    ]);
+  }
+);
+
 it.each(["worktree", "tool_call"] as const)(
   "hides inline Ask on %s until the worktree has a first commit",
   async (surface) => {
@@ -2530,7 +2588,7 @@ it("captures the selected range before starting an inline thread", async () => {
   });
 });
 
-it("captures a historical selection and sends the exact recorded code to the read-only provider", async () => {
+it("captures a historical selection and sends the exact recorded code to the provider", async () => {
   render(fixture("A", vi.fn(), "main-chat"));
   const turn = { sessionId: "main-chat", turnId: "recorded-turn" };
   const recorded = {
@@ -2569,7 +2627,7 @@ it("captures a historical selection and sends the exact recorded code to the rea
     expect(commands.createLocalChatSession).toHaveBeenCalledWith(
       expect.objectContaining({
         working_dir: "/recorded-checkout",
-        read_only: true,
+        discussion: true,
         initial_prompt: `Context: ${JSON.stringify({
           path: recorded.path,
           side: "new",
@@ -2963,6 +3021,132 @@ it("restores sessionless threads and applies refreshed positions and tombstones 
   });
 });
 
+it("moves an outdated discussion onto the lines its own edit left", async () => {
+  const mocked = vi.mocked(commands);
+  const mockedEvents = vi.mocked(events);
+  findFixtureProject();
+  const row = restoredRow({
+    status: "outdated",
+    startLine: null,
+    line: null,
+    outdatedNoted: true,
+  });
+  mocked.listReviewThreads.mockResolvedValue({
+    status: "ok",
+    data: [row],
+  });
+  mocked.mapReviewThreads.mockResolvedValue({
+    status: "ok",
+    data: [
+      {
+        threadId: row.threadId,
+        status: "outdated",
+        startLine: null,
+        line: null,
+      },
+    ],
+  });
+  const snapshot = { wholeBranch: false, files: fixtureFiles };
+  const follows = mocked.followDiscussionEdit.mock;
+
+  render(fixture());
+  await screen.findByRole("button", { name: "Reopen selection discussion" });
+  act(() => {
+    controllerFor("A").sent(row.threadId, "discussion-chat", true);
+  });
+  const settle = (change: () => void) =>
+    act(async () => {
+      change();
+      await Promise.resolve();
+    });
+  const reconcile = () =>
+    settle(() => {
+      liveDiscussion.reconcile(snapshot);
+    });
+  await reconcile();
+  await reconcile();
+  expect(follows.calls).toHaveLength(1);
+  expect(follows.calls.at(0)?.[0]).toMatchObject({
+    projectId: "project-id",
+    worktree: "/A",
+    sessionId: "discussion-chat",
+    thread: {
+      threadId: row.threadId,
+      originalBlobId: "blob",
+      range: { startLine: 1, line: 1 },
+    },
+  });
+
+  const annotate = (session_id: string, kind: string) =>
+    settle(() => {
+      for (const [listener] of mockedEvents.localChatAnnotationEvent.listen.mock
+        .calls)
+        listener({
+          event: "local-chat-annotation-event",
+          id: 1,
+          payload: {
+            session_id,
+            annotation: {
+              session_id,
+              tool_id: "edit",
+              kind,
+              payload: {},
+              recorded_at: "2026-12-10T00:00:00Z",
+            },
+          },
+        });
+    });
+  await annotate("main-chat", "worktree_delta");
+  await annotate("discussion-chat", "worktree_history");
+  expect(follows.calls).toHaveLength(1);
+  await annotate("discussion-chat", "worktree_delta");
+  expect(follows.calls).toHaveLength(2);
+
+  mocked.readReviewAnchor.mockResolvedValueOnce({
+    status: "ok",
+    data: "edited\nlines\n",
+  });
+  mocked.mapReviewThreads.mockResolvedValue({
+    status: "ok",
+    data: [{ threadId: row.threadId, status: "open", startLine: 1, line: 2 }],
+  });
+  const maps = mocked.mapReviewThreads.mock.calls.length;
+  await settle(() => {
+    emitChange({
+      ...row,
+      revision: 2,
+      payload: {
+        ...row.payload,
+        originalBlobId: "edited",
+        originalLine: 2,
+        status: "open",
+        startLine: 1,
+        line: 2,
+        outdatedNoted: false,
+      },
+    });
+  });
+
+  await waitFor(() => {
+    expect(liveDiscussion.threads.at(0)?.git.original.code).toBe(
+      "edited\nlines"
+    );
+  });
+  expect(mocked.readReviewAnchor.mock.lastCall).toEqual([
+    "/A",
+    row.threadId,
+    { startLine: 1, line: 2 },
+  ]);
+  await waitFor(() => {
+    expect(mocked.mapReviewThreads.mock.calls.length).toBeGreaterThan(maps);
+  });
+  expect(liveDiscussion.threads).toHaveLength(1);
+  const [moved] = liveDiscussion.threads as [SelectionThread];
+  expect(isOutdated(moved)).toBe(false);
+  expect(moved.outdatedNoted).toBe(false);
+  expect(moved.anchor).toMatchObject({ startLine: 1, endLine: 2 });
+});
+
 function defer<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>((complete) => {
@@ -3347,7 +3531,7 @@ it("rejects a saved tool call without an ID and restores a valid tool marker tha
     await send("Start this saved selection");
     expect(commands.createLocalChatSession).toHaveBeenCalledWith(
       expect.objectContaining({
-        read_only: true,
+        discussion: true,
         working_dir: "/A",
         initial_prompt: expect.stringContaining(
           "Question: Start this saved selection"

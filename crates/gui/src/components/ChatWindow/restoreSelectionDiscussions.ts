@@ -64,6 +64,16 @@ export function findDiscussionSession(
   );
 }
 
+/** Where a saved discussion's captured lines are read from: its anchor. */
+export function snippetKey({ threadId, payload }: ReviewThread) {
+  const { originalBlobId, originalStartLine, originalLine } = payload;
+  return [threadId, originalBlobId, originalStartLine, originalLine].join(":");
+}
+
+export function sameCapture(a: ReviewThread, b: ReviewThread) {
+  return snippetKey(a) === snippetKey(b);
+}
+
 export async function readSavedDiscussion(
   thread: ReviewThread,
   scope: DiscussionBindingScope,
@@ -114,7 +124,8 @@ export async function readSavedDiscussion(
   }
   const sessionId =
     findDiscussionSession(sessions, scope, threadId)?.id ?? null;
-  let read = snippets.get(threadId);
+  const key = snippetKey(thread);
+  let read = snippets.get(key);
   if (!read) {
     read = unwrapAnchor(
       commands.readReviewAnchor(scope.worktreePath, threadId, {
@@ -122,12 +133,12 @@ export async function readSavedDiscussion(
         line: payload.originalLine,
       })
     ).then((code) => code.replace(/\n$/, ""));
-    snippets.set(threadId, read);
+    snippets.set(key, read);
   }
   try {
     return { thread, home, fullFile, sessionId, code: await read };
   } catch (error) {
-    if (snippets.get(threadId) === read) snippets.delete(threadId);
+    if (snippets.get(key) === read) snippets.delete(key);
     return {
       thread,
       home,

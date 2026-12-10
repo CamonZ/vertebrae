@@ -212,7 +212,6 @@ pub(crate) struct PermissionBridge {
     /// Gate chats by backend session ID. Their bound submission command is
     /// approved without prompting, whichever harness asks.
     gate_bindings: Arc<Mutex<HashMap<String, LocalChatGateBinding>>>,
-    read_only_sessions: Arc<Mutex<std::collections::HashSet<String>>>,
 }
 
 #[cfg(unix)]
@@ -260,22 +259,7 @@ impl PermissionBridge {
             pending_permissions: Arc::new(Mutex::new(HashMap::new())),
             pending_harness_controls: Arc::new(Mutex::new(HashMap::new())),
             gate_bindings: Arc::new(Mutex::new(HashMap::new())),
-            read_only_sessions: Arc::default(),
         }
-    }
-
-    pub(crate) fn bind_read_only(&self, session_id: &str) {
-        self.read_only_sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .insert(session_id.to_owned());
-    }
-
-    fn is_read_only(&self, session_id: &str) -> bool {
-        self.read_only_sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .contains(session_id)
     }
 
     /// Approve `session_id`'s submission for `gate` without prompting.
@@ -300,13 +284,6 @@ impl PermissionBridge {
         }
         bindings.insert(session_id.to_string(), gate);
         true
-    }
-
-    pub(crate) fn unbind_read_only(&self, session_id: &str) {
-        self.read_only_sessions
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .remove(session_id);
     }
 
     pub(crate) fn unbind_gate(&self, session_id: &str) {
@@ -366,12 +343,6 @@ impl PermissionBridge {
         app_handle: Option<tauri::AppHandle>,
         request: ControlRequestEnvelope,
     ) -> Result<ControlResolution, HarnessError> {
-        if self.is_read_only(backend_session_id) {
-            let decision = read_only_decision(read_only_control_tool(&request));
-
-            return local_decision_to_control_resolution(&request, decision);
-        }
-
         if requested_command(&request)
             .is_some_and(|command| self.gate_allows(backend_session_id, command))
         {
@@ -645,17 +616,6 @@ impl PermissionBridge {
                 return;
             }
         };
-
-        if self.is_read_only(&session_id) {
-            let decision = read_only_decision(Some(&request.tool_name));
-            let result = Self::write_permission_socket_decision(&mut stream, &decision);
-
-            if let Err(error) = result {
-                log::warn!("Failed to deliver a read-only discussion permission decision: {error}");
-            }
-
-            return;
-        }
 
         if request.tool_name == "Bash"
             && request
@@ -1082,48 +1042,6 @@ fn allow_decision(updated_input: Option<serde_json::Value>) -> LocalPermissionDe
         behavior: "allow".to_string(),
         message: None,
         updated_input,
-    }
-}
-
-pub(crate) const READ_ONLY_DENIAL: &str = "Selection discussions are read only.";
-
-/// A read-only session approves exactly the harness adapters' read-only tool
-/// set, without prompting, and denies everything else.
-fn read_only_decision(tool_name: Option<&str>) -> LocalPermissionDecision {
-    if tool_name.is_some_and(vertebrae_harness::read_only_tool_permitted) {
-        return allow_decision(None);
-    }
-
-    LocalPermissionDecision {
-        behavior: "deny".into(),
-        message: Some(READ_ONLY_DENIAL.into()),
-        updated_input: None,
-    }
-}
-
-/// The tool a read-only session's control asks for. Only a generic tool
-/// approval can name a read-only tool: command, file, network and grant
-/// requests are mutating or widening by category.
-fn read_only_control_tool(request: &ControlRequestEnvelope) -> Option<&str> {
-    let ControlRequest::Approval(approval) = &request.request else {
-        return None;
-    };
-    if approval.category != ApprovalCategory::AdditionalPermission {
-        return None;
-    }
-    let presented = request
-        .presentation
-        .as_ref()
-        .and_then(|presentation| presentation.tool_name.as_deref());
-    let detailed = approval
-        .details
-        .as_ref()
-        .and_then(|details| details.get("tool_name"))
-        .and_then(serde_json::Value::as_str);
-
-    match (presented, detailed) {
-        (Some(presented), Some(detailed)) if presented != detailed => None,
-        (presented, detailed) => presented.or(detailed),
     }
 }
 

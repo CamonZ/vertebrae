@@ -119,10 +119,9 @@ pub struct LocalChatHarnessCatalog {
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type, PartialEq, Eq)]
 pub struct CreateLocalChatSessionInput {
-    /// A selection discussion has a permanently restricted runtime.
     #[serde(default)]
     #[specta(optional)]
-    pub read_only: bool,
+    pub discussion: bool,
     pub harness: LocalChatHarnessKind,
     pub backend_session_id: String,
     /// Persistent chat session this runtime serves; Vertebrae-owned
@@ -232,7 +231,7 @@ impl LocalChatProviderSelection {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct HarnessCreateSessionInput {
-    pub(crate) read_only: bool,
+    pub(crate) discussion: bool,
     pub(crate) backend_session_id: String,
     pub(crate) working_dir: Option<String>,
     pub(crate) initial_prompt: Option<String>,
@@ -253,7 +252,7 @@ impl CreateLocalChatSessionInput {
         provider: Option<LocalChatProviderSelection>,
     ) -> HarnessCreateSessionInput {
         HarnessCreateSessionInput {
-            read_only: self.read_only,
+            discussion: self.discussion,
             backend_session_id: self.backend_session_id,
             working_dir: self.working_dir,
             initial_prompt: self.initial_prompt,
@@ -267,6 +266,51 @@ impl CreateLocalChatSessionInput {
             provider_id: self.provider_id,
             gate: self.gate,
         }
+    }
+}
+
+impl HarnessCreateSessionInput {
+    pub(crate) fn developer_instructions(&self) -> String {
+        if self.discussion {
+            super::discussion_developer_instructions()
+        } else {
+            super::session_developer_instructions(self.gate.as_ref())
+        }
+    }
+}
+
+#[cfg(test)]
+pub(crate) fn generated_chat_input(tc: &hegel::TestCase) -> HarnessCreateSessionInput {
+    use hegel::generators as gs;
+
+    let optional = |values: &[&str]| {
+        tc.draw(gs::optional(gs::sampled_from(values)))
+            .map(str::to_owned)
+    };
+
+    HarnessCreateSessionInput {
+        discussion: false,
+        backend_session_id: "backend-launch".into(),
+        working_dir: optional(&["/tmp/project", "/tmp/project-worktree"]),
+        initial_prompt: optional(&["Why is this here?"]),
+        provider_resume_id: optional(&["resume-1"]),
+        model_id: optional(&["opus", "sonnet", "gpt-test"]),
+        reasoning_effort: optional(&["low", "high"]),
+        speed_tier: optional(&["fast"]),
+        permission_mode: tc.draw(gs::optional(gs::sampled_from(
+            &[
+                PermissionMode::Default,
+                PermissionMode::AcceptEdits,
+                PermissionMode::BypassPermissions,
+                PermissionMode::DontAsk,
+                PermissionMode::Plan,
+                PermissionMode::Auto,
+            ][..],
+        ))),
+        personality: optional(&["pragmatic"]),
+        provider: None,
+        provider_id: None,
+        gate: None,
     }
 }
 

@@ -225,18 +225,22 @@ struct TestAdapter {
     runtime_state: Arc<MockRuntimeState>,
     handle: Arc<MockSessionHandle>,
     provider_configs: Arc<Mutex<Vec<HarnessFactoryConfig>>>,
+    runtime_options: Arc<Mutex<Vec<HarnessRuntimeOptions>>>,
 }
 
 fn test_adapter(session_id: &str) -> TestAdapter {
     let runtime_state = Arc::new(MockRuntimeState::default());
     let handle = Arc::new(MockSessionHandle::new(session_id));
     let provider_configs = Arc::new(Mutex::new(Vec::new()));
+    let runtime_options = Arc::new(Mutex::new(Vec::new()));
     let adapter = ClaudeSessionRuntime::with_runtime_factory({
         let runtime_state = runtime_state.clone();
         let handle = handle.clone();
         let provider_configs = provider_configs.clone();
-        move |config, options| {
+        let runtime_options = runtime_options.clone();
+        move |config, options: HarnessRuntimeOptions| {
             provider_configs.lock().unwrap().push(config);
+            runtime_options.lock().unwrap().push(options.clone());
             Ok(vertebrae_harness::HarnessRuntimeInstance {
                 provider: ProviderId::anthropic(),
                 harness: vertebrae_core::StepHarness::Claude,
@@ -253,12 +257,13 @@ fn test_adapter(session_id: &str) -> TestAdapter {
         runtime_state,
         handle,
         provider_configs,
+        runtime_options,
     }
 }
 
 fn input(session_id: &str, initial_prompt: Option<&str>) -> HarnessCreateSessionInput {
     HarnessCreateSessionInput {
-        read_only: false,
+        discussion: false,
         backend_session_id: session_id.into(),
         working_dir: Some("/ignored/by/prepared/session".into()),
         initial_prompt: initial_prompt.map(str::to_owned),
@@ -698,6 +703,59 @@ async fn start_request_appends_the_gate_protocol_for_gate_chats() {
             &gate
         )))
     );
+}
+
+#[hegel::test(test_cases = 60)]
+fn a_discussion_launches_like_its_parent_chat_apart_from_its_instructions(tc: hegel::TestCase) {
+    let chat = crate::local_chat::harness::generated_chat_input(&tc);
+    let discussion = HarnessCreateSessionInput {
+        discussion: true,
+        ..chat.clone()
+    };
+    let launch = |input: HarnessCreateSessionInput| {
+        let test = test_adapter(&input.backend_session_id);
+        let tokio = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
+
+        tokio
+            .block_on(test.adapter.create_prepared_session(
+                input,
+                LocalChatRuntime::inert_for_tests(),
+                prepared(None),
+            ))
+            .unwrap();
+
+        let mut options = test.runtime_options.lock().unwrap().remove(0);
+        let mut request = test.runtime_state.start_requests.lock().unwrap().remove(0);
+        let instructions = request.config.developer_instructions.take();
+        options.request_config.developer_instructions = None;
+
+        (
+            instructions,
+            serde_json::to_value(&options.agent_config).unwrap(),
+            options.request_config,
+            request,
+        )
+    };
+
+    let (chat_instructions, chat_agent, chat_config, chat_request) = launch(chat);
+    let (discussion_instructions, discussion_agent, discussion_config, discussion_request) =
+        launch(discussion);
+
+    assert_eq!(
+        chat_instructions,
+        Some(crate::local_chat::session_developer_instructions(None))
+    );
+    assert_eq!(
+        discussion_instructions,
+        Some(crate::local_chat::discussion_developer_instructions())
+    );
+    assert_eq!(discussion_agent, chat_agent);
+    assert_eq!(discussion_config, chat_config);
+    assert_eq!(discussion_request, chat_request);
+    assert!(!discussion_config.read_only);
 }
 
 #[tokio::test]

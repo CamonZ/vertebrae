@@ -20,7 +20,7 @@ use crate::{
 /// `environment` field.
 #[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
 pub struct RequestConfig {
-    /// Constrain this runtime to discussion without filesystem writes or tool approvals.
+    /// Constrain this runtime to reading, without filesystem writes or tool approvals.
     /// The factory rejects adapters without support for this policy.
     #[serde(default)]
     pub read_only: bool,

@@ -1,4 +1,5 @@
 use super::*;
+use crate::review_anchors::ReviewLineRange;
 use tauri::{AppHandle, Emitter, Manager, Runtime, State};
 
 mod links;
@@ -539,6 +540,40 @@ fn edit_review_thread(
     Ok((stored != previous).then(|| stored.into_wire()))
 }
 
+/// A discussion's anchor moved onto the code its own edit left: the
+/// retained blob `blob` (replacing `from_blob`) at `range`, now at
+/// `position` in the worktree, or outdated there.
+pub(super) struct AnchorRebase {
+    pub from_blob: String,
+    pub commit: String,
+    pub blob: String,
+    pub range: ReviewLineRange,
+    pub position: Option<ReviewLineRange>,
+}
+
+/// The rebased thread, or no change when it is gone or its anchor is no
+/// longer `from_blob`.
+pub(super) fn rebase_anchor(current: Option<&Record>, rebase: &AnchorRebase) -> Option<Value> {
+    let record = current.filter(|record| !record.tombstoned())?;
+    let mut stored: ReviewThreadInput = serde_json::from_value(record.visible().clone()).ok()?;
+    if stored.original_blob_id != rebase.from_blob {
+        return None;
+    }
+
+    stored.original_commit_id.clone_from(&rebase.commit);
+    stored.original_blob_id.clone_from(&rebase.blob);
+    stored.original_start_line = rebase.range.start_line;
+    stored.original_line = rebase.range.line;
+    stored.start_line = rebase.position.map(|position| position.start_line);
+    stored.line = rebase.position.map(|position| position.line);
+    stored.status = match rebase.position {
+        Some(_) => ReviewThreadStatus::Open,
+        None => ReviewThreadStatus::Outdated,
+    };
+    stored.outdated_noted = false;
+    Some(stored.into_wire())
+}
+
 #[tauri::command]
 #[specta::specta]
 pub async fn put_review_thread(
@@ -696,7 +731,7 @@ impl ThreadWrite {
     }
 }
 
-async fn write_thread(
+pub(super) async fn write_thread(
     app: &AppHandle,
     state: &AppState,
     project: &str,

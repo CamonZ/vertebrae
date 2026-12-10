@@ -47,6 +47,7 @@ import {
   knownWorkingDir,
   newBackendSessionId,
   sessionLaunchInput,
+  sessionPermissionMode,
   takeStandbyId,
 } from "./localChatLaunch";
 import { resolveContextWindow } from "../utils/modelContextWindow";
@@ -875,19 +876,13 @@ export async function doStartSession(
  * conversation; an unset model or effort keeps the session's current one.
  */
 export function localChatTurnSettings(
-  session: Pick<
-    ChatSession,
-    | "selectedModelId"
-    | "selectedReasoningEffort"
-    | "selectedSpeedTier"
-    | "permissionMode"
-  >
+  session: ChatSession
 ): LocalChatTurnSettings {
   return {
     speed_tier: session.selectedSpeedTier ?? null,
     model_id: session.selectedModelId ?? null,
     reasoning_effort: session.selectedReasoningEffort ?? null,
-    permission_mode: session.permissionMode ?? "default",
+    permission_mode: sessionPermissionMode(session),
   };
 }
 

@@ -24,10 +24,10 @@ Rust 1.99.1 backend. Add `${FORGE_HOME:-$HOME/.forge}/bin` to your shell's
 `PATH`.
 
 The Forge release supports Apple Silicon macOS and glibc Linux on x86-64 and
-ARM64. On other hosts, or to troubleshoot a local build, export
-`VTB_RUST_DRIVER=cargo` before setup and the local scripts. For shell commands,
-use `cargo build`, `cargo run`, or `cargo test` directly. Formatting, Clippy,
-and LLVM coverage continue to use Cargo.
+ARM64. Use `forge` for every Rust command: `forge build`, `forge run`,
+`forge test`, `forge fmt`, `forge clippy` and `forge llvm-cov`. Only on other
+hosts, or to troubleshoot a local build, export `VTB_RUST_DRIVER=cargo` before
+setup and the local scripts, and run the same subcommands with `cargo`.
 
 Use `bun install --frozen-lockfile` for local installs and `bun run <script>`
 for GUI commands. Keep Node available for scripts that invoke it explicitly.
@@ -270,7 +270,7 @@ personality/output-style preferences are discarded; follow mode continues to
 inherit the main conversation's style. Options use the shared
 catalog helpers. Model changes clear incompatible optional choices; stale saved
 choices block requests. Follow mode inherits the main conversation's model options.
-The permission policy stays read only and is not an editable model option.
+Permissions are not a model option: a discussion follows its chat's.
 Native Claude request options are normalized by the adapter: effort values use
 its supported allowlist and output-style identifiers retain their case. Inline
 style, speed and hook restrictions share one JSON settings argument. This
@@ -1218,12 +1218,13 @@ the attachment and the user's composer draft.
 
 Mini conversations are in memory for the mounted session/worktree. They survive
 panel close/reopen, but switching that identity or restarting the application
-retires them and closes their sessions. Each thread owns one read-only harness
+retires them and closes their sessions. Each thread owns one harness
 session: the first question starts it with the anchor (path, side, line range,
 selected snapshot, outdated flag) as JSON context, and follow-ups are new turns
 in that session carrying only the question, plus a one-time note once the
-anchor becomes outdated. The read-only policy is the session's developer
-instructions. Cancel marks the turn stopping and interrupts it without closing
+anchor becomes outdated. The discussion context is part of the session's
+developer instructions, after the main chat's instructions and agent-context
+index. Cancel marks the turn stopping and interrupts it without closing
 the process; the turn settles when the provider reports it interrupted.
 Only the active thread keeps an idle session; a collapsed thread's session
 closes once its reply settles, and its next question resumes the provider
@@ -1231,19 +1232,26 @@ conversation by its resume id (or restarts it with the anchor when the
 provider never reported one). Changing the discussion harness or provider
 starts a fresh session from the anchor; transcripts are never replayed.
 
-Discussion sessions can read the worktree but not change it. Claude launches
-with only `Read`, `Grep` and `Glob` (`--tools`), an empty strict MCP
-configuration, no plugin, skill or agent directories, hooks disabled and the
-default permission mode, without the option to bypass permissions later; it has
-no permission prompt tool, so reads outside the working directory are refused.
-Codex runs its shell tool inside the native read-only sandbox with approvals
-disabled and keeps apps, delegated agents, desktop/browser automation,
-code-host execution and inherited MCP servers off. The permission bridge
-approves exactly the adapters' read-only tool set for discussion sessions and
-denies everything else with "Selection discussions are read only.".
-Implementation requests can be attached to the main composer. One thread is
+Discussion sessions launch like the main chat for the same worktree: the same
+tools, MCP servers, skills, hooks and setting sources, differing only in their
+developer instructions (`discussion` on `CreateLocalChatSessionInput`). They
+use the parent chat's permission mode, read when the session starts and on
+every turn, so a mode change in the main chat applies to the discussion's next
+turn (normalized to what the discussion's harness supports). Approval requests
+reach the discussion thread through the shared permission bridge with the main
+chat's controls. A discussion records tool changes into the parent chat's
+association worktree, so its edits appear in Changes like any other. The
+discussion and the main chat may edit the same worktree at once; nothing locks
+it. Requests can still be attached to the main composer. One thread is
 active at a time; collapsed diff markers reopen prior discussions. Changed
-patches mark anchors outdated without replacing their original code snapshots.
+patches mark anchors outdated without replacing their original code snapshots,
+except where the discussion's own edit changed its lines: then
+`follow_discussion_edit` re-captures the anchor from that edit's recorded
+post-image, over the selected lines widened to every line the edit changed
+within or across them (`LineMap::follow`), so the thread stays on the code it
+changed. It runs when the discussion's `worktree_delta` annotation arrives and
+once per anchor when a mapping reports it outdated; an edit by anyone else
+still makes the anchor outdated, and a rebase clears the outdated note.
 Away from the diff, an opened anchored discussion in the Discussions section
 shows its diff chunk (`spanChunk`: the span's hunk rows plus up to three rows
 of context, as a one-hunk patch from `chunkPatch`). The chunk is drawn by a
@@ -1387,7 +1395,7 @@ once, at most 100 per discussion (Sacrum's limit). `origin_ref`
 holds only a full-file discussion's identity.
 
 A thread card's **Discuss privately** (never the GitHub glyph) starts a new
-read-only discussion of that thread's lines, linked as `context`, with the
+discussion of that thread's lines, linked as `context`, with the
 same `SelectionDiscussions` controller and sessions as a selection. Once the
 thread has discussions the primary is **New discussion**: another peer, never
 a move. The card's actions reuse the selection composer's action row

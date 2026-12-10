@@ -246,8 +246,6 @@ fn thread_params(
     config.permission.apply_to_params(&mut params);
     if request_config.read_only {
         // thread/start/resume use `sandbox`; turn/start uses sandboxPolicy.
-        // The thread is persisted so a discussion can resume it after the
-        // App Server process ends.
         params["sandbox"] = json!("read-only");
     }
 
