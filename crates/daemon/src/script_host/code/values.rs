@@ -1,14 +1,16 @@
 //! What `split_changes` and `score` return to scripts, converted to Rhai
-//! values through serde: never hunk text, file contents or raw head
-//! probabilities.
+//! values through serde: never file contents or raw head probabilities, and
+//! hunk text only when a split asks for byte-bounded patches.
 
 use rhai::Dynamic;
 use serde::Serialize;
 use vertebrae_code_scoring::catalog::ConfidenceBand;
 use vertebrae_syntax::semantic::LineSpan;
 use vertebrae_worktree_changes::comparison::{ComparisonSnapshot, WorktreeChange};
+use vertebrae_worktree_changes::excerpt;
 use vertebrae_worktree_changes::findings::Finding;
 use vertebrae_worktree_changes::patch::FileStatus;
+use vertebrae_worktree_changes::scores::{Document, UnitRef};
 use vertebrae_worktree_changes::units::{ScoringUnit, UnitScope};
 
 use crate::script_worker::HostError;
@@ -57,11 +59,20 @@ enum Cut {
     },
 }
 
+pub(super) struct Patches<'a> {
+    pub(super) max_bytes: usize,
+    pub(super) scores: Option<&'a Document>,
+}
+
 impl<'a> FileUnits<'a> {
-    pub(super) fn new(change: &'a WorktreeChange, cut: Result<Vec<ScoringUnit>, String>) -> Self {
+    pub(super) fn new(
+        change: &'a WorktreeChange,
+        cut: Result<Vec<ScoringUnit>, String>,
+        patches: Option<&Patches>,
+    ) -> Self {
         let cut = match cut {
             Ok(units) => Cut::Units {
-                units: units.into_iter().map(UnitValue::from).collect(),
+                units: unit_values(&change.path, units, patches),
             },
             Err(error) => Cut::Failed { units: [], error },
         };
@@ -84,18 +95,67 @@ struct UnitValue {
     declarations: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     fingerprint: Option<String>,
+    #[serde(flatten)]
+    patch: Option<PatchValue>,
 }
 
-impl From<ScoringUnit> for UnitValue {
-    fn from(unit: ScoringUnit) -> Self {
-        Self {
-            key: unit.job.key(),
+#[derive(Serialize)]
+struct PatchValue {
+    patch: String,
+    cut_short: bool,
+    hints: Option<String>,
+}
+
+fn unit_values(path: &str, units: Vec<ScoringUnit>, patches: Option<&Patches>) -> Vec<UnitValue> {
+    let keyed: Vec<(String, ScoringUnit)> = units
+        .into_iter()
+        .map(|unit| (unit.job.key(), unit))
+        .collect();
+
+    let refs: Vec<UnitRef> = match patches {
+        Some(_) => keyed
+            .iter()
+            .map(|(key, unit)| UnitRef {
+                path: path.to_owned(),
+                scope: unit.scope.clone(),
+                lines: unit.lines,
+                key: key.clone(),
+            })
+            .collect(),
+        None => Vec::new(),
+    };
+
+    keyed
+        .into_iter()
+        .map(|(key, unit)| UnitValue {
+            patch: patches.and_then(|patches| patch_value(path, &unit, patches, &refs)),
+            key,
             declarations: unit.declarations.iter().map(ToString::to_string).collect(),
             scope: unit.scope,
             lines: unit.lines,
             fingerprint: unit.fingerprint,
-        }
-    }
+        })
+        .collect()
+}
+
+fn patch_value(
+    path: &str,
+    unit: &ScoringUnit,
+    patches: &Patches,
+    refs: &[UnitRef],
+) -> Option<PatchValue> {
+    let UnitScope::Hunk { id } = &unit.scope else {
+        return None;
+    };
+    let (patch, cut_short) = excerpt::cut(unit.patch.as_deref()?, patches.max_bytes);
+
+    Some(PatchValue {
+        patch: patch.to_owned(),
+        cut_short,
+        hints: patches
+            .scores
+            .and_then(|scores| scores.hints_among(refs, path, id)),
+    })
 }
 
 #[derive(Serialize)]
@@ -133,6 +193,7 @@ struct FindingValue<'a> {
     #[serde(flatten)]
     scope: &'a UnitScope,
     lines: LineSpan,
+    unit_key: &'a str,
     signal: SignalValue,
     meaning: &'static str,
     verify: &'static [&'static str],
@@ -157,6 +218,7 @@ impl<'a> From<&Finding<'a>> for FindingValue<'a> {
             path: &unit.path,
             scope: &unit.scope,
             lines: unit.lines,
+            unit_key: &unit.key,
             signal: SignalValue {
                 id: signal.probe,
                 head: signal.head,

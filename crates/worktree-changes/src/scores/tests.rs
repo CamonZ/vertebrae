@@ -136,6 +136,40 @@ fn function_probes_require_overlap_and_are_capped_after_filtering() {
     );
 }
 
+#[test]
+fn hints_among_a_working_tree_split_read_what_a_pr_snapshot_reads() {
+    let document = pr_document(vec![
+        (
+            "p",
+            UnitScope::Hunk { id: "p#1:1".into() },
+            (1, 2),
+            json!({"hunk_importance": {"high": 0.8, "low": 0.2}}),
+        ),
+        (
+            "p",
+            UnitScope::Diff,
+            (1, 10),
+            json!({"aposd_file": {"s5_2_shared_global_state": 1.0}}),
+        ),
+    ]);
+    let units = document.pull_request.clone().unwrap().units;
+    let working_tree = Document {
+        pull_request: None,
+        ..document.clone()
+    };
+
+    assert_eq!(working_tree.hints("p", "p#1:1"), None);
+    assert_eq!(
+        working_tree.hints_among(&units, "p", "p#1:1"),
+        document.hints("p", "p#1:1")
+    );
+    assert_eq!(
+        working_tree.hints_among(&units, "p", "p#1:1").as_deref(),
+        Some("hunk_importance=high, s5_2_shared_global_state")
+    );
+    assert_eq!(working_tree.hints_among(&[], "p", "p#1:1"), None);
+}
+
 #[hegel::test]
 fn only_a_committed_pr_run_is_that_pr(tc: TestCase) {
     let working_tree = tc.draw(gs::booleans());

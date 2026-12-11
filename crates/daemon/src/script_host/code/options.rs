@@ -8,10 +8,17 @@ use rhai::{Dynamic, FLOAT, INT, Map};
 use vertebrae_code_scoring::catalog::BANDS;
 use vertebrae_worktree_changes::comparison::{ComparisonEndpoint, ComparisonRequest};
 
-use super::super::{id_text, map_argument, string_argument};
+use super::super::{bool_argument, id_text, map_argument, string_argument};
 use crate::script_worker::HostError;
 
-const WORKTREE_KEYS: &[&str] = &["worktree", "ticket", "base", "paths"];
+const SPLIT_KEYS: &[&str] = &[
+    "worktree",
+    "ticket",
+    "base",
+    "paths",
+    "include_patches",
+    "max_patch_bytes",
+];
 const SCORE_KEYS: &[&str] = &[
     "worktree",
     "ticket",
@@ -49,14 +56,6 @@ pub(super) struct Worktree {
 }
 
 impl Worktree {
-    pub(super) fn parse(working_dir: &Path, options: Dynamic) -> Result<Self, HostError> {
-        Self::from_map(
-            working_dir,
-            map_argument(options, "Code options")?,
-            WORKTREE_KEYS,
-        )
-    }
-
     fn from_map(working_dir: &Path, options: Map, accepted: &[&str]) -> Result<Self, HostError> {
         let mut root = working_dir.to_path_buf();
         let mut ticket = None;
@@ -98,6 +97,85 @@ impl Worktree {
 
     pub(super) fn keeps(&self, path: &str) -> bool {
         self.paths.is_empty() || self.paths.iter().any(|prefix| prefix.contains(path))
+    }
+}
+
+#[derive(Debug)]
+pub(super) struct SplitOptions {
+    pub(super) worktree: Worktree,
+    pub(super) patches: Option<PatchBudget>,
+}
+
+impl SplitOptions {
+    pub(super) fn parse(working_dir: &Path, options: Dynamic) -> Result<Self, HostError> {
+        let mut options = map_argument(options, "Code options")?;
+
+        let include_patches = options
+            .remove("include_patches")
+            .map(|value| bool_argument(value, "include_patches"))
+            .transpose()?
+            .unwrap_or(false);
+        let budget = options
+            .remove("max_patch_bytes")
+            .map(PatchBudget::try_from)
+            .transpose()?;
+
+        let patches = match (include_patches, budget) {
+            (true, budget) => Some(budget.unwrap_or_default()),
+            (false, None) => None,
+            (false, Some(_)) => {
+                return Err(HostError::invalid(
+                    "max_patch_bytes needs include_patches: true",
+                ));
+            }
+        };
+
+        Ok(Self {
+            worktree: Worktree::from_map(working_dir, options, SPLIT_KEYS)?,
+            patches,
+        })
+    }
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PatchBudget(usize);
+
+impl PatchBudget {
+    const DEFAULT: usize = 8_000;
+    const MAX: usize = 64 * 1024;
+
+    pub(super) fn get(self) -> usize {
+        self.0
+    }
+}
+
+impl Default for PatchBudget {
+    fn default() -> Self {
+        Self(Self::DEFAULT)
+    }
+}
+
+impl TryFrom<Dynamic> for PatchBudget {
+    type Error = HostError;
+
+    fn try_from(value: Dynamic) -> Result<Self, HostError> {
+        let type_name = value.type_name();
+        let number: INT = value.as_int().map_err(|_| {
+            HostError::invalid(format!(
+                "max_patch_bytes must be an integer, got {type_name}"
+            ))
+        })?;
+
+        usize::try_from(number)
+            .ok()
+            .filter(|bytes| (1..=Self::MAX).contains(bytes))
+            .map(Self)
+            .ok_or_else(|| {
+                HostError::invalid(format!(
+                    "max_patch_bytes must be between 1 and {}, got {number}",
+                    Self::MAX
+                ))
+            })
     }
 }
 

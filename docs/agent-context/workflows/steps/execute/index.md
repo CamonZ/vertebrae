@@ -21,9 +21,13 @@ and persists its validated JSON result. Execute has no provider harness.
   Load when: a script notifies the user, posts to the Activity panel, or links tasks or artifacts in a message.
 - [Splitting a worktree's changes](host-code.md): `vtb::code::split_changes`, hunk fingerprints and `vtb::code::fnv1a64`, the options the `vtb::code` functions take, and a self-review example.
   Load when: a script needs a ticket worktree's changed units, hashes hunks or text the way the GUI does, or picks the options for any `vtb::code` call.
+- [Hunk patches and hints](host-code-patches.md): `include_patches` on `vtb::code::split_changes`, byte-bounded hunk patches, `cut_short` and classifier hints.
+  Load when: a script hands hunk diffs or classifier hints to an agent, or bounds patch text for a prompt.
 - [Scoring a worktree's changes](host-code-score.md): `vtb::code::score`, the shared `code-scores` artifact, heuristic findings and the `unavailable` error.
   Load when: a script reviews a ticket worktree with code-score findings, or `score` raises `unavailable`.
 - [Regex and time helpers](regex-time.md): bounded regex matching, capture/replacement, supported ISO 8601 timestamps, and millisecond arithmetic.
   Load when: scripts need regex matching, timestamp parsing, formatting, comparison or arithmetic.
+- [JSON and text helpers](json-text.md): `vtb::json::validate` against a JSON Schema, `vtb::json::extract` from raw or fenced JSON, and `vtb::text::truncate_bytes`.
+  Load when: a script validates a value or an agent's answer against a schema, parses JSON out of prose, or cuts text to a byte budget.
 - [Limits and cancellation](limits.md): daemon-wide capacity settings, unbounded evaluation, cancellation, host-call errors, and command execution (`vtb::cmd`) permissions.
   Load when: script limits, overflow, cancellation, isolation, running commands from a script, or provider requirements.

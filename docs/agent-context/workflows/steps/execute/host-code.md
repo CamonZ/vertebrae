@@ -15,10 +15,12 @@ base with the default branch.
 | `paths` | Repository-relative paths or directories to keep, such as `["crates/daemon"]`; every path when absent. A path matches itself and everything under it. |
 | `min_confidence` | `score` only: the lowest signal confidence returned, 0 to 1. Defaults to 0.5, where signals fire. |
 | `limit` | `score` only: the most findings returned, 1 to 200. Defaults to 20. |
+| `include_patches` | `split_changes` only: `true` adds each hunk's patch text and classifier hints. Defaults to `false`. |
+| `max_patch_bytes` | `split_changes` only, with `include_patches: true`: the most bytes of each hunk's patch returned, 1 to 65536. Defaults to 8000. |
 
 Any other key, a worktree that does not exist or is not a worktree root, a path
-that is absolute or has empty, `.` or `..` segments, and an out-of-range number
-are `invalid`.
+that is absolute or has empty, `.` or `..` segments, an out-of-range number,
+and `max_patch_bytes` without `include_patches: true` are `invalid`.
 
 ## `vtb::code::split_changes(options)`
 
@@ -35,6 +37,9 @@ units have no `fingerprint`.
 Hunk keys depend on the ticket's title, so a split resolves the ticket the
 same way `score` does. Without one it uses an empty title, as the GUI does when
 no ticket is selected. It needs neither the scorer nor the model.
+
+With `include_patches: true` hunk units also carry their byte-bounded patch
+text and classifier hints; see [Hunk patches and hints](host-code-patches.md).
 
 ## `vtb::code::fnv1a64(text)`
 

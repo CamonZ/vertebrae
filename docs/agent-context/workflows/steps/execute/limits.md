@@ -31,8 +31,9 @@ Each attempt uses a fresh Engine/Scope. Cancellation is cooperative; there is
 no AST cache. Execute requires no provider binaries or credentials.
 
 The pure `vtb::regex` and `vtb::time` helpers have per-call limits documented
-in [regex and time helpers](regex-time.md). These caps constrain those
-operations; they do not add global script or context limits.
+in [regex and time helpers](regex-time.md), and `vtb::json` in
+[JSON and text helpers](json-text.md). These caps constrain those operations;
+they do not add global script or context limits.
 
 `vtb::cmd::run` commands run as the daemon user with its permissions and
 environment, outside any sandbox. `PATH` is the user's login-shell PATH, as for

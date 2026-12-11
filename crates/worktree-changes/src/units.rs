@@ -39,6 +39,7 @@ pub struct ScoringUnit {
     pub declarations: Vec<Touched>,
     /// A hunk's walk step fingerprint; `None` for other units.
     pub fingerprint: Option<String>,
+    pub patch: Option<String>,
 }
 
 /// The units of `change` in `comparison`, read from the worktree at
@@ -110,6 +111,7 @@ pub fn units_for_sides(
             lines,
             declarations: touched,
             fingerprint: Some(step.fingerprint),
+            patch: Some(hunk.clone()),
         });
     }
 
@@ -125,6 +127,7 @@ pub fn units_for_sides(
                 job,
                 declarations: Vec::new(),
                 fingerprint: None,
+                patch: None,
             })
         }
     };

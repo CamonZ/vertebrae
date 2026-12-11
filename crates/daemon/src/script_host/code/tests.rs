@@ -17,7 +17,9 @@ use vertebrae_code_scoring::wire::{self, Priority, Rejection, Request, Response}
 use vertebrae_code_scoring::{Outcome, Scores, pinned, scorer};
 use vertebrae_core::models::ExecuteConfig;
 use vertebrae_worktree_changes::comparison::{self, ComparisonEndpoint, ComparisonRequest};
+use vertebrae_worktree_changes::scores::{Document, PullRequest, PullRequestScores, UnitRef};
 use vertebrae_worktree_changes::units::{self, UnitScope};
+use vertebrae_worktree_changes::walk::{self, StepKind};
 use wiremock::{MockServer, Request as HttpRequest, Respond, ResponseTemplate};
 
 use super::super::test_support::{self, PROJECT, sacrum_requests};
@@ -118,10 +120,8 @@ fn typescript(functions: usize, edits: &[bool]) -> String {
         .collect()
 }
 
-/// The units the GUI's path produces for the fixture's whole-branch
-/// comparison with the ticket's title.
-fn crate_units(root: &Path) -> Vec<Value> {
-    let changes = comparison::load_comparison(
+fn branch_changes(root: &Path) -> comparison::WorktreeChanges {
+    comparison::load_comparison(
         root,
         ComparisonRequest {
             base: None,
@@ -129,7 +129,13 @@ fn crate_units(root: &Path) -> Vec<Value> {
             merge_base: true,
         },
     )
-    .unwrap();
+    .unwrap()
+}
+
+/// The units the GUI's path produces for the fixture's whole-branch
+/// comparison with the ticket's title.
+fn crate_units(root: &Path) -> Vec<Value> {
+    let changes = branch_changes(root);
 
     changes
         .files
@@ -155,6 +161,54 @@ fn crate_units(root: &Path) -> Vec<Value> {
                     })
                 })
                 .collect::<Vec<_>>()
+        })
+        .collect()
+}
+
+fn unit_refs(root: &Path) -> Vec<UnitRef> {
+    let changes = branch_changes(root);
+
+    changes
+        .files
+        .iter()
+        .flat_map(|change| {
+            units::units(root, &changes.comparison, change, TITLE)
+                .unwrap()
+                .into_iter()
+                .map(|unit| UnitRef {
+                    path: change.path.clone(),
+                    key: unit.job.key(),
+                    scope: unit.scope,
+                    lines: unit.lines,
+                })
+        })
+        .collect()
+}
+
+fn walk_hunks(root: &Path) -> Vec<(String, String)> {
+    branch_changes(root)
+        .files
+        .iter()
+        .flat_map(walk::steps)
+        .filter_map(|step| match step.kind {
+            StepKind::Hunk { hunk, .. } | StepKind::Piece { hunk, .. } => Some((step.id, hunk)),
+            StepKind::WholeFile => None,
+        })
+        .collect()
+}
+
+fn hunk_units(split: &Value) -> Vec<(String, Value)> {
+    split["files"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| {
+            file["units"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .filter(|unit| unit["kind"] == "hunk")
+                .map(|unit| (file["path"].as_str().unwrap().to_owned(), unit.clone()))
         })
         .collect()
 }
@@ -534,6 +588,142 @@ proptest! {
             .all(|unit| (unit["kind"] == "hunk") == unit["fingerprint"].is_string()));
         prop_assert_eq!(actual, expected);
         prop_assert!(!split.to_string().contains(SECRET));
+        prop_assert!(split["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|file| file["units"].as_array().unwrap())
+            .all(|unit| ["patch", "cut_short", "hints"].iter().all(|field| unit.get(field).is_none())));
+    }
+
+    /// Asked for patches, every hunk carries the longest prefix of the GUI
+    /// walk's hunk text that fits the budget without splitting a character,
+    /// says whether it was cut short, and only hunks carry one.
+    #[test]
+    fn split_changes_returns_byte_bounded_hunk_patches(max_patch_bytes in 1..160_usize) {
+        let fixture = Fixture::new(&[true, false], &[false, true]);
+        fixture.write(
+            "src/lib.rs",
+            &format!("{}pub fn crab() -> &'static str {{\n    \"🦀🦀 é {SECRET}\"\n}}\n", rust(2, &[true, false])),
+        );
+        let split = runtime().block_on(async {
+            let server = test_support::sacrum(Sacrum::default()).await;
+            let data = DataDir::new(false, false);
+            run(
+                &server,
+                &data,
+                &script(
+                    &fixture,
+                    &format!("vtb::code::split_changes(#{{ worktree: $WORKTREE, include_patches: true, max_patch_bytes: {max_patch_bytes} }})"),
+                ),
+            )
+            .await
+        });
+
+        let walked = walk_hunks(&fixture.root);
+        let hunks = hunk_units(&split);
+        prop_assert_eq!(hunks.len(), walked.len());
+
+        for (_, unit) in &hunks {
+            let id = unit["hunk"].as_str().unwrap();
+            let full = &walked.iter().find(|(walk_id, _)| walk_id == id).unwrap().1;
+            let patch = unit["patch"].as_str().unwrap();
+            let cut_short = unit["cut_short"].as_bool().unwrap();
+
+            prop_assert!(full.starts_with(patch));
+            prop_assert!(patch.len() <= max_patch_bytes);
+            prop_assert_eq!(cut_short, patch.len() < full.len());
+            if let Some(next) = full[patch.len()..].chars().next() {
+                prop_assert!(patch.len() + next.len_utf8() > max_patch_bytes);
+            }
+            prop_assert!(unit["hints"].is_null());
+        }
+
+        prop_assert!(split["files"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .flat_map(|file| file["units"].as_array().unwrap())
+            .filter(|unit| unit["kind"] != "hunk")
+            .all(|unit| unit.get("patch").is_none()));
+    }
+}
+
+/// Without patches a split never reads the `code-scores` artifact. With
+/// them, each hunk's hints are what the GUI's `Document::hints` reads for
+/// that hunk from the artifact a score wrote, and the full default budget
+/// keeps short hunks whole.
+#[tokio::test(flavor = "multi_thread")]
+async fn split_changes_patches_carry_the_guis_classifier_hints() {
+    let fixture = Fixture::new(&[true, false], &[false, true]);
+    let sacrum = Sacrum::default();
+    let server = test_support::sacrum(sacrum.clone()).await;
+    let data = DataDir::new(true, true);
+    data.serve(Behaviour::Answer);
+
+    run(
+        &server,
+        &data,
+        &script(
+            &fixture,
+            "vtb::code::split_changes(#{ worktree: $WORKTREE })",
+        ),
+    )
+    .await;
+    assert!(
+        sacrum_requests(&server, "query GetArtifactByLogicalName(")
+            .await
+            .is_empty()
+    );
+
+    run(
+        &server,
+        &data,
+        &script(&fixture, "vtb::code::score(#{ worktree: $WORKTREE })"),
+    )
+    .await;
+    let split = run(
+        &server,
+        &data,
+        &script(
+            &fixture,
+            "vtb::code::split_changes(#{ worktree: $WORKTREE, include_patches: true })",
+        ),
+    )
+    .await;
+
+    let mut document: Document = serde_json::from_value(sacrum.document().unwrap()).unwrap();
+    document.pull_request = Some(PullRequestScores {
+        pr: PullRequest {
+            owner: "o".into(),
+            repo: "r".into(),
+            number: 1,
+        },
+        base: "base".into(),
+        head: "head".into(),
+        units: unit_refs(&fixture.root),
+    });
+
+    let walked = walk_hunks(&fixture.root);
+    let hunks = hunk_units(&split);
+    assert!(!hunks.is_empty());
+    assert!(
+        hunks.iter().any(|(_, unit)| unit["hints"].is_string()),
+        "{split}"
+    );
+
+    for (path, unit) in &hunks {
+        let id = unit["hunk"].as_str().unwrap();
+
+        assert_eq!(unit["hints"], json!(document.hints(path, id)), "{id}");
+        assert_eq!(unit["cut_short"], false, "{id}");
+        assert_eq!(
+            unit["patch"].as_str(),
+            walked
+                .iter()
+                .find(|(walk_id, _)| walk_id == id)
+                .map(|(_, hunk)| hunk.as_str()),
+        );
     }
 }
 
@@ -555,6 +745,15 @@ async fn score_reads_only_misses_and_returns_catalog_findings() {
     );
 
     let first = run(&server, &data, &score).await;
+    let split = run(
+        &server,
+        &data,
+        &script(
+            &fixture,
+            "vtb::code::split_changes(#{ worktree: $WORKTREE })",
+        ),
+    )
+    .await;
     let keys = |units: Vec<Value>| {
         let mut keys: Vec<String> = units
             .iter()
@@ -613,15 +812,33 @@ async fn score_reads_only_misses_and_returns_catalog_findings() {
         fields.sort_unstable();
         let expected: &[&str] = if finding["kind"] == "hunk" {
             &[
-                "guidance", "hunk", "kind", "lines", "meaning", "path", "signal", "verify",
+                "guidance", "hunk", "kind", "lines", "meaning", "path", "signal", "unit_key",
+                "verify",
             ]
         } else {
             &[
-                "guidance", "kind", "lines", "meaning", "path", "signal", "verify",
+                "guidance", "kind", "lines", "meaning", "path", "signal", "unit_key", "verify",
             ]
         };
         assert_eq!(fields, expected);
         assert!(!finding["verify"].as_array().unwrap().is_empty());
+
+        let unit = split_units(&split)
+            .into_iter()
+            .find(|unit| {
+                unit["path"] == finding["path"]
+                    && unit["kind"] == finding["kind"]
+                    && unit["hunk"].as_str() == finding["hunk"].as_str()
+                    && unit["start"] == finding["lines"]["start"]
+                    && unit["end"] == finding["lines"]["end"]
+            })
+            .unwrap();
+        assert_eq!(finding["unit_key"], unit["key"], "{finding}");
+        assert!(
+            sacrum.document().unwrap()["units"]
+                .get(finding["unit_key"].as_str().unwrap())
+                .is_some()
+        );
     }
     assert!(first["preamble"].as_str().unwrap().contains("heuristics"));
     assert!(!first.to_string().contains(SECRET));
@@ -864,6 +1081,11 @@ async fn invalid_options_are_refused_before_any_read() {
         "vtb::code::split_changes(#{ worktree: $WORKTREE, paths: [\"./web\"] })",
         "vtb::code::split_changes(#{ worktree: $WORKTREE, paths: [\"web/../src\"] })",
         "vtb::code::score(#{ worktree: $WORKTREE, colour: \"red\" })",
+        "vtb::code::score(#{ worktree: $WORKTREE, include_patches: true })",
+        "vtb::code::split_changes(#{ worktree: $WORKTREE, include_patches: \"yes\" })",
+        "vtb::code::split_changes(#{ worktree: $WORKTREE, include_patches: true, max_patch_bytes: 0 })",
+        "vtb::code::split_changes(#{ worktree: $WORKTREE, include_patches: true, max_patch_bytes: 65537 })",
+        "vtb::code::split_changes(#{ worktree: $WORKTREE, max_patch_bytes: 100 })",
     ] {
         let result = run(
             &server,
@@ -891,8 +1113,9 @@ async fn the_documented_self_review_example_runs() {
     const DOC: &str =
         include_str!("../../../../../docs/agent-context/workflows/steps/execute/host-code.md");
     let example = DOC
-        .split("```rhai\n")
+        .split("## Example: self-review")
         .nth(1)
+        .and_then(|section| section.split("```rhai\n").nth(1))
         .and_then(|rest| rest.split("```").next())
         .unwrap();
     let fixture = Fixture::new(&[true], &[true]);
@@ -924,4 +1147,39 @@ async fn the_documented_self_review_example_runs() {
             );
         }
     }
+}
+
+/// The documented patches example runs in a ticket worktree and returns
+/// every hunk with its patch, without scoring first.
+#[tokio::test(flavor = "multi_thread")]
+async fn the_documented_patches_example_runs() {
+    const DOC: &str = include_str!(
+        "../../../../../docs/agent-context/workflows/steps/execute/host-code-patches.md"
+    );
+    let example = DOC
+        .split("```rhai\n")
+        .nth(1)
+        .and_then(|rest| rest.split("```").next())
+        .unwrap();
+    let fixture = Fixture::new(&[true], &[true]);
+    let server = test_support::sacrum(Sacrum::default()).await;
+    let data = DataDir::new(false, false);
+
+    let attempt = admit_in(&server, &data, example, fixture.root.clone());
+    let settled = tokio::time::timeout(LIMIT, attempt.settle()).await.unwrap();
+    let files = test_support::completed(settled, example);
+
+    let hunks: Vec<&Value> = files
+        .as_array()
+        .unwrap()
+        .iter()
+        .flat_map(|file| file["hunks"].as_array().unwrap())
+        .collect();
+    assert_eq!(hunks.len(), walk_hunks(&fixture.root).len(), "{files}");
+    assert!(hunks.iter().all(|hunk| {
+        hunk["patch"]
+            .as_str()
+            .is_some_and(|patch| patch.starts_with("@@ "))
+    }));
+    assert!(hunks.iter().all(|hunk| hunk["hints"].is_null()));
 }

@@ -3,8 +3,9 @@
 //! Changes view does, so units, `Job::key`s and the ticket's `code-scores`
 //! artifact are shared between the two.
 //!
-//! `split_changes` reads git only; its hunk units carry the walk
-//! fingerprint `fnv1a64` computes, the GUI's content hash. `score` sends
+//! `split_changes` reads git, plus the ticket's `code-scores` artifact when
+//! it returns hunk patches with their classifier hints; its hunk units carry
+//! the walk fingerprint `fnv1a64` computes, the GUI's content hash. `score` sends
 //! the units the artifact does not already hold to the GUI-installed
 //! `vtb-scorer` at background priority, through the data directory's socket
 //! every client shares, and returns the signals that fire as Probe Catalog
@@ -22,11 +23,11 @@ use vertebrae_code_scoring::{pinned, wire::Priority};
 use vertebrae_core::models::Task;
 use vertebrae_core::{ArtifactService, ServiceError, VertebraeServices};
 use vertebrae_worktree_changes::comparison::{self, WorktreeChanges};
-use vertebrae_worktree_changes::scores::{self, Run, RunError, Scored, Store, UnitScore};
+use vertebrae_worktree_changes::scores::{self, Document, Run, RunError, Scored, Store, UnitScore};
 use vertebrae_worktree_changes::{findings, fingerprint, units};
 
-use self::options::{ScoreOptions, TicketRef, Worktree};
-use self::values::{FileUnits, Report, Split};
+use self::options::{ScoreOptions, SplitOptions, TicketRef, Worktree};
+use self::values::{FileUnits, Patches, Report, Split};
 use super::tasks::scoped_task;
 use super::{set_host_fn, string_argument};
 use crate::script_worker::{HostContext, HostError, HostErrorKind};
@@ -120,14 +121,17 @@ pub(super) fn module(host: &HostContext, installation: Installation) -> Module {
 }
 
 fn split_changes(host: &HostContext, options: Dynamic) -> Result<Dynamic, HostError> {
-    let worktree = Worktree::parse(host.working_dir(), options)?;
+    let options = SplitOptions::parse(host.working_dir(), options)?;
+    let worktree = &options.worktree;
 
-    let title = host
-        .race(|services, project| ticket(services, project, &worktree))?
-        .map(|ticket| ticket.title)
-        .unwrap_or_default();
+    let (title, scores) =
+        host.race(|services, project| split_context(services, project, &options))?;
+    let patches = options.patches.map(|budget| Patches {
+        max_bytes: budget.get(),
+        scores: scores.as_ref(),
+    });
 
-    let changes = load(&worktree)?;
+    let changes = load(worktree)?;
 
     let mut files = Vec::new();
     for change in changes
@@ -140,7 +144,7 @@ fn split_changes(host: &HostContext, options: Dynamic) -> Result<Dynamic, HostEr
         }
 
         let cut = units::units(&worktree.root, &changes.comparison, change, &title);
-        files.push(FileUnits::new(change, cut));
+        files.push(FileUnits::new(change, cut, patches.as_ref()));
     }
 
     values::to_dynamic(Split::new(&changes.comparison, files))
@@ -195,6 +199,31 @@ fn score(
         &found,
         options.limit.get(),
     ))
+}
+
+async fn split_context(
+    services: &VertebraeServices,
+    project: &str,
+    options: &SplitOptions,
+) -> Result<(String, Option<Document>), HostError> {
+    let Some(ticket) = ticket(services, project, &options.worktree).await? else {
+        return Ok((String::new(), None));
+    };
+
+    let scores = match options.patches {
+        Some(_) => {
+            let task = ticket.id.to_string();
+            let store = Store {
+                artifacts: services.artifacts(),
+                task: &task,
+            };
+
+            store.load().await.map_err(transport)?
+        }
+        None => None,
+    };
+
+    Ok((ticket.title, scores))
 }
 
 /// The ticket whose title hunk prompts carry: the one named, else the one

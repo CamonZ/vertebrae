@@ -492,8 +492,9 @@ pub async fn save_review_story(
 
 #[cfg(test)]
 mod tests {
-    use super::prompt::{amend_schema, compose_schema, cut, preamble, story_schema, Ask, WHY_RULE};
+    use super::prompt::{amend_schema, compose_schema, preamble, story_schema, Ask, WHY_RULE};
     use super::*;
+    use vertebrae_worktree_changes::excerpt::cut;
 
     pub(super) fn pr() -> ReviewStoryPr {
         ReviewStoryPr {
