@@ -9,6 +9,7 @@
 pub mod comparison;
 pub mod files;
 pub mod findings;
+pub mod fingerprint;
 pub mod git;
 pub mod intelligence;
 pub mod patch;

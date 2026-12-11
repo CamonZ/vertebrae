@@ -82,6 +82,8 @@ struct UnitValue {
     lines: LineSpan,
     key: String,
     declarations: Vec<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    fingerprint: Option<String>,
 }
 
 impl From<ScoringUnit> for UnitValue {
@@ -91,6 +93,7 @@ impl From<ScoringUnit> for UnitValue {
             declarations: unit.declarations.iter().map(ToString::to_string).collect(),
             scope: unit.scope,
             lines: unit.lines,
+            fingerprint: unit.fingerprint,
         }
     }
 }

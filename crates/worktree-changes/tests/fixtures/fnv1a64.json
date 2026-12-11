@@ -1,0 +1,50 @@
+[
+  [
+    "",
+    "cbf29ce484222325"
+  ],
+  [
+    "a",
+    "af63dc4c8601ec8c"
+  ],
+  [
+    "foobar",
+    "85944171f73967e8"
+  ],
+  [
+    "src/lib.rs\n+fn main() {}\n-fn old() {}",
+    "21ca0280930898c8"
+  ],
+  [
+    "héllo wörld",
+    "c8328d628c3e3c06"
+  ],
+  [
+    "Ωμέγα · ñandú · ç",
+    "5a6084d110ded758"
+  ],
+  [
+    "日本語のテキスト",
+    "2695b07ebf2cfcdc"
+  ],
+  [
+    "\u0000߿ࠀ￿",
+    "ab89673ba1b16758"
+  ],
+  [
+    "😀",
+    "e5e45a0a241b88d8"
+  ],
+  [
+    "a😀b𝄞c",
+    "829f5e07d2a837c0"
+  ],
+  [
+    "crates/gui/🦀.rs\n+let crab = \"🦀\";\n-let face = \"😀\";",
+    "35a3aacec3ae5c57"
+  ],
+  [
+    "\r\n\t trailing space ",
+    "caedbad0ccbbff43"
+  ]
+]

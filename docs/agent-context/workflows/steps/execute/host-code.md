@@ -3,9 +3,9 @@
 Purpose: give a workflow the same view of a ticket worktree's changes that the GUI's Changes view has, without shelling out or an LLM step.
 Use this when: a self-review, story or review step needs the units a branch changes, or quick heuristic signals about them before deciding what to look at closely.
 
-Both functions take one options map and read the worktree's whole branch: the
-working tree, uncommitted edits included, against its merge base with the
-default branch.
+`split_changes` and `score` take one options map and read the worktree's
+whole branch: the working tree, uncommitted edits included, against its merge
+base with the default branch.
 
 | Option | Meaning |
 | --- | --- |
@@ -27,12 +27,25 @@ Returns `#{ base, target, working_tree, files }`. Each file is
 `deleted` or `renamed`. A file that could not be cut has no units and an
 `error`. Each unit is `#{ kind, lines: #{ start, end }, key, declarations }`
 with `kind` one of `hunk`, `diff`, `block`, `function` or `file`. A hunk also
-has `hunk`, its walk identity `path#newStart:oldStart`, and `declarations`
-names the declarations it touches, such as `function modified run`.
+has `hunk`, its walk identity `path#newStart:oldStart`, and `fingerprint`, the
+hash of its content that the GUI's hunk walk re-anchors on, and `declarations`
+names the declarations it touches, such as `function modified run`. Other
+units have no `fingerprint`.
 
 Hunk keys depend on the ticket's title, so a split resolves the ticket the
 same way `score` does. Without one it uses an empty title, as the GUI does when
 no ticket is selected. It needs neither the scorer nor the model.
+
+## `vtb::code::fnv1a64(text)`
+
+Returns `text`'s 64-bit FNV-1a digest as 16 lowercase hex digits, hashed over
+UTF-16 code units exactly as the GUI hashes, so a digest made in a script
+matches one made in the GUI. A hunk's `fingerprint` is
+`vtb::code::fnv1a64(path + "\n" + changed)`, where `changed` joins its added
+and deleted lines with `\n`, each one prefixed with `+` or `-`; context lines
+are left out. Read `fingerprint` from `split_changes` instead of rebuilding it
+from a diff. Anything but a string is `invalid`. It is a local identity, not a
+security hash.
 
 ## Scoring
 

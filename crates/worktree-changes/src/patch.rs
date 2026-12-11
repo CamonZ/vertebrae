@@ -15,6 +15,18 @@ pub enum FileStatus {
     Renamed,
 }
 
+impl FileStatus {
+    /// The status as serialized, and as the GUI's walk reads it.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Added => "added",
+            Self::Modified => "modified",
+            Self::Deleted => "deleted",
+            Self::Renamed => "renamed",
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, serde::Deserialize, specta::Type)]
 pub struct FileMarker {
     pub reason: MarkerReason,

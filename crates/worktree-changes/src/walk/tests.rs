@@ -82,3 +82,157 @@ fn a_piece_patch_keeps_the_missing_final_newline() {
     );
     assert!(hunk.starts_with("@@ -0,0 +2,1 @@"));
 }
+
+fn change(path: &str, status: crate::patch::FileStatus, patch: String) -> WorktreeChange {
+    WorktreeChange {
+        path: path.into(),
+        old_path: None,
+        status,
+        patch,
+        totals: Default::default(),
+        marker: None,
+    }
+}
+
+/// A line of any text, Unicode included; newlines would end the row.
+fn line_text(tc: &TestCase) -> String {
+    tc.draw(gs::text().max_size(12)).replace(['\n', '\r'], " ")
+}
+
+/// What `walkSteps.ts` hashes: the path, then each changed line signed.
+fn model_fingerprint<'a>(
+    path: &str,
+    changed: impl IntoIterator<Item = &'a (char, String)>,
+) -> String {
+    let lines = changed
+        .into_iter()
+        .filter(|(sign, _)| *sign != ' ')
+        .map(|(sign, text)| format!("\n{sign}{text}"));
+
+    fnv1a64(
+        &std::iter::once(path.to_owned())
+            .chain(lines)
+            .collect::<String>(),
+    )
+}
+
+/// Every hunk of a generated modified file is fingerprinted by its path
+/// and changed rows alone, whatever context surrounds them.
+#[hegel::test]
+fn a_hunk_is_fingerprinted_by_its_changed_rows(tc: TestCase) {
+    let path = "src/ünï/lib.rs";
+    let count = tc.draw(gs::integers::<usize>().min_value(1).max_value(4));
+
+    let hunks: Vec<Vec<(char, String)>> = (0..count)
+        .map(|_| {
+            let rows = tc.draw(gs::integers::<usize>().min_value(1).max_value(6));
+
+            (0..rows)
+                .map(|_| {
+                    (
+                        tc.draw(gs::sampled_from(vec![' ', '+', '-'])),
+                        line_text(&tc),
+                    )
+                })
+                .collect()
+        })
+        .collect();
+
+    let mut patch = format!("diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n");
+    let mut start = 1;
+
+    for rows in &hunks {
+        let old = rows.iter().filter(|(sign, _)| *sign != '+').count();
+        let new = rows.iter().filter(|(sign, _)| *sign != '-').count();
+
+        patch.push_str(&format!(
+            "@@ -{start},{old} +{start},{new} @@ fn context()\n"
+        ));
+        for (sign, text) in rows {
+            patch.push_str(&format!("{sign}{text}\n"));
+        }
+
+        start += old.max(new) + 10;
+    }
+
+    let steps = steps_with(
+        &change(path, crate::patch::FileStatus::Modified, patch),
+        None,
+    );
+
+    let fingerprints: Vec<String> = steps.into_iter().map(|step| step.fingerprint).collect();
+    let expected: Vec<String> = hunks
+        .iter()
+        .map(|rows| model_fingerprint(path, rows))
+        .collect();
+
+    assert_eq!(fingerprints, expected);
+}
+
+/// A new file's pieces are fingerprinted by the lines each one adds.
+#[hegel::test]
+fn a_piece_is_fingerprinted_by_its_added_lines(tc: TestCase) {
+    let path = "new/🦀.rs";
+    let lines: Vec<(char, String)> = (0..tc
+        .draw(gs::integers::<usize>().min_value(1).max_value(12)))
+        .map(|_| ('+', line_text(&tc)))
+        .collect();
+
+    let mut starts = tc.draw(
+        gs::vecs(
+            gs::integers::<usize>()
+                .min_value(2)
+                .max_value(lines.len().max(2)),
+        )
+        .max_size(4),
+    );
+    starts.push(1);
+    starts.retain(|&start| start <= lines.len());
+    starts.sort_unstable();
+    starts.dedup();
+
+    let pieces: Vec<LineSpan> = starts
+        .iter()
+        .enumerate()
+        .map(|(i, &start)| LineSpan {
+            start: start as u32,
+            end: starts.get(i + 1).map_or(lines.len(), |next| next - 1) as u32,
+        })
+        .collect();
+
+    let mut patch = format!(
+        "diff --git a/{path} b/{path}\nnew file mode 100644\n--- /dev/null\n+++ b/{path}\n@@ -0,0 +1,{} @@\n",
+        lines.len()
+    );
+    for (sign, text) in &lines {
+        patch.push_str(&format!("{sign}{text}\n"));
+    }
+
+    let steps = steps_with(
+        &change(path, crate::patch::FileStatus::Added, patch),
+        Some(&pieces),
+    );
+
+    let fingerprints: Vec<String> = steps.into_iter().map(|step| step.fingerprint).collect();
+    let expected: Vec<String> = pieces
+        .iter()
+        .map(|piece| model_fingerprint(path, &lines[piece.start as usize - 1..piece.end as usize]))
+        .collect();
+
+    assert_eq!(fingerprints, expected);
+}
+
+#[test]
+fn a_whole_file_step_hashes_its_path_status_and_patch() {
+    let patch = "diff --git a/logo.png b/logo.png\nBinary files differ\n";
+    let steps = steps_with(
+        &change("logo.png", crate::patch::FileStatus::Modified, patch.into()),
+        None,
+    );
+
+    assert_eq!(steps.len(), 1);
+    assert_eq!(
+        steps[0].fingerprint,
+        fnv1a64(&format!("logo.png\nmodified\n{patch}"))
+    );
+}

@@ -3,10 +3,12 @@
 //! Changes view does, so units, `Job::key`s and the ticket's `code-scores`
 //! artifact are shared between the two.
 //!
-//! `split_changes` reads git only. `score` sends the units the artifact does
-//! not already hold to the GUI-installed `vtb-scorer` at background priority,
-//! through the data directory's socket every client shares, and returns the
-//! signals that fire as Probe Catalog findings framed as heuristics.
+//! `split_changes` reads git only; its hunk units carry the walk
+//! fingerprint `fnv1a64` computes, the GUI's content hash. `score` sends
+//! the units the artifact does not already hold to the GUI-installed
+//! `vtb-scorer` at background priority, through the data directory's socket
+//! every client shares, and returns the signals that fire as Probe Catalog
+//! findings framed as heuristics.
 
 mod options;
 mod values;
@@ -21,12 +23,12 @@ use vertebrae_core::models::Task;
 use vertebrae_core::{ArtifactService, ServiceError, VertebraeServices};
 use vertebrae_worktree_changes::comparison::{self, WorktreeChanges};
 use vertebrae_worktree_changes::scores::{self, Run, RunError, Scored, Store, UnitScore};
-use vertebrae_worktree_changes::{findings, units};
+use vertebrae_worktree_changes::{findings, fingerprint, units};
 
 use self::options::{ScoreOptions, TicketRef, Worktree};
 use self::values::{FileUnits, Report, Split};
-use super::set_host_fn;
 use super::tasks::scoped_task;
+use super::{set_host_fn, string_argument};
 use crate::script_worker::{HostContext, HostError, HostErrorKind};
 
 pub(super) const NAMESPACE: &str = "vtb::code";
@@ -105,6 +107,7 @@ pub(super) fn module(host: &HostContext, installation: Installation) -> Module {
     let mut module = Module::new();
 
     set_host_fn(&mut module, host, NAMESPACE, "split_changes", split_changes);
+    set_host_fn(&mut module, host, NAMESPACE, "fnv1a64", fnv1a64);
     set_host_fn(
         &mut module,
         host,
@@ -141,6 +144,12 @@ fn split_changes(host: &HostContext, options: Dynamic) -> Result<Dynamic, HostEr
     }
 
     values::to_dynamic(Split::new(&changes.comparison, files))
+}
+
+fn fnv1a64(_: &HostContext, text: Dynamic) -> Result<Dynamic, HostError> {
+    let text = string_argument(text, "text")?;
+
+    Ok(fingerprint::fnv1a64(&text).into())
 }
 
 fn score(
