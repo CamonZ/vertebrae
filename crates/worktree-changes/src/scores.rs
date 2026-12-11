@@ -186,8 +186,11 @@ impl Document {
     }
 
     pub fn hints(&self, path: &str, id: &str) -> Option<String> {
-        let snapshot = self.pull_request.as_ref()?;
-        let hunk = snapshot.units.iter().find(|unit| {
+        self.hints_among(&self.pull_request.as_ref()?.units, path, id)
+    }
+
+    pub fn hints_among(&self, units: &[UnitRef], path: &str, id: &str) -> Option<String> {
+        let hunk = units.iter().find(|unit| {
             unit.path == path && matches!(&unit.scope, UnitScope::Hunk { id: at } if at == id)
         })?;
         let hunk_scores = self.units.get(&hunk.key)?;
@@ -204,7 +207,7 @@ impl Document {
         }
 
         let mut probes = BTreeSet::new();
-        for unit in snapshot.units.iter().filter(|unit| {
+        for unit in units.iter().filter(|unit| {
             unit.path == path
                 && match unit.scope {
                     UnitScope::File | UnitScope::Diff => true,

@@ -10,6 +10,7 @@ mod artifact_writes;
 mod artifacts;
 mod cmd;
 mod code;
+mod json;
 pub(crate) mod log;
 mod notifications;
 mod regex;
@@ -18,6 +19,7 @@ mod task_writes;
 mod tasks;
 #[cfg(test)]
 mod test_support;
+mod text;
 mod time;
 
 use rhai::{Dynamic, Engine, Map, Module};
@@ -37,6 +39,8 @@ pub(crate) fn register(engine: &mut Engine, host: &HostContext) {
     engine.register_static_module("vtb::notifications", notifications::module(host).into());
     engine.register_static_module(regex::NAMESPACE, regex::module().into());
     engine.register_static_module(time::NAMESPACE, time::module().into());
+    engine.register_static_module(json::NAMESPACE, json::module().into());
+    engine.register_static_module(text::NAMESPACE, text::module().into());
 }
 
 /// Register a one-argument host function whose errors carry its qualified
@@ -155,6 +159,18 @@ fn string_argument(value: Dynamic, what: &str) -> Result<String, HostError> {
         .into_immutable_string()
         .map(|text| text.to_string())
         .map_err(|_| HostError::invalid(format!("{what} must be a string, got {type_name}")))
+}
+
+fn bounded_string(value: Dynamic, what: &str, max_bytes: usize) -> Result<String, HostError> {
+    let text = string_argument(value, what)?;
+
+    if text.len() > max_bytes {
+        return Err(HostError::invalid(format!(
+            "{what} exceeds the {max_bytes}-byte limit"
+        )));
+    }
+
+    Ok(text)
 }
 
 fn map_argument(value: Dynamic, what: &str) -> Result<Map, HostError> {

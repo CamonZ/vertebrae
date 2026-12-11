@@ -1,6 +1,7 @@
 use serde_json::{json, Value};
 
 use super::{ReviewStoryRequest, StoryHunk, StoryOutline, MAX_PATCH_BYTES};
+use vertebrae_worktree_changes::excerpt::cut;
 
 pub(super) const INSTRUCTIONS: &str = "You write review stories for pull requests. A review story lets a reviewer read a PR's hunks in an order that makes sense of them. You may read files in the working directory for context. Do not modify files or run commands that change anything.";
 
@@ -114,18 +115,6 @@ pub(super) fn compose_schema() -> Value {
             "sections": list(text.clone()),
         }))),
     }))
-}
-
-/// `text` cut to at most `max` bytes, on a character boundary.
-pub(super) fn cut(text: &str, max: usize) -> (&str, bool) {
-    if text.len() <= max {
-        return (text, false);
-    }
-    let mut end = max;
-    while !text.is_char_boundary(end) {
-        end -= 1;
-    }
-    (&text[..end], true)
 }
 
 /// The ticket's title and description, for context.

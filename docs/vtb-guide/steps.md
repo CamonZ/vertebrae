@@ -448,6 +448,9 @@ starts a TaskRun.
 The pure `vtb::regex` and `vtb::time` modules provide bounded regex operations,
 ISO 8601 calendar date/offset date-time parsing, UTC formatting, and checked
 millisecond arithmetic; see [their API and accepted formats](../agent-context/workflows/steps/execute/regex-time.md).
+The pure `vtb::json` and `vtb::text` modules validate values against a JSON
+Schema, read JSON out of model prose, and cut text to a byte budget; see
+[JSON and text helpers](../agent-context/workflows/steps/execute/json-text.md).
 `vtb::cmd::run` runs a command in the task worktree (else the project root) and
 returns its exit code and output; it runs as the daemon user with no sandbox,
 timeout or output cap, and cancelling the step kills its process group. Sacrum

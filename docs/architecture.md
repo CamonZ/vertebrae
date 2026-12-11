@@ -388,7 +388,10 @@ synchronously from actor handlers or async workers. `crates/daemon/src/script_ho
 registers the production modules: `vtb::regex` provides bounded Rust-regex
 matching, captures and replacement; `vtb::time` parses the documented ISO 8601
 calendar-date/offset-date-time subset to UTC epoch milliseconds and provides
-checked millisecond arithmetic. `vtb::tasks` reads (`get`, `find`, `parent`,
+checked millisecond arithmetic; `vtb::json` validates script values against a
+JSON Schema with the execute output validator and reads JSON out of raw text
+or a fenced `json` block; `vtb::text::truncate_bytes` cuts text to a byte
+budget on a UTF-8 character boundary. `vtb::tasks` reads (`get`, `find`, `parent`,
 `children`, `dependencies`, `dependents`) compare each task's `project_id` with
 the execution's project and treat a mismatch as absent. `vtb::artifacts` reads
 (`list`, `lookup`, `read`, `read_json`) address a task or `"project"` subject by

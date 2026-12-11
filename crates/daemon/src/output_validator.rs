@@ -95,21 +95,27 @@ impl CompiledSchema {
             }
         };
 
-        if self.validator.is_valid(instance) {
+        let errors = self.violations(instance);
+        if errors.is_empty() {
             return Ok(());
         }
 
-        let errors: Vec<SchemaValidationError> = self
-            .validator
+        Err(SchemaError::SchemaViolation(errors))
+    }
+
+    pub fn violations(&self, instance: &serde_json::Value) -> Vec<SchemaValidationError> {
+        if self.validator.is_valid(instance) {
+            return Vec::new();
+        }
+
+        self.validator
             .iter_errors(instance)
             .map(|err| SchemaValidationError {
                 instance_path: err.instance_path.to_string(),
                 schema_path: err.schema_path.to_string(),
                 message: err.to_string(),
             })
-            .collect();
-
-        Err(SchemaError::SchemaViolation(errors))
+            .collect()
     }
 }
 

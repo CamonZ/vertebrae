@@ -6,7 +6,7 @@
 
 use rhai::{Array, Dynamic, ImmutableString, Module};
 
-use super::string_argument;
+use super::bounded_string;
 use crate::script_worker::HostError;
 
 pub(super) const NAMESPACE: &str = "vtb::regex";
@@ -40,7 +40,7 @@ pub(super) fn module() -> Module {
 }
 
 fn is_match(text: Dynamic, pattern: Dynamic) -> Result<bool, HostError> {
-    let text = text_argument(text, "Text", MAX_TEXT_BYTES)?;
+    let text = bounded_string(text, "Text", MAX_TEXT_BYTES)?;
     let regex = regex_argument(pattern)?;
     Ok(regex.is_match(&text))
 }
@@ -48,7 +48,7 @@ fn is_match(text: Dynamic, pattern: Dynamic) -> Result<bool, HostError> {
 /// Return the first match's capture groups, including group zero. An unmatched
 /// optional group is represented by Rhai's unit value; no match returns unit.
 fn captures(text: Dynamic, pattern: Dynamic) -> Result<Dynamic, HostError> {
-    let text = text_argument(text, "Text", MAX_TEXT_BYTES)?;
+    let text = bounded_string(text, "Text", MAX_TEXT_BYTES)?;
     let regex = regex_argument(pattern)?;
     let Some(captures) = regex.captures(&text) else {
         return Ok(Dynamic::UNIT);
@@ -78,9 +78,9 @@ fn replace_all(
     pattern: Dynamic,
     replacement: Dynamic,
 ) -> Result<ImmutableString, HostError> {
-    let text = text_argument(text, "Text", MAX_TEXT_BYTES)?;
+    let text = bounded_string(text, "Text", MAX_TEXT_BYTES)?;
     let regex = regex_argument(pattern)?;
-    let replacement = text_argument(replacement, "Replacement", MAX_REPLACEMENT_BYTES)?;
+    let replacement = bounded_string(replacement, "Replacement", MAX_REPLACEMENT_BYTES)?;
     let maximum_expansion = replacement
         .bytes()
         .filter(|byte| *byte == b'$')
@@ -118,7 +118,7 @@ fn append_bounded(output: &mut String, value: &str) -> Result<(), HostError> {
 }
 
 fn regex_argument(value: Dynamic) -> Result<regex::Regex, HostError> {
-    let pattern = text_argument(value, "Regex pattern", MAX_PATTERN_BYTES)?;
+    let pattern = bounded_string(value, "Regex pattern", MAX_PATTERN_BYTES)?;
     let mut builder = regex::RegexBuilder::new(&pattern);
     builder
         .size_limit(REGEX_SIZE_LIMIT)
@@ -127,16 +127,6 @@ fn regex_argument(value: Dynamic) -> Result<regex::Regex, HostError> {
     builder
         .build()
         .map_err(|error| HostError::invalid(format!("Invalid regex pattern: {error}")))
-}
-
-fn text_argument(value: Dynamic, what: &str, max_bytes: usize) -> Result<String, HostError> {
-    let text = string_argument(value, what)?;
-    if text.len() > max_bytes {
-        return Err(HostError::invalid(format!(
-            "{what} exceeds the {max_bytes}-byte limit"
-        )));
-    }
-    Ok(text)
 }
 
 #[cfg(test)]

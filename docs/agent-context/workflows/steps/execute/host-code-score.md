@@ -16,9 +16,12 @@ is replaced. Otherwise it is kept and the result has `complete: false`.
 
 It returns `#{ ticket, complete, preamble, findings, omitted }`. `omitted`
 counts the findings past `limit`. Each finding is
-`#{ path, kind, lines, signal, meaning, verify, guidance }`, plus `hunk` for a
-hunk, where `signal` is `#{ id, head, label, confidence, band }` and `band` is
-`moderate` or `strong`. Findings are ordered by band, then by the importance
+`#{ path, kind, lines, unit_key, signal, meaning, verify, guidance }`, plus
+`hunk` for a hunk, where `signal` is `#{ id, head, label, confidence, band }`
+and `band` is `moderate` or `strong`. `unit_key` is the scored unit's `key`,
+the same one `split_changes` returns and the `code-scores` artifact stores its
+scores under. It changes when the unit's scored input does, so key cached
+per-unit work by it. Findings are ordered by band, then by the importance
 of the hunk they overlap, then by confidence. No probabilities beyond the
 signal's confidence and no file contents are returned.
 

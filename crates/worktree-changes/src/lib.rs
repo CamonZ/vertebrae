@@ -7,6 +7,7 @@
 //! goes through this crate, so they cut, route and reuse alike. It links
 //! neither llama.cpp nor tauri: callers bring the model runtime.
 pub mod comparison;
+pub mod excerpt;
 pub mod files;
 pub mod findings;
 pub mod fingerprint;
