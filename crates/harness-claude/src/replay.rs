@@ -6,12 +6,15 @@ use std::{
 };
 
 use serde_json::Value;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     HarnessError, HarnessEventDraftV1, HarnessEventPayloadV1, ProviderThreadRef, SessionId,
-    TailReadOutcome, TranscriptReplay, TranscriptReplayAdapter, TranscriptReplayCache,
-    TranscriptReplayPage, TranscriptReplayPageRequest, TranscriptReplayRequest, TranscriptRevision,
-    TranscriptTailLines, TurnStarted, load_transcript_page, record_timestamp, safe_filename,
-    sequence_replay_drafts, tail_read_budget, validated_file,
+    TailReadOutcome, TranscriptReplayPage, TranscriptReplayPageRequest, TranscriptReplayRequest,
+    TurnStarted, sequence_replay_drafts,
+};
+use vertebrae_harness_runtime::{
+    TranscriptReplay, TranscriptReplayAdapter, TranscriptReplayCache, TranscriptReplayCacheKey,
+    TranscriptRevision, TranscriptTailLines, load_transcript_page, record_timestamp, safe_filename,
+    tail_read_budget, validated_file,
 };
 
 use crate::{ClaudeDecodeContext, ClaudeStreamDecoder};
@@ -25,8 +28,8 @@ pub struct ClaudeTranscriptReplay {
     pub home_dir: Option<PathBuf>,
 }
 
-pub(crate) fn discovery_paths() -> &'static vertebrae_harness_core::TranscriptDiscoveryPaths {
-    static PATHS: OnceLock<vertebrae_harness_core::TranscriptDiscoveryPaths> = OnceLock::new();
+pub(crate) fn discovery_paths() -> &'static vertebrae_harness_runtime::TranscriptDiscoveryPaths {
+    static PATHS: OnceLock<vertebrae_harness_runtime::TranscriptDiscoveryPaths> = OnceLock::new();
     PATHS.get_or_init(Default::default)
 }
 
@@ -69,9 +72,11 @@ impl ClaudeTranscriptReplay {
         load_transcript_page(
             page,
             claude_replay_cache(),
-            path,
-            revision,
-            &projection_key,
+            TranscriptReplayCacheKey {
+                transcript_path: path,
+                revision,
+                projection_key,
+            },
             || self.read_tail(request, tail_read_budget(page.limit.unwrap_or_default())),
             || self.normalize(normalized_path, normalized_revision, request),
         )
@@ -123,7 +128,7 @@ impl ClaudeTranscriptReplay {
             }
         }
 
-        static DIRECTORY: OnceLock<vertebrae_harness_core::TranscriptDirectorySnapshot> =
+        static DIRECTORY: OnceLock<vertebrae_harness_runtime::TranscriptDirectorySnapshot> =
             OnceLock::new();
         DIRECTORY
             .get_or_init(Default::default)
@@ -328,7 +333,7 @@ fn decode_claude_line(
     if let Some(text) = replay_user_text {
         let mut input = decoder.replay_user_input_draft(text, timestamp);
         input.correlation.item_id =
-            user_id.map(|id| vertebrae_harness_core::ItemId::new(format!("steer:{id}")));
+            user_id.map(|id| vertebrae_core::session::ItemId::new(format!("steer:{id}")));
         // The durable human input is a boundary even when Claude's JSONL
         // has no corresponding result record or normalized turn ID.
         drafts.push(HarnessEventDraftV1 {
@@ -374,7 +379,7 @@ fn decode_claude_line(
 )]
 fn result_repeats_reply(
     drafts: &[HarnessEventDraftV1],
-    stream: &vertebrae_harness_core::StreamId,
+    stream: &vertebrae_core::session::StreamId,
     result: &str,
 ) -> bool {
     let mut repeated = false;
@@ -504,7 +509,7 @@ mod tests {
 
     use chrono::DateTime;
     use tempfile::tempdir;
-    use vertebrae_harness_core::{
+    use vertebrae_core::session::{
         CompactionState, HarnessEventPayloadV1, HarnessEventV1, HarnessProjection,
         ProviderResumeId, StreamId, ToolCallId, ToolStatus, TranscriptReplayRequest,
         UpdateSemantics,

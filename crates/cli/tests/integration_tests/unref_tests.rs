@@ -11,7 +11,7 @@ use crate::mock::id as tid;
 use vertebrae_cli::commands::*;
 
 /// Helper to create a task and return its ID
-async fn create_task(services: &vertebrae_core::VertebraeServices, title: &str) -> String {
+async fn create_task(services: &vertebrae_sacrum_client::GraphqlClient, title: &str) -> String {
     let cmd = AddCommand {
         title: title.to_string(),
         level: None,
@@ -28,7 +28,7 @@ async fn create_task(services: &vertebrae_core::VertebraeServices, title: &str) 
 
 /// Helper to add a code reference to a task
 async fn add_code_ref(
-    services: &vertebrae_core::VertebraeServices,
+    services: &vertebrae_sacrum_client::GraphqlClient,
     task_id: &str,
     path: &str,
     line_start: Option<u32>,
@@ -61,7 +61,7 @@ async fn test_unref_single_ref_by_file_path() {
     add_code_ref(&services, &task_id, "src/main.rs", Some(42)).await;
 
     // Verify ref was added
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 1);
 
     // Remove the reference by file path
@@ -78,7 +78,7 @@ async fn test_unref_single_ref_by_file_path() {
     assert_eq!(result.removed_count, 1);
 
     // Verify ref was removed
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 0);
 }
 
@@ -93,7 +93,7 @@ async fn test_unref_one_of_multiple_refs_by_file_path() {
     add_code_ref(&services, &task_id, "src/utils.rs", Some(30)).await;
 
     // Verify all refs were added
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 3);
 
     // Remove reference to src/lib.rs
@@ -108,7 +108,7 @@ async fn test_unref_one_of_multiple_refs_by_file_path() {
     assert_eq!(result.file, Some("src/lib.rs".to_string()));
 
     // Verify the correct ref was removed
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 2);
 
     let paths: Vec<&str> = task.code_refs.iter().map(|r| r.path.as_str()).collect();
@@ -128,7 +128,7 @@ async fn test_unref_multiple_refs_same_file() {
     add_code_ref(&services, &task_id, "src/main.rs", Some(100)).await;
 
     // Verify all refs were added
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 3);
 
     // Remove all references to src/main.rs
@@ -142,7 +142,7 @@ async fn test_unref_multiple_refs_same_file() {
     assert_eq!(result.removed_count, 3);
 
     // Verify all three were removed
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 0);
 }
 
@@ -158,7 +158,7 @@ async fn test_unref_all_references() {
     add_code_ref(&services, &task_id, "src/utils.rs", Some(40)).await;
 
     // Verify all refs were added
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 4);
 
     // Remove all references
@@ -174,7 +174,7 @@ async fn test_unref_all_references() {
     assert_eq!(result.file, None);
 
     // Verify all refs were removed
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 0);
 }
 
@@ -214,7 +214,7 @@ async fn test_unref_nonexistent_file_path() {
     assert_eq!(result.removed_count, 0);
 
     // Verify the original ref is still there
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 1);
     assert_eq!(task.code_refs[0].path, "src/main.rs");
 }
@@ -238,7 +238,7 @@ async fn test_unref_case_insensitive_task_id() {
     assert_eq!(result.removed_count, 1);
 
     // Verify ref was removed
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 0);
 }
 
@@ -363,7 +363,7 @@ async fn test_unref_preserves_remaining_refs_data() {
     cmd.execute(&services).await.unwrap();
 
     // Verify remaining refs have correct data
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 2);
 
     let ref_a = task.code_refs.iter().find(|r| r.path == "src/file_a.rs");
@@ -395,7 +395,7 @@ async fn test_unref_sequential_removals() {
     let result1 = cmd1.execute(&services).await.unwrap();
     assert_eq!(result1.removed_count, 1);
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 2);
 
     // Remove second ref
@@ -407,7 +407,7 @@ async fn test_unref_sequential_removals() {
     let result2 = cmd2.execute(&services).await.unwrap();
     assert_eq!(result2.removed_count, 1);
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 1);
     assert_eq!(task.code_refs[0].path, "src/utils.rs");
 
@@ -420,6 +420,6 @@ async fn test_unref_sequential_removals() {
     let result3 = cmd3.execute(&services).await.unwrap();
     assert_eq!(result3.removed_count, 1);
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.code_refs.len(), 0);
 }

@@ -68,7 +68,8 @@ use crate::output::{format_task_table, format_task_tree};
 use clap::Subcommand;
 use clap::builder::ValueParser;
 use serde_json::{self, json};
-use vertebrae_core::{SectionType, ServiceError, VertebraeServices};
+use vertebrae_core::{SectionType, ServiceError};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Check whether a string is a valid short ID prefix (8 hex characters).
 pub fn is_short_id(s: &str) -> bool {
@@ -337,12 +338,11 @@ fn scope_short_id_error(err: ServiceError, entity: &str, prefix: &str) -> Servic
     err
 }
 
-async fn resolve_id(input: &str, services: &VertebraeServices) -> Result<String, ServiceError> {
+async fn resolve_id(input: &str, services: &GraphqlClient) -> Result<String, ServiceError> {
     match input.parse::<vertebrae_core::TaskRef>() {
         Ok(vertebrae_core::TaskRef::Id(id)) => Ok(id.to_string()),
         Ok(vertebrae_core::TaskRef::ShortId(prefix)) => services
-            .tasks()
-            .resolve_short_id(&prefix)
+            .resolve_task_id(&prefix)
             .await
             .map(|id| id.to_string())
             .map_err(|err| scope_short_id_error(err, "task", &prefix)),
@@ -354,14 +354,10 @@ async fn resolve_id(input: &str, services: &VertebraeServices) -> Result<String,
 }
 
 /// Resolve a workflow short ID via the workflow service.
-async fn resolve_workflow_id(
-    id: &str,
-    services: &VertebraeServices,
-) -> Result<String, ServiceError> {
+async fn resolve_workflow_id(id: &str, services: &GraphqlClient) -> Result<String, ServiceError> {
     resolve_short_id_generic(id, "workflow", |p| async move {
         services
-            .workflows()
-            .resolve_short_id(&p)
+            .resolve_workflow_id(&p)
             .await
             .map(|id| id.to_string())
     })
@@ -375,13 +371,12 @@ async fn resolve_workflow_id(
 pub(crate) async fn resolve_step_id(
     id: &str,
     workflow_id: Option<&str>,
-    services: &VertebraeServices,
+    services: &GraphqlClient,
 ) -> Result<String, ServiceError> {
     let workflow_id = workflow_id.map(self::id).transpose()?;
     resolve_short_id_generic(id, "step", |p| async move {
         services
-            .steps()
-            .resolve_short_id(&p, workflow_id)
+            .resolve_step_id(&p, workflow_id)
             .await
             .map(|id| id.to_string())
     })
@@ -392,7 +387,7 @@ pub(crate) async fn resolve_step_id(
 async fn resolve_transition_sessions(
     sessions: &mut [step::TransitionSessionArg],
     workflow_id: Option<&str>,
-    services: &VertebraeServices,
+    services: &GraphqlClient,
 ) -> Result<(), ServiceError> {
     for arg in sessions {
         arg.to = resolve_step_id(&arg.to, workflow_id, services).await?;
@@ -423,14 +418,14 @@ where
 
 async fn resolve_optional_id(
     id: &mut Option<String>,
-    services: &VertebraeServices,
+    services: &GraphqlClient,
 ) -> Result<(), ServiceError> {
     resolve_optional(id, |v| async move { resolve_id(&v, services).await }).await
 }
 
 async fn resolve_optional_workflow_id(
     id: &mut Option<String>,
-    services: &VertebraeServices,
+    services: &GraphqlClient,
 ) -> Result<(), ServiceError> {
     resolve_optional(
         id,
@@ -442,7 +437,7 @@ async fn resolve_optional_workflow_id(
 async fn resolve_optional_step_id(
     id: &mut Option<String>,
     workflow_id: Option<&str>,
-    services: &VertebraeServices,
+    services: &GraphqlClient,
 ) -> Result<(), ServiceError> {
     resolve_optional(id, |v| async move {
         resolve_step_id(&v, workflow_id, services).await
@@ -463,7 +458,7 @@ pub(crate) struct ResolvedChecklistItem {
 /// Validates the index, fetches the task, filters to checklist item sections,
 /// sorts by order, and returns the resolved item details.
 pub(crate) async fn resolve_checklist_item(
-    services: &VertebraeServices,
+    services: &GraphqlClient,
     id: &str,
     index: usize,
 ) -> Result<ResolvedChecklistItem, ServiceError> {
@@ -475,7 +470,7 @@ pub(crate) async fn resolve_checklist_item(
         ));
     }
 
-    let task = services.tasks().get_task(crate::commands::id(&id)?).await?;
+    let task = services.get_task(crate::commands::id(&id)?).await?;
 
     let mut items: Vec<&vertebrae_core::Section> = task
         .sections
@@ -513,7 +508,7 @@ impl Command {
         clippy::too_many_lines,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    pub async fn resolve_ids(&mut self, services: &VertebraeServices) -> Result<(), ServiceError> {
+    pub async fn resolve_ids(&mut self, services: &GraphqlClient) -> Result<(), ServiceError> {
         match self {
             Command::Add(cmd) => {
                 resolve_optional_id(&mut cmd.parent, services).await?;
@@ -653,7 +648,7 @@ impl Command {
         Ok(())
     }
 
-    /// Execute the command with the given task services.tasks().
+    /// Execute the command with the given task services.
     ///
     /// # Arguments
     ///
@@ -667,10 +662,7 @@ impl Command {
         clippy::too_many_lines,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    pub async fn execute(
-        &self,
-        services: &VertebraeServices,
-    ) -> Result<CommandResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<CommandResult, ServiceError> {
         match self {
             Command::Add(cmd) => {
                 let id = cmd.execute(services).await?;
@@ -810,7 +802,7 @@ impl Command {
                 Ok(CommandResult::Message(format!("Updated task: {}", id)))
             }
             Command::Workflow(workflow::WorkflowCommand::Export(cmd)) => {
-                match cmd.execute(services.workflows()).await? {
+                match cmd.execute(services).await? {
                     Some(bytes) => Ok(CommandResult::Raw(bytes)),
                     None => Ok(CommandResult::NoOutput),
                 }
@@ -833,7 +825,7 @@ impl Command {
     )]
     pub async fn execute_json(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<CommandResult, ServiceError> {
         let json = match self {
             Command::Add(cmd) => {
@@ -935,15 +927,15 @@ impl Command {
             Command::Unref(cmd) => json_value(cmd.execute(services).await?)?,
             Command::Unsection(cmd) => json_value(cmd.execute(services).await?)?,
             Command::Step(step::StepCommand::List(cmd)) => {
-                let steps = cmd.list_steps(services.steps()).await?;
+                let steps = cmd.list_steps(services).await?;
                 json_value(&steps)?
             }
             Command::Step(step::StepCommand::Show(cmd)) => {
-                let step = cmd.get_step(services.steps()).await?;
+                let step = cmd.get_step(services).await?;
                 json_value(&step)?
             }
             Command::Step(step::StepCommand::Add(cmd)) => {
-                let step_id = cmd.execute_result(services.steps()).await?;
+                let step_id = cmd.execute_result(services).await?;
                 operation_result(
                     "step add",
                     "created",
@@ -951,7 +943,7 @@ impl Command {
                 )
             }
             Command::Step(step::StepCommand::Update(cmd)) => {
-                cmd.execute(services.steps()).await?;
+                cmd.execute(services).await?;
                 operation_result(
                     "step update",
                     "updated",
@@ -959,7 +951,7 @@ impl Command {
                 )
             }
             Command::Step(step::StepCommand::Delete(cmd)) => {
-                cmd.execute(services.steps()).await?;
+                cmd.execute(services).await?;
                 operation_result(
                     "step delete",
                     "deleted",
@@ -973,16 +965,16 @@ impl Command {
                 operation_result("update", "updated", json!({ "task_id": task_id }))
             }
             Command::Workflow(workflow::WorkflowCommand::Export(cmd)) => {
-                match cmd.execute(services.workflows()).await? {
+                match cmd.execute(services).await? {
                     Some(bytes) => return Ok(CommandResult::Raw(bytes)),
                     None => return Ok(CommandResult::NoOutput),
                 }
             }
             Command::Workflow(workflow::WorkflowCommand::Import(cmd)) => {
-                json_value(cmd.execute_json(services.workflows()).await?)?
+                json_value(cmd.execute_json(services).await?)?
             }
             Command::Workflow(workflow::WorkflowCommand::List(_cmd)) => {
-                let workflows = services.workflows().list_workflows().await?;
+                let workflows = services.list_workflows().await?;
                 json_value(workflows)?
             }
             Command::Workflow(workflow::WorkflowCommand::Show(cmd)) => {
@@ -990,7 +982,7 @@ impl Command {
                 json_value(&detail)?
             }
             Command::Workflow(workflow::WorkflowCommand::Add(cmd)) => {
-                let workflow_id = cmd.execute_result(services.workflows()).await?;
+                let workflow_id = cmd.execute_result(services).await?;
                 operation_result(
                     "workflow add",
                     "created",
@@ -998,7 +990,7 @@ impl Command {
                 )
             }
             Command::Workflow(workflow::WorkflowCommand::Update(cmd)) => {
-                cmd.execute(services.workflows()).await?;
+                cmd.execute(services).await?;
                 operation_result(
                     "workflow update",
                     "updated",
@@ -1006,7 +998,7 @@ impl Command {
                 )
             }
             Command::Workflow(workflow::WorkflowCommand::Delete(cmd)) => {
-                cmd.execute(services.workflows()).await?;
+                cmd.execute(services).await?;
                 operation_result(
                     "workflow delete",
                     "deleted",
@@ -1014,7 +1006,7 @@ impl Command {
                 )
             }
             Command::Workflow(workflow::WorkflowCommand::Assign(cmd)) => {
-                cmd.execute(services.workflows()).await?;
+                cmd.execute(services).await?;
                 operation_result(
                     "workflow assign",
                     "updated",
@@ -1022,7 +1014,7 @@ impl Command {
                 )
             }
             Command::Workflow(workflow::WorkflowCommand::Unassign(cmd)) => {
-                cmd.execute(services.workflows()).await?;
+                cmd.execute(services).await?;
                 operation_result(
                     "workflow unassign",
                     "updated",
@@ -1032,7 +1024,6 @@ impl Command {
             Command::Workflow(workflow::WorkflowCommand::Transition(cmd)) => match cmd {
                 workflow::transition::TransitionCommand::List(cmd) => json_value(
                     services
-                        .workflows()
                         .list_workflow_transitions(
                             cmd.workflow_id
                                 .as_deref()
@@ -1043,7 +1034,6 @@ impl Command {
                 )?,
                 workflow::transition::TransitionCommand::Add(cmd) => {
                     let transition = services
-                        .workflows()
                         .create_workflow_transition(
                             id(&cmd.from_workflow_id)?,
                             id(&cmd.to_workflow_id)?,
@@ -1054,7 +1044,7 @@ impl Command {
                     json_value(transition)?
                 }
                 workflow::transition::TransitionCommand::Delete(cmd) => {
-                    cmd.execute(services.workflows()).await?;
+                    cmd.execute(services).await?;
                     operation_result(
                         "workflow transition delete",
                         "deleted",

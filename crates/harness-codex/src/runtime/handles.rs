@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::watch;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, HarnessError, ProviderResumeId, RunHandle, RunId, RunOutcome,
     SendTurnRequest, SessionCloseOutcome, SessionCloseStatus, SessionHandle, SessionId, TurnHandle,
     TurnId, TurnInputProvenance, TurnOutcome,

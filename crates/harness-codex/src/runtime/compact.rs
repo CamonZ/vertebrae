@@ -1,6 +1,6 @@
 //! Manual compaction shares the root operation gate and lossless notification receiver.
 use serde_json::json;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompactionEvent, CompactionState, CompletionStatus, HarnessError, HarnessEventPayloadV1,
     TurnId, UpdateSemantics,
 };

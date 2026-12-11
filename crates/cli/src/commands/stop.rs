@@ -1,5 +1,6 @@
 use clap::Args;
-use vertebrae_core::{ServiceError, StopRunTarget, TaskRunSummary, VertebraeServices};
+use vertebrae_core::{ServiceError, StopRunTarget, TaskRunSummary};
+use vertebrae_sacrum_client::GraphqlClient;
 
 #[derive(Debug, Args)]
 pub struct StopCommand {
@@ -11,17 +12,16 @@ pub struct StopCommand {
 impl StopCommand {
     pub async fn execute_result(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<Option<vertebrae_core::TaskRun>, ServiceError> {
         services
-            .executions()
             .stop_run(StopRunTarget::TaskId(crate::commands::id(
                 &self.task_id.clone(),
             )?))
             .await
     }
 
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         let stopped_run = self.execute_result(services).await?;
         Ok(match stopped_run {
             Some(run) => format!(

@@ -11,7 +11,7 @@ use super::mock::mock_services;
 use vertebrae_cli::commands::*;
 use vertebrae_core::SectionType;
 
-async fn create_task(services: &vertebrae_core::VertebraeServices, title: &str) -> String {
+async fn create_task(services: &vertebrae_sacrum_client::GraphqlClient, title: &str) -> String {
     let cmd = AddCommand {
         title: title.to_string(),
         level: None,

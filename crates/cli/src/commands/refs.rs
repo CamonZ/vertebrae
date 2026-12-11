@@ -6,7 +6,8 @@
 use clap::Args;
 use serde::Serialize;
 use vertebrae_core::CodeRef;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// List all code references for a task
 #[derive(Debug, Args)]
@@ -125,10 +126,6 @@ impl RefsCommand {
     /// Fetches all code references for a task, sorted by file path
     /// and then line number.
     ///
-    /// # Arguments
-    ///
-    /// * `services` - Reference to the services container
-    ///
     /// # Errors
     ///
     /// Returns `ServiceError` if:
@@ -138,13 +135,12 @@ impl RefsCommand {
         clippy::wildcard_enum_match_arm,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<RefsResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<RefsResult, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
 
         // Fetch task using service
         let task = services
-            .tasks()
             .get_task(crate::commands::id(&id)?)
             .await
             .map_err(|_e| ServiceError::task_not_found(&self.id))?;

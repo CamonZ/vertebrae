@@ -1,5 +1,5 @@
 use serde_json::{Map, Value};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompactionEvent, CompactionState, ControlDecision, ControlResolution, DiagnosticEvent,
     HarnessEventDraftV1, HarnessEventPayloadV1, ItemId, ProviderResumeId, ResolutionSource,
     SessionId, SessionStarted, SessionTitle, SpeedTier, SpeedTierStatus, StreamId, TextEvent,
@@ -246,7 +246,7 @@ impl ClaudeStreamDecoder {
                     &thread_id,
                     parent_tool_call,
                     UpdateSemantics::Snapshot,
-                    HarnessEventPayloadV1::ControlRequested(control),
+                    HarnessEventPayloadV1::ControlRequested(Box::new(control)),
                 ));
             }
             "control_cancel_request" => {
@@ -695,7 +695,7 @@ impl ClaudeStreamDecoder {
                 let text = string(delta, "thinking").ok_or_else(|| {
                     ClaudeDecodeError::Malformed("thinking_delta has no thinking text".into())
                 })?;
-                HarnessEventPayloadV1::Reasoning(vertebrae_harness_core::ReasoningEvent {
+                HarnessEventPayloadV1::Reasoning(vertebrae_core::session::ReasoningEvent {
                     text: text.into(),
                 })
             }

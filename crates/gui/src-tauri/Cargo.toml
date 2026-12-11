@@ -63,13 +63,13 @@ futures = "0.3"
 
 # Workspace dependencies
 vertebrae-core = { path = "../../core", features = ["specta"] }
+vertebrae-harness-runtime = { path = "../../harness-runtime" }
 vertebrae-github = { path = "../../github" }
 vertebrae-harness = { path = "../../harness" }
 vertebrae-sacrum-client = { path = "../../sacrum-client" }
 vertebrae-installer = { path = "../../installer" }
 vertebrae-skills-assets = { path = "../../skills-assets" }
 vertebrae-agent-context = { path = "../../agent-context" }
-vertebrae-harness-core = { path = "../../harness-core" }
 slug = "0.1"
 
 # Async trait support for testing
@@ -102,6 +102,7 @@ objc2-foundation = { version = "0.3.2", default-features = false, features = ["s
 objc2-uniform-type-identifiers = { version = "0.3.2", default-features = false, features = ["std", "UTCoreTypes", "UTType"] }
 
 [dev-dependencies]
+vertebrae-sacrum-client = { path = "../../sacrum-client", features = ["test-support"] }
 vertebrae-core = { path = "../../core", features = ["specta", "test-support"] }
 tauri = { version = "2.11.5", features = ["test"] }
 tokio = { version = "1", features = ["test-util"] }

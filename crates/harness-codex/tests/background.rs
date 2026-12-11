@@ -12,15 +12,15 @@ use tokio::{
     sync::{Mutex, Notify, mpsc},
 };
 use tokio_tungstenite::{accept_async, tungstenite::Message};
-use vertebrae_harness_codex::{
-    CodexAppServerEndpoint, CodexAppServerLauncher, CodexProviderConfig, CodexRuntime,
-    LaunchedCodexAppServer,
-};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     BackgroundWorkStatus, CompletionStatus, ControlDecision, ControlRequestEnvelope,
     ControlResolution, ControlSink, EventId, EventSink, HarnessError, HarnessEventPayloadV1,
     HarnessEventV1, HarnessRuntime, ResolutionSource, SendTurnRequest, SessionHandle, SessionId,
     SessionMode, StartSessionRequest, StreamId, ThreadId, TurnId,
+};
+use vertebrae_harness_codex::{
+    CodexAppServerEndpoint, CodexAppServerLauncher, CodexProviderConfig, CodexRuntime,
+    LaunchedCodexAppServer,
 };
 
 const FIXTURE: &str = include_str!("fixtures/background/codex-0.169.0.jsonl");

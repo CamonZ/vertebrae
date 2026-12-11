@@ -6,7 +6,7 @@ use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
 };
-use vertebrae_harness_core::HarnessError;
+use vertebrae_core::session::HarnessError;
 
 use super::{OutputSchema, OutputTool, approve};
 

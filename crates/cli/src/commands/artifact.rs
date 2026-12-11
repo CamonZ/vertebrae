@@ -7,13 +7,14 @@ use std::{
     io::{self, Read, Write},
     path::PathBuf,
 };
+use vertebrae_sacrum_client::GraphqlClient;
 
 use clap::{Args, Subcommand};
 use serde_json::{Value, json};
 use uuid::Uuid;
 use vertebrae_core::{
     Artifact, ArtifactLinkMetadata, CreateArtifactInput, GetArtifactByLogicalNameInput,
-    ServiceError, UpdateArtifactInput, VertebraeServices,
+    ServiceError, UpdateArtifactInput,
 };
 
 /// Artifact management commands.
@@ -35,7 +36,7 @@ pub enum ArtifactCommand {
 
 impl ArtifactCommand {
     /// Dispatch an artifact command to the shared artifact service boundary.
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         match self {
             Self::Add(command) => command.execute(services).await,
             Self::List(command) => command.execute(services).await,
@@ -47,7 +48,7 @@ impl ArtifactCommand {
     }
 
     /// Dispatch an artifact command through the global JSON execution path.
-    pub async fn execute_json(&self, services: &VertebraeServices) -> Result<Value, ServiceError> {
+    pub async fn execute_json(&self, services: &GraphqlClient) -> Result<Value, ServiceError> {
         match self {
             Self::Add(command) => command.execute_json(services).await,
             Self::List(command) => command.execute_json(services).await,
@@ -59,7 +60,7 @@ impl ArtifactCommand {
     }
 
     /// Normalize full artifact UUIDs before execution.
-    pub async fn resolve_ids(&mut self, services: &VertebraeServices) -> Result<(), ServiceError> {
+    pub async fn resolve_ids(&mut self, services: &GraphqlClient) -> Result<(), ServiceError> {
         match self {
             Self::Add(command) => {
                 if let Some(subject_id) = &mut command.subject_id {
@@ -312,19 +313,16 @@ impl ArtifactAddCommand {
         Ok(input)
     }
 
-    async fn execute_result(&self, services: &VertebraeServices) -> Result<Artifact, ServiceError> {
-        services
-            .artifacts()
-            .create_artifact(self.create_input()?)
-            .await
+    async fn execute_result(&self, services: &GraphqlClient) -> Result<Artifact, ServiceError> {
+        services.create_artifact(self.create_input()?).await
     }
 
-    async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         let artifact = self.execute_result(services).await?;
         Ok(format!("Created artifact: {}", artifact.id))
     }
 
-    async fn execute_json(&self, services: &VertebraeServices) -> Result<Value, ServiceError> {
+    async fn execute_json(&self, services: &GraphqlClient) -> Result<Value, ServiceError> {
         artifact_operation(
             "artifact add",
             "created",
@@ -344,24 +342,23 @@ pub struct ArtifactListCommand {
 impl ArtifactListCommand {
     async fn execute_result(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<Vec<Artifact>, ServiceError> {
         match &self.task_id {
             Some(task_id) => {
                 services
-                    .artifacts()
                     .list_task_artifacts(crate::commands::id(task_id)?)
                     .await
             }
-            None => services.artifacts().list_artifacts().await,
+            None => services.list_artifacts().await,
         }
     }
 
-    async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         Ok(format_artifact_list(&self.execute_result(services).await?))
     }
 
-    async fn execute_json(&self, services: &VertebraeServices) -> Result<Value, ServiceError> {
+    async fn execute_json(&self, services: &GraphqlClient) -> Result<Value, ServiceError> {
         super::json_value(self.execute_result(services).await?)
     }
 }
@@ -375,18 +372,15 @@ pub struct ArtifactShowCommand {
 }
 
 impl ArtifactShowCommand {
-    async fn execute_result(&self, services: &VertebraeServices) -> Result<Artifact, ServiceError> {
-        services
-            .artifacts()
-            .get_artifact(crate::commands::id(&self.id)?)
-            .await
+    async fn execute_result(&self, services: &GraphqlClient) -> Result<Artifact, ServiceError> {
+        services.get_artifact(crate::commands::id(&self.id)?).await
     }
 
-    async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         Ok(format_artifact(&self.execute_result(services).await?))
     }
 
-    async fn execute_json(&self, services: &VertebraeServices) -> Result<Value, ServiceError> {
+    async fn execute_json(&self, services: &GraphqlClient) -> Result<Value, ServiceError> {
         super::json_value(self.execute_result(services).await?)
     }
 }
@@ -418,18 +412,15 @@ impl ArtifactLookupCommand {
         Ok(input)
     }
 
-    async fn execute_result(&self, services: &VertebraeServices) -> Result<Artifact, ServiceError> {
-        services
-            .artifacts()
-            .get_artifact_by_logical_name(self.input()?)
-            .await
+    async fn execute_result(&self, services: &GraphqlClient) -> Result<Artifact, ServiceError> {
+        services.get_artifact_by_logical_name(self.input()?).await
     }
 
-    async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         Ok(format_artifact(&self.execute_result(services).await?))
     }
 
-    async fn execute_json(&self, services: &VertebraeServices) -> Result<Value, ServiceError> {
+    async fn execute_json(&self, services: &GraphqlClient) -> Result<Value, ServiceError> {
         super::json_value(self.execute_result(services).await?)
     }
 }
@@ -538,19 +529,18 @@ impl ArtifactUpdateCommand {
         Ok(input)
     }
 
-    async fn execute_result(&self, services: &VertebraeServices) -> Result<Artifact, ServiceError> {
+    async fn execute_result(&self, services: &GraphqlClient) -> Result<Artifact, ServiceError> {
         services
-            .artifacts()
             .update_artifact(crate::commands::id(&self.id)?, self.update_input()?)
             .await
     }
 
-    async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         let artifact = self.execute_result(services).await?;
         Ok(format!("Updated artifact: {}", artifact.id))
     }
 
-    async fn execute_json(&self, services: &VertebraeServices) -> Result<Value, ServiceError> {
+    async fn execute_json(&self, services: &GraphqlClient) -> Result<Value, ServiceError> {
         artifact_operation(
             "artifact update",
             "updated",
@@ -574,7 +564,7 @@ pub struct ArtifactDeleteCommand {
 impl ArtifactDeleteCommand {
     async fn execute_result(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<Option<Artifact>, ServiceError> {
         let id = self.id.to_lowercase();
         if !self.force && !Self::confirm_delete(&id)? {
@@ -582,20 +572,19 @@ impl ArtifactDeleteCommand {
         }
 
         services
-            .artifacts()
             .delete_artifact(crate::commands::id(&id)?)
             .await
             .map(Some)
     }
 
-    async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         match self.execute_result(services).await? {
             Some(artifact) => Ok(format!("Deleted artifact: {}", artifact.id)),
             None => Ok("Deletion cancelled".to_string()),
         }
     }
 
-    async fn execute_json(&self, services: &VertebraeServices) -> Result<Value, ServiceError> {
+    async fn execute_json(&self, services: &GraphqlClient) -> Result<Value, ServiceError> {
         match self.execute_result(services).await? {
             Some(artifact) => artifact_operation("artifact delete", "deleted", &artifact),
             None => Ok(super::operation_result(

@@ -1,6 +1,6 @@
 # Architecture
 
-Vertebrae is a Rust workspace with interface, daemon, and test crates. The production crates share a trait-based service abstraction backed by the Sacrum GraphQL API and Phoenix channels.
+Vertebrae is a Rust workspace with interface, daemon, and test crates. The production crates share a typed client for the Sacrum GraphQL API and Phoenix channels.
 
 > For the full system-level view including the Sacrum backend, daemon execution model, and real-time architecture, see [System Overview](system-overview.md).
 
@@ -8,13 +8,13 @@ Vertebrae is a Rust workspace with interface, daemon, and test crates. The produ
 
 ```
 vertebrae/
-├── crates/core/           # Shared contracts: traits + domain models
+├── crates/core/           # Shared traits, domain models, and session events
+├── crates/harness-runtime/ # Process lifetime, sequencing and replay I/O
 ├── crates/harness/        # Provider selection/composition for HarnessRuntime
-├── crates/harness-core/   # V1 runtime, event, and replay contracts
 ├── crates/harness-claude/ # Claude streaming CLI adapter
 ├── crates/harness-codex/  # Codex App Server streaming adapter
 ├── crates/harness-acp/   # Shared ACP chat and workflow adapter
-├── crates/sacrum-client/  # HTTP client implementing the service traits
+├── crates/sacrum-client/  # Typed GraphQL operations and transport
 ├── crates/cli/            # CLI binary (vtb)
 ├── crates/daemon/         # Background step executor (vtb-daemon)
 └── crates/gui/            # Tauri + React desktop app
@@ -28,15 +28,7 @@ flowchart TB
         Daemon["Daemon (vtb-daemon)<br/>crates/daemon"]
     end
 
-    subgraph "Shared Contract Layer"
-        TS["TaskService trait"]
-        WS["WorkflowService trait"]
-        ES["ExecutionService trait"]
-        SS["StepService trait"]
-        AS["ArtifactService trait"]
-        VSvc["VertebraeServices container"]
-    end
-
+    Core["Domain models and session contracts"]
     Factory["HarnessRuntimeFactory<br/>crates/harness"]
     Claude["Claude adapter<br/>crates/harness-claude"]
     Codex["Codex adapter<br/>crates/harness-codex"]
@@ -44,11 +36,6 @@ flowchart TB
 
     subgraph "Backend Client (crates/sacrum-client)"
         SC["GraphqlClient (reqwest)"]
-        STS["SacrumTaskService"]
-        SWS["SacrumWorkflowService"]
-        SES["SacrumExecutionService"]
-        SSS["SacrumStepService"]
-        SAS["SacrumArtifactService"]
     end
 
     subgraph "Remote Backend"
@@ -57,21 +44,12 @@ flowchart TB
         WS2["WebSocket (Phoenix Channels)"]
     end
 
-    CLI --> VSvc
-    GUI --> VSvc
-    Daemon --> VSvc
+    CLI & GUI & Daemon --> SC
+    CLI & GUI & Daemon & SC --> Core
     GUI --> Factory
     Daemon --> Factory
     Factory --> Claude & Codex & ACP
 
-    VSvc --> TS & WS & ES & SS & AS
-    TS -.-> STS
-    WS -.-> SWS
-    ES -.-> SES
-    SS -.-> SSS
-    AS -.-> SAS
-
-    STS & SWS & SES & SSS & SAS --> SC
     SC -->|POST /graphql| GQL --> Sacrum
 
     GUI -.->|Real-time sync| WS2
@@ -81,33 +59,7 @@ flowchart TB
 
 ## Core (`crates/core`)
 
-The shared contract layer. Contains **no backend implementation** — only traits, domain models, and error types.
-
-### Service Traits
-
-| Trait | Purpose |
-|-------|---------|
-| `TaskService` | Task CRUD, relationships, sections, code refs, tree queries |
-| `WorkflowService` | Workflow CRUD, assignment, step progression, chaining |
-| `ExecutionService` | Step execution history and session logs |
-| `StepService` | First-class workflow step CRUD |
-| `ArtifactService` | Project-scoped artifact CRUD |
-
-### Service Container
-
-`VertebraeServices` bundles all five service traits:
-
-```rust
-pub struct VertebraeServices {
-    pub tasks: Arc<dyn TaskService>,
-    pub workflows: Arc<dyn WorkflowService>,
-    pub executions: Arc<dyn ExecutionService>,
-    pub steps: Arc<dyn StepService>,
-    pub artifacts: Arc<dyn ArtifactService>,
-}
-```
-
-CLI, GUI, and daemon all construct it via a `from_sacrum()` factory at startup. Commands and handlers only depend on the traits — never on transport details.
+Core owns domain models, validation, errors and the [session event contract](session.md). Session projection and replay decisions operate on supplied data. The harness runtime owns filesystem access, process lifetime and asynchronous orchestration.
 
 ### Domain Models
 
@@ -136,14 +88,15 @@ both live delivery and `format=harness` `SessionLog` replay.
 
 | Crate | Owns | Must not contain |
 |-------|------|------------------|
-| `crates/harness-core` | The V1 contract: `HarnessRuntime`, `SessionHandle`/`TurnHandle`, `HarnessEventV1` + drafts, `EventSequencer`, `EventSink`, `ControlSink`, capabilities, and the canonical projection | Provider wire types, surface orchestration |
+| `crates/core/src/session` | The V1 contract: `HarnessRuntime`, `SessionHandle`/`TurnHandle`, `HarnessEventV1` + drafts, `EventSink`, `ControlSink`, capabilities, and the canonical projection | Provider wire types, surface orchestration |
+| `crates/harness-runtime` | Event sequencing, shutdown, process management and transcript I/O | Provider wire protocols |
 | `crates/harness-claude` | Claude Code discovery, launch policy, live stream-json decoding, durable transcript discovery/replay, control responses, process lifetime | GUI, daemon, actor, persistence, or provider-settings code |
 | `crates/harness-codex` | Codex managed App Server daemon attachment, WebSocket JSON-RPC, durable rollout discovery/replay, model catalog, turn and control mapping | GUI, daemon, actor, persistence, or provider-settings code |
 | `crates/harness-acp` | ACP v1 session negotiation, model discovery and selection, interactive chat, new/resumed/forked workflow sessions, one-shot runs, and normalized V1 events | GUI, daemon, actor, persistence, or provider-settings code |
 | `crates/harness` | Runtime **selection** only: `HarnessRuntimeFactory` maps a step's explicit `harness` (`claude`, `codex`, `typesafe`, `acp`) to an adapter; when absent, it preserves the legacy `AgentConfig.provider` default/backfill path | Wire protocols, event decoding |
 
 Only `crates/harness` depends on the adapter crates. Surfaces depend on
-`vertebrae-harness` (construction) and `vertebrae-harness-core` (contract), and
+`vertebrae-harness` (construction) and `vertebrae_core::session` (contract), and
 never on a concrete adapter crate directly — that is what keeps provider
 knowledge out of the daemon and the GUI.
 
@@ -152,7 +105,7 @@ crates/daemon ──┐                  ┌── crates/harness-claude
                 ├── crates/harness ┤
 crates/gui ─────┘        │         └── crates/harness-codex
                          │                     │
-                         └──── crates/harness-core ────┘
+                         └── core::session ────┘
 ```
 
 ### Event flow
@@ -187,7 +140,7 @@ may populate a revision-keyed normalized cache that is bounded by entries,
 events, and serialized bytes. Provider paths, JSONL formats, indexing, and
 decoding remain adapter-owned.
 
-The shared paging machinery lives in `harness-core/src/replay/` as focused
+The shared paging machinery lives in `core/src/session/replay/` as focused
 modules: `cursor.rs` (cursor codec), `revision.rs` (transcript revision
 identity), `tail.rs` (bounded JSONL tail reads), `cache.rs` (bounded LRU plus
 single-flight loading), and `mod.rs` (the page contract and the
@@ -261,7 +214,7 @@ that accepts the `acp` selector.
    `crates/core/src/model_catalog.rs` (a static model list only when the
    provider catalog is actually fixed).
 2. Create `crates/harness-<name>` implementing `HarnessRuntime` from
-   `harness-core`. Emit `HarnessEventDraftV1` — never a provider-shaped event —
+   `core::session`. Emit `HarnessEventDraftV1` — never a provider-shaped event —
    map provider approvals onto `ControlRequestEnvelope`, and own the
    translation of a `ProviderProfile` into launch settings.
 3. Add the crate as a dependency of `crates/harness` only, and extend
@@ -275,7 +228,7 @@ Adding a provider for an existing harness needs no code: declare it under
 
 ## Sacrum Client (`crates/sacrum-client`)
 
-Concrete implementations of all service traits via GraphQL.
+The CLI, GUI and daemon use the same typed GraphQL operations.
 
 ### Configuration
 
@@ -295,15 +248,7 @@ See [SACRUM_CONFIG.md](SACRUM_CONFIG.md) for full reference.
 - Extracts typed values from `data.<field>`
 - Reports GraphQL errors separately from HTTP errors
 
-### Service Implementations
-
-| Struct | Implements | Maps to |
-|--------|------------|---------|
-| `SacrumTaskService` | `TaskService` | Task GraphQL queries and mutations |
-| `SacrumWorkflowService` | `WorkflowService` | Workflow GraphQL queries and mutations |
-| `SacrumExecutionService` | `ExecutionService` | Execution GraphQL queries and mutations |
-| `SacrumStepService` | `StepService` | Step GraphQL queries and mutations |
-| `SacrumArtifactService` | `ArtifactService` | Artifact GraphQL queries and mutations |
+Task, workflow, step, execution, notification and artifact operations are inherent methods on `GraphqlClient`, grouped by domain. The worktree score store uses only the three operations in `ArtifactStore`. The daemon session log sink uses `LogWriter` to append logs.
 
 ## CLI (`crates/cli`)
 
@@ -313,7 +258,7 @@ Binary name: `vtb`
 - Follows Rust 2024 edition conventions
 - 30+ subcommands organized in `crates/cli/src/commands/`
 - Output modes: tree (hierarchical, default), table (flat), JSON (`--json`)
-- At startup: loads Sacrum config, creates `SacrumClient`, builds `VertebraeServices`
+- At startup: loads Sacrum config, constructs a project-scoped `GraphqlClient`
 
 See [vtb Guide](vtb-guide.md) for the CLI guide entrypoint.
 
@@ -407,7 +352,7 @@ project root) carried on `ScriptScope`, with the login-shell `PATH` that
 provider subprocesses get unless the script's `env` overrides it. It runs through
 `HostContext::block_on_owned` instead of `call`: the future is never dropped on
 cancel; it terminates the group (SIGTERM, then SIGKILL after a grace period via
-`vertebrae_harness_core::reap_process_tree`) and reaps the leader before raising
+`vertebrae_harness_runtime::reap_process_tree`) and reaps the leader before raising
 `cancelled`, so the slot stays held until then. When the leader exits normally,
 remaining group members are killed.
 
@@ -448,7 +393,7 @@ Tauri 2 + React 19 desktop application.
 
 See [GUI Development](gui-development.md) for dev setup and frontend details.
 
-- **~34 Tauri commands** wrapping `VertebraeServices`
+- **~34 Tauri commands** using `GraphqlClient`
 - **WebSocket real-time sync** via Phoenix channels
 
 The GUI reads the account-scoped daemon fleet/detail GraphQL snapshots and

@@ -7,8 +7,9 @@
 
 use clap::Args;
 use serde::Serialize;
+use vertebrae_core::ServiceError;
 use vertebrae_core::{Section, SectionType};
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Add a typed content section to a task.
 ///
@@ -86,10 +87,7 @@ impl SectionCommand {
     /// - The task with the given ID does not exist
     /// - The content is empty
     /// - Service operations fail
-    pub async fn execute(
-        &self,
-        services: &VertebraeServices,
-    ) -> Result<SectionResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<SectionResult, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
 
@@ -106,7 +104,7 @@ impl SectionCommand {
         // The write below is still atomic; Sacrum does not currently return
         // whether the upsert replaced an existing section.
         let replaced = if is_single_instance {
-            let task = services.tasks().get_task(crate::commands::id(&id)?).await?;
+            let task = services.get_task(crate::commands::id(&id)?).await?;
             task.sections
                 .iter()
                 .any(|s| s.section_type == self.section_type)
@@ -126,12 +124,10 @@ impl SectionCommand {
 
         let created = if is_single_instance {
             services
-                .tasks()
                 .upsert_section(crate::commands::id(&id)?, section)
                 .await?
         } else {
             services
-                .tasks()
                 .add_section(crate::commands::id(&id)?, section)
                 .await?
         };

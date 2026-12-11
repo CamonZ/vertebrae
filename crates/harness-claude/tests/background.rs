@@ -6,11 +6,11 @@ use std::sync::Arc;
 
 use chrono::{DateTime, TimeZone, Utc};
 use serde_json::{Value, json};
-use vertebrae_harness_claude::{ClaudeDecodeContext, ClaudeStreamDecoder};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     EventId, HarnessEventDraftV1, HarnessEventPayloadV1, HarnessEventV1, ProviderThreadRef,
     SessionId, StreamId, ToolStatus, TurnId,
 };
+use vertebrae_harness_claude::{ClaudeDecodeContext, ClaudeStreamDecoder};
 
 const FIXTURE: &str = include_str!("fixtures/background/claude-code-2.1.322.jsonl");
 const EXPECTED: &str = include_str!("fixtures/background/claude-code-2.1.322.expected.json");

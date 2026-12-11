@@ -319,7 +319,6 @@ async fn update_task_changes_title() {
     let state = app.state::<AppState>();
     let services = state.services.read().await.clone().unwrap();
     let id = services
-        .tasks()
         .create_task(vertebrae_core::CreateTaskOptions::new(
             "Original".to_string(),
         ))
@@ -334,7 +333,7 @@ async fn update_task_changes_title() {
         .await
         .unwrap();
 
-    let task = services.tasks().get_task(id).await.unwrap();
+    let task = services.get_task(id).await.unwrap();
     assert_eq!(task.title, "New");
 }
 
@@ -344,7 +343,6 @@ async fn update_task_changes_priority() {
     let state = app.state::<AppState>();
     let services = state.services.read().await.clone().unwrap();
     let id = services
-        .tasks()
         .create_task(vertebrae_core::CreateTaskOptions::new("Task".to_string()))
         .await
         .unwrap();
@@ -357,7 +355,7 @@ async fn update_task_changes_priority() {
         .await
         .unwrap();
 
-    let task = services.tasks().get_task(id).await.unwrap();
+    let task = services.get_task(id).await.unwrap();
     assert_eq!(task.priority, Some(vertebrae_core::Priority::High));
 }
 
@@ -367,7 +365,6 @@ async fn update_task_clears_priority() {
     let state = app.state::<AppState>();
     let services = state.services.read().await.clone().unwrap();
     let id = services
-        .tasks()
         .create_task(vertebrae_core::CreateTaskOptions::new("Task".to_string()))
         .await
         .unwrap();
@@ -380,7 +377,7 @@ async fn update_task_clears_priority() {
         .await
         .unwrap();
 
-    let task = services.tasks().get_task(id).await.unwrap();
+    let task = services.get_task(id).await.unwrap();
     assert_eq!(task.priority, None);
 }
 

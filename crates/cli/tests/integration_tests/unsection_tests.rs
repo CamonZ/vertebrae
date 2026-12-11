@@ -13,7 +13,7 @@ use crate::mock::id as tid;
 use vertebrae_cli::commands::*;
 use vertebrae_core::SectionType;
 
-async fn create_task(services: &vertebrae_core::VertebraeServices, title: &str) -> String {
+async fn create_task(services: &vertebrae_sacrum_client::GraphqlClient, title: &str) -> String {
     let cmd = AddCommand {
         title: title.to_string(),
         level: None,
@@ -48,7 +48,7 @@ mod tests {
         }
 
         // Verify 3 steps exist
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         assert_eq!(
             task.sections
                 .iter()
@@ -71,7 +71,7 @@ mod tests {
         assert_eq!(result.section_type, SectionType::ChecklistItem);
 
         // Verify the step is removed
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         let steps: Vec<_> = task
             .sections
             .iter()
@@ -108,7 +108,7 @@ mod tests {
         assert_eq!(result.removed_count, 1);
 
         // Verify correct constraint was removed
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         let constraints: Vec<_> = task
             .sections
             .iter()
@@ -145,7 +145,7 @@ mod tests {
         assert_eq!(result.removed_count, 1);
 
         // Verify correct criterion was removed
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         let criteria: Vec<_> = task
             .sections
             .iter()
@@ -170,7 +170,7 @@ mod tests {
         cmd.execute(&services).await.unwrap();
 
         // Verify goal exists
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         assert_eq!(
             task.sections
                 .iter()
@@ -191,7 +191,7 @@ mod tests {
         assert_eq!(result.section_type, SectionType::Goal);
 
         // Verify goal is removed
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         assert_eq!(
             task.sections
                 .iter()
@@ -226,7 +226,7 @@ mod tests {
         assert_eq!(result.section_type, SectionType::Context);
 
         // Verify context is removed
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         assert!(
             !task
                 .sections
@@ -347,7 +347,7 @@ mod tests {
         cmd.execute(&services).await.unwrap();
 
         // Verify step exists
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         assert_eq!(task.sections.len(), 1);
 
         // Remove using uppercase ID
@@ -362,7 +362,7 @@ mod tests {
         assert_eq!(result.removed_count, 1);
 
         // Verify section is actually removed
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         assert_eq!(task.sections.len(), 0);
     }
 
@@ -400,7 +400,7 @@ mod tests {
         }
 
         // Verify initial state
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         assert_eq!(task.sections.len(), 5);
 
         // Remove step at index 0
@@ -412,7 +412,7 @@ mod tests {
         cmd.execute(&services).await.unwrap();
 
         // Verify only step was removed, others intact
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         assert_eq!(task.sections.len(), 4);
 
         // Verify goal is still there
@@ -465,7 +465,7 @@ mod tests {
         };
         cmd.execute(&services).await.unwrap();
 
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         let steps: Vec<_> = task
             .sections
             .iter()
@@ -484,7 +484,7 @@ mod tests {
         };
         cmd.execute(&services).await.unwrap();
 
-        let task = services.tasks().get_task(tid(&id)).await.unwrap();
+        let task = services.get_task(tid(&id)).await.unwrap();
         let steps: Vec<_> = task
             .sections
             .iter()

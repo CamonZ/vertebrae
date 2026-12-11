@@ -1,7 +1,8 @@
 //! Workflow transition add command
 
 use clap::Args;
-use vertebrae_core::{ServiceError, WorkflowService};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Create a new workflow transition.
 ///
@@ -41,7 +42,7 @@ impl TransitionAddCommand {
     /// target step, doesn't exist.
     /// Returns `ServiceError::AlreadyExists` if the transition already exists.
     /// Returns `ServiceError` if service operations fail.
-    pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let transition = service
             .create_workflow_transition(
                 crate::commands::id(&self.from_workflow_id)?,

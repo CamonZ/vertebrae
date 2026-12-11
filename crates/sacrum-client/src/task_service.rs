@@ -1,9 +1,3 @@
-//! TaskService implementation for Sacrum GraphQL API
-//!
-//! Implements the TaskService trait by making GraphQL calls to the Sacrum API.
-//! Uses the GraphqlClient for all communication.
-
-use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::{Value, json};
 use std::collections::HashMap;
@@ -11,14 +5,13 @@ use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::models::{
     BlockerNode, CodeRef, Section, SectionType, StepType, Task, TaskFilter, TaskRun,
 };
-use vertebrae_core::service::{CreateTaskOptions, TaskService, TaskShowBundle, UpdateTaskOptions};
-use vertebrae_core::workflow_service::WorkflowInfo;
+use vertebrae_core::service::{CreateTaskOptions, TaskShowBundle, UpdateTaskOptions};
 
 use crate::client::{GraphqlClient, IdOnly, with_fragments};
+use crate::hydration::{WorkflowIndex, WorkflowWithStepSummaries, hydrate_task};
 use crate::queries::executions::TASK_RUN_FIELDS;
 use crate::queries::tasks;
 use crate::queries::workflows as wf_queries;
-use crate::workflow_service::WorkflowWithStepSummaries;
 use vertebrae_core::{StepId, TaskId, WorkflowId};
 
 /// Display-only task title.
@@ -67,91 +60,9 @@ impl SectionRow {
     }
 }
 
-/// TaskService implementation for Sacrum GraphQL client
-pub struct SacrumTaskService {
-    client: GraphqlClient,
-}
-
-impl SacrumTaskService {
-    /// Create a new SacrumTaskService
-    pub fn new(client: GraphqlClient) -> Self {
-        Self { client }
-    }
-
-    /// Fetch all workflows (with embedded steps) in a single query and return
-    /// workflow_id → workflow_name, step_id → step_name, and step_id → step_type maps.
-    async fn fetch_lookups(
-        &self,
-    ) -> ServiceResult<(
-        HashMap<WorkflowId, String>,
-        HashMap<StepId, String>,
-        HashMap<StepId, StepType>,
-    )> {
-        let query = with_fragments(wf_queries::LIST_WORKFLOWS, &[wf_queries::WORKFLOW_FIELDS]);
-        let variables = json!({ "project_id": self.client.project_id });
-        let workflows: Vec<WorkflowWithStepSummaries> =
-            self.client.execute(&query, variables, "workflows").await?;
-
-        Ok(Self::lookups_from_workflows(&workflows))
-    }
-
-    pub(crate) fn lookups_from_workflows(
-        workflows: &[WorkflowWithStepSummaries],
-    ) -> (
-        HashMap<WorkflowId, String>,
-        HashMap<StepId, String>,
-        HashMap<StepId, StepType>,
-    ) {
-        let mut workflow_names = HashMap::new();
-        let mut step_names = HashMap::new();
-        let mut step_types = HashMap::new();
-
-        for wf in workflows {
-            for step in &wf.workflow_steps {
-                step_names.insert(step.id, step.name.clone());
-                if let Some(step_type) = step.step_type.as_deref() {
-                    step_types.insert(step.id, StepType::from_wire_str(step_type));
-                }
-            }
-            if let Some(id) = &wf.workflow.id {
-                workflow_names.insert(*id, wf.workflow.name.clone());
-            }
-        }
-
-        (workflow_names, step_names, step_types)
-    }
-
-    fn workflow_info(
-        workflow: &WorkflowWithStepSummaries,
-        current_step_id: Option<StepId>,
-    ) -> ServiceResult<WorkflowInfo> {
-        let mut steps = workflow.workflow_steps.clone();
-        steps.sort_by_key(|step| step.step_order);
-        let total_steps = steps.len();
-        let current_step_index = current_step_id
-            .and_then(|id| steps.iter().position(|step| step.id == id))
-            .unwrap_or(0);
-
-        let current_step_name = current_step_id
-            .and_then(|id| steps.iter().find(|step| step.id == id))
-            .map(|step| step.name.clone())
-            .unwrap_or_default();
-
-        Ok(WorkflowInfo {
-            id: workflow.id()?,
-            name: workflow.workflow.name.clone(),
-            current_step_id,
-            current_step_name,
-            current_step_index,
-            total_steps,
-            prev_step_name: current_step_index
-                .checked_sub(1)
-                .and_then(|index| steps.get(index))
-                .map(|step| step.name.clone()),
-            next_step_name: steps
-                .get(current_step_index + 1)
-                .map(|step| step.name.clone()),
-        })
+impl GraphqlClient {
+    async fn fetch_lookups(&self) -> WorkflowIndex {
+        WorkflowIndex::new(self.fetch_workflows().await.unwrap_or_default())
     }
 
     /// Resolve what Sacrum's task payload does not carry: workflow and step
@@ -164,46 +75,14 @@ impl SacrumTaskService {
         step_names: Option<&HashMap<StepId, String>>,
         step_types: Option<&HashMap<StepId, StepType>>,
     ) {
-        fn lookup<K: Eq + std::hash::Hash>(
-            names: Option<&HashMap<K, String>>,
-            id: Option<&K>,
-        ) -> Option<String> {
-            id.and_then(|id| names.and_then(|names| names.get(id).cloned()))
-        }
-        task.workflow_name = lookup(workflow_names, task.workflow_id.as_ref());
-        task.step_name = lookup(step_names, task.current_step_id.as_ref());
-        task.step_type = task
-            .current_step_id
-            .as_ref()
-            .and_then(|id| step_types.and_then(|types| types.get(id).cloned()));
-        if !task.blockers.is_empty() {
-            task.dependency_ids = task.blockers.iter().map(|b| b.id).collect();
-        }
-        for related in task
-            .blockers
-            .iter_mut()
-            .chain(task.dependents.iter_mut())
-            .chain(task.children.iter_mut())
-        {
-            Self::hydrate_task(related, workflow_names, step_names, step_types);
-        }
-    }
-
-    fn hydrated(
-        mut task: Task,
-        workflow_names: Option<&HashMap<WorkflowId, String>>,
-        step_names: Option<&HashMap<StepId, String>>,
-        step_types: Option<&HashMap<StepId, StepType>>,
-    ) -> Task {
-        Self::hydrate_task(&mut task, workflow_names, step_names, step_types);
-        task
+        hydrate_task(task, workflow_names, step_names, step_types);
     }
 
     /// Fetch a single task by ID with its relationships, unhydrated.
     async fn fetch_task(&self, id: TaskId) -> ServiceResult<Task> {
         let query = with_fragments(tasks::GET_TASK, &[tasks::TASK_FIELDS]);
         let variables = json!({ "id": id });
-        Ok(self.client.execute(&query, variables, "task").await?)
+        Ok(self.execute(&query, variables, "task").await?)
     }
 
     /// Fetch a task together with the row IDs of its sections and code
@@ -211,7 +90,7 @@ impl SacrumTaskService {
     async fn fetch_task_with_row_ids(&self, id: TaskId) -> ServiceResult<(Task, TaskRowIds)> {
         let query = with_fragments(tasks::GET_TASK, &[tasks::TASK_FIELDS]);
         let variables = json!({ "id": id });
-        let value: Value = self.client.execute(&query, variables, "task").await?;
+        let value: Value = self.execute(&query, variables, "task").await?;
         let decode_error =
             |e: serde_json::Error| ServiceError::validation_failed(format!("Invalid task: {e}"));
         let rows = TaskRowIds::deserialize(&value).map_err(decode_error)?;
@@ -222,13 +101,13 @@ impl SacrumTaskService {
     async fn fetch_task_summary(&self, id: TaskId) -> ServiceResult<Task> {
         let query = with_fragments(tasks::GET_TASK_SUMMARY, &[tasks::TASK_SUMMARY_FIELDS]);
         let variables = json!({ "id": id });
-        Ok(self.client.execute(&query, variables, "task").await?)
+        Ok(self.execute(&query, variables, "task").await?)
     }
 
     /// Build GraphQL variables from a TaskFilter
     fn filter_to_variables(&self, filter: &TaskFilter) -> Value {
         let mut variables = json!({
-            "project_id": self.client.project_id,
+            "project_id": self.project_id,
         });
 
         if let Some(level) = filter.levels.first() {
@@ -268,28 +147,11 @@ impl SacrumTaskService {
     async fn fetch_task_list(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
         let variables = self.filter_to_variables(filter);
         let query = with_fragments(tasks::LIST_TASKS, &[tasks::TASK_LIST_FIELDS]);
-        Ok(self.client.execute(&query, variables, "tasks").await?)
+        Ok(self.execute(&query, variables, "tasks").await?)
     }
 
-    async fn list_tasks_with_optional_lookups(
-        &self,
-        filter: &TaskFilter,
-        workflow_names: Option<&HashMap<WorkflowId, String>>,
-        step_names: Option<&HashMap<StepId, String>>,
-        step_types: Option<&HashMap<StepId, StepType>>,
-    ) -> ServiceResult<Vec<Task>> {
-        Ok(self
-            .fetch_task_list(filter)
-            .await?
-            .into_iter()
-            .map(|task| Self::hydrated(task, workflow_names, step_names, step_types))
-            .collect())
-    }
-}
-
-#[async_trait]
-impl TaskService for SacrumTaskService {
-    async fn create_task(&self, options: CreateTaskOptions) -> ServiceResult<TaskId> {
+    pub async fn create_task(&self, options: CreateTaskOptions) -> ServiceResult<TaskId> {
+        in_memory!(self, create_task(options));
         if options.title.trim().is_empty() {
             return Err(ServiceError::validation_failed("Title cannot be empty"));
         }
@@ -298,7 +160,7 @@ impl TaskService for SacrumTaskService {
         let priority_str = options.priority.as_ref().map(|p| p.as_str().to_string());
 
         let mut variables = json!({
-            "project_id": self.client.project_id,
+            "project_id": self.project_id,
             "title": options.title,
         });
 
@@ -325,7 +187,6 @@ impl TaskService for SacrumTaskService {
         }
 
         let result: IdOnly<TaskId> = self
-            .client
             .execute(tasks::CREATE_TASK, variables, "create_task")
             .await?;
 
@@ -339,49 +200,36 @@ impl TaskService for SacrumTaskService {
         Ok(task_id)
     }
 
-    async fn get_task(&self, id: TaskId) -> ServiceResult<Task> {
+    pub async fn get_task(&self, id: TaskId) -> ServiceResult<Task> {
+        in_memory!(self, get_task(id));
         let task = self.fetch_task(id).await?;
-
-        // Fetch lookups to resolve workflow_name and step_name
-        let (workflow_names, step_names, step_types) =
-            self.fetch_lookups().await.unwrap_or_default();
-
-        Ok(Self::hydrated(
-            task,
-            Some(&workflow_names),
-            Some(&step_names),
-            Some(&step_types),
-        ))
+        Ok(self.fetch_lookups().await.hydrate(task))
     }
 
-    async fn get_task_without_lookups(&self, id: TaskId) -> ServiceResult<Task> {
-        Ok(Self::hydrated(self.fetch_task(id).await?, None, None, None))
+    pub async fn get_task_without_lookups(&self, id: TaskId) -> ServiceResult<Task> {
+        in_memory!(self, get_task_without_lookups(id));
+        let mut task = self.fetch_task(id).await?;
+        hydrate_task(&mut task, None, None, None);
+        Ok(task)
     }
 
-    async fn get_task_summary(&self, id: TaskId) -> ServiceResult<Task> {
+    pub async fn get_task_summary(&self, id: TaskId) -> ServiceResult<Task> {
+        in_memory!(self, get_task_summary(id));
         let task = self.fetch_task_summary(id).await?;
-
-        let (workflow_names, step_names, step_types) =
-            self.fetch_lookups().await.unwrap_or_default();
-
-        Ok(Self::hydrated(
-            task,
-            Some(&workflow_names),
-            Some(&step_names),
-            Some(&step_types),
-        ))
+        Ok(self.fetch_lookups().await.hydrate(task))
     }
 
-    async fn get_task_title(&self, id: TaskId) -> ServiceResult<String> {
+    pub async fn get_task_title(&self, id: TaskId) -> ServiceResult<String> {
+        in_memory!(self, get_task_title(id));
         let variables = json!({ "id": id });
         let response: TaskTitle = self
-            .client
             .execute(tasks::GET_TASK_TITLE, variables, "task")
             .await?;
         Ok(response.title)
     }
 
-    async fn get_task_titles(&self, ids: &[TaskId]) -> ServiceResult<Vec<(TaskId, String)>> {
+    pub async fn get_task_titles(&self, ids: &[TaskId]) -> ServiceResult<Vec<(TaskId, String)>> {
+        in_memory!(self, get_task_titles(ids));
         if ids.is_empty() {
             return Ok(Vec::new());
         }
@@ -405,7 +253,6 @@ impl TaskService for SacrumTaskService {
         );
 
         let response: HashMap<String, Option<TaskTitle>> = self
-            .client
             .execute_compound(&query, Value::Object(variables))
             .await?;
 
@@ -422,7 +269,8 @@ impl TaskService for SacrumTaskService {
             .collect()
     }
 
-    async fn get_task_show_bundle(&self, id: TaskId) -> ServiceResult<Option<TaskShowBundle>> {
+    pub async fn get_task_show_bundle(&self, id: TaskId) -> ServiceResult<Option<TaskShowBundle>> {
+        in_memory!(self, get_task_show_bundle(id));
         let task = self.fetch_task(id).await?;
         let include_parent = task.parent_id.is_some();
         let include_workflow = task.workflow_id.is_some();
@@ -438,7 +286,7 @@ impl TaskService for SacrumTaskService {
             ],
         );
         let variables = json!({
-            "project_id": self.client.project_id,
+            "project_id": self.project_id,
             "task_id": id,
             "parent_id": parent_id,
             "include_parent": include_parent,
@@ -446,24 +294,13 @@ impl TaskService for SacrumTaskService {
             "include_workflow": include_workflow,
         });
 
-        let related: ShowTaskRelated = self.client.execute_compound(&query, variables).await?;
-        let (workflow_names, step_names, step_types) =
-            Self::lookups_from_workflows(&related.workflows);
-        let hydrate = |task| {
-            Self::hydrated(
-                task,
-                Some(&workflow_names),
-                Some(&step_names),
-                Some(&step_types),
-            )
-        };
-
-        let task = hydrate(task);
-        let parent = related.parent.map(hydrate);
+        let related: ShowTaskRelated = self.execute_compound(&query, variables).await?;
+        let index = WorkflowIndex::new(related.workflows);
+        let task = index.hydrate(task);
+        let parent = related.parent.map(|parent| index.hydrate(parent));
         let workflow = related
             .workflow
-            .as_ref()
-            .map(|workflow| Self::workflow_info(workflow, task.current_step_id))
+            .map(|workflow| workflow.task_progress(task.current_step_id))
             .transpose()?;
 
         Ok(Some(TaskShowBundle {
@@ -474,14 +311,14 @@ impl TaskService for SacrumTaskService {
         }))
     }
 
-    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<TaskId> {
+    pub async fn resolve_task_id(&self, prefix: &str) -> ServiceResult<TaskId> {
+        in_memory!(self, resolve_task_id(prefix));
         let variables = json!({
-            "project_id": self.client.project_id,
+            "project_id": self.project_id,
             "prefix": prefix,
         });
 
         let response: IdOnly<TaskId> = self
-            .client
             .execute(tasks::RESOLVE_SHORT_ID, variables, "resolveShortId")
             .await
             .map_err(|_| ServiceError::task_not_found(prefix))?;
@@ -489,18 +326,16 @@ impl TaskService for SacrumTaskService {
         Ok(response.id)
     }
 
-    async fn update_task(&self, id: TaskId, options: UpdateTaskOptions) -> ServiceResult<()> {
+    pub async fn update_task(&self, id: TaskId, options: UpdateTaskOptions) -> ServiceResult<()> {
+        in_memory!(self, update_task(id, options));
         let mut variables = json!({ "id": id });
 
         if let Some(ref title) = options.title {
             variables["title"] = json!(title);
         }
 
-        if let Some(ref desc_opt) = options.description {
-            match desc_opt {
-                Some(desc) => variables["description"] = json!(desc),
-                None => variables["description"] = Value::Null,
-            }
+        if let Some(value) = options.description {
+            variables["description"] = json!(value);
         }
 
         if let Some(ref priority_opt) = options.priority {
@@ -518,18 +353,12 @@ impl TaskService for SacrumTaskService {
             variables["archived"] = json!(archived);
         }
 
-        if let Some(ref parent_opt) = options.parent_id {
-            match parent_opt {
-                Some(parent_id) => variables["parent_id"] = json!(parent_id),
-                None => variables["parent_id"] = Value::Null,
-            }
+        if let Some(value) = options.parent_id {
+            variables["parent_id"] = json!(value);
         }
 
-        if let Some(ref worktree_opt) = options.worktree {
-            match worktree_opt {
-                Some(worktree) => variables["worktree"] = json!(worktree),
-                None => variables["worktree"] = Value::Null,
-            }
+        if let Some(value) = options.worktree {
+            variables["worktree"] = json!(value);
         }
 
         // Handle tags: fetch current task, compute new tag set
@@ -544,46 +373,42 @@ impl TaskService for SacrumTaskService {
             variables["tags"] = json!(tags);
         }
 
-        self.client
-            .execute_void(tasks::UPDATE_TASK, variables)
-            .await?;
+        self.execute_void(tasks::UPDATE_TASK, variables).await?;
         Ok(())
     }
 
-    async fn set_current_step(&self, task_id: TaskId, step_id: StepId) -> ServiceResult<()> {
+    pub async fn set_current_step(&self, task_id: TaskId, step_id: StepId) -> ServiceResult<()> {
+        in_memory!(self, set_current_step(task_id, step_id));
         let variables = json!({
             "task_id": task_id,
             "step_id": step_id,
         });
-        self.client
-            .execute_void(tasks::MOVE_TO_STEP, variables)
-            .await?;
+        self.execute_void(tasks::MOVE_TO_STEP, variables).await?;
         Ok(())
     }
 
-    async fn advance_to_step(&self, task_id: TaskId, step_id: StepId) -> ServiceResult<()> {
+    pub async fn advance_to_step(&self, task_id: TaskId, step_id: StepId) -> ServiceResult<()> {
+        in_memory!(self, advance_to_step(task_id, step_id));
         let variables = json!({
             "task_id": task_id,
             "step_id": step_id,
         });
-        self.client
-            .execute_void(tasks::ADVANCE_TO_STEP, variables)
-            .await?;
+        self.execute_void(tasks::ADVANCE_TO_STEP, variables).await?;
         Ok(())
     }
 
-    async fn delete_task(&self, id: TaskId, cascade: bool) -> ServiceResult<()> {
+    pub async fn delete_task(&self, id: TaskId, cascade: bool) -> ServiceResult<()> {
+        in_memory!(self, delete_task(id, cascade));
         let variables = json!({
             "id": id,
             "cascade": cascade,
         });
-        self.client
-            .execute_void(tasks::DELETE_TASK, variables)
-            .await?;
+        self.execute_void(tasks::DELETE_TASK, variables).await?;
         Ok(())
     }
 
-    async fn task_exists(&self, id: TaskId) -> ServiceResult<bool> {
+    pub async fn task_exists(&self, id: TaskId) -> ServiceResult<bool> {
+        in_memory!(self, task_exists(id));
         match self.fetch_task(id).await {
             Ok(_) => Ok(true),
             Err(ServiceError::TaskNotFound { task_id: _ }) => Ok(false),
@@ -591,127 +416,116 @@ impl TaskService for SacrumTaskService {
         }
     }
 
-    async fn list_tasks(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
+    pub async fn list_tasks(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
+        in_memory!(self, list_tasks(filter));
         let tasks = self.fetch_task_list(filter).await?;
-
-        // Fetch lookups once for all tasks
-        let (workflow_names, step_names, step_types) =
-            self.fetch_lookups().await.unwrap_or_default();
-
-        Ok(tasks
-            .into_iter()
-            .map(|task| {
-                Self::hydrated(
-                    task,
-                    Some(&workflow_names),
-                    Some(&step_names),
-                    Some(&step_types),
-                )
-            })
-            .collect())
+        Ok(self.fetch_lookups().await.hydrate_all(tasks))
     }
 
-    async fn list_tasks_without_lookups(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
-        self.list_tasks_with_optional_lookups(filter, None, None, None)
-            .await
+    pub async fn list_tasks_without_lookups(
+        &self,
+        filter: &TaskFilter,
+    ) -> ServiceResult<Vec<Task>> {
+        in_memory!(self, list_tasks_without_lookups(filter));
+        self.list_tasks_with_lookups(filter, None, None, None).await
     }
 
-    async fn list_tasks_with_lookups(
+    pub async fn list_tasks_with_lookups(
         &self,
         filter: &TaskFilter,
         workflow_names: Option<&HashMap<WorkflowId, String>>,
         step_names: Option<&HashMap<StepId, String>>,
         step_types: Option<&HashMap<StepId, StepType>>,
     ) -> ServiceResult<Vec<Task>> {
-        self.list_tasks_with_optional_lookups(filter, workflow_names, step_names, step_types)
-            .await
+        in_memory!(
+            self,
+            list_tasks_with_lookups(filter, workflow_names, step_names, step_types)
+        );
+        let mut tasks = self.fetch_task_list(filter).await?;
+        for task in &mut tasks {
+            hydrate_task(task, workflow_names, step_names, step_types);
+        }
+        Ok(tasks)
     }
 
-    async fn list_ready(&self) -> ServiceResult<Vec<Task>> {
+    pub async fn list_ready(&self) -> ServiceResult<Vec<Task>> {
+        in_memory!(self, list_ready());
         let query = with_fragments(tasks::READY_TASKS, &[tasks::READY_TASK_FIELDS]);
         let variables = json!({
-            "project_id": self.client.project_id,
+            "project_id": self.project_id,
         });
 
-        let tasks: Vec<Task> = self.client.execute(&query, variables, "list_ready").await?;
-
-        // Fetch lookups once for all tasks
-        let (workflow_names, step_names, step_types) =
-            self.fetch_lookups().await.unwrap_or_default();
-
-        Ok(tasks
-            .into_iter()
-            .map(|task| {
-                Self::hydrated(
-                    task,
-                    Some(&workflow_names),
-                    Some(&step_names),
-                    Some(&step_types),
-                )
-            })
-            .collect())
+        let tasks: Vec<Task> = self.execute(&query, variables, "list_ready").await?;
+        Ok(self.fetch_lookups().await.hydrate_all(tasks))
     }
 
-    async fn set_parent(&self, child_id: TaskId, parent_id: TaskId) -> ServiceResult<()> {
+    pub async fn set_parent(&self, child_id: TaskId, parent_id: TaskId) -> ServiceResult<()> {
+        in_memory!(self, set_parent(child_id, parent_id));
         let variables = json!({
             "id": child_id,
             "parent_id": parent_id,
         });
-        self.client
-            .execute_void(tasks::UPDATE_TASK, variables)
-            .await?;
+        self.execute_void(tasks::UPDATE_TASK, variables).await?;
         Ok(())
     }
 
-    async fn remove_parent(&self, child_id: TaskId) -> ServiceResult<()> {
+    pub async fn remove_parent(&self, child_id: TaskId) -> ServiceResult<()> {
+        in_memory!(self, remove_parent(child_id));
         let variables = json!({
             "id": child_id,
             "parent_id": Value::Null,
         });
-        self.client
-            .execute_void(tasks::UPDATE_TASK, variables)
-            .await?;
+        self.execute_void(tasks::UPDATE_TASK, variables).await?;
         Ok(())
     }
 
-    async fn add_dependency(&self, task_id: TaskId, depends_on_id: TaskId) -> ServiceResult<()> {
+    pub async fn add_dependency(
+        &self,
+        task_id: TaskId,
+        depends_on_id: TaskId,
+    ) -> ServiceResult<()> {
+        in_memory!(self, add_dependency(task_id, depends_on_id));
         let variables = json!({
             "task_id": task_id,
             "depends_on_id": depends_on_id,
         });
-        self.client
-            .execute_void(tasks::CREATE_DEPENDENCY, variables)
+        self.execute_void(tasks::CREATE_DEPENDENCY, variables)
             .await?;
         Ok(())
     }
 
-    async fn remove_dependency(&self, task_id: TaskId, depends_on_id: TaskId) -> ServiceResult<()> {
+    pub async fn remove_dependency(
+        &self,
+        task_id: TaskId,
+        depends_on_id: TaskId,
+    ) -> ServiceResult<()> {
+        in_memory!(self, remove_dependency(task_id, depends_on_id));
         let variables = json!({
             "task_id": task_id,
             "depends_on_id": depends_on_id,
         });
-        self.client
-            .execute_void(tasks::DELETE_DEPENDENCY, variables)
+        self.execute_void(tasks::DELETE_DEPENDENCY, variables)
             .await?;
         Ok(())
     }
 
-    async fn sync_dependencies(
+    pub async fn sync_dependencies(
         &self,
         task_id: TaskId,
         depends_on_ids: &[TaskId],
     ) -> ServiceResult<()> {
+        in_memory!(self, sync_dependencies(task_id, depends_on_ids));
         let variables = json!({
             "task_id": task_id,
             "depends_on_ids": depends_on_ids,
         });
-        self.client
-            .execute_void(tasks::SYNC_TASK_DEPENDENCIES, variables)
+        self.execute_void(tasks::SYNC_TASK_DEPENDENCIES, variables)
             .await?;
         Ok(())
     }
 
-    async fn get_blockers(&self, id: TaskId) -> ServiceResult<Vec<BlockerNode>> {
+    pub async fn get_blockers(&self, id: TaskId) -> ServiceResult<Vec<BlockerNode>> {
+        in_memory!(self, get_blockers(id));
         // Use GET_TASK which returns nested blockers, then convert to BlockerNode
         let task = self.fetch_task(id).await?;
         let blockers = task
@@ -728,7 +542,11 @@ impl TaskService for SacrumTaskService {
         Ok(blockers)
     }
 
-    async fn get_incomplete_blockers_with_details(&self, id: TaskId) -> ServiceResult<Vec<Task>> {
+    pub async fn get_incomplete_blockers_with_details(
+        &self,
+        id: TaskId,
+    ) -> ServiceResult<Vec<Task>> {
+        in_memory!(self, get_incomplete_blockers_with_details(id));
         let task = self.get_task(id).await?;
         Ok(task
             .blockers
@@ -737,17 +555,17 @@ impl TaskService for SacrumTaskService {
             .collect())
     }
 
-    async fn find_path(
+    pub async fn find_path(
         &self,
         from_id: TaskId,
         to_id: TaskId,
     ) -> ServiceResult<Option<Vec<TaskId>>> {
+        in_memory!(self, find_path(from_id, to_id));
         let variables = json!({
             "from_id": from_id,
             "to_id": to_id,
         });
         let path: Vec<TaskId> = self
-            .client
             .execute(tasks::FIND_PATH, variables, "find_path")
             .await?;
         if path.is_empty() {
@@ -757,27 +575,32 @@ impl TaskService for SacrumTaskService {
         }
     }
 
-    async fn get_parent(&self, task_id: TaskId) -> ServiceResult<Option<TaskId>> {
+    pub async fn get_parent(&self, task_id: TaskId) -> ServiceResult<Option<TaskId>> {
+        in_memory!(self, get_parent(task_id));
         Ok(self.fetch_task(task_id).await?.parent_id)
     }
 
-    async fn get_children(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
+    pub async fn get_children(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
+        in_memory!(self, get_children(task_id));
         // Use GET_TASK which returns nested children
         let task = self.fetch_task(task_id).await?;
         Ok(task.children.into_iter().map(|c| c.id).collect())
     }
 
-    async fn get_dependencies(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
+    pub async fn get_dependencies(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
+        in_memory!(self, get_dependencies(task_id));
         let task = self.fetch_task(task_id).await?;
         Ok(task.blockers.into_iter().map(|b| b.id).collect())
     }
 
-    async fn get_dependents(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
+    pub async fn get_dependents(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
+        in_memory!(self, get_dependents(task_id));
         let task = self.fetch_task(task_id).await?;
         Ok(task.dependents.into_iter().map(|d| d.id).collect())
     }
 
-    async fn add_section(&self, id: TaskId, section: Section) -> ServiceResult<Section> {
+    pub async fn add_section(&self, id: TaskId, section: Section) -> ServiceResult<Section> {
+        in_memory!(self, add_section(id, section));
         let mut variables = serde_json::Map::new();
         variables.insert("task_id".to_string(), json!(id));
         variables.insert(
@@ -791,7 +614,6 @@ impl TaskService for SacrumTaskService {
         }
 
         Ok(self
-            .client
             .execute(
                 tasks::CREATE_SECTION,
                 Value::Object(variables),
@@ -800,7 +622,8 @@ impl TaskService for SacrumTaskService {
             .await?)
     }
 
-    async fn upsert_section(&self, id: TaskId, section: Section) -> ServiceResult<Section> {
+    pub async fn upsert_section(&self, id: TaskId, section: Section) -> ServiceResult<Section> {
+        in_memory!(self, upsert_section(id, section));
         let mut variables = serde_json::Map::new();
         variables.insert("task_id".to_string(), json!(id));
         variables.insert(
@@ -814,7 +637,6 @@ impl TaskService for SacrumTaskService {
         }
 
         Ok(self
-            .client
             .execute(
                 tasks::UPSERT_SECTION,
                 Value::Object(variables),
@@ -823,12 +645,13 @@ impl TaskService for SacrumTaskService {
             .await?)
     }
 
-    async fn remove_sections(
+    pub async fn remove_sections(
         &self,
         id: TaskId,
         section_type: SectionType,
         indices: Option<Vec<usize>>,
     ) -> ServiceResult<()> {
+        in_memory!(self, remove_sections(id, section_type, indices));
         let (_, rows) = self.fetch_task_with_row_ids(id).await?;
         let matching_sections: Vec<&SectionRow> = rows
             .sections
@@ -841,9 +664,7 @@ impl TaskService for SacrumTaskService {
                 for idx in indices {
                     if let Some(section) = matching_sections.get(idx) {
                         let vars = json!({ "id": section.id });
-                        self.client
-                            .execute_void(tasks::DELETE_SECTION, vars)
-                            .await?;
+                        self.execute_void(tasks::DELETE_SECTION, vars).await?;
                     }
                 }
             }
@@ -851,22 +672,24 @@ impl TaskService for SacrumTaskService {
                 // Remove all sections of this type
                 for section in matching_sections {
                     let vars = json!({ "id": section.id });
-                    self.client
-                        .execute_void(tasks::DELETE_SECTION, vars)
-                        .await?;
+                    self.execute_void(tasks::DELETE_SECTION, vars).await?;
                 }
             }
         }
         Ok(())
     }
 
-    async fn edit_section_by_ordinal(
+    pub async fn edit_section_by_ordinal(
         &self,
         task_id: TaskId,
         section_type: SectionType,
         ordinal: u32,
         new_content: &str,
     ) -> ServiceResult<Section> {
+        in_memory!(
+            self,
+            edit_section_by_ordinal(task_id, section_type, ordinal, new_content)
+        );
         let (_, rows) = self.fetch_task_with_row_ids(task_id).await?;
 
         let section = rows
@@ -886,17 +709,20 @@ impl TaskService for SacrumTaskService {
             "content": new_content,
         });
         Ok(self
-            .client
             .execute(tasks::UPDATE_SECTION, variables, "update_section")
             .await?)
     }
 
-    async fn remove_section_by_ordinal(
+    pub async fn remove_section_by_ordinal(
         &self,
         task_id: TaskId,
         section_type: SectionType,
         ordinal: u32,
     ) -> ServiceResult<Section> {
+        in_memory!(
+            self,
+            remove_section_by_ordinal(task_id, section_type, ordinal)
+        );
         let (task, rows) = self.fetch_task_with_row_ids(task_id).await?;
 
         let (index, section) = rows
@@ -920,17 +746,16 @@ impl TaskService for SacrumTaskService {
         })?;
 
         let variables = json!({ "id": section.id });
-        self.client
-            .execute_void(tasks::DELETE_SECTION, variables)
-            .await?;
+        self.execute_void(tasks::DELETE_SECTION, variables).await?;
         Ok(removed)
     }
 
-    async fn mark_checklist_item_done(
+    pub async fn mark_checklist_item_done(
         &self,
         id: TaskId,
         section_order: u32,
     ) -> ServiceResult<Section> {
+        in_memory!(self, mark_checklist_item_done(id, section_order));
         let (_, rows) = self.fetch_task_with_row_ids(id).await?;
 
         let section = rows
@@ -951,16 +776,16 @@ impl TaskService for SacrumTaskService {
             "done_at": now,
         });
         Ok(self
-            .client
             .execute(tasks::UPDATE_SECTION, variables, "update_section")
             .await?)
     }
 
-    async fn toggle_checklist_item_done(
+    pub async fn toggle_checklist_item_done(
         &self,
         id: TaskId,
         section_order: u32,
     ) -> ServiceResult<Section> {
+        in_memory!(self, toggle_checklist_item_done(id, section_order));
         let (_, rows) = self.fetch_task_with_row_ids(id).await?;
 
         let section = rows
@@ -990,12 +815,12 @@ impl TaskService for SacrumTaskService {
         }
 
         Ok(self
-            .client
             .execute(tasks::UPDATE_SECTION, variables, "update_section")
             .await?)
     }
 
-    async fn add_code_ref(&self, id: TaskId, code_ref: CodeRef) -> ServiceResult<()> {
+    pub async fn add_code_ref(&self, id: TaskId, code_ref: CodeRef) -> ServiceResult<()> {
+        in_memory!(self, add_code_ref(id, code_ref));
         let variables = json!({
             "task_id": id,
             "path": code_ref.path,
@@ -1004,36 +829,37 @@ impl TaskService for SacrumTaskService {
             "name": code_ref.name,
             "description": code_ref.description,
         });
-        self.client
-            .execute_void(tasks::CREATE_CODE_REF, variables)
-            .await?;
+        self.execute_void(tasks::CREATE_CODE_REF, variables).await?;
         Ok(())
     }
 
-    async fn remove_code_refs(&self, id: TaskId, indices: Option<Vec<usize>>) -> ServiceResult<()> {
+    pub async fn remove_code_refs(
+        &self,
+        id: TaskId,
+        indices: Option<Vec<usize>>,
+    ) -> ServiceResult<()> {
+        in_memory!(self, remove_code_refs(id, indices));
         match indices {
             Some(indices) => {
                 let (_, rows) = self.fetch_task_with_row_ids(id).await?;
                 for idx in indices {
                     if let Some(code_ref) = rows.code_refs.get(idx) {
                         let variables = json!({ "id": code_ref.id });
-                        self.client
-                            .execute_void(tasks::DELETE_CODE_REF, variables)
-                            .await?;
+                        self.execute_void(tasks::DELETE_CODE_REF, variables).await?;
                     }
                 }
             }
             None => {
                 let variables = json!({ "task_id": id });
-                self.client
-                    .execute_void(tasks::DELETE_TASK_CODE_REFS, variables)
+                self.execute_void(tasks::DELETE_TASK_CODE_REFS, variables)
                     .await?;
             }
         }
         Ok(())
     }
 
-    async fn set_code_refs(&self, id: TaskId, code_refs: &[CodeRef]) -> ServiceResult<()> {
+    pub async fn set_code_refs(&self, id: TaskId, code_refs: &[CodeRef]) -> ServiceResult<()> {
+        in_memory!(self, set_code_refs(id, code_refs));
         let refs: Vec<Value> = code_refs
             .iter()
             .enumerate()
@@ -1055,22 +881,23 @@ impl TaskService for SacrumTaskService {
         });
 
         let _updated: Vec<CodeRef> = self
-            .client
             .execute(tasks::SET_CODE_REFS, variables, "set_code_refs")
             .await?;
         Ok(())
     }
 
-    async fn append_ref(&self, id: TaskId, code_ref: &CodeRef) -> ServiceResult<()> {
+    pub async fn append_ref(&self, id: TaskId, code_ref: &CodeRef) -> ServiceResult<()> {
+        in_memory!(self, append_ref(id, code_ref));
         self.add_code_ref(id, code_ref.clone()).await
     }
 
-    async fn append_section_ref(
+    pub async fn append_section_ref(
         &self,
         id: TaskId,
         section_index: usize,
         code_ref: &CodeRef,
     ) -> ServiceResult<()> {
+        in_memory!(self, append_section_ref(id, section_index, code_ref));
         let (_, rows) = self.fetch_task_with_row_ids(id).await?;
         let section = rows.sections.get(section_index).ok_or_else(|| {
             ServiceError::validation_failed(format!("Section at index {} not found", section_index))
@@ -1084,28 +911,7 @@ impl TaskService for SacrumTaskService {
             "name": code_ref.name,
             "description": code_ref.description,
         });
-        self.client
-            .execute_void(tasks::CREATE_CODE_REF, variables)
-            .await?;
-        Ok(())
-    }
-
-    async fn assign_workflow(&self, task_id: TaskId, workflow_id: WorkflowId) -> ServiceResult<()> {
-        let variables = json!({
-            "task_id": task_id,
-            "workflow_id": workflow_id,
-        });
-        self.client
-            .execute_void(tasks::ASSIGN_WORKFLOW, variables)
-            .await?;
-        Ok(())
-    }
-
-    async fn unassign_workflow(&self, task_id: TaskId) -> ServiceResult<()> {
-        let variables = json!({ "task_id": task_id });
-        self.client
-            .execute_void(tasks::UNASSIGN_WORKFLOW, variables)
-            .await?;
+        self.execute_void(tasks::CREATE_CODE_REF, variables).await?;
         Ok(())
     }
 }
@@ -1156,12 +962,9 @@ mod tests {
     }
 
     fn decode_task(value: serde_json::Value) -> Task {
-        SacrumTaskService::hydrated(
-            serde_json::from_value(value).expect("task decodes"),
-            None,
-            None,
-            None,
-        )
+        let mut task = serde_json::from_value(value).expect("task decodes");
+        hydrate_task(&mut task, None, None, None);
+        task
     }
 
     fn step_summary(
@@ -1202,13 +1005,42 @@ mod tests {
             step_summary("step-2", "In Progress", None, 1),
         ]);
 
-        let info =
-            SacrumTaskService::workflow_info(&workflow, Some(Id::fixture("step-2"))).unwrap();
+        let step = Some(Id::fixture("step-2"));
+        let info = workflow.clone().task_progress(step).unwrap();
+        let navigation = workflow.navigation(info.id, step);
+        assert_eq!(json!(info), json!(navigation));
 
         assert_eq!(info.current_step_index, 1);
         assert_eq!(info.current_step_name, "In Progress");
         assert_eq!(info.prev_step_name.as_deref(), Some("Backlog"));
         assert_eq!(info.next_step_name.as_deref(), Some("Done"));
+    }
+
+    #[test]
+    fn task_progress_preserves_unresolved_steps_while_navigation_selects_only_known_steps() {
+        let workflow = workflow_response_with_steps(vec![
+            step_summary("second", "Review", None, 1),
+            step_summary("first", "Start", None, 0),
+        ]);
+
+        for requested in [None, Some(Id::fixture("unknown"))] {
+            let progress = workflow.clone().task_progress(requested).unwrap();
+            let navigation = workflow.clone().navigation(progress.id, requested);
+
+            assert_eq!(progress.current_step_id, requested);
+            assert!(progress.current_step_name.is_empty());
+            assert_eq!(progress.next_step_name.as_deref(), Some("Review"));
+
+            let first = requested.is_none();
+            assert_eq!(
+                navigation.current_step_id,
+                first.then(|| Id::fixture("first"))
+            );
+            assert_eq!(
+                navigation.next_step_name.as_deref(),
+                first.then_some("Review")
+            );
+        }
     }
 
     #[test]
@@ -1219,8 +1051,11 @@ mod tests {
             Some("route"),
             0,
         )]);
-        let (workflow_names, step_names, step_types) =
-            SacrumTaskService::lookups_from_workflows(&[workflow]);
+        let mut unrelated = workflow_response_with_steps(vec![]);
+        unrelated.workflow.id = Some(Id::fixture("unrelated"));
+        let index = WorkflowIndex::new(vec![workflow.clone(), unrelated.clone()]);
+        let reversed = WorkflowIndex::new(vec![unrelated, workflow]);
+
         let mut response = make_task_response("task-review", "Review task");
         response["workflow_id"] = json!(fid("wf-1"));
         response["current_step_id"] = json!(fid("step-route"));
@@ -1229,25 +1064,16 @@ mod tests {
         blocker["current_step_id"] = json!(fid("step-route"));
         response["blockers"] = json!([blocker]);
 
-        let task = SacrumTaskService::hydrated(
-            serde_json::from_value(response).unwrap(),
-            Some(&workflow_names),
-            Some(&step_names),
-            Some(&step_types),
-        );
+        let original: Task = serde_json::from_value(response).unwrap();
+        let task = index.hydrate(original.clone());
+        assert_eq!(json!(index.hydrate(task.clone())), json!(task));
+        assert_eq!(json!(reversed.hydrate(original)), json!(task));
 
         assert_eq!(task.workflow_name.as_deref(), Some("Workflow"));
         assert_eq!(task.step_name.as_deref(), Some("Review"));
         assert_eq!(task.step_type, Some(StepType::Route));
         assert_eq!(task.blockers[0].step_name.as_deref(), Some("Review"));
         assert_eq!(task.blockers[0].step_type, Some(StepType::Route));
-    }
-
-    #[test]
-    fn test_new_creates_service() {
-        let client = create_test_client();
-        let service = SacrumTaskService::new(client);
-        assert!(!service.client.project_id().is_empty());
     }
 
     #[test]
@@ -1476,17 +1302,6 @@ mod tests {
     }
 
     #[test]
-    fn test_multiple_service_instances() {
-        let client1 = create_test_client();
-        let client2 = create_test_client();
-
-        let service1 = SacrumTaskService::new(client1);
-        let service2 = SacrumTaskService::new(client2);
-
-        assert_eq!(service1.client.project_id(), service2.client.project_id());
-    }
-
-    #[test]
     fn test_decode_task_with_workflow_fields() {
         let mut response = make_task_response("task-wf", "Workflow Task");
         response["workflow_id"] = json!(fid("wf-123"));
@@ -1566,13 +1381,13 @@ mod tests {
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    fn create_wiremock_service(server_url: &str) -> SacrumTaskService {
+    fn create_wiremock_service(server_url: &str) -> GraphqlClient {
         let client = GraphqlClient::new(crate::config::SacrumConfig::new(
             server_url.to_string(),
             "test-token".to_string(),
             fid("test-project"),
         ));
-        SacrumTaskService::new(client)
+        client
     }
 
     async fn captured_variables(server: &MockServer) -> serde_json::Value {
@@ -2128,7 +1943,11 @@ mod tests {
             1,
             "no-lookup listing must not fetch workflows"
         );
-        assert!(bodies[0]["query"].as_str().unwrap().contains("ListTasks"));
+        let query = bodies[0]["query"].as_str().unwrap();
+        assert!(query.contains("ListTasks"));
+        assert!(query.contains("...TaskListFields"));
+        assert!(!query.contains("fragment TaskFields on Task"));
+        assert!(!query.contains("workflows("));
     }
 
     #[tokio::test]
@@ -2794,46 +2613,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_assign_workflow_success() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .and(body_string_contains("AssignWorkflow"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "assign_workflow": { "id": fid("task-1"), "workflow_id": fid("wf-1"), "current_step_id": fid("step-1") } }
-            })))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let result = service
-            .assign_workflow(Id::fixture("task-1"), Id::fixture("wf-1"))
-            .await;
-
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_unassign_workflow_success() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .and(body_string_contains("UnassignWorkflow"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "unassign_workflow": { "id": fid("task-1") } }
-            })))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let result = service.unassign_workflow(Id::fixture("task-1")).await;
-
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
     async fn test_remove_sections_by_type() {
         let server = MockServer::start().await;
 
@@ -3026,7 +2805,7 @@ mod tests {
 
     #[test]
     fn test_filter_to_variables_default_omits_step_id() {
-        let service = SacrumTaskService::new(create_test_client());
+        let service = create_test_client();
         let vars = service.filter_to_variables(&TaskFilter::default());
 
         assert_eq!(vars["project_id"], json!(fid("test-project")));
@@ -3035,7 +2814,7 @@ mod tests {
 
     #[test]
     fn test_filter_to_variables_includes_step_id_when_set() {
-        let service = SacrumTaskService::new(create_test_client());
+        let service = create_test_client();
         let step_uuid = "11111111-2222-3333-4444-555555555555";
         let filter = TaskFilter::new().with_step_id(step_uuid.parse().unwrap());
 
@@ -3046,7 +2825,7 @@ mod tests {
 
     #[test]
     fn test_filter_to_variables_step_id_does_not_set_status() {
-        let service = SacrumTaskService::new(create_test_client());
+        let service = create_test_client();
         let filter =
             TaskFilter::new().with_step_id(Id::fixture("aaaaaaaa-bbbb-cccc-dddd-eeeeeeeeeeee"));
 

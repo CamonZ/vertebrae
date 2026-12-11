@@ -1,20 +1,16 @@
 use crate::client::{GraphqlClient, with_fragments};
 use crate::queries::notifications;
-use async_trait::async_trait;
+
 use chrono::SecondsFormat;
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::str::FromStr;
+
 use vertebrae_core::NotificationId;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::notification_service::{
     NOTIFICATION_BATCH_MAX, Notification, NotificationPage, NotificationPageQuery,
-    NotificationService, NotificationSeverity, validate_notification_message,
+    NotificationSeverity, validate_notification_message,
 };
-
-pub struct SacrumNotificationService {
-    client: GraphqlClient,
-}
 
 #[derive(Debug, Deserialize)]
 struct NotificationPageResponse {
@@ -22,52 +18,40 @@ struct NotificationPageResponse {
     has_more: bool,
 }
 
-impl SacrumNotificationService {
-    pub fn new(client: GraphqlClient) -> Self {
-        Self { client }
+impl GraphqlClient {
+    fn notification_project_id(&self) -> ServiceResult<String> {
+        Self::validated_id(self.project_id(), "active project id")
     }
 
-    fn id(id: &str, field: &str) -> ServiceResult<String> {
-        uuid::Uuid::from_str(id)
-            .map(|_| id.to_owned())
-            .map_err(|e| ServiceError::InvalidInput(format!("invalid {field}: {e}")))
-    }
-
-    fn active_project_id(&self) -> ServiceResult<String> {
-        Self::id(self.client.project_id(), "active project id")
-    }
-}
-
-#[async_trait]
-impl NotificationService for SacrumNotificationService {
-    async fn publish_notification(
+    pub async fn publish_notification(
         &self,
         message: &str,
         severity: NotificationSeverity,
     ) -> ServiceResult<Notification> {
+        in_memory!(self, publish_notification(message, severity));
         validate_notification_message(message)?;
-        let project_id = self.active_project_id()?;
-        self.client
-            .execute(
-                &with_fragments(
-                    notifications::PUBLISH_NOTIFICATION,
-                    &[notifications::NOTIFICATION_FIELDS],
-                ),
-                json!({
-                    "project_id": project_id,
-                    "message": message,
-                    "severity": severity.as_str(),
-                }),
-                "publishNotification",
-            )
-            .await
-            .map_err(ServiceError::from)
+        let project_id = self.notification_project_id()?;
+        self.execute(
+            &with_fragments(
+                notifications::PUBLISH_NOTIFICATION,
+                &[notifications::NOTIFICATION_FIELDS],
+            ),
+            json!({
+                "project_id": project_id,
+                "message": message,
+                "severity": severity.as_str(),
+            }),
+            "publishNotification",
+        )
+        .await
+        .map_err(ServiceError::from)
     }
 
-    async fn list_notifications(
+    pub async fn list_notifications(
         &self,
         query: NotificationPageQuery,
     ) -> ServiceResult<NotificationPage> {
+        in_memory!(self, list_notifications(query));
         if let Some(limit) = query.limit
             && !(1..=NOTIFICATION_BATCH_MAX).contains(&limit)
         {
@@ -76,7 +60,7 @@ impl NotificationService for SacrumNotificationService {
             )));
         }
         let mut variables = Map::new();
-        variables.insert("project_id".into(), json!(self.active_project_id()?));
+        variables.insert("project_id".into(), json!(self.notification_project_id()?));
         variables.insert("unread_only".into(), json!(query.unread_only));
         // Omitted rather than null: Sacrum treats an explicit null cursor
         // argument as supplied.
@@ -95,7 +79,6 @@ impl NotificationService for SacrumNotificationService {
             variables.insert("limit".into(), json!(limit));
         }
         let page: NotificationPageResponse = self
-            .client
             .execute(
                 &with_fragments(
                     notifications::LIST_NOTIFICATIONS,
@@ -112,27 +95,27 @@ impl NotificationService for SacrumNotificationService {
         })
     }
 
-    async fn mark_notifications_read(
+    pub async fn mark_notifications_read(
         &self,
         ids: &[NotificationId],
     ) -> ServiceResult<Vec<Notification>> {
+        in_memory!(self, mark_notifications_read(ids));
         if ids.is_empty() || ids.len() > NOTIFICATION_BATCH_MAX {
             return Err(ServiceError::InvalidInput(format!(
                 "mark read takes between 1 and {NOTIFICATION_BATCH_MAX} notification IDs, got {}",
                 ids.len()
             )));
         }
-        self.client
-            .execute(
-                &with_fragments(
-                    notifications::MARK_NOTIFICATIONS_READ,
-                    &[notifications::NOTIFICATION_FIELDS],
-                ),
-                json!({ "ids": ids }),
-                "markNotificationsRead",
-            )
-            .await
-            .map_err(ServiceError::from)
+        self.execute(
+            &with_fragments(
+                notifications::MARK_NOTIFICATIONS_READ,
+                &[notifications::NOTIFICATION_FIELDS],
+            ),
+            json!({ "ids": ids }),
+            "markNotificationsRead",
+        )
+        .await
+        .map_err(ServiceError::from)
     }
 }
 
@@ -150,12 +133,12 @@ mod tests {
     const MESSAGE: &str =
         "Task [Ship *it*](vtb://task/3f1d9f6e-5c1b-4f8e-9f55-0b6f0c7d2a11) has completed.";
 
-    fn service(server: &MockServer) -> SacrumNotificationService {
-        SacrumNotificationService::new(GraphqlClient::new(SacrumConfig::new(
+    fn service(server: &MockServer) -> GraphqlClient {
+        GraphqlClient::new(SacrumConfig::new(
             server.uri(),
             "test-token".into(),
             PROJECT_ID.into(),
-        )))
+        ))
     }
 
     fn notification_json(read_at: Value) -> Value {

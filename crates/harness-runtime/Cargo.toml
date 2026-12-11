@@ -1,0 +1,26 @@
+[package]
+name = "vertebrae-harness-runtime"
+version = "0.1.0"
+edition = "2024"
+description = "Provider-neutral runtime support for AI harnesses"
+license = "Apache-2.0"
+
+[dependencies]
+chrono = { version = "0.4", features = ["serde"] }
+log = "0.4"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["process", "sync", "time"] }
+uuid = { version = "1", features = ["v4"] }
+vertebrae-core = { path = "../core" }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[dev-dependencies]
+async-trait = "0.1"
+tempfile = "3"
+tokio = { version = "1", features = ["full"] }
+
+[lints]
+workspace = true

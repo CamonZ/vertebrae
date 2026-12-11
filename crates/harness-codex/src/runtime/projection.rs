@@ -1,5 +1,5 @@
 use serde_json::{Value, json};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     DiagnosticEvent, FileChange, FileChangeEvent, FileChangeKind, HarnessError,
     HarnessEventPayloadV1, ItemId, SessionTitle, TextEvent, ThreadId, ToolCallEvent, ToolCallId,
     ToolOutputEvent, ToolStatus, TurnId, TurnInput, TurnInputProvenance, TurnOutcome,
@@ -178,7 +178,7 @@ impl SessionState {
                                     HarnessEventPayloadV1::Text(TextEvent {
                                         text: text.into(),
                                         completion_status: Some(
-                                            vertebrae_harness_core::CompletionStatus::Completed,
+                                            vertebrae_core::session::CompletionStatus::Completed,
                                         ),
                                     }),
                                     UpdateSemantics::Snapshot,
@@ -458,7 +458,7 @@ fn error_payload(params: &Value) -> HarnessEventPayloadV1 {
 mod tests {
     use super::{SessionState, error_payload, file_change_event, tool_call, tool_output};
     use serde_json::json;
-    use vertebrae_harness_core::{
+    use vertebrae_core::session::{
         FileChangeKind, HarnessEventPayloadV1, SessionId, ThreadId, ToolCallId, ToolStatus, TurnId,
     };
 

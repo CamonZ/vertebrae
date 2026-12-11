@@ -5,7 +5,7 @@ use tokio::sync::Mutex as AsyncMutex;
 
 use serde_json::{Value, json};
 use tokio_tungstenite::tungstenite::Message;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     ApprovalCategory, ApprovalRequest, ControlRequest, ControlRequestEnvelope, ControlResolution,
     ControlSink, GrantScope, SessionId, ThreadId, TurnId,
 };
@@ -229,7 +229,7 @@ pub(crate) fn control_request(method: &str, params: &Value) -> Option<ControlReq
             modification_supported: false,
         }),
         "item/permissions/requestApproval" => {
-            ControlRequest::PermissionGrant(vertebrae_harness_core::PermissionGrantRequest {
+            ControlRequest::PermissionGrant(vertebrae_core::session::PermissionGrantRequest {
                 permissions: params
                     .get("permissions")
                     .and_then(Value::as_array)
@@ -277,22 +277,22 @@ pub(crate) fn control_request(method: &str, params: &Value) -> Option<ControlReq
 
 fn encode_control_resolution(resolution: &ControlResolution) -> Value {
     match resolution.decision.as_ref() {
-        Some(vertebrae_harness_core::ControlDecision::AllowOnce) => json!({"decision":"accept"}),
-        Some(vertebrae_harness_core::ControlDecision::AllowForSession) => {
+        Some(vertebrae_core::session::ControlDecision::AllowOnce) => json!({"decision":"accept"}),
+        Some(vertebrae_core::session::ControlDecision::AllowForSession) => {
             json!({"decision":"acceptForSession"})
         }
-        Some(vertebrae_harness_core::ControlDecision::Deny) => json!({"decision":"decline"}),
-        Some(vertebrae_harness_core::ControlDecision::Cancel) => json!({"decision":"cancel"}),
-        Some(vertebrae_harness_core::ControlDecision::Modified(value)) => {
+        Some(vertebrae_core::session::ControlDecision::Deny) => json!({"decision":"decline"}),
+        Some(vertebrae_core::session::ControlDecision::Cancel) => json!({"decision":"cancel"}),
+        Some(vertebrae_core::session::ControlDecision::Modified(value)) => {
             json!({"decision":"accept", "updatedInput": value})
         }
-        Some(vertebrae_harness_core::ControlDecision::PermissionsGranted {
+        Some(vertebrae_core::session::ControlDecision::PermissionsGranted {
             permissions,
             scope,
         }) => {
             json!({"permissions": permissions.iter().cloned().map(|permission| (permission, Value::Bool(true))).collect::<serde_json::Map<_, _>>(), "scope": match scope { GrantScope::Turn => "turn", GrantScope::Session => "session" }})
         }
-        Some(vertebrae_harness_core::ControlDecision::QuestionsAnswered(answers)) => {
+        Some(vertebrae_core::session::ControlDecision::QuestionsAnswered(answers)) => {
             json!({"decision":"accept", "answers": answers})
         }
         None => json!({"decision":"decline"}),
@@ -304,9 +304,9 @@ mod tests {
     use serde_json::json;
 
     use super::{ControlDisposition, RootTurnIdentity, control_request};
-    use vertebrae_harness_core::{ThreadId, TurnId};
+    use vertebrae_core::session::{ThreadId, TurnId};
 
-    fn approval(thread_id: &str, turn_id: &str) -> vertebrae_harness_core::ControlRequestEnvelope {
+    fn approval(thread_id: &str, turn_id: &str) -> vertebrae_core::session::ControlRequestEnvelope {
         control_request(
             "item/commandExecution/requestApproval",
             &json!({

@@ -1,6 +1,6 @@
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vertebrae_harness_core::{HarnessError, PermissionMode, TurnSettings};
+use vertebrae_core::session::{HarnessError, PermissionMode, TurnSettings};
 
 use crate::protocol::{Process, operation};
 
@@ -185,7 +185,7 @@ impl SessionConfig {
                 settings
                     .speed_tier
                     .filter(|tier| {
-                        *tier != vertebrae_harness_core::SpeedTier::Default
+                        *tier != vertebrae_core::session::SpeedTier::Default
                             || self.select("speed").is_some()
                     })
                     .map(|tier| tier.as_str()),

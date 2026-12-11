@@ -7,7 +7,7 @@ This index is the source of truth for project documentation entrypoints.
 | Document | Use For |
 |----------|---------|
 | [Project Overview](project-overview.md) | Workspace layout, crates, build commands, dependency summary |
-| [Architecture](architecture.md) | Rust crate architecture, service traits, Sacrum GraphQL client, GUI, daemon |
+| [Architecture](architecture.md) | Rust crate architecture, session contracts, Sacrum GraphQL client, GUI, daemon |
 | [System Overview](system-overview.md) | Full Vertebrae + Sacrum domain model and AI workflow execution loop |
 | [vtb Guide](vtb-guide.md) | CLI guide entrypoint with maintained pages for tasks, dependencies, sections, workflows, steps, and runs |
 | [Sacrum Config](SACRUM_CONFIG.md) | Global config file, project matching, and environment overrides |

@@ -32,12 +32,10 @@ pub(super) fn module(host: &HostContext) -> Module {
 
 fn send(host: &HostContext, fields: Dynamic) -> Result<Dynamic, HostError> {
     let (message, severity) = send_fields(fields)?;
-    let notification = host.call(|services, _| async move {
-        services
-            .notifications()
-            .publish_notification(&message, severity)
-            .await
-    })?;
+    let notification =
+        host.call(
+            |services, _| async move { services.publish_notification(&message, severity).await },
+        )?;
     Ok(notification_value(&notification))
 }
 

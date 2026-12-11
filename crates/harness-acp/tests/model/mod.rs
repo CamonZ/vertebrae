@@ -11,7 +11,7 @@ use async_trait::async_trait;
 use hegel::{Hegel, Settings, TestCase, generators as gs};
 use serde_json::json;
 use tokio::{sync::Notify, time::timeout};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlDecision, ControlRequest, ControlRequestEnvelope, ControlResolution,
     ControlSink, HarnessError, HarnessEventPayloadV1 as Event, QuestionAnswer, ResolutionSource,
     SessionCloseStatus,

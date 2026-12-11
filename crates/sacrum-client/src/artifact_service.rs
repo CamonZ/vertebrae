@@ -1,19 +1,15 @@
 use crate::client::{GraphqlClient, with_fragments};
 use crate::queries::artifacts;
-use async_trait::async_trait;
+
 use serde::Deserialize;
 use serde_json::{Map, Value, json};
-use std::str::FromStr;
-use vertebrae_core::artifact_service::ArtifactService;
+
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::models::{
-    Artifact, CreateArtifactInput, GetArtifactByLogicalNameInput, UpdateArtifactInput,
+    Artifact, ArtifactLinkMetadata, CreateArtifactInput, GetArtifactByLogicalNameInput,
+    UpdateArtifactInput,
 };
 use vertebrae_core::{ArtifactId, ProjectId, TaskId};
-
-pub struct SacrumArtifactService {
-    client: GraphqlClient,
-}
 
 #[derive(Debug, Deserialize)]
 struct ProjectArtifactsResponse {
@@ -25,21 +21,13 @@ struct TaskArtifactsResponse {
     artifacts: Vec<Artifact>,
 }
 
-impl SacrumArtifactService {
-    pub fn new(client: GraphqlClient) -> Self {
-        Self { client }
-    }
-    fn id(id: &str, field: &str) -> ServiceResult<String> {
-        uuid::Uuid::from_str(id)
-            .map(|_| id.to_owned())
-            .map_err(|e| ServiceError::InvalidInput(format!("invalid {field}: {e}")))
-    }
-    fn active_project_id(&self) -> ServiceResult<ProjectId> {
-        self.client
-            .project_id()
+impl GraphqlClient {
+    fn artifact_project_id(&self) -> ServiceResult<ProjectId> {
+        self.project_id()
             .parse()
             .map_err(|e| ServiceError::InvalidInput(format!("invalid active project id: {e}")))
     }
+
     fn map(mut artifact: Artifact, known_project_id: Option<ProjectId>) -> Artifact {
         if artifact.project_id.is_none() {
             artifact.project_id = known_project_id;
@@ -84,29 +72,22 @@ impl SacrumArtifactService {
     /// input value, then decodes it server-side. Sending the object directly
     /// causes Absinthe to treat each metadata key as an unknown GraphQL input
     /// field.
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn metadata_variable(metadata: vertebrae_core::ArtifactLinkMetadata) -> Value {
-        Value::String(
-            serde_json::to_string(&metadata)
-                .expect("artifact link metadata contains only JSON-serializable values"),
-        )
+    fn metadata_variable(metadata: vertebrae_core::ArtifactLinkMetadata) -> ServiceResult<Value> {
+        serde_json::to_string(&metadata)
+            .map(Value::String)
+            .map_err(|error| ServiceError::invalid_input(error.to_string()))
     }
-}
 
-#[async_trait]
-impl ArtifactService for SacrumArtifactService {
-    async fn create_artifact(&self, input: CreateArtifactInput) -> ServiceResult<Artifact> {
+    pub async fn create_artifact(&self, input: CreateArtifactInput) -> ServiceResult<Artifact> {
+        in_memory!(self, create_artifact(input));
         input
             .validate()
             .map_err(|e| ServiceError::InvalidInput(e.into()))?;
-        let project_id = self.active_project_id()?;
+        let project_id = self.artifact_project_id()?;
         let subject_id = input
             .subject_id
             .as_deref()
-            .map(|id| Self::id(id, "artifact subject id"))
+            .map(|id| Self::validated_id(id, "artifact subject id"))
             .transpose()?;
         let (operation, variables) = Self::artifact_mutation(
             "CreateArtifact",
@@ -131,26 +112,68 @@ impl ArtifactService for SacrumArtifactService {
                 (
                     "metadata",
                     "Json",
-                    input.metadata.map(Self::metadata_variable),
+                    input.metadata.map(Self::metadata_variable).transpose()?,
                 ),
             ],
         );
         let query = with_fragments(&operation, &[artifacts::ARTIFACT_FIELDS]);
         let response: Artifact = self
-            .client
             .execute(&query, variables, "createArtifact")
             .await
             .map_err(ServiceError::from)?;
-        Ok(Self::map(response, Some(self.active_project_id()?)))
+        Ok(Self::map(response, Some(self.artifact_project_id()?)))
     }
-    async fn list_artifacts(&self) -> ServiceResult<Vec<Artifact>> {
+
+    pub async fn artifact_presentations(&self) -> crate::error::SacrumClientResult<Vec<Artifact>> {
+        #[derive(Deserialize)]
+        struct Subject {
+            artifacts: Vec<Artifact>,
+        }
+
+        #[derive(Deserialize)]
+        struct TaskSubject {
+            id: String,
+            artifacts: Vec<Artifact>,
+        }
+
+        #[derive(Deserialize)]
+        struct Presentations {
+            project: Subject,
+            tasks: Vec<TaskSubject>,
+        }
+
+        let variables = json!({ "project_id": self.project_id() });
+
+        let query = format!(
+            r#"
+        query ArtifactPresentations($project_id: Uuid4!) {{
+            project(id: $project_id) {{ artifacts {{ ...ArtifactFields }} }}
+            tasks(project_id: $project_id, include_archived: true) {{
+                id artifacts {{ ...ArtifactFields }}
+            }}
+        }}
+        {}"#,
+            artifacts::ARTIFACT_FIELDS
+        );
+
+        let mut data: Presentations = self.execute_compound(&query, variables).await?;
+
+        // Presentation belongs to an attachment. Prefer the explicit project
+        // projection, then task UUID order, independent of backend list ordering.
+        data.tasks.sort_by(|a, b| a.id.cmp(&b.id));
+        let task_artifacts = data.tasks.into_iter().flat_map(|task| task.artifacts);
+        let artifacts = data.project.artifacts.into_iter().chain(task_artifacts);
+        Ok(artifacts.collect())
+    }
+
+    pub async fn list_artifacts(&self) -> ServiceResult<Vec<Artifact>> {
+        in_memory!(self, list_artifacts());
         let query = with_fragments(artifacts::LIST_ARTIFACTS, &[artifacts::ARTIFACT_FIELDS]);
-        let project_id = self.active_project_id()?;
+        let project_id = self.artifact_project_id()?;
         let variables = json!({
             "project_id": project_id,
         });
         let project: ProjectArtifactsResponse = self
-            .client
             .execute(&query, variables, "project")
             .await
             .map_err(ServiceError::from)?;
@@ -161,13 +184,13 @@ impl ArtifactService for SacrumArtifactService {
             .collect())
     }
 
-    async fn list_task_artifacts(&self, task_id: TaskId) -> ServiceResult<Vec<Artifact>> {
+    pub async fn list_task_artifacts(&self, task_id: TaskId) -> ServiceResult<Vec<Artifact>> {
+        in_memory!(self, list_task_artifacts(task_id));
         let query = with_fragments(
             artifacts::LIST_TASK_ARTIFACTS,
             &[artifacts::ARTIFACT_FIELDS],
         );
         let task: TaskArtifactsResponse = self
-            .client
             .execute(
                 &query,
                 json!({
@@ -178,16 +201,17 @@ impl ArtifactService for SacrumArtifactService {
             .await
             .map_err(ServiceError::from)?;
 
-        let project_id = self.active_project_id()?;
+        let project_id = self.artifact_project_id()?;
         Ok(task
             .artifacts
             .into_iter()
             .map(|response| Self::map(response, Some(project_id)))
             .collect())
     }
-    async fn get_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact> {
+
+    pub async fn get_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact> {
+        in_memory!(self, get_artifact(id));
         let response: Artifact = self
-            .client
             .execute(
                 &with_fragments(artifacts::GET_ARTIFACT, &[artifacts::ARTIFACT_FIELDS]),
                 json!({"id": id}),
@@ -197,17 +221,18 @@ impl ArtifactService for SacrumArtifactService {
             .map_err(ServiceError::from)?;
         Ok(Self::map(response, None))
     }
-    async fn get_artifact_by_logical_name(
+
+    pub async fn get_artifact_by_logical_name(
         &self,
         input: GetArtifactByLogicalNameInput,
     ) -> ServiceResult<Artifact> {
+        in_memory!(self, get_artifact_by_logical_name(input));
         input
             .validate()
             .map_err(|e| ServiceError::InvalidInput(e.into()))?;
-        let project_id = self.active_project_id()?;
-        let subject_id = Self::id(&input.subject_id, "artifact subject id")?;
+        let project_id = self.artifact_project_id()?;
+        let subject_id = Self::validated_id(&input.subject_id, "artifact subject id")?;
         let response: Artifact = self
-            .client
             .execute(
                 &with_fragments(
                     artifacts::GET_ARTIFACT_BY_LOGICAL_NAME,
@@ -223,13 +248,15 @@ impl ArtifactService for SacrumArtifactService {
             )
             .await
             .map_err(ServiceError::from)?;
-        Ok(Self::map(response, Some(self.active_project_id()?)))
+        Ok(Self::map(response, Some(self.artifact_project_id()?)))
     }
-    async fn update_artifact(
+
+    pub async fn update_artifact(
         &self,
         id: ArtifactId,
         input: UpdateArtifactInput,
     ) -> ServiceResult<Artifact> {
+        in_memory!(self, update_artifact(id, input));
         input
             .validate()
             .map_err(|e| ServiceError::InvalidInput(e.into()))?;
@@ -241,7 +268,7 @@ impl ArtifactService for SacrumArtifactService {
         let subject_id = input
             .subject_id
             .as_deref()
-            .map(|subject_id| Self::id(subject_id, "artifact subject id"))
+            .map(|subject_id| Self::validated_id(subject_id, "artifact subject id"))
             .transpose()?;
         let (operation, variables) = Self::artifact_mutation(
             "UpdateArtifact",
@@ -264,12 +291,11 @@ impl ArtifactService for SacrumArtifactService {
                 (
                     "metadata",
                     "Json",
-                    input.metadata.map(Self::metadata_variable),
+                    input.metadata.map(Self::metadata_variable).transpose()?,
                 ),
             ],
         );
         let response: Artifact = self
-            .client
             .execute(
                 &with_fragments(&operation, &[artifacts::ARTIFACT_FIELDS]),
                 variables,
@@ -279,9 +305,10 @@ impl ArtifactService for SacrumArtifactService {
             .map_err(ServiceError::from)?;
         Ok(Self::map(response, None))
     }
-    async fn delete_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact> {
+
+    pub async fn delete_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact> {
+        in_memory!(self, delete_artifact(id));
         let response: Artifact = self
-            .client
             .execute(
                 &with_fragments(artifacts::DELETE_ARTIFACT, &[artifacts::ARTIFACT_FIELDS]),
                 json!({"id": id}),
@@ -290,6 +317,74 @@ impl ArtifactService for SacrumArtifactService {
             .await
             .map_err(ServiceError::from)?;
         Ok(Self::map(response, None))
+    }
+    /// The attachment a subject keeps under a logical name, or `None` when
+    /// the subject or the name is absent.
+    pub async fn find_artifact_by_logical_name(
+        &self,
+        input: GetArtifactByLogicalNameInput,
+    ) -> ServiceResult<Option<Artifact>> {
+        match self.get_artifact_by_logical_name(input).await {
+            Ok(artifact) => Ok(Some(artifact)),
+            Err(ServiceError::TaskNotFound { .. } | ServiceError::ArtifactNotFound { .. }) => {
+                Ok(None)
+            }
+            Err(error) => Err(error),
+        }
+    }
+
+    /// Write the one artifact a subject keeps under a logical name: replace
+    /// its filename, body and metadata, or attach a new one.
+    pub async fn put_artifact_by_logical_name(
+        &self,
+        address: GetArtifactByLogicalNameInput,
+        filename: String,
+        body: String,
+        metadata: ArtifactLinkMetadata,
+    ) -> ServiceResult<Artifact> {
+        match self.find_artifact_by_logical_name(address.clone()).await? {
+            Some(existing) => {
+                self.update_artifact(
+                    existing.id,
+                    UpdateArtifactInput::new()
+                        .with_filename(filename)
+                        .with_body(body)
+                        .with_metadata(metadata),
+                )
+                .await
+            }
+            None => {
+                self.create_artifact(
+                    CreateArtifactInput::new(filename, body)
+                        .with_subject(address.subject_type, address.subject_id)
+                        .with_logical_name(address.logical_name)
+                        .with_metadata(metadata),
+                )
+                .await
+            }
+        }
+    }
+}
+
+#[async_trait::async_trait]
+impl vertebrae_core::ArtifactStore for GraphqlClient {
+    async fn create_artifact(&self, input: CreateArtifactInput) -> ServiceResult<Artifact> {
+        self.create_artifact(input).await
+    }
+
+    async fn find_artifact_by_logical_name(
+        &self,
+        input: GetArtifactByLogicalNameInput,
+    ) -> ServiceResult<Option<Artifact>> {
+        self.find_artifact_by_logical_name(input).await
+    }
+
+    async fn update_artifact(
+        &self,
+        id: ArtifactId,
+        input: UpdateArtifactInput,
+    ) -> ServiceResult<Artifact> {
+        self.update_artifact(id, input).await
     }
 }
 
@@ -320,12 +415,12 @@ mod tests {
         }
     }
 
-    fn service(server: &MockServer) -> SacrumArtifactService {
-        SacrumArtifactService::new(GraphqlClient::new(SacrumConfig::new(
+    fn service(server: &MockServer) -> GraphqlClient {
+        GraphqlClient::new(SacrumConfig::new(
             server.uri(),
             "test-token".into(),
             PROJECT_ID.into(),
-        )))
+        ))
     }
 
     fn artifact_json() -> serde_json::Value {

@@ -1,6 +1,8 @@
 //! Sacrum project records used by project registration and setup.
 
+use crate::{GraphqlClient, error::SacrumClientResult, queries::projects};
 use serde::{Deserialize, Serialize};
+use serde_json::json;
 
 /// Project response from Sacrum API
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -26,6 +28,27 @@ pub struct CreateProjectRequest {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectListResponse {
     pub projects: Vec<ProjectResponse>,
+}
+
+impl GraphqlClient {
+    pub async fn project_by_slug(&self, slug: &str) -> SacrumClientResult<Option<ProjectResponse>> {
+        let projects: Vec<ProjectResponse> = self
+            .execute(projects::LIST_PROJECTS, json!({}), "projects")
+            .await?;
+        Ok(projects.into_iter().find(|project| project.slug == slug))
+    }
+
+    pub async fn create_project(
+        &self,
+        request: CreateProjectRequest,
+    ) -> SacrumClientResult<ProjectResponse> {
+        self.execute(
+            projects::CREATE_PROJECT,
+            serde_json::to_value(request)?,
+            "createProject",
+        )
+        .await
+    }
 }
 
 #[cfg(test)]

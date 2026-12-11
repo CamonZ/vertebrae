@@ -12,7 +12,7 @@ use std::sync::{Arc, Weak};
 
 use chrono::{DateTime, Utc};
 use serde_json::Value;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     BackgroundWorkEvent, BackgroundWorkKind, BackgroundWorkStatus, HarnessError,
     HarnessEventPayloadV1, ToolCallId, TurnId, UpdateSemantics,
 };

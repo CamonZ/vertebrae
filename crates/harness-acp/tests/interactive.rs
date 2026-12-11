@@ -5,13 +5,13 @@ use tokio::{
     sync::{Mutex, Notify},
     time::timeout,
 };
-use vertebrae_harness_acp::AcpRuntime;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlDecision, ControlRequestEnvelope, ControlResolution, ControlSink,
     EventSink, HarnessError, HarnessEventPayloadV1 as Event, HarnessEventV1, HarnessRuntime,
     PermissionMode, QuestionAnswer, RequestConfig, ResolutionSource, SendTurnRequest,
     SessionCloseStatus, SessionHandle, SessionMode, SpeedTier, StartSessionRequest, TurnSettings,
 };
+use vertebrae_harness_acp::AcpRuntime;
 
 #[derive(Default)]
 struct Events(Mutex<Vec<HarnessEventV1>>, Notify);
@@ -192,7 +192,10 @@ async fn scripted_agent_streams_approves_interrupts_and_reuses_session() {
                     settled.push((item.as_ref().unwrap(), text.text.as_str()));
                 }
                 Event::ToolOutput(output) => {
-                    assert_eq!(output.status, vertebrae_harness_core::ToolStatus::Completed);
+                    assert_eq!(
+                        output.status,
+                        vertebrae_core::session::ToolStatus::Completed
+                    );
                 }
                 Event::ToolCall(_) | Event::TurnFinished(_) => assert!(streaming.is_none()),
                 _ => {}
@@ -735,7 +738,7 @@ impl ControlSink for PolicyControls {
         let approval = request
             .presentation
             .and_then(|presentation| presentation.question_presentation)
-            == Some(vertebrae_harness_core::QuestionPresentation::Approval);
+            == Some(vertebrae_core::session::QuestionPresentation::Approval);
         if !approval {
             return Err(HarnessError::Control(
                 "unattended runs answer only approvals".into(),
@@ -744,11 +747,11 @@ impl ControlSink for PolicyControls {
 
         Ok(ControlResolution {
             request_id: request.request_id,
-            source: vertebrae_harness_core::ResolutionSource::Consumer,
+            source: vertebrae_core::session::ResolutionSource::Consumer,
             decision: Some(if self.allow {
-                vertebrae_harness_core::ControlDecision::AllowOnce
+                vertebrae_core::session::ControlDecision::AllowOnce
             } else {
-                vertebrae_harness_core::ControlDecision::Deny
+                vertebrae_core::session::ControlDecision::Deny
             }),
             message: None,
         })
@@ -770,7 +773,7 @@ impl ControlSink for NoWorkflowControls {
 #[cfg(unix)]
 #[tokio::test]
 async fn workflow_cancel_settles_during_open_or_model_configuration() {
-    use vertebrae_harness_core::RunRequest;
+    use vertebrae_core::session::RunRequest;
     for phase in ["cancel-open", "cancel-settings"] {
         timeout(Duration::from_secs(8), async {
             let checkpoint = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -813,7 +816,7 @@ async fn workflow_cancel_settles_during_open_or_model_configuration() {
 
 #[tokio::test]
 async fn workflow_rejects_unsupported_requests_before_launch() {
-    use vertebrae_harness_core::RunRequest;
+    use vertebrae_core::session::RunRequest;
     let agent = AcpRuntime::new("/missing-acp-executable".into(), vec![], Default::default());
     for (prompt, config) in [
         (" ", RequestConfig::default()),
@@ -841,7 +844,7 @@ async fn workflow_rejects_unsupported_requests_before_launch() {
         (
             "prompt",
             RequestConfig {
-                verbosity: Some(vertebrae_harness_core::OutputVerbosity::Low),
+                verbosity: Some(vertebrae_core::session::OutputVerbosity::Low),
                 ..Default::default()
             },
         ),
@@ -877,7 +880,7 @@ async fn workflow_rejects_unsupported_requests_before_launch() {
 #[cfg(unix)]
 #[tokio::test]
 async fn workflow_outcome_matches_the_scripted_acp_exchange() {
-    use vertebrae_harness_core::RunRequest;
+    use vertebrae_core::session::RunRequest;
 
     timeout(Duration::from_secs(15), async {
         let fixture = format!("{}/tests/fixtures/agent.py", env!("CARGO_MANIFEST_DIR"));

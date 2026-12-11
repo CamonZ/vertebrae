@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use hegel::{Hegel, Settings, TestCase, generators as gs};
 use serde_json::json;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, HarnessEventPayloadV1 as Event, HarnessRuntime, RequestConfig, RunRequest,
 };
 

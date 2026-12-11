@@ -1,4 +1,4 @@
-use vertebrae_harness_core::{SpeedTier, SpeedTierStatus};
+use vertebrae_core::session::{SpeedTier, SpeedTierStatus};
 
 pub(crate) fn service_tier(value: Option<&str>) -> Option<SpeedTier> {
     match value {

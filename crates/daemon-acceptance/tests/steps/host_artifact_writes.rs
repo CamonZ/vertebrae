@@ -8,9 +8,8 @@ use std::time::{Duration, Instant};
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 use serde_json::{Value, json};
-use vertebrae_core::ArtifactService;
+
 use vertebrae_core::models::Artifact;
-use vertebrae_sacrum_client::SacrumArtifactService;
 
 use super::execute::{executions, fenced_block};
 use super::host_reads::{SECRET, docstring, id, install_rhai_step, substitute};
@@ -35,7 +34,7 @@ async fn subject_artifacts(world: &DaemonWorld, role: &str) -> Vec<Artifact> {
         .graphql_client
         .as_ref()
         .expect("graphql_client not configured");
-    let service = SacrumArtifactService::new((**client).clone());
+    let service = (**client).clone();
     let artifacts = if role == "PROJECT" {
         service.list_artifacts().await
     } else {

@@ -8,13 +8,13 @@ use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
 use serde_json::Value;
-use vertebrae_core::AgentConfig;
-use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeOptions};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlRequestEnvelope, ControlResolution, ControlSink, EventSink,
     HarnessError, HarnessEventPayloadV1, HarnessEventV1, RequestConfig, RunId, RunRequest,
     StreamId, ToolStatus,
 };
+use vertebrae_core::AgentConfig;
+use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeOptions};
 
 use crate::local_chat::{
     LocalChatSessionError, RunActivity, RunProgress, RunProgressSink, StructuredRunInput,
@@ -211,7 +211,7 @@ mod tests {
 
     #[test]
     fn a_runs_claude_root_thread_is_named_for_its_session_unless_given() {
-        let session = vertebrae_harness_core::SessionId::new("s-1");
+        let session = vertebrae_core::session::SessionId::new("s-1");
         let resolver = run_factory(HarnessFactoryConfig::default())
             .claude_root_locator_resolver
             .expect("a run names Claude's root thread");
@@ -299,7 +299,7 @@ mod tests {
     #[hegel::test(test_cases = 200)]
     fn a_runs_events_fold_into_progress_told_once_per_change(tc: hegel::TestCase) {
         use hegel::generators as gs;
-        use vertebrae_harness_core::{ReasoningEvent, TextEvent, ToolCallEvent, ToolCallId};
+        use vertebrae_core::session::{ReasoningEvent, TextEvent, ToolCallEvent, ToolCallId};
 
         let told = Arc::new(Mutex::new(Vec::<RunProgress>::new()));
         let sink = {

@@ -5,10 +5,10 @@ use tokio::{
     process::{Child, ChildStdin},
     sync::{mpsc, watch},
 };
-use vertebrae_harness_core::{
-    CompletionStatus, ControlSink, EventSequencer, EventSink, HarnessEventPayloadV1,
-    ResolutionSource, RunOutcome, SequencedEventSink,
+use vertebrae_core::session::{
+    CompletionStatus, ControlSink, EventSink, HarnessEventPayloadV1, ResolutionSource, RunOutcome,
 };
+use vertebrae_harness_runtime::{EventSequencer, SequencedEventSink};
 
 use crate::{ClaudeDecodeContext, ClaudeRootLocatorResolver, ClaudeStreamDecoder};
 
@@ -89,7 +89,7 @@ pub(super) async fn run_one_shot_process_v2(
                         }
                     }
                     Err(error) => {
-                        let resolution = vertebrae_harness_core::ControlResolution {
+                        let resolution = vertebrae_core::session::ControlResolution {
                             request_id: pending_control.request.request_id.clone(),
                             source: ResolutionSource::Fallback,
                             decision: None,
@@ -110,7 +110,7 @@ pub(super) async fn run_one_shot_process_v2(
                         for draft in drafts {
                             let lifecycle_correlation = draft.correlation.clone();
                             let lifecycle_thread = lifecycle_correlation.thread_id.clone();
-                            let root_declaration = matches!(&draft.payload, HarnessEventPayloadV1::ThreadDeclared(declaration) if declaration.kind == vertebrae_harness_core::ThreadKind::Root);
+                            let root_declaration = matches!(&draft.payload, HarnessEventPayloadV1::ThreadDeclared(declaration) if declaration.kind == vertebrae_core::session::ThreadKind::Root);
                             if let HarnessEventPayloadV1::RunFinished(outcome) = &draft.payload {
                                 terminal = Some(outcome.clone());
                                 break;
@@ -270,7 +270,7 @@ pub(super) async fn run_one_shot_process_v2(
             result_text: None,
             structured_output: None,
             usage: None,
-            metrics: vertebrae_harness_core::OutcomeMetrics::default(),
+            metrics: vertebrae_core::session::OutcomeMetrics::default(),
             error: None,
         }
     } else if let Some(error) = failure {
@@ -279,7 +279,7 @@ pub(super) async fn run_one_shot_process_v2(
             result_text: None,
             structured_output: None,
             usage: None,
-            metrics: vertebrae_harness_core::OutcomeMetrics::default(),
+            metrics: vertebrae_core::session::OutcomeMetrics::default(),
             error: Some(error),
         }
     } else if let Some(outcome) = terminal {
@@ -290,7 +290,7 @@ pub(super) async fn run_one_shot_process_v2(
             result_text: None,
             structured_output: None,
             usage: None,
-            metrics: vertebrae_harness_core::OutcomeMetrics::default(),
+            metrics: vertebrae_core::session::OutcomeMetrics::default(),
             error: None,
         }
     } else {
@@ -299,7 +299,7 @@ pub(super) async fn run_one_shot_process_v2(
             result_text: None,
             structured_output: None,
             usage: None,
-            metrics: vertebrae_harness_core::OutcomeMetrics::default(),
+            metrics: vertebrae_core::session::OutcomeMetrics::default(),
             error: Some(
                 status
                     .map(|status| {

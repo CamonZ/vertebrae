@@ -6,11 +6,11 @@ use clap::{Args, Subcommand, ValueEnum};
 use vertebrae_core::{
     AgentConfig, BuiltinProvider, ExecuteConfig, OutputVerbosity, ProviderId, STEP_CONFIG_VERSION,
     ServiceError, SessionDirective, SessionMode, SpeedTier, Step, StepConfig, StepHarness,
-    StepKind, StepService, StepType, StepUpdate, VertebraeServices, apply_config_patch,
-    normalize_harness_personality, normalize_harness_reasoning_effort, normalize_personality,
-    validate_config_fields, validate_harness_agent_config,
-    validate_provider_model_with_codex_provider,
+    StepKind, StepType, StepUpdate, apply_config_patch, normalize_harness_personality,
+    normalize_harness_reasoning_effort, normalize_personality, validate_config_fields,
+    validate_harness_agent_config, validate_provider_model_with_codex_provider,
 };
+use vertebrae_sacrum_client::GraphqlClient;
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
 pub enum CliSpeedTier {
@@ -315,21 +315,16 @@ pub enum StepCommand {
 impl StepCommand {
     /// Execute the step subcommand.
     ///
-    /// # Arguments
-    ///
-    /// * `services` - Reference to the services container
-    ///
     /// # Errors
     ///
     /// Returns `ServiceError` if the command execution fails.
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
-        let step_service = services.steps();
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         match self {
-            StepCommand::Add(cmd) => cmd.execute(step_service).await,
-            StepCommand::List(cmd) => cmd.execute(step_service).await,
-            StepCommand::Show(cmd) => cmd.execute(step_service).await,
-            StepCommand::Update(cmd) => cmd.execute(step_service).await,
-            StepCommand::Delete(cmd) => cmd.execute(step_service).await,
+            StepCommand::Add(cmd) => cmd.execute(services).await,
+            StepCommand::List(cmd) => cmd.execute(services).await,
+            StepCommand::Show(cmd) => cmd.execute(services).await,
+            StepCommand::Update(cmd) => cmd.execute(services).await,
+            StepCommand::Delete(cmd) => cmd.execute(services).await,
         }
     }
 }
@@ -748,7 +743,7 @@ impl StepAddCommand {
         clippy::too_many_lines,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    pub async fn execute_result(&self, service: &dyn StepService) -> Result<String, ServiceError> {
+    pub async fn execute_result(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let workflow_id = self.workflow.to_lowercase();
         let step_type: StepType = self.step_type.clone().into();
 
@@ -839,7 +834,7 @@ impl StepAddCommand {
     /// - The name is empty
     /// - The workflow doesn't exist
     /// - Service operations fail
-    pub async fn execute(&self, service: &dyn StepService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let step_id = self.execute_result(service).await?;
         Ok(format!("Created step: {}", step_id))
     }
@@ -855,7 +850,7 @@ pub struct StepListCommand {
 
 impl StepListCommand {
     /// Fetch steps for the workflow, returning the raw Step objects.
-    pub async fn list_steps(&self, service: &dyn StepService) -> Result<Vec<Step>, ServiceError> {
+    pub async fn list_steps(&self, service: &GraphqlClient) -> Result<Vec<Step>, ServiceError> {
         let workflow_id = self.workflow.to_lowercase();
         service
             .list_steps_for_workflow(crate::commands::id(&workflow_id)?)
@@ -873,7 +868,7 @@ impl StepListCommand {
     /// # Errors
     ///
     /// Returns `ServiceError` if service operations fail.
-    pub async fn execute(&self, service: &dyn StepService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let steps = self.list_steps(service).await?;
 
         if steps.is_empty() {
@@ -944,7 +939,7 @@ pub struct StepShowCommand {
 
 impl StepShowCommand {
     /// Fetch the step for structured output.
-    pub async fn get_step(&self, service: &dyn StepService) -> Result<Step, ServiceError> {
+    pub async fn get_step(&self, service: &GraphqlClient) -> Result<Step, ServiceError> {
         service
             .get_step(crate::commands::id(&self.id.to_lowercase())?)
             .await?
@@ -967,7 +962,7 @@ impl StepShowCommand {
         clippy::too_many_lines,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    pub async fn execute(&self, service: &dyn StepService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let s = self.get_step(service).await?;
         let id =
             s.id.as_ref()
@@ -1432,7 +1427,7 @@ impl StepUpdateCommand {
         clippy::too_many_lines,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    pub async fn execute(&self, service: &dyn StepService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let existing = service
             .get_step(crate::commands::id(&self.id.to_lowercase())?)
             .await?
@@ -1726,7 +1721,7 @@ impl StepDeleteCommand {
     /// # Errors
     ///
     /// Returns `ServiceError` if the step doesn't exist or service operations fail.
-    pub async fn execute(&self, service: &dyn StepService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let id = self.id.to_lowercase();
         let existing = service.get_step(crate::commands::id(&id)?).await?;
         if existing.is_none() {

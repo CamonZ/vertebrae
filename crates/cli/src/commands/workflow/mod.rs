@@ -31,7 +31,8 @@ pub use unassign::WorkflowUnassignCommand;
 pub use update::WorkflowUpdateCommand;
 
 use clap::Subcommand;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Workflow management commands
 #[derive(Debug, Subcommand)]
@@ -62,28 +63,21 @@ pub enum WorkflowCommand {
 impl WorkflowCommand {
     /// Execute the workflow subcommand.
     ///
-    /// # Arguments
-    ///
-    /// * `services` - Reference to the services container
-    ///
     /// # Errors
     ///
     /// Returns `ServiceError` if the command execution fails.
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
-        let workflow_service = services.workflows();
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         match self {
-            WorkflowCommand::Add(cmd) => cmd.execute(workflow_service).await,
-            WorkflowCommand::List(cmd) => cmd.execute(workflow_service).await,
+            WorkflowCommand::Add(cmd) => cmd.execute(services).await,
+            WorkflowCommand::List(cmd) => cmd.execute(services).await,
             WorkflowCommand::Show(cmd) => cmd.execute(services).await,
-            WorkflowCommand::Update(cmd) => cmd.execute(workflow_service).await,
-            WorkflowCommand::Delete(cmd) => cmd.execute(workflow_service).await,
-            WorkflowCommand::Export(cmd) => {
-                Ok(cmd.execute(workflow_service).await?.unwrap_or_default())
-            }
-            WorkflowCommand::Import(cmd) => cmd.execute(workflow_service).await,
-            WorkflowCommand::Assign(cmd) => cmd.execute(workflow_service).await,
-            WorkflowCommand::Unassign(cmd) => cmd.execute(workflow_service).await,
-            WorkflowCommand::Transition(cmd) => cmd.execute(workflow_service).await,
+            WorkflowCommand::Update(cmd) => cmd.execute(services).await,
+            WorkflowCommand::Delete(cmd) => cmd.execute(services).await,
+            WorkflowCommand::Export(cmd) => Ok(cmd.execute(services).await?.unwrap_or_default()),
+            WorkflowCommand::Import(cmd) => cmd.execute(services).await,
+            WorkflowCommand::Assign(cmd) => cmd.execute(services).await,
+            WorkflowCommand::Unassign(cmd) => cmd.execute(services).await,
+            WorkflowCommand::Transition(cmd) => cmd.execute(services).await,
         }
     }
 }

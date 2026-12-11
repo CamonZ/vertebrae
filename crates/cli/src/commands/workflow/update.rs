@@ -1,7 +1,8 @@
 //! Workflow update command
 
 use clap::Args;
-use vertebrae_core::{ServiceError, UpdateWorkflowOptions, WorkflowService};
+use vertebrae_core::{ServiceError, UpdateWorkflowOptions};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Update a workflow's properties.
 #[derive(Debug, Args)]
@@ -55,7 +56,7 @@ impl WorkflowUpdateCommand {
     /// Returns `ServiceError::validation_failed` if no update flags are provided.
     /// Returns `ServiceError::WorkflowNotFound` if the workflow doesn't exist.
     /// Returns `ServiceError` if service operations fail.
-    pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         // Build the update options
         let mut options = UpdateWorkflowOptions::new();
 

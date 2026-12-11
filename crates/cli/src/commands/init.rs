@@ -301,50 +301,31 @@ impl InitCommand {
         name: &str,
         slug: &str,
     ) -> Result<(vertebrae_sacrum_client::ProjectResponse, bool), InitError> {
-        use vertebrae_sacrum_client::queries::projects;
-
-        // Try to find existing project by slug
-        match client
-            .execute::<Vec<vertebrae_sacrum_client::ProjectResponse>>(
-                projects::LIST_PROJECTS,
-                serde_json::json!({}),
-                "projects",
-            )
-            .await
-        {
-            Ok(projects) => {
-                if let Some(project) = projects.iter().find(|p| p.slug == slug) {
-                    return Ok((project.clone(), false));
-                }
-            }
-            Err(e) => {
-                return Err(InitError::SacrumApi {
-                    reason: format!("Failed to list projects: {}", e),
-                });
-            }
+        let existing =
+            client
+                .project_by_slug(slug)
+                .await
+                .map_err(|error| InitError::SacrumApi {
+                    reason: format!("Failed to list projects: {error}"),
+                })?;
+        if let Some(project) = existing {
+            return Ok((project, false));
         }
 
-        // Project not found, create it
-        let codex_installed = harness_binary_available("CODEX_PATH", "codex");
-        let claude_installed = harness_binary_available("CLAUDE_CODE_PATH", "claude");
-        match client
-            .execute::<vertebrae_sacrum_client::ProjectResponse>(
-                projects::CREATE_PROJECT,
-                serde_json::json!({
-                    "name": name,
-                    "slug": slug,
-                    "codexInstalled": codex_installed,
-                    "claudeInstalled": claude_installed,
-                }),
-                "createProject",
-            )
-            .await
-        {
-            Ok(project) => Ok((project, true)),
-            Err(e) => Err(InitError::SacrumApi {
-                reason: format!("Failed to create project: {}", e),
-            }),
-        }
+        let request = vertebrae_sacrum_client::CreateProjectRequest {
+            name: name.to_owned(),
+            slug: slug.to_owned(),
+            codex_installed: harness_binary_available("CODEX_PATH", "codex"),
+            claude_installed: harness_binary_available("CLAUDE_CODE_PATH", "claude"),
+        };
+        let project =
+            client
+                .create_project(request)
+                .await
+                .map_err(|error| InitError::SacrumApi {
+                    reason: format!("Failed to create project: {error}"),
+                })?;
+        Ok((project, true))
     }
 }
 

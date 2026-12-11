@@ -2,7 +2,8 @@
 
 use clap::Args;
 use vertebrae_core::AgentConfig;
-use vertebrae_core::{CreateWorkflowOptions, ServiceError, WorkflowService, WorkflowStepInput};
+use vertebrae_core::{CreateWorkflowOptions, ServiceError, WorkflowStepInput};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Create a new workflow
 #[derive(Debug, Args)]
@@ -73,10 +74,7 @@ pub fn parse_step(s: &str) -> Result<ParsedStep, String> {
 }
 
 impl WorkflowAddCommand {
-    pub async fn execute_result(
-        &self,
-        service: &dyn WorkflowService,
-    ) -> Result<String, ServiceError> {
+    pub async fn execute_result(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let steps: Vec<WorkflowStepInput> = self
             .steps
             .iter()
@@ -126,7 +124,7 @@ impl WorkflowAddCommand {
     /// Returns `ServiceError` if:
     /// - The name is empty
     /// - Service operations fail
-    pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let id = self.execute_result(service).await?;
         Ok(format!("Created workflow: {}", id))
     }

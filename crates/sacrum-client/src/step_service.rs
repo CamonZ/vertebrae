@@ -1,17 +1,11 @@
-//! StepService implementation for Sacrum GraphQL API
-//!
-//! Implements the StepService trait by making GraphQL calls to the Sacrum API.
-//! Full CRUD operations are available for workflow steps.
-
 use std::collections::BTreeMap;
 
-use async_trait::async_trait;
 use serde::Deserialize;
 use serde_json::json;
 use vertebrae_core::StepHarness;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::models::{SessionDirective, Step, StepConfig, StepType, StepUpdate};
-use vertebrae_core::step_service::StepService;
+
 use vertebrae_core::validate_step_config;
 
 use crate::client::{GraphqlClient, IdOnly, with_fragments};
@@ -47,17 +41,7 @@ struct StepWorkflowId {
     workflow_id: WorkflowId,
 }
 
-/// StepService implementation for Sacrum GraphQL client
-pub struct SacrumStepService {
-    client: GraphqlClient,
-}
-
-impl SacrumStepService {
-    /// Create a new SacrumStepService with a GraphQL client
-    pub fn new(client: GraphqlClient) -> Self {
-        Self { client }
-    }
-
+impl GraphqlClient {
     fn validate_stop_transitions(
         step_type: &StepType,
         transitions_to: &[StepId],
@@ -118,26 +102,8 @@ impl SacrumStepService {
         serde_json::to_string(value)
             .map_err(|e| ServiceError::validation_failed(format!("Invalid {label}: {e}")))
     }
-}
 
-#[async_trait]
-impl StepService for SacrumStepService {
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    async fn create_step(&self, step: &Step) -> ServiceResult<Step> {
-        Self::validate_stop_transitions(&step.step_type(), &step.transitions_to)?;
-        Self::validate_transition_sessions(&step.transitions_to, step.transition_sessions.keys())?;
-        validate_step_config(step)?;
-
-        let execute = matches!(step.step_type(), StepType::Execute);
-        let mutation = if execute {
-            CREATE_EXECUTE_STEP
-        } else {
-            CREATE_STEP
-        };
-        let query = with_fragments(mutation, &[STEP_FIELDS]);
+    fn create_step_variables(step: &Step, execute: bool) -> ServiceResult<serde_json::Value> {
         let mut variables = json!({
             "workflow_id": step.workflow_id,
             "name": step.name,
@@ -154,7 +120,11 @@ impl StepService for SacrumStepService {
             variables["config"] = json!(match config {
                 StepConfig::Execute(config) =>
                     Self::json_variable(&config.definition_value(), "config")?,
-                _ => Self::json_variable(config, "config")?,
+                StepConfig::LlmInference(_)
+                | StepConfig::StructuredInference(_)
+                | StepConfig::Route(_)
+                | StepConfig::WaitChildren(_)
+                | StepConfig::HumanInput(_) => Self::json_variable(config, "config")?,
             });
         }
         if let Some(options) = &step.persistence_options {
@@ -162,8 +132,25 @@ impl StepService for SacrumStepService {
                 json!(Self::json_variable(options, "persistence options")?);
         }
 
+        Ok(variables)
+    }
+
+    pub async fn create_step(&self, step: &Step) -> ServiceResult<Step> {
+        in_memory!(self, create_step(step));
+        Self::validate_stop_transitions(&step.step_type(), &step.transitions_to)?;
+        Self::validate_transition_sessions(&step.transitions_to, step.transition_sessions.keys())?;
+        validate_step_config(step)?;
+
+        let execute = matches!(step.step_type(), StepType::Execute);
+        let mutation = if execute {
+            CREATE_EXECUTE_STEP
+        } else {
+            CREATE_STEP
+        };
+        let query = with_fragments(mutation, &[STEP_FIELDS]);
+        let variables = Self::create_step_variables(step, execute)?;
+
         let mut created: Step = self
-            .client
             .execute(&query, variables, "create_workflow_step")
             .await?;
 
@@ -183,7 +170,6 @@ impl StepService for SacrumStepService {
                 "transitions": transitions,
             });
             created = self
-                .client
                 .execute(&sync_query, sync_vars, "sync_step_transitions")
                 .await?;
         }
@@ -191,17 +177,18 @@ impl StepService for SacrumStepService {
         Ok(created)
     }
 
-    async fn create_step_with_id(&self, _id: StepId, step: &Step) -> ServiceResult<Step> {
+    pub async fn create_step_with_id(&self, _id: StepId, step: &Step) -> ServiceResult<Step> {
+        in_memory!(self, create_step_with_id(_id, step));
         // Backend generates IDs; ignore caller-provided ID
         self.create_step(step).await
     }
 
-    async fn get_step(&self, id: StepId) -> ServiceResult<Option<Step>> {
+    pub async fn get_step(&self, id: StepId) -> ServiceResult<Option<Step>> {
+        in_memory!(self, get_step(id));
         let query = with_fragments(GET_STEP, &[STEP_FIELDS]);
         let variables = json!({ "id": id });
 
         match self
-            .client
             .execute::<Step>(&query, variables, "workflow_step")
             .await
         {
@@ -217,30 +204,22 @@ impl StepService for SacrumStepService {
         }
     }
 
-    async fn step_exists(&self, id: StepId) -> ServiceResult<bool> {
-        Ok(self.get_step(id).await?.is_some())
-    }
-
-    #[expect(
-        clippy::unwrap_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    async fn resolve_short_id(
+    pub async fn resolve_step_id(
         &self,
         prefix: &str,
         workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<StepId> {
+        in_memory!(self, resolve_step_id(prefix, workflow_id));
         // Backend's resolve_step_short_id is scoped to a workflow. If the caller
         // didn't supply one, iterate workflows and aggregate matches client-side.
         if let Some(wf_id) = workflow_id {
             let variables = json!({
-                "project_id": self.client.project_id(),
+                "project_id": self.project_id(),
                 "workflow_id": wf_id,
                 "prefix": prefix,
             });
 
             let response: IdOnly<StepId> = self
-                .client
                 .execute(RESOLVE_STEP_SHORT_ID, variables, "resolve_step_short_id")
                 .await?;
 
@@ -258,12 +237,12 @@ impl StepService for SacrumStepService {
             .filter(|id| id.to_string().starts_with(&prefix_lower))
             .collect();
 
-        match matches.len() {
-            0 => Err(ServiceError::validation_failed(format!(
+        match matches.as_slice() {
+            [] => Err(ServiceError::validation_failed(format!(
                 "step with prefix '{}' not found",
                 prefix
             ))),
-            1 => Ok(matches.into_iter().next().unwrap()),
+            [id] => Ok(*id),
             _ => Err(ServiceError::validation_failed(format!(
                 "ambiguous prefix '{}': multiple steps match: {}",
                 prefix,
@@ -276,52 +255,18 @@ impl StepService for SacrumStepService {
         }
     }
 
-    async fn get_step_by_id(&self, id: StepId) -> ServiceResult<Option<Step>> {
-        self.get_step(id).await
-    }
-
-    async fn list_steps_for_workflow(&self, workflow_id: WorkflowId) -> ServiceResult<Vec<Step>> {
+    pub async fn list_steps_for_workflow(
+        &self,
+        workflow_id: WorkflowId,
+    ) -> ServiceResult<Vec<Step>> {
+        in_memory!(self, list_steps_for_workflow(workflow_id));
         let query = with_fragments(LIST_STEPS, &[STEP_FIELDS]);
         let variables = json!({ "workflow_id": workflow_id });
 
-        Ok(self
-            .client
-            .execute(&query, variables, "workflow_steps")
-            .await?)
+        Ok(self.execute(&query, variables, "workflow_steps").await?)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    async fn update_step(&self, id: StepId, updates: &StepUpdate) -> ServiceResult<WorkflowId> {
-        // Resolve the outgoing set before writing anything so a directive for
-        // a missing transition fails without a partial update.
-        let transitions = if updates.changes_transitions() {
-            let current: StepTransitionRows = self
-                .client
-                .execute(
-                    &with_fragments(GET_STEP, &[STEP_FIELDS]),
-                    json!({ "id": id }),
-                    "workflow_step",
-                )
-                .await?;
-            let existing = current.transitions.unwrap_or_default();
-            let destinations = updates
-                .transitions_to
-                .clone()
-                .unwrap_or_else(|| existing.iter().map(|t| t.to_step_id).collect());
-            Self::validate_transition_sessions(&destinations, updates.transition_sessions.keys())?;
-            Some(Self::transition_inputs(
-                &destinations,
-                &existing,
-                &updates.transition_sessions,
-            )?)
-        } else {
-            None
-        };
-
-        let query = with_fragments(&update_step_query(updates), &[STEP_FIELDS]);
+    fn update_step_variables(id: StepId, updates: &StepUpdate) -> ServiceResult<serde_json::Value> {
         let mut variables = json!({ "id": id });
 
         if let Some(name) = &updates.name {
@@ -354,8 +299,40 @@ impl StepService for SacrumStepService {
             None => {}
         }
 
+        Ok(variables)
+    }
+
+    pub async fn update_step(&self, id: StepId, updates: &StepUpdate) -> ServiceResult<WorkflowId> {
+        in_memory!(self, update_step(id, updates));
+        // Resolve the outgoing set before writing anything so a directive for
+        // a missing transition fails without a partial update.
+        let transitions = if updates.changes_transitions() {
+            let current: StepTransitionRows = self
+                .execute(
+                    &with_fragments(GET_STEP, &[STEP_FIELDS]),
+                    json!({ "id": id }),
+                    "workflow_step",
+                )
+                .await?;
+            let existing = current.transitions.unwrap_or_default();
+            let destinations = updates
+                .transitions_to
+                .clone()
+                .unwrap_or_else(|| existing.iter().map(|t| t.to_step_id).collect());
+            Self::validate_transition_sessions(&destinations, updates.transition_sessions.keys())?;
+            Some(Self::transition_inputs(
+                &destinations,
+                &existing,
+                &updates.transition_sessions,
+            )?)
+        } else {
+            None
+        };
+
+        let query = with_fragments(&update_step_query(updates), &[STEP_FIELDS]);
+        let variables = Self::update_step_variables(id, updates)?;
+
         let response: StepWorkflowId = self
-            .client
             .execute(&query, variables, "update_workflow_step")
             .await?;
 
@@ -367,7 +344,6 @@ impl StepService for SacrumStepService {
                 "transitions": transitions,
             });
             let _synced: IdOnly = self
-                .client
                 .execute(&sync_query, sync_vars, "sync_step_transitions")
                 .await?;
         }
@@ -375,49 +351,20 @@ impl StepService for SacrumStepService {
         Ok(response.workflow_id)
     }
 
-    async fn delete_step(&self, id: StepId) -> ServiceResult<()> {
+    pub async fn delete_step(&self, id: StepId) -> ServiceResult<()> {
+        in_memory!(self, delete_step(id));
         let variables = json!({ "id": id });
-        self.client.execute_void(DELETE_STEP, variables).await?;
+        self.execute_void(DELETE_STEP, variables).await?;
         Ok(())
     }
 
-    async fn get_initial_step(&self, workflow_id: WorkflowId) -> ServiceResult<Option<Step>> {
-        let steps = self.list_steps_for_workflow(workflow_id).await?;
-        Ok(steps.into_iter().min_by_key(|s| s.order))
-    }
-
-    async fn get_transitions(&self, step_id: StepId) -> ServiceResult<Vec<Step>> {
-        let step = self.get_step(step_id).await?;
-        match step {
-            Some(step) => {
-                let mut result = Vec::new();
-                for target_id in &step.transitions_to {
-                    if let Some(target_step) = self.get_step(*target_id).await? {
-                        result.push(target_step);
-                    }
-                }
-                Ok(result)
-            }
-            None => Ok(Vec::new()),
-        }
-    }
-
-    async fn get_finish_steps(&self, workflow_id: WorkflowId) -> ServiceResult<Vec<Step>> {
-        let steps = self.list_steps_for_workflow(workflow_id).await?;
-        Ok(steps
-            .into_iter()
-            .filter(|s| s.step_type() == StepType::Finish)
-            .collect())
-    }
-
-    async fn list_all_steps(&self) -> ServiceResult<Vec<Step>> {
+    pub async fn list_all_steps(&self) -> ServiceResult<Vec<Step>> {
+        in_memory!(self, list_all_steps());
         // List all workflows for this project, then list steps for each
         let wf_query = with_fragments(LIST_WORKFLOWS, &[WORKFLOW_FIELDS]);
-        let wf_variables = json!({ "project_id": self.client.project_id });
-        let workflows: Vec<IdOnly<WorkflowId>> = self
-            .client
-            .execute(&wf_query, wf_variables, "workflows")
-            .await?;
+        let wf_variables = json!({ "project_id": self.project_id });
+        let workflows: Vec<IdOnly<WorkflowId>> =
+            self.execute(&wf_query, wf_variables, "workflows").await?;
 
         let mut all_steps = Vec::new();
         for workflow in &workflows {
@@ -435,20 +382,6 @@ mod tests {
     use crate::config::SacrumConfig;
     use vertebrae_core::StepHarness;
     use vertebrae_core::{Id, fixture_id as fid};
-
-    fn create_test_client() -> GraphqlClient {
-        GraphqlClient::new(SacrumConfig::new(
-            "http://localhost:4000".to_string(),
-            "token".to_string(),
-            fid("test-project"),
-        ))
-    }
-
-    #[test]
-    fn test_new_creates_service() {
-        let client = create_test_client();
-        let _service = SacrumStepService::new(client);
-    }
 
     fn step_response(step_type: Option<&str>, config: serde_json::Value) -> serde_json::Value {
         json!({
@@ -711,15 +644,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn test_multiple_service_instances() {
-        let client1 = create_test_client();
-        let client2 = create_test_client();
-
-        let _s1 = SacrumStepService::new(client1);
-        let _s2 = SacrumStepService::new(client2);
-    }
-
     // =========================================================================
     // Wiremock integration tests for GraphQL step operations
     // =========================================================================
@@ -727,13 +651,13 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    fn create_wiremock_service(server_url: &str) -> SacrumStepService {
+    fn create_wiremock_service(server_url: &str) -> GraphqlClient {
         let client = GraphqlClient::new(SacrumConfig::new(
             server_url.to_string(),
             "test-token".to_string(),
             fid("test-project"),
         ));
-        SacrumStepService::new(client)
+        client
     }
 
     fn graphql_response(field: &str, data: serde_json::Value) -> serde_json::Value {
@@ -1862,107 +1786,6 @@ mod tests {
         let result = service.delete_step(Id::fixture("step-1")).await;
 
         assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_get_initial_step() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(graphql_response(
-                "workflow_steps",
-                json!([
-                    make_step_response("step-2", "In Progress", "wf-1", 1),
-                    make_step_response("step-1", "Backlog", "wf-1", 0),
-                    make_step_response("step-3", "Done", "wf-1", 2)
-                ]),
-            )))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let result = service.get_initial_step(Id::fixture("wf-1")).await.unwrap();
-
-        assert!(result.is_some());
-        let step = result.unwrap();
-        assert_eq!(step.name, "Backlog");
-        assert_eq!(step.order, 0);
-    }
-
-    #[tokio::test]
-    async fn test_get_finish_steps() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(graphql_response(
-                "workflow_steps",
-                json!([
-                    {
-                        "id": fid("step-1"), "name": "Backlog", "goal": null,
-                        "step_type": "llm_inference", "config": {"version": 1},
-                        "step_order": 0, "workflow_id": fid("wf-1"),
-                        "project_id": fid("test-project"),
-                        "inserted_at": null, "updated_at": null, "transitions": []
-                    },
-                    {
-                        "id": fid("step-2"), "name": "Done", "goal": null,
-                        "step_type": "finish", "config": null, "step_order": 1, "workflow_id": fid("wf-1"),
-                        "project_id": fid("test-project"),
-                        "inserted_at": null, "updated_at": null, "transitions": []
-                    }
-                ]),
-            )))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let final_steps = service.get_finish_steps(Id::fixture("wf-1")).await.unwrap();
-
-        assert_eq!(final_steps.len(), 1);
-        assert_eq!(final_steps[0].name, "Done");
-    }
-
-    #[tokio::test]
-    async fn test_step_exists_true() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(graphql_response(
-                "workflow_step",
-                make_step_response("step-1", "Exists", "wf-1", 0),
-            )))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let exists = service.step_exists(Id::fixture("step-1")).await.unwrap();
-
-        assert!(exists);
-    }
-
-    #[tokio::test]
-    async fn test_step_exists_false() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": null,
-                "errors": [{"message": "not_found", "path": ["workflow_step"]}]
-            })))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let exists = service
-            .step_exists(Id::fixture("nonexistent"))
-            .await
-            .unwrap();
-
-        assert!(!exists);
     }
 
     #[tokio::test]

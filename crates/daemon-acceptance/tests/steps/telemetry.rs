@@ -1,7 +1,7 @@
 use std::time::{Duration, Instant};
 
 use cucumber::{then, when};
-use vertebrae_sacrum_client::{DaemonStatus, DaemonSummary, SacrumDaemonService};
+use vertebrae_sacrum_client::{DaemonStatus, DaemonSummary};
 
 use crate::DaemonWorld;
 
@@ -14,7 +14,8 @@ pub async fn enroll_and_start_standalone_daemon(world: &mut DaemonWorld) {
         .expect("graphql_client not configured")
         .clone();
     let name = format!("daemon-telemetry-{}", uuid::Uuid::new_v4());
-    let bootstrap = SacrumDaemonService::new((*client).clone())
+    let bootstrap = (*client)
+        .clone()
         .create_daemon(Some(&name))
         .await
         .expect("create standalone daemon enrollment");
@@ -33,7 +34,7 @@ async fn wait_for_telemetry(world: &DaemonWorld) -> DaemonSummary {
         .as_ref()
         .expect("graphql_client not configured")
         .clone();
-    let service = SacrumDaemonService::new((*client).clone());
+    let service = (*client).clone();
     let deadline = Instant::now() + Duration::from_secs(15);
     let mut last_observation = String::from("no snapshot");
 

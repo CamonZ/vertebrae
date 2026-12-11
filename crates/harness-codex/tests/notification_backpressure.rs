@@ -1,4 +1,4 @@
-#[path = "../../harness-core/tests/common/lifecycle.rs"]
+#[path = "../../core/tests/common/lifecycle.rs"]
 mod lifecycle;
 
 use std::{
@@ -11,14 +11,14 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{accept_async, tungstenite::Message};
-use vertebrae_harness_codex::{
-    CodexAppServerEndpoint, CodexAppServerLauncher, CodexProviderConfig, CodexRuntime,
-    LaunchedCodexAppServer,
-};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlResolution, ControlSink, EventSink, HarnessError,
     HarnessEventPayloadV1, HarnessEventV1, HarnessRuntime, SendTurnRequest, SessionId, SessionMode,
     StartSessionRequest, StreamId, TurnId, UpdateSemantics,
+};
+use vertebrae_harness_codex::{
+    CodexAppServerEndpoint, CodexAppServerLauncher, CodexProviderConfig, CodexRuntime,
+    LaunchedCodexAppServer,
 };
 
 use lifecycle::assert_balanced_turn;
@@ -43,12 +43,12 @@ struct AutomaticControl;
 impl ControlSink for AutomaticControl {
     async fn request(
         &self,
-        request: vertebrae_harness_core::ControlRequestEnvelope,
+        request: vertebrae_core::session::ControlRequestEnvelope,
     ) -> Result<ControlResolution, HarnessError> {
         Ok(ControlResolution {
             request_id: request.request_id,
-            source: vertebrae_harness_core::ResolutionSource::Consumer,
-            decision: Some(vertebrae_harness_core::ControlDecision::AllowOnce),
+            source: vertebrae_core::session::ResolutionSource::Consumer,
+            decision: Some(vertebrae_core::session::ControlDecision::AllowOnce),
             message: None,
         })
     }
@@ -81,7 +81,7 @@ fn runtime_with_timeouts(url: String) -> CodexRuntime {
 async fn start_test_session(
     runtime: &CodexRuntime,
     sink: Arc<dyn EventSink>,
-) -> Arc<dyn vertebrae_harness_core::SessionHandle> {
+) -> Arc<dyn vertebrae_core::session::SessionHandle> {
     runtime
         .start_session(
             StartSessionRequest {

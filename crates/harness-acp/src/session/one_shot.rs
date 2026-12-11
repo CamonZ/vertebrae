@@ -7,11 +7,12 @@ use futures::{
 };
 use std::sync::Arc;
 use tokio::sync::watch;
-use vertebrae_harness_core::{
-    CompletionStatus, ControlSink, EventCorrelation, EventSequencer, EventSink, HarnessError,
-    HarnessEventDraftV1, HarnessEventPayloadV1, RunHandle, RunId, RunOutcome, RunRequest,
-    SequencedEventSink, ThreadId, TurnInput, TurnInputProvenance, UpdateSemantics,
+use vertebrae_core::session::{
+    CompletionStatus, ControlSink, EventCorrelation, EventSink, HarnessError, HarnessEventDraftV1,
+    HarnessEventPayloadV1, RunHandle, RunId, RunOutcome, RunRequest, ThreadId, TurnInput,
+    TurnInputProvenance, UpdateSemantics,
 };
+use vertebrae_harness_runtime::{EventSequencer, SequencedEventSink};
 
 struct Run {
     id: RunId,

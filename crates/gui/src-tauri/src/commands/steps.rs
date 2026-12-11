@@ -1,4 +1,5 @@
 use super::*;
+use vertebrae_sacrum_client::GraphqlClient;
 
 // ============================================================================
 // Step Commands (First-Class Workflow Steps)
@@ -23,7 +24,6 @@ pub async fn list_steps_for_workflow(
         .ok_or_else(CommandError::no_project_selected)?;
 
     match service
-        .steps()
         .list_steps_for_workflow(crate::commands::parse_id(&workflow_id)?)
         .await
     {
@@ -51,11 +51,7 @@ pub async fn get_step(
     log::info!("get_step called for step: {}", step_id);
     let service = state.read_services(scope.as_ref()).await?;
 
-    match service
-        .steps()
-        .get_step(crate::commands::parse_id(&step_id)?)
-        .await
-    {
+    match service.get_step(crate::commands::parse_id(&step_id)?).await {
         Ok(step) => {
             log::info!("get_step returned: {:?}", step.is_some());
             Ok(step)
@@ -87,7 +83,7 @@ pub async fn create_step(
 
     let step = options.into_step()?;
 
-    match service.steps().create_step(&step).await {
+    match service.create_step(&step).await {
         Ok(created) => {
             log::info!("create_step succeeded: {:?}", created.id);
             Ok(created)
@@ -126,11 +122,11 @@ pub async fn update_step(
 /// Inner logic for update_step, separated for testability.
 /// Returns the step's workflow_id for event emission.
 pub(crate) async fn update_step_inner(
-    service: &VertebraeServices,
+    service: &GraphqlClient,
     step_id: vertebrae_core::StepId,
     update: vertebrae_core::StepUpdate,
 ) -> Result<String, CommandError> {
-    let workflow_id = service.steps().update_step(step_id, &update).await?;
+    let workflow_id = service.update_step(step_id, &update).await?;
     log::info!("update_step succeeded for step: {}", step_id);
     Ok(workflow_id.to_string())
 }
@@ -155,12 +151,11 @@ pub async fn delete_step(
 /// Inner logic for delete_step, separated for testability.
 /// Returns the workflow_id of the deleted step.
 pub(crate) async fn delete_step_inner(
-    service: &VertebraeServices,
+    service: &GraphqlClient,
     step_id: &str,
 ) -> Result<String, CommandError> {
     // Verify step exists and capture workflow_id before deletion
     let existing = service
-        .steps()
         .get_step(crate::commands::parse_id(step_id)?)
         .await?;
     let step = existing.ok_or_else(|| CommandError {
@@ -169,7 +164,6 @@ pub(crate) async fn delete_step_inner(
     let workflow_id = step.workflow_id;
 
     service
-        .steps()
         .delete_step(crate::commands::parse_id(step_id)?)
         .await?;
     log::info!("delete_step succeeded for step: {}", step_id);
@@ -392,7 +386,7 @@ mod tests {
     async fn update_step_inner_succeeds() {
         let services = mock_services();
         let step = vertebrae_core::Step::new("Original", vertebrae_core::Id::fixture("wf-1"));
-        let created = services.steps().create_step(&step).await.unwrap();
+        let created = services.create_step(&step).await.unwrap();
         let step_id = created.id.unwrap();
 
         let update = vertebrae_core::StepUpdate::new()
@@ -408,7 +402,7 @@ mod tests {
         let step = vertebrae_core::Step::new("Implement", vertebrae_core::Id::fixture("wf-1"))
             .with_prompt("first")
             .with_skills(vec!["rust".to_string()]);
-        let created = services.steps().create_step(&step).await.unwrap();
+        let created = services.create_step(&step).await.unwrap();
         let step_id = created.id.unwrap();
 
         update_step_inner(
@@ -418,7 +412,7 @@ mod tests {
         )
         .await
         .unwrap();
-        let updated = services.steps().get_step(step_id).await.unwrap().unwrap();
+        let updated = services.get_step(step_id).await.unwrap().unwrap();
         assert_eq!(updated.prompt(), Some("second"));
         assert_eq!(updated.skills(), ["rust"]);
 
@@ -438,7 +432,7 @@ mod tests {
     async fn update_step_inner_sets_and_clears_persistence_options() {
         let services = mock_services();
         let step = vertebrae_core::Step::new("Persisted", vertebrae_core::Id::fixture("wf-1"));
-        let created = services.steps().create_step(&step).await.unwrap();
+        let created = services.create_step(&step).await.unwrap();
         let step_id = created.id.unwrap();
 
         update_step_inner(
@@ -452,7 +446,6 @@ mod tests {
         .unwrap();
         assert_eq!(
             services
-                .steps()
                 .get_step(step_id)
                 .await
                 .unwrap()
@@ -469,7 +462,6 @@ mod tests {
         .await
         .unwrap();
         assert!(services
-            .steps()
             .get_step(step_id)
             .await
             .unwrap()
@@ -496,7 +488,7 @@ mod tests {
     async fn delete_step_inner_succeeds() {
         let services = mock_services();
         let step = vertebrae_core::Step::new("Doomed", vertebrae_core::Id::fixture("wf-1"));
-        let created = services.steps().create_step(&step).await.unwrap();
+        let created = services.create_step(&step).await.unwrap();
         let step_id = created.id.unwrap();
 
         let wf_id = delete_step_inner(&services, &step_id.to_string())
@@ -504,7 +496,7 @@ mod tests {
             .unwrap();
         assert_eq!(wf_id, vertebrae_core::fixture_id("wf-1"));
 
-        let fetched = services.steps().get_step(step_id).await.unwrap();
+        let fetched = services.get_step(step_id).await.unwrap();
         assert!(fetched.is_none());
     }
 

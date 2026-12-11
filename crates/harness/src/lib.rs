@@ -19,6 +19,11 @@ use std::{
 };
 
 use serde_json::{Value, json};
+use vertebrae_core::session::{
+    HarnessError, HarnessRuntime, ProviderThreadRef, RequestConfig, SessionId,
+    TranscriptChildSession, TranscriptReplayPage, TranscriptReplayPageRequest,
+    TranscriptReplayRequest,
+};
 use vertebrae_core::{
     AgentConfig, BuiltinProvider, PermissionMode, ProviderId, ProviderProfile, StepHarness,
 };
@@ -31,11 +36,7 @@ use vertebrae_harness_codex::{
     CodexCustomModelProvider, CodexPermissionConfig, CodexProviderConfig, CodexRuntime,
     CodexTranscriptReplay, ManagedCodexAppServerLauncher,
 };
-use vertebrae_harness_core::{
-    HarnessError, HarnessRuntime, ProviderThreadRef, RequestConfig, SessionId,
-    TranscriptChildSession, TranscriptReplay, TranscriptReplayPage, TranscriptReplayPageRequest,
-    TranscriptReplayRequest,
-};
+use vertebrae_harness_runtime::TranscriptReplay;
 use vertebrae_harness_typesafe::{TypeSafeClientConfig, TypeSafeError, TypeSafeRuntime};
 
 /// Construction inputs owned by the surface or deployment environment.
@@ -652,7 +653,7 @@ impl HarnessRuntimeFactory {
         &self,
         harness: StepHarness,
         request: &TranscriptReplayRequest,
-    ) -> Result<Option<vertebrae_harness_core::ProviderResumeId>, HarnessError> {
+    ) -> Result<Option<vertebrae_core::session::ProviderResumeId>, HarnessError> {
         match harness {
             StepHarness::Codex => {
                 CodexTranscriptReplay::new(self.config.transcript_home_dir.clone())
@@ -1441,8 +1442,8 @@ mod tests {
                 .map(String::from),
             speed_tier: tc.draw(gs::optional(gs::sampled_from(
                 &[
-                    vertebrae_harness_core::SpeedTier::Default,
-                    vertebrae_harness_core::SpeedTier::Fast,
+                    vertebrae_core::session::SpeedTier::Default,
+                    vertebrae_core::session::SpeedTier::Fast,
                 ][..],
             ))),
             personality: tc
@@ -1984,7 +1985,7 @@ mod tests {
             read_only: true,
             model: Some("opus".into()),
             reasoning_effort: Some(" HIGH ".into()),
-            speed_tier: Some(vertebrae_harness_core::SpeedTier::Fast),
+            speed_tier: Some(vertebrae_core::session::SpeedTier::Fast),
             personality: Some("Concise".into()),
             ..RequestConfig::default()
         };
@@ -2004,7 +2005,7 @@ mod tests {
         assert_eq!(config.personality.as_deref(), Some("Concise"));
         assert_eq!(
             config.speed_tier,
-            Some(vertebrae_harness_core::SpeedTier::Fast)
+            Some(vertebrae_core::session::SpeedTier::Fast)
         );
     }
 
@@ -2046,9 +2047,9 @@ mod tests {
                     .with_personality("friendly")
                     .with_verbosity(vertebrae_core::OutputVerbosity::Low),
                 request_config: RequestConfig {
-                    speed_tier: Some(vertebrae_harness_core::SpeedTier::Fast),
+                    speed_tier: Some(vertebrae_core::session::SpeedTier::Fast),
                     personality: Some("pragmatic".into()),
-                    verbosity: Some(vertebrae_harness_core::OutputVerbosity::High),
+                    verbosity: Some(vertebrae_core::session::OutputVerbosity::High),
                     ..Default::default()
                 },
             })
@@ -2056,7 +2057,7 @@ mod tests {
 
         assert_eq!(
             codex.request_config.speed_tier,
-            Some(vertebrae_harness_core::SpeedTier::Fast)
+            Some(vertebrae_core::session::SpeedTier::Fast)
         );
         assert_eq!(
             codex.request_config.personality.as_deref(),

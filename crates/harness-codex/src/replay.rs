@@ -1,9 +1,12 @@
 use std::{fs, path::PathBuf, sync::OnceLock};
 
-use vertebrae_harness_core::{
-    HarnessError, TranscriptReplay, TranscriptReplayAdapter, TranscriptReplayCache,
-    TranscriptReplayPage, TranscriptReplayPageRequest, TranscriptReplayRequest, TranscriptRevision,
-    load_transcript_page, safe_filename, sequence_replay_drafts, tail_read_budget,
+use vertebrae_core::session::{
+    HarnessError, TranscriptReplayPage, TranscriptReplayPageRequest, TranscriptReplayRequest,
+    sequence_replay_drafts,
+};
+use vertebrae_harness_runtime::{
+    TranscriptReplay, TranscriptReplayAdapter, TranscriptReplayCache, TranscriptReplayCacheKey,
+    TranscriptRevision, load_transcript_page, safe_filename, tail_read_budget,
 };
 
 use crate::rollout::{read_rollout, read_rollout_tail};
@@ -24,7 +27,7 @@ impl CodexTranscriptReplay {
     pub fn parent_session(
         &self,
         request: &TranscriptReplayRequest,
-    ) -> Result<Option<vertebrae_harness_core::ProviderResumeId>, HarnessError> {
+    ) -> Result<Option<vertebrae_core::session::ProviderResumeId>, HarnessError> {
         use std::io::{BufRead, Read};
 
         let Some(path) = self.discover(request)? else {
@@ -50,7 +53,7 @@ impl CodexTranscriptReplay {
             .or_else(|| raw.pointer("/payload/source/subagent/thread_spawn/parent_thread_id"))
             .and_then(serde_json::Value::as_str)
             .filter(|id| !id.is_empty() && *id != request.provider_resume_id.as_str())
-            .map(vertebrae_harness_core::ProviderResumeId::new))
+            .map(vertebrae_core::session::ProviderResumeId::new))
     }
 
     pub fn replay(
@@ -92,9 +95,11 @@ impl CodexTranscriptReplay {
         load_transcript_page(
             page,
             codex_replay_cache(),
-            path,
-            revision,
-            &projection_key,
+            TranscriptReplayCacheKey {
+                transcript_path: path,
+                revision,
+                projection_key,
+            },
             move || {
                 let mut tail = read_rollout_tail(&tail_path, request, budget)?;
                 if let Err(error) = self.restore_initial_prompt(request, &mut tail.drafts) {
@@ -130,7 +135,8 @@ impl CodexTranscriptReplay {
         &self,
         request: &TranscriptReplayRequest,
     ) -> Result<Option<PathBuf>, HarnessError> {
-        static PATHS: OnceLock<vertebrae_harness_core::TranscriptDiscoveryPaths> = OnceLock::new();
+        static PATHS: OnceLock<vertebrae_harness_runtime::TranscriptDiscoveryPaths> =
+            OnceLock::new();
         let root = self.provider_root()?;
         PATHS
             .get_or_init(Default::default)
@@ -147,7 +153,7 @@ impl CodexTranscriptReplay {
             return Ok(None);
         }
         let root = self.provider_root()?;
-        static DIRECTORY: OnceLock<vertebrae_harness_core::TranscriptDirectorySnapshot> =
+        static DIRECTORY: OnceLock<vertebrae_harness_runtime::TranscriptDirectorySnapshot> =
             OnceLock::new();
         for name in ["sessions", "archived_sessions"] {
             let found = DIRECTORY
@@ -221,7 +227,7 @@ mod tests {
 
     use chrono::DateTime;
     use tempfile::tempdir;
-    use vertebrae_harness_core::{
+    use vertebrae_core::session::{
         HarnessEventPayloadV1, HarnessEventV1, ProviderResumeId, StreamId, TranscriptReplayRequest,
     };
 

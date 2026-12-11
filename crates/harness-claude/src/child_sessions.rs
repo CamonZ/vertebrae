@@ -6,9 +6,11 @@ use std::{
 };
 
 use serde_json::Value;
-use vertebrae_harness_core::{
-    HarnessError, ProviderResumeId, ToolCallId, TranscriptChildSession, TranscriptDiscoveryIndex,
-    TranscriptReplayRequest, TranscriptRevision, TranscriptTailLines, validated_file,
+use vertebrae_core::session::{
+    HarnessError, ProviderResumeId, ToolCallId, TranscriptChildSession, TranscriptReplayRequest,
+};
+use vertebrae_harness_runtime::{
+    TranscriptDiscoveryIndex, TranscriptRevision, TranscriptTailLines, validated_file,
 };
 
 use crate::ClaudeTranscriptReplay;
@@ -331,7 +333,7 @@ impl ClaudeTranscriptReplay {
 mod tests {
     use super::*;
     use tempfile::tempdir;
-    use vertebrae_harness_core::{HarnessEventPayloadV1, StreamId, TranscriptReplayPageRequest};
+    use vertebrae_core::session::{HarnessEventPayloadV1, StreamId, TranscriptReplayPageRequest};
     const CHILD: &str = "agent-aaeb35c276750cf44";
 
     fn request(id: &str) -> TranscriptReplayRequest {

@@ -12,7 +12,7 @@ use vertebrae_cli::commands::*;
 use vertebrae_core::CodeRef;
 
 /// Helper to create a task and return its ID
-async fn create_task(services: &vertebrae_core::VertebraeServices, title: &str) -> String {
+async fn create_task(services: &vertebrae_sacrum_client::GraphqlClient, title: &str) -> String {
     let cmd = AddCommand {
         title: title.to_string(),
         level: None,
@@ -29,7 +29,7 @@ async fn create_task(services: &vertebrae_core::VertebraeServices, title: &str) 
 
 /// Helper to add a code reference to a task
 async fn add_code_ref(
-    services: &vertebrae_core::VertebraeServices,
+    services: &vertebrae_sacrum_client::GraphqlClient,
     task_id: &str,
     path: &str,
     line_start: Option<u32>,
@@ -336,7 +336,6 @@ async fn test_refs_all_fields_preserved() {
     };
 
     services
-        .tasks()
         .add_code_ref(tid(&task_id), code_ref)
         .await
         .unwrap();

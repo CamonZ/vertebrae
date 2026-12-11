@@ -2,13 +2,13 @@ use super::*;
 
 fn harness_approval_request(id: &str) -> ControlRequestEnvelope {
     ControlRequestEnvelope {
-        request_id: vertebrae_harness_core::ControlRequestId::new(id),
-        session_id: Some(vertebrae_harness_core::SessionId::new("provider-session")),
-        turn_id: Some(vertebrae_harness_core::TurnId::new("turn-1")),
-        thread_id: Some(vertebrae_harness_core::ThreadId::new("root-thread")),
+        request_id: vertebrae_core::session::ControlRequestId::new(id),
+        session_id: Some(vertebrae_core::session::SessionId::new("provider-session")),
+        turn_id: Some(vertebrae_core::session::TurnId::new("turn-1")),
+        thread_id: Some(vertebrae_core::session::ThreadId::new("root-thread")),
         is_root: Some(true),
-        request: ControlRequest::Approval(vertebrae_harness_core::ApprovalRequest {
-            category: vertebrae_harness_core::ApprovalCategory::CommandExecution,
+        request: ControlRequest::Approval(vertebrae_core::session::ApprovalRequest {
+            category: vertebrae_core::session::ApprovalCategory::CommandExecution,
             title: "Run shell command".into(),
             details: Some(serde_json::json!({
                 "tool_name": "Bash",
@@ -62,8 +62,8 @@ fn harness_control_allow_and_deny_preserve_gui_and_neutral_shapes() {
 #[test]
 fn harness_child_control_preserves_child_turn_and_thread_classification() {
     let mut request = harness_approval_request("child-control");
-    request.turn_id = Some(vertebrae_harness_core::TurnId::new("child-turn"));
-    request.thread_id = Some(vertebrae_harness_core::ThreadId::new("child-thread"));
+    request.turn_id = Some(vertebrae_core::session::TurnId::new("child-turn"));
+    request.thread_id = Some(vertebrae_core::session::ThreadId::new("child-thread"));
     request.is_root = Some(false);
 
     let event = harness_permission_event("backend-control", &request).unwrap();
@@ -77,17 +77,17 @@ fn harness_child_control_preserves_child_turn_and_thread_classification() {
 #[test]
 fn harness_question_control_preserves_ui_shape_and_returns_exact_answer() {
     let request = ControlRequestEnvelope {
-        request_id: vertebrae_harness_core::ControlRequestId::new("question-control"),
-        session_id: Some(vertebrae_harness_core::SessionId::new("provider-session")),
-        turn_id: Some(vertebrae_harness_core::TurnId::new("turn-1")),
-        thread_id: Some(vertebrae_harness_core::ThreadId::new("root-thread")),
+        request_id: vertebrae_core::session::ControlRequestId::new("question-control"),
+        session_id: Some(vertebrae_core::session::SessionId::new("provider-session")),
+        turn_id: Some(vertebrae_core::session::TurnId::new("turn-1")),
+        thread_id: Some(vertebrae_core::session::ThreadId::new("root-thread")),
         is_root: Some(true),
         request: ControlRequest::UserQuestion {
-            questions: vec![vertebrae_harness_core::UserQuestion {
+            questions: vec![vertebrae_core::session::UserQuestion {
                 id: "environment".into(),
                 prompt: "Which environment?".into(),
                 header: Some("Environment".into()),
-                options: vec![vertebrae_harness_core::QuestionOption {
+                options: vec![vertebrae_core::session::QuestionOption {
                     id: "staging".into(),
                     label: "Staging".into(),
                     description: Some("Use staging".into()),
@@ -96,10 +96,10 @@ fn harness_question_control_preserves_ui_shape_and_returns_exact_answer() {
                 free_form: true,
             }],
         },
-        presentation: Some(vertebrae_harness_core::ControlPresentation {
+        presentation: Some(vertebrae_core::session::ControlPresentation {
             question_presentation: None,
             tool_name: Some("AskUserQuestion".into()),
-            tool_call_id: Some(vertebrae_harness_core::ToolCallId::new("tool-question")),
+            tool_call_id: Some(vertebrae_core::session::ToolCallId::new("tool-question")),
             input: Some(serde_json::json!({
                 "questions": [{
                     "question": "Which environment?",
@@ -160,11 +160,11 @@ fn harness_question_control_preserves_ui_shape_and_returns_exact_answer() {
 fn fixed_approval_choices_reject_unknown_labels_and_return_the_option_id() {
     let mut request = harness_approval_request("fixed-approval");
     request.request = ControlRequest::UserQuestion {
-        questions: vec![vertebrae_harness_core::UserQuestion {
+        questions: vec![vertebrae_core::session::UserQuestion {
             id: "permission".into(),
             prompt: "Read file?".into(),
             header: None,
-            options: vec![vertebrae_harness_core::QuestionOption {
+            options: vec![vertebrae_core::session::QuestionOption {
                 id: "allow-once-v2".into(),
                 label: "Allow once".into(),
                 description: None,
@@ -173,8 +173,8 @@ fn fixed_approval_choices_reject_unknown_labels_and_return_the_option_id() {
             free_form: false,
         }],
     };
-    request.presentation = Some(vertebrae_harness_core::ControlPresentation {
-        question_presentation: Some(vertebrae_harness_core::QuestionPresentation::Approval),
+    request.presentation = Some(vertebrae_core::session::ControlPresentation {
+        question_presentation: Some(vertebrae_core::session::QuestionPresentation::Approval),
         ..Default::default()
     });
     assert_eq!(
@@ -202,13 +202,13 @@ fn fixed_approval_choices_reject_unknown_labels_and_return_the_option_id() {
 async fn invalid_harness_question_answer_remains_pending_for_retry() {
     let bridge = PermissionBridge::new();
     let request = ControlRequestEnvelope {
-        request_id: vertebrae_harness_core::ControlRequestId::new("retry-question"),
-        session_id: Some(vertebrae_harness_core::SessionId::new("provider-session")),
+        request_id: vertebrae_core::session::ControlRequestId::new("retry-question"),
+        session_id: Some(vertebrae_core::session::SessionId::new("provider-session")),
         turn_id: None,
-        thread_id: Some(vertebrae_harness_core::ThreadId::new("root-thread")),
+        thread_id: Some(vertebrae_core::session::ThreadId::new("root-thread")),
         is_root: Some(true),
         request: ControlRequest::UserQuestion {
-            questions: vec![vertebrae_harness_core::UserQuestion {
+            questions: vec![vertebrae_core::session::UserQuestion {
                 id: "environment".into(),
                 prompt: "Which environment?".into(),
                 header: Some("Environment".into()),

@@ -13,7 +13,7 @@ use vertebrae_core::ServiceError;
 // ============================================================================
 
 async fn create_task_with_workflow(
-    services: &vertebrae_core::VertebraeServices,
+    services: &vertebrae_sacrum_client::GraphqlClient,
     title: &str,
 ) -> (String, String) {
     let task_cmd = AddCommand {
@@ -38,14 +38,9 @@ async fn create_task_with_workflow(
         kanban_column: None,
         factory_name: None,
     };
-    let wf_id = services
-        .workflows()
-        .create_workflow(wf_options)
-        .await
-        .unwrap();
+    let wf_id = services.create_workflow(wf_options).await.unwrap();
 
     services
-        .workflows()
         .assign_workflow(tid(&task_id), wf_id)
         .await
         .unwrap();
@@ -120,7 +115,7 @@ mod run_workflow_command_tests {
         let services = mock_services();
         let (task_id, wf_id) = create_task_with_workflow(&services, "Orchestratable task").await;
 
-        let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+        let task = services.get_task(tid(&task_id)).await.unwrap();
         assert_eq!(task.workflow_id, Some(tid(&wf_id)));
 
         let cmd = RunWorkflowCommand {
@@ -326,13 +321,9 @@ mod run_workflow_command_tests {
         let services = mock_services();
         let (task_id, _) = create_task_with_workflow(&services, "Task for unassign test").await;
 
-        services
-            .workflows()
-            .unassign_workflow(tid(&task_id))
-            .await
-            .unwrap();
+        services.unassign_workflow(tid(&task_id)).await.unwrap();
 
-        let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+        let task = services.get_task(tid(&task_id)).await.unwrap();
         assert!(task.workflow_id.is_none());
 
         let cmd = RunWorkflowCommand {

@@ -8,14 +8,14 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
-use vertebrae_harness_codex::{
-    CodexAppServerEndpoint, CodexAppServerLauncher, CodexCustomModelProvider, CodexProviderConfig,
-    CodexRuntime, LaunchedCodexAppServer,
-};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlResolution, ControlSink, EventSink, HarnessError,
     HarnessEventPayloadV1, HarnessEventV1, HarnessRuntime, SendTurnRequest, SessionHandle,
     SessionId, SessionMode, StartSessionRequest, TurnId,
+};
+use vertebrae_harness_codex::{
+    CodexAppServerEndpoint, CodexAppServerLauncher, CodexCustomModelProvider, CodexProviderConfig,
+    CodexRuntime, LaunchedCodexAppServer,
 };
 
 struct TestLauncher {
@@ -50,12 +50,12 @@ struct AllowControl;
 impl ControlSink for AllowControl {
     async fn request(
         &self,
-        request: vertebrae_harness_core::ControlRequestEnvelope,
+        request: vertebrae_core::session::ControlRequestEnvelope,
     ) -> Result<ControlResolution, HarnessError> {
         Ok(ControlResolution {
             request_id: request.request_id,
-            source: vertebrae_harness_core::ResolutionSource::Consumer,
-            decision: Some(vertebrae_harness_core::ControlDecision::AllowOnce),
+            source: vertebrae_core::session::ResolutionSource::Consumer,
+            decision: Some(vertebrae_core::session::ControlDecision::AllowOnce),
             message: None,
         })
     }
@@ -174,7 +174,7 @@ async fn start(runtime: &CodexRuntime, events: Arc<CapturingSink>) -> Arc<dyn Se
         .unwrap()
 }
 
-async fn send(session: &Arc<dyn SessionHandle>) -> vertebrae_harness_core::TurnOutcome {
+async fn send(session: &Arc<dyn SessionHandle>) -> vertebrae_core::session::TurnOutcome {
     let turn = session
         .send(SendTurnRequest {
             turn_id: TurnId::from("turn"),

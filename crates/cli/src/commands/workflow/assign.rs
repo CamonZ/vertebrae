@@ -1,7 +1,8 @@
 //! Workflow assign command
 
 use clap::Args;
-use vertebrae_core::{ServiceError, WorkflowService};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Assign a task to a workflow
 #[derive(Debug, Args)]
@@ -31,7 +32,7 @@ impl WorkflowAssignCommand {
     /// resolved before execution. Returns `ServiceError::NotFound` if the task
     /// or workflow doesn't exist, or another `ServiceError` if service
     /// operations fail.
-    pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let result = service
             .assign_workflow(
                 crate::commands::id(&self.task_id)?,

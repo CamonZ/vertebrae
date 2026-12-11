@@ -5,8 +5,9 @@
 //! service layer enforces task relationships and workflow existence.
 
 use clap::Args;
-use vertebrae_core::{CreateTaskOptions, ServiceError, VertebraeServices};
+use vertebrae_core::{CreateTaskOptions, ServiceError};
 use vertebrae_core::{Level, Priority};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Create a new task
 #[derive(Debug, Args)]
@@ -100,7 +101,7 @@ impl AddCommand {
     /// - Dependency tasks don't exist
     /// - Specified workflow doesn't exist
     /// - Service operations fail
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         // Validate title is not empty
         if self.title.trim().is_empty() {
             return Err(ServiceError::ValidationFailed {
@@ -152,7 +153,7 @@ impl AddCommand {
             options = options.with_worktree(worktree);
         }
 
-        let id = services.tasks().create_task(options).await?;
+        let id = services.create_task(options).await?;
 
         Ok(id.to_string())
     }

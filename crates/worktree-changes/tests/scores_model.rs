@@ -13,7 +13,7 @@ use hegel::{generators as gs, TestCase};
 use support::repos::{git, write};
 use vertebrae_code_scoring::{Outcome, Scores};
 use vertebrae_core::{
-    Artifact, ArtifactId, ArtifactService, CreateArtifactInput, GetArtifactByLogicalNameInput, Id,
+    Artifact, ArtifactId, ArtifactStore, CreateArtifactInput, GetArtifactByLogicalNameInput, Id,
     ServiceError, ServiceResult, TaskId, UpdateArtifactInput,
 };
 use vertebrae_worktree_changes::{
@@ -35,7 +35,7 @@ impl Artifacts {
 }
 
 #[async_trait]
-impl ArtifactService for Artifacts {
+impl ArtifactStore for Artifacts {
     async fn create_artifact(&self, input: CreateArtifactInput) -> ServiceResult<Artifact> {
         self.writes.fetch_add(1, Ordering::SeqCst);
         let mut artifacts = self.entries.lock().unwrap();
@@ -61,42 +61,12 @@ impl ArtifactService for Artifacts {
         Ok(artifact)
     }
 
-    async fn list_artifacts(&self) -> ServiceResult<Vec<Artifact>> {
-        Ok(self.entries.lock().unwrap().values().cloned().collect())
-    }
-
-    async fn list_task_artifacts(&self, task_id: TaskId) -> ServiceResult<Vec<Artifact>> {
-        Ok(self
-            .entries
-            .lock()
-            .unwrap()
-            .iter()
-            .filter(|(k, _)| k.1 == task_id.to_string())
-            .map(|(_, a)| a.clone())
-            .collect())
-    }
-
-    async fn get_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact> {
-        self.entries
-            .lock()
-            .unwrap()
-            .values()
-            .find(|a| a.id == id)
-            .cloned()
-            .ok_or_else(|| ServiceError::artifact_not_found(id))
-    }
-
-    async fn get_artifact_by_logical_name(
+    async fn find_artifact_by_logical_name(
         &self,
         input: GetArtifactByLogicalNameInput,
-    ) -> ServiceResult<Artifact> {
+    ) -> ServiceResult<Option<Artifact>> {
         let key = (input.subject_type, input.subject_id, input.logical_name);
-        self.entries
-            .lock()
-            .unwrap()
-            .get(&key)
-            .cloned()
-            .ok_or_else(|| ServiceError::artifact_not_found(&key.2))
+        Ok(self.entries.lock().unwrap().get(&key).cloned())
     }
 
     async fn update_artifact(
@@ -120,10 +90,6 @@ impl ArtifactService for Artifacts {
             artifact.metadata = Some(metadata);
         }
         Ok(artifact.clone())
-    }
-
-    async fn delete_artifact(&self, id: ArtifactId) -> ServiceResult<Artifact> {
-        Err(ServiceError::artifact_not_found(id))
     }
 }
 

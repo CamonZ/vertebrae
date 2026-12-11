@@ -6,7 +6,8 @@
 use clap::Args;
 use serde::{Deserialize, Serialize};
 use vertebrae_core::SectionType;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Remove sections from a task
 #[derive(Debug, Args)]
@@ -94,16 +95,13 @@ impl UnsectionCommand {
     /// - The section to remove does not exist
     /// - For multi-instance types without --index
     /// - Database operations fail
-    pub async fn execute(
-        &self,
-        services: &VertebraeServices,
-    ) -> Result<UnsectionResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<UnsectionResult, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
 
         // We need to fetch task sections to determine what to remove
         // Get the service's database connection to verify task exists
-        let db_result = services.tasks().get_task(crate::commands::id(&id)?).await?;
+        let db_result = services.get_task(crate::commands::id(&id)?).await?;
 
         // Convert task to sections for analysis
         let existing_sections: Vec<SectionRow> = db_result
@@ -156,7 +154,7 @@ impl UnsectionCommand {
     )]
     async fn remove_at_index(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
         id: &str,
         section_type: &SectionType,
         index: u32,
@@ -182,7 +180,6 @@ impl UnsectionCommand {
 
         // Use service method which handles finding by ordinal and renumbering
         services
-            .tasks()
             .remove_section_by_ordinal(crate::commands::id(id)?, section_type.clone(), index)
             .await?;
 
@@ -192,7 +189,7 @@ impl UnsectionCommand {
     /// Remove a single-instance section
     async fn remove_single_instance(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
         id: &str,
         section_type: &SectionType,
         existing_sections: &[SectionRow],
@@ -213,7 +210,6 @@ impl UnsectionCommand {
 
         // Use service layer to remove all sections of this type
         services
-            .tasks()
             .remove_sections(crate::commands::id(id)?, section_type.clone(), None)
             .await?;
 

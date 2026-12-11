@@ -18,7 +18,7 @@ pub async fn get_task_executions(
     log::info!("get_task_executions called for task: {}", task_id);
     let service = state.read_services(scope.as_ref()).await?;
 
-    match service.executions().list_executions_for_task(task_id).await {
+    match service.list_executions_for_task(task_id).await {
         Ok(executions) => {
             log::info!(
                 "get_task_executions returned {} executions",
@@ -50,7 +50,7 @@ pub async fn get_execution(
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
 
-    match service.executions().get_execution(execution_id).await {
+    match service.get_execution(execution_id).await {
         Ok(execution) => {
             log::info!(
                 "get_execution returned {}",
@@ -79,11 +79,7 @@ pub async fn get_execution_logs(
     log::info!("get_execution_logs called for execution: {}", execution_id);
     let service = state.read_services(scope.as_ref()).await?;
 
-    match service
-        .executions()
-        .list_logs_for_execution(execution_id)
-        .await
-    {
+    match service.list_logs_for_execution(execution_id).await {
         Ok(logs) => {
             log::info!("get_execution_logs returned {} logs", logs.len());
             Ok(logs)
@@ -108,7 +104,7 @@ pub async fn get_active_run(
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
 
-    Ok(service.executions().active_run(task_id).await?)
+    Ok(service.active_run(task_id).await?)
 }
 
 /// List durable TaskRuns for a task.
@@ -122,7 +118,7 @@ pub async fn get_task_runs(
     log::info!("get_task_runs called for task: {}", task_id);
     let service = state.read_services(scope.as_ref()).await?;
 
-    Ok(service.executions().task_runs(task_id).await?)
+    Ok(service.task_runs(task_id).await?)
 }
 
 /// Page through the current project's run history in one request.
@@ -146,7 +142,6 @@ pub async fn get_task_run_history(
 ) -> Result<TaskRunHistoryPage, CommandError> {
     let service = state.read_services(Some(&scope)).await?;
     let page = service
-        .executions()
         .task_run_history(vertebrae_core::TaskRunHistoryQuery {
             after,
             limit: limit.map(|limit| limit as usize),
@@ -174,10 +169,7 @@ pub async fn get_task_run_trace(
     );
     let service = state.read_services(scope.as_ref()).await?;
 
-    Ok(service
-        .executions()
-        .task_run_trace(root_task_run_id)
-        .await?)
+    Ok(service.task_run_trace(root_task_run_id).await?)
 }
 
 /// Read the draft of a waiting human_input gate. `None` when the gate is not
@@ -192,7 +184,7 @@ pub async fn get_human_input_draft(
     let service = service_guard
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
-    match service.executions().human_input_draft(execution_id).await {
+    match service.human_input_draft(execution_id).await {
         Ok(draft) => Ok(Some(draft.into())),
         Err(vertebrae_core::ServiceError::HumanInputRejected(
             vertebrae_core::HumanInputRejection::NotDraftable { .. },
@@ -218,10 +210,7 @@ pub async fn set_human_input_draft(
     let service = service_guard
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
-    let draft = service
-        .executions()
-        .set_human_input_draft(execution_id, values)
-        .await?;
+    let draft = service.set_human_input_draft(execution_id, values).await?;
     Ok(draft.into())
 }
 
@@ -236,10 +225,7 @@ pub async fn submit_human_input_draft(
     let service = service_guard
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
-    let draft = service
-        .executions()
-        .submit_human_input_draft(execution_id)
-        .await?;
+    let draft = service.submit_human_input_draft(execution_id).await?;
     Ok(draft.into())
 }
 

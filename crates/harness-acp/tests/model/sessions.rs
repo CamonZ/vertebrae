@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Duration};
 
 use hegel::{Hegel, Settings, TestCase, generators as gs};
 use serde::Deserialize;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, HarnessError, HarnessRuntime, ProviderResumeId, RequestConfig,
     SessionCloseStatus, SessionMode, StartSessionRequest,
 };

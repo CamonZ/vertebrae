@@ -5,7 +5,7 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     AgentMetadata, ControlRequestId, FileChange, HarnessEventDraftV1, ItemId, ProviderResumeId,
     ProviderThreadRef, RunId, SessionId, SpeedTier, StreamId, ThreadId, ToolCallId, TurnId,
     TurnStarted,
@@ -268,21 +268,21 @@ impl ClaudeStreamDecoder {
         let thread_id = self.context.root_thread_id.clone();
         HarnessEventDraftV1 {
             stream_id: self.context.root_stream_id.clone(),
-            correlation: vertebrae_harness_core::EventCorrelation {
+            correlation: vertebrae_core::session::EventCorrelation {
                 session_id: self.context.session_id.clone(),
                 thread_id: Some(thread_id.clone()),
                 provider_resume_id: self.context.provider_resume_id.clone(),
                 ..Default::default()
             },
             timestamp,
-            semantics: vertebrae_harness_core::UpdateSemantics::Snapshot,
+            semantics: vertebrae_core::session::UpdateSemantics::Snapshot,
             provider_sequence: Some(self.provider_sequence),
-            payload: vertebrae_harness_core::HarnessEventPayloadV1::TurnInput(
-                vertebrae_harness_core::TurnInput {
+            payload: vertebrae_core::session::HarnessEventPayloadV1::TurnInput(
+                vertebrae_core::session::TurnInput {
                     thread_id,
                     run_id: self.context.run_id.clone(),
                     content,
-                    provenance: vertebrae_harness_core::TurnInputProvenance::Human,
+                    provenance: vertebrae_core::session::TurnInputProvenance::Human,
                 },
             ),
         }
@@ -403,8 +403,8 @@ impl ClaudeStreamDecoder {
             self.context.root_stream_id.clone(),
             &root_thread,
             parent_tool_call,
-            vertebrae_harness_core::UpdateSemantics::Snapshot,
-            vertebrae_harness_core::HarnessEventPayloadV1::TurnStarted(TurnStarted {
+            vertebrae_core::session::UpdateSemantics::Snapshot,
+            vertebrae_core::session::HarnessEventPayloadV1::TurnStarted(TurnStarted {
                 input_summary: None,
             }),
         )]

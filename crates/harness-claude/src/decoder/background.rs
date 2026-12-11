@@ -9,7 +9,7 @@
 
 use chrono::{DateTime, Duration, TimeZone, Utc};
 use serde_json::{Map, Value};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     BackgroundRosterEntry, BackgroundRosterEvent, BackgroundWorkEvent, BackgroundWorkId,
     BackgroundWorkKind, BackgroundWorkStatus, HarnessEventDraftV1, HarnessEventPayloadV1, StreamId,
     ThreadId, ToolCallId, UpdateSemantics,

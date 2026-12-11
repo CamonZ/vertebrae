@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 
 use tokio::sync::mpsc;
-use vertebrae_harness_core::{HarnessEventPayloadV1, ToolStatus, UpdateSemantics};
+use vertebrae_core::session::{HarnessEventPayloadV1, ToolStatus, UpdateSemantics};
 use vertebrae_worktree_changes::git;
 
 use crate::local_chat::{file_history::reply_key, LocalChatAnnotationStore};

@@ -1,6 +1,6 @@
 use std::collections::BTreeSet;
 
-use vertebrae_harness_core::HarnessCapabilities;
+use vertebrae_core::session::HarnessCapabilities;
 
 use crate::local_chat::{
     LocalChatHarnessInfo, LocalChatHarnessKind, LocalChatModelOption,
@@ -50,7 +50,7 @@ pub(super) fn local_chat_harness_info_from_capabilities(
     let supports_fast = capabilities.models.iter().any(|model| {
         model
             .supported_speed_tiers
-            .contains(&vertebrae_harness_core::SpeedTier::Fast)
+            .contains(&vertebrae_core::session::SpeedTier::Fast)
     });
     let models = capabilities
         .models
@@ -172,7 +172,7 @@ fn reasoning_effort_label(effort: &str) -> String {
 mod tests {
     use std::collections::BTreeSet;
 
-    use vertebrae_harness_core::{HarnessCapabilities, ModelCapability, QuestionCapabilities};
+    use vertebrae_core::session::{HarnessCapabilities, ModelCapability, QuestionCapabilities};
 
     use super::*;
 
@@ -200,20 +200,20 @@ mod tests {
                     label: "Server only model".into(),
                     reasoning_efforts: BTreeSet::from(["ultra".into()]),
                     supported_speed_tiers: BTreeSet::from([
-                        vertebrae_harness_core::SpeedTier::Default,
-                        vertebrae_harness_core::SpeedTier::Fast,
+                        vertebrae_core::session::SpeedTier::Default,
+                        vertebrae_core::session::SpeedTier::Fast,
                     ]),
                     supports_personality: Some(true),
                 },
             ],
             default_permission_mode: Some("default".into()),
             permission_modes: vec![
-                vertebrae_harness_core::PermissionModeCapability {
+                vertebrae_core::session::PermissionModeCapability {
                     id: "default".into(),
                     label: "Ask for approval".into(),
                     is_default: true,
                 },
-                vertebrae_harness_core::PermissionModeCapability {
+                vertebrae_core::session::PermissionModeCapability {
                     id: "auto".into(),
                     label: "Approve for me".into(),
                     is_default: false,

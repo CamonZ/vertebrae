@@ -2,7 +2,7 @@
 //
 // This module contains the actor hierarchy:
 // - DaemonSupervisor: Top-level supervisor managing the enrolled daemon channel
-// - ProjectSupervisor: Per-project actor with scoped SacrumClient and VertebraeServices
+// - ProjectSupervisor: Per-project actor with scoped SacrumClient and GraphqlClient
 // - StepExecutor: Per-attempt actor for provider inference or bounded blocking Rhai work
 
 pub mod daemon_supervisor;

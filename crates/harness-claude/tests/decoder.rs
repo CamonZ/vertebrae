@@ -1,11 +1,11 @@
 use std::sync::Arc;
 
-use vertebrae_harness_claude::{ClaudeDecodeContext, ClaudeStreamDecoder};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompactionState, CompletionStatus, ControlDecision, ControlRequest, FileChangeKind,
     HarnessEventPayloadV1, ProviderThreadRef, RunId, SessionId, SpeedTier, StreamId, ThreadKind,
     ToolStatus, TurnInputProvenance, UpdateSemantics,
 };
+use vertebrae_harness_claude::{ClaudeDecodeContext, ClaudeStreamDecoder};
 
 #[test]
 fn init_preserves_advertised_string_and_object_tool_names() {
@@ -47,7 +47,7 @@ fn init_reports_fast_mode_state_and_requested_tier() {
     });
     assert_eq!(
         status,
-        Some(&vertebrae_harness_core::SpeedTierStatus {
+        Some(&vertebrae_core::session::SpeedTierStatus {
             requested: Some(SpeedTier::Fast),
             active: Some(SpeedTier::Fast),
             eligible: true,
@@ -1028,7 +1028,7 @@ fn ask_user_controls_and_provider_cancellations_decode_neutrally() {
     assert!(events.iter().any(|draft| matches!(
         &draft.payload,
         HarnessEventPayloadV1::ControlResolved(resolution)
-            if resolution.source == vertebrae_harness_core::ResolutionSource::Provider
+            if resolution.source == vertebrae_core::session::ResolutionSource::Provider
                 && resolution.decision == Some(ControlDecision::Cancel)
     )));
 }

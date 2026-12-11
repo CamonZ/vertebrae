@@ -8,7 +8,7 @@ use std::time::Duration;
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use tempfile::TempDir;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, EventCorrelation, EventId, EventSink, FileChangeEvent, HarnessEventPayloadV1,
     HarnessEventV1, StreamId, TextEvent, ToolCallEvent, ToolCallId, ToolOutputEvent, ToolStatus,
     TurnOutcome, UpdateSemantics,
@@ -1340,11 +1340,11 @@ async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
         0,
         false,
         None,
-        HarnessEventPayloadV1::TurnStarted(vertebrae_harness_core::TurnStarted {
+        HarnessEventPayloadV1::TurnStarted(vertebrae_core::session::TurnStarted {
             input_summary: None,
         }),
     );
-    started.correlation.turn_id = Some(vertebrae_harness_core::TurnId::new("history-turn"));
+    started.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
     session.sink.emit(started).await.unwrap();
     write(&worktree, "edit.txt", "edited externally during turn\n");
     let mut replayed = [
@@ -1362,20 +1362,20 @@ async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
                 completion_status: Some(CompletionStatus::Completed),
             }),
         );
-        reply.correlation.turn_id = Some(vertebrae_harness_core::TurnId::new("history-turn"));
-        reply.correlation.thread_id = Some(vertebrae_harness_core::ThreadId::new("thread"));
-        reply.correlation.message_id = message_id.map(vertebrae_harness_core::ItemId::new);
-        reply.correlation.item_id = Some(vertebrae_harness_core::ItemId::new(live_item));
+        reply.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
+        reply.correlation.thread_id = Some(vertebrae_core::session::ThreadId::new("thread"));
+        reply.correlation.message_id = message_id.map(vertebrae_core::session::ItemId::new);
+        reply.correlation.item_id = Some(vertebrae_core::session::ItemId::new(live_item));
         (reply, replayed_item)
     });
     for (reply, replayed_item) in &mut replayed {
         session.sink.emit(reply.clone()).await.unwrap();
         reply.stream_id = StreamId::new("replay");
         reply.correlation.turn_id = None;
-        reply.correlation.item_id = Some(vertebrae_harness_core::ItemId::new(*replayed_item));
+        reply.correlation.item_id = Some(vertebrae_core::session::ItemId::new(*replayed_item));
     }
     let mut terminal = event("backend-1", 1, false, None, turn_finished());
-    terminal.correlation.turn_id = Some(vertebrae_harness_core::TurnId::new("history-turn"));
+    terminal.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
     session.sink.emit(terminal).await.unwrap();
     let body =
         crate::local_chat::file_history::read(&store, CHAT, "history-turn", "edit.txt").unwrap();
@@ -1385,8 +1385,8 @@ async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
     );
     let entries = store.load(CHAT).unwrap();
     let captures = crate::local_chat::file_history::ReplayCaptureIndex::new(&entries);
-    let request = vertebrae_harness_core::TranscriptReplayRequest {
-        provider_resume_id: vertebrae_harness_core::ProviderResumeId::new("thread"),
+    let request = vertebrae_core::session::TranscriptReplayRequest {
+        provider_resume_id: vertebrae_core::session::ProviderResumeId::new("thread"),
         stream_id: StreamId::new("replay"),
         project_path: None,
         created_at: None,
@@ -1401,7 +1401,7 @@ async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
     // A duplicate terminal after further edits must not rewrite that turn.
     write(&worktree, "edit.txt", "later edit\n");
     let mut duplicate = event("backend-1", 2, false, None, turn_finished());
-    duplicate.correlation.turn_id = Some(vertebrae_harness_core::TurnId::new("history-turn"));
+    duplicate.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
     session.sink.emit(duplicate).await.unwrap();
     let body =
         crate::local_chat::file_history::read(&store, CHAT, "history-turn", "edit.txt").unwrap();

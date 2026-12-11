@@ -7,7 +7,8 @@
 
 use clap::Args;
 use serde::Serialize;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Find the dependency path between two tasks
 #[derive(Debug, Args)]
@@ -47,16 +48,12 @@ impl PathCommand {
     /// Finds the shortest dependency path from `from_id` to `to_id` by
     /// traversing `depends_on` edges using BFS.
     ///
-    /// # Arguments
-    ///
-    /// * `services` - Reference to the services container
-    ///
     /// # Errors
     ///
     /// Returns `ServiceError` if:
     /// - Either task does not exist
     /// - Database operations fail
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<PathResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<PathResult, ServiceError> {
         // Normalize IDs to lowercase for case-insensitive lookup
         let from_id = self.from_id.to_lowercase();
         let to_id = self.to_id.to_lowercase();
@@ -64,8 +61,8 @@ impl PathCommand {
         let to = crate::commands::id(&to_id)?;
 
         // Validate both tasks exist using title-only reads.
-        let from_title = services.tasks().get_task_title(from).await?;
-        let _to_title = services.tasks().get_task_title(to).await?;
+        let from_title = services.get_task_title(from).await?;
+        let _to_title = services.get_task_title(to).await?;
 
         // Handle same task case
         if from_id == to_id {
@@ -80,12 +77,12 @@ impl PathCommand {
         }
 
         // Find the path using the service
-        let path_ids = services.tasks().find_path(from, to).await?;
+        let path_ids = services.find_path(from, to).await?;
 
         // Convert path IDs to TaskSummary with titles
         let path = match path_ids {
             Some(ids) => {
-                let titles = services.tasks().get_task_titles(&ids).await?;
+                let titles = services.get_task_titles(&ids).await?;
                 Some(
                     titles
                         .into_iter()

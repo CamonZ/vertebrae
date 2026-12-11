@@ -1,5 +1,5 @@
 use serde_json::{Map, Value};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     ApprovalCategory, ApprovalRequest, ControlPresentation, ControlRequest, ControlRequestEnvelope,
     ControlRequestId, QuestionOption, ToolCallId, UserQuestion,
 };

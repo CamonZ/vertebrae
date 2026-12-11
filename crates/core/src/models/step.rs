@@ -677,7 +677,7 @@ impl Eq for Step {}
 ///
 /// A step's type cannot change. `config` is a partial patch: only the keys it
 /// contains are written, and a `null` value clears that field.
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct StepUpdate {
     /// New name
     pub name: Option<String>,

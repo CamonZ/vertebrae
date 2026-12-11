@@ -16,14 +16,13 @@ use std::future::Future;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, OnceLock};
+use vertebrae_sacrum_client::GraphqlClient;
 
 use rhai::{Dynamic, Engine, EvalAltResult, Position, Scope};
 use tokio::runtime::Handle;
 use tokio::sync::watch;
 use vertebrae_core::models::ExecuteConfig;
-use vertebrae_core::{
-    ServiceError, ServiceResult, StepExecutionId, TaskId, TaskRunId, VertebraeServices,
-};
+use vertebrae_core::{ServiceError, ServiceResult, StepExecutionId, TaskId, TaskRunId};
 
 use crate::actors::step_executor::{StepResult, step_result_for_schema_error};
 use crate::output_validator::{CompiledSchema, SchemaError};
@@ -66,7 +65,7 @@ pub struct ScriptScope {
     /// provenance.
     pub execution_id: StepExecutionId,
     pub task_id: TaskId,
-    pub services: Arc<VertebraeServices>,
+    pub services: Arc<GraphqlClient>,
     /// The task worktree, else the project root.
     pub working_dir: PathBuf,
     /// The user's login-shell PATH, as given to provider subprocesses; the
@@ -140,7 +139,7 @@ impl HostContext {
     /// this is reached from async code.
     pub fn call<'a, T, F>(
         &'a self,
-        request: impl FnOnce(&'a VertebraeServices, &'a str) -> F,
+        request: impl FnOnce(&'a GraphqlClient, &'a str) -> F,
     ) -> Result<T, HostError>
     where
         F: Future<Output = ServiceResult<T>>,
@@ -159,7 +158,7 @@ impl HostContext {
     /// Must only run on the script's blocking worker thread.
     pub fn race<'a, T, F>(
         &'a self,
-        work: impl FnOnce(&'a VertebraeServices, &'a str) -> F,
+        work: impl FnOnce(&'a GraphqlClient, &'a str) -> F,
     ) -> Result<T, HostError>
     where
         F: Future<Output = Result<T, HostError>>,
@@ -393,7 +392,7 @@ impl ScriptWorker {
                     cancellation: cancel_rx,
                     log: Arc::new(crate::script_host::log::ScriptLog::new(
                         &scope.execution_id.to_string(),
-                        scope.services.executions_arc(),
+                        scope.services.clone(),
                     )),
                     scope,
                     task_run_id: Arc::default(),
@@ -636,12 +635,10 @@ pub(crate) mod test_support {
             project_id: "script-project".into(),
             execution_id: vertebrae_core::Id::fixture("script-execution"),
             task_id: vertebrae_core::Id::fixture("script-task"),
-            services: Arc::new(vertebrae_sacrum_client::from_sacrum(Arc::new(
-                GraphqlClient::new(SacrumConfig::new(
-                    "http://127.0.0.1:9".into(),
-                    "token".into(),
-                    "script-project".into(),
-                )),
+            services: Arc::new(GraphqlClient::new(SacrumConfig::new(
+                "http://127.0.0.1:9".into(),
+                "token".into(),
+                "script-project".into(),
             ))),
             working_dir: std::env::temp_dir(),
             search_path: std::env::var("PATH").unwrap_or_default(),

@@ -1,38 +1,5 @@
-//! Vertebrae Core - Shared service layer for task management
-//!
-//! This crate provides the business logic layer for Vertebrae, abstracting task
-//! management operations for both CLI and GUI.
-//!
-//! # Architecture
-//!
-//! ```text
-//! CLI Commands ──┐
-//!                ├──► vertebrae-core (service traits)
-//! GUI Commands ──┘
-//! ```
-//!
-//! # Main Components
-//!
-//! - [`TaskService`] - Trait defining all task management operations
-//! - [`ServiceError`] - Error types for service operations
-//!
-//! # Example
-//!
-//! ```rust,ignore
-//! use vertebrae_core::{TaskService, CreateTaskOptions, VertebraeServices};
-//!
-//! async fn example(services: &VertebraeServices) -> Result<(), Box<dyn std::error::Error>> {
-//!     let id = services.tasks().create_task(
-//!         CreateTaskOptions::new("My Task")
-//!             .with_description("A task description")
-//!     ).await?;
-//!
-//!     println!("Created task: {}", id);
-//!     Ok(())
-//! }
-//! ```
-
-pub mod artifact_service;
+pub mod artifact_store;
+pub use artifact_store::ArtifactStore;
 pub mod decision_model;
 pub mod error;
 pub mod execution_service;
@@ -45,20 +12,21 @@ pub mod orchestrator;
 pub mod provider;
 pub use decision_model::DecisionModelConfig;
 pub mod service;
-pub mod services;
+
+pub mod session;
 pub mod step_constraints;
 pub mod step_harness;
-pub mod step_service;
+
 pub mod workflow_bundle;
 pub mod workflow_service;
 
 // Re-export main types for convenience
-pub use artifact_service::ArtifactService;
+
 pub use error::{HumanInputRejection, ServiceError, ServiceResult};
 pub use execution_service::{
-    ExecutionMutationCallback, ExecutionMutationEvent, ExecutionService, StopRunTarget,
-    TASK_RUN_HISTORY_PAGE_MAX, TaskRunHistoryCursor, TaskRunHistoryEntry, TaskRunHistoryPage,
-    TaskRunHistoryQuery, TaskRunHistoryTask, UpdateExecutionStatusParams,
+    ExecutionMutationCallback, ExecutionMutationEvent, StopRunTarget, TASK_RUN_HISTORY_PAGE_MAX,
+    TaskRunHistoryCursor, TaskRunHistoryEntry, TaskRunHistoryPage, TaskRunHistoryQuery,
+    TaskRunHistoryTask, UpdateExecutionStatusParams,
 };
 pub use execution_settings::{OutputVerbosity, SpeedTier};
 #[cfg(any(test, feature = "test-support"))]
@@ -78,21 +46,18 @@ pub use model_catalog::{
 };
 pub use notification_service::{
     NOTIFICATION_BATCH_MAX, NOTIFICATION_MESSAGE_MAX_BYTES, Notification, NotificationCursor,
-    NotificationPage, NotificationPageQuery, NotificationService, NotificationSeverity,
-    validate_notification_message,
+    NotificationPage, NotificationPageQuery, NotificationSeverity, validate_notification_message,
 };
 pub use orchestrator::{
     ORCHESTRATOR_AGENT_PATH, ORCHESTRATOR_MODEL, ORCHESTRATOR_PROMPT_TEMPLATE, OrchestratorOutput,
     orchestrator_agent_config, orchestrator_output_schema, orchestrator_prompt,
 };
 pub use provider::{ProviderId, ProviderProfile, ProviderWireApi};
-pub use service::{
-    CreateTaskOptions, MutationCallback, MutationEvent, TaskService, UpdateTaskOptions,
-};
-pub use services::VertebraeServices;
+pub use service::{CreateTaskOptions, MutationCallback, MutationEvent, UpdateTaskOptions};
+
 pub use step_constraints::{apply_config_patch, validate_config_fields, validate_step_config};
 pub use step_harness::StepHarness;
-pub use step_service::StepService;
+
 pub use workflow_bundle::{
     ManifestError, ManifestValidationError, RouteTargetRefs, StepAddress, StepEdge,
     StepEdgeSession, StepManifest, StepRef, WorkflowBundle, WorkflowBundleManifest,
@@ -102,7 +67,7 @@ pub use workflow_bundle::{
 pub use workflow_service::{
     AssignResult, CreateWorkflowOptions, UpdateWorkflowOptions, WorkflowBundleImportInput,
     WorkflowBundleImportResult, WorkflowInfo, WorkflowMutationCallback, WorkflowMutationEvent,
-    WorkflowService, WorkflowStepInput, WorkflowSummary,
+    WorkflowStepInput, WorkflowSummary,
 };
 
 // Re-export domain models for convenience

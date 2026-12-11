@@ -9,13 +9,14 @@ use tokio::{
     sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot, watch},
     time::{Instant, sleep_until},
 };
-use vertebrae_harness_core::{
-    CompletionStatus, ControlSink, DiagnosticEvent, EventCorrelation, EventSequencer, EventSink,
-    HarnessError, HarnessEventDraftV1, HarnessEventPayloadV1 as Event, ItemId, ProviderResumeId,
-    SendTurnRequest, SequencedEventSink, SessionCloseOutcome, SessionCloseStatus, SessionHandle,
-    SessionId, SessionStarted, StreamId, ThreadId, TurnHandle, TurnId, TurnInput,
-    TurnInputProvenance, TurnOutcome, TurnSettings, TurnStarted, UpdateSemantics,
+use vertebrae_core::session::{
+    CompletionStatus, ControlSink, DiagnosticEvent, EventCorrelation, EventSink, HarnessError,
+    HarnessEventDraftV1, HarnessEventPayloadV1 as Event, ItemId, ProviderResumeId, SendTurnRequest,
+    SessionCloseOutcome, SessionCloseStatus, SessionHandle, SessionId, SessionStarted, StreamId,
+    ThreadId, TurnHandle, TurnId, TurnInput, TurnInputProvenance, TurnOutcome, TurnSettings,
+    TurnStarted, UpdateSemantics,
 };
+use vertebrae_harness_runtime::{EventSequencer, SequencedEventSink};
 
 use crate::{
     AgentSession, SessionConfig,
@@ -984,7 +985,7 @@ impl<'t, 'm> Exchange<'t, 'm> {
 
 type PendingApproval = (
     Value,
-    vertebrae_harness_core::ControlRequestEnvelope,
+    vertebrae_core::session::ControlRequestEnvelope,
     Value,
-    oneshot::Receiver<Result<vertebrae_harness_core::ControlResolution, HarnessError>>,
+    oneshot::Receiver<Result<vertebrae_core::session::ControlResolution, HarnessError>>,
 );

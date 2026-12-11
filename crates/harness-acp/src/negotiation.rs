@@ -1,5 +1,5 @@
 use serde_json::Value;
-use vertebrae_harness_core::{HarnessError, SessionMode};
+use vertebrae_core::session::{HarnessError, SessionMode};
 
 use crate::{config, protocol::operation};
 

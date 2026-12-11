@@ -1,18 +1,18 @@
 use std::sync::{Arc, Mutex};
 
 use async_trait::async_trait;
-use vertebrae_core::PermissionMode as CorePermissionMode;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompactionState, CompletionStatus, ControlRequestEnvelope, ControlResolution, ControlSink,
     EventSink, FileChangeKind, HarnessError, HarnessEventPayloadV1, HarnessEventV1, ToolStatus,
     UpdateSemantics,
 };
+use vertebrae_core::PermissionMode as CorePermissionMode;
 
-use vertebrae_core::PermissionMode;
 #[cfg(test)]
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     EventCorrelation, EventId, FileChange, FileChangeEvent, StreamId, ToolCallId,
 };
+use vertebrae_core::PermissionMode;
 
 use crate::local_chat::worktree_delta::RecordingTap;
 use crate::local_chat::{
@@ -151,7 +151,7 @@ impl LocalChatHarnessEventSink {
         item_id: Option<String>,
         status: CompletionStatus,
         result: Option<String>,
-        metrics: &vertebrae_harness_core::OutcomeMetrics,
+        metrics: &vertebrae_core::session::OutcomeMetrics,
     ) -> Result<(), HarnessError> {
         let mut stats = self
             .stats
@@ -655,13 +655,13 @@ impl ControlSink for LocalChatControlSink {
 }
 
 pub(super) async fn steer_session(
-    session: &dyn vertebrae_harness_core::SessionHandle,
+    session: &dyn vertebrae_core::session::SessionHandle,
     expected_turn_id: &str,
     content: String,
 ) -> Result<String, crate::local_chat::LocalChatSessionError> {
     session
         .steer(
-            &vertebrae_harness_core::TurnId::new(expected_turn_id),
+            &vertebrae_core::session::TurnId::new(expected_turn_id),
             content,
         )
         .await
@@ -690,8 +690,8 @@ mod tests {
             stream_id: StreamId::new("local-chat:backend-1"),
             sequence: 1,
             correlation: EventCorrelation {
-                thread_id: Some(vertebrae_harness_core::ThreadId::new("root-thread")),
-                turn_id: Some(vertebrae_harness_core::TurnId::new("root-turn")),
+                thread_id: Some(vertebrae_core::session::ThreadId::new("root-thread")),
+                turn_id: Some(vertebrae_core::session::TurnId::new("root-turn")),
                 ..EventCorrelation::default()
             },
             timestamp: chrono::Utc::now(),
@@ -737,8 +737,8 @@ mod tests {
             false,
         );
         let correlation = EventCorrelation {
-            thread_id: Some(vertebrae_harness_core::ThreadId::new("root-thread")),
-            turn_id: Some(vertebrae_harness_core::TurnId::new("root-turn")),
+            thread_id: Some(vertebrae_core::session::ThreadId::new("root-thread")),
+            turn_id: Some(vertebrae_core::session::TurnId::new("root-turn")),
             ..EventCorrelation::default()
         };
         for (sequence, state, trigger, pre_tokens) in [
@@ -754,7 +754,7 @@ mod tests {
                 semantics: UpdateSemantics::Snapshot,
                 provider_sequence: Some(sequence),
                 payload: HarnessEventPayloadV1::Compaction(
-                    vertebrae_harness_core::CompactionEvent {
+                    vertebrae_core::session::CompactionEvent {
                         state,
                         trigger: trigger.map(str::to_owned),
                         pre_tokens,
@@ -796,8 +796,8 @@ mod tests {
             stream_id: StreamId::new("local-chat:backend-1"),
             sequence,
             correlation: EventCorrelation {
-                thread_id: Some(vertebrae_harness_core::ThreadId::new("root-thread")),
-                turn_id: turn.map(vertebrae_harness_core::TurnId::new),
+                thread_id: Some(vertebrae_core::session::ThreadId::new("root-thread")),
+                turn_id: turn.map(vertebrae_core::session::TurnId::new),
                 ..EventCorrelation::default()
             },
             timestamp: chrono::DateTime::parse_from_rfc3339("2026-11-13T12:00:00Z")
@@ -820,10 +820,10 @@ mod tests {
             1_000,
             false,
         );
-        let mut running = vertebrae_harness_core::BackgroundWorkEvent::new(
+        let mut running = vertebrae_core::session::BackgroundWorkEvent::new(
             "task-1",
-            vertebrae_harness_core::BackgroundWorkKind::Command,
-            vertebrae_harness_core::BackgroundWorkStatus::Running,
+            vertebrae_core::session::BackgroundWorkKind::Command,
+            vertebrae_core::session::BackgroundWorkStatus::Running,
         );
         running.description = Some("npm run dev".into());
         running.launch_tool_call_id = Some(ToolCallId::new("toolu_1"));
@@ -832,10 +832,10 @@ mod tests {
                 .unwrap()
                 .with_timezone(&chrono::Utc),
         );
-        let roster = vertebrae_harness_core::BackgroundRosterEvent {
-            work: vec![vertebrae_harness_core::BackgroundRosterEntry {
-                work_id: vertebrae_harness_core::BackgroundWorkId::new("task-1"),
-                kind: vertebrae_harness_core::BackgroundWorkKind::Command,
+        let roster = vertebrae_core::session::BackgroundRosterEvent {
+            work: vec![vertebrae_core::session::BackgroundRosterEntry {
+                work_id: vertebrae_core::session::BackgroundWorkId::new("task-1"),
+                kind: vertebrae_core::session::BackgroundWorkKind::Command,
                 provider_kind: Some("local_bash".into()),
                 description: None,
             }],
@@ -963,14 +963,14 @@ mod tests {
             stream_id: StreamId::new("local-chat:backend-1"),
             sequence: 1,
             correlation: EventCorrelation {
-                thread_id: Some(vertebrae_harness_core::ThreadId::new("root-thread")),
-                turn_id: Some(vertebrae_harness_core::TurnId::new("root-turn")),
+                thread_id: Some(vertebrae_core::session::ThreadId::new("root-thread")),
+                turn_id: Some(vertebrae_core::session::TurnId::new("root-turn")),
                 ..EventCorrelation::default()
             },
             timestamp: chrono::Utc::now(),
             semantics: UpdateSemantics::Delta,
             provider_sequence: Some(3),
-            payload: HarnessEventPayloadV1::ToolOutput(vertebrae_harness_core::ToolOutputEvent {
+            payload: HarnessEventPayloadV1::ToolOutput(vertebrae_core::session::ToolOutputEvent {
                 tool_call_id: ToolCallId::new("tool-1"),
                 output: serde_json::json!({
                     "kind": "progress",
@@ -1016,13 +1016,13 @@ mod tests {
             stream_id: StreamId::new("local-chat:backend-1"),
             sequence: 1,
             correlation: EventCorrelation {
-                turn_id: Some(vertebrae_harness_core::TurnId::new("turn")),
+                turn_id: Some(vertebrae_core::session::TurnId::new("turn")),
                 ..Default::default()
             },
             timestamp: chrono::Utc::now(),
             semantics: UpdateSemantics::Snapshot,
             provider_sequence: None,
-            payload: HarnessEventPayloadV1::TurnFinished(vertebrae_harness_core::TurnOutcome {
+            payload: HarnessEventPayloadV1::TurnFinished(vertebrae_core::session::TurnOutcome {
                 status: CompletionStatus::Failed,
                 result_text: None,
                 error: Some("settings rejected".into()),
@@ -1055,15 +1055,15 @@ mod tests {
             stream_id: StreamId::new("local-chat:backend-1:thread:child-1"),
             sequence: 1,
             correlation: EventCorrelation {
-                thread_id: Some(vertebrae_harness_core::ThreadId::new("child-1")),
-                turn_id: Some(vertebrae_harness_core::TurnId::new("child-turn")),
+                thread_id: Some(vertebrae_core::session::ThreadId::new("child-1")),
+                turn_id: Some(vertebrae_core::session::TurnId::new("child-turn")),
                 parent_tool_call_id: Some(ToolCallId::new("spawn-1")),
                 ..EventCorrelation::default()
             },
             timestamp: chrono::Utc::now(),
             semantics: UpdateSemantics::Snapshot,
             provider_sequence: None,
-            payload: HarnessEventPayloadV1::TurnFinished(vertebrae_harness_core::TurnOutcome {
+            payload: HarnessEventPayloadV1::TurnFinished(vertebrae_core::session::TurnOutcome {
                 status: CompletionStatus::Completed,
                 result_text: Some("child result".into()),
                 structured_output: None,
@@ -1093,29 +1093,29 @@ mod tests {
             false,
         );
         let correlation = EventCorrelation {
-            thread_id: Some(vertebrae_harness_core::ThreadId::new("root-thread")),
-            turn_id: Some(vertebrae_harness_core::TurnId::new("root-turn")),
-            item_id: Some(vertebrae_harness_core::ItemId::new("root-item")),
+            thread_id: Some(vertebrae_core::session::ThreadId::new("root-thread")),
+            turn_id: Some(vertebrae_core::session::TurnId::new("root-turn")),
+            item_id: Some(vertebrae_core::session::ItemId::new("root-item")),
             ..EventCorrelation::default()
         };
 
         for (sequence, payload) in [
             (
                 1,
-                HarnessEventPayloadV1::TurnStarted(vertebrae_harness_core::TurnStarted {
+                HarnessEventPayloadV1::TurnStarted(vertebrae_core::session::TurnStarted {
                     input_summary: Some("hello".into()),
                 }),
             ),
             (
                 2,
-                HarnessEventPayloadV1::Text(vertebrae_harness_core::TextEvent {
+                HarnessEventPayloadV1::Text(vertebrae_core::session::TextEvent {
                     text: "answer".into(),
                     ..Default::default()
                 }),
             ),
             (
                 3,
-                HarnessEventPayloadV1::TurnFinished(vertebrae_harness_core::TurnOutcome {
+                HarnessEventPayloadV1::TurnFinished(vertebrae_core::session::TurnOutcome {
                     status: CompletionStatus::Completed,
                     result_text: Some("answer".into()),
                     structured_output: None,
@@ -1173,13 +1173,13 @@ mod tests {
             false,
         );
         let root = EventCorrelation {
-            thread_id: Some(vertebrae_harness_core::ThreadId::new("root-thread")),
-            turn_id: Some(vertebrae_harness_core::TurnId::new("root-turn")),
+            thread_id: Some(vertebrae_core::session::ThreadId::new("root-thread")),
+            turn_id: Some(vertebrae_core::session::TurnId::new("root-turn")),
             ..EventCorrelation::default()
         };
         let child = EventCorrelation {
-            thread_id: Some(vertebrae_harness_core::ThreadId::new("child-thread")),
-            turn_id: Some(vertebrae_harness_core::TurnId::new("child-turn")),
+            thread_id: Some(vertebrae_core::session::ThreadId::new("child-thread")),
+            turn_id: Some(vertebrae_core::session::TurnId::new("child-turn")),
             parent_tool_call_id: Some(ToolCallId::new("spawn-1")),
             ..EventCorrelation::default()
         };
@@ -1187,14 +1187,14 @@ mod tests {
             (
                 "local-chat:backend-bridge",
                 root.clone(),
-                HarnessEventPayloadV1::TurnStarted(vertebrae_harness_core::TurnStarted {
+                HarnessEventPayloadV1::TurnStarted(vertebrae_core::session::TurnStarted {
                     input_summary: Some("question".into()),
                 }),
             ),
             (
                 "local-chat:backend-bridge",
                 root.clone(),
-                HarnessEventPayloadV1::Text(vertebrae_harness_core::TextEvent {
+                HarnessEventPayloadV1::Text(vertebrae_core::session::TextEvent {
                     text: "root answer".into(),
                     ..Default::default()
                 }),
@@ -1202,7 +1202,7 @@ mod tests {
             (
                 "local-chat:backend-bridge",
                 root.clone(),
-                HarnessEventPayloadV1::ToolCall(vertebrae_harness_core::ToolCallEvent {
+                HarnessEventPayloadV1::ToolCall(vertebrae_core::session::ToolCallEvent {
                     summary: None,
                     tool_call_id: ToolCallId::new("spawn-1"),
                     name: "Agent".into(),
@@ -1213,7 +1213,7 @@ mod tests {
             (
                 "local-chat:backend-bridge:thread:child-thread",
                 child.clone(),
-                HarnessEventPayloadV1::Text(vertebrae_harness_core::TextEvent {
+                HarnessEventPayloadV1::Text(vertebrae_core::session::TextEvent {
                     text: "child update".into(),
                     ..Default::default()
                 }),
@@ -1221,7 +1221,7 @@ mod tests {
             (
                 "local-chat:backend-bridge:thread:child-thread",
                 child,
-                HarnessEventPayloadV1::TurnFinished(vertebrae_harness_core::TurnOutcome {
+                HarnessEventPayloadV1::TurnFinished(vertebrae_core::session::TurnOutcome {
                     status: CompletionStatus::Completed,
                     result_text: Some("child done".into()),
                     structured_output: None,
@@ -1233,7 +1233,7 @@ mod tests {
             (
                 "local-chat:backend-bridge",
                 root,
-                HarnessEventPayloadV1::TurnFinished(vertebrae_harness_core::TurnOutcome {
+                HarnessEventPayloadV1::TurnFinished(vertebrae_core::session::TurnOutcome {
                     status: CompletionStatus::Completed,
                     result_text: Some("root done".into()),
                     structured_output: None,

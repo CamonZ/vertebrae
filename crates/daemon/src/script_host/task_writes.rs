@@ -40,7 +40,7 @@ fn create(host: &HostContext, fields: Dynamic) -> Result<Dynamic, HostError> {
     if let Some(workflow_id) = options.workflow_id {
         require_workflow(host, workflow_id)?;
     }
-    let id = host.call(|services, _| services.tasks().create_task(options))?;
+    let id = host.call(|services, _| services.create_task(options))?;
     let task = read(host, |services, project| scoped_task(services, project, id))?;
     // The task exists but can't be read back; a retry must look for it.
     let task = task.ok_or_else(|| {
@@ -55,7 +55,7 @@ fn create(host: &HostContext, fields: Dynamic) -> Result<Dynamic, HostError> {
 /// A by-ID workflow read is not project scoped, so membership comes from the
 /// project's own workflow listing.
 fn require_workflow(host: &HostContext, id: WorkflowId) -> Result<(), HostError> {
-    let workflows = read(host, |services, _| services.workflows().list_workflows())?;
+    let workflows = read(host, |services, _| services.list_workflows())?;
     if workflows.iter().any(|workflow| workflow.id == id) {
         Ok(())
     } else {
@@ -79,7 +79,7 @@ fn update(host: &HostContext, id: Dynamic, patch: Dynamic) -> Result<Dynamic, Ho
     let options = update_options(patch)?;
     require_task(host, id, ServiceError::task_not_found)?;
     if options.has_updates() {
-        host.call(|services, _| services.tasks().update_task(id, options))?;
+        host.call(|services, _| services.update_task(id, options))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -100,7 +100,7 @@ fn set_archived(host: &HostContext, id: Dynamic, archived: bool) -> Result<Dynam
             archived: Some(archived),
             ..UpdateTaskOptions::default()
         };
-        host.call(|services, _| services.tasks().update_task(id, options))?;
+        host.call(|services, _| services.update_task(id, options))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -119,7 +119,7 @@ fn delete(host: &HostContext, id: Dynamic, opts: Dynamic) -> Result<Dynamic, Hos
         }
     }
     // Sacrum defaults to cascading, so the choice is always passed.
-    host.call(|services, _| services.tasks().delete_task(id, cascade))?;
+    host.call(|services, _| services.delete_task(id, cascade))?;
     Ok(Dynamic::UNIT)
 }
 
@@ -178,7 +178,7 @@ fn descendants(host: &HostContext, root: Task) -> Result<Vec<Task>, HostError> {
             if !seen.insert(id) {
                 continue;
             }
-            match services.tasks().get_task_without_lookups(id).await {
+            match services.get_task_without_lookups(id).await {
                 Ok(task) => {
                     pending.extend(task.children.iter().map(|child| child.id));
                     found.push(task);

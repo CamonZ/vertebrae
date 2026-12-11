@@ -6,12 +6,13 @@ use std::{
 use chrono::Utc;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex as AsyncMutex, watch};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     AgentMetadata, ControlSink, EventCorrelation, HarnessError, HarnessEventDraftV1,
-    HarnessEventPayloadV1, ProviderThreadRef, RunId, SequencedEventSink, SessionCloseOutcome,
-    SessionCloseStatus, SessionId, StreamId, TextEvent, ThreadDeclared, ThreadId, ThreadKind,
-    ToolCallId, TurnId, TurnInput, TurnInputProvenance, TurnOutcome, TurnSettings, UpdateSemantics,
+    HarnessEventPayloadV1, ProviderThreadRef, RunId, SessionCloseOutcome, SessionCloseStatus,
+    SessionId, StreamId, TextEvent, ThreadDeclared, ThreadId, ThreadKind, ToolCallId, TurnId,
+    TurnInput, TurnInputProvenance, TurnOutcome, TurnSettings, UpdateSemantics,
 };
+use vertebrae_harness_runtime::SequencedEventSink;
 
 use super::connection::CodexConnection;
 use super::outcome::{TurnAccumulator, completion_status, outcome_from_completion};
@@ -60,7 +61,7 @@ pub(crate) struct SessionState {
 
 #[derive(Clone)]
 pub(crate) struct TurnOverrides {
-    pub(super) speed_tier: Option<vertebrae_harness_core::SpeedTier>,
+    pub(super) speed_tier: Option<vertebrae_core::session::SpeedTier>,
     pub(super) model: Option<String>,
     /// `thread/resume` has no effort field, so a resumed thread starts with
     /// the requested effort here. `None` for new threads, whose
@@ -90,8 +91,8 @@ impl TurnOverrides {
     pub(super) fn write_params(&self, params: &mut Value) {
         if let Some(tier) = self.speed_tier {
             params["serviceTier"] = json!(match tier {
-                vertebrae_harness_core::SpeedTier::Default => "default",
-                vertebrae_harness_core::SpeedTier::Fast => "priority",
+                vertebrae_core::session::SpeedTier::Default => "default",
+                vertebrae_core::session::SpeedTier::Fast => "priority",
             });
         }
         if let Some(model) = &self.model {
@@ -538,7 +539,7 @@ async fn wait_cleanup(
 
 #[cfg(test)]
 mod tests {
-    use vertebrae_harness_core::PermissionMode;
+    use vertebrae_core::session::PermissionMode;
 
     use super::*;
 

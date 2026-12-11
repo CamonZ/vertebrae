@@ -12,7 +12,7 @@ use std::{
 use tokio::sync::Mutex as AsyncMutex;
 use vertebrae_code_scoring::{pinned, Job, Outcome, Scores};
 use vertebrae_core::{
-    ArtifactLinkMetadata, ArtifactService, CreateArtifactInput, GetArtifactByLogicalNameInput,
+    ArtifactLinkMetadata, ArtifactStore, CreateArtifactInput, GetArtifactByLogicalNameInput,
     ServiceError, ServiceResult, UpdateArtifactInput,
 };
 use vertebrae_syntax::semantic::LineSpan;
@@ -238,7 +238,7 @@ fn task_lock(task: &str) -> Arc<AsyncMutex<()>> {
 }
 
 pub struct Store<'a> {
-    pub artifacts: &'a dyn ArtifactService,
+    pub artifacts: &'a dyn ArtifactStore,
     pub task: &'a str,
 }
 

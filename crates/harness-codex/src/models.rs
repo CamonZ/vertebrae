@@ -3,7 +3,7 @@ use std::{collections::BTreeSet, process::Stdio, sync::Arc};
 use async_trait::async_trait;
 use serde::Deserialize;
 use tokio::process::Command;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     ApprovalCategory, ControlRequestEnvelope, ControlResolution, ControlSink, HarnessCapabilities,
     HarnessError, ModelCapability, PermissionModeCapability, QuestionCapabilities, SpeedTier,
 };
@@ -478,7 +478,7 @@ mod tests {
     };
 
     use tempfile::tempdir;
-    use vertebrae_harness_core::HarnessRuntime;
+    use vertebrae_core::session::HarnessRuntime;
 
     use super::*;
 

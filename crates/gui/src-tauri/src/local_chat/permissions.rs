@@ -7,7 +7,7 @@ use std::io::{BufRead, Write};
 use std::sync::{Arc, Mutex};
 use tauri::Emitter;
 
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     ApprovalCategory, ControlDecision, ControlRequest, ControlRequestEnvelope, ControlResolution,
     HarnessError, QuestionAnswer, ResolutionSource,
 };
@@ -974,10 +974,10 @@ fn harness_permission_event(
         question_presentation: presentation
             .and_then(|value| value.question_presentation)
             .map(|kind| match kind {
-                vertebrae_harness_core::QuestionPresentation::Approval => {
+                vertebrae_core::session::QuestionPresentation::Approval => {
                     crate::events::QuestionPresentation::Approval
                 }
-                vertebrae_harness_core::QuestionPresentation::FixedChoice => {
+                vertebrae_core::session::QuestionPresentation::FixedChoice => {
                     crate::events::QuestionPresentation::FixedChoice
                 }
             }),

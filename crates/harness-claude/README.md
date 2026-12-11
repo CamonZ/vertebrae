@@ -1,7 +1,7 @@
 # Claude harness runtime
 
 `vertebrae-harness-claude` is the reusable Claude Code CLI adapter for
-`vertebrae-harness-core`. It owns provider-specific executable discovery,
+`vertebrae_core::session`. It owns provider-specific executable discovery,
 configuration translation, process lifetime, live stream-json decoding, and
 neutral `HarnessEventV1` production.
 

@@ -16,7 +16,7 @@ use fantoccini::Client;
 use tokio::io::AsyncWriteExt;
 use tokio::process::{Child, Command};
 use tokio::sync::Mutex;
-use vertebrae_sacrum_client::{GraphqlClient, SacrumDaemonService};
+use vertebrae_sacrum_client::GraphqlClient;
 
 #[derive(World)]
 #[world(init = Self::new)]
@@ -231,7 +231,7 @@ impl GuiWorld {
             .as_ref()
             .expect("graphql_client not initialized")
             .clone();
-        let bootstrap = vertebrae_sacrum_client::SacrumDaemonService::new(client)
+        let bootstrap = client
             .create_daemon(Some(&format!("gui-acceptance-{}", uuid::Uuid::new_v4())))
             .await
             .expect("create standalone daemon enrollment");
@@ -659,30 +659,20 @@ async fn main() {
                     // Clean up tasks created during the scenario
                     if let Some(client) = &world.graphql_client {
                         if let Some(daemon_id) = &world.daemon_id {
-                            let daemon_service = SacrumDaemonService::new(client.clone());
+                            let daemon_service = client.clone();
                             let _ = daemon_service.unregister_daemon(daemon_id).await;
                         }
 
-                        let task_service =
-                            vertebrae_sacrum_client::SacrumTaskService::new(client.clone());
+                        let task_service = client.clone();
                         for task_id in world.created_task_ids.iter().rev() {
-                            let _ = vertebrae_core::service::TaskService::delete_task(
-                                &task_service,
-                                crate::id(task_id),
-                                true,
-                            )
-                            .await;
+                            let _ = task_service.delete_task(crate::id(task_id), true).await;
                         }
 
                         // Clean up workflows created during the scenario
-                        let workflow_service =
-                            vertebrae_sacrum_client::SacrumWorkflowService::new(client.clone());
+                        let workflow_service = client.clone();
                         for workflow_id in world.created_workflow_ids.iter().rev() {
-                            let _ =
-                                vertebrae_core::workflow_service::WorkflowService::delete_workflow(
-                                    &workflow_service,
-                                    crate::id(workflow_id),
-                                )
+                            let _ = workflow_service
+                                .delete_workflow(crate::id(workflow_id))
                                 .await;
                         }
                     }

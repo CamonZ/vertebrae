@@ -11,7 +11,8 @@ pub use delete::TransitionDeleteCommand;
 pub use list::TransitionListCommand;
 
 use clap::Subcommand;
-use vertebrae_core::{ServiceError, WorkflowService};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Transition management commands
 #[derive(Debug, Subcommand)]
@@ -34,7 +35,7 @@ impl TransitionCommand {
     /// # Errors
     ///
     /// Returns `ServiceError` if the command execution fails.
-    pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         match self {
             TransitionCommand::Add(cmd) => cmd.execute(service).await,
             TransitionCommand::List(cmd) => cmd.execute(service).await,

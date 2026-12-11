@@ -1,6 +1,6 @@
 use chrono::Utc;
 use serde_json::{Map, Value};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     AgentMetadata, EventCorrelation, HarnessEventDraftV1, HarnessEventPayloadV1, ItemId,
     ProviderThreadRef, StreamId, ThreadId, ToolCallId, UpdateSemantics,
 };

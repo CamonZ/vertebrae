@@ -10,7 +10,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     HarnessError, PermissionMode, ProviderThreadRef, RequestConfig, SessionId, SpeedTier,
 };
 
@@ -92,7 +92,7 @@ impl ClaudePermissionMode {
 }
 
 /// Claude-only construction policy. Portable per-request values remain in
-/// `harness_core::RequestConfig`.
+/// `vertebrae_core::session::RequestConfig`.
 /// Resolves the canonical opaque root transcript locator after Claude reveals
 /// its conversation id. Surface crates own live-session locator resolution;
 /// the replay adapter owns durable transcript discovery and decoding.
@@ -654,7 +654,7 @@ mod tests {
     use std::fs::File;
 
     use tempfile::tempdir;
-    use vertebrae_harness_core::RequestConfig;
+    use vertebrae_core::session::RequestConfig;
 
     use super::{
         ClaudeLaunchMode, ClaudeProviderConfig, ClaudeProviderEndpoint, DEFAULT_CLAUDE_MODELS,
@@ -707,7 +707,7 @@ mod tests {
         let request = RequestConfig {
             read_only: true,
             personality: Some("Concise".into()),
-            speed_tier: Some(vertebrae_harness_core::SpeedTier::Fast),
+            speed_tier: Some(vertebrae_core::session::SpeedTier::Fast),
             ..RequestConfig::default()
         };
 

@@ -7,7 +7,8 @@ use clap::Args;
 use serde::Serialize;
 use std::path::Path;
 use vertebrae_core::CodeRef;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Add a code reference to a task
 #[derive(Debug, Args)]
@@ -183,7 +184,7 @@ impl RefCommand {
     /// - The task with the given ID does not exist
     /// - The file specification is invalid
     /// - Database operations fail
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<RefResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<RefResult, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
 
@@ -210,7 +211,6 @@ impl RefCommand {
 
         // Use service to append the ref (handles existence check, timestamp, and notification)
         services
-            .tasks()
             .append_ref(crate::commands::id(&id)?, &code_ref)
             .await?;
 

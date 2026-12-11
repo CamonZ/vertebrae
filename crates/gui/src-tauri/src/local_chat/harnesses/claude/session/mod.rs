@@ -13,14 +13,15 @@ use async_trait::async_trait;
 use tauri::Manager;
 use tokio::sync::RwLock;
 use tracing::Instrument;
+use vertebrae_core::session::{
+    CompletionStatus, EventSink, HarnessError, HarnessEventPayloadV1, HarnessEventV1,
+    ProviderResumeId, ProviderThreadRef, RequestConfig, SendTurnRequest, SessionCloseStatus,
+    SessionHandle, SessionId, SessionMode, SpeedTier, StartSessionRequest, StreamId, TurnId,
+    TurnInputProvenance, TurnSettings, UpdateSemantics,
+};
 use vertebrae_core::{AgentConfig, ProviderId};
 use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeOptions};
-use vertebrae_harness_core::{
-    interrupt_close_and_await, CompletionStatus, EventSink, HarnessError, HarnessEventPayloadV1,
-    HarnessEventV1, ProviderResumeId, ProviderThreadRef, RequestConfig, SendTurnRequest,
-    SessionCloseStatus, SessionHandle, SessionId, SessionMode, SpeedTier, StartSessionRequest,
-    StreamId, TurnId, TurnInputProvenance, TurnSettings, UpdateSemantics,
-};
+use vertebrae_harness_runtime::interrupt_close_and_await;
 
 use self::output_styles::{
     discover_claude_output_styles, resolve_requested_claude_output_style, OutputStyleCache,
@@ -125,7 +126,7 @@ impl ClaudeStartupCapabilities {
 struct ActiveSession {
     generation: u64,
     handle: Arc<dyn SessionHandle>,
-    active_turn: Arc<Mutex<Option<Arc<dyn vertebrae_harness_core::TurnHandle>>>>,
+    active_turn: Arc<Mutex<Option<Arc<dyn vertebrae_core::session::TurnHandle>>>>,
     turn_traces: TurnTraceRegistry,
     permission_bridge: crate::local_chat::permissions::PermissionBridge,
     provider: Option<Box<LocalChatProviderSelection>>,
@@ -1438,7 +1439,7 @@ fn claude_turn_settings(
 async fn send_turn(
     session_id: &str,
     handle: &Arc<dyn SessionHandle>,
-    active_turn: &Arc<Mutex<Option<Arc<dyn vertebrae_harness_core::TurnHandle>>>>,
+    active_turn: &Arc<Mutex<Option<Arc<dyn vertebrae_core::session::TurnHandle>>>>,
     turn_traces: &TurnTraceRegistry,
     content: String,
     settings: TurnSettings,

@@ -5,7 +5,8 @@ use tokio::{
     process::{Child, Command},
     sync::mpsc,
 };
-use vertebrae_harness_core::{HarnessError, ReapMode, reap_process_tree};
+use vertebrae_core::session::HarnessError;
+use vertebrae_harness_runtime::{ReapMode, reap_process_tree};
 
 use crate::ClaudeCommandSpec;
 

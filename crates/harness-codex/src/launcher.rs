@@ -12,7 +12,7 @@ use tokio::{
     process::Command,
     task::JoinHandle,
 };
-use vertebrae_harness_core::HarnessError;
+use vertebrae_core::session::HarnessError;
 
 use crate::{CodexProviderConfig, EndpointCache};
 

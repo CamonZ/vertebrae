@@ -3,11 +3,11 @@ use super::{AssociationEntity, AssociationSelection, AssociationWorktree};
 use async_trait::async_trait;
 use serde_json::{json, Value};
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
-use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeInstance};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     EventSink, HarnessError, HarnessEventV1, RequestConfig, RunId, StreamId,
     StructuredInferenceRequest,
 };
+use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeInstance};
 use vertebrae_sacrum_client::VertebraeConfigFile;
 
 /// A yes/no intent question with the boundary between its answers.

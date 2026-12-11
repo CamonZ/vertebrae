@@ -1,4 +1,4 @@
-#[path = "../../harness-core/tests/common/lifecycle.rs"]
+#[path = "../../core/tests/common/lifecycle.rs"]
 mod lifecycle;
 
 use std::{
@@ -11,14 +11,14 @@ use futures::{SinkExt, StreamExt};
 use serde_json::{Value, json};
 use tokio::net::TcpListener;
 use tokio_tungstenite::{accept_async, tungstenite::Message};
-use vertebrae_harness_codex::{
-    CodexAppServerEndpoint, CodexAppServerLauncher, CodexCustomModelProvider, CodexProviderConfig,
-    CodexRuntime, LaunchedCodexAppServer,
-};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlResolution, ControlSink, EventSink, HarnessError,
     HarnessEventPayloadV1, HarnessRuntime, PermissionMode, RunRequest, SendTurnRequest, SessionId,
     SessionMode, StartSessionRequest, StreamId, TurnId, TurnInputProvenance, TurnSettings,
+};
+use vertebrae_harness_codex::{
+    CodexAppServerEndpoint, CodexAppServerLauncher, CodexCustomModelProvider, CodexProviderConfig,
+    CodexRuntime, LaunchedCodexAppServer,
 };
 
 use lifecycle::{LifecycleProbeSink, assert_balanced_turn};
@@ -39,14 +39,14 @@ impl CodexAppServerLauncher for TestLauncher {
 
 #[derive(Default)]
 struct CapturingSink {
-    events: Mutex<Vec<vertebrae_harness_core::HarnessEventV1>>,
+    events: Mutex<Vec<vertebrae_core::session::HarnessEventV1>>,
 }
 
 #[async_trait]
 impl EventSink for CapturingSink {
     async fn emit(
         &self,
-        event: vertebrae_harness_core::HarnessEventV1,
+        event: vertebrae_core::session::HarnessEventV1,
     ) -> Result<(), HarnessError> {
         self.events.lock().unwrap().push(event);
         Ok(())
@@ -59,12 +59,12 @@ struct AutomaticControl;
 impl ControlSink for AutomaticControl {
     async fn request(
         &self,
-        request: vertebrae_harness_core::ControlRequestEnvelope,
+        request: vertebrae_core::session::ControlRequestEnvelope,
     ) -> Result<ControlResolution, HarnessError> {
         Ok(ControlResolution {
             request_id: request.request_id,
-            source: vertebrae_harness_core::ResolutionSource::Consumer,
-            decision: Some(vertebrae_harness_core::ControlDecision::AllowOnce),
+            source: vertebrae_core::session::ResolutionSource::Consumer,
+            decision: Some(vertebrae_core::session::ControlDecision::AllowOnce),
             message: None,
         })
     }
@@ -72,20 +72,20 @@ impl ControlSink for AutomaticControl {
 
 #[derive(Default)]
 struct CapturingControl {
-    requests: Mutex<Vec<vertebrae_harness_core::ControlRequestEnvelope>>,
+    requests: Mutex<Vec<vertebrae_core::session::ControlRequestEnvelope>>,
 }
 
 #[async_trait]
 impl ControlSink for CapturingControl {
     async fn request(
         &self,
-        request: vertebrae_harness_core::ControlRequestEnvelope,
+        request: vertebrae_core::session::ControlRequestEnvelope,
     ) -> Result<ControlResolution, HarnessError> {
         self.requests.lock().unwrap().push(request.clone());
         Ok(ControlResolution {
             request_id: request.request_id,
-            source: vertebrae_harness_core::ResolutionSource::Consumer,
-            decision: Some(vertebrae_harness_core::ControlDecision::AllowOnce),
+            source: vertebrae_core::session::ResolutionSource::Consumer,
+            decision: Some(vertebrae_core::session::ControlDecision::AllowOnce),
             message: None,
         })
     }
@@ -408,7 +408,7 @@ async fn lifecycle_server(
 async fn start_test_session(
     runtime: &CodexRuntime,
     sink: Arc<dyn EventSink>,
-) -> Arc<dyn vertebrae_harness_core::SessionHandle> {
+) -> Arc<dyn vertebrae_core::session::SessionHandle> {
     runtime
         .start_session(
             StartSessionRequest {
@@ -444,7 +444,7 @@ async fn persistent_session_emits_normalized_turn_and_human_input() {
         .await
         .unwrap();
     let turn = session
-        .send(vertebrae_harness_core::SendTurnRequest {
+        .send(vertebrae_core::session::SendTurnRequest {
             turn_id: "turn".into(),
             content: "hello".into(),
             output_schema: None,
@@ -466,7 +466,7 @@ async fn persistent_session_emits_normalized_turn_and_human_input() {
     .unwrap();
     let events = events.events.lock().unwrap().clone();
     assert!(events.iter().any(|event| matches!(&event.payload, HarnessEventPayloadV1::SessionStarted(started) if started.provider == "openai")));
-    assert!(events.iter().any(|event| matches!(&event.payload, HarnessEventPayloadV1::SessionTitle(title) if title.title == "Native Codex Title" && event.correlation.thread_id.as_ref() == Some(&vertebrae_harness_core::ThreadId::from("root-thread")))));
+    assert!(events.iter().any(|event| matches!(&event.payload, HarnessEventPayloadV1::SessionTitle(title) if title.title == "Native Codex Title" && event.correlation.thread_id.as_ref() == Some(&vertebrae_core::session::ThreadId::from("root-thread")))));
     assert!(events.iter().any(|event| matches!(&event.payload, HarnessEventPayloadV1::TurnInput(input) if input.content == "hello" && input.provenance == TurnInputProvenance::Human)));
     assert!(events.iter().any(
         |event| matches!(&event.payload, HarnessEventPayloadV1::Text(text) if text.text == "hello")
@@ -492,7 +492,7 @@ async fn persistent_session_emits_normalized_turn_and_human_input() {
     assert!(correlated_root_events.iter().all(|event| {
         event.correlation.turn_id.as_ref() == Some(&TurnId::from("turn"))
             && event.correlation.thread_id.as_ref()
-                == Some(&vertebrae_harness_core::ThreadId::from("root-thread"))
+                == Some(&vertebrae_core::session::ThreadId::from("root-thread"))
     }));
     assert!(
         !events
@@ -534,7 +534,7 @@ async fn persistent_session_emits_normalized_turn_and_human_input() {
     assert_eq!(root_control.turn_id.as_ref(), Some(&TurnId::from("turn")));
     assert_eq!(
         root_control.thread_id.as_ref(),
-        Some(&vertebrae_harness_core::ThreadId::from("root-thread"))
+        Some(&vertebrae_core::session::ThreadId::from("root-thread"))
     );
     assert_eq!(root_control.is_root, Some(true));
     let child_control = controls
@@ -547,7 +547,7 @@ async fn persistent_session_emits_normalized_turn_and_human_input() {
     );
     assert_eq!(
         child_control.thread_id.as_ref(),
-        Some(&vertebrae_harness_core::ThreadId::from("child-thread"))
+        Some(&vertebrae_core::session::ThreadId::from("child-thread"))
     );
     assert_eq!(child_control.is_root, Some(false));
     session.close().await.unwrap();
@@ -761,7 +761,7 @@ async fn resume_keeps_the_thread_and_sends_effort_per_turn() {
                 session_id: SessionId::new("execution-1"),
                 stream_id: StreamId::new("stream"),
                 mode: SessionMode::Resume("root-thread".into()),
-                config: vertebrae_harness_core::RequestConfig {
+                config: vertebrae_core::session::RequestConfig {
                     model: Some("gpt-test".into()),
                     reasoning_effort: Some("high".into()),
                     developer_instructions: Some("standing rules".into()),
@@ -809,7 +809,7 @@ async fn turn_settings_switch_model_effort_and_permissions_in_the_same_thread() 
                 session_id: SessionId::new("execution-1"),
                 stream_id: StreamId::new("stream"),
                 mode: SessionMode::Resume("root-thread".into()),
-                config: vertebrae_harness_core::RequestConfig {
+                config: vertebrae_core::session::RequestConfig {
                     model: Some("gpt-test".into()),
                     reasoning_effort: Some("high".into()),
                     ..Default::default()
@@ -860,7 +860,7 @@ async fn new_thread_sends_effort_only_with_thread_start() {
                 session_id: SessionId::new("execution-1"),
                 stream_id: StreamId::new("stream"),
                 mode: SessionMode::New,
-                config: vertebrae_harness_core::RequestConfig {
+                config: vertebrae_core::session::RequestConfig {
                     reasoning_effort: Some("high".into()),
                     ..Default::default()
                 },
@@ -897,7 +897,7 @@ async fn fork_reports_the_new_thread_and_sends_effort_per_turn() {
                 session_id: SessionId::new("execution-3"),
                 stream_id: StreamId::new("stream"),
                 mode: SessionMode::Fork("root-thread".into()),
-                config: vertebrae_harness_core::RequestConfig {
+                config: vertebrae_core::session::RequestConfig {
                     model: Some("gpt-test".into()),
                     reasoning_effort: Some("high".into()),
                     personality: Some("pragmatic".into()),
@@ -1140,7 +1140,7 @@ async fn explicit_session_close_preserves_terminal_before_outcome_ordering() {
     assert_eq!(outcome.error.as_deref(), Some("Codex turn interrupted"));
     assert_eq!(
         close.await.unwrap().unwrap().status,
-        vertebrae_harness_core::SessionCloseStatus::Closed
+        vertebrae_core::session::SessionCloseStatus::Closed
     );
     root_completion.notify_one();
     let _ = tokio::time::timeout(Duration::from_secs(2), server).await;
@@ -1317,7 +1317,7 @@ async fn child_terminal_does_not_settle_the_root_turn_handle() {
             && event.correlation.parent_tool_call_id.as_ref().is_some_and(|id| id.as_str() == "spawn-real")
     }), "code-mode child calls must retain the actual spawn ID");
     assert!(captured.iter().any(|event| {
-        matches!(&event.payload, HarnessEventPayloadV1::ToolOutput(output) if output.tool_call_id.as_str() == "wait-call" && output.status == vertebrae_harness_core::ToolStatus::Completed)
+        matches!(&event.payload, HarnessEventPayloadV1::ToolOutput(output) if output.tool_call_id.as_str() == "wait-call" && output.status == vertebrae_core::session::ToolStatus::Completed)
     }), "completed waits without output must settle their tool call");
 
     session.close().await.unwrap();
@@ -1399,7 +1399,7 @@ async fn structured_output_is_validated_before_terminal_settlement() {
 
 #[tokio::test]
 async fn manual_compaction_waits_for_terminal_and_handles_failures_and_close() {
-    use vertebrae_harness_core::CompactionState;
+    use vertebrae_core::session::CompactionState;
     for scenario in ["success", "reject", "error", "disconnect", "close"] {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("ws://{}", listener.local_addr().unwrap());
@@ -1537,10 +1537,10 @@ async fn rejected_turn_settings_do_not_become_the_defaults_for_later_turns() {
                 session_id: SessionId::new("settings-session"),
                 stream_id: StreamId::new("stream"),
                 mode: SessionMode::Resume("root-thread".into()),
-                config: vertebrae_harness_core::RequestConfig {
+                config: vertebrae_core::session::RequestConfig {
                     model: Some("original".into()),
                     reasoning_effort: Some("high".into()),
-                    speed_tier: Some(vertebrae_harness_core::SpeedTier::Default),
+                    speed_tier: Some(vertebrae_core::session::SpeedTier::Default),
                     ..Default::default()
                 },
             },
@@ -1553,7 +1553,7 @@ async fn rejected_turn_settings_do_not_become_the_defaults_for_later_turns() {
         model: Some("replacement".into()),
         reasoning_effort: Some("low".into()),
         permission_mode: Some(PermissionMode::BypassPermissions),
-        speed_tier: Some(vertebrae_harness_core::SpeedTier::Fast),
+        speed_tier: Some(vertebrae_core::session::SpeedTier::Fast),
     };
     for (id, settings, failed) in [
         ("rejected", selection.clone(), true),
@@ -1666,7 +1666,7 @@ async fn model_discovery_collects_later_pages_before_excluding_hidden_models() {
     assert!(
         later
             .supported_speed_tiers
-            .contains(&vertebrae_harness_core::SpeedTier::Fast)
+            .contains(&vertebrae_core::session::SpeedTier::Fast)
     );
     assert!(later.reasoning_efforts.contains("high"));
     server.await.unwrap();
@@ -1674,7 +1674,7 @@ async fn model_discovery_collects_later_pages_before_excluding_hidden_models() {
 
 #[tokio::test]
 async fn resumed_provider_tier_is_requested_metadata_and_is_retained_for_turns() {
-    use vertebrae_harness_core::SpeedTier;
+    use vertebrae_core::session::SpeedTier;
     for (wire, selected, expected) in [
         (Some("priority"), None, Some(SpeedTier::Fast)),
         (Some("default"), None, Some(SpeedTier::Default)),
@@ -1694,7 +1694,7 @@ async fn resumed_provider_tier_is_requested_metadata_and_is_retained_for_turns()
                     session_id: SessionId::new("tier-session"),
                     stream_id: StreamId::new("tier-stream"),
                     mode: SessionMode::Resume("root-thread".into()),
-                    config: vertebrae_harness_core::RequestConfig {
+                    config: vertebrae_core::session::RequestConfig {
                         speed_tier: selected,
                         ..Default::default()
                     },

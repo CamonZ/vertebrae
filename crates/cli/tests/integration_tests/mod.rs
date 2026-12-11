@@ -1,7 +1,5 @@
 //! End-to-end integration tests for the Vertebrae CLI
 //!
-//! Integration tests using mock implementations of service traits, providing
-//! basic coverage without requiring a live Sacrum backend.
 
 mod add_tests;
 mod artifact_tests;
@@ -10,7 +8,7 @@ mod check_item_tests;
 mod criterion_ref_tests;
 mod delete_tests;
 mod flow_validate_tests;
-mod mock;
+use vertebrae_sacrum_client::test_support as mock;
 mod ready_tests;
 mod refs_tests;
 mod resolve_ids_tests;

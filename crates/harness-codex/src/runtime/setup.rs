@@ -7,12 +7,13 @@ use std::{
 use chrono::Utc;
 use serde_json::{Value, json};
 use tokio::sync::{Mutex as AsyncMutex, watch};
-use vertebrae_harness_core::{
-    ControlSink, DiagnosticEvent, EventCorrelation, EventSequencer, EventSink, HarnessError,
-    HarnessEventDraftV1, HarnessEventPayloadV1, ProviderResumeId, ProviderThreadRef,
-    SequencedEventSink, SessionCloseStatus, SessionId, SessionMode, SessionStarted, SpeedTier,
-    StreamId, ThreadDeclared, ThreadId, ThreadKind, UpdateSemantics,
+use vertebrae_core::session::{
+    ControlSink, DiagnosticEvent, EventCorrelation, EventSink, HarnessError, HarnessEventDraftV1,
+    HarnessEventPayloadV1, ProviderResumeId, ProviderThreadRef, SessionCloseStatus, SessionId,
+    SessionMode, SessionStarted, SpeedTier, StreamId, ThreadDeclared, ThreadId, ThreadKind,
+    UpdateSemantics,
 };
+use vertebrae_harness_runtime::{EventSequencer, SequencedEventSink};
 
 use super::connection::{CodexConnection, is_draining, is_missing_thread};
 use super::session::{SessionState, TurnOverrides};
@@ -32,7 +33,7 @@ use crate::{
 pub(crate) async fn setup_session(
     config: Arc<CodexProviderConfig>,
     stream_id: StreamId,
-    request_config: vertebrae_harness_core::RequestConfig,
+    request_config: vertebrae_core::session::RequestConfig,
     mode: SessionMode,
     event_sink: Arc<dyn EventSink>,
     control_sink: Arc<dyn ControlSink>,
@@ -196,7 +197,7 @@ pub(crate) async fn setup_session(
 
 fn add_developer_instructions(
     params: &mut Value,
-    request_config: &vertebrae_harness_core::RequestConfig,
+    request_config: &vertebrae_core::session::RequestConfig,
 ) {
     if let Some(instructions) = request_config
         .developer_instructions
@@ -223,7 +224,7 @@ fn add_service_tier(params: &mut Value, speed_tier: Option<SpeedTier>) {
 /// per-thread configuration.
 fn thread_params(
     config: &CodexProviderConfig,
-    request_config: &vertebrae_harness_core::RequestConfig,
+    request_config: &vertebrae_core::session::RequestConfig,
 ) -> Value {
     let mut params = json!({});
     if let Some(cwd) = &request_config.working_directory {
@@ -285,7 +286,7 @@ fn fork_params(thread_params: &Value, source_id: &str) -> Value {
 /// None of these may be applied to the daemon process itself.
 fn thread_config(
     config: &CodexProviderConfig,
-    request_config: &vertebrae_harness_core::RequestConfig,
+    request_config: &vertebrae_core::session::RequestConfig,
 ) -> Option<Value> {
     let mut table = serde_json::Map::new();
     if request_config.read_only {
@@ -349,7 +350,7 @@ fn thread_config(
 /// the same names are withheld from the explicit set.
 fn tool_environment(
     config: &CodexProviderConfig,
-    request_config: &vertebrae_harness_core::RequestConfig,
+    request_config: &vertebrae_core::session::RequestConfig,
 ) -> BTreeMap<String, String> {
     let mut environment = config.environment.clone();
     if let Some(provider) = &config.custom_model_provider {
@@ -527,14 +528,14 @@ mod tests {
         add_developer_instructions, add_service_tier, resume_params, thread_config, thread_params,
     };
     use crate::{CodexCustomModelProvider, CodexProviderConfig};
-    use vertebrae_harness_core::{OutputVerbosity, SpeedTier};
+    use vertebrae_core::session::{OutputVerbosity, SpeedTier};
 
     #[test]
     fn maps_additive_instructions_to_codex_developer_layer() {
         let mut params = json!({"serviceName": "vertebrae"});
         add_developer_instructions(
             &mut params,
-            &vertebrae_harness_core::RequestConfig {
+            &vertebrae_core::session::RequestConfig {
                 verbosity: None,
                 developer_instructions: Some("reference contract".into()),
                 ..Default::default()
@@ -548,7 +549,7 @@ mod tests {
         let mut config = CodexProviderConfig::default();
         config.permission.restrict_to_read_only();
 
-        let request = vertebrae_harness_core::RequestConfig {
+        let request = vertebrae_core::session::RequestConfig {
             read_only: true,
             ..Default::default()
         };
@@ -598,7 +599,7 @@ mod tests {
         // A turn can never escalate the read-only thread.
         let turn = config
             .permission
-            .turn_override(&vertebrae_harness_core::PermissionMode::BypassPermissions);
+            .turn_override(&vertebrae_core::session::PermissionMode::BypassPermissions);
         assert_eq!(turn.sandbox_policy, Some(json!({"type": "readOnly"})));
         assert_eq!(turn.approval_policy.as_deref(), Some("never"));
     }
@@ -629,7 +630,7 @@ mod tests {
                 search_path: None,
                 ..Default::default()
             },
-            &vertebrae_harness_core::RequestConfig {
+            &vertebrae_core::session::RequestConfig {
                 verbosity: Some(OutputVerbosity::Medium),
                 ..Default::default()
             },
@@ -651,7 +652,7 @@ mod tests {
             }),
             ..Default::default()
         };
-        let request = vertebrae_harness_core::RequestConfig {
+        let request = vertebrae_core::session::RequestConfig {
             environment: [("PATH".to_string(), "/usr/bin:/bin".to_string())].into(),
             ..Default::default()
         };
@@ -699,7 +700,7 @@ mod tests {
         };
 
         let thread_config =
-            thread_config(&config, &vertebrae_harness_core::RequestConfig::default())
+            thread_config(&config, &vertebrae_core::session::RequestConfig::default())
                 .expect("thread config");
 
         assert_eq!(
@@ -715,7 +716,7 @@ mod tests {
             ..Default::default()
         };
         assert!(
-            thread_config(&config, &vertebrae_harness_core::RequestConfig::default()).is_none()
+            thread_config(&config, &vertebrae_core::session::RequestConfig::default()).is_none()
         );
     }
 }

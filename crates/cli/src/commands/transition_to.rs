@@ -5,7 +5,8 @@
 
 use clap::Args;
 use serde::Serialize;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Transition a task to a specific workflow step
 ///
@@ -101,14 +102,14 @@ impl TransitionToCommand {
     )]
     pub async fn execute(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<TransitionToResult, ServiceError> {
         let id = self.id.to_lowercase();
         let target_input = self.target.clone();
 
         // Get the task
         let task_id = crate::commands::id(&id)?;
-        let task = services.tasks().get_task(task_id).await?;
+        let task = services.get_task(task_id).await?;
 
         // Get current workflow info
         let from_workflow = task.workflow_id;
@@ -132,7 +133,6 @@ impl TransitionToCommand {
                 .await?
             };
             services
-                .steps()
                 .get_step(crate::commands::id(&target_step_id)?)
                 .await?
                 .ok_or_else(|| {
@@ -151,13 +151,13 @@ impl TransitionToCommand {
                 ))
             })?;
 
-            let steps = services.steps().list_steps_for_workflow(*wf_id).await?;
+            let steps = services.list_steps_for_workflow(*wf_id).await?;
 
             match steps.iter().find(|s| s.name == target_input) {
                 Some(step) => step.clone(),
                 None => {
                     // Check if the name exists in another workflow
-                    let all_steps = services.steps().list_all_steps().await?;
+                    let all_steps = services.list_all_steps().await?;
                     if let Some(other) = all_steps.iter().find(|s| s.name == target_input) {
                         return Err(ServiceError::InvalidInput(format!(
                             "Target step belongs to workflow '{}' but task is in workflow '{}'. \
@@ -198,16 +198,12 @@ impl TransitionToCommand {
         if !self.skip_validation
             && let Some(current_step_id) = &from_step
         {
-            let current_step = services
-                .steps()
-                .get_step(*current_step_id)
-                .await?
-                .ok_or_else(|| {
-                    ServiceError::InvalidInput(format!(
-                        "Task's current step '{}' not found (invariant violation)",
-                        current_step_id
-                    ))
-                })?;
+            let current_step = services.get_step(*current_step_id).await?.ok_or_else(|| {
+                ServiceError::InvalidInput(format!(
+                    "Task's current step '{}' not found (invariant violation)",
+                    current_step_id
+                ))
+            })?;
 
             let is_valid_transition = current_step
                 .transitions_to
@@ -218,10 +214,7 @@ impl TransitionToCommand {
 
             if !is_valid_transition && !is_same_step {
                 // Get valid transition names for the error message
-                let steps = services
-                    .steps()
-                    .list_steps_for_workflow(target_workflow_id)
-                    .await?;
+                let steps = services.list_steps_for_workflow(target_workflow_id).await?;
                 let valid_transitions: Vec<String> = current_step
                     .transitions_to
                     .iter()
@@ -253,29 +246,20 @@ impl TransitionToCommand {
         let is_same_step = from_step.as_ref() == Some(&target_step_id);
         if !is_same_step {
             if self.skip_validation {
-                services
-                    .tasks()
-                    .advance_to_step(task_id, target_step_id)
-                    .await?;
+                services.advance_to_step(task_id, target_step_id).await?;
             } else {
-                services
-                    .tasks()
-                    .set_current_step(task_id, target_step_id)
-                    .await?;
+                services.set_current_step(task_id, target_step_id).await?;
             }
         }
 
         // Resolve names for display
         let target_step_name = Some(target_step.name.clone());
-        let workflow = services
-            .workflows()
-            .get_workflow(target_workflow_id)
-            .await?;
+        let workflow = services.get_workflow(target_workflow_id).await?;
         let target_workflow_name = workflow.name;
 
         let from_workflow_name = from_workflow.as_ref().map(|_| target_workflow_name.clone());
         let from_step_name = if let Some(step_id) = &from_step {
-            services.steps().get_step(*step_id).await?.map(|s| s.name)
+            services.get_step(*step_id).await?.map(|s| s.name)
         } else {
             None
         };

@@ -16,9 +16,7 @@ pub async fn list_workflows(
     log::info!("list_workflows called");
     let service = state.read_services(scope.as_ref()).await?;
 
-    let workflow_service = service.workflows();
-
-    match workflow_service.list_workflows_full().await {
+    match service.list_workflows_full().await {
         Ok(workflows_full) => {
             log::info!("list_workflows returned {} workflows", workflows_full.len());
             Ok(workflows_full)
@@ -44,9 +42,7 @@ pub async fn get_workflow(
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
 
-    let workflow_service = service.workflows();
-
-    let workflow = workflow_service
+    let workflow = service
         .get_workflow(crate::commands::parse_id(&id)?)
         .await?;
 
@@ -66,12 +62,8 @@ pub async fn list_workflow_transitions(
     log::info!("list_workflow_transitions called");
     let service = state.read_services(scope.as_ref()).await?;
 
-    let workflow_service = service.workflows();
-
     // Get all transitions and workflow names from one workflow list response.
-    let (transitions, workflow_names) = workflow_service
-        .list_workflow_transitions_with_names(None)
-        .await?;
+    let (transitions, workflow_names) = service.list_workflow_transitions_with_names(None).await?;
 
     // Convert to GUI type with workflow names
     let result: Vec<crate::types::WorkflowTransitionDetails> = transitions
@@ -123,7 +115,6 @@ pub async fn create_workflow_transition(
     let service = state.read_services(Some(&scope)).await?;
 
     service
-        .workflows()
         .create_workflow_transition(
             crate::commands::parse_id(&from_workflow_id)?,
             crate::commands::parse_id(&to_workflow_id)?,
@@ -151,7 +142,6 @@ pub async fn delete_workflow_transition(
     let service = state.read_services(Some(&scope)).await?;
 
     service
-        .workflows()
         .delete_workflow_transition(
             crate::commands::parse_id(&from_workflow_id)?,
             crate::commands::parse_id(&to_workflow_id)?,
@@ -195,7 +185,6 @@ pub async fn update_workflow(
 
     let core_options: vertebrae_core::UpdateWorkflowOptions = options.into();
     service
-        .workflows()
         .update_workflow(crate::commands::parse_id(&workflow_id)?, core_options)
         .await?;
 
@@ -215,8 +204,7 @@ pub async fn get_workflow_with_tasks(
     let service = state.read_services(scope.as_ref()).await?;
 
     let bundle = service
-        .workflows()
-        .get_workflow_with_tasks(service.tasks(), crate::commands::parse_id(&id)?)
+        .get_workflow_with_tasks(crate::commands::parse_id(&id)?)
         .await?;
     Ok(WorkflowWithTasks {
         workflow: bundle.workflow,
@@ -246,11 +234,9 @@ pub async fn get_workflow_with_task_details(
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
 
-    let workflow_service = service.workflows();
-
     // Get the workflow
     let wf_start = std::time::Instant::now();
-    let workflow = workflow_service
+    let workflow = service
         .get_workflow(crate::commands::parse_id(&id)?)
         .await?;
     log::info!(
@@ -266,7 +252,7 @@ pub async fn get_workflow_with_task_details(
     // Query tasks with filter for the workflow
     let query_start = std::time::Instant::now();
     let filter = vertebrae_core::TaskFilter::new().with_workflow_id(workflow_id);
-    let tasks = service.tasks().list_tasks(&filter).await?;
+    let tasks = service.list_tasks(&filter).await?;
     log::info!(
         "[get_workflow_with_task_details] Fetched {} tasks in {}ms",
         tasks.len(),
@@ -301,8 +287,7 @@ pub async fn get_pipeline_summary(
     let start_time = std::time::Instant::now();
 
     let client = state.read_client(Some(&scope)).await?;
-    let service = vertebrae_sacrum_client::SacrumWorkflowService::new(client.as_ref().clone());
-    let workflows = service.get_pipeline_summary().await?;
+    let workflows = client.get_pipeline_summary().await?;
 
     let summary = crate::types::PipelineSummary {
         workflows: workflows
@@ -372,18 +357,17 @@ mod tests {
         {
             let guard = state.services.read().await;
             let svc = guard.as_ref().unwrap();
-            svc.workflows()
-                .create_workflow(vertebrae_core::CreateWorkflowOptions {
-                    name: "Test WF".to_string(),
-                    description: None,
-                    steps: vec![],
-                    order: 0,
-                    is_default: false,
-                    kanban_column: None,
-                    factory_name: None,
-                })
-                .await
-                .unwrap();
+            svc.create_workflow(vertebrae_core::CreateWorkflowOptions {
+                name: "Test WF".to_string(),
+                description: None,
+                steps: vec![],
+                order: 0,
+                is_default: false,
+                kanban_column: None,
+                factory_name: None,
+            })
+            .await
+            .unwrap();
         }
 
         let task_id = create_task(
@@ -420,7 +404,6 @@ mod tests {
             let guard = state.services.read().await;
             let svc = guard.as_ref().unwrap();
             let wf_id = svc
-                .workflows()
                 .create_workflow(vertebrae_core::CreateWorkflowOptions {
                     name: "WF".to_string(),
                     description: None,
@@ -433,7 +416,6 @@ mod tests {
                 .await
                 .unwrap();
             let other_wf_id = svc
-                .workflows()
                 .create_workflow(vertebrae_core::CreateWorkflowOptions {
                     name: "Other WF".to_string(),
                     description: None,
@@ -507,18 +489,17 @@ mod tests {
         let wf_id = {
             let guard = state.services.read().await;
             let svc = guard.as_ref().unwrap();
-            svc.workflows()
-                .create_workflow(vertebrae_core::CreateWorkflowOptions {
-                    name: "Detail WF".to_string(),
-                    description: None,
-                    steps: vec![],
-                    order: 0,
-                    is_default: false,
-                    kanban_column: None,
-                    factory_name: None,
-                })
-                .await
-                .unwrap()
+            svc.create_workflow(vertebrae_core::CreateWorkflowOptions {
+                name: "Detail WF".to_string(),
+                description: None,
+                steps: vec![],
+                order: 0,
+                is_default: false,
+                kanban_column: None,
+                factory_name: None,
+            })
+            .await
+            .unwrap()
         };
 
         let result = get_workflow_with_task_details(state, wf_id.to_string())
@@ -540,18 +521,17 @@ mod tests {
         {
             let guard = state.services.read().await;
             let svc = guard.as_ref().unwrap();
-            svc.workflows()
-                .create_workflow(vertebrae_core::CreateWorkflowOptions {
-                    name: "Full Details WF".to_string(),
-                    description: Some("A detailed workflow".to_string()),
-                    steps: vec![],
-                    order: 0,
-                    is_default: false,
-                    kanban_column: None,
-                    factory_name: None,
-                })
-                .await
-                .unwrap();
+            svc.create_workflow(vertebrae_core::CreateWorkflowOptions {
+                name: "Full Details WF".to_string(),
+                description: Some("A detailed workflow".to_string()),
+                steps: vec![],
+                order: 0,
+                is_default: false,
+                kanban_column: None,
+                factory_name: None,
+            })
+            .await
+            .unwrap();
         }
 
         let workflows = list_workflows(state, None).await.unwrap();
@@ -571,30 +551,28 @@ mod tests {
         {
             let guard = state.services.read().await;
             let svc = guard.as_ref().unwrap();
-            svc.workflows()
-                .create_workflow(vertebrae_core::CreateWorkflowOptions {
-                    name: "WF One".to_string(),
-                    description: None,
-                    steps: vec![],
-                    order: 0,
-                    is_default: false,
-                    kanban_column: None,
-                    factory_name: None,
-                })
-                .await
-                .unwrap();
-            svc.workflows()
-                .create_workflow(vertebrae_core::CreateWorkflowOptions {
-                    name: "WF Two".to_string(),
-                    description: Some("Second workflow".to_string()),
-                    steps: vec![],
-                    order: 1,
-                    is_default: false,
-                    kanban_column: None,
-                    factory_name: None,
-                })
-                .await
-                .unwrap();
+            svc.create_workflow(vertebrae_core::CreateWorkflowOptions {
+                name: "WF One".to_string(),
+                description: None,
+                steps: vec![],
+                order: 0,
+                is_default: false,
+                kanban_column: None,
+                factory_name: None,
+            })
+            .await
+            .unwrap();
+            svc.create_workflow(vertebrae_core::CreateWorkflowOptions {
+                name: "WF Two".to_string(),
+                description: Some("Second workflow".to_string()),
+                steps: vec![],
+                order: 1,
+                is_default: false,
+                kanban_column: None,
+                factory_name: None,
+            })
+            .await
+            .unwrap();
         }
 
         let workflows = list_workflows(state, None).await.unwrap();
@@ -610,7 +588,7 @@ mod tests {
     // The command path requires a real Sacrum GraphQL client (it bypasses the
     // mock service trait by design — the resolver is what enforces the SQL
     // query budget). The error path is exercised here; success-path coverage
-    // lives in the SacrumWorkflowService wiremock tests.
+    // lives in the workflow wiremock tests.
     // ========================================================================
 
     #[tokio::test]

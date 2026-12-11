@@ -1,5 +1,5 @@
 use super::*;
-use vertebrae_harness_core::{PermissionMode, SpeedTier, TurnSettings};
+use vertebrae_core::session::{PermissionMode, SpeedTier, TurnSettings};
 
 #[derive(Debug)]
 struct Step {

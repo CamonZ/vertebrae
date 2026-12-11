@@ -1,11 +1,12 @@
 use std::{collections::HashMap, sync::Arc, time::Duration};
 
 use tokio::sync::mpsc;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     ControlDecision, ControlRequestEnvelope, ControlRequestId, ControlResolution, ControlSink,
     EventCorrelation, HarnessError, HarnessEventDraftV1, HarnessEventPayloadV1, ResolutionSource,
-    SequencedEventSink, StreamId,
+    StreamId,
 };
+use vertebrae_harness_runtime::SequencedEventSink;
 
 use crate::ClaudeStreamDecoder;
 
@@ -53,7 +54,7 @@ pub(super) async fn dispatch_provider_draft(
     provider_input: Option<serde_json::Value>,
 ) -> Result<(), HarnessError> {
     let control = match &draft.payload {
-        HarnessEventPayloadV1::ControlRequested(control) => Some(control.clone()),
+        HarnessEventPayloadV1::ControlRequested(control) => Some(control.as_ref().clone()),
         _ => None,
     };
     let provider_cancel = match &draft.payload {
@@ -78,7 +79,7 @@ pub(super) async fn dispatch_provider_draft(
             .await?;
         } else {
             sink.emit(HarnessEventDraftV1 {
-                payload: HarnessEventPayloadV1::Warning(vertebrae_harness_core::DiagnosticEvent {
+                payload: HarnessEventPayloadV1::Warning(vertebrae_core::session::DiagnosticEvent {
                     message: format!(
                         "Claude cancelled unknown or already-resolved control request {request_id}"
                     ),
@@ -206,7 +207,7 @@ pub(super) fn encode_control_response(
     let original_input = provider_input
         .cloned()
         .unwrap_or_else(|| match &request.request {
-            vertebrae_harness_core::ControlRequest::Approval(approval) => approval
+            vertebrae_core::session::ControlRequest::Approval(approval) => approval
                 .details
                 .as_ref()
                 .and_then(|details| details.get("input"))
@@ -225,7 +226,7 @@ pub(super) fn encode_control_response(
         }),
         Some(ControlDecision::QuestionsAnswered(answers)) => {
             let questions = match &request.request {
-                vertebrae_harness_core::ControlRequest::UserQuestion { questions } => questions,
+                vertebrae_core::session::ControlRequest::UserQuestion { questions } => questions,
                 _ => {
                     return Err(
                         "Claude question answers were supplied for a non-question control".into(),

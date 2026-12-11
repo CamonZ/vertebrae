@@ -2,14 +2,15 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use tokio::sync::{Mutex, OnceCell, RwLock};
+use vertebrae_core::session::{
+    EventSink, HarnessError, SendTurnRequest, SessionHandle, SessionId, SessionMode, SpeedTier,
+    StartSessionRequest, StreamId, TurnHandle, TurnId, TurnSettings,
+};
 use vertebrae_core::{AgentConfig, ProviderId};
 use vertebrae_harness::{
     CodexEndpointCache, HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeOptions,
 };
-use vertebrae_harness_core::{
-    interrupt_close_and_await, EventSink, HarnessError, SendTurnRequest, SessionHandle, SessionId,
-    SessionMode, SpeedTier, StartSessionRequest, StreamId, TurnHandle, TurnId, TurnSettings,
-};
+use vertebrae_harness_runtime::interrupt_close_and_await;
 
 use crate::helpers::build_augmented_path_from;
 use crate::local_chat::binaries::ProviderBinaries;
@@ -210,7 +211,7 @@ impl LocalChatHarness for CodexLocalChatHarness {
             .with_recording(runtime.recording()),
         );
         let event_sink: Arc<dyn EventSink> = adapter.clone();
-        let control_sink: Arc<dyn vertebrae_harness_core::ControlSink> = Arc::new(
+        let control_sink: Arc<dyn vertebrae_core::session::ControlSink> = Arc::new(
             LocalChatControlSink::new(backend_session_id.clone(), runtime.clone()),
         );
         let binary = self.binaries.codex().await.map_err(|error| {
@@ -601,7 +602,7 @@ fn codex_start_request(
             .provider_resume_id
             .clone()
             .map_or(SessionMode::New, |id| SessionMode::Resume(id.into())),
-        config: vertebrae_harness_core::RequestConfig {
+        config: vertebrae_core::session::RequestConfig {
             verbosity: None,
             working_directory: input.working_dir.as_ref().map(PathBuf::from),
             model,

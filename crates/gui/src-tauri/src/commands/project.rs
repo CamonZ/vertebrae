@@ -302,35 +302,24 @@ async fn get_or_create_project(
     slug: &str,
     capabilities: InstalledHarnessCapabilities,
 ) -> Result<(vertebrae_sacrum_client::ProjectResponse, bool), CommandError> {
-    let projects = client
-        .execute::<Vec<vertebrae_sacrum_client::ProjectResponse>>(
-            vertebrae_sacrum_client::queries::projects::LIST_PROJECTS,
-            json!({}),
-            "projects",
-        )
+    let existing = client
+        .project_by_slug(slug)
         .await
-        .map_err(|e| CommandError {
-            message: format!("Failed to list projects from backend: {}", e),
+        .map_err(|error| CommandError {
+            message: format!("Failed to list projects from backend: {error}"),
         })?;
-
-    if let Some(project) = projects.iter().find(|p| p.slug == slug) {
-        return Ok((project.clone(), false));
+    if let Some(project) = existing {
+        return Ok((project, false));
     }
 
+    let request = vertebrae_sacrum_client::CreateProjectRequest {
+        name: name.to_owned(),
+        slug: slug.to_owned(),
+        codex_installed: capabilities.codex_installed,
+        claude_installed: capabilities.claude_installed,
+    };
     let project = client
-        .execute::<vertebrae_sacrum_client::ProjectResponse>(
-            vertebrae_sacrum_client::queries::projects::CREATE_PROJECT,
-            serde_json::to_value(vertebrae_sacrum_client::CreateProjectRequest {
-                name: name.to_string(),
-                slug: slug.to_string(),
-                codex_installed: capabilities.codex_installed,
-                claude_installed: capabilities.claude_installed,
-            })
-            .map_err(|error| CommandError {
-                message: format!("Failed to encode project creation request: {error}"),
-            })?,
-            "createProject",
-        )
+        .create_project(request)
         .await
         .map_err(|e| CommandError {
             message: format!("Failed to create project in backend: {}", e),
@@ -537,9 +526,7 @@ pub async fn set_current_project(
         match client {
             Some(client) => {
                 let client_arc = std::sync::Arc::new(client);
-                *service_lock = slug
-                    .as_ref()
-                    .map(|_| vertebrae_sacrum_client::from_sacrum(client_arc.clone()));
+                *service_lock = slug.as_ref().map(|_| client_arc.clone());
                 *client_lock = Some(client_arc);
             }
             None => {

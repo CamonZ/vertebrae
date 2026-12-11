@@ -1,25 +1,19 @@
-//! WorkflowService implementation for Sacrum GraphQL API
-//!
-//! Implements the WorkflowService trait by making GraphQL calls to the Sacrum API.
-//! Uses the GraphqlClient with query strings from crate::queries::workflows.
-
-use async_trait::async_trait;
 use serde_json::json;
 use std::collections::HashMap;
 use vertebrae_core::StepHarness;
 use vertebrae_core::WorkflowSummary;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::models::{StepType, Workflow, WorkflowTransition};
-use vertebrae_core::service::TaskService;
+
 use vertebrae_core::workflow_service::{
-    AssignResult, CreateWorkflowOptions, UpdateWorkflowOptions, WorkflowBundleImportInput,
-    WorkflowBundleImportResult, WorkflowInfo, WorkflowService, WorkflowTasksBundle,
+    AssignResult, CreateWorkflowOptions, UpdateWorkflowOptions, WorkflowInfo, WorkflowTasksBundle,
 };
 
 use serde::Deserialize;
 use vertebrae_core::models::Task;
 
 use crate::client::{GraphqlClient, IdOnly, with_fragments};
+use crate::hydration::{WorkflowIndex, WorkflowWithStepSummaries};
 use crate::queries::pipeline::PIPELINE_SUMMARY;
 use crate::queries::steps::{CREATE_STEP, STEP_FIELDS, SYNC_STEP_TRANSITIONS};
 use crate::queries::tasks::{self, ASSIGN_WORKFLOW, UNASSIGN_WORKFLOW};
@@ -28,7 +22,7 @@ use crate::queries::workflows::{
     GET_WORKFLOW, GET_WORKFLOW_WITH_TASKS, LIST_WORKFLOWS, RESOLVE_WORKFLOW_SHORT_ID,
     UPDATE_WORKFLOW, WORKFLOW_FIELDS,
 };
-use crate::task_service::SacrumTaskService;
+
 use vertebrae_core::{StepId, TaskId, WorkflowId};
 
 mod export;
@@ -45,48 +39,6 @@ pub use pipeline::{
     PipelineStepCountsResponse, PipelineStepResponse, PipelineStepTransitionResponse,
     PipelineTaskCountsResponse, PipelineWorkflowResponse, PipelineWorkflowTransitionResponse,
 };
-
-/// The step selection of `WorkflowFields`: enough to name and order steps
-/// without decoding their configs.
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct StepSummary {
-    pub(crate) id: StepId,
-    pub(crate) name: String,
-    #[serde(default)]
-    pub(crate) step_type: Option<String>,
-    #[serde(default)]
-    pub(crate) step_order: i32,
-}
-
-/// A `WorkflowFields` payload: the core workflow plus its step summaries.
-#[derive(Debug, Clone, Deserialize)]
-pub(crate) struct WorkflowWithStepSummaries {
-    #[serde(flatten)]
-    pub(crate) workflow: Workflow,
-    #[serde(default)]
-    pub(crate) workflow_steps: Vec<StepSummary>,
-}
-
-impl WorkflowWithStepSummaries {
-    pub(crate) fn id(&self) -> ServiceResult<WorkflowId> {
-        self.workflow.id.ok_or_else(|| {
-            ServiceError::validation_failed(format!(
-                "Workflow payload {:?} has no id",
-                self.workflow.name
-            ))
-        })
-    }
-
-    fn summary(&self) -> ServiceResult<WorkflowSummary> {
-        Ok(WorkflowSummary {
-            id: self.id()?,
-            name: self.workflow.name.clone(),
-            description: self.workflow.description.clone(),
-            step_count: self.workflow_steps.len(),
-            is_default: self.workflow.is_default,
-        })
-    }
-}
 
 /// The roots of `GET_WORKFLOW_WITH_TASKS`.
 #[derive(Debug, Deserialize)]
@@ -107,17 +59,7 @@ struct AssignWorkflowResponse {
     current_step_id: Option<StepId>,
 }
 
-/// WorkflowService implementation for Sacrum GraphQL client
-pub struct SacrumWorkflowService {
-    client: GraphqlClient,
-}
-
-impl SacrumWorkflowService {
-    /// Create a new SacrumWorkflowService
-    pub fn new(client: GraphqlClient) -> Self {
-        Self { client }
-    }
-
+impl GraphqlClient {
     /// Fetch the entire pipeline summary in a single GraphQL round-trip.
     ///
     /// The resolver runs at most 4 SQL queries regardless of workflow / step /
@@ -130,9 +72,8 @@ impl SacrumWorkflowService {
     /// expected to refresh from authoritative WebSocket events unless Sacrum
     /// adds a dedicated aggregate-change payload.
     pub async fn get_pipeline_summary(&self) -> ServiceResult<Vec<PipelineWorkflowResponse>> {
-        let variables = json!({ "project_id": self.client.project_id() });
+        let variables = json!({ "project_id": self.project_id() });
         let workflows: Vec<PipelineWorkflowResponse> = self
-            .client
             .execute(PIPELINE_SUMMARY, variables, "pipeline_summary")
             .await?;
         Ok(workflows)
@@ -150,54 +91,30 @@ impl SacrumWorkflowService {
             .collect()
     }
 
-    async fn fetch_workflows(&self) -> ServiceResult<Vec<WorkflowWithStepSummaries>> {
+    pub(crate) async fn fetch_workflows(&self) -> ServiceResult<Vec<WorkflowWithStepSummaries>> {
         let query = with_fragments(LIST_WORKFLOWS, &[WORKFLOW_FIELDS]);
-        let variables = json!({ "project_id": self.client.project_id() });
-        Ok(self.client.execute(&query, variables, "workflows").await?)
+        let variables = json!({ "project_id": self.project_id() });
+        Ok(self.execute(&query, variables, "workflows").await?)
     }
 
     async fn fetch_workflow(&self, id: WorkflowId) -> ServiceResult<WorkflowWithStepSummaries> {
         let query = with_fragments(GET_WORKFLOW, &[WORKFLOW_FIELDS]);
         let variables = json!({ "id": id });
-        Ok(self.client.execute(&query, variables, "workflow").await?)
+        Ok(self.execute(&query, variables, "workflow").await?)
     }
-}
 
-#[async_trait]
-impl WorkflowService for SacrumWorkflowService {
-    async fn export_workflow_bundle(
+    pub async fn create_workflow(
         &self,
-        workflow_id: Option<WorkflowId>,
-    ) -> ServiceResult<vertebrae_core::WorkflowBundleManifest> {
-        SacrumWorkflowService::export_workflow_bundle(self, workflow_id).await
-    }
-
-    async fn export_workflow_bundle_for(
-        &self,
-        workflow_ids: &[WorkflowId],
-    ) -> ServiceResult<vertebrae_core::WorkflowBundleManifest> {
-        SacrumWorkflowService::export_workflow_bundle_for(self, workflow_ids).await
-    }
-
-    async fn import_workflow_bundle(
-        &self,
-        bundle: WorkflowBundleImportInput,
-    ) -> ServiceResult<WorkflowBundleImportResult> {
-        SacrumWorkflowService::import_workflow_bundle(self, bundle).await
-    }
-
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    async fn create_workflow(&self, options: CreateWorkflowOptions) -> ServiceResult<WorkflowId> {
+        options: CreateWorkflowOptions,
+    ) -> ServiceResult<WorkflowId> {
+        in_memory!(self, create_workflow(options));
         if options.name.trim().is_empty() {
             return Err(ServiceError::validation_failed("Name cannot be empty"));
         }
 
         let query = CREATE_WORKFLOW;
         let mut variables = json!({
-            "project_id": self.client.project_id(),
+            "project_id": self.project_id(),
             "name": options.name,
             "description": options.description,
             "display_order": options.order,
@@ -211,113 +128,95 @@ impl WorkflowService for SacrumWorkflowService {
             variables["factory_name"] = json!(factory_name);
         }
 
-        let response: IdOnly<WorkflowId> = self
-            .client
-            .execute(query, variables, "create_workflow")
+        let response: IdOnly<WorkflowId> =
+            self.execute(query, variables, "create_workflow").await?;
+
+        self.create_linear_steps(response.id, &options.steps)
             .await?;
-
-        let workflow_id = response.id;
-
-        // Create steps if any were provided
-        if !options.steps.is_empty() {
-            let step_query = with_fragments(CREATE_STEP, &[STEP_FIELDS]);
-            let mut created_step_ids: Vec<StepId> = Vec::new();
-
-            for (i, step) in options.steps.iter().enumerate() {
-                let config =
-                    serde_json::to_string(&json!({ "agent_config": { "model": step.model } }))
-                        .unwrap_or_default();
-                let step_variables = json!({
-                    "workflow_id": workflow_id,
-                    "name": step.name,
-                    "step_type": StepType::LlmInference.as_str(),
-                    "harness": StepHarness::Claude.as_str(),
-                    "config": config,
-                    "step_order": i as i32,
-                });
-
-                let resp: IdOnly<StepId> = self
-                    .client
-                    .execute(&step_query, step_variables, "create_workflow_step")
-                    .await?;
-                created_step_ids.push(resp.id);
-            }
-
-            // Set up linear transitions between consecutive steps
-            if created_step_ids.len() > 1 {
-                let sync_query = with_fragments(SYNC_STEP_TRANSITIONS, &[STEP_FIELDS]);
-                for i in 0..created_step_ids.len() - 1 {
-                    let from_id = &created_step_ids[i];
-                    let to_id = &created_step_ids[i + 1];
-                    let sync_vars = json!({
-                        "id": from_id,
-                        "transitions": [{"to_step_id": to_id}],
-                    });
-                    let _: serde_json::Value = self
-                        .client
-                        .execute(&sync_query, sync_vars.clone(), "sync_step_transitions")
-                        .await?;
-                }
-            }
-
-            let initial_step_variables = json!({
-                "id": workflow_id,
-                "initial_step_id": created_step_ids[0],
-            });
-            self.client
-                .execute_void(UPDATE_WORKFLOW, initial_step_variables)
-                .await?;
-        }
-
         Ok(response.id)
     }
 
-    async fn get_workflow(&self, id: WorkflowId) -> ServiceResult<Workflow> {
+    async fn create_linear_steps(
+        &self,
+        workflow_id: WorkflowId,
+        steps: &[vertebrae_core::workflow_service::WorkflowStepInput],
+    ) -> ServiceResult<()> {
+        if steps.is_empty() {
+            return Ok(());
+        }
+
+        let step_query = with_fragments(CREATE_STEP, &[STEP_FIELDS]);
+        let mut ids = Vec::with_capacity(steps.len());
+
+        for (index, step) in steps.iter().enumerate() {
+            let config = json!({ "agent_config": { "model": step.model } });
+            let variables = json!({
+                "workflow_id": workflow_id,
+                "name": step.name,
+                "step_type": StepType::LlmInference.as_str(),
+                "harness": StepHarness::Claude.as_str(),
+                "config": config.to_string(),
+                "step_order": index,
+            });
+
+            let created: IdOnly<StepId> = self
+                .execute(&step_query, variables, "create_workflow_step")
+                .await?;
+            ids.push(created.id);
+        }
+
+        let sync_query = with_fragments(SYNC_STEP_TRANSITIONS, &[STEP_FIELDS]);
+        for pair in ids.windows(2) {
+            let variables = json!({
+                "id": pair[0],
+                "transitions": [{"to_step_id": pair[1]}],
+            });
+            let _: serde_json::Value = self
+                .execute(&sync_query, variables, "sync_step_transitions")
+                .await?;
+        }
+
+        let initial = json!({ "id": workflow_id, "initial_step_id": ids[0] });
+        self.execute_void(UPDATE_WORKFLOW, initial).await?;
+        Ok(())
+    }
+
+    pub async fn get_workflow(&self, id: WorkflowId) -> ServiceResult<Workflow> {
+        in_memory!(self, get_workflow(id));
         Ok(self.fetch_workflow(id).await?.workflow)
     }
 
-    async fn get_workflow_with_tasks(
+    pub async fn get_workflow_with_tasks(
         &self,
-        _tasks: &dyn TaskService,
         id: WorkflowId,
     ) -> ServiceResult<WorkflowTasksBundle> {
+        in_memory!(self, get_workflow_with_tasks(id));
         let query = with_fragments(
             GET_WORKFLOW_WITH_TASKS,
             &[WORKFLOW_FIELDS, tasks::TASK_FIELDS],
         );
         let variables = json!({
-            "project_id": self.client.project_id(),
+            "project_id": self.project_id(),
             "workflow_id": id,
         });
 
-        let response: WorkflowTasksCompound =
-            self.client.execute_compound(&query, variables).await?;
-        let (workflow_names, step_names, step_types) =
-            SacrumTaskService::lookups_from_workflows(&response.workflows);
-        let mut tasks = response.tasks;
-        for task in &mut tasks {
-            SacrumTaskService::hydrate_task(
-                task,
-                Some(&workflow_names),
-                Some(&step_names),
-                Some(&step_types),
-            );
-        }
+        let response: WorkflowTasksCompound = self.execute_compound(&query, variables).await?;
+        let index = WorkflowIndex::new(response.workflows);
 
         Ok(WorkflowTasksBundle {
             workflow: response.workflow,
-            tasks,
+            tasks: index.hydrate_all(response.tasks),
         })
     }
 
-    async fn resolve_short_id(&self, prefix: &str) -> ServiceResult<WorkflowId> {
+    pub async fn resolve_workflow_id(&self, prefix: &str) -> ServiceResult<WorkflowId> {
+        in_memory!(self, resolve_workflow_id(prefix));
         let variables = json!({
-            "project_id": self.client.project_id(),
+            "project_id": self.project_id(),
             "prefix": prefix,
         });
 
         let response: IdOnly<WorkflowId> = self
-            .client
             .execute(
                 RESOLVE_WORKFLOW_SHORT_ID,
                 variables,
@@ -328,7 +227,8 @@ impl WorkflowService for SacrumWorkflowService {
         Ok(response.id)
     }
 
-    async fn list_workflows(&self) -> ServiceResult<Vec<WorkflowSummary>> {
+    pub async fn list_workflows(&self) -> ServiceResult<Vec<WorkflowSummary>> {
+        in_memory!(self, list_workflows());
         let workflows = self.fetch_workflows().await?;
         workflows
             .iter()
@@ -336,16 +236,18 @@ impl WorkflowService for SacrumWorkflowService {
             .collect()
     }
 
-    async fn list_workflows_full(&self) -> ServiceResult<Vec<Workflow>> {
+    pub async fn list_workflows_full(&self) -> ServiceResult<Vec<Workflow>> {
+        in_memory!(self, list_workflows_full());
         let workflows = self.fetch_workflows().await?;
         Ok(workflows.into_iter().map(|w| w.workflow).collect())
     }
 
-    async fn update_workflow(
+    pub async fn update_workflow(
         &self,
         id: WorkflowId,
         options: UpdateWorkflowOptions,
     ) -> ServiceResult<()> {
+        in_memory!(self, update_workflow(id, options));
         let query = UPDATE_WORKFLOW;
         let mut variables = json!({ "id": id });
 
@@ -374,39 +276,31 @@ impl WorkflowService for SacrumWorkflowService {
             }
         }
 
-        self.client.execute_void(query, variables).await?;
+        self.execute_void(query, variables).await?;
         Ok(())
     }
 
-    async fn delete_workflow(&self, id: WorkflowId) -> ServiceResult<()> {
+    pub async fn delete_workflow(&self, id: WorkflowId) -> ServiceResult<()> {
+        in_memory!(self, delete_workflow(id));
         let query = DELETE_WORKFLOW;
         let variables = json!({ "id": id });
 
-        self.client.execute_void(query, variables).await?;
+        self.execute_void(query, variables).await?;
         Ok(())
     }
 
-    async fn workflow_exists(&self, id: WorkflowId) -> ServiceResult<bool> {
-        match self.get_workflow(id).await {
-            Ok(_) => Ok(true),
-            Err(ServiceError::WorkflowNotFound { workflow_id: _ }) => Ok(false),
-            Err(ServiceError::TaskNotFound { task_id: _ }) => Ok(false),
-            Err(e) => Err(e),
-        }
-    }
-
-    async fn assign_workflow(
+    pub async fn assign_workflow(
         &self,
         task_id: TaskId,
         workflow_id: WorkflowId,
     ) -> ServiceResult<AssignResult> {
+        in_memory!(self, assign_workflow(task_id, workflow_id));
         let variables = json!({
             "task_id": task_id,
             "workflow_id": workflow_id,
         });
 
         let response: AssignWorkflowResponse = self
-            .client
             .execute(ASSIGN_WORKFLOW, variables, "assign_workflow")
             .await?;
 
@@ -417,79 +311,36 @@ impl WorkflowService for SacrumWorkflowService {
         })
     }
 
-    async fn unassign_workflow(&self, task_id: TaskId) -> ServiceResult<()> {
+    pub async fn unassign_workflow(&self, task_id: TaskId) -> ServiceResult<()> {
+        in_memory!(self, unassign_workflow(task_id));
         let variables = json!({ "task_id": task_id });
 
-        self.client
-            .execute_void(UNASSIGN_WORKFLOW, variables)
-            .await?;
+        self.execute_void(UNASSIGN_WORKFLOW, variables).await?;
         Ok(())
     }
 
-    async fn get_workflow_info(
+    pub async fn get_workflow_info(
         &self,
         workflow_id: WorkflowId,
         current_step_id: Option<StepId>,
     ) -> ServiceResult<WorkflowInfo> {
+        in_memory!(self, get_workflow_info(workflow_id, current_step_id));
         let response = self.fetch_workflow(workflow_id).await?;
 
-        let workflow = response.workflow;
-        let steps = &response.workflow_steps;
-        let total_steps = steps.len();
-
-        // Find current step index and names
-        let mut current_step_index = 0;
-        let mut current_step_name = String::new();
-        let mut current_step_id_resolved = None;
-        let mut prev_step_name = None;
-        let mut next_step_name = None;
-
-        // Sort steps by step_order for proper navigation
-        let mut sorted_steps: Vec<&StepSummary> = steps.iter().collect();
-        sorted_steps.sort_by_key(|s| s.step_order);
-
-        if let Some(step_id) = current_step_id {
-            for (i, step) in sorted_steps.iter().enumerate() {
-                if step.id == step_id {
-                    current_step_index = i;
-                    current_step_name = step.name.clone();
-                    current_step_id_resolved = Some(step.id);
-                    if i > 0 {
-                        prev_step_name = Some(sorted_steps[i - 1].name.clone());
-                    }
-                    if i + 1 < sorted_steps.len() {
-                        next_step_name = Some(sorted_steps[i + 1].name.clone());
-                    }
-                    break;
-                }
-            }
-        } else if let Some(first_step) = sorted_steps.first() {
-            current_step_name = first_step.name.clone();
-            current_step_id_resolved = Some(first_step.id);
-            if sorted_steps.len() > 1 {
-                next_step_name = Some(sorted_steps[1].name.clone());
-            }
-        }
-
-        Ok(WorkflowInfo {
-            id: workflow.id.unwrap_or(workflow_id),
-            name: workflow.name,
-            current_step_id: current_step_id_resolved,
-            current_step_name,
-            current_step_index,
-            total_steps,
-            prev_step_name,
-            next_step_name,
-        })
+        Ok(response.navigation(workflow_id, current_step_id))
     }
 
-    async fn create_workflow_transition(
+    pub async fn create_workflow_transition(
         &self,
         from_workflow_id: WorkflowId,
         to_workflow_id: WorkflowId,
         label: &str,
         target_step_id: Option<StepId>,
     ) -> ServiceResult<WorkflowTransition> {
+        in_memory!(
+            self,
+            create_workflow_transition(from_workflow_id, to_workflow_id, label, target_step_id)
+        );
         let mut variables = json!({
             "from_workflow_id": from_workflow_id,
             "to_workflow_id": to_workflow_id,
@@ -504,7 +355,6 @@ impl WorkflowService for SacrumWorkflowService {
         }
 
         Ok(self
-            .client
             .execute(
                 CREATE_WORKFLOW_TRANSITION,
                 variables,
@@ -513,20 +363,22 @@ impl WorkflowService for SacrumWorkflowService {
             .await?)
     }
 
-    async fn list_workflow_transitions(
+    pub async fn list_workflow_transitions(
         &self,
         from_workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<Vec<WorkflowTransition>> {
+        in_memory!(self, list_workflow_transitions(from_workflow_id));
         let (transitions, _) = self
             .list_workflow_transitions_with_names(from_workflow_id)
             .await?;
         Ok(transitions)
     }
 
-    async fn list_workflow_transitions_with_names(
+    pub async fn list_workflow_transitions_with_names(
         &self,
         from_workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<(Vec<WorkflowTransition>, HashMap<WorkflowId, String>)> {
+        in_memory!(self, list_workflow_transitions_with_names(from_workflow_id));
         let workflows = self.fetch_workflows().await?;
 
         let workflow_names = workflows
@@ -539,29 +391,15 @@ impl WorkflowService for SacrumWorkflowService {
         ))
     }
 
-    async fn get_transitions_from_workflow(
-        &self,
-        workflow_id: WorkflowId,
-    ) -> ServiceResult<Vec<WorkflowTransition>> {
-        self.list_workflow_transitions(Some(workflow_id)).await
-    }
-
-    async fn get_transitions_to_workflow(
-        &self,
-        workflow_id: WorkflowId,
-    ) -> ServiceResult<Vec<WorkflowTransition>> {
-        let all = self.list_workflow_transitions(None).await?;
-        Ok(all
-            .into_iter()
-            .filter(|t| t.to_workflow == workflow_id)
-            .collect())
-    }
-
-    async fn delete_workflow_transition(
+    pub async fn delete_workflow_transition(
         &self,
         from_workflow_id: WorkflowId,
         to_workflow_id: WorkflowId,
     ) -> ServiceResult<()> {
+        in_memory!(
+            self,
+            delete_workflow_transition(from_workflow_id, to_workflow_id)
+        );
         // Find the transition ID by looking at transitions on the source workflow
         let workflow = self.get_workflow(from_workflow_id).await?;
         let transition = workflow
@@ -581,22 +419,9 @@ impl WorkflowService for SacrumWorkflowService {
             .ok_or_else(|| ServiceError::InvalidInput("Transition has no ID".to_string()))?;
 
         let variables = json!({ "id": transition_id });
-        self.client
-            .execute_void(DELETE_WORKFLOW_TRANSITION, variables)
+        self.execute_void(DELETE_WORKFLOW_TRANSITION, variables)
             .await?;
         Ok(())
-    }
-
-    async fn workflow_transition_exists(
-        &self,
-        from_workflow_id: WorkflowId,
-        to_workflow_id: WorkflowId,
-    ) -> ServiceResult<bool> {
-        let workflow = self.get_workflow(from_workflow_id).await?;
-        Ok(workflow
-            .transitions
-            .iter()
-            .any(|t| t.to_workflow == to_workflow_id))
     }
 }
 
@@ -606,14 +431,6 @@ mod tests {
     use crate::config::SacrumConfig;
     use vertebrae_core::WorkflowStepInput;
     use vertebrae_core::{Id, fixture_id as fid};
-
-    fn create_test_client() -> GraphqlClient {
-        GraphqlClient::new(SacrumConfig::new(
-            "http://localhost:4000".to_string(),
-            "test-token".to_string(),
-            fid("test-proj"),
-        ))
-    }
 
     /// A Sacrum `WorkflowFields` payload with every optional field null.
     fn make_workflow_response(id: &str, name: &str) -> serde_json::Value {
@@ -649,13 +466,6 @@ mod tests {
 
     fn decode(value: serde_json::Value) -> WorkflowWithStepSummaries {
         serde_json::from_value(value).unwrap()
-    }
-
-    #[test]
-    fn test_new_creates_service() {
-        let client = create_test_client();
-        let service = SacrumWorkflowService::new(client);
-        assert!(!service.client.project_id().is_empty());
     }
 
     #[test]
@@ -738,15 +548,6 @@ mod tests {
     }
 
     #[test]
-    fn test_multiple_service_instances() {
-        let client1 = create_test_client();
-        let client2 = create_test_client();
-
-        let _service1 = SacrumWorkflowService::new(client1);
-        let _service2 = SacrumWorkflowService::new(client2);
-    }
-
-    #[test]
     fn test_summary_and_workflow_consistency() {
         let mut response = make_workflow_response("consistency-test", "Consistent Workflow");
         response["description"] = json!("Test consistency");
@@ -773,7 +574,7 @@ mod tests {
             make_transition("t-2", "wf-3"),
         ]);
 
-        let result = SacrumWorkflowService::extract_transitions(&[decode(wf)], None);
+        let result = GraphqlClient::extract_transitions(&[decode(wf)], None);
 
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].id, Some(Id::fixture("t-1")));
@@ -793,7 +594,7 @@ mod tests {
     fn test_extract_transitions_no_transitions() {
         let wf = make_workflow_response("wf-1", "No Transitions");
 
-        let result = SacrumWorkflowService::extract_transitions(&[decode(wf)], None);
+        let result = GraphqlClient::extract_transitions(&[decode(wf)], None);
 
         assert!(result.is_empty());
     }
@@ -803,7 +604,7 @@ mod tests {
         let mut wf = make_workflow_response("wf-1", "Empty List");
         wf["transitions"] = json!([]);
 
-        let result = SacrumWorkflowService::extract_transitions(&[decode(wf)], None);
+        let result = GraphqlClient::extract_transitions(&[decode(wf)], None);
 
         assert!(result.is_empty());
     }
@@ -816,7 +617,7 @@ mod tests {
         let mut wf2 = make_workflow_response("wf-2", "Source B");
         wf2["transitions"] = json!([make_transition("t-2", "wf-3")]);
 
-        let result = SacrumWorkflowService::extract_transitions(
+        let result = GraphqlClient::extract_transitions(
             &[decode(wf1), decode(wf2)],
             Some(Id::fixture("wf-2")),
         );
@@ -831,10 +632,8 @@ mod tests {
         let mut wf = make_workflow_response("wf-1", "Source");
         wf["transitions"] = json!([make_transition("t-1", "wf-2")]);
 
-        let result = SacrumWorkflowService::extract_transitions(
-            &[decode(wf)],
-            Some(Id::fixture("wf-nonexistent")),
-        );
+        let result =
+            GraphqlClient::extract_transitions(&[decode(wf)], Some(Id::fixture("wf-nonexistent")));
 
         assert!(result.is_empty());
     }
@@ -852,10 +651,8 @@ mod tests {
 
         let wf3 = make_workflow_response("wf-3", "Third");
 
-        let result = SacrumWorkflowService::extract_transitions(
-            &[decode(wf1), decode(wf2), decode(wf3)],
-            None,
-        );
+        let result =
+            GraphqlClient::extract_transitions(&[decode(wf1), decode(wf2), decode(wf3)], None);
 
         assert_eq!(result.len(), 3);
         assert_eq!(result[0].from_workflow, Id::fixture("wf-1"));
@@ -873,22 +670,13 @@ mod tests {
     use wiremock::matchers::{body_string_contains, method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    fn create_wiremock_service(server_url: &str) -> SacrumWorkflowService {
+    fn create_wiremock_service(server_url: &str) -> GraphqlClient {
         let client = GraphqlClient::new(SacrumConfig::new(
             server_url.to_string(),
             "test-token".to_string(),
             fid("test-proj"),
         ));
-        SacrumWorkflowService::new(client)
-    }
-
-    fn create_wiremock_task_service(server_url: &str) -> SacrumTaskService {
-        let client = GraphqlClient::new(SacrumConfig::new(
-            server_url.to_string(),
-            "test-token".to_string(),
-            fid("test-proj"),
-        ));
-        SacrumTaskService::new(client)
+        client
     }
 
     fn gql_task_data(id: &str, title: &str, workflow_id: &str) -> serde_json::Value {
@@ -1610,12 +1398,13 @@ mod tests {
             .await;
 
         let service = create_wiremock_service(&server.uri());
-        let task_service = create_wiremock_task_service(&server.uri());
+
         let bundle = service
-            .get_workflow_with_tasks(&task_service, Id::fixture("wf-1"))
+            .get_workflow_with_tasks(Id::fixture("wf-1"))
             .await
             .unwrap();
 
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
         assert_eq!(bundle.workflow.name, "Board Workflow");
         assert_eq!(bundle.tasks.len(), 2);
         assert_eq!(bundle.tasks[0].title, "First task");
@@ -1947,64 +1736,6 @@ mod tests {
             .await;
 
         assert!(result.is_err());
-    }
-
-    #[tokio::test]
-    async fn test_workflow_transition_exists_true() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": {
-                    "workflow": {
-                        "id": fid("wf-1"),
-                        "name": "Source",
-                        "transitions": [
-                            { "id": fid("t-1"), "to_workflow_id": fid("wf-2"), "label": null, "target_step_id": null }
-                        ],
-                        "workflow_steps": []
-                    }
-                }
-            })))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let exists = service
-            .workflow_transition_exists(Id::fixture("wf-1"), Id::fixture("wf-2"))
-            .await
-            .unwrap();
-
-        assert!(exists);
-    }
-
-    #[tokio::test]
-    async fn test_workflow_transition_exists_false() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": {
-                    "workflow": {
-                        "id": fid("wf-1"),
-                        "name": "Source",
-                        "transitions": [],
-                        "workflow_steps": []
-                    }
-                }
-            })))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let exists = service
-            .workflow_transition_exists(Id::fixture("wf-1"), Id::fixture("wf-999"))
-            .await
-            .unwrap();
-
-        assert!(!exists);
     }
 
     #[tokio::test]

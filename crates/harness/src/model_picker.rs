@@ -3,7 +3,7 @@
 use std::collections::BTreeMap;
 
 use vertebrae_core::BuiltinProvider;
-use vertebrae_harness_core::ModelCapability;
+use vertebrae_core::session::ModelCapability;
 
 /// One concrete newest numeric version per ranked family, in intelligence order.
 /// Codex's `default` sentinel retains its no-override semantics and metadata.
@@ -109,7 +109,7 @@ fn model_version(provider: BuiltinProvider, id: &str) -> Option<(usize, Vec<u64>
 mod tests {
     use super::*;
     use std::collections::BTreeSet;
-    use vertebrae_harness_core::SpeedTier;
+    use vertebrae_core::session::SpeedTier;
 
     fn model(id: &str) -> ModelCapability {
         ModelCapability {
@@ -218,8 +218,8 @@ mod tests {
 mod discovery_tests {
     use super::*;
     use std::{fs, os::unix::fs::PermissionsExt};
+    use vertebrae_core::session::{HarnessRuntime, SpeedTier};
     use vertebrae_harness_codex::{CodexProviderConfig, CodexRuntime};
-    use vertebrae_harness_core::{HarnessRuntime, SpeedTier};
 
     #[tokio::test]
     async fn bundled_fallback_is_curated_without_restricting_raw_execution_catalog() {

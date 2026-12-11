@@ -2,9 +2,10 @@ use std::fs::{self, OpenOptions};
 use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
+use vertebrae_sacrum_client::GraphqlClient;
 
 use clap::Args;
-use vertebrae_core::{ServiceError, ServiceResult, WorkflowService};
+use vertebrae_core::{ServiceError, ServiceResult};
 
 static TEMP_FILE_COUNTER: AtomicU64 = AtomicU64::new(0);
 
@@ -33,7 +34,7 @@ impl WorkflowExportCommand {
     /// `Some(bytes)` is returned for stdout mode. File mode writes the fully
     /// validated bytes atomically and returns `None`, so a successful file
     /// export does not contaminate stdout with diagnostics or prose.
-    pub async fn execute(&self, service: &dyn WorkflowService) -> ServiceResult<Option<String>> {
+    pub async fn execute(&self, service: &GraphqlClient) -> ServiceResult<Option<String>> {
         let workflow_ids = self.selection()?;
         let bundle = match workflow_ids {
             Some(workflow_ids) => {

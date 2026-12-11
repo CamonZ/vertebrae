@@ -5,7 +5,8 @@
 
 use clap::Args;
 use serde::Serialize;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Remove code references from a task
 #[derive(Debug, Args)]
@@ -69,21 +70,17 @@ impl UnrefCommand {
     ///
     /// Removes code references from a task based on file path or --all flag.
     ///
-    /// # Arguments
-    ///
-    /// * `services` - Reference to the services container
-    ///
     /// # Errors
     ///
     /// Returns `ServiceError` if:
     /// - The task with the given ID does not exist
     /// - Service operations fail
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<UnrefResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<UnrefResult, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
 
         // Fetch task to get current refs
-        let task = services.tasks().get_task(crate::commands::id(&id)?).await?;
+        let task = services.get_task(crate::commands::id(&id)?).await?;
 
         let code_refs = task.code_refs.clone();
         let original_count = code_refs.len();
@@ -92,7 +89,6 @@ impl UnrefCommand {
             // Remove all references using service layer (which fires MutationCallback)
             if original_count > 0 {
                 services
-                    .tasks()
                     .remove_code_refs(crate::commands::id(&id)?, None)
                     .await?;
             }
@@ -117,7 +113,6 @@ impl UnrefCommand {
             if removed_count > 0 {
                 // Remove refs by index using service layer (which fires MutationCallback)
                 services
-                    .tasks()
                     .remove_code_refs(crate::commands::id(&id)?, Some(refs_to_remove_indices))
                     .await?;
             }

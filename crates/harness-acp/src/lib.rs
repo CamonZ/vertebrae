@@ -11,7 +11,7 @@ use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use tokio::time::timeout;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     ControlSink, EventSink, HarnessCapabilities, HarnessError, HarnessEventPayloadV1,
     HarnessRuntime, RequestConfig, RunHandle, RunRequest, SessionHandle, StartSessionRequest,
     TurnSettings,

@@ -19,15 +19,7 @@ use crate::queries::daemons::DAEMON_CREDENTIAL_METADATA_FIELDS;
 use serde::de::DeserializeOwned;
 use serde_json::Value;
 
-pub struct SacrumDaemonService {
-    client: GraphqlClient,
-}
-
-impl SacrumDaemonService {
-    pub fn new(client: GraphqlClient) -> Self {
-        Self { client }
-    }
-
+impl GraphqlClient {
     fn daemon_id(id: &str) -> Result<String, DaemonServiceError> {
         uuid::Uuid::parse_str(id)
             .map(|_| id.to_owned())
@@ -43,8 +35,7 @@ impl SacrumDaemonService {
         variables: Value,
         field: &str,
     ) -> Result<T, DaemonServiceError> {
-        self.client
-            .execute(query, variables, field)
+        self.execute(query, variables, field)
             .await
             .map_err(|error| map_client_error(error, DaemonTransport::Read))
     }
@@ -55,8 +46,7 @@ impl SacrumDaemonService {
         variables: Value,
         field: &str,
     ) -> Result<T, DaemonServiceError> {
-        self.client
-            .execute(query, variables, field)
+        self.execute(query, variables, field)
             .await
             .map_err(|error| map_client_error(error, DaemonTransport::Write))
     }

@@ -2,7 +2,7 @@ use std::{path::Path, sync::Arc, time::Duration};
 
 use hegel::{Hegel, Settings, TestCase, generators as gs};
 use serde_json::{Value, json};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, HarnessError, HarnessEventPayloadV1 as Event, HarnessRuntime, RequestConfig,
     RunRequest, SendTurnRequest, SessionCloseStatus, StartSessionRequest, TurnInputProvenance,
 };

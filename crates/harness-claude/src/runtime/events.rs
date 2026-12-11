@@ -1,10 +1,11 @@
 use chrono::Utc;
 use tokio::{io::AsyncWriteExt, process::ChildStdin};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     DiagnosticEvent, EventCorrelation, HarnessError, HarnessEventDraftV1, HarnessEventPayloadV1,
-    RunId, SequencedEventSink, SessionId, StreamId, ThreadId, TurnInput, TurnInputProvenance,
-    TurnStarted, UpdateSemantics,
+    RunId, SessionId, StreamId, ThreadId, TurnInput, TurnInputProvenance, TurnStarted,
+    UpdateSemantics,
 };
+use vertebrae_harness_runtime::SequencedEventSink;
 
 use super::ClaudeDecodeContext;
 
@@ -102,7 +103,7 @@ pub(super) async fn emit_diagnostic(
 pub(super) fn correlation(
     session_id: Option<SessionId>,
     thread_id: &ThreadId,
-    turn_id: Option<vertebrae_harness_core::TurnId>,
+    turn_id: Option<vertebrae_core::session::TurnId>,
     run_id: Option<RunId>,
 ) -> EventCorrelation {
     EventCorrelation {

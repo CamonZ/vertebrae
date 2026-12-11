@@ -1,5 +1,6 @@
 use clap::Args;
-use vertebrae_core::{ServiceError, TaskRun, TaskRunSummary, VertebraeServices};
+use vertebrae_core::{ServiceError, TaskRun, TaskRunSummary};
+use vertebrae_sacrum_client::GraphqlClient;
 
 #[derive(Debug, Args)]
 pub struct RunWorkflowCommand {
@@ -23,17 +24,13 @@ fn parse_max_concurrency(value: &str) -> Result<i32, String> {
 }
 
 impl RunWorkflowCommand {
-    pub async fn execute_result(
-        &self,
-        services: &VertebraeServices,
-    ) -> Result<TaskRun, ServiceError> {
+    pub async fn execute_result(&self, services: &GraphqlClient) -> Result<TaskRun, ServiceError> {
         services
-            .executions()
             .run_workflow(crate::commands::id(&self.task_id)?, self.max_concurrency)
             .await
     }
 
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         let run = self.execute_result(services).await?;
         Ok(format!(
             "Run: {}",

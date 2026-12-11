@@ -11,7 +11,7 @@ use crate::types::{
 };
 use std::future::Future;
 use vertebrae_sacrum_client::daemon_service::{DaemonRefusal, DaemonRename, DaemonServiceError};
-use vertebrae_sacrum_client::SacrumDaemonService;
+use vertebrae_sacrum_client::GraphqlClient;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 #[serde(rename_all = "snake_case")]
@@ -114,13 +114,10 @@ pub async fn get_sacrum_connection_identity(
 
 async fn connection_for_service(
     state: &State<'_, AppState>,
-) -> Result<(SacrumDaemonService, String), DaemonCommandError> {
+) -> Result<(GraphqlClient, String), DaemonCommandError> {
     let client = state.sacrum_client.read().await;
     let client = client.as_ref().ok_or_else(DaemonCommandError::no_backend)?;
-    Ok((
-        SacrumDaemonService::new((**client).clone()),
-        client.connection_identity().to_string(),
-    ))
+    Ok(((**client).clone(), client.connection_identity().to_string()))
 }
 
 async fn reject_stale_connection(
@@ -144,7 +141,7 @@ async fn with_daemon_connection<T, F, Fut>(
     op: F,
 ) -> Result<(String, T), DaemonCommandError>
 where
-    F: FnOnce(SacrumDaemonService) -> Fut,
+    F: FnOnce(GraphqlClient) -> Fut,
     Fut: Future<Output = Result<T, DaemonServiceError>>,
 {
     let (service, connection_id) = connection_for_service(state).await?;

@@ -5,7 +5,8 @@
 
 use clap::Args;
 use vertebrae_core::{Priority, SectionType};
-use vertebrae_core::{ServiceError, UpdateTaskOptions, VertebraeServices};
+use vertebrae_core::{ServiceError, UpdateTaskOptions};
+use vertebrae_sacrum_client::GraphqlClient;
 
 use std::str::FromStr;
 
@@ -92,16 +93,12 @@ impl UpdateCommand {
         clippy::too_many_lines,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
 
         // Verify task exists
-        if !services
-            .tasks()
-            .task_exists(crate::commands::id(&id)?)
-            .await?
-        {
+        if !services.task_exists(crate::commands::id(&id)?).await? {
             return Err(ServiceError::task_not_found(&id));
         }
 
@@ -125,7 +122,6 @@ impl UpdateCommand {
 
             // Check parent exists
             if !services
-                .tasks()
                 .task_exists(crate::commands::id(&parent_id_lower)?)
                 .await?
             {
@@ -183,7 +179,6 @@ impl UpdateCommand {
         // Apply task updates via service layer when present.
         if self.has_task_updates() {
             services
-                .tasks()
                 .update_task(crate::commands::id(&id)?, options)
                 .await?;
         }
@@ -208,7 +203,6 @@ impl UpdateCommand {
 
             let new_content = &args[2];
             services
-                .tasks()
                 .edit_section_by_ordinal(
                     crate::commands::id(&id)?,
                     section_type,
@@ -237,7 +231,6 @@ impl UpdateCommand {
             })?;
 
             services
-                .tasks()
                 .remove_section_by_ordinal(crate::commands::id(&id)?, section_type, ordinal)
                 .await?;
         }

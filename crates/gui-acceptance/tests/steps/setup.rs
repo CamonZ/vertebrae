@@ -296,16 +296,14 @@ pub async fn after_scenario(world: &mut GuiWorld, first_run: bool) {
 /// scenario mutation cannot be lost during that subscription window.
 async fn wait_for_realtime(world: &mut GuiWorld, client: &fantoccini::Client) {
     use std::time::Duration;
-    use vertebrae_core::service::{CreateTaskOptions, TaskService, UpdateTaskOptions};
+    use vertebrae_core::service::{CreateTaskOptions, UpdateTaskOptions};
 
     let _timing = gui_acceptance::Timing::new("realtime-readiness", &world.scenario_name);
-    let service = vertebrae_sacrum_client::SacrumTaskService::new(
-        world
-            .graphql_client
-            .as_ref()
-            .expect("project client initialized")
-            .clone(),
-    );
+    let service = world
+        .graphql_client
+        .as_ref()
+        .expect("project client initialized")
+        .clone();
     let marker = format!("acceptance-readiness-{}", uuid::Uuid::new_v4());
     let sentinel_id = tokio::time::timeout(
         Duration::from_secs(10),

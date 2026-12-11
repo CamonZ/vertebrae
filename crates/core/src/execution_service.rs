@@ -1,14 +1,6 @@
-//! Execution service trait and implementation
-//!
-//! Provides the main abstraction layer for step execution operations. The `ExecutionService` trait
-//! defines the interface for reading and updating step executions plus managing session logs.
-
-use crate::error::ServiceResult;
 use crate::id::{SessionLogId, StepExecutionId, TaskId, TaskRunId, WorkflowId};
-use crate::models::{
-    ExecutionStatus, HumanInputDraft, Level, SessionLog, StepExecution, TaskRun, TaskRunTrace,
-};
-use async_trait::async_trait;
+use crate::models::{ExecutionStatus, Level, TaskRun};
+
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 use std::sync::Arc;
@@ -98,7 +90,7 @@ pub type ExecutionMutationCallback = Arc<dyn Fn(ExecutionMutationEvent) + Send +
 
 /// Parameters for updating execution status with optional metrics.
 ///
-/// Used by [`ExecutionService::update_execution_status`] to report
+/// Used by `update_execution_status` to report
 /// status transitions along with optional output and usage data.
 #[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
 pub struct UpdateExecutionStatusParams {
@@ -212,189 +204,6 @@ fn non_blank(value: String) -> Option<String> {
     } else {
         Some(value)
     }
-}
-
-/// Service trait for step execution management operations
-///
-/// This trait defines the interface for all step execution-related business logic.
-/// It abstracts over the database layer, allowing both CLI and GUI to
-/// share the same operations while enabling easy testing through mocks.
-///
-/// # Object Safety
-///
-/// This trait is object-safe, enabling dynamic dispatch when needed.
-#[async_trait]
-pub trait ExecutionService: Send + Sync {
-    /// Get a step execution by ID
-    ///
-    /// ID lookups are case-insensitive.
-    async fn get_execution(&self, id: StepExecutionId) -> ServiceResult<Option<StepExecution>>;
-
-    /// List all step executions for a task in chronological order
-    ///
-    /// # Arguments
-    ///
-    /// * `task_id` - The task ID to list executions for
-    ///
-    /// # Returns
-    ///
-    /// A vector of step executions sorted by started_at ascending (oldest first).
-    async fn list_executions_for_task(&self, task_id: TaskId) -> ServiceResult<Vec<StepExecution>>;
-
-    /// Add a log entry to a step execution
-    ///
-    /// # Arguments
-    ///
-    /// * `log` - The session log data to create
-    ///
-    /// # Returns
-    ///
-    /// The ID of the created log.
-    async fn add_log(&self, log: SessionLog) -> ServiceResult<SessionLogId>;
-
-    /// List all session logs for a step execution in chronological order
-    ///
-    /// # Arguments
-    ///
-    /// * `execution_id` - The execution ID to list logs for
-    ///
-    /// # Returns
-    ///
-    /// A vector of session logs sorted by created_at ascending (oldest first).
-    async fn list_logs_for_execution(
-        &self,
-        execution_id: StepExecutionId,
-    ) -> ServiceResult<Vec<SessionLog>>;
-
-    /// Get the most recent execution for a task
-    ///
-    /// # Arguments
-    ///
-    /// * `task_id` - The task ID
-    ///
-    /// # Returns
-    ///
-    /// The most recent step execution for the task, or None if no executions exist.
-    async fn get_latest_execution_for_task(
-        &self,
-        task_id: TaskId,
-    ) -> ServiceResult<Option<StepExecution>>;
-
-    /// Update an existing step execution
-    ///
-    /// # Arguments
-    ///
-    /// * `execution_id` - The execution ID to update
-    /// * `output` - Optional output text to set
-    /// * `transition_result` - Optional transition result to set
-    ///
-    /// # Returns
-    ///
-    /// Unit on success.
-    async fn update_execution(
-        &self,
-        execution_id: StepExecutionId,
-        output: Option<String>,
-        transition_result: Option<String>,
-    ) -> ServiceResult<()>;
-
-    /// Update execution status and optional fields in one call
-    ///
-    /// Used by the daemon to report status transitions (pending -> running -> completed/failed)
-    /// along with optional output, cost, duration, and token usage data.
-    ///
-    /// # Arguments
-    ///
-    /// * `execution_id` - The execution ID to update
-    /// * `params` - Status and optional metrics to update
-    async fn update_execution_status(
-        &self,
-        execution_id: StepExecutionId,
-        params: UpdateExecutionStatusParams,
-    ) -> ServiceResult<()>;
-
-    /// Orchestrate a task through its entire workflow via the backend.
-    ///
-    /// Calls the `orchestrate_task` mutation on Sacrum, which drives the task
-    /// through all workflow steps using the TaskOrchestrator FSM (eval prompts,
-    /// workflow chaining).
-    ///
-    /// # Arguments
-    ///
-    /// * `task_id` - The task to orchestrate
-    ///
-    /// # Errors
-    ///
-    /// Returns an error if the task has no workflow assigned, is already completed,
-    /// or if orchestration is already running.
-    async fn orchestrate_task(&self, task_id: TaskId) -> ServiceResult<()>;
-
-    /// Stop the running TaskOrchestrator for a task.
-    ///
-    /// Calls the `stop_orchestrator` mutation on Sacrum, which terminates the
-    /// orchestrator FSM and cancels any in-flight step execution. The mutation
-    /// is idempotent: calling it for a task with no running orchestrator is a
-    /// no-op and returns successfully.
-    ///
-    /// # Arguments
-    ///
-    /// * `task_id` - The task whose orchestrator should be stopped
-    async fn stop_orchestrator(&self, task_id: TaskId) -> ServiceResult<()>;
-
-    /// Get the active TaskRun for a task, if any.
-    async fn active_run(&self, task_id: TaskId) -> ServiceResult<Option<TaskRun>>;
-
-    /// List TaskRuns for a task in backend-defined order.
-    async fn task_runs(&self, task_id: TaskId) -> ServiceResult<Vec<TaskRun>>;
-
-    /// Page through the active project's run history in one request,
-    /// independent of how many tasks the project has.
-    async fn task_run_history(
-        &self,
-        query: TaskRunHistoryQuery,
-    ) -> ServiceResult<TaskRunHistoryPage>;
-
-    /// Get one TaskRun by full TaskRun ID.
-    async fn task_run(&self, task_run_id: TaskRunId) -> ServiceResult<Option<TaskRun>>;
-
-    /// Get a TaskRun trace tree rooted at the provided run ID.
-    async fn task_run_trace(&self, root_task_run_id: TaskRunId) -> ServiceResult<TaskRunTrace>;
-
-    /// Start or schedule a durable workflow run for a task.
-    ///
-    /// `max_concurrency` configures only the root TaskRun. `None` preserves
-    /// Sacrum's global execution-pool default, and child TaskRuns inherit the
-    /// root's effective budget from the backend.
-    async fn run_workflow(
-        &self,
-        task_id: TaskId,
-        max_concurrency: Option<i32>,
-    ) -> ServiceResult<TaskRun>;
-
-    /// Stop a durable TaskRun by explicit run ID or by task ID fallback.
-    async fn stop_run(&self, target: StopRunTarget) -> ServiceResult<Option<TaskRun>>;
-
-    /// Read the draft of a draftable `human_input` execution.
-    async fn human_input_draft(
-        &self,
-        execution_id: StepExecutionId,
-    ) -> ServiceResult<HumanInputDraft>;
-
-    /// Merge-patch the draft of a waiting `human_input` execution: each key
-    /// is an `output_schema` property and a null value removes it. All or
-    /// nothing: when any key is rejected, nothing is stored.
-    async fn set_human_input_draft(
-        &self,
-        execution_id: StepExecutionId,
-        values: serde_json::Map<String, serde_json::Value>,
-    ) -> ServiceResult<HumanInputDraft>;
-
-    /// Resolve a waiting gate from its complete draft, exactly as attaching
-    /// its artifact does.
-    async fn submit_human_input_draft(
-        &self,
-        execution_id: StepExecutionId,
-    ) -> ServiceResult<HumanInputDraft>;
 }
 
 #[cfg(test)]

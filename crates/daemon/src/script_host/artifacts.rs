@@ -9,7 +9,8 @@
 
 use rhai::{Array, Dynamic, Map, Module};
 use vertebrae_core::models::{Artifact, GetArtifactByLogicalNameInput};
-use vertebrae_core::{ServiceResult, TaskId, VertebraeServices};
+use vertebrae_core::{ServiceResult, TaskId};
+use vertebrae_sacrum_client::GraphqlClient;
 
 use super::tasks::scoped_task;
 use super::{id_text, read, set_host_fn, set_host_fn2, string_argument, timestamp};
@@ -72,12 +73,12 @@ fn list(host: &HostContext, subject: Dynamic) -> Result<Dynamic, HostError> {
     let subject = Subject::parse(subject)?;
     let listed = read(host, |services, project| async move {
         match &subject {
-            Subject::Project => Ok(Some(services.artifacts().list_artifacts().await?)),
+            Subject::Project => Ok(Some(services.list_artifacts().await?)),
             Subject::Task(id) => {
                 if scoped_task(services, project, *id).await?.is_none() {
                     return Ok(None);
                 }
-                Ok(Some(services.artifacts().list_task_artifacts(*id).await?))
+                Ok(Some(services.list_task_artifacts(*id).await?))
             }
         }
     })?;
@@ -134,13 +135,10 @@ fn read_json(host: &HostContext, subject: Dynamic, name: Dynamic) -> Result<Dyna
 /// alike with GraphQL `not_found`, which the client reports as
 /// `TaskNotFound`.
 pub(super) async fn named_artifact(
-    services: &VertebraeServices,
+    services: &GraphqlClient,
     input: GetArtifactByLogicalNameInput,
 ) -> ServiceResult<Option<Artifact>> {
-    services
-        .artifacts()
-        .find_artifact_by_logical_name(input)
-        .await
+    services.find_artifact_by_logical_name(input).await
 }
 
 /// serde_json parses integers beyond `u64` as floats, which would silently
