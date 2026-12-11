@@ -1101,23 +1101,20 @@ impl StepExecutor {
             // turn so Sacrum knows it before completion. A resumed or forked
             // id is reported only after its turn succeeds, because Claude
             // confirms a resume or fork source only when the turn runs.
-            if step_session == Some(StepSession::New) {
-                let bound = match session.provider_resume_id() {
-                    Some(native_session_id) => {
-                        let native_session_id = native_session_id.as_str().to_string();
-                        let _ = state.parent.cast(ProjectMessage::SessionBound {
-                            execution_id: state.execution_id.clone(),
-                            native_session_id: native_session_id.clone(),
-                        });
-                        report_native_session_id(
-                            state.config.execution_service.as_ref(),
-                            &state.execution_id,
-                            &native_session_id,
-                        )
-                        .await
-                    }
-                    None => Err("Harness did not report a provider session id".to_string()),
-                };
+            if step_session == Some(StepSession::New)
+                && let Some(native_session_id) = session.provider_resume_id()
+            {
+                let native_session_id = native_session_id.as_str().to_string();
+                let _ = state.parent.cast(ProjectMessage::SessionBound {
+                    execution_id: state.execution_id.clone(),
+                    native_session_id: native_session_id.clone(),
+                });
+                let bound = report_native_session_id(
+                    state.config.execution_service.as_ref(),
+                    &state.execution_id,
+                    &native_session_id,
+                )
+                .await;
                 if let Err(error) = bound {
                     let _ = session.close().await;
                     let _ = state.parent.cast(ProjectMessage::StepFinished {

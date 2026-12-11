@@ -1,5 +1,6 @@
 //! ACP v1 interactive sessions and one-shot runs over newline-delimited JSON-RPC.
 mod config;
+mod negotiation;
 mod protocol;
 mod session;
 mod updates;
@@ -11,8 +12,8 @@ use serde_json::{Value, json};
 use tokio::time::timeout;
 use vertebrae_harness_core::{
     ControlSink, EventSink, HarnessCapabilities, HarnessError, HarnessEventPayloadV1,
-    HarnessRuntime, RequestConfig, RunHandle, RunRequest, SessionHandle, SessionMode,
-    StartSessionRequest,
+    HarnessRuntime, RequestConfig, RunHandle, RunRequest, SessionHandle, StartSessionRequest,
+    TurnSettings,
 };
 
 pub use config::{Discovery, SessionConfig};
@@ -23,6 +24,7 @@ pub struct HistoryMessage {
     pub user: bool,
     pub text: String,
 }
+use negotiation::{AgentCapabilities, Attach};
 use protocol::{Process, operation};
 
 type HistoryObserver<'a> = dyn FnMut(&Value) -> Result<(), HarnessError> + Send + 'a;
@@ -30,10 +32,15 @@ type HistoryObserver<'a> = dyn FnMut(&Value) -> Result<(), HarnessError> + Send 
 struct AgentSession {
     id: String,
     config: SessionConfig,
-    supports_steering: bool,
-    supports_resume: bool,
-    supports_close: bool,
+    capabilities: AgentCapabilities,
     initial_events: Vec<HarnessEventPayloadV1>,
+}
+
+struct Launch {
+    runtime: AcpRuntime,
+    directory: Option<PathBuf>,
+    settings: TurnSettings,
+    instructions: Option<String>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -55,6 +62,39 @@ impl AcpRuntime {
             environment,
         }
     }
+
+    fn launch(&self, mut config: RequestConfig) -> Result<Launch, HarnessError> {
+        let mut environment = std::mem::take(&mut config.environment);
+        environment.extend(self.environment.clone());
+
+        let launch = Launch {
+            runtime: Self {
+                environment,
+                ..self.clone()
+            },
+            directory: config.working_directory.take(),
+            settings: TurnSettings {
+                model: config.model.take(),
+                reasoning_effort: config.reasoning_effort.take(),
+                speed_tier: config.speed_tier.take(),
+                ..Default::default()
+            },
+            instructions: config
+                .developer_instructions
+                .take()
+                .map(|text| text.trim().to_owned())
+                .filter(|text| !text.is_empty()),
+        };
+
+        if config != RequestConfig::default() {
+            return Err(HarnessError::Unsupported(
+                "ACP does not support read-only mode, structured output, personality, or verbosity"
+                    .into(),
+            ));
+        }
+        Ok(launch)
+    }
+
     /// Probe a throwaway session for connection settings and model-dependent choices.
     pub async fn discover(&self) -> Result<Discovery, HarnessError> {
         let directory = tokio::task::spawn_blocking(tempfile::tempdir)
@@ -67,13 +107,12 @@ impl AcpRuntime {
             })?;
 
         let (mut process, session) = self
-            .open(Some(directory.path().into()), None, None, None)
+            .open(Some(directory.path().into()), Attach::New, None, None)
             .await?;
         let AgentSession {
             id,
             config,
-            supports_steering,
-            supports_resume,
+            capabilities,
             ..
         } = session;
         let mut current = config.clone();
@@ -105,8 +144,8 @@ impl AcpRuntime {
         Ok(Discovery {
             config,
             model_options,
-            supports_steering,
-            supports_resume,
+            supports_steering: capabilities.steering,
+            supports_resume: capabilities.restores(),
         })
     }
 
@@ -163,7 +202,7 @@ impl AcpRuntime {
             Ok(())
         };
         let (mut process, _) = self
-            .open(directory, Some(id), Some(&mut record), None)
+            .open(directory, Attach::Resume(id), Some(&mut record), None)
             .await?;
         process.reap().await;
         updates::strip_instruction_frames(&mut messages);
@@ -177,7 +216,7 @@ impl AcpRuntime {
     async fn open(
         &self,
         directory: Option<PathBuf>,
-        resume: Option<&str>,
+        attach: Attach<'_>,
         history: Option<&mut HistoryObserver<'_>>,
         cancel: Option<&mut tokio::sync::watch::Receiver<bool>>,
     ) -> Result<(Process, AgentSession), HarnessError> {
@@ -203,24 +242,9 @@ impl AcpRuntime {
                     "ACP agent did not negotiate protocol version 1".into(),
                 ));
             }
-            let supports_load = initialized
-                .pointer("/agentCapabilities/loadSession")
-                .and_then(serde_json::Value::as_bool)
-                == Some(true);
-            let supports_resume = initialized
-                .pointer("/agentCapabilities/sessionCapabilities/resume")
-                .is_some_and(serde_json::Value::is_object);
-            let method = match (resume, history.is_some()) {
-                (Some(_), true) if supports_load => "session/load",
-                (_, true) => return Err(HarnessError::Unsupported("ACP adapter history replay".into())),
-                (Some(_), false) if supports_resume => "session/resume",
-                (Some(_), false) if supports_load => "session/load",
-                (Some(_), false) => return Err(HarnessError::Unsupported(
-                    "This ACP adapter cannot continue the saved conversation. Start a new chat to continue.".into(),
-                )),
-                (None, false) => "session/new",
-            };
-            let params = match resume {
+            let capabilities = AgentCapabilities::negotiate(&initialized);
+            let method = attach.method(capabilities, history.is_some())?;
+            let params = match attach.source() {
                 Some(id) => json!({"cwd":cwd, "sessionId":id, "mcpServers":[]}),
                 None => json!({"cwd":cwd, "mcpServers":[]}),
             };
@@ -235,7 +259,7 @@ impl AcpRuntime {
                     let params = &message["params"];
                     if message["method"] == "session/update"
                         && let Some(session_id) = params["sessionId"].as_str()
-                        && resume.is_none_or(|id| id == session_id)
+                        && attach.reports(session_id)
                         && let Some(event) = updates::session_snapshot(&params["update"])
                     {
                         if matches!(event, HarnessEventPayloadV1::Usage(_)) {
@@ -247,17 +271,7 @@ impl AcpRuntime {
                     Ok(())
                 })
                 .await?;
-            let id = session["sessionId"]
-                .as_str()
-                .or(resume)
-                .filter(|id| !id.is_empty())
-                .map(str::to_owned)
-                .ok_or_else(|| operation("ACP agent returned no session ID"))?;
-            if resume.is_some_and(|resume| resume != id) {
-                return Err(operation(
-                    "ACP agent returned a different session ID on resume",
-                ));
-            }
+            let id = attach.session_id(&session)?;
             let mut config = SessionConfig::default();
             config.replace(&session);
             let initial_usage = initial_usage
@@ -268,11 +282,7 @@ impl AcpRuntime {
             Ok(AgentSession {
                 id,
                 config,
-                supports_steering: config::supports_steering(&initialized),
-                supports_resume: supports_resume || supports_load,
-                supports_close: initialized
-                    .pointer("/agentCapabilities/sessionCapabilities/close")
-                    .is_some_and(Value::is_object),
+                capabilities,
                 initial_events,
             })
         });
@@ -326,32 +336,24 @@ impl HarnessRuntime for AcpRuntime {
             session_id,
             stream_id,
             mode,
-            mut config,
+            config,
         } = request;
-        let resume = match &mode {
-            SessionMode::New => None,
-            SessionMode::Resume(id) => Some(id.as_str()),
-            SessionMode::Fork(_) => {
-                return Err(HarnessError::Unsupported("ACP session forking".into()));
-            }
-        };
-        let directory = config.working_directory.take();
-        let instructions = config
-            .developer_instructions
-            .take()
-            .map(|text| text.trim().to_owned())
-            .filter(|text| !text.is_empty());
-        if config != RequestConfig::default() {
-            return Err(HarnessError::Unsupported(
-                "ACP uses the agent's configured session settings".into(),
-            ));
-        }
-        let (process, session) = self.open(directory, resume, None, None).await?;
+        let Launch {
+            runtime,
+            directory,
+            settings,
+            instructions,
+        } = self.launch(config)?;
+
+        let (process, session) = runtime
+            .open(directory, Attach::from(&mode), None, None)
+            .await?;
         session::start(
             process,
             session_id,
             stream_id,
             instructions,
+            &settings,
             session,
             events,
             controls,
@@ -365,7 +367,7 @@ impl HarnessRuntime for AcpRuntime {
         events: Arc<dyn EventSink>,
         _controls: Arc<dyn ControlSink>,
     ) -> Result<Arc<dyn RunHandle>, HarnessError> {
-        session::run_once(self.clone(), request, events)
+        session::run_once(self, request, events)
     }
 }
 

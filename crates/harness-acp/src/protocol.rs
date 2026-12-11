@@ -241,7 +241,7 @@ pub(crate) fn response(mut message: Value, method: &str) -> Result<Value, Harnes
                 "ACP agent requires authentication. Sign in using the agent, then retry.",
             ));
         }
-        if code == -32002 && matches!(method, "session/load" | "session/resume") {
+        if code == -32002 && matches!(method, "session/load" | "session/resume" | "session/fork") {
             return Err(operation(
                 "The ACP adapter no longer has this saved session. Start a new chat to continue.",
             ));
@@ -265,7 +265,7 @@ mod tests {
 
     #[test]
     fn missing_saved_session_has_a_redacted_actionable_error() {
-        for method in ["session/load", "session/resume"] {
+        for method in ["session/load", "session/resume", "session/fork"] {
             let error = response(
                 json!({"error": {"code": -32002, "message": "private data"}}),
                 method,

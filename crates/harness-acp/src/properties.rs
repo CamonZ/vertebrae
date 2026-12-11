@@ -187,8 +187,9 @@ fn prose_tracker_matches_segment_oracle() {
     use vertebrae_harness_core::{CompletionStatus, HarnessEventPayloadV1 as Event};
 
     Hegel::new(|tc: TestCase| {
-        let mut tracker = TextTracker::Segmented(None);
+        let mut tracker = TextTracker::segmented();
         let mut expected = String::new();
+        let mut transcript = String::new();
         let mut used = HashSet::new();
         let mut item = None;
         for _ in 0..tc.draw(gs::integers::<usize>().max_value(40)) {
@@ -208,6 +209,7 @@ fn prose_tracker_matches_segment_oracle() {
                             item = Some(id);
                         }
                         expected.push_str(chunk);
+                        transcript.push_str(chunk);
                     }
                     other => panic!("unexpected text update: {other:?}"),
                 }
@@ -226,5 +228,6 @@ fn prose_tracker_matches_segment_oracle() {
                 assert!(tracker.boundary(status).is_none());
             }
         }
+        assert_eq!(tracker.result(), transcript);
     }).run();
 }
