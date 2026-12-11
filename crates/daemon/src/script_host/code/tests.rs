@@ -151,6 +151,7 @@ fn crate_units(root: &Path) -> Vec<Value> {
                         "start": unit.lines.start, "end": unit.lines.end,
                         "key": unit.job.key(),
                         "declarations": unit.declarations.iter().map(ToString::to_string).collect::<Vec<_>>(),
+                        "fingerprint": unit.fingerprint,
                     })
                 })
                 .collect::<Vec<_>>()
@@ -169,6 +170,7 @@ fn split_units(split: &Value) -> Vec<Value> {
                     "path": file["path"], "kind": unit["kind"], "hunk": unit.get("hunk"),
                     "start": unit["lines"]["start"], "end": unit["lines"]["end"],
                     "key": unit["key"], "declarations": unit["declarations"],
+                    "fingerprint": unit.get("fingerprint"),
                 })
             })
         })
@@ -504,9 +506,9 @@ proptest! {
     #![proptest_config(ProptestConfig::with_cases(12))]
 
     /// Whatever functions change, a script's split is the GUI's: the same
-    /// files, units, lines, hunk identities, touched declarations and
-    /// `Job::key`s cut with the ticket's title, which the worktree's
-    /// directory names.
+    /// files, units, lines, hunk identities and fingerprints, touched
+    /// declarations and `Job::key`s cut with the ticket's title, which the
+    /// worktree's directory names. Only hunks carry a fingerprint.
     #[test]
     fn split_changes_matches_the_guis_units_for_the_ticket(
         rust_edits in prop::collection::vec(any::<bool>(), 1..5)
@@ -527,6 +529,9 @@ proptest! {
         actual.sort_by_key(ToString::to_string);
 
         prop_assert!(actual.iter().any(|unit| unit["kind"] == "hunk"));
+        prop_assert!(actual
+            .iter()
+            .all(|unit| (unit["kind"] == "hunk") == unit["fingerprint"].is_string()));
         prop_assert_eq!(actual, expected);
         prop_assert!(!split.to_string().contains(SECRET));
     }
@@ -775,6 +780,66 @@ async fn score_is_unavailable_without_a_usable_scorer_but_split_still_works() {
         if seen.is_none() {
             assert!(!data.started_a_scorer(), "{case}: no unit may be submitted");
         }
+    }
+}
+
+/// A Rhai string literal holding `text`.
+fn rhai_string(text: &str) -> String {
+    let mut literal = String::from('"');
+
+    for character in text.chars() {
+        match character {
+            '"' | '\\' => {
+                literal.push('\\');
+                literal.push(character);
+            }
+            _ if character.is_control() => {
+                literal.push_str(&format!("\\u{:04x}", u32::from(character)));
+            }
+            _ => literal.push(character),
+        }
+    }
+
+    literal.push('"');
+    literal
+}
+
+/// `vtb::code::fnv1a64` gives the digests the GUI's hash gave for the
+/// shared fixture, surrogate pairs included, and refuses anything but a
+/// string as `invalid`.
+#[tokio::test(flavor = "multi_thread")]
+async fn fnv1a64_hashes_text_as_the_gui_does() {
+    const FIXTURE: &str = include_str!("../../../../worktree-changes/tests/fixtures/fnv1a64.json");
+    let cases: Vec<(String, String)> = serde_json::from_str(FIXTURE).unwrap();
+    let server = test_support::sacrum(Sacrum::default()).await;
+    let data = DataDir::new(false, false);
+
+    let texts: Vec<String> = cases.iter().map(|(text, _)| rhai_string(text)).collect();
+    let digests = run(
+        &server,
+        &data,
+        &format!(
+            "[{}].map(|text| vtb::code::fnv1a64(text))",
+            texts.join(", ")
+        ),
+    )
+    .await;
+
+    let expected: Vec<&str> = cases.iter().map(|(_, digest)| digest.as_str()).collect();
+    assert_eq!(digests, json!(expected));
+
+    for argument in ["42", "()", "[\"a\"]", "#{ text: \"a\" }"] {
+        let call = format!("vtb::code::fnv1a64({argument})");
+        let result = run(
+            &server,
+            &data,
+            &format!(
+                "let caught = (); try {{ {call}; }} catch (error) {{ caught = error; }} caught"
+            ),
+        )
+        .await;
+
+        assert_eq!(result["kind"], "invalid", "{call}: {result}");
     }
 }
 

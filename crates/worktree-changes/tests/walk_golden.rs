@@ -1,7 +1,7 @@
 //! The Rust walk cuts the same steps `walkSteps.ts` cut before new-file
-//! pieces moved here: same IDs, pieces, new-side lines and piece patches,
-//! over the shared walk fixtures (`golden.json` was captured from the TS
-//! walk; `walkSteps.golden.test.ts` keeps the TS side on it).
+//! pieces moved here: same IDs, pieces, new-side lines, piece patches and
+//! fingerprints, over the shared walk fixtures (`golden.json` was captured
+//! from the TS walk; `walkSteps.golden.test.ts` keeps the TS side on it).
 use std::{fs, path::Path};
 
 mod support;
@@ -58,6 +58,7 @@ fn rust_walk_matches_the_captured_typescript_walk() {
                         "piece": piece,
                         "lines": step.new_lines(),
                         "patch": patch,
+                        "fingerprint": step.fingerprint,
                     })
                 })
                 .collect();

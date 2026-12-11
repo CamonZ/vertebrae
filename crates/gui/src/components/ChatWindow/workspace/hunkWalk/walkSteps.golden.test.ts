@@ -51,6 +51,7 @@ function captured() {
             : null,
         lines: stepLines(step, "new"),
         patch: step.kind === "piece" ? step.change.patch : null,
+        fingerprint: step.fingerprint,
       })),
     };
   });

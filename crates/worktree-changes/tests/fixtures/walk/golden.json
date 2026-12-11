@@ -10,21 +10,24 @@
           "start": 1,
           "end": 4
         },
-        "patch": null
+        "patch": null,
+        "fingerprint": "0cf180164f37de98"
       },
       {
         "id": "empty.txt",
         "path": "empty.txt",
         "piece": null,
         "lines": null,
-        "patch": null
+        "patch": null,
+        "fingerprint": "992682d12259b296"
       },
       {
         "id": "lib/notes.py#1:1",
         "path": "lib/notes.py",
         "piece": null,
         "lines": null,
-        "patch": null
+        "patch": null,
+        "fingerprint": "9a70d768cda8e396"
       },
       {
         "id": "lib/shop/accounts.ex#1:1",
@@ -37,7 +40,8 @@
           "start": 1,
           "end": 19
         },
-        "patch": "diff --git a/lib/shop/accounts.ex b/lib/shop/accounts.ex\n--- /dev/null\n+++ b/lib/shop/accounts.ex\n@@ -0,0 +1,19 @@\n+defmodule Shop.Accounts do\n+  @moduledoc \"Accounts and their balances.\"\n+\n+  alias Shop.Repo\n+\n+  @doc \"Opens an account.\"\n+  def open(name) do\n+    Repo.insert(%{name: name, balance: 0})\n+  end\n+\n+  @doc \"Deposits an amount.\"\n+  def deposit(account, amount) when amount > 0 do\n+    Repo.update(%{account | balance: account.balance + amount})\n+  end\n+\n+  defp audit(account) do\n+    IO.inspect(account)\n+  end\n+end\n"
+        "patch": "diff --git a/lib/shop/accounts.ex b/lib/shop/accounts.ex\n--- /dev/null\n+++ b/lib/shop/accounts.ex\n@@ -0,0 +1,19 @@\n+defmodule Shop.Accounts do\n+  @moduledoc \"Accounts and their balances.\"\n+\n+  alias Shop.Repo\n+\n+  @doc \"Opens an account.\"\n+  def open(name) do\n+    Repo.insert(%{name: name, balance: 0})\n+  end\n+\n+  @doc \"Deposits an amount.\"\n+  def deposit(account, amount) when amount > 0 do\n+    Repo.update(%{account | balance: account.balance + amount})\n+  end\n+\n+  defp audit(account) do\n+    IO.inspect(account)\n+  end\n+end\n",
+        "fingerprint": "ea04afb0366ce4c9"
       },
       {
         "id": "lib/shop/ledger.ex#1:1",
@@ -50,7 +54,8 @@
           "start": 1,
           "end": 19
         },
-        "patch": "diff --git a/lib/shop/ledger.ex b/lib/shop/ledger.ex\n--- /dev/null\n+++ b/lib/shop/ledger.ex\n@@ -0,0 +1,19 @@\n+defmodule Shop.Ledger do\n+  @moduledoc \"Entries.\"\n+\n+  alias Shop.Repo\n+\n+  @doc \"open\"\n+  def open(entry) do\n+    entry = Map.put(entry, :step_0, 0)\n+    entry = Map.put(entry, :step_1, 1)\n+    entry = Map.put(entry, :step_2, 2)\n+    entry = Map.put(entry, :step_3, 3)\n+    entry = Map.put(entry, :step_4, 4)\n+    entry = Map.put(entry, :step_5, 5)\n+    entry = Map.put(entry, :step_6, 6)\n+    entry = Map.put(entry, :step_7, 7)\n+    entry = Map.put(entry, :step_8, 8)\n+    Repo.update(entry)\n+  end\n+\n"
+        "patch": "diff --git a/lib/shop/ledger.ex b/lib/shop/ledger.ex\n--- /dev/null\n+++ b/lib/shop/ledger.ex\n@@ -0,0 +1,19 @@\n+defmodule Shop.Ledger do\n+  @moduledoc \"Entries.\"\n+\n+  alias Shop.Repo\n+\n+  @doc \"open\"\n+  def open(entry) do\n+    entry = Map.put(entry, :step_0, 0)\n+    entry = Map.put(entry, :step_1, 1)\n+    entry = Map.put(entry, :step_2, 2)\n+    entry = Map.put(entry, :step_3, 3)\n+    entry = Map.put(entry, :step_4, 4)\n+    entry = Map.put(entry, :step_5, 5)\n+    entry = Map.put(entry, :step_6, 6)\n+    entry = Map.put(entry, :step_7, 7)\n+    entry = Map.put(entry, :step_8, 8)\n+    Repo.update(entry)\n+  end\n+\n",
+        "fingerprint": "02648352ba6da0d6"
       },
       {
         "id": "lib/shop/ledger.ex#20:1",
@@ -63,7 +68,8 @@
           "start": 20,
           "end": 33
         },
-        "patch": "diff --git a/lib/shop/ledger.ex b/lib/shop/ledger.ex\n--- /dev/null\n+++ b/lib/shop/ledger.ex\n@@ -0,0 +20,14 @@\n+  @doc \"close\"\n+  def close(entry) do\n+    entry = Map.put(entry, :step_0, 0)\n+    entry = Map.put(entry, :step_1, 1)\n+    entry = Map.put(entry, :step_2, 2)\n+    entry = Map.put(entry, :step_3, 3)\n+    entry = Map.put(entry, :step_4, 4)\n+    entry = Map.put(entry, :step_5, 5)\n+    entry = Map.put(entry, :step_6, 6)\n+    entry = Map.put(entry, :step_7, 7)\n+    entry = Map.put(entry, :step_8, 8)\n+    Repo.update(entry)\n+  end\n+\n"
+        "patch": "diff --git a/lib/shop/ledger.ex b/lib/shop/ledger.ex\n--- /dev/null\n+++ b/lib/shop/ledger.ex\n@@ -0,0 +20,14 @@\n+  @doc \"close\"\n+  def close(entry) do\n+    entry = Map.put(entry, :step_0, 0)\n+    entry = Map.put(entry, :step_1, 1)\n+    entry = Map.put(entry, :step_2, 2)\n+    entry = Map.put(entry, :step_3, 3)\n+    entry = Map.put(entry, :step_4, 4)\n+    entry = Map.put(entry, :step_5, 5)\n+    entry = Map.put(entry, :step_6, 6)\n+    entry = Map.put(entry, :step_7, 7)\n+    entry = Map.put(entry, :step_8, 8)\n+    Repo.update(entry)\n+  end\n+\n",
+        "fingerprint": "0b90c2de015170d2"
       },
       {
         "id": "lib/shop/ledger.ex#34:1",
@@ -76,7 +82,8 @@
           "start": 34,
           "end": 47
         },
-        "patch": "diff --git a/lib/shop/ledger.ex b/lib/shop/ledger.ex\n--- /dev/null\n+++ b/lib/shop/ledger.ex\n@@ -0,0 +34,14 @@\n+  @doc \"audit\"\n+  def audit(entry) do\n+    entry = Map.put(entry, :step_0, 0)\n+    entry = Map.put(entry, :step_1, 1)\n+    entry = Map.put(entry, :step_2, 2)\n+    entry = Map.put(entry, :step_3, 3)\n+    entry = Map.put(entry, :step_4, 4)\n+    entry = Map.put(entry, :step_5, 5)\n+    entry = Map.put(entry, :step_6, 6)\n+    entry = Map.put(entry, :step_7, 7)\n+    entry = Map.put(entry, :step_8, 8)\n+    Repo.update(entry)\n+  end\n+\n"
+        "patch": "diff --git a/lib/shop/ledger.ex b/lib/shop/ledger.ex\n--- /dev/null\n+++ b/lib/shop/ledger.ex\n@@ -0,0 +34,14 @@\n+  @doc \"audit\"\n+  def audit(entry) do\n+    entry = Map.put(entry, :step_0, 0)\n+    entry = Map.put(entry, :step_1, 1)\n+    entry = Map.put(entry, :step_2, 2)\n+    entry = Map.put(entry, :step_3, 3)\n+    entry = Map.put(entry, :step_4, 4)\n+    entry = Map.put(entry, :step_5, 5)\n+    entry = Map.put(entry, :step_6, 6)\n+    entry = Map.put(entry, :step_7, 7)\n+    entry = Map.put(entry, :step_8, 8)\n+    Repo.update(entry)\n+  end\n+\n",
+        "fingerprint": "174aeb3fd4b9c51a"
       },
       {
         "id": "lib/shop/ledger.ex#48:1",
@@ -89,7 +96,8 @@
           "start": 48,
           "end": 61
         },
-        "patch": "diff --git a/lib/shop/ledger.ex b/lib/shop/ledger.ex\n--- /dev/null\n+++ b/lib/shop/ledger.ex\n@@ -0,0 +48,14 @@\n+  @doc \"settle\"\n+  def settle(entry) do\n+    entry = Map.put(entry, :step_0, 0)\n+    entry = Map.put(entry, :step_1, 1)\n+    entry = Map.put(entry, :step_2, 2)\n+    entry = Map.put(entry, :step_3, 3)\n+    entry = Map.put(entry, :step_4, 4)\n+    entry = Map.put(entry, :step_5, 5)\n+    entry = Map.put(entry, :step_6, 6)\n+    entry = Map.put(entry, :step_7, 7)\n+    entry = Map.put(entry, :step_8, 8)\n+    Repo.update(entry)\n+  end\n+end\n"
+        "patch": "diff --git a/lib/shop/ledger.ex b/lib/shop/ledger.ex\n--- /dev/null\n+++ b/lib/shop/ledger.ex\n@@ -0,0 +48,14 @@\n+  @doc \"settle\"\n+  def settle(entry) do\n+    entry = Map.put(entry, :step_0, 0)\n+    entry = Map.put(entry, :step_1, 1)\n+    entry = Map.put(entry, :step_2, 2)\n+    entry = Map.put(entry, :step_3, 3)\n+    entry = Map.put(entry, :step_4, 4)\n+    entry = Map.put(entry, :step_5, 5)\n+    entry = Map.put(entry, :step_6, 6)\n+    entry = Map.put(entry, :step_7, 7)\n+    entry = Map.put(entry, :step_8, 8)\n+    Repo.update(entry)\n+  end\n+end\n",
+        "fingerprint": "053ec84854ce3be9"
       },
       {
         "id": "notes/todo.md#1:1",
@@ -99,7 +107,8 @@
           "start": 1,
           "end": 2
         },
-        "patch": null
+        "patch": null,
+        "fingerprint": "7fed5681137cbf24"
       },
       {
         "id": "src/inventory.rs#1:1",
@@ -112,7 +121,8 @@
           "start": 1,
           "end": 16
         },
-        "patch": "diff --git a/src/inventory.rs b/src/inventory.rs\n--- /dev/null\n+++ b/src/inventory.rs\n@@ -0,0 +1,16 @@\n+use std::collections::BTreeMap;\n+use std::fmt;\n+\n+/// Stock on hand.\n+#[derive(Debug, Default)]\n+pub struct Inventory {\n+    items: Vec<Item>,\n+    index: BTreeMap<String, usize>,\n+}\n+\n+#[derive(Debug)]\n+pub struct Item {\n+    name: String,\n+    count: u32,\n+}\n+\n"
+        "patch": "diff --git a/src/inventory.rs b/src/inventory.rs\n--- /dev/null\n+++ b/src/inventory.rs\n@@ -0,0 +1,16 @@\n+use std::collections::BTreeMap;\n+use std::fmt;\n+\n+/// Stock on hand.\n+#[derive(Debug, Default)]\n+pub struct Inventory {\n+    items: Vec<Item>,\n+    index: BTreeMap<String, usize>,\n+}\n+\n+#[derive(Debug)]\n+pub struct Item {\n+    name: String,\n+    count: u32,\n+}\n+\n",
+        "fingerprint": "a9849af8f00b43ff"
       },
       {
         "id": "src/inventory.rs#17:1",
@@ -125,7 +135,8 @@
           "start": 17,
           "end": 97
         },
-        "patch": "diff --git a/src/inventory.rs b/src/inventory.rs\n--- /dev/null\n+++ b/src/inventory.rs\n@@ -0,0 +17,81 @@\n+impl Inventory {\n+    pub fn add(&mut self, name: &str, count: u32) {\n+        self.index.insert(name.into(), self.items.len());\n+        self.items.push(Item { name: name.into(), count });\n+    }\n+\n+pub fn total(&self) -> u32 {\n+        let mut total = 0;\n+        total += self.items[1 % self.items.len()].count;\n+        total += self.items[2 % self.items.len()].count;\n+        total += self.items[3 % self.items.len()].count;\n+        total += self.items[4 % self.items.len()].count;\n+        total += self.items[5 % self.items.len()].count;\n+        total += self.items[6 % self.items.len()].count;\n+        total += self.items[7 % self.items.len()].count;\n+        total += self.items[8 % self.items.len()].count;\n+        total += self.items[9 % self.items.len()].count;\n+        total += self.items[10 % self.items.len()].count;\n+        total += self.items[11 % self.items.len()].count;\n+        total += self.items[12 % self.items.len()].count;\n+        total += self.items[13 % self.items.len()].count;\n+        total += self.items[14 % self.items.len()].count;\n+        total += self.items[15 % self.items.len()].count;\n+        total += self.items[16 % self.items.len()].count;\n+        total += self.items[17 % self.items.len()].count;\n+        total += self.items[18 % self.items.len()].count;\n+        total += self.items[19 % self.items.len()].count;\n+        total += self.items[20 % self.items.len()].count;\n+        total += self.items[21 % self.items.len()].count;\n+        total += self.items[22 % self.items.len()].count;\n+        total += self.items[23 % self.items.len()].count;\n+        total += self.items[24 % self.items.len()].count;\n+        total += self.items[25 % self.items.len()].count;\n+        total += self.items[26 % self.items.len()].count;\n+        total += self.items[27 % self.items.len()].count;\n+        total += self.items[28 % self.items.len()].count;\n+        total += self.items[29 % self.items.len()].count;\n+        total += self.items[30 % self.items.len()].count;\n+        total += self.items[31 % self.items.len()].count;\n+        total += self.items[32 % self.items.len()].count;\n+        total += self.items[33 % self.items.len()].count;\n+        total += self.items[34 % self.items.len()].count;\n+        total += self.items[35 % self.items.len()].count;\n+        total += self.items[36 % self.items.len()].count;\n+        total += self.items[37 % self.items.len()].count;\n+        total += self.items[38 % self.items.len()].count;\n+        total += self.items[39 % self.items.len()].count;\n+        total += self.items[40 % self.items.len()].count;\n+        total += self.items[41 % self.items.len()].count;\n+        total += self.items[42 % self.items.len()].count;\n+        total += self.items[43 % self.items.len()].count;\n+        total += self.items[44 % self.items.len()].count;\n+        total += self.items[45 % self.items.len()].count;\n+        total += self.items[46 % self.items.len()].count;\n+        total += self.items[47 % self.items.len()].count;\n+        total += self.items[48 % self.items.len()].count;\n+        total += self.items[49 % self.items.len()].count;\n+        total += self.items[50 % self.items.len()].count;\n+        total += self.items[51 % self.items.len()].count;\n+        total += self.items[52 % self.items.len()].count;\n+        total += self.items[53 % self.items.len()].count;\n+        total += self.items[54 % self.items.len()].count;\n+        total += self.items[55 % self.items.len()].count;\n+        total += self.items[56 % self.items.len()].count;\n+        total += self.items[57 % self.items.len()].count;\n+        total += self.items[58 % self.items.len()].count;\n+        total += self.items[59 % self.items.len()].count;\n+        total += self.items[60 % self.items.len()].count;\n+        total += self.items[61 % self.items.len()].count;\n+        total += self.items[62 % self.items.len()].count;\n+        total += self.items[63 % self.items.len()].count;\n+        total += self.items[64 % self.items.len()].count;\n+        total += self.items[65 % self.items.len()].count;\n+        total += self.items[66 % self.items.len()].count;\n+        total += self.items[67 % self.items.len()].count;\n+        total += self.items[68 % self.items.len()].count;\n+        total += self.items[69 % self.items.len()].count;\n+        total += self.items[70 % self.items.len()].count;\n+        total\n+    }\n+\n"
+        "patch": "diff --git a/src/inventory.rs b/src/inventory.rs\n--- /dev/null\n+++ b/src/inventory.rs\n@@ -0,0 +17,81 @@\n+impl Inventory {\n+    pub fn add(&mut self, name: &str, count: u32) {\n+        self.index.insert(name.into(), self.items.len());\n+        self.items.push(Item { name: name.into(), count });\n+    }\n+\n+pub fn total(&self) -> u32 {\n+        let mut total = 0;\n+        total += self.items[1 % self.items.len()].count;\n+        total += self.items[2 % self.items.len()].count;\n+        total += self.items[3 % self.items.len()].count;\n+        total += self.items[4 % self.items.len()].count;\n+        total += self.items[5 % self.items.len()].count;\n+        total += self.items[6 % self.items.len()].count;\n+        total += self.items[7 % self.items.len()].count;\n+        total += self.items[8 % self.items.len()].count;\n+        total += self.items[9 % self.items.len()].count;\n+        total += self.items[10 % self.items.len()].count;\n+        total += self.items[11 % self.items.len()].count;\n+        total += self.items[12 % self.items.len()].count;\n+        total += self.items[13 % self.items.len()].count;\n+        total += self.items[14 % self.items.len()].count;\n+        total += self.items[15 % self.items.len()].count;\n+        total += self.items[16 % self.items.len()].count;\n+        total += self.items[17 % self.items.len()].count;\n+        total += self.items[18 % self.items.len()].count;\n+        total += self.items[19 % self.items.len()].count;\n+        total += self.items[20 % self.items.len()].count;\n+        total += self.items[21 % self.items.len()].count;\n+        total += self.items[22 % self.items.len()].count;\n+        total += self.items[23 % self.items.len()].count;\n+        total += self.items[24 % self.items.len()].count;\n+        total += self.items[25 % self.items.len()].count;\n+        total += self.items[26 % self.items.len()].count;\n+        total += self.items[27 % self.items.len()].count;\n+        total += self.items[28 % self.items.len()].count;\n+        total += self.items[29 % self.items.len()].count;\n+        total += self.items[30 % self.items.len()].count;\n+        total += self.items[31 % self.items.len()].count;\n+        total += self.items[32 % self.items.len()].count;\n+        total += self.items[33 % self.items.len()].count;\n+        total += self.items[34 % self.items.len()].count;\n+        total += self.items[35 % self.items.len()].count;\n+        total += self.items[36 % self.items.len()].count;\n+        total += self.items[37 % self.items.len()].count;\n+        total += self.items[38 % self.items.len()].count;\n+        total += self.items[39 % self.items.len()].count;\n+        total += self.items[40 % self.items.len()].count;\n+        total += self.items[41 % self.items.len()].count;\n+        total += self.items[42 % self.items.len()].count;\n+        total += self.items[43 % self.items.len()].count;\n+        total += self.items[44 % self.items.len()].count;\n+        total += self.items[45 % self.items.len()].count;\n+        total += self.items[46 % self.items.len()].count;\n+        total += self.items[47 % self.items.len()].count;\n+        total += self.items[48 % self.items.len()].count;\n+        total += self.items[49 % self.items.len()].count;\n+        total += self.items[50 % self.items.len()].count;\n+        total += self.items[51 % self.items.len()].count;\n+        total += self.items[52 % self.items.len()].count;\n+        total += self.items[53 % self.items.len()].count;\n+        total += self.items[54 % self.items.len()].count;\n+        total += self.items[55 % self.items.len()].count;\n+        total += self.items[56 % self.items.len()].count;\n+        total += self.items[57 % self.items.len()].count;\n+        total += self.items[58 % self.items.len()].count;\n+        total += self.items[59 % self.items.len()].count;\n+        total += self.items[60 % self.items.len()].count;\n+        total += self.items[61 % self.items.len()].count;\n+        total += self.items[62 % self.items.len()].count;\n+        total += self.items[63 % self.items.len()].count;\n+        total += self.items[64 % self.items.len()].count;\n+        total += self.items[65 % self.items.len()].count;\n+        total += self.items[66 % self.items.len()].count;\n+        total += self.items[67 % self.items.len()].count;\n+        total += self.items[68 % self.items.len()].count;\n+        total += self.items[69 % self.items.len()].count;\n+        total += self.items[70 % self.items.len()].count;\n+        total\n+    }\n+\n",
+        "fingerprint": "0e166b99851989c1"
       },
       {
         "id": "src/inventory.rs#98:1",
@@ -138,7 +149,8 @@
           "start": 98,
           "end": 119
         },
-        "patch": "diff --git a/src/inventory.rs b/src/inventory.rs\n--- /dev/null\n+++ b/src/inventory.rs\n@@ -0,0 +98,22 @@\n+pub fn get(&self, name: &str) -> Option<&Item> {\n+        self.index.get(name).map(|&i| &self.items[i])\n+    }\n+}\n+\n+impl fmt::Display for Inventory {\n+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n+        write!(f, \"{} items\", self.items.len())\n+    }\n+}\n+\n+#[cfg(test)]\n+mod tests {\n+    use super::*;\n+\n+    #[test]\n+    fn adds() {\n+        let mut inventory = Inventory::default();\n+        inventory.add(\"bolt\", 3);\n+        assert_eq!(inventory.get(\"bolt\").unwrap().count, 3);\n+    }\n+}\n"
+        "patch": "diff --git a/src/inventory.rs b/src/inventory.rs\n--- /dev/null\n+++ b/src/inventory.rs\n@@ -0,0 +98,22 @@\n+pub fn get(&self, name: &str) -> Option<&Item> {\n+        self.index.get(name).map(|&i| &self.items[i])\n+    }\n+}\n+\n+impl fmt::Display for Inventory {\n+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {\n+        write!(f, \"{} items\", self.items.len())\n+    }\n+}\n+\n+#[cfg(test)]\n+mod tests {\n+    use super::*;\n+\n+    #[test]\n+    fn adds() {\n+        let mut inventory = Inventory::default();\n+        inventory.add(\"bolt\", 3);\n+        assert_eq!(inventory.get(\"bolt\").unwrap().count, 3);\n+    }\n+}\n",
+        "fingerprint": "5d36e4fab0ed738b"
       },
       {
         "id": "src/ledger.rs#1:1",
@@ -148,7 +160,8 @@
           "start": 1,
           "end": 6
         },
-        "patch": null
+        "patch": null,
+        "fingerprint": "d6939b7d32646849"
       },
       {
         "id": "src/ledger.rs#15:15",
@@ -158,7 +171,8 @@
           "start": 15,
           "end": 20
         },
-        "patch": null
+        "patch": null,
+        "fingerprint": "5afefa284249d1f2"
       },
       {
         "id": "src/ledger.rs#27:29",
@@ -168,7 +182,8 @@
           "start": 27,
           "end": 34
         },
-        "patch": null
+        "patch": null,
+        "fingerprint": "8e8e52d1696b0213"
       },
       {
         "id": "src/tiny.rs#1:1",
@@ -181,7 +196,8 @@
           "start": 1,
           "end": 1
         },
-        "patch": "diff --git a/src/tiny.rs b/src/tiny.rs\n--- /dev/null\n+++ b/src/tiny.rs\n@@ -0,0 +1,1 @@\n+pub fn tiny() {}\n"
+        "patch": "diff --git a/src/tiny.rs b/src/tiny.rs\n--- /dev/null\n+++ b/src/tiny.rs\n@@ -0,0 +1,1 @@\n+pub fn tiny() {}\n",
+        "fingerprint": "58180a2245257df0"
       },
       {
         "id": "tools/filters.py#1:1",
@@ -194,7 +210,8 @@
           "start": 1,
           "end": 20
         },
-        "patch": "diff --git a/tools/filters.py b/tools/filters.py\n--- /dev/null\n+++ b/tools/filters.py\n@@ -0,0 +1,20 @@\n+import csv\n+import sys\n+\n+\n+def first(rows):\n+    rows = [row for row in rows if row != 0]\n+    rows = [row for row in rows if row != 1]\n+    rows = [row for row in rows if row != 2]\n+    rows = [row for row in rows if row != 3]\n+    rows = [row for row in rows if row != 4]\n+    rows = [row for row in rows if row != 5]\n+    rows = [row for row in rows if row != 6]\n+    rows = [row for row in rows if row != 7]\n+    rows = [row for row in rows if row != 8]\n+    rows = [row for row in rows if row != 9]\n+    rows = [row for row in rows if row != 10]\n+    rows = [row for row in rows if row != 11]\n+    return rows\n+\n+\n"
+        "patch": "diff --git a/tools/filters.py b/tools/filters.py\n--- /dev/null\n+++ b/tools/filters.py\n@@ -0,0 +1,20 @@\n+import csv\n+import sys\n+\n+\n+def first(rows):\n+    rows = [row for row in rows if row != 0]\n+    rows = [row for row in rows if row != 1]\n+    rows = [row for row in rows if row != 2]\n+    rows = [row for row in rows if row != 3]\n+    rows = [row for row in rows if row != 4]\n+    rows = [row for row in rows if row != 5]\n+    rows = [row for row in rows if row != 6]\n+    rows = [row for row in rows if row != 7]\n+    rows = [row for row in rows if row != 8]\n+    rows = [row for row in rows if row != 9]\n+    rows = [row for row in rows if row != 10]\n+    rows = [row for row in rows if row != 11]\n+    return rows\n+\n+\n",
+        "fingerprint": "0d57c6a47b9fff1c"
       },
       {
         "id": "tools/filters.py#21:1",
@@ -207,7 +224,8 @@
           "start": 21,
           "end": 36
         },
-        "patch": "diff --git a/tools/filters.py b/tools/filters.py\n--- /dev/null\n+++ b/tools/filters.py\n@@ -0,0 +21,16 @@\n+def second(rows):\n+    rows = [row for row in rows if row != 0]\n+    rows = [row for row in rows if row != 1]\n+    rows = [row for row in rows if row != 2]\n+    rows = [row for row in rows if row != 3]\n+    rows = [row for row in rows if row != 4]\n+    rows = [row for row in rows if row != 5]\n+    rows = [row for row in rows if row != 6]\n+    rows = [row for row in rows if row != 7]\n+    rows = [row for row in rows if row != 8]\n+    rows = [row for row in rows if row != 9]\n+    rows = [row for row in rows if row != 10]\n+    rows = [row for row in rows if row != 11]\n+    return rows\n+\n+\n"
+        "patch": "diff --git a/tools/filters.py b/tools/filters.py\n--- /dev/null\n+++ b/tools/filters.py\n@@ -0,0 +21,16 @@\n+def second(rows):\n+    rows = [row for row in rows if row != 0]\n+    rows = [row for row in rows if row != 1]\n+    rows = [row for row in rows if row != 2]\n+    rows = [row for row in rows if row != 3]\n+    rows = [row for row in rows if row != 4]\n+    rows = [row for row in rows if row != 5]\n+    rows = [row for row in rows if row != 6]\n+    rows = [row for row in rows if row != 7]\n+    rows = [row for row in rows if row != 8]\n+    rows = [row for row in rows if row != 9]\n+    rows = [row for row in rows if row != 10]\n+    rows = [row for row in rows if row != 11]\n+    return rows\n+\n+\n",
+        "fingerprint": "fe19b0cadec8813b"
       },
       {
         "id": "tools/filters.py#37:1",
@@ -220,7 +238,8 @@
           "start": 37,
           "end": 54
         },
-        "patch": "diff --git a/tools/filters.py b/tools/filters.py\n--- /dev/null\n+++ b/tools/filters.py\n@@ -0,0 +37,18 @@\n+def third(rows):\n+    rows = [row for row in rows if row != 0]\n+    rows = [row for row in rows if row != 1]\n+    rows = [row for row in rows if row != 2]\n+    rows = [row for row in rows if row != 3]\n+    rows = [row for row in rows if row != 4]\n+    rows = [row for row in rows if row != 5]\n+    rows = [row for row in rows if row != 6]\n+    rows = [row for row in rows if row != 7]\n+    rows = [row for row in rows if row != 8]\n+    rows = [row for row in rows if row != 9]\n+    rows = [row for row in rows if row != 10]\n+    rows = [row for row in rows if row != 11]\n+    return rows\n+\n+\n+if __name__ == \"__main__\":\n+    main(sys.argv)\n\\ No newline at end of file\n"
+        "patch": "diff --git a/tools/filters.py b/tools/filters.py\n--- /dev/null\n+++ b/tools/filters.py\n@@ -0,0 +37,18 @@\n+def third(rows):\n+    rows = [row for row in rows if row != 0]\n+    rows = [row for row in rows if row != 1]\n+    rows = [row for row in rows if row != 2]\n+    rows = [row for row in rows if row != 3]\n+    rows = [row for row in rows if row != 4]\n+    rows = [row for row in rows if row != 5]\n+    rows = [row for row in rows if row != 6]\n+    rows = [row for row in rows if row != 7]\n+    rows = [row for row in rows if row != 8]\n+    rows = [row for row in rows if row != 9]\n+    rows = [row for row in rows if row != 10]\n+    rows = [row for row in rows if row != 11]\n+    return rows\n+\n+\n+if __name__ == \"__main__\":\n+    main(sys.argv)\n\\ No newline at end of file\n",
+        "fingerprint": "960b045663cd05e4"
       },
       {
         "id": "tools/report.py#1:1",
@@ -233,7 +252,8 @@
           "start": 1,
           "end": 24
         },
-        "patch": "diff --git a/tools/report.py b/tools/report.py\n--- /dev/null\n+++ b/tools/report.py\n@@ -0,0 +1,24 @@\n+import csv\n+import sys\n+\n+\n+def read(path):\n+    with open(path) as handle:\n+        return list(csv.DictReader(handle))\n+\n+\n+def summarize(rows):\n+    totals = {}\n+    for row in rows:\n+        totals[row[\"name\"]] = totals.get(row[\"name\"], 0) + int(row[\"count\"])\n+    return totals\n+\n+\n+def main():\n+    rows = read(sys.argv[1])\n+    for name, total in sorted(summarize(rows).items()):\n+        print(name, total)\n+\n+\n+if __name__ == \"__main__\":\n+    main()\n\\ No newline at end of file\n"
+        "patch": "diff --git a/tools/report.py b/tools/report.py\n--- /dev/null\n+++ b/tools/report.py\n@@ -0,0 +1,24 @@\n+import csv\n+import sys\n+\n+\n+def read(path):\n+    with open(path) as handle:\n+        return list(csv.DictReader(handle))\n+\n+\n+def summarize(rows):\n+    totals = {}\n+    for row in rows:\n+        totals[row[\"name\"]] = totals.get(row[\"name\"], 0) + int(row[\"count\"])\n+    return totals\n+\n+\n+def main():\n+    rows = read(sys.argv[1])\n+    for name, total in sorted(summarize(rows).items()):\n+        print(name, total)\n+\n+\n+if __name__ == \"__main__\":\n+    main()\n\\ No newline at end of file\n",
+        "fingerprint": "719a0ea6e5e10db6"
       },
       {
         "id": "web/cart.ts#1:1",
@@ -246,7 +266,8 @@
           "start": 1,
           "end": 8
         },
-        "patch": "diff --git a/web/cart.ts b/web/cart.ts\n--- /dev/null\n+++ b/web/cart.ts\n@@ -0,0 +1,8 @@\n+import { price } from \"./price\";\n+import type { Item } from \"./item\";\n+\n+export interface Line {\n+  item: Item;\n+  quantity: number;\n+}\n+\n"
+        "patch": "diff --git a/web/cart.ts b/web/cart.ts\n--- /dev/null\n+++ b/web/cart.ts\n@@ -0,0 +1,8 @@\n+import { price } from \"./price\";\n+import type { Item } from \"./item\";\n+\n+export interface Line {\n+  item: Item;\n+  quantity: number;\n+}\n+\n",
+        "fingerprint": "2d9225716578956a"
       },
       {
         "id": "web/cart.ts#9:1",
@@ -259,14 +280,16 @@
           "start": 9,
           "end": 29
         },
-        "patch": "diff --git a/web/cart.ts b/web/cart.ts\n--- /dev/null\n+++ b/web/cart.ts\n@@ -0,0 +9,21 @@\n+export class Cart {\n+  private lines: Line[] = [];\n+\n+  add(item: Item, quantity = 1): void {\n+    const line = this.lines.find((l) => l.item.id === item.id);\n+    if (line) line.quantity += quantity;\n+    else this.lines.push({ item, quantity });\n+  }\n+\n+  remove(id: string): void {\n+    this.lines = this.lines.filter((l) => l.item.id !== id);\n+  }\n+\n+  total(): number {\n+    return this.lines.reduce((sum, l) => sum + price(l.item) * l.quantity, 0);\n+  }\n+}\n+\n+export function emptyCart(): Cart {\n+  return new Cart();\n+}\n"
+        "patch": "diff --git a/web/cart.ts b/web/cart.ts\n--- /dev/null\n+++ b/web/cart.ts\n@@ -0,0 +9,21 @@\n+export class Cart {\n+  private lines: Line[] = [];\n+\n+  add(item: Item, quantity = 1): void {\n+    const line = this.lines.find((l) => l.item.id === item.id);\n+    if (line) line.quantity += quantity;\n+    else this.lines.push({ item, quantity });\n+  }\n+\n+  remove(id: string): void {\n+    this.lines = this.lines.filter((l) => l.item.id !== id);\n+  }\n+\n+  total(): number {\n+    return this.lines.reduce((sum, l) => sum + price(l.item) * l.quantity, 0);\n+  }\n+}\n+\n+export function emptyCart(): Cart {\n+  return new Cart();\n+}\n",
+        "fingerprint": "0fa9fbaa768f1859"
       },
       {
         "id": "assets/logo.bin",
         "path": "assets/logo.bin",
         "piece": null,
         "lines": null,
-        "patch": null
+        "patch": null,
+        "fingerprint": "49b012e2a7697235"
       }
     ]
   },
@@ -281,7 +304,8 @@
           "start": 1,
           "end": 3
         },
-        "patch": null
+        "patch": null,
+        "fingerprint": "6ebcda66d905ef5b"
       },
       {
         "id": "src/one_line.py#1:1",
@@ -294,7 +318,8 @@
           "start": 1,
           "end": 1
         },
-        "patch": "diff --git a/src/one_line.py b/src/one_line.py\n--- /dev/null\n+++ b/src/one_line.py\n@@ -0,0 +1,1 @@\n+VALUE = 1\n"
+        "patch": "diff --git a/src/one_line.py b/src/one_line.py\n--- /dev/null\n+++ b/src/one_line.py\n@@ -0,0 +1,1 @@\n+VALUE = 1\n",
+        "fingerprint": "4c35b7d7ccdece56"
       },
       {
         "id": "src/rows.py#1:1",
@@ -307,7 +332,8 @@
           "start": 1,
           "end": 38
         },
-        "patch": "diff --git a/src/rows.py b/src/rows.py\n--- /dev/null\n+++ b/src/rows.py\n@@ -0,0 +1,38 @@\n+import csv\n+import sys\n+\n+\n+def keep(rows):\n+    rows = [row for row in rows if row != 0]\n+    rows = [row for row in rows if row != 1]\n+    rows = [row for row in rows if row != 2]\n+    rows = [row for row in rows if row != 3]\n+    rows = [row for row in rows if row != 4]\n+    rows = [row for row in rows if row != 5]\n+    rows = [row for row in rows if row != 6]\n+    rows = [row for row in rows if row != 7]\n+    rows = [row for row in rows if row != 8]\n+    rows = [row for row in rows if row != 9]\n+    rows = [row for row in rows if row != 10]\n+    rows = [row for row in rows if row != 11]\n+    rows = [row for row in rows if row != 12]\n+    rows = [row for row in rows if row != 13]\n+    rows = [row for row in rows if row != 14]\n+    rows = [row for row in rows if row != 15]\n+    rows = [row for row in rows if row != 16]\n+    rows = [row for row in rows if row != 17]\n+    rows = [row for row in rows if row != 18]\n+    rows = [row for row in rows if row != 19]\n+    rows = [row for row in rows if row != 20]\n+    rows = [row for row in rows if row != 21]\n+    rows = [row for row in rows if row != 22]\n+    rows = [row for row in rows if row != 23]\n+    rows = [row for row in rows if row != 24]\n+    rows = [row for row in rows if row != 25]\n+    rows = [row for row in rows if row != 26]\n+    rows = [row for row in rows if row != 27]\n+    rows = [row for row in rows if row != 28]\n+    rows = [row for row in rows if row != 29]\n+    return rows\n+\n+\n"
+        "patch": "diff --git a/src/rows.py b/src/rows.py\n--- /dev/null\n+++ b/src/rows.py\n@@ -0,0 +1,38 @@\n+import csv\n+import sys\n+\n+\n+def keep(rows):\n+    rows = [row for row in rows if row != 0]\n+    rows = [row for row in rows if row != 1]\n+    rows = [row for row in rows if row != 2]\n+    rows = [row for row in rows if row != 3]\n+    rows = [row for row in rows if row != 4]\n+    rows = [row for row in rows if row != 5]\n+    rows = [row for row in rows if row != 6]\n+    rows = [row for row in rows if row != 7]\n+    rows = [row for row in rows if row != 8]\n+    rows = [row for row in rows if row != 9]\n+    rows = [row for row in rows if row != 10]\n+    rows = [row for row in rows if row != 11]\n+    rows = [row for row in rows if row != 12]\n+    rows = [row for row in rows if row != 13]\n+    rows = [row for row in rows if row != 14]\n+    rows = [row for row in rows if row != 15]\n+    rows = [row for row in rows if row != 16]\n+    rows = [row for row in rows if row != 17]\n+    rows = [row for row in rows if row != 18]\n+    rows = [row for row in rows if row != 19]\n+    rows = [row for row in rows if row != 20]\n+    rows = [row for row in rows if row != 21]\n+    rows = [row for row in rows if row != 22]\n+    rows = [row for row in rows if row != 23]\n+    rows = [row for row in rows if row != 24]\n+    rows = [row for row in rows if row != 25]\n+    rows = [row for row in rows if row != 26]\n+    rows = [row for row in rows if row != 27]\n+    rows = [row for row in rows if row != 28]\n+    rows = [row for row in rows if row != 29]\n+    return rows\n+\n+\n",
+        "fingerprint": "1f74ae72c3382367"
       },
       {
         "id": "src/rows.py#39:1",
@@ -320,7 +346,8 @@
           "start": 39,
           "end": 74
         },
-        "patch": "diff --git a/src/rows.py b/src/rows.py\n--- /dev/null\n+++ b/src/rows.py\n@@ -0,0 +39,36 @@\n+def drop(rows):\n+    rows = [row for row in rows if row != 0]\n+    rows = [row for row in rows if row != 1]\n+    rows = [row for row in rows if row != 2]\n+    rows = [row for row in rows if row != 3]\n+    rows = [row for row in rows if row != 4]\n+    rows = [row for row in rows if row != 5]\n+    rows = [row for row in rows if row != 6]\n+    rows = [row for row in rows if row != 7]\n+    rows = [row for row in rows if row != 8]\n+    rows = [row for row in rows if row != 9]\n+    rows = [row for row in rows if row != 10]\n+    rows = [row for row in rows if row != 11]\n+    rows = [row for row in rows if row != 12]\n+    rows = [row for row in rows if row != 13]\n+    rows = [row for row in rows if row != 14]\n+    rows = [row for row in rows if row != 15]\n+    rows = [row for row in rows if row != 16]\n+    rows = [row for row in rows if row != 17]\n+    rows = [row for row in rows if row != 18]\n+    rows = [row for row in rows if row != 19]\n+    rows = [row for row in rows if row != 20]\n+    rows = [row for row in rows if row != 21]\n+    rows = [row for row in rows if row != 22]\n+    rows = [row for row in rows if row != 23]\n+    rows = [row for row in rows if row != 24]\n+    rows = [row for row in rows if row != 25]\n+    rows = [row for row in rows if row != 26]\n+    rows = [row for row in rows if row != 27]\n+    rows = [row for row in rows if row != 28]\n+    rows = [row for row in rows if row != 29]\n+    return rows\n+\n+\n+if __name__ == \"__main__\":\n+    main(sys.argv)\n"
+        "patch": "diff --git a/src/rows.py b/src/rows.py\n--- /dev/null\n+++ b/src/rows.py\n@@ -0,0 +39,36 @@\n+def drop(rows):\n+    rows = [row for row in rows if row != 0]\n+    rows = [row for row in rows if row != 1]\n+    rows = [row for row in rows if row != 2]\n+    rows = [row for row in rows if row != 3]\n+    rows = [row for row in rows if row != 4]\n+    rows = [row for row in rows if row != 5]\n+    rows = [row for row in rows if row != 6]\n+    rows = [row for row in rows if row != 7]\n+    rows = [row for row in rows if row != 8]\n+    rows = [row for row in rows if row != 9]\n+    rows = [row for row in rows if row != 10]\n+    rows = [row for row in rows if row != 11]\n+    rows = [row for row in rows if row != 12]\n+    rows = [row for row in rows if row != 13]\n+    rows = [row for row in rows if row != 14]\n+    rows = [row for row in rows if row != 15]\n+    rows = [row for row in rows if row != 16]\n+    rows = [row for row in rows if row != 17]\n+    rows = [row for row in rows if row != 18]\n+    rows = [row for row in rows if row != 19]\n+    rows = [row for row in rows if row != 20]\n+    rows = [row for row in rows if row != 21]\n+    rows = [row for row in rows if row != 22]\n+    rows = [row for row in rows if row != 23]\n+    rows = [row for row in rows if row != 24]\n+    rows = [row for row in rows if row != 25]\n+    rows = [row for row in rows if row != 26]\n+    rows = [row for row in rows if row != 27]\n+    rows = [row for row in rows if row != 28]\n+    rows = [row for row in rows if row != 29]\n+    return rows\n+\n+\n+if __name__ == \"__main__\":\n+    main(sys.argv)\n",
+        "fingerprint": "c4ac8176f6a4c8b6"
       },
       {
         "id": "src/scale.js#1:1",
@@ -333,7 +360,8 @@
           "start": 1,
           "end": 21
         },
-        "patch": "diff --git a/src/scale.js b/src/scale.js\n--- /dev/null\n+++ b/src/scale.js\n@@ -0,0 +1,21 @@\n+export const small = 1;\n+export const medium = 2;\n+\n+export function grow(value) {\n+  value = value + 0;\n+  value = value + 1;\n+  value = value + 2;\n+  value = value + 3;\n+  value = value + 4;\n+  value = value + 5;\n+  value = value + 6;\n+  value = value + 7;\n+  value = value + 8;\n+  value = value + 9;\n+  value = value + 10;\n+  value = value + 11;\n+  value = value + 12;\n+  value = value + 13;\n+  return value;\n+}\n+\n"
+        "patch": "diff --git a/src/scale.js b/src/scale.js\n--- /dev/null\n+++ b/src/scale.js\n@@ -0,0 +1,21 @@\n+export const small = 1;\n+export const medium = 2;\n+\n+export function grow(value) {\n+  value = value + 0;\n+  value = value + 1;\n+  value = value + 2;\n+  value = value + 3;\n+  value = value + 4;\n+  value = value + 5;\n+  value = value + 6;\n+  value = value + 7;\n+  value = value + 8;\n+  value = value + 9;\n+  value = value + 10;\n+  value = value + 11;\n+  value = value + 12;\n+  value = value + 13;\n+  return value;\n+}\n+\n",
+        "fingerprint": "7cce0d1e3198466d"
       },
       {
         "id": "src/scale.js#22:1",
@@ -346,7 +374,8 @@
           "start": 22,
           "end": 39
         },
-        "patch": "diff --git a/src/scale.js b/src/scale.js\n--- /dev/null\n+++ b/src/scale.js\n@@ -0,0 +22,18 @@\n+export function shrink(value) {\n+  value = value + 0;\n+  value = value + 1;\n+  value = value + 2;\n+  value = value + 3;\n+  value = value + 4;\n+  value = value + 5;\n+  value = value + 6;\n+  value = value + 7;\n+  value = value + 8;\n+  value = value + 9;\n+  value = value + 10;\n+  value = value + 11;\n+  value = value + 12;\n+  value = value + 13;\n+  return value;\n+}\n+\n"
+        "patch": "diff --git a/src/scale.js b/src/scale.js\n--- /dev/null\n+++ b/src/scale.js\n@@ -0,0 +22,18 @@\n+export function shrink(value) {\n+  value = value + 0;\n+  value = value + 1;\n+  value = value + 2;\n+  value = value + 3;\n+  value = value + 4;\n+  value = value + 5;\n+  value = value + 6;\n+  value = value + 7;\n+  value = value + 8;\n+  value = value + 9;\n+  value = value + 10;\n+  value = value + 11;\n+  value = value + 12;\n+  value = value + 13;\n+  return value;\n+}\n+\n",
+        "fingerprint": "3ad99ac99c2d97dd"
       },
       {
         "id": "src/scale.js#40:1",
@@ -359,7 +388,8 @@
           "start": 40,
           "end": 57
         },
-        "patch": "diff --git a/src/scale.js b/src/scale.js\n--- /dev/null\n+++ b/src/scale.js\n@@ -0,0 +40,18 @@\n+export function flip(value) {\n+  value = value + 0;\n+  value = value + 1;\n+  value = value + 2;\n+  value = value + 3;\n+  value = value + 4;\n+  value = value + 5;\n+  value = value + 6;\n+  value = value + 7;\n+  value = value + 8;\n+  value = value + 9;\n+  value = value + 10;\n+  value = value + 11;\n+  value = value + 12;\n+  value = value + 13;\n+  return value;\n+}\n+\n"
+        "patch": "diff --git a/src/scale.js b/src/scale.js\n--- /dev/null\n+++ b/src/scale.js\n@@ -0,0 +40,18 @@\n+export function flip(value) {\n+  value = value + 0;\n+  value = value + 1;\n+  value = value + 2;\n+  value = value + 3;\n+  value = value + 4;\n+  value = value + 5;\n+  value = value + 6;\n+  value = value + 7;\n+  value = value + 8;\n+  value = value + 9;\n+  value = value + 10;\n+  value = value + 11;\n+  value = value + 12;\n+  value = value + 13;\n+  return value;\n+}\n+\n",
+        "fingerprint": "e752d74358049077"
       },
       {
         "id": "src/scale.js#58:1",
@@ -372,7 +402,8 @@
           "start": 58,
           "end": 75
         },
-        "patch": "diff --git a/src/scale.js b/src/scale.js\n--- /dev/null\n+++ b/src/scale.js\n@@ -0,0 +58,18 @@\n+export function turn(value) {\n+  value = value + 0;\n+  value = value + 1;\n+  value = value + 2;\n+  value = value + 3;\n+  value = value + 4;\n+  value = value + 5;\n+  value = value + 6;\n+  value = value + 7;\n+  value = value + 8;\n+  value = value + 9;\n+  value = value + 10;\n+  value = value + 11;\n+  value = value + 12;\n+  value = value + 13;\n+  return value;\n+}\n+\n"
+        "patch": "diff --git a/src/scale.js b/src/scale.js\n--- /dev/null\n+++ b/src/scale.js\n@@ -0,0 +58,18 @@\n+export function turn(value) {\n+  value = value + 0;\n+  value = value + 1;\n+  value = value + 2;\n+  value = value + 3;\n+  value = value + 4;\n+  value = value + 5;\n+  value = value + 6;\n+  value = value + 7;\n+  value = value + 8;\n+  value = value + 9;\n+  value = value + 10;\n+  value = value + 11;\n+  value = value + 12;\n+  value = value + 13;\n+  return value;\n+}\n+\n",
+        "fingerprint": "8edf6e97a29447a3"
       },
       {
         "id": "src/scale.js#76:1",
@@ -385,7 +416,8 @@
           "start": 76,
           "end": 92
         },
-        "patch": "diff --git a/src/scale.js b/src/scale.js\n--- /dev/null\n+++ b/src/scale.js\n@@ -0,0 +76,17 @@\n+export function spin(value) {\n+  value = value + 0;\n+  value = value + 1;\n+  value = value + 2;\n+  value = value + 3;\n+  value = value + 4;\n+  value = value + 5;\n+  value = value + 6;\n+  value = value + 7;\n+  value = value + 8;\n+  value = value + 9;\n+  value = value + 10;\n+  value = value + 11;\n+  value = value + 12;\n+  value = value + 13;\n+  return value;\n+}\n"
+        "patch": "diff --git a/src/scale.js b/src/scale.js\n--- /dev/null\n+++ b/src/scale.js\n@@ -0,0 +76,17 @@\n+export function spin(value) {\n+  value = value + 0;\n+  value = value + 1;\n+  value = value + 2;\n+  value = value + 3;\n+  value = value + 4;\n+  value = value + 5;\n+  value = value + 6;\n+  value = value + 7;\n+  value = value + 8;\n+  value = value + 9;\n+  value = value + 10;\n+  value = value + 11;\n+  value = value + 12;\n+  value = value + 13;\n+  return value;\n+}\n",
+        "fingerprint": "4f7478995f55661d"
       },
       {
         "id": "src/widgets.js#1:1",
@@ -398,7 +430,8 @@
           "start": 1,
           "end": 10
         },
-        "patch": "diff --git a/src/widgets.js b/src/widgets.js\n--- /dev/null\n+++ b/src/widgets.js\n@@ -0,0 +1,10 @@\n+export const small = 1;\n+export const medium = 2;\n+\n+export function scale(value) {\n+  return value * 2;\n+}\n+\n+export function shrink(value) {\n+  return value / 2;\n+}\n"
+        "patch": "diff --git a/src/widgets.js b/src/widgets.js\n--- /dev/null\n+++ b/src/widgets.js\n@@ -0,0 +1,10 @@\n+export const small = 1;\n+export const medium = 2;\n+\n+export function scale(value) {\n+  return value * 2;\n+}\n+\n+export function shrink(value) {\n+  return value / 2;\n+}\n",
+        "fingerprint": "01e968fa0ab51317"
       }
     ]
   }

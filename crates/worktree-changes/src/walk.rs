@@ -8,9 +8,12 @@
 //! block above. A file without text hunks is one whole-file step.
 //!
 //! A step's identity is `path#newStart:oldStart`, one-based even on an
-//! empty side; review stories and score artifacts key hunks by it.
+//! empty side; review stories and score artifacts key hunks by it. Its
+//! fingerprint hashes what it changes, as `walkSteps.ts` does, so a
+//! reviewed mark or story reference holds while that content is equal.
 
 use crate::comparison::WorktreeChange;
+use crate::fingerprint::fnv1a64;
 use vertebrae_syntax::{code_blocks::code_blocks, semantic::LineSpan};
 
 /// One step of the walk.
@@ -18,6 +21,9 @@ use vertebrae_syntax::{code_blocks::code_blocks, semantic::LineSpan};
 pub struct Step {
     /// `path#newStart:oldStart`, or the path for a whole-file step.
     pub id: String,
+    /// The path and changed lines (`+`/`-` and their text) hashed, or a
+    /// whole-file step's path, status and patch.
+    pub fingerprint: String,
     pub kind: StepKind,
 }
 
@@ -62,8 +68,28 @@ enum Kind {
 }
 
 struct Row<'a> {
+    kind: Kind,
     text: &'a str,
     no_newline: bool,
+}
+
+/// The fingerprint of a step changing `rows` of `path`.
+fn fingerprint_of(path: &str, rows: &[Row<'_>]) -> String {
+    let mut text = path.to_owned();
+
+    for row in rows {
+        let sign = match row.kind {
+            Kind::Add => '+',
+            Kind::Del => '-',
+            Kind::Context => continue,
+        };
+
+        text.push('\n');
+        text.push(sign);
+        text.push_str(row.text);
+    }
+
+    fnv1a64(&text)
 }
 
 /// One `@@` hunk of a file patch, as written.
@@ -166,6 +192,7 @@ fn hunks(patch: &str) -> Vec<Hunk<'_>> {
                 new_left = new_left.saturating_sub(1);
             }
             hunk.rows.push(Row {
+                kind,
                 text,
                 no_newline: false,
             });
@@ -220,15 +247,18 @@ fn cut(hunk: &Hunk<'_>, blocks: Vec<LineSpan>) -> Option<Vec<LineSpan>> {
     )
 }
 
+/// A new file's rows in `piece`: they are all additions, row `i` being
+/// line `i + 1`.
+fn piece_rows<'h, 'a>(hunk: &'h Hunk<'a>, piece: LineSpan) -> &'h [Row<'a>] {
+    hunk.rows
+        .get((piece.start - 1) as usize..piece.end as usize)
+        .unwrap_or_default()
+}
+
 /// A one-hunk patch holding a new file's `piece`, as git would write it.
-fn piece_patch(change: &WorktreeChange, added: bool, hunk: &Hunk<'_>, piece: LineSpan) -> String {
+fn piece_patch(change: &WorktreeChange, added: bool, rows: &[Row<'_>], piece: LineSpan) -> String {
     let path = &change.path;
     let old = (!added).then(|| change.old_path.as_deref().unwrap_or(path));
-    // A new file's rows are all additions: row `i` is line `i + 1`.
-    let rows = hunk
-        .rows
-        .get((piece.start - 1) as usize..piece.end as usize)
-        .unwrap_or_default();
     let mut text = format!(
         "diff --git a/{} b/{path}\n--- {}\n+++ b/{path}\n@@ -0,0 +{},{} @@\n",
         old.unwrap_or(path),
@@ -253,6 +283,12 @@ fn steps_with(change: &WorktreeChange, pieces: Option<&[LineSpan]>) -> Vec<Step>
     let whole = || {
         vec![Step {
             id: change.path.clone(),
+            fingerprint: fnv1a64(&format!(
+                "{}\n{}\n{}",
+                change.path,
+                change.status.as_str(),
+                change.patch
+            )),
             kind: StepKind::WholeFile,
         }]
     };
@@ -270,9 +306,12 @@ fn steps_with(change: &WorktreeChange, pieces: Option<&[LineSpan]>) -> Vec<Step>
                 .iter()
                 .enumerate()
                 .map(|(i, &piece)| {
-                    let patch = piece_patch(change, added, hunk, piece);
+                    let rows = piece_rows(hunk, piece);
+                    let patch = piece_patch(change, added, rows, piece);
+
                     Step {
                         id: format!("{}#{}:1", change.path, piece.start),
+                        fingerprint: fingerprint_of(&change.path, rows),
                         kind: StepKind::Piece {
                             index: i + 1,
                             count: pieces.len(),
@@ -289,6 +328,7 @@ fn steps_with(change: &WorktreeChange, pieces: Option<&[LineSpan]>) -> Vec<Step>
         .iter()
         .map(|hunk| Step {
             id: hunk.id(&change.path),
+            fingerprint: fingerprint_of(&change.path, &hunk.rows),
             kind: StepKind::Hunk {
                 old: span(hunk.old_start, hunk.old_count),
                 new: span(hunk.new_start, hunk.new_count),
