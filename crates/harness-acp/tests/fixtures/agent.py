@@ -125,7 +125,7 @@ if workflow_mode:
     request_permission("workflow-permission")
     assert receive() == {
         "jsonrpc": "2.0", "id": "workflow-permission",
-        "result": {"outcome": {"outcome": "cancelled"}},
+        "result": {"outcome": {"outcome": "selected", "optionId": "read-once"}},
     }
     update("agent_message_chunk", content={"type": "text", "text": "Hello "})
     if content == "cancel":

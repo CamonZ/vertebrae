@@ -1,5 +1,5 @@
-use super::{PromptMode, SessionClient, wait_for_signal};
-use crate::{AcpRuntime, Attach, Launch, protocol::operation};
+use super::{PromptMode, Reply, SessionClient, wait_for_signal};
+use crate::{AcpRuntime, Launch, Opening, protocol::operation, structured_output::OutputTool};
 use async_trait::async_trait;
 use futures::{
     FutureExt,
@@ -8,7 +8,7 @@ use futures::{
 use std::sync::Arc;
 use tokio::sync::watch;
 use vertebrae_harness_core::{
-    CompletionStatus, EventCorrelation, EventSequencer, EventSink, HarnessError,
+    CompletionStatus, ControlSink, EventCorrelation, EventSequencer, EventSink, HarnessError,
     HarnessEventDraftV1, HarnessEventPayloadV1, RunHandle, RunId, RunOutcome, RunRequest,
     SequencedEventSink, ThreadId, TurnInput, TurnInputProvenance, UpdateSemantics,
 };
@@ -49,6 +49,7 @@ pub(crate) fn run_once(
     runtime: &AcpRuntime,
     request: RunRequest,
     events: Arc<dyn EventSink>,
+    controls: Arc<dyn ControlSink>,
 ) -> Result<Arc<dyn RunHandle>, HarnessError> {
     let RunRequest {
         run_id,
@@ -61,6 +62,7 @@ pub(crate) fn run_once(
         directory,
         settings,
         instructions,
+        output,
     } = runtime.launch(config)?;
 
     if instructions.is_some() {
@@ -85,13 +87,28 @@ pub(crate) fn run_once(
     let task = tokio::spawn(async move {
         let execution = async {
             if *cancelled.borrow() {
-                return Ok((CompletionStatus::Cancelled, String::new()));
+                return Ok(Reply::cancelled());
             }
-            let opened = runtime.open(directory, Attach::New, None, Some(&mut cancelled)).await;
+            let output = match output {
+                Some(schema) => Some(OutputTool::bind(schema).await?),
+                None => None,
+            };
+            let opened = runtime
+                .open(Opening {
+                    directory,
+                    cancel: Some(&mut cancelled),
+                    output,
+                    ..Default::default()
+                })
+                .await;
             let (process, session) = match opened {
                 Ok(opened) => opened,
-                Err(_) if *cancelled.borrow() => return Ok((CompletionStatus::Cancelled, String::new())),
-                Err(error) => return Err(operation(format!("Could not start ACP workflow agent: {error}"))),
+                Err(_) if *cancelled.borrow() => return Ok(Reply::cancelled()),
+                Err(error) => {
+                    return Err(operation(format!(
+                        "Could not start ACP workflow agent: {error}"
+                    )));
+                }
             };
             let mut client = SessionClient {
                 process,
@@ -100,47 +117,84 @@ pub(crate) fn run_once(
                 next_id: 2,
                 stream: stream_id.clone(),
                 events: sequenced.clone(),
+                output: session.output,
             };
             let result = async {
                 for event in session.initial_events {
-                    client.emit(event, UpdateSemantics::Snapshot, &correlation).await?;
+                    client
+                        .emit(event, UpdateSemantics::Snapshot, &correlation)
+                        .await?;
                 }
                 tokio::select! {
                     biased;
-                    _ = wait_for_signal(&mut cancelled) => return Ok((CompletionStatus::Cancelled, String::new())),
+                    _ = wait_for_signal(&mut cancelled) => return Ok(Reply::cancelled()),
                     result = client.apply_settings(&settings) => result?,
                 };
-                client.emit(
-                    HarnessEventPayloadV1::TurnInput(TurnInput {
-                        thread_id,
-                        run_id: correlation.run_id.clone(),
-                        content: prompt.clone(),
-                        provenance: TurnInputProvenance::Human,
-                    }),
-                    UpdateSemantics::Snapshot,
-                    &correlation,
-                ).await?;
+                client
+                    .emit(
+                        HarnessEventPayloadV1::TurnInput(TurnInput {
+                            thread_id,
+                            run_id: correlation.run_id.clone(),
+                            content: prompt.clone(),
+                            provenance: TurnInputProvenance::Human,
+                        }),
+                        UpdateSemantics::Snapshot,
+                        &correlation,
+                    )
+                    .await?;
                 if *cancelled.borrow() {
-                    return Ok((CompletionStatus::Cancelled, String::new()));
+                    return Ok(Reply::cancelled());
                 }
-                client.prompt(&prompt, &mut cancelled, &correlation, PromptMode::OneShot).await
-            }.await;
+                client
+                    .prompt(
+                        &prompt,
+                        &mut cancelled,
+                        &correlation,
+                        PromptMode::OneShot(&controls),
+                    )
+                    .await
+            }
+            .await;
             let interrupted = *cancelled.borrow();
-            if !interrupted && session.capabilities.close && matches!(result, Ok((CompletionStatus::Completed, _))) {
+            let completed =
+                matches!(&result, Ok(reply) if reply.status == CompletionStatus::Completed);
+            if !interrupted && session.capabilities.close && completed {
                 client.close().await;
             }
-            client.process.reap().await;
-            if interrupted { Ok((CompletionStatus::Cancelled, String::new())) } else { result }
-        }.await;
-        let (status, result_text, error) = match execution {
-            Ok((CompletionStatus::Cancelled, _)) => (CompletionStatus::Cancelled, None, None),
-            Ok((status, text)) => (status, Some(text), None),
-            Err(error) => (CompletionStatus::Failed, None, Some(error.to_string())),
+            client.release().await;
+            if interrupted {
+                Ok(Reply::cancelled())
+            } else {
+                result
+            }
+        }
+        .await;
+        let (status, result_text, structured_output, error) = match execution {
+            Ok(Reply {
+                status: CompletionStatus::Cancelled,
+                ..
+            }) => (CompletionStatus::Cancelled, None, None, None),
+            Ok(Reply {
+                failure: Some(error),
+                ..
+            })
+            | Err(error) => (
+                CompletionStatus::Failed,
+                None,
+                None,
+                Some(error.to_string()),
+            ),
+            Ok(reply) => (
+                reply.status,
+                Some(reply.text),
+                reply.structured_output,
+                None,
+            ),
         };
         let outcome = RunOutcome {
             status,
             result_text,
-            structured_output: None,
+            structured_output,
             usage: None,
             metrics: Default::default(),
             error,

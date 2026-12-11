@@ -19,7 +19,7 @@ source /app/docker/acceptance-runtime.sh
 if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" != 1 ]; then
     echo "==> Building vtb, vtb-daemon, and provider mocks..."
     acceptance_time build-components forge build --locked --quiet --bin vtb --bin vtb-daemon
-    acceptance_time build-mocks forge build --locked --quiet -p daemon-acceptance --bin mock-claude --bin mock-codex
+    acceptance_time build-mocks forge build --locked --quiet -p daemon-acceptance --bin mock-claude --bin mock-codex --bin mock-acp
 fi
 
 echo "==> Installing mock-claude to /usr/local/bin/mock-claude..."
@@ -31,6 +31,11 @@ fi
 ln -sf /app/target/debug/mock-codex /usr/local/bin/mock-codex
 if [ ! -x /usr/local/bin/mock-codex ]; then
     echo "ERROR: mock-codex is not executable at /usr/local/bin/mock-codex" >&2
+    exit 1
+fi
+ln -sf /app/target/debug/mock-acp /usr/local/bin/mock-acp
+if [ ! -x /usr/local/bin/mock-acp ]; then
+    echo "ERROR: mock-acp is not executable at /usr/local/bin/mock-acp" >&2
     exit 1
 fi
 

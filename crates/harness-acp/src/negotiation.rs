@@ -41,8 +41,9 @@ impl AgentCapabilities {
     }
 }
 
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub(crate) enum Attach<'a> {
+    #[default]
     New,
     Resume(&'a str),
     Fork(&'a str),

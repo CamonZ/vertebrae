@@ -325,7 +325,10 @@ pub async fn task_has_worktree(world: &mut DaemonWorld, path: String) {
     world.assert_vtb_ok("update --worktree");
 }
 
-async fn create_workflow_and_step(world: &mut DaemonWorld, output_schema: Option<String>) {
+pub(crate) async fn create_workflow_and_step(
+    world: &mut DaemonWorld,
+    output_schema: Option<String>,
+) {
     let wf_name = format!("daemon-acc-wf-{}", uuid::Uuid::new_v4().simple());
     world
         .run_vtb(&[

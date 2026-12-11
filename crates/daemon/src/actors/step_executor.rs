@@ -26,9 +26,9 @@ use vertebrae_harness::{
 use vertebrae_harness_core::{
     CompletionStatus, ControlDecision, ControlRequest, ControlRequestEnvelope, ControlResolution,
     ControlSink, EventSink, GrantScope, HarnessError, HarnessEventPayloadV1, HarnessEventV1,
-    RequestConfig, ResolutionSource, RunHandle, RunOutcome, SendTurnRequest, SessionCloseStatus,
-    SessionHandle, SessionMode, SessionUsage, StartSessionRequest, StreamId, TurnHandle, TurnId,
-    TurnOutcome, interrupt_close_and_await,
+    QuestionPresentation, RequestConfig, ResolutionSource, RunHandle, RunOutcome, SendTurnRequest,
+    SessionCloseStatus, SessionHandle, SessionMode, SessionUsage, StartSessionRequest, StreamId,
+    TurnHandle, TurnId, TurnOutcome, interrupt_close_and_await,
 };
 
 use crate::actors::project_supervisor::{ProjectMessage, VERBOSE_LOG_TARGET};
@@ -424,7 +424,12 @@ impl ControlSink for DaemonControlSink {
         &self,
         request: ControlRequestEnvelope,
     ) -> Result<ControlResolution, HarnessError> {
-        if matches!(request.request, ControlRequest::UserQuestion { .. }) {
+        let approval = request
+            .presentation
+            .as_ref()
+            .and_then(|presentation| presentation.question_presentation)
+            == Some(QuestionPresentation::Approval);
+        if matches!(request.request, ControlRequest::UserQuestion { .. }) && !approval {
             return Err(HarnessError::Control(
                 "daemon workflow runs cannot answer interactive agent questions".into(),
             ));
@@ -1452,6 +1457,71 @@ impl StepExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use vertebrae_harness_core::{ControlPresentation, ControlRequestId, UserQuestion};
+
+    #[tokio::test]
+    async fn workflow_permission_questions_follow_the_step_permission_mode() {
+        let modes = [
+            None,
+            Some(PermissionMode::BypassPermissions),
+            Some(PermissionMode::Default),
+            Some(PermissionMode::Plan),
+        ];
+        let presentations = [
+            None,
+            Some(QuestionPresentation::Approval),
+            Some(QuestionPresentation::FixedChoice),
+        ];
+
+        for mode in modes {
+            for presentation in presentations {
+                let agent_config = AgentConfig {
+                    permission_mode: mode.clone(),
+                    ..AgentConfig::default()
+                };
+                let sink = DaemonControlSink::from_agent_config(&agent_config);
+                let request = ControlRequestEnvelope {
+                    request_id: ControlRequestId::new("permission"),
+                    session_id: None,
+                    turn_id: None,
+                    thread_id: None,
+                    is_root: Some(true),
+                    request: ControlRequest::UserQuestion {
+                        questions: vec![UserQuestion {
+                            id: "permission".into(),
+                            prompt: "MCP Tool StructuredOutput".into(),
+                            header: None,
+                            options: Vec::new(),
+                            multiple: false,
+                            free_form: false,
+                        }],
+                    },
+                    presentation: presentation.map(|presentation| ControlPresentation {
+                        question_presentation: Some(presentation),
+                        ..ControlPresentation::default()
+                    }),
+                    timeout_ms: None,
+                    automatic_resolution: None,
+                };
+
+                let decision = sink
+                    .request(request)
+                    .await
+                    .ok()
+                    .and_then(|resolution| resolution.decision);
+                let bypass = matches!(mode, None | Some(PermissionMode::BypassPermissions));
+                let expected = match presentation {
+                    Some(QuestionPresentation::Approval) if bypass => {
+                        Some(ControlDecision::AllowOnce)
+                    }
+                    Some(QuestionPresentation::Approval) => Some(ControlDecision::Deny),
+                    _ => None,
+                };
+
+                assert_eq!(decision, expected, "{mode:?} {presentation:?}");
+            }
+        }
+    }
 
     #[test]
     fn structured_inference_request_rejects_missing_state_or_questions() {

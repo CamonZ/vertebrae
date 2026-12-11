@@ -321,7 +321,10 @@ pub fn validate_harness_agent_config(
         ("max_budget_usd", config.max_budget_usd.is_some()),
         ("mcp_config", !config.mcp_config.is_empty()),
         ("plugin_dirs", !config.plugin_dirs.is_empty()),
-        ("json_schema", config.json_schema.is_some()),
+        (
+            "json_schema",
+            harness == StepHarness::Typesafe && config.json_schema.is_some(),
+        ),
     ];
     if let Some((option, true)) = unsupported.into_iter().find(|(_, present)| *present) {
         return Err(ProviderAgentOptionMismatch { harness, option });
@@ -934,6 +937,15 @@ mod tests {
     fn validate_acp_agent_options() {
         let config = AgentConfig::new().with_model("agent-defined-model");
         assert!(validate_harness_agent_config(StepHarness::Acp, &config).is_ok());
+
+        let config = AgentConfig {
+            json_schema: Some(serde_json::json!({"type": "object"})),
+            ..AgentConfig::default()
+        };
+        assert!(validate_harness_agent_config(StepHarness::Acp, &config).is_ok());
+        let error = validate_harness_agent_config(StepHarness::Typesafe, &config)
+            .expect_err("TypeSafe must reject an output schema");
+        assert_eq!(error.option, "json_schema");
 
         let config = AgentConfig::new().with_reasoning_effort("high");
         let error = validate_harness_agent_config(StepHarness::Acp, &config)

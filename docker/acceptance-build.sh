@@ -28,7 +28,7 @@ else
     exit 2
 fi
 
-acceptance_time build-mocks forge build --locked --quiet -p daemon-acceptance --bin mock-claude --bin mock-codex
+acceptance_time build-mocks forge build --locked --quiet -p daemon-acceptance --bin mock-claude --bin mock-codex --bin mock-acp
 forge test --locked -p "$crate" --test "$test_name" --no-run --message-format=json > /app/test-output/build-tests.jsonl
 
 "$FORGE_HOME/bin/forge" store status || true

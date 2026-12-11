@@ -39,6 +39,7 @@ pub struct DaemonWorld {
     pub created_daemon_ids: Vec<String>,
 
     pub daemon_id: Option<String>,
+    pub daemon_providers: String,
 
     // Parent/child orchestration scenario state.
     pub parent_workflow_id: Option<String>,
@@ -117,6 +118,7 @@ impl DaemonWorld {
             created_project_ids: Vec::new(),
             created_daemon_ids: Vec::new(),
             daemon_id: None,
+            daemon_providers: String::new(),
             parent_workflow_id: None,
             child_workflow_id: None,
             parent_task_id: None,
@@ -249,6 +251,7 @@ impl DaemonWorld {
                 "\n[projects.\"project-{index}\"]\nid = \"{project_id}\"\npath = \"{project_path}\"\n"
             ));
         }
+        config.push_str(&self.daemon_providers);
         std::fs::write(cfg_dir.join("config.toml"), config)
             .expect("write standalone daemon config");
 

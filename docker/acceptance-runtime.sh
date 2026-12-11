@@ -10,7 +10,7 @@ if [ "${VTB_ACCEPTANCE_PREBUILT:-0}" = 1 ]; then
     acceptance_time unpack-runtime tar -xzf /acceptance-runtime.tar.gz --exclude=acceptance-runtime.json -C /app
     export VTB_ACCEPTANCE_TEST_BINARY="/app/target/debug/acceptance-tests/$ACCEPTANCE_SUITE"
 
-    for binary in vtb vtb-daemon mock-claude mock-codex; do
+    for binary in vtb vtb-daemon mock-claude mock-codex mock-acp; do
         test -x "/app/target/debug/$binary"
     done
     test -x "$VTB_ACCEPTANCE_TEST_BINARY"

@@ -210,3 +210,5 @@ mod configuration;
 mod one_shot;
 
 mod sessions;
+
+mod structured;

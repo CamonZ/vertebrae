@@ -70,14 +70,22 @@ fn permission_options_round_trip_without_ambiguity() {
                     2 => "2. Option",
                     _ => "選択",
                 };
-                (id, name)
+                let kind = tc.draw(gs::sampled_from(vec![
+                    "allow_once",
+                    "allow_always",
+                    "reject_once",
+                    "reject_always",
+                    "unknown",
+                ]));
+                (id, name, kind)
             })
             .collect();
         let wire: Vec<_> = options
             .iter()
-            .map(|(id, name)| {
+            .map(|(id, name, kind)| {
                 json!({
-                    "optionId":id, "name":name, "_meta":{"agy.security.warning":{"message":warning}}
+                    "optionId":id, "name":name, "kind":kind,
+                    "_meta":{"agy.security.warning":{"message":warning}}
                 })
             })
             .collect();
@@ -85,10 +93,10 @@ fn permission_options_round_trip_without_ambiguity() {
         let valid = count > 0
             && options
                 .iter()
-                .all(|(id, name)| !id.is_empty() && !name.trim().is_empty())
+                .all(|(id, name, _)| !id.is_empty() && !name.trim().is_empty())
             && options
                 .iter()
-                .map(|(id, _)| id)
+                .map(|(id, _, _)| id)
                 .collect::<HashSet<_>>()
                 .len()
                 == count;
@@ -107,10 +115,52 @@ fn permission_options_round_trip_without_ambiguity() {
                 .len(),
             count
         );
+        let wire = json!(wire);
+        let decide = |decision: ControlDecision| {
+            permission_response(
+                &json!(42),
+                &request,
+                &wire,
+                Some(ControlResolution {
+                    request_id: request.request_id.clone(),
+                    source: ResolutionSource::Consumer,
+                    decision: Some(decision),
+                    message: None,
+                }),
+            )["result"]["outcome"]
+                .clone()
+        };
+        let preferred = |kinds: &[&str]| {
+            kinds
+                .iter()
+                .find_map(|kind| options.iter().find(|(_, _, candidate)| candidate == kind))
+                .map_or_else(
+                    || json!({"outcome":"cancelled"}),
+                    |(id, _, _)| json!({"outcome":"selected","optionId":id}),
+                )
+        };
+        assert_eq!(
+            decide(ControlDecision::AllowOnce),
+            preferred(&["allow_once", "allow_always"])
+        );
+        assert_eq!(
+            decide(ControlDecision::AllowForSession),
+            preferred(&["allow_always", "allow_once"])
+        );
+        assert_eq!(
+            decide(ControlDecision::Deny),
+            preferred(&["reject_once", "reject_always"])
+        );
+        assert_eq!(
+            decide(ControlDecision::Cancel),
+            json!({"outcome":"cancelled"})
+        );
+
         let reply = |id: &str, matches: bool| {
             permission_response(
                 &json!(42),
                 &request,
+                &wire,
                 Some(ControlResolution {
                     request_id: if matches {
                         request.request_id.clone()
@@ -129,7 +179,7 @@ fn permission_options_round_trip_without_ambiguity() {
                 .clone()
         };
         let truncated: String = warning.chars().take(512).collect();
-        for (option, (id, _)) in question.options.iter().zip(&options) {
+        for (option, (id, _, _)) in question.options.iter().zip(&options) {
             assert_eq!(option.description.as_deref(), Some(truncated.as_str()));
             assert_eq!(reply(id, true), json!({"outcome":"selected","optionId":id}));
             assert_eq!(reply(id, false), json!({"outcome":"cancelled"}));
