@@ -15,7 +15,7 @@ The platform has two components:
 - **Sacrum** — an Elixir/Phoenix server (GraphQL API + PostgreSQL + Phoenix Channels) that stores all state and orchestrates workflow execution
 - **Vertebrae** — a Rust client ecosystem (CLI `vtb`, desktop GUI, background daemon) that interacts with Sacrum and executes inference through shared Claude, Codex, TypeSafe, or ACP harness runtimes, and JSON transformations through a bounded Rhai worker (see [vtb Guide — Steps](vtb-guide/steps.md#steps))
 
-> Claude remains the legacy default when an inference step has no explicit harness. Inference may select `claude`, `codex`, `typesafe`, or `acp`; TypeSafe supports `structured_inference`, while the other harnesses support `llm_inference`. ACP executes one-shot turns through a configured agent and validates explicit models against the agent’s advertised choices. See [daemon ACP configuration](architecture.md#harnesses-and-providers). Execute omits the harness and provider settings.
+> Claude remains the legacy default when an inference step has no explicit harness. Inference may select `claude`, `codex`, `typesafe`, or `acp`; TypeSafe supports `structured_inference`, while the other harnesses support `llm_inference`. ACP runs turns through a configured agent, validates explicit models against the agent’s advertised choices, and resumes or forks workflow sessions when the agent advertises those capabilities. See [daemon ACP configuration](architecture.md#harnesses-and-providers). Execute omits the harness and provider settings.
 
 ---
 

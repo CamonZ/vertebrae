@@ -226,6 +226,7 @@ pub(crate) async fn start(
     session_id: SessionId,
     stream_id: StreamId,
     initial_instructions: Option<String>,
+    settings: &TurnSettings,
     session: AgentSession,
     events: Arc<dyn EventSink>,
     controls: Arc<dyn ControlSink>,
@@ -235,7 +236,8 @@ pub(crate) async fn start(
     let (closing, close_receiver) = watch::channel(false);
     let (closed_sender, closed) = watch::channel(None);
     let provider_resume_id = session
-        .supports_resume
+        .capabilities
+        .continues()
         .then(|| ProviderResumeId::new(session.id.clone()));
     let mut actor = Actor {
         initial_instructions,
@@ -258,6 +260,12 @@ pub(crate) async fn start(
         },
         controls,
     };
+
+    if let Err(error) = actor.client.apply_settings(settings).await {
+        actor.client.process.reap().await;
+        return Err(error);
+    }
+
     let started = actor
         .client
         .emit(
@@ -291,7 +299,7 @@ pub(crate) async fn start(
         id: session_id,
         provider_resume_id,
         turns,
-        steering: session.supports_steering.then_some(steering),
+        steering: session.capabilities.steering.then_some(steering),
         available: Arc::new(Semaphore::new(1)),
         closing,
         closed,
@@ -419,8 +427,9 @@ impl Actor {
             return Err(error);
         }
 
-        let (status, failure, fatal) = if *closing.borrow() || *turn.interrupt.borrow() {
-            (CompletionStatus::Interrupted, None, false)
+        let (status, result_text, failure, fatal) = if *closing.borrow() || *turn.interrupt.borrow()
+        {
+            (CompletionStatus::Interrupted, None, None, false)
         } else {
             let original_config = self.client.config.clone();
             let settings = tokio::select! {
@@ -432,6 +441,7 @@ impl Actor {
             match settings {
                 None => (
                     CompletionStatus::Interrupted,
+                    None,
                     Some(operation(
                         "ACP session closed because a settings change was interrupted",
                     )),
@@ -452,13 +462,18 @@ impl Actor {
                     )
                     .await
                 {
-                    Ok((status, _)) => (status, None, false),
-                    Err(error) => (CompletionStatus::Failed, Some(error), true),
+                    Ok((status, text)) => (
+                        status,
+                        (status == CompletionStatus::Completed).then_some(text),
+                        None,
+                        false,
+                    ),
+                    Err(error) => (CompletionStatus::Failed, None, Some(error), true),
                 },
                 Some(Err(error)) => {
                     let fatal = !matches!(error, HarnessError::InvalidRequest(_))
                         || self.client.config != original_config;
-                    (CompletionStatus::Failed, Some(error), fatal)
+                    (CompletionStatus::Failed, None, Some(error), fatal)
                 }
             }
         };
@@ -482,7 +497,7 @@ impl Actor {
         }
         let outcome = TurnOutcome {
             status,
-            result_text: None,
+            result_text,
             structured_output: None,
             usage: None,
             metrics: Default::default(),
@@ -599,7 +614,7 @@ impl SessionClient {
         let (instructions, mut text) = match &mut mode {
             PromptMode::Interactive(interactive) => (
                 interactive.initial_instructions.take(),
-                TextTracker::Segmented(None),
+                TextTracker::segmented(),
             ),
             PromptMode::OneShot => (None, TextTracker::default()),
         };

@@ -28,7 +28,7 @@ impl StepHarness {
     }
 
     pub const fn supports_workflow_sessions(self) -> bool {
-        matches!(self, Self::Claude | Self::Codex)
+        matches!(self, Self::Claude | Self::Codex | Self::Acp)
     }
 
     pub const fn as_str(self) -> &'static str {

@@ -139,7 +139,7 @@ both live delivery and `format=harness` `SessionLog` replay.
 | `crates/harness-core` | The V1 contract: `HarnessRuntime`, `SessionHandle`/`TurnHandle`, `HarnessEventV1` + drafts, `EventSequencer`, `EventSink`, `ControlSink`, capabilities, and the canonical projection | Provider wire types, surface orchestration |
 | `crates/harness-claude` | Claude Code discovery, launch policy, live stream-json decoding, durable transcript discovery/replay, control responses, process lifetime | GUI, daemon, actor, persistence, or provider-settings code |
 | `crates/harness-codex` | Codex managed App Server daemon attachment, WebSocket JSON-RPC, durable rollout discovery/replay, model catalog, turn and control mapping | GUI, daemon, actor, persistence, or provider-settings code |
-| `crates/harness-acp` | ACP v1 session negotiation, model discovery and selection, interactive chat, one-shot workflow runs, and normalized V1 events | GUI, daemon, actor, persistence, or provider-settings code |
+| `crates/harness-acp` | ACP v1 session negotiation, model discovery and selection, interactive chat, new/resumed/forked workflow sessions, one-shot runs, and normalized V1 events | GUI, daemon, actor, persistence, or provider-settings code |
 | `crates/harness` | Runtime **selection** only: `HarnessRuntimeFactory` maps a step's explicit `harness` (`claude`, `codex`, `typesafe`, `acp`) to an adapter; when absent, it preserves the legacy `AgentConfig.provider` default/backfill path | Wire protocols, event decoding |
 
 Only `crates/harness` depends on the adapter crates. Surfaces depend on
@@ -216,11 +216,18 @@ providers are per-machine
   option limits) key on the harness. Anthropic, OpenAI, and TypeSafe validate
   against static built-in catalogs. Named providers use their configured
   `models` list, which can be empty for ACP agents with dynamic model discovery.
-- `acp` is a harness for one-shot `llm_inference`.
-  The daemon starts a fresh session in the task worktree and validates any
-  explicit model against the agent's ACP choices before prompting. Unattended
-  permission requests receive a cancelled response. Structured inference,
-  output schemas, and workflow session routing are unsupported.
+- `acp` is a harness for `llm_inference`. The daemon opens the step's ACP
+  session in the task worktree and applies any explicit model, reasoning
+  effort or speed tier against the agent's ACP choices before prompting.
+  Workflow session routing follows the agent's negotiated
+  `sessionCapabilities`: `new` uses `session/new`, `resume` uses
+  `session/resume` (or `session/load`), and `fork` uses `session/fork`, which
+  returns a new session ID and leaves the source unchanged. A step reports its
+  ACP session ID as its native session ID when the agent can resume, load or
+  fork it. Resuming or forking fails with an explicit error when the agent does
+  not advertise that capability or no longer has the session; it never falls
+  back to a fresh session. Unattended permission requests receive a cancelled
+  response. Structured inference and output schemas are unsupported.
 
 Configure each ACP agent as a named provider in the shared Vertebrae
 `config.toml`, or use **Add ACP provider** under **Settings → Providers & Models**.

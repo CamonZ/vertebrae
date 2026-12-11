@@ -29,11 +29,6 @@ async fn named_acp_provider_runs_its_model_on_workflow_dispatch() {
             "failed",
             "is not configured for provider 'workflow-agent'",
         ),
-        (
-            "session-routing",
-            "failed",
-            "does not support workflow session routing",
-        ),
         ("missing", "failed", "Check [providers.workflow-agent]"),
         (
             "startup-failure",
@@ -122,9 +117,6 @@ async fn named_acp_provider_runs_its_model_on_workflow_dispatch() {
         let (project, handle) = Actor::spawn(None, ProjectSupervisor, config).await.unwrap();
         if scenario == "unlisted-model" {
             payload["agent_config"]["model"] = "unlisted".into();
-        }
-        if scenario == "session-routing" {
-            payload["session"] = serde_json::json!({"mode": "new"});
         }
         project
             .cast(ProjectMessage::ChannelEvent(msg(
@@ -321,4 +313,287 @@ async fn normalized_events(server: &wiremock::MockServer) -> Vec<serde_json::Val
 fn normalized_event(request: &wiremock::Request) -> Option<serde_json::Value> {
     let body = serde_json::from_slice::<serde_json::Value>(&request.body).ok()?;
     serde_json::from_str(body["variables"]["content"].as_str()?).ok()
+}
+
+#[derive(Debug, serde::Deserialize, PartialEq, Eq)]
+struct AgentReply {
+    session: String,
+    model: String,
+    transcript: Vec<String>,
+}
+
+struct SessionAgent {
+    worktree: tempfile::TempDir,
+    server: wiremock::MockServer,
+    project: ActorRef<ProjectMessage>,
+    handle: ractor::concurrency::JoinHandle<()>,
+}
+
+impl SessionAgent {
+    async fn spawn(capabilities: &str) -> Self {
+        let worktree = tempfile::tempdir().unwrap();
+        let server = provider_execution_server().await;
+        let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../harness-acp/tests/fixtures/session_agent.py");
+        let mut config = test_execute_config(
+            &server,
+            Arc::new(ScriptWorker::default()),
+            worktree.path().join("receipts"),
+        );
+        let mut daemon_capabilities = (*config.capabilities).clone().with_provider_profiles(
+            [(
+                ProviderId::new("session-agent").unwrap(),
+                ProviderProfile {
+                    executable: Some("/usr/bin/env".into()),
+                    args: vec![
+                        "python3".into(),
+                        fixture.display().to_string(),
+                        capabilities.into(),
+                    ],
+                    ..ProviderProfile::new(StepHarness::Acp)
+                },
+            )]
+            .into(),
+        );
+        daemon_capabilities.shell_path = std::env::var("PATH").unwrap_or_default();
+        config.capabilities = Arc::new(daemon_capabilities);
+        config.project_root = worktree.path().to_path_buf();
+        let (project, handle) = Actor::spawn(None, ProjectSupervisor, config).await.unwrap();
+
+        Self {
+            worktree,
+            server,
+            project,
+            handle,
+        }
+    }
+
+    fn dispatch(&self, id: &str, prompt: &str, session: serde_json::Value) {
+        let payload = serde_json::json!({
+            "id": vertebrae_core::fixture_id(id),
+            "task_id": vertebrae_core::fixture_id("session-task"),
+            "project_id": vertebrae_core::fixture_id("execute-project"),
+            "step_type": "llm_inference",
+            "harness": "acp",
+            "agent_config": {"provider": "session-agent", "model": "chosen"},
+            "worktree": self.worktree.path(),
+            "prompt": prompt,
+            "session": session,
+        });
+        self.project
+            .cast(ProjectMessage::ChannelEvent(msg(
+                "daemon:test",
+                "run_step",
+                payload,
+            )))
+            .unwrap();
+    }
+
+    async fn settled(&self, ids: &[&str]) -> Vec<serde_json::Value> {
+        execution_updates(&self.server, |updates| {
+            ids.iter().all(|id| {
+                attempt_updates(updates, id)
+                    .iter()
+                    .any(|update| update["status"] != "in_progress")
+            })
+        })
+        .await
+    }
+
+    async fn run(
+        &self,
+        id: &str,
+        prompt: &str,
+        session: serde_json::Value,
+    ) -> Vec<serde_json::Value> {
+        self.dispatch(id, prompt, session);
+        attempt_updates(&self.settled(&[id]).await, id)
+    }
+
+    async fn hold_turn(&self, id: &str, session: serde_json::Value) {
+        let started = self.worktree.path().join("turn-started");
+        self.dispatch(id, "held", session);
+        wait_for_file(&started).await;
+        std::fs::remove_file(started).unwrap();
+    }
+
+    fn hold(&self) {
+        std::fs::write(self.worktree.path().join("hold"), "").unwrap();
+    }
+
+    fn release(&self) {
+        std::fs::remove_file(self.worktree.path().join("hold")).unwrap();
+    }
+
+    async fn stop(self) {
+        self.project
+            .stop_and_wait(None, Some(Duration::from_secs(5)))
+            .await
+            .unwrap();
+        self.handle.await.unwrap();
+    }
+}
+
+fn attempt_updates(updates: &[serde_json::Value], id: &str) -> Vec<serde_json::Value> {
+    updates
+        .iter()
+        .filter(|update| update["id"] == vertebrae_core::fixture_id(id).as_str())
+        .cloned()
+        .collect()
+}
+
+fn completed_reply(updates: &[serde_json::Value]) -> AgentReply {
+    let terminal = updates.last().unwrap();
+    assert_eq!(terminal["status"], "completed", "{updates:?}");
+    serde_json::from_str(terminal["output"].as_str().unwrap()).unwrap()
+}
+
+fn failure(updates: &[serde_json::Value]) -> &str {
+    let terminal = updates.last().unwrap();
+    assert_eq!(terminal["status"], "failed", "{updates:?}");
+    terminal["output"].as_str().unwrap()
+}
+
+fn new_session() -> serde_json::Value {
+    serde_json::json!({"mode": "new"})
+}
+
+fn continue_session(mode: &str, resume_id: &str) -> serde_json::Value {
+    serde_json::json!({"mode": mode, "resume_id": resume_id})
+}
+
+#[tokio::test]
+async fn acp_steps_resume_and_fork_the_bound_agent_session() {
+    let agent = SessionAgent::spawn("resume,fork,close").await;
+
+    let first = agent.run("first-attempt", "first", new_session()).await;
+    let reply = completed_reply(&first);
+    let reported = first
+        .iter()
+        .position(|update| update["native_session_id"].is_string())
+        .unwrap_or_else(|| panic!("native id must be reported: {first:?}"));
+    assert_eq!(first[reported]["status"], "in_progress");
+    assert_eq!(native_session_ids(&first), vec![reply.session.as_str()]);
+    assert_eq!(reply.model, "chosen");
+    assert_eq!(reply.transcript, ["first"]);
+    let source = reply.session;
+
+    let resumed = agent
+        .run(
+            "resume-attempt",
+            "second",
+            continue_session("resume", &source),
+        )
+        .await;
+    assert_eq!(
+        completed_reply(&resumed),
+        AgentReply {
+            session: source.clone(),
+            model: "chosen".into(),
+            transcript: vec!["first".into(), "second".into()],
+        }
+    );
+    assert_eq!(native_session_ids(&resumed), vec![source.as_str()]);
+
+    agent.hold();
+    for id in ["first-fork", "second-fork"] {
+        agent.hold_turn(id, continue_session("fork", &source)).await;
+    }
+    agent.release();
+    let updates = agent.settled(&["first-fork", "second-fork"]).await;
+    let forks: Vec<_> = ["first-fork", "second-fork"]
+        .iter()
+        .map(|id| {
+            let updates = attempt_updates(&updates, id);
+            let reply = completed_reply(&updates);
+            assert_eq!(native_session_ids(&updates), vec![reply.session.as_str()]);
+            assert_eq!(reply.transcript, ["first", "second", "held"]);
+            reply.session
+        })
+        .collect();
+    assert_ne!(forks[0], forks[1]);
+    assert!(!forks.contains(&source), "{forks:?}");
+
+    let source_after_forks = agent
+        .run(
+            "third-attempt",
+            "third",
+            continue_session("resume", &source),
+        )
+        .await;
+    assert_eq!(
+        completed_reply(&source_after_forks).transcript,
+        ["first", "second", "third"]
+    );
+    agent.stop().await;
+}
+
+#[tokio::test]
+async fn busy_acp_session_rejects_a_concurrent_resume() {
+    let agent = SessionAgent::spawn("resume,fork,close").await;
+    agent.hold();
+    agent.hold_turn("first-attempt", new_session()).await;
+    let updates = execution_updates(&agent.server, |updates| {
+        !native_session_ids(&attempt_updates(updates, "first-attempt")).is_empty()
+    })
+    .await;
+    let source = native_session_ids(&attempt_updates(&updates, "first-attempt"))[0].to_owned();
+
+    let second = agent
+        .run(
+            "second-attempt",
+            "rejected",
+            continue_session("resume", &source),
+        )
+        .await;
+    agent.release();
+    let first = attempt_updates(&agent.settled(&["first-attempt"]).await, "first-attempt");
+    agent.stop().await;
+
+    assert_rejected_as_busy(&second);
+    assert_eq!(completed_reply(&first).transcript, ["held"]);
+}
+
+#[tokio::test]
+async fn acp_session_routes_fail_without_capability_or_known_session() {
+    let unsupported = SessionAgent::spawn("").await;
+    let started = unsupported
+        .run("first-attempt", "first", new_session())
+        .await;
+    assert_eq!(completed_reply(&started).transcript, ["first"]);
+    assert!(native_session_ids(&started).is_empty(), "{started:?}");
+    for (id, mode, expected) in [
+        (
+            "resume-attempt",
+            "resume",
+            "cannot continue the saved conversation",
+        ),
+        ("fork-attempt", "fork", "cannot fork a saved conversation"),
+    ] {
+        let updates = unsupported
+            .run(id, "never sent", continue_session(mode, "any-session"))
+            .await;
+        assert!(failure(&updates).contains(expected), "{updates:?}");
+        assert!(native_session_ids(&updates).is_empty(), "{updates:?}");
+    }
+    unsupported.stop().await;
+
+    let capable = SessionAgent::spawn("resume,fork").await;
+    for (id, mode) in [("resume-attempt", "resume"), ("fork-attempt", "fork")] {
+        let updates = capable
+            .run(id, "never sent", continue_session(mode, "missing-session"))
+            .await;
+        let error = failure(&updates);
+        assert!(
+            error.contains("no longer has this saved session"),
+            "{error}"
+        );
+        assert!(!error.contains("private"), "{error}");
+        assert!(native_session_ids(&updates).is_empty(), "{updates:?}");
+    }
+    assert!(
+        std::fs::read_dir(capable.worktree.path().join("acp-sessions"))
+            .map_or(true, |mut sessions| sessions.next().is_none())
+    );
+    capable.stop().await;
 }

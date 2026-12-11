@@ -623,7 +623,7 @@ provider ID and harness on the execution.
 | `claude` | Claude Code streaming harness | `claude`, persistent stream-json session | `CLAUDE_CODE_PATH` |
 | `codex` | Codex App Server streaming harness | `codex`, App Server WebSocket | `CODEX_PATH` |
 | `typesafe` | TypeSafe structured-inference runtime | System One API | Optional `TYPESAFE_API_KEY` or `[typesafe].api_key`; without a key no `Authorization` header is sent |
-| `acp` | ACP one-shot inference | Configured agent, ACP v1 over stdio | [Named ACP provider](../architecture.md#harnesses-and-providers) |
+| `acp` | ACP inference with new, resumed, or forked sessions | Configured agent, ACP v1 over stdio | [Named ACP provider](../architecture.md#harnesses-and-providers) |
 
 The harnesses emit normalized events through the shared runtime contract. The
 daemon persists those events as `format=harness` session logs and the GUI

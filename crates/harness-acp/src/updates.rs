@@ -62,8 +62,14 @@ pub(crate) fn strip_instruction_frames(messages: &mut Vec<crate::HistoryMessage>
 }
 
 pub(crate) enum TextTracker {
-    Segmented(Option<(ItemId, String)>),
-    Accumulated { item: Option<ItemId>, total: String },
+    Segmented {
+        active: Option<(ItemId, String)>,
+        total: String,
+    },
+    Accumulated {
+        item: Option<ItemId>,
+        total: String,
+    },
 }
 
 impl Default for TextTracker {
@@ -76,12 +82,20 @@ impl Default for TextTracker {
 }
 
 impl TextTracker {
+    pub(crate) const fn segmented() -> Self {
+        Self::Segmented {
+            active: None,
+            total: String::new(),
+        }
+    }
+
     pub(crate) fn push(&mut self, text: &str) -> ItemId {
         let new_id = || ItemId::new(uuid::Uuid::new_v4().to_string());
         match self {
-            Self::Segmented(active) => {
+            Self::Segmented { active, total } => {
                 let (id, accumulated) = active.get_or_insert_with(|| (new_id(), String::new()));
                 accumulated.push_str(text);
+                total.push_str(text);
                 id.clone()
             }
             Self::Accumulated { item, total } => {
@@ -93,7 +107,7 @@ impl TextTracker {
 
     pub(crate) fn boundary(&mut self, status: CompletionStatus) -> Option<(ItemId, TextEvent)> {
         match self {
-            Self::Segmented(active) => active.take().map(|(id, text)| {
+            Self::Segmented { active, .. } => active.take().map(|(id, text)| {
                 (
                     id,
                     TextEvent {
@@ -111,8 +125,7 @@ impl TextTracker {
 
     pub(crate) fn result(self) -> String {
         match self {
-            Self::Segmented(_) => String::new(),
-            Self::Accumulated { total, .. } => total,
+            Self::Segmented { total, .. } | Self::Accumulated { total, .. } => total,
         }
     }
 }

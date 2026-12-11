@@ -1,5 +1,5 @@
 use super::{PromptMode, SessionClient, wait_for_signal};
-use crate::{AcpRuntime, protocol::operation};
+use crate::{AcpRuntime, Attach, Launch, protocol::operation};
 use async_trait::async_trait;
 use futures::{
     FutureExt,
@@ -9,9 +9,8 @@ use std::sync::Arc;
 use tokio::sync::watch;
 use vertebrae_harness_core::{
     CompletionStatus, EventCorrelation, EventSequencer, EventSink, HarnessError,
-    HarnessEventDraftV1, HarnessEventPayloadV1, RequestConfig, RunHandle, RunId, RunOutcome,
-    RunRequest, SequencedEventSink, ThreadId, TurnInput, TurnInputProvenance, TurnSettings,
-    UpdateSemantics,
+    HarnessEventDraftV1, HarnessEventPayloadV1, RunHandle, RunId, RunOutcome, RunRequest,
+    SequencedEventSink, ThreadId, TurnInput, TurnInputProvenance, UpdateSemantics,
 };
 
 struct Run {
@@ -47,7 +46,7 @@ impl Drop for Run {
     reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
 )]
 pub(crate) fn run_once(
-    mut runtime: AcpRuntime,
+    runtime: &AcpRuntime,
     request: RunRequest,
     events: Arc<dyn EventSink>,
 ) -> Result<Arc<dyn RunHandle>, HarnessError> {
@@ -55,20 +54,18 @@ pub(crate) fn run_once(
         run_id,
         stream_id,
         prompt,
-        mut config,
+        config,
     } = request;
-    let directory = config.working_directory.take();
-    let settings = TurnSettings {
-        model: config.model.take(),
-        reasoning_effort: config.reasoning_effort.take(),
-        speed_tier: config.speed_tier.take(),
-        ..Default::default()
-    };
-    config.environment.append(&mut runtime.environment);
-    runtime.environment = std::mem::take(&mut config.environment);
-    if config != RequestConfig::default() {
+    let Launch {
+        runtime,
+        directory,
+        settings,
+        instructions,
+    } = runtime.launch(config)?;
+
+    if instructions.is_some() {
         return Err(HarnessError::Unsupported(
-            "ACP workflows do not support read-only mode, structured output, personality, verbosity, or developer instructions".into(),
+            "ACP one-shot runs do not support developer instructions".into(),
         ));
     }
     if prompt.trim().is_empty() {
@@ -90,7 +87,7 @@ pub(crate) fn run_once(
             if *cancelled.borrow() {
                 return Ok((CompletionStatus::Cancelled, String::new()));
             }
-            let opened = runtime.open(directory, None, None, Some(&mut cancelled)).await;
+            let opened = runtime.open(directory, Attach::New, None, Some(&mut cancelled)).await;
             let (process, session) = match opened {
                 Ok(opened) => opened,
                 Err(_) if *cancelled.borrow() => return Ok((CompletionStatus::Cancelled, String::new())),
@@ -129,7 +126,7 @@ pub(crate) fn run_once(
                 client.prompt(&prompt, &mut cancelled, &correlation, PromptMode::OneShot).await
             }.await;
             let interrupted = *cancelled.borrow();
-            if !interrupted && session.supports_close && matches!(result, Ok((CompletionStatus::Completed, _))) {
+            if !interrupted && session.capabilities.close && matches!(result, Ok((CompletionStatus::Completed, _))) {
                 client.close().await;
             }
             client.process.reap().await;

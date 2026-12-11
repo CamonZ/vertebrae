@@ -52,9 +52,9 @@ vtb step update <draft> --transition-session <revise>=fork:<other-step>
   or for a stop step's edge the run that stopped there, or for children the
   parent run ([cross-run sessions](cross-run-sessions.md)). Failed attempts
   and other runs are never resumed.
-- Resume and fork stay on one harness: the destination and `step_id` must be
-  llm_inference steps on the same harness (checked on save within a workflow,
-  at dispatch across workflows or runs).
+- Resume and fork stay on one harness (on `acp`, one provider): destination and
+  `step_id` are llm_inference steps on it (checked on save and at dispatch); an
+  `acp` step fails, never starts fresh, if its agent lacks resume or fork.
 
 ## Doing it
 Save a route's directives with `vtb step update <route> --route-config "$(cat route.json)"`
