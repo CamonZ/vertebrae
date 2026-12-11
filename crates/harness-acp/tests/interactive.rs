@@ -722,6 +722,39 @@ async fn load_only_agent_restores_id_exposes_legacy_modes_and_reports_context() 
     );
 }
 
+struct PolicyControls {
+    allow: bool,
+}
+
+#[async_trait]
+impl ControlSink for PolicyControls {
+    async fn request(
+        &self,
+        request: ControlRequestEnvelope,
+    ) -> Result<ControlResolution, HarnessError> {
+        let approval = request
+            .presentation
+            .and_then(|presentation| presentation.question_presentation)
+            == Some(vertebrae_harness_core::QuestionPresentation::Approval);
+        if !approval {
+            return Err(HarnessError::Control(
+                "unattended runs answer only approvals".into(),
+            ));
+        }
+
+        Ok(ControlResolution {
+            request_id: request.request_id,
+            source: vertebrae_harness_core::ResolutionSource::Consumer,
+            decision: Some(if self.allow {
+                vertebrae_harness_core::ControlDecision::AllowOnce
+            } else {
+                vertebrae_harness_core::ControlDecision::Deny
+            }),
+            message: None,
+        })
+    }
+}
+
 struct NoWorkflowControls;
 
 #[async_trait]
@@ -885,7 +918,7 @@ async fn workflow_outcome_matches_the_scripted_acp_exchange() {
                         },
                     },
                     events.clone(),
-                    Arc::new(NoWorkflowControls),
+                    Arc::new(PolicyControls { allow: true }),
                 )
                 .await
                 .unwrap();

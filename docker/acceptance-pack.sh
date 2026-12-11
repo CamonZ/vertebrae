@@ -6,7 +6,7 @@ staging=$(mktemp -d)
 trap 'rm -rf "$staging"' EXIT
 mkdir -p "$staging/target/debug/acceptance-tests"
 
-for binary in vtb vtb-daemon mock-claude mock-codex; do
+for binary in vtb vtb-daemon mock-claude mock-codex mock-acp; do
     install -m 0755 "/app/target/debug/$binary" "$staging/target/debug/$binary"
 done
 install -m 0755 "$test_binary" "$staging/target/debug/acceptance-tests/$suite"

@@ -3,6 +3,7 @@ mod config;
 mod negotiation;
 mod protocol;
 mod session;
+mod structured_output;
 mod updates;
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Duration};
@@ -26,6 +27,7 @@ pub struct HistoryMessage {
 }
 use negotiation::{AgentCapabilities, Attach};
 use protocol::{Process, operation};
+use structured_output::{OutputSchema, OutputTool};
 
 type HistoryObserver<'a> = dyn FnMut(&Value) -> Result<(), HarnessError> + Send + 'a;
 
@@ -34,6 +36,7 @@ struct AgentSession {
     config: SessionConfig,
     capabilities: AgentCapabilities,
     initial_events: Vec<HarnessEventPayloadV1>,
+    output: Option<OutputTool>,
 }
 
 struct Launch {
@@ -41,6 +44,16 @@ struct Launch {
     directory: Option<PathBuf>,
     settings: TurnSettings,
     instructions: Option<String>,
+    output: Option<OutputSchema>,
+}
+
+#[derive(Default)]
+struct Opening<'a, 'h> {
+    directory: Option<PathBuf>,
+    attach: Attach<'a>,
+    history: Option<&'a mut HistoryObserver<'h>>,
+    cancel: Option<&'a mut tokio::sync::watch::Receiver<bool>>,
+    output: Option<OutputTool>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -84,12 +97,16 @@ impl AcpRuntime {
                 .take()
                 .map(|text| text.trim().to_owned())
                 .filter(|text| !text.is_empty()),
+            output: config
+                .output_schema
+                .take()
+                .map(OutputSchema::compile)
+                .transpose()?,
         };
 
         if config != RequestConfig::default() {
             return Err(HarnessError::Unsupported(
-                "ACP does not support read-only mode, structured output, personality, or verbosity"
-                    .into(),
+                "ACP does not support read-only mode, personality, or verbosity".into(),
             ));
         }
         Ok(launch)
@@ -107,7 +124,10 @@ impl AcpRuntime {
             })?;
 
         let (mut process, session) = self
-            .open(Some(directory.path().into()), Attach::New, None, None)
+            .open(Opening {
+                directory: Some(directory.path().into()),
+                ..Default::default()
+            })
             .await?;
         let AgentSession {
             id,
@@ -202,7 +222,12 @@ impl AcpRuntime {
             Ok(())
         };
         let (mut process, _) = self
-            .open(directory, Attach::Resume(id), Some(&mut record), None)
+            .open(Opening {
+                directory,
+                attach: Attach::Resume(id),
+                history: Some(&mut record),
+                ..Default::default()
+            })
             .await?;
         process.reap().await;
         updates::strip_instruction_frames(&mut messages);
@@ -215,11 +240,17 @@ impl AcpRuntime {
     )]
     async fn open(
         &self,
-        directory: Option<PathBuf>,
-        attach: Attach<'_>,
-        history: Option<&mut HistoryObserver<'_>>,
-        cancel: Option<&mut tokio::sync::watch::Receiver<bool>>,
+        opening: Opening<'_, '_>,
     ) -> Result<(Process, AgentSession), HarnessError> {
+        let Opening {
+            directory,
+            attach,
+            history,
+            cancel,
+            output,
+        } = opening;
+        let mcp_servers: Vec<&Value> = output.iter().map(OutputTool::mcp_server).collect();
+
         let cwd = tokio::task::spawn_blocking(move || {
             directory
                 .map_or_else(std::env::current_dir, Ok)
@@ -244,9 +275,17 @@ impl AcpRuntime {
             }
             let capabilities = AgentCapabilities::negotiate(&initialized);
             let method = attach.method(capabilities, history.is_some())?;
+            if !mcp_servers.is_empty()
+                && initialized.pointer("/agentCapabilities/mcpCapabilities/http")
+                    != Some(&Value::Bool(true))
+            {
+                return Err(HarnessError::Unsupported(
+                    "This ACP agent does not accept HTTP MCP servers, so it cannot return structured output".into(),
+                ));
+            }
             let params = match attach.source() {
-                Some(id) => json!({"cwd":cwd, "sessionId":id, "mcpServers":[]}),
-                None => json!({"cwd":cwd, "mcpServers":[]}),
+                Some(id) => json!({"cwd":cwd, "sessionId":id, "mcpServers":mcp_servers}),
+                None => json!({"cwd":cwd, "mcpServers":mcp_servers}),
             };
             let mut history = history;
             let mut initial_usage = None;
@@ -284,6 +323,7 @@ impl AcpRuntime {
                 config,
                 capabilities,
                 initial_events,
+                output: None,
             })
         });
         let result = tokio::select! {
@@ -297,7 +337,7 @@ impl AcpRuntime {
             result = initialize => result.unwrap_or_else(|_| Err(operation("ACP agent startup timed out"))),
         };
         match result {
-            Ok(session) => Ok((process, session)),
+            Ok(session) => Ok((process, AgentSession { output, ..session })),
             Err(error) => {
                 process.reap().await;
                 Err(error)
@@ -343,10 +383,20 @@ impl HarnessRuntime for AcpRuntime {
             directory,
             settings,
             instructions,
+            output,
         } = self.launch(config)?;
+        let output = match output {
+            Some(schema) => Some(OutputTool::bind(schema).await?),
+            None => None,
+        };
 
         let (process, session) = runtime
-            .open(directory, Attach::from(&mode), None, None)
+            .open(Opening {
+                directory,
+                attach: Attach::from(&mode),
+                output,
+                ..Default::default()
+            })
             .await?;
         session::start(
             process,
@@ -365,9 +415,9 @@ impl HarnessRuntime for AcpRuntime {
         &self,
         request: RunRequest,
         events: Arc<dyn EventSink>,
-        _controls: Arc<dyn ControlSink>,
+        controls: Arc<dyn ControlSink>,
     ) -> Result<Arc<dyn RunHandle>, HarnessError> {
-        session::run_once(self, request, events)
+        session::run_once(self, request, events, controls)
     }
 }
 

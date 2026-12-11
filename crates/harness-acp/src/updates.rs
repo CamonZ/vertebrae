@@ -394,6 +394,7 @@ pub(crate) fn permission(
 pub(crate) fn permission_response(
     id: &Value,
     request: &ControlRequestEnvelope,
+    options: &Value,
     resolution: Option<ControlResolution>,
 ) -> Value {
     let selected = resolution
@@ -414,6 +415,15 @@ pub(crate) fn permission_response(
                     .find(|option| answer.selected_option_ids.as_slice() == [option.id.as_str()])
                     .map(|option| option.id.clone())
             }
+            (ControlRequest::UserQuestion { .. }, ControlDecision::AllowOnce) => {
+                option_of_kind(options, &["allow_once", "allow_always"])
+            }
+            (ControlRequest::UserQuestion { .. }, ControlDecision::AllowForSession) => {
+                option_of_kind(options, &["allow_always", "allow_once"])
+            }
+            (ControlRequest::UserQuestion { .. }, ControlDecision::Deny) => {
+                option_of_kind(options, &["reject_once", "reject_always"])
+            }
             _ => None,
         });
     let outcome = selected.map_or_else(
@@ -421,6 +431,18 @@ pub(crate) fn permission_response(
         |option_id| json!({"outcome":"selected", "optionId":option_id}),
     );
     json!({"jsonrpc":"2.0", "id":id, "result":{"outcome":outcome}})
+}
+
+pub(crate) fn option_of_kind(options: &Value, kinds: &[&str]) -> Option<String> {
+    let options = options.as_array()?;
+
+    kinds.iter().find_map(|kind| {
+        options
+            .iter()
+            .find(|option| option["kind"] == *kind)
+            .and_then(|option| option["optionId"].as_str())
+            .map(str::to_owned)
+    })
 }
 
 pub(crate) fn cancel_permission(id: &Value) -> Value {
