@@ -27,6 +27,7 @@ const MAX_PERSIST_RETRY_DELAY: Duration = Duration::from_secs(1);
 /// Persists already-sequenced harness events as daemon-owned session logs.
 pub struct SessionLogEventSink {
     queue: Arc<OutputQueue>,
+    worker: tokio::sync::Mutex<tokio::task::JoinHandle<()>>,
 }
 
 impl SessionLogEventSink {
@@ -37,12 +38,39 @@ impl SessionLogEventSink {
         let step_execution_id = step_execution_id.into();
         let queue = Arc::new(OutputQueue::default());
         let worker_queue = Arc::clone(&queue);
-        tokio::spawn(run_output_worker(
+        let worker = tokio::spawn(run_output_worker(
             worker_queue,
             execution_service,
             step_execution_id,
         ));
-        Self { queue }
+        Self {
+            queue,
+            worker: tokio::sync::Mutex::new(worker),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn delivery_state(&self) -> (usize, bool) {
+        let state = self.queue.state.lock().unwrap();
+        let flushing = state
+            .items
+            .iter()
+            .any(|item| matches!(item, QueueItem::Flush { .. }));
+        (state.pending, flushing)
+    }
+
+    pub(crate) async fn stop(&self) -> usize {
+        self.queue.shutdown();
+        let mut worker = self.worker.lock().await;
+        worker.abort();
+        let _ = (&mut *worker).await;
+        let mut state = self
+            .queue
+            .state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner);
+        state.items.clear();
+        state.pending
     }
 
     /// Enqueues a materialized record without waiting for serialization or
@@ -99,6 +127,7 @@ struct OutputQueue {
 struct OutputQueueState {
     items: VecDeque<QueueItem>,
     shutdown: bool,
+    pending: usize,
 }
 
 enum QueueItem {
@@ -196,6 +225,9 @@ impl OutputQueue {
         if state.items.len() >= limit {
             return Err(QueuePushError::Full(item));
         }
+        if matches!(item, QueueItem::Event { .. }) {
+            state.pending += 1;
+        }
         state.items.push_back(item);
         self.item_available.notify_one();
         Ok(())
@@ -235,6 +267,11 @@ async fn run_output_worker(
         match item {
             QueueItem::Event { event, ack } => {
                 persist_with_retry(&step_execution_id, &execution_service, &event).await;
+                queue
+                    .state
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .pending -= 1;
                 if let Some(ack) = ack {
                     let _ = ack.send(Ok(()));
                 }
@@ -361,6 +398,34 @@ mod tests {
             self.logs.lock().unwrap().push(log);
             Ok(vertebrae_core::Id::fixture("log-id"))
         }
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn stopping_counts_in_flight_and_queued_records_and_ends_retries() {
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            let service = Arc::new(CapturingLogWriter::blocking());
+            let sink =
+                SessionLogEventSink::new(vertebrae_core::fixture_id("blocked"), service.clone());
+            let event = event_from_json(EXACT_EVENT_JSON);
+            assert!(sink.try_enqueue(event.clone()));
+            service.add_started.notified().await;
+            for _ in 0..OUTPUT_QUEUE_CAPACITY {
+                assert!(sink.try_enqueue(event.clone()));
+            }
+            assert!(!sink.try_enqueue(event.clone()));
+            assert!(
+                tokio::time::timeout(std::time::Duration::from_secs(2), sink.flush())
+                    .await
+                    .is_err()
+            );
+            assert_eq!(sink.stop().await, OUTPUT_QUEUE_CAPACITY + 1);
+            assert!(!sink.try_enqueue(event));
+            service.release_add.notify_one();
+            tokio::task::yield_now().await;
+            assert!(service.logs().is_empty());
+        })
+        .await
+        .expect("blocked writer did not start or stop within the test deadline");
     }
 
     #[tokio::test]

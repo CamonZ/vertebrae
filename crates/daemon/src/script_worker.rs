@@ -411,11 +411,13 @@ impl ScriptWorker {
                         StepResult::failed(None, format!("Rhai worker panicked: {error}"))
                     }
                 };
-                tokio::select! {
+                let result = tokio::select! {
                     biased;
                     () = cancelled(&mut queue_cancel) => StepResult::failed(None, "Cancelled"),
                     () = log.flush() => result,
-                }
+                };
+                log.stop().await;
+                result
             };
             settled(result.clone());
             result
