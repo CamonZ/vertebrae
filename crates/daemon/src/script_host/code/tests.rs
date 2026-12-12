@@ -273,11 +273,18 @@ impl Respond for Sacrum {
             ResponseTemplate::new(200)
                 .set_body_json(json!({"data": null, "errors": [{"message": "not_found"}]}))
         };
-        let stored = |vars: &Value, id: &str| {
+        let stored = |vars: &Value, id: &str, previous: Option<&Value>| {
+            let metadata = vars
+                .get("metadata")
+                .and_then(Value::as_str)
+                .map(|raw| serde_json::from_str::<Value>(raw).unwrap())
+                .or_else(|| previous.and_then(|entry| entry.get("metadata").cloned()))
+                .unwrap();
+
             json!({
                 "id": id, "filename": vars["filename"], "body": vars["body"],
                 "logical_name": "code-scores",
-                "metadata": serde_json::from_str::<Value>(vars["metadata"].as_str().unwrap()).unwrap(),
+                "metadata": metadata,
                 "inserted_at": "2026-10-01T10:00:00Z", "updated_at": "2026-10-01T10:00:00Z"
             })
         };
@@ -305,11 +312,11 @@ impl Respond for Sacrum {
             }
         } else if query.contains("mutation CreateArtifact(") {
             assert_eq!(vars["subject_id"], TICKET);
-            let created = stored(vars, "d0000000-0000-4000-8000-000000000001");
+            let created = stored(vars, "d0000000-0000-4000-8000-000000000001", None);
             *artifact = Some(created.clone());
             json!({"createArtifact": created})
         } else if query.contains("mutation UpdateArtifact(") {
-            let updated = stored(vars, vars["id"].as_str().unwrap());
+            let updated = stored(vars, vars["id"].as_str().unwrap(), artifact.as_ref());
             *artifact = Some(updated.clone());
             json!({"updateArtifact": updated})
         } else {

@@ -56,6 +56,12 @@ pub struct ArtifactChangedEvent {
     pub task_id: Option<String>,
     pub change_type: ArtifactChangeType,
     pub artifact: Option<vertebrae_core::Artifact>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub filename: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub logical_name: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub presentation: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Type)]

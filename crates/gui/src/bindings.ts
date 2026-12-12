@@ -2275,7 +2275,7 @@ export type ArtifactChangeType = "Created" | "Updated" | "Deleted"
 /**
  * Complete artifact projection changed on the active Sacrum project.
  */
-export type ArtifactChangedEvent = { scope: ProjectScope; artifact_id: string; task_id: string | null; change_type: ArtifactChangeType; artifact: Artifact | null }
+export type ArtifactChangedEvent = { scope: ProjectScope; artifact_id: string; task_id: string | null; change_type: ArtifactChangeType; artifact: Artifact | null; filename?: string | null; logical_name?: string | null; presentation?: string | null }
 /**
  * Versioned, provider-neutral provenance for an artifact attachment.
  * 

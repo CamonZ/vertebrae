@@ -8,6 +8,7 @@ use std::{
     future::Future,
     path::PathBuf,
     sync::{Arc, Mutex as StdMutex, OnceLock},
+    time::{Duration, Instant},
 };
 use tokio::sync::Mutex as AsyncMutex;
 use vertebrae_code_scoring::{pinned, Job, Outcome, Scores};
@@ -20,6 +21,8 @@ use vertebrae_syntax::semantic::LineSpan;
 pub const LOGICAL_NAME: &str = "code-scores";
 const FILENAME: &str = "code-scores.json";
 const VERSION: u8 = 5;
+const DEFAULT_BATCH_MAX_UNITS: usize = 16;
+const DEFAULT_BATCH_MAX_INTERVAL: Duration = Duration::from_secs(2);
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
 pub struct PullRequest {
@@ -287,15 +290,15 @@ impl Store<'_> {
         document.merge(units.iter().cloned(), pull_request);
         let (body, metadata) = serialize_document(&document)?;
 
-        self.artifacts
-            .update_artifact(
-                artifact.id,
-                UpdateArtifactInput::new()
-                    .with_filename(FILENAME)
-                    .with_body(body)
-                    .with_metadata(metadata),
-            )
-            .await?;
+        let mut input = UpdateArtifactInput::new()
+            .with_filename(FILENAME)
+            .with_body(body);
+
+        if artifact.metadata.as_ref() != Some(&metadata) {
+            input = input.with_metadata(metadata);
+        }
+
+        self.artifacts.update_artifact(artifact.id, input).await?;
 
         Ok(document)
     }
@@ -388,6 +391,21 @@ impl<E: fmt::Display> fmt::Display for RunError<E> {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+struct BatchPolicy {
+    max_units: usize,
+    max_interval: Duration,
+}
+
+impl Default for BatchPolicy {
+    fn default() -> Self {
+        Self {
+            max_units: DEFAULT_BATCH_MAX_UNITS,
+            max_interval: DEFAULT_BATCH_MAX_INTERVAL,
+        }
+    }
+}
+
 pub async fn score<F, E>(
     run: Run,
     store: Option<&Store<'_>>,
@@ -424,28 +442,15 @@ where
 
     let (sender, receiver) = tokio::sync::mpsc::channel(1);
     let cut = cut_files(root, comparison, files, title, sender);
-    let persist = PersistTarget {
+    let batch = ScoreBatch::new(
         store,
-        pull_request: pr_context.as_ref(),
-    };
-    let read = read_units(receiver, known, persist, score, emit);
+        pr_context.as_ref(),
+        pr_already_recorded,
+        BatchPolicy::default(),
+    );
+    let read = read_units(receiver, known, batch, score, emit);
 
     let (cut_all, (units, read_all)) = tokio::try_join!(cut, read)?;
-
-    if let (Some(store), Some((pr, base, head))) = (store, pr_context) {
-        if !pr_already_recorded && !units.is_empty() {
-            let pr_snapshot = PullRequestScores {
-                pr,
-                base,
-                head,
-                units: units.iter().map(UnitScore::to_ref).collect(),
-            };
-            store
-                .merge(&[], Some(&pr_snapshot))
-                .await
-                .map_err(RunError::Store)?;
-        }
-    }
 
     Ok(RunSummary {
         complete: cut_all && read_all,
@@ -453,15 +458,114 @@ where
     })
 }
 
-struct PersistTarget<'a> {
+struct ScoreBatch<'a> {
     store: Option<&'a Store<'a>>,
     pull_request: Option<&'a (PullRequest, String, String)>,
+    pr_already_recorded: bool,
+    policy: BatchPolicy,
+    units: Vec<(String, Scores)>,
+    pr_refs: Vec<UnitRef>,
+    cached_pr_refs: Vec<UnitRef>,
+    opened_at: Option<Instant>,
+}
+
+impl<'a> ScoreBatch<'a> {
+    fn new(
+        store: Option<&'a Store<'a>>,
+        pull_request: Option<&'a (PullRequest, String, String)>,
+        pr_already_recorded: bool,
+        policy: BatchPolicy,
+    ) -> Self {
+        Self {
+            store,
+            pull_request,
+            pr_already_recorded,
+            policy,
+            units: Vec::new(),
+            pr_refs: Vec::new(),
+            cached_pr_refs: Vec::new(),
+            opened_at: None,
+        }
+    }
+
+    fn record_unit(&mut self, unit: &UnitScore, now: Instant) {
+        if self.store.is_none() {
+            return;
+        }
+
+        self.units.push((unit.key.clone(), unit.scores.clone()));
+        if self.pull_request.is_some() {
+            self.pr_refs.push(unit.to_ref());
+        }
+        self.opened_at.get_or_insert(now);
+    }
+
+    fn record_cached(&mut self, unit: &UnitScore) {
+        if self.store.is_none() || self.pull_request.is_none() || self.pr_already_recorded {
+            return;
+        }
+
+        self.cached_pr_refs.push(unit.to_ref());
+    }
+
+    fn should_flush(&self, now: Instant) -> bool {
+        if self.units.is_empty() {
+            return false;
+        }
+
+        let max_units = self.policy.max_units.max(1);
+        if self.units.len() >= max_units {
+            return true;
+        }
+
+        self.opened_at
+            .is_some_and(|start| now.saturating_duration_since(start) >= self.policy.max_interval)
+    }
+
+    async fn flush(&mut self) -> ServiceResult<()> {
+        let Some(store) = self.store else {
+            return Ok(());
+        };
+
+        if self.units.is_empty() && self.pr_refs.is_empty() {
+            return Ok(());
+        }
+
+        let pr_update = (!self.pr_refs.is_empty())
+            .then_some(self.pull_request)
+            .flatten()
+            .map(|(pr, base, head)| PullRequestScores {
+                pr: pr.clone(),
+                base: base.clone(),
+                head: head.clone(),
+                units: self.pr_refs.clone(),
+            });
+
+        store.merge(&self.units, pr_update.as_ref()).await?;
+
+        self.units.clear();
+        self.pr_refs.clear();
+        self.opened_at = None;
+
+        Ok(())
+    }
+
+    async fn finish(&mut self) -> ServiceResult<()> {
+        self.pr_refs.append(&mut self.cached_pr_refs);
+        self.flush().await
+    }
+
+    async fn flush_on_stop(&mut self) {
+        if let Err(error) = self.flush().await {
+            tracing::warn!(%error, "Failed to flush pending code scores on stop");
+        }
+    }
 }
 
 async fn read_units<F, E>(
     mut receiver: tokio::sync::mpsc::Receiver<(String, Vec<ScoringUnit>)>,
     mut known: HashMap<String, Scores>,
-    persist: PersistTarget<'_>,
+    mut batch: ScoreBatch<'_>,
     score: impl Fn(Job) -> F,
     emit: impl Fn(&UnitScore) -> Result<(), String>,
 ) -> Result<(Vec<UnitScore>, bool), RunError<E>>
@@ -479,15 +583,19 @@ where
             let key = job.key();
             let (scores, newly_scored) = match known.get(&key).cloned() {
                 Some(scores) => (scores, false),
-                None => match score(job).await.map_err(RunError::Scorer)? {
-                    Outcome::Scored(scores) => {
+                None => match score(job).await {
+                    Ok(Outcome::Scored(scores)) => {
                         known.insert(key.clone(), scores.clone());
                         (scores, true)
                     }
-                    Outcome::Unavailable(reason) => {
+                    Ok(Outcome::Unavailable(reason)) => {
                         complete = false;
                         tracing::debug!(%path, %reason, "unit not scored");
                         continue;
+                    }
+                    Err(error) => {
+                        batch.flush_on_stop().await;
+                        return Err(RunError::Scorer(error));
                     }
                 },
             };
@@ -499,32 +607,28 @@ where
                 key,
                 scores,
             };
-            emit(&unit).map_err(RunError::Stopped)?;
+
+            if let Err(reason) = emit(&unit) {
+                batch.flush_on_stop().await;
+                return Err(RunError::Stopped(reason));
+            }
 
             if newly_scored {
-                if let Some(store) = persist.store {
-                    let pr_update =
-                        persist
-                            .pull_request
-                            .map(|(pr, base, head)| PullRequestScores {
-                                pr: pr.clone(),
-                                base: base.clone(),
-                                head: head.clone(),
-                                units: vec![unit.to_ref()],
-                            });
-                    store
-                        .merge(
-                            &[(unit.key.clone(), unit.scores.clone())],
-                            pr_update.as_ref(),
-                        )
-                        .await
-                        .map_err(RunError::Store)?;
+                let tick = Instant::now();
+                batch.record_unit(&unit, tick);
+
+                if batch.should_flush(tick) {
+                    batch.flush().await.map_err(RunError::Store)?;
                 }
+            } else {
+                batch.record_cached(&unit);
             }
 
             units.push(unit);
         }
     }
+
+    batch.finish().await.map_err(RunError::Store)?;
 
     Ok((units, complete))
 }
