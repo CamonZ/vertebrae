@@ -52,11 +52,14 @@ Feature: ACP structured output
     Then the execution output contains "StructuredOutput"
     And the task has no artifact named "verdict"
 
-  Scenario: An agent without HTTP MCP support fails before prompting
+  Scenario: An agent without HTTP MCP support completes via stdio MCP fallback
     Given a workflow with one ACP inference step using "mock-acp-no-http" and an output schema
     And the run step transitions to finish
+    And the step is configured with persistence logical name "verdict"
     And a task assigned to the workflow
-    When the ACP agent submits "valid" and then "" after the nudge
+    When the ACP agent submits "invalid,valid" and then "" after the nudge
     And I orchestrate the task
-    And I wait for the execution to reach status "failed"
-    Then the execution output contains "does not accept HTTP MCP servers"
+    And I wait for the execution to reach status "completed"
+    And I wait for its TaskRun to reach status "completed"
+    Then the execution output contains "approved"
+    And the task has one "verdict" artifact with JSON body '{"verdict":"approved","score":0.92}'

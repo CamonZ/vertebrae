@@ -52,6 +52,7 @@ async fn assert_endpoint_closed(workspace: &Path) {
 
 #[derive(Debug)]
 struct Scenario {
+    http: bool,
     attempts: Vec<&'static str>,
     nudge: Vec<&'static str>,
     permission: bool,
@@ -71,6 +72,7 @@ impl Scenario {
         };
 
         Self {
+            http: tc.draw(gs::booleans()),
             attempts: attempts(3),
             nudge: attempts(2),
             permission: tc.draw(gs::booleans()),
@@ -134,7 +136,8 @@ fn generated_structured_runs_match_the_submission_model() {
 async fn check_run(scenario: &Scenario) {
     let workspace = tempfile::tempdir().unwrap();
     let events = Arc::new(Events::default());
-    let run = agent(&[])
+    let args: &[&str] = if scenario.http { &[] } else { &["--no-http"] };
+    let run = agent(args)
         .run_once(
             RunRequest {
                 run_id: "structured-run".into(),
@@ -262,14 +265,21 @@ async fn sessions_answer_structured_turns_with_the_schema_they_started_with() {
 }
 
 #[tokio::test]
-async fn agents_without_http_mcp_servers_fail_before_prompting() {
+async fn agents_without_http_mcp_servers_submit_over_stdio() {
     let workspace = tempfile::tempdir().unwrap();
+    let prompt = json!({
+        "structured": true,
+        "label": "stdio",
+        "attempts": ["invalid", "valid"],
+        "permission": true,
+    })
+    .to_string();
     let run = agent(&["--no-http"])
         .run_once(
             RunRequest {
                 run_id: "no-http".into(),
                 stream_id: "no-http".into(),
-                prompt: "never sent".into(),
+                prompt,
                 config: RequestConfig {
                     working_directory: Some(workspace.path().into()),
                     output_schema: Some(schema()),
@@ -283,7 +293,10 @@ async fn agents_without_http_mcp_servers_fail_before_prompting() {
         .unwrap();
 
     let outcome = run.await_outcome().await.unwrap();
-    assert_eq!(outcome.status, CompletionStatus::Failed);
-    assert!(outcome.error.unwrap().contains("HTTP MCP servers"));
-    assert!(!workspace.path().join("mcp-url").exists());
+    assert_eq!(outcome.status, CompletionStatus::Completed, "{outcome:?}");
+    assert_eq!(
+        outcome.structured_output,
+        accepted(&["invalid", "valid"], "stdio")
+    );
+    assert_endpoint_closed(workspace.path()).await;
 }

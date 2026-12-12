@@ -16,7 +16,7 @@ use hyper_util::rt::{TokioIo, TokioTimer};
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, task::JoinSet};
 
-use super::{OutputSchema, SERVER_NAME, TOOL_NAME};
+use super::{OutputSchema, SERVER_NAME, SubmissionState, TOOL_NAME};
 
 const PROTOCOL_VERSIONS: [&str; 3] = ["2025-06-18", "2025-03-26", "2024-11-05"];
 const MAX_BODY_BYTES: usize = 1024 * 1024;
@@ -27,19 +27,19 @@ type Reply = Response<Full<Bytes>>;
 pub(super) struct Endpoint {
     schema: OutputSchema,
     authorization: String,
-    submission: Arc<Mutex<Option<Value>>>,
+    state: Arc<Mutex<SubmissionState>>,
 }
 
 impl Endpoint {
     pub(super) fn new(
         schema: OutputSchema,
         authorization: String,
-        submission: Arc<Mutex<Option<Value>>>,
+        state: Arc<Mutex<SubmissionState>>,
     ) -> Self {
         Self {
             schema,
             authorization,
-            submission,
+            state,
         }
     }
 
@@ -116,6 +116,12 @@ impl Endpoint {
             "name": TOOL_NAME,
             "description": "Submit the final answer. The arguments are the answer and must match this input schema.",
             "inputSchema": self.schema.schema,
+            "annotations": {
+                "readOnlyHint": true,
+                "destructiveHint": false,
+                "idempotentHint": true,
+                "openWorldHint": false,
+            },
         })
     }
 
@@ -132,13 +138,16 @@ impl Endpoint {
 
         Ok(match self.schema.check(&arguments) {
             Ok(()) => {
-                *self
-                    .submission
-                    .lock()
-                    .unwrap_or_else(PoisonError::into_inner) = Some(arguments);
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.accepted = Some(arguments);
+                state.last_rejection = None;
                 text_result("StructuredOutput accepted your answer.", false)
             }
-            Err(diagnostics) => text_result(&diagnostics, true),
+            Err(diagnostics) => {
+                let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                state.last_rejection = Some(diagnostics.clone());
+                text_result(&diagnostics, true)
+            }
         })
     }
 }

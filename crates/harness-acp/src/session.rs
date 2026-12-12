@@ -658,7 +658,7 @@ impl SessionClient {
         let mut exchange = Exchange::new(interrupt, correlation, mode);
         let instructions = exchange.instructions(structured);
         if structured {
-            self.take_submission();
+            self.reset_submission();
         }
 
         let mut status = self
@@ -718,20 +718,31 @@ impl SessionClient {
         &mut self,
         exchange: &mut Exchange<'_, '_>,
     ) -> Result<CompletionStatus, HarnessError> {
+        let prompt = self
+            .output
+            .as_ref()
+            .map_or_else(|| NUDGE.to_owned(), OutputTool::nudge_prompt);
+
         if let Some(thread_id) = exchange.correlation.thread_id.clone() {
             let mut item = exchange.correlation.clone();
             item.item_id = Some(ItemId::new(format!("nudge:{}", uuid::Uuid::new_v4())));
             let input = TurnInput {
                 thread_id,
                 run_id: item.run_id.clone(),
-                content: NUDGE.to_owned(),
+                content: prompt.clone(),
                 provenance: TurnInputProvenance::System,
             };
             self.emit(Event::TurnInput(input), UpdateSemantics::Snapshot, &item)
                 .await?;
         }
 
-        self.exchange(NUDGE, None, exchange).await
+        self.exchange(&prompt, None, exchange).await
+    }
+
+    fn reset_submission(&self) {
+        if let Some(output) = &self.output {
+            output.reset();
+        }
     }
 
     fn take_submission(&self) -> Option<Value> {

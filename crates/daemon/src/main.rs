@@ -68,11 +68,19 @@ fn init_logging() {
         .init();
 }
 
-#[tokio::main]
-async fn main() {
+fn main() {
+    vertebrae_harness::run_acp_mcp_bridge_if_requested();
     init_logging();
 
-    if let Err(e) = run().await {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+        .unwrap_or_else(|e| {
+            eprintln!("error: {e}");
+            process::exit(1);
+        });
+
+    if let Err(e) = runtime.block_on(run()) {
         eprintln!("error: {e}");
         process::exit(1);
     }
