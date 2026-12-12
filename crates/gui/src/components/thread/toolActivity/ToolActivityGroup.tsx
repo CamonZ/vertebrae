@@ -303,16 +303,16 @@ function ActivityGroup({
             <ol className="tool-activity-calls">
               {calls.map((call, i) => (
                 <CallDisclosure
-                  key={call.toolId ?? call.evt}
+                  key={call.evt}
                   call={call}
                   analysis={rows[i]}
                   selected={selectedEvt === call.evt}
                   onSelect={onSelect ? () => onSelect(call.evt) : undefined}
-                  rawOpen={rawExpanded.has(call.toolId ?? call.evt)}
+                  rawOpen={rawExpanded.has(call.evt)}
                   onToggleRaw={() =>
                     setRawExpanded((current) => {
                       const next = new Set(current);
-                      const key = call.toolId ?? call.evt;
+                      const key = call.evt;
                       if (next.has(key)) next.delete(key);
                       else next.add(key);
                       return next;
@@ -326,7 +326,7 @@ function ActivityGroup({
       </div>
       {renderChanges
         ? calls.map((call) => (
-            <Fragment key={call.toolId ?? call.evt}>
+            <Fragment key={call.evt}>
               {renderChanges(call)}
             </Fragment>
           ))

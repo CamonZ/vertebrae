@@ -1190,7 +1190,7 @@
       "tsc": 15
     },
     "src/components/thread/Thread.tsx": {
-      "tsc": 6
+      "tsc": 5
     },
     "src/components/thread/completedMarkdownStability.test.tsx": {
       "tsc": 2

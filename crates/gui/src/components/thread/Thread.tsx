@@ -85,6 +85,23 @@ interface TurnProps extends SharedProps {
   depth: number;
 }
 
+function useToolGroupKeys(groups: ReturnType<typeof groupToolMessages>) {
+  const [anchors, setAnchors] = useState<ReadonlySet<string>>(() => new Set());
+  const next = new Set<string>();
+  const keys = groups.map((group) => {
+    if (!Array.isArray(group)) return;
+    const anchor = group.find((call) => anchors.has(call.evt)) ?? group.at(0);
+    if (!anchor) return;
+    next.add(anchor.evt);
+    return `tools:${anchor.evt}`;
+  });
+
+  if (next.size !== anchors.size || [...next].some((id) => !anchors.has(id))) {
+    setAnchors(next);
+  }
+  return keys;
+}
+
 function Turn(props: TurnProps): ReactNode {
   const {
     turn,
@@ -100,6 +117,8 @@ function Turn(props: TurnProps): ReactNode {
     onChildRun,
   } = props;
   const msgs = turn.messages ?? [];
+  const groups = groupToolMessages(msgs);
+  const groupKeys = useToolGroupKeys(groups);
   const findQuery = useThreadFindQuery();
   return (
     <Fragment>
@@ -109,17 +128,18 @@ function Turn(props: TurnProps): ReactNode {
           <div className="lab">turn {tindex + 1}</div>
         </div>
       ) : null}
-      {groupToolMessages(msgs).map((m, i: number) => {
-        if (Array.isArray(m))
+      {groups.map((m, i: number) => {
+        if (Array.isArray(m)) {
           return (
             <ToolActivityGroup
-              key={m[0].evt}
+              key={groupKeys[i]}
               calls={m}
               renderChanges={(call) => <ToolChanges {...call} />}
               selectedEvt={selectedEvt}
               onSelect={onSelect}
             />
           );
+        }
         if (m.type === "spawn") {
           return (
             <Thread

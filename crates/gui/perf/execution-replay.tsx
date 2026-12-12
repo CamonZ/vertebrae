@@ -1,0 +1,216 @@
+import { QueryClientProvider } from "@tanstack/react-query";
+import { mockIPC } from "@tauri-apps/api/mocks";
+import { createRoot } from "react-dom/client";
+import { events, type SessionLog } from "../src/bindings";
+import { RunPaneWindow } from "../src/components/ChatWindow/run/RunChatPane";
+import { useSessionLogChangeListener } from "../src/hooks/useSessionLogChangeListener";
+import { fetchExecutionLogs } from "../src/query/executionLogs";
+import { queryClient } from "../src/query/queryClient";
+import { initializeProjectScope } from "../src/stores/projectSelection";
+import { useSessionLogStore } from "../src/stores/sessionLogStore";
+import "../src/index.css";
+
+const scope = { connection_id: "local", project_id: "fixture" };
+const pane = {
+  id: "pane",
+  kind: "run",
+  taskId: "task",
+  runId: "run",
+  scope,
+} as const;
+const started_at = "2026-10-27T20:22:39.550Z";
+const execution = {
+  id: "step",
+  task_id: pane.taskId,
+  task_run_id: pane.runId,
+  step_name: "Replay",
+  step_type: "llm_inference",
+  status: "in_progress",
+  started_at,
+};
+
+function log(
+  sequence: number,
+  type: string,
+  data: Record<string, unknown>
+): SessionLog {
+  const id = String(sequence);
+  return {
+    id,
+    format: "harness",
+    created_at: started_at,
+    step_execution_id: execution.id,
+    logical_key: "harness:" + id,
+    content: JSON.stringify({
+      version: 1,
+      stream_id: "replay",
+      event_id: id,
+      sequence,
+      semantics: "snapshot",
+      timestamp: started_at,
+      type,
+      data,
+    }),
+  };
+}
+
+const tool_call_id = "exec-da5af6af-b2f4-4d0a-a158-eb7efab7d140";
+const call = log(3, "tool_call", {
+  tool_call_id,
+  name: "Bash",
+  input: { command: "/bin/zsh -lc 'echo from-subagent'", cwd: "/fixture" },
+  status: "started",
+});
+const other = log(4, "tool_call", {
+  tool_call_id: "other",
+  name: "Search",
+  input: { query: "fixture" },
+  status: "running",
+});
+const progress = log(5, "tool_output", {
+  tool_call_id,
+  output: "working",
+  status: "running",
+});
+const result = log(7, "tool_output", {
+  tool_call_id,
+  output: "from-subagent\n",
+  status: "completed",
+  content_semantics: "snapshot",
+});
+const before = log(2, "text", { text: "Earlier transcript.\n\n".repeat(48) });
+const after = log(8, "text", { text: "Later transcript.\n\n".repeat(48) });
+let history = [before, call, other, after];
+
+initializeProjectScope(scope);
+mockIPC(
+  (command, args) => {
+    switch (command) {
+      case "get_task":
+        return { id: pane.taskId, title: "Execution replay" };
+      case "get_task_runs":
+        return [{ id: pane.runId, started_at, status: "executing" }];
+      case "get_task_run_trace":
+        return { step_executions: [execution], session_logs: [] };
+      case "get_execution_logs":
+        return history;
+      case "analyze_tool_activities":
+        return (args as { calls: unknown[] }).calls.map(() => ({
+          operations: [],
+        }));
+      default:
+        throw new Error(command);
+    }
+  },
+  { shouldMockEvents: true }
+);
+
+function Replay() {
+  useSessionLogChangeListener();
+  return (
+    <RunPaneWindow pane={pane} focusPane={() => {}} closeChatPanel={() => {}} />
+  );
+}
+
+const frame = () => new Promise((resolve) => requestAnimationFrame(resolve));
+async function waitFor(check: () => boolean) {
+  const start = performance.now();
+  while (!check()) {
+    if (performance.now() - start > 5000)
+      throw new Error(
+        "Missing replay milestone: " + document.body.innerText.slice(0, 200)
+      );
+    await frame();
+  }
+  await frame();
+  await frame();
+}
+
+async function verify() {
+  createRoot(document.getElementById("root")!).render(
+    <QueryClientProvider client={queryClient}>
+      <Replay />
+    </QueryClientProvider>
+  );
+  await waitFor(() => !!document.querySelector(".tool-activity-summary"));
+  document.querySelector<HTMLButtonElement>(".tool-activity-summary")!.click();
+  await waitFor(() => !!document.querySelector(".tool-activity-call-toggle"));
+  const anchor = document.querySelector<HTMLButtonElement>(
+    ".tool-activity-call-toggle"
+  )!;
+  anchor.click();
+  await waitFor(() => anchor.ariaExpanded === "true");
+  await document.fonts.ready;
+  const scroll = document.querySelector<HTMLElement>(
+    '[data-testid="run-pane-scroll"]'
+  )!;
+  const offset = () =>
+    anchor.getBoundingClientRect().top - scroll.getBoundingClientRect().top;
+  scroll.scrollTop += offset() - 64;
+  await waitFor(
+    () =>
+      scroll.scrollTop > 0 &&
+      scroll.scrollHeight - scroll.clientHeight - scroll.scrollTop > 48
+  );
+  const initial = offset();
+  const positions: Record<string, number> = {};
+  async function check(stage: string, expected: string) {
+    await waitFor(
+      () =>
+        document.querySelector('[aria-label="Raw recorded result"]')
+          ?.textContent === expected
+    );
+    positions[stage] = offset();
+    if (
+      !anchor.isConnected ||
+      anchor.ariaExpanded !== "true" ||
+      offset() < 0 ||
+      offset() > scroll.clientHeight ||
+      Math.abs(offset() - initial) > 1
+    )
+      throw new Error(JSON.stringify({ initial, positions }));
+  }
+  const emit = (row: SessionLog) =>
+    events.sessionLogCreatedEvent.emit({
+      scope,
+      log_id: row.id!,
+      step_execution_id: execution.id,
+      session_log: row,
+    });
+  await emit(progress);
+  await check("progress", "working");
+  const otherResult = log(6, "tool_output", {
+    tool_call_id: "other",
+    output: "done",
+    status: "completed",
+  });
+  await emit(otherResult);
+  await emit(result);
+  await check("completed", "from-subagent\n");
+  history = [before, call, other, otherResult, result, after];
+  await fetchExecutionLogs(scope, execution.id, () => true);
+  await check("reconnect", "from-subagent\n");
+  useSessionLogStore.getState().setLogs(execution.id, history);
+  await check("history", "from-subagent\n");
+
+  const earlier = "Newly loaded earlier prose.";
+  history = [log(1, "text", { text: earlier }), ...history];
+  await fetchExecutionLogs(scope, execution.id, () => true);
+  await waitFor(() => scroll.innerText.includes(earlier));
+  await check("prepended", "from-subagent\n");
+  return {
+    initial,
+    positions,
+    height: scroll.clientHeight,
+    content: scroll.scrollHeight,
+  };
+}
+
+const output = document.querySelector("output")!;
+verify()
+  .then((report) => {
+    output.textContent = "PASS " + JSON.stringify(report);
+  })
+  .catch((error) => {
+    output.textContent = "FAIL " + String(error);
+  });

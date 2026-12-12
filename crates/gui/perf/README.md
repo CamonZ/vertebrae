@@ -167,3 +167,21 @@ separately. The trace's phase interval also includes the subsequent unmeasured
 restore of theme/diff defaults, so its attribution totals are not identical to
 the result's timed interval. Scrolling covers the first 9,600 px in each
 direction and the first 36,000 px for the fling, not the entire transcript.
+
+## Execution replay and scroll position
+
+From the GUI crate, run `bunx vite --host 127.0.0.1 --port 18429` and open
+[the replay fixture](http://127.0.0.1:18429/perf/execution-replay.html) in a
+browser or the WKWebView host. The fixture runs automatically. Keep the window
+visible so animation frames advance. At 1200 × 850, the narrow run pane wraps
+the pending status onto a second line that disappears on completion.
+
+The fixture uses the Bash input and output from the
+[captured Codex child session](../../harness-codex/tests/fixtures/child-sessions/child.jsonl)
+with synthetic event IDs, progress, a second call and surrounding text.
+It mocks Tauri commands and events and mounts the production run pane.
+A pass requires the same disclosure to stay expanded and visible within one
+CSS pixel of its original offset during progress, completion, reconnect and
+replacement with persisted history. It also prepends an earlier text snapshot
+while the result is open. It measures a mounted pane across data
+refreshes. It does not test restoring a pane after application restart.

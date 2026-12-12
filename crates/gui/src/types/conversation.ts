@@ -18,6 +18,7 @@ import {
 /** Persisted provider-neutral event emitted by the shared harness runtime. */
 interface HarnessRawEvent {
   version: 1;
+  sequence?: number;
   event_id: string;
   stream_id: string;
   correlation?: {
@@ -209,13 +210,16 @@ export function reportedToolSummary(
     summary,
     name === "Bash" ? input.description : undefined,
   ]) {
-    if (typeof candidate === "string" && candidate.trim()) return candidate.trim();
+    if (typeof candidate === "string" && candidate.trim())
+      return candidate.trim();
   }
 }
 
 /** Tool call event projected from a normalized harness tool_call payload. */
 export interface ToolCallEvent extends BaseEvent {
   kind: "tool_call";
+  toolKey?: string;
+  status?: string;
   rawInput?: string;
   toolId: string;
   toolName: string;
@@ -229,6 +233,8 @@ export interface ToolCallEvent extends BaseEvent {
 /** Tool result event projected from a normalized harness tool_output payload. */
 export interface ToolResultEvent extends BaseEvent {
   kind: "tool_result";
+  toolKey?: string;
+  status?: string;
   toolUseId: string;
   isError: boolean;
   result: string;
@@ -259,6 +265,7 @@ export interface FileUpdateChange {
  */
 export interface FileEditEvent extends BaseEvent {
   kind: "file_edit";
+  toolKey?: string;
   toolId: string;
   status: PatchApplyStatus;
   changes: FileUpdateChange[];
@@ -608,7 +615,9 @@ function parseHarnessEvent(
               state.userInputIds.add(key);
             }
             events.push({
-              kind: "user_message", timestamp, text,
+              kind: "user_message",
+              timestamp,
+              text,
               ...(inputId?.startsWith("steer:") ? { inputId } : {}),
               ...(inputId?.startsWith("steer:") && turnId ? { turnId } : {}),
             });
@@ -618,7 +627,7 @@ function parseHarnessEvent(
       break;
     }
     case "text": {
-      const text = readString(data.text);
+      const text = typeof data.text === "string" ? data.text : undefined;
       if (text) {
         if (turnKey) state.turnsWithText.add(turnKey);
         const itemId = harnessItemId(raw);
@@ -645,7 +654,7 @@ function parseHarnessEvent(
       break;
     }
     case "reasoning": {
-      const text = readString(data.text);
+      const text = typeof data.text === "string" ? data.text : undefined;
       if (text) {
         events.push({ kind: "thinking", timestamp, text });
       }
@@ -744,6 +753,7 @@ function parseHarnessEvent(
           timestamp,
           toolId,
           toolName,
+          status: readString(data.status),
           rawInput: typeof data.input === "string" ? data.input : undefined,
           displayName: getToolDisplayName(toolName),
           icon: getToolIcon(toolName),
@@ -762,6 +772,7 @@ function parseHarnessEvent(
           kind: "tool_result",
           timestamp,
           toolUseId,
+          ...(status ? { status } : {}),
           isError:
             status === "failed" ||
             status === "declined" ||
@@ -847,7 +858,6 @@ interface HarnessParseState {
   turnsWithText: Set<string>;
   /** Snapshot plans replace their prior version instead of growing the trace. */
   todoListByItemId: Map<string, number>;
-  fileEditByToolId: Map<string, number>;
 }
 
 function harnessDeltaPayloadKey(raw: HarnessRawEvent): string | undefined {
@@ -937,16 +947,17 @@ export interface ConversationParseOptions {
   preserveRawInputs?: boolean;
 }
 
-/**
- * Parse normalized HarnessEventV1 SessionLog entries into conversation events.
- * Entries without format="harness" or with invalid event payloads are ignored.
- */
-export function parseSessionLogs(
-  logs: SessionLog[],
-  options: ConversationParseOptions = {}
-): ConversationEvent[] {
-  const events: ConversationEvent[] = [];
-  const harnessStateByExecution = new Map<string, HarnessParseState>();
+interface HarnessEntry {
+  toolKey?: string;
+  raw: HarnessRawEvent;
+  stream: string;
+  timestamp: string;
+}
+
+function orderedHarnessEntries(logs: SessionLog[]) {
+  const entries: HarnessEntry[] = [];
+  const slots = new Map<string, HarnessEntry[]>();
+  const seen = new Set<string>();
 
   for (const log of logs) {
     if (log.format !== "harness") continue;
@@ -959,8 +970,154 @@ export function parseSessionLogs(
     }
     if (!isHarnessRawEvent(raw)) continue;
 
-    const execId = log.step_execution_id;
-    let state = harnessStateByExecution.get(execId);
+    const id = JSON.stringify([log.step_execution_id, raw.event_id]);
+    if (seen.has(id)) continue;
+    seen.add(id);
+
+    const stream = JSON.stringify([log.step_execution_id, raw.stream_id]);
+    const entry = { raw, stream, timestamp: log.created_at };
+    entries.push(entry);
+
+    if (typeof raw.sequence === "number") {
+      const group = slots.get(stream) ?? [];
+      group.push(entry);
+      slots.set(stream, group);
+    }
+  }
+
+  for (const group of slots.values()) {
+    group.sort((a, b) => (b.raw.sequence ?? 0) - (a.raw.sequence ?? 0));
+  }
+  return entries.map((entry) =>
+    typeof entry.raw.sequence === "number"
+      ? (slots.get(entry.stream)?.pop() ?? entry)
+      : entry
+  );
+}
+
+function mergeToolInput(previous: unknown, update: unknown): unknown {
+  if (typeof previous === "string" && typeof update === "string")
+    return previous + update;
+  if (Array.isArray(previous) && Array.isArray(update))
+    return (previous as unknown[]).concat(update);
+
+  const base = readRecord(previous);
+  const patch = readRecord(update);
+  if (!base || !patch) return update;
+
+  return {
+    ...base,
+    ...Object.fromEntries(
+      Object.entries(patch).map(([key, value]) => [
+        key,
+        mergeToolInput(base[key], value),
+      ])
+    ),
+  };
+}
+
+const terminalStatuses = new Set([
+  "completed",
+  "failed",
+  "cancelled",
+  "declined",
+]);
+
+function appendOutput(previous: unknown, update: unknown) {
+  return typeof previous === "string" && typeof update === "string"
+    ? previous + update
+    : update;
+}
+
+function mergeToolUpdate(previous: HarnessRawEvent, raw: HarnessRawEvent) {
+  const prior = previous.data;
+  const data = raw.data;
+  const delta = (data.content_semantics ?? raw.semantics) === "delta";
+
+  if (raw.type === "tool_call" && delta) {
+    data.input = mergeToolInput(prior.input, data.input);
+    data.name ??= prior.name;
+  }
+
+  if (raw.type === "tool_output" && delta) {
+    data.output = appendOutput(prior.output, data.output);
+  }
+
+  if (
+    raw.type === "file_change" &&
+    Array.isArray(data.changes) &&
+    !data.changes.length
+  ) {
+    data.changes = prior.changes;
+  }
+}
+
+interface ToolProjection {
+  parts: Map<string, HarnessEntry>;
+  terminal: boolean;
+}
+
+function recordToolPart(tool: ToolProjection, entry: HarnessEntry) {
+  const { raw } = entry;
+  const previous = tool.parts.get(raw.type);
+  const terminal = terminalStatuses.has(readString(raw.data.status) ?? "");
+
+  if (tool.terminal && !terminal && (previous || raw.type === "tool_output"))
+    return false;
+
+  if (terminal) {
+    tool.terminal = true;
+    const output = tool.parts.get("tool_output");
+    if (output && raw.type !== "tool_output")
+      output.raw.data.status = raw.data.status;
+  }
+
+  if (!previous) {
+    tool.parts.set(raw.type, entry);
+    return true;
+  }
+
+  mergeToolUpdate(previous.raw, raw);
+  previous.raw = raw;
+  previous.timestamp = entry.timestamp;
+  return false;
+}
+
+function projectToolUpdates(entries: HarnessEntry[]) {
+  const tools = new Map<string, ToolProjection>();
+  return entries.filter((entry) => {
+    const { raw, stream } = entry;
+    const id = readString(raw.data.tool_call_id);
+    if (!id || !["tool_call", "tool_output", "file_change"].includes(raw.type))
+      return true;
+
+    const key = `tool:${stream}:${id}`;
+    entry.toolKey = key;
+
+    let tool = tools.get(key);
+    if (!tool) {
+      tool = { parts: new Map(), terminal: false };
+      tools.set(key, tool);
+    }
+    return recordToolPart(tool, entry);
+  });
+}
+
+/**
+ * Parse normalized HarnessEventV1 SessionLog entries into conversation events.
+ * Entries without format="harness" or with invalid event payloads are ignored.
+ */
+export function parseSessionLogs(
+  logs: SessionLog[],
+  options: ConversationParseOptions = {}
+): ConversationEvent[] {
+  const events: ConversationEvent[] = [];
+  const stateByStream = new Map<string, HarnessParseState>();
+
+  for (const { raw, stream, timestamp, toolKey } of projectToolUpdates(
+    orderedHarnessEntries(logs)
+  )) {
+    let state = stateByStream.get(stream);
     if (!state) {
       state = {
         activeDeltaByPayloadKey: new Map(),
@@ -968,18 +1125,24 @@ export function parseSessionLogs(
         turnsWithText: new Set(),
         userInputIds: new Set(),
         todoListByItemId: new Map(),
-        fileEditByToolId: new Map(),
       };
-      harnessStateByExecution.set(execId, state);
+      stateByStream.set(stream, state);
     }
 
     const parsedHarnessEvents = parseHarnessEvent(
       raw,
-      log.created_at,
+      timestamp,
       state,
       options
     );
     for (const ev of parsedHarnessEvents) {
+      if (
+        toolKey &&
+        (ev.kind === "tool_call" ||
+          ev.kind === "tool_result" ||
+          ev.kind === "file_edit")
+      )
+        ev.toolKey = toolKey;
       if (mergeHarnessDeltaEvent(events, ev, raw, state)) continue;
       if (ev.kind === "todo_list") {
         const priorIndex = state.todoListByItemId.get(ev.itemId);
@@ -988,18 +1151,6 @@ export function parseSessionLogs(
           continue;
         }
         state.todoListByItemId.set(ev.itemId, events.length);
-      }
-      if (ev.kind === "file_edit" && ev.toolId) {
-        const priorIndex = state.fileEditByToolId.get(ev.toolId);
-        if (priorIndex !== undefined) {
-          const previous = events[priorIndex];
-          events[priorIndex] =
-            previous?.kind === "file_edit" && ev.changes.length === 0
-              ? { ...ev, changes: previous.changes }
-              : ev;
-          continue;
-        }
-        state.fileEditByToolId.set(ev.toolId, events.length);
       }
       events.push(ev);
     }
