@@ -1,7 +1,7 @@
 //! Shared decision-role resolution for local chat and durable execution consumers.
 use super::{HarnessRuntimeFactory, HarnessRuntimeInstance, HarnessRuntimeOptions};
+use vertebrae_core::session::{HarnessError, RequestConfig};
 use vertebrae_core::{AgentConfig, DecisionModelConfig, ProviderId, StepHarness};
-use vertebrae_harness_core::{HarnessError, RequestConfig};
 
 /// Validated identity only: secrets remain in the existing factory/provider profile.
 #[derive(Debug, Clone, PartialEq, Eq)]

@@ -9,7 +9,7 @@ use chrono::{DateTime, Utc};
 use cucumber::{given, then, when};
 use tokio::io::AsyncWriteExt;
 use tokio::process::Command;
-use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig, SacrumDaemonService};
+use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 
 use crate::DaemonWorld;
 
@@ -183,7 +183,8 @@ pub async fn owner_rotates_credentials(world: &mut DaemonWorld) {
         .as_ref()
         .expect("graphql client configured")
         .clone();
-    let bootstrap = SacrumDaemonService::new((*client).clone())
+    let bootstrap = (*client)
+        .clone()
         .rotate_credentials(&daemon_id(world))
         .await
         .expect("rotate daemon credentials");

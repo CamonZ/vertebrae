@@ -13,7 +13,7 @@ use opentelemetry_sdk::{
     trace::{SpanData, SpanExporter},
 };
 use tracing_subscriber::prelude::*;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     ApprovalCategory, ApprovalRequest, CompletionStatus, ControlRequest, ControlRequestEnvelope,
     ControlSink, DiagnosticEvent, EventCorrelation, EventId, EventSink, HarnessCapabilities,
     HarnessEventPayloadV1, HarnessEventV1, HarnessRuntime, ItemId, ProviderResumeId, RunHandle,
@@ -214,7 +214,7 @@ impl TurnHandle for MockTurnHandle {
             result_text: Some("ok".into()),
             structured_output: None,
             usage: None,
-            metrics: vertebrae_harness_core::OutcomeMetrics::default(),
+            metrics: vertebrae_core::session::OutcomeMetrics::default(),
             error: None,
         })
     }
@@ -328,7 +328,7 @@ fn root_event(
 ) -> HarnessEventV1 {
     let mut event = event(sequence, semantics, payload);
     event.stream_id = StreamId::new(format!("local-chat:{backend_session_id}"));
-    event.correlation.thread_id = Some(vertebrae_harness_core::ThreadId::new(backend_session_id));
+    event.correlation.thread_id = Some(vertebrae_core::session::ThreadId::new(backend_session_id));
     event.correlation.turn_id = Some(TurnId::new(format!("{backend_session_id}:turn")));
     event
 }
@@ -1036,7 +1036,7 @@ async fn harness_events_preserve_init_text_tool_usage_terminal_and_diagnostic_se
             result_text: Some("finished".into()),
             structured_output: None,
             usage: None,
-            metrics: vertebrae_harness_core::OutcomeMetrics {
+            metrics: vertebrae_core::session::OutcomeMetrics {
                 duration_ms: Some(4321),
                 turn_count: Some(7),
                 context_tokens: Some(0),
@@ -1144,7 +1144,7 @@ async fn missing_terminal_metadata_uses_legacy_defaults_instead_of_usage_state()
                 tokens: TokenUsage::default(),
                 cost_microusd: 8_000_000,
             }),
-            metrics: vertebrae_harness_core::OutcomeMetrics::default(),
+            metrics: vertebrae_core::session::OutcomeMetrics::default(),
             error: None,
         }),
     ))
@@ -1594,7 +1594,7 @@ async fn explicit_close_denies_pending_harness_controls() {
         .unwrap();
 
     let control = ControlRequestEnvelope {
-        request_id: vertebrae_harness_core::ControlRequestId::new("pending-close-control"),
+        request_id: vertebrae_core::session::ControlRequestId::new("pending-close-control"),
         session_id: None,
         turn_id: None,
         thread_id: None,

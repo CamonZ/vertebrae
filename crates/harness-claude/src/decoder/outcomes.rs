@@ -1,5 +1,5 @@
 use serde_json::{Map, Value};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, HarnessEventDraftV1, HarnessEventPayloadV1, RunOutcome, SessionUsage,
     ThreadId, ToolCallId, TurnOutcome, TurnUsage, UpdateSemantics, UsageEvent,
 };
@@ -58,7 +58,7 @@ impl ClaudeStreamDecoder {
         };
         let result_text = string(object, "result").map(str::to_owned);
         let structured_output = object.get("structured_output").cloned();
-        let metrics = vertebrae_harness_core::OutcomeMetrics {
+        let metrics = vertebrae_core::session::OutcomeMetrics {
             duration_ms: object.get("duration_ms").and_then(Value::as_u64),
             turn_count: object.get("num_turns").and_then(Value::as_u64),
             // Claude's result record carries cumulative model usage. As in the
@@ -170,7 +170,7 @@ pub(super) fn turn_usage(object: &Map<String, Value>) -> TurnUsage {
     let cache_read = u64_field(object, "cache_read_input_tokens");
     let cache_create = u64_field(object, "cache_creation_input_tokens");
     TurnUsage {
-        tokens: vertebrae_harness_core::TokenUsage {
+        tokens: vertebrae_core::session::TokenUsage {
             input_tokens: input,
             cached_input_tokens: cache_read.saturating_add(cache_create),
             output_tokens: u64_field(object, "output_tokens"),

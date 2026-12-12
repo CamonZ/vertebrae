@@ -1,6 +1,6 @@
 /**
  * The projection of one chat session's background work. Adapters only emit
- * updates (`vertebrae-harness-core` `background.rs`); these rules live here:
+ * updates (`vertebrae_core::session` `background.rs`); these rules live here:
  * - A higher `generation` is a restart; older generations are ignored.
  * - A definitive outcome is only replaced by another definitive outcome, so
  *   late progress never reopens finished work.

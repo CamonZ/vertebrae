@@ -1,26 +1,26 @@
 use super::*;
+use vertebrae_sacrum_client::GraphqlClient;
 
 // ============================================================================
 // Workflow Execution Commands
 // ============================================================================
 
 async fn run_workflow_inner(
-    service: &VertebraeServices,
+    service: &GraphqlClient,
     task_id: &str,
     max_concurrency: Option<i32>,
 ) -> Result<TaskRun, CommandError> {
     let run = service
-        .executions()
         .run_workflow(crate::commands::parse_id(task_id)?, max_concurrency)
         .await?;
     Ok(run)
 }
 
 async fn stop_run_inner(
-    service: &VertebraeServices,
+    service: &GraphqlClient,
     target: StopRunTarget,
 ) -> Result<Option<TaskRun>, CommandError> {
-    let stopped = service.executions().stop_run(target).await?;
+    let stopped = service.stop_run(target).await?;
     Ok(stopped)
 }
 

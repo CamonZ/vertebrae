@@ -13,11 +13,11 @@ use serde::{Deserialize, Serialize};
 use serde_json::json;
 use specta::Type;
 use std::{collections::BTreeMap, sync::Arc, time::Duration};
-use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeInstance};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, EventSink, HarnessError, HarnessEventV1, RequestConfig, RunId, StreamId,
     StructuredInferenceRequest,
 };
+use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeInstance};
 use vertebrae_sacrum_client::VertebraeConfigFile;
 
 const LOG_TARGET: &str = "chat_attention";

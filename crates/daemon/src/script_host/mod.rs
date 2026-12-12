@@ -23,7 +23,8 @@ mod text;
 mod time;
 
 use rhai::{Dynamic, Engine, Map, Module};
-use vertebrae_core::{ServiceResult, VertebraeServices};
+use vertebrae_core::ServiceResult;
+use vertebrae_sacrum_client::GraphqlClient;
 
 use crate::script_worker::{HostContext, HostError, HostErrorKind};
 
@@ -123,7 +124,7 @@ fn set_host_fn4(
 )]
 fn read<'a, T, F>(
     host: &'a HostContext,
-    request: impl FnOnce(&'a VertebraeServices, &'a str) -> F,
+    request: impl FnOnce(&'a GraphqlClient, &'a str) -> F,
 ) -> Result<T, HostError>
 where
     F: std::future::Future<Output = ServiceResult<T>>,

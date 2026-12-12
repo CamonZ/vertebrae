@@ -7,7 +7,6 @@ use crate::mock::id as tid;
 use vertebrae_cli::commands::step::*;
 use vertebrae_cli::commands::{Command, CommandResult};
 use vertebrae_core::CreateWorkflowOptions;
-use vertebrae_core::{StepId, WorkflowId};
 
 // ============================================================================
 // Step creation tests
@@ -23,11 +22,7 @@ mod step_create_tests {
 
         // Create workflow first
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create step
         let cmd = StepAddCommand {
@@ -38,7 +33,7 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        let result = cmd.execute(services.steps()).await.unwrap();
+        let result = cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("Created step:"));
     }
@@ -47,7 +42,6 @@ mod step_create_tests {
     async fn test_create_update_and_clear_persistence_options() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Default", vec![]))
             .await
             .unwrap();
@@ -63,10 +57,9 @@ mod step_create_tests {
 
             ..Default::default()
         };
-        add.execute(services.steps()).await.unwrap();
+        add.execute(&services).await.unwrap();
         assert_eq!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("persisted-step"))
                 .await
                 .unwrap()
@@ -83,12 +76,11 @@ mod step_create_tests {
 
             ..Default::default()
         }
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
         assert_eq!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("persisted-step"))
                 .await
                 .unwrap()
@@ -103,12 +95,11 @@ mod step_create_tests {
 
             ..Default::default()
         }
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("persisted-step"))
                 .await
                 .unwrap()
@@ -122,7 +113,6 @@ mod step_create_tests {
     async fn test_create_finish_step_is_terminal_by_type() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Default", vec![]))
             .await
             .unwrap();
@@ -137,9 +127,8 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("finish-step"))
             .await
             .unwrap()
@@ -154,7 +143,6 @@ mod step_create_tests {
     async fn test_create_finish_step_rejects_prompt_and_transitions() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Default", vec![]))
             .await
             .unwrap();
@@ -171,7 +159,7 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        let error = cmd.execute(services.steps()).await.unwrap_err();
+        let error = cmd.execute(&services).await.unwrap_err();
         assert!(error.to_string().contains("Finish steps"));
     }
 
@@ -181,11 +169,7 @@ mod step_create_tests {
 
         // Create workflow
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create step with custom ID
         let cmd = StepAddCommand {
@@ -197,13 +181,12 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        let result = cmd.execute(services.steps()).await.unwrap();
+        let result = cmd.execute(&services).await.unwrap();
 
         assert!(result.contains(&vertebrae_core::fixture_id("review-step")));
 
         // Verify step exists
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("review-step"))
             .await
             .unwrap()
@@ -218,11 +201,7 @@ mod step_create_tests {
 
         // Create workflow
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create step with goal
         let cmd = StepAddCommand {
@@ -235,11 +214,10 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Verify goal is set
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("code-review"))
             .await
             .unwrap()
@@ -256,11 +234,7 @@ mod step_create_tests {
 
         // Create workflow
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create step with specific order
         let cmd = StepAddCommand {
@@ -273,11 +247,10 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Verify order is set
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("deploy"))
             .await
             .unwrap()
@@ -291,11 +264,7 @@ mod step_create_tests {
 
         // Create workflow
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create finish step
         let cmd = StepAddCommand {
@@ -308,10 +277,9 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("complete"))
             .await
             .unwrap()
@@ -325,11 +293,7 @@ mod step_create_tests {
 
         // Create workflow
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create step with agents
         let cmd = StepAddCommand {
@@ -345,11 +309,10 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Verify agents are set
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("analysis"))
             .await
             .unwrap()
@@ -371,11 +334,7 @@ mod step_create_tests {
 
         // Create workflow
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create step with skills
         let cmd = StepAddCommand {
@@ -388,11 +347,10 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Verify skills are set
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("testing"))
             .await
             .unwrap()
@@ -408,11 +366,7 @@ mod step_create_tests {
 
         // Create workflow
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create step with transitions
         let cmd = StepAddCommand {
@@ -429,11 +383,10 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Verify transitions are set
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("decision"))
             .await
             .unwrap()
@@ -459,11 +412,7 @@ mod step_create_tests {
 
         // Create workflow
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create step with legacy model field
         let cmd = StepAddCommand {
@@ -476,11 +425,10 @@ mod step_create_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Verify model is in agent config
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("legacy-step"))
             .await
             .unwrap()
@@ -506,11 +454,7 @@ mod step_list_tests {
 
         // Create workflow
         let workflow_options = CreateWorkflowOptions::new("Pipeline", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create steps
         for i in 0..3 {
@@ -528,14 +472,14 @@ mod step_list_tests {
 
                 ..Default::default()
             };
-            cmd.execute(services.steps()).await.unwrap();
+            cmd.execute(&services).await.unwrap();
         }
 
         // List steps
         let cmd = StepListCommand {
             workflow: workflow_id.to_string(),
         };
-        let result = cmd.execute(services.steps()).await.unwrap();
+        let result = cmd.execute(&services).await.unwrap();
 
         // Verify output contains steps
         assert!(result.contains("Steps for workflow"));
@@ -558,11 +502,7 @@ mod step_list_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Pipeline", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Review".to_string(),
@@ -574,7 +514,7 @@ mod step_list_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let command = Command::Step(StepCommand::List(StepListCommand {
             workflow: workflow_id.to_string(),
@@ -603,17 +543,13 @@ mod step_list_tests {
 
         // Create empty workflow
         let workflow_options = CreateWorkflowOptions::new("Empty", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // List steps
         let cmd = StepListCommand {
             workflow: workflow_id.to_string(),
         };
-        let result = cmd.execute(services.steps()).await.unwrap();
+        let result = cmd.execute(&services).await.unwrap();
 
         // Verify empty message
         assert!(result.contains("No steps found"));
@@ -625,11 +561,7 @@ mod step_list_tests {
 
         // Create workflow
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // Create step
         let cmd = StepAddCommand {
@@ -640,13 +572,13 @@ mod step_list_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // List with uppercase workflow ID
         let cmd = StepListCommand {
             workflow: workflow_id.to_string().to_uppercase(),
         };
-        let result = cmd.execute(services.steps()).await.unwrap();
+        let result = cmd.execute(&services).await.unwrap();
 
         // Should still find the step
         assert!(result.contains("MyStep"));
@@ -679,14 +611,13 @@ mod step_show_tests {
                 .unwrap(),
             );
         services
-            .steps()
             .create_step_with_id(vertebrae_core::Id::fixture("transform"), &step)
             .await
             .unwrap();
         let shown = StepShowCommand {
             id: vertebrae_core::fixture_id("transform"),
         }
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
         assert!(shown.contains("Step Type:     execute"), "{shown}");
@@ -723,11 +654,7 @@ mod step_show_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Review".to_string(),
@@ -743,13 +670,13 @@ mod step_show_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Show step
         let show_cmd = StepShowCommand {
             id: vertebrae_core::fixture_id("review"),
         };
-        let result = show_cmd.execute(services.steps()).await.unwrap();
+        let result = show_cmd.execute(&services).await.unwrap();
 
         // Verify output
         assert!(result.contains(&format!(
@@ -772,11 +699,7 @@ mod step_show_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Analysis".to_string(),
@@ -789,13 +712,13 @@ mod step_show_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Show step
         let show_cmd = StepShowCommand {
             id: vertebrae_core::fixture_id("analysis"),
         };
-        let result = show_cmd.execute(services.steps()).await.unwrap();
+        let result = show_cmd.execute(&services).await.unwrap();
 
         // Verify agents and skills are shown
         assert!(result.contains("Agents:        .claude/agents/reviewer.md"));
@@ -809,11 +732,7 @@ mod step_show_tests {
 
         // Create workflow and finish step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Complete".to_string(),
@@ -825,13 +744,13 @@ mod step_show_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Show step
         let show_cmd = StepShowCommand {
             id: vertebrae_core::fixture_id("complete"),
         };
-        let result = show_cmd.execute(services.steps()).await.unwrap();
+        let result = show_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("Step Type:     finish"));
     }
@@ -843,7 +762,7 @@ mod step_show_tests {
         let cmd = StepShowCommand {
             id: vertebrae_core::fixture_id("nonexistent"),
         };
-        let result = cmd.execute(services.steps()).await;
+        let result = cmd.execute(&services).await;
 
         assert!(result.is_err());
     }
@@ -854,11 +773,7 @@ mod step_show_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "MyStep".to_string(),
@@ -868,13 +783,13 @@ mod step_show_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Show with uppercase
         let show_cmd = StepShowCommand {
             id: vertebrae_core::fixture_id("mystep").to_uppercase(),
         };
-        let result = show_cmd.execute(services.steps()).await.unwrap();
+        let result = show_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("MyStep"));
     }
@@ -884,11 +799,7 @@ mod step_show_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Ask human".to_string(),
@@ -904,7 +815,7 @@ mod step_show_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let command = Command::Step(StepCommand::Show(StepShowCommand {
             id: vertebrae_core::fixture_id("human-gate"),
@@ -956,11 +867,7 @@ mod step_update_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Original".to_string(),
@@ -970,7 +877,7 @@ mod step_update_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Update name
         let update_cmd = StepUpdateCommand {
@@ -980,7 +887,7 @@ mod step_update_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await.unwrap();
+        let result = update_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains(&format!(
             "Updated step: {}",
@@ -992,7 +899,6 @@ mod step_update_tests {
     async fn test_finish_step_rejects_config_flags() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Default", vec![]))
             .await
             .unwrap();
@@ -1007,7 +913,7 @@ mod step_update_tests {
 
             ..Default::default()
         };
-        let error = add.execute(services.steps()).await.unwrap_err();
+        let error = add.execute(&services).await.unwrap_err();
         assert!(
             error
                 .to_string()
@@ -1016,9 +922,8 @@ mod step_update_tests {
         );
 
         add.prompt = None;
-        add.execute(services.steps()).await.unwrap();
+        add.execute(&services).await.unwrap();
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("done"))
             .await
             .unwrap()
@@ -1027,7 +932,7 @@ mod step_update_tests {
 
         let mut update = super::route_config_tests::update_command("done");
         update.model = Some("opus".to_string());
-        let error = update.execute(services.steps()).await.unwrap_err();
+        let error = update.execute(&services).await.unwrap_err();
         assert!(
             error
                 .to_string()
@@ -1042,11 +947,7 @@ mod step_update_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Analysis".to_string(),
@@ -1057,7 +958,7 @@ mod step_update_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Update goal
         let update_cmd = StepUpdateCommand {
@@ -1067,7 +968,7 @@ mod step_update_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await.unwrap();
+        let result = update_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("Updated step"));
     }
@@ -1078,11 +979,7 @@ mod step_update_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1092,7 +989,7 @@ mod step_update_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Update order
         let update_cmd = StepUpdateCommand {
@@ -1102,7 +999,7 @@ mod step_update_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await.unwrap();
+        let result = update_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("Updated step"));
     }
@@ -1113,11 +1010,7 @@ mod step_update_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1127,7 +1020,7 @@ mod step_update_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Add agents
         let update_cmd = StepUpdateCommand {
@@ -1137,13 +1030,12 @@ mod step_update_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await.unwrap();
+        let result = update_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("Updated step"));
 
         // Verify agents were actually stored (kills !self.agent.is_empty() mutant)
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("step"))
             .await
             .unwrap()
@@ -1161,11 +1053,7 @@ mod step_update_tests {
 
         // Create workflow and step with agents
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1176,7 +1064,7 @@ mod step_update_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Clear agents
         let update_cmd = StepUpdateCommand {
@@ -1186,7 +1074,7 @@ mod step_update_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await.unwrap();
+        let result = update_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("Updated step"));
     }
@@ -1197,11 +1085,7 @@ mod step_update_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1211,7 +1095,7 @@ mod step_update_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Add transitions
         let update_cmd = StepUpdateCommand {
@@ -1224,13 +1108,12 @@ mod step_update_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await.unwrap();
+        let result = update_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("Updated step"));
 
         // Verify transitions were actually stored (kills !self.transitions_to.is_empty() mutant)
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("step"))
             .await
             .unwrap()
@@ -1255,11 +1138,7 @@ mod step_update_tests {
 
         // Create workflow and step with transitions
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1270,7 +1149,7 @@ mod step_update_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Clear transitions
         let update_cmd = StepUpdateCommand {
@@ -1280,7 +1159,7 @@ mod step_update_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await.unwrap();
+        let result = update_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("Updated step"));
     }
@@ -1290,11 +1169,7 @@ mod step_update_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1304,7 +1179,7 @@ mod step_update_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let update_cmd = StepUpdateCommand {
             id: vertebrae_core::fixture_id("step"),
@@ -1313,12 +1188,11 @@ mod step_update_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await.unwrap();
+        let result = update_cmd.execute(&services).await.unwrap();
         assert!(result.contains("Updated step"));
 
         // Verify skills were actually stored (kills !self.skill.is_empty() mutant)
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("step"))
             .await
             .unwrap()
@@ -1350,11 +1224,7 @@ mod step_dispatcher_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepCommand::Add(Box::new(StepAddCommand {
             name: "Dispatched".to_string(),
@@ -1389,11 +1259,7 @@ mod step_delete_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "ToDelete".to_string(),
@@ -1403,11 +1269,10 @@ mod step_delete_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Verify step exists
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("todelete"))
             .await
             .unwrap();
@@ -1418,7 +1283,7 @@ mod step_delete_tests {
             id: vertebrae_core::fixture_id("todelete"),
             force: true,
         };
-        let result = delete_cmd.execute(services.steps()).await.unwrap();
+        let result = delete_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains(&format!(
             "Deleted step: {}",
@@ -1427,7 +1292,6 @@ mod step_delete_tests {
 
         // Verify step is deleted
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("todelete"))
             .await
             .unwrap();
@@ -1442,7 +1306,7 @@ mod step_delete_tests {
             id: vertebrae_core::fixture_id("nonexistent"),
             force: true,
         };
-        let result = delete_cmd.execute(services.steps()).await;
+        let result = delete_cmd.execute(&services).await;
 
         assert!(result.is_err());
     }
@@ -1453,11 +1317,7 @@ mod step_delete_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1467,14 +1327,14 @@ mod step_delete_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Delete with force flag
         let delete_cmd = StepDeleteCommand {
             id: vertebrae_core::fixture_id("step"),
             force: true,
         };
-        let result = delete_cmd.execute(services.steps()).await.unwrap();
+        let result = delete_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("Deleted step"));
     }
@@ -1485,11 +1345,7 @@ mod step_delete_tests {
 
         // Create workflow and step
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1499,14 +1355,14 @@ mod step_delete_tests {
 
             ..Default::default()
         };
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         // Delete with uppercase ID
         let delete_cmd = StepDeleteCommand {
             id: vertebrae_core::fixture_id("mystep").to_uppercase(),
             force: true,
         };
-        let result = delete_cmd.execute(services.steps()).await.unwrap();
+        let result = delete_cmd.execute(&services).await.unwrap();
 
         assert!(result.contains("Deleted step"));
     }
@@ -1525,11 +1381,7 @@ mod step_prompt_and_agent_config_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Review".to_string(),
@@ -1541,10 +1393,9 @@ mod step_prompt_and_agent_config_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("review"))
             .await
             .unwrap()
@@ -1560,11 +1411,7 @@ mod step_prompt_and_agent_config_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Deploy".to_string(),
@@ -1576,10 +1423,9 @@ mod step_prompt_and_agent_config_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("deploy"))
             .await
             .unwrap()
@@ -1593,11 +1439,7 @@ mod step_prompt_and_agent_config_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         // --agent-config sets model to "sonnet", but --model overrides to "opus"
         let cmd = StepAddCommand {
@@ -1611,10 +1453,9 @@ mod step_prompt_and_agent_config_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("override"))
             .await
             .unwrap()
@@ -1636,11 +1477,7 @@ mod step_prompt_and_agent_config_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "Bad".to_string(),
@@ -1651,7 +1488,7 @@ mod step_prompt_and_agent_config_tests {
             ..Default::default()
         };
 
-        let result = cmd.execute(services.steps()).await;
+        let result = cmd.execute(&services).await;
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();
         assert!(
@@ -1666,11 +1503,7 @@ mod step_prompt_and_agent_config_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let add_cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1681,7 +1514,7 @@ mod step_prompt_and_agent_config_tests {
 
             ..Default::default()
         };
-        add_cmd.execute(services.steps()).await.unwrap();
+        add_cmd.execute(&services).await.unwrap();
 
         let update_cmd = StepUpdateCommand {
             id: vertebrae_core::fixture_id("step"),
@@ -1690,7 +1523,7 @@ mod step_prompt_and_agent_config_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await.unwrap();
+        let result = update_cmd.execute(&services).await.unwrap();
         assert!(result.contains(&format!(
             "Updated step: {}",
             vertebrae_core::fixture_id("step")
@@ -1702,11 +1535,7 @@ mod step_prompt_and_agent_config_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let add_cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1716,7 +1545,7 @@ mod step_prompt_and_agent_config_tests {
 
             ..Default::default()
         };
-        add_cmd.execute(services.steps()).await.unwrap();
+        add_cmd.execute(&services).await.unwrap();
 
         // --agent-config sets model to "sonnet", --model overrides to "opus"
         let update_cmd = StepUpdateCommand {
@@ -1727,7 +1556,7 @@ mod step_prompt_and_agent_config_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await.unwrap();
+        let result = update_cmd.execute(&services).await.unwrap();
         assert!(result.contains(&format!(
             "Updated step: {}",
             vertebrae_core::fixture_id("step")
@@ -1739,11 +1568,7 @@ mod step_prompt_and_agent_config_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let add_cmd = StepAddCommand {
             name: "Step".to_string(),
@@ -1753,7 +1578,7 @@ mod step_prompt_and_agent_config_tests {
 
             ..Default::default()
         };
-        add_cmd.execute(services.steps()).await.unwrap();
+        add_cmd.execute(&services).await.unwrap();
 
         let update_cmd = StepUpdateCommand {
             id: vertebrae_core::fixture_id("step"),
@@ -1762,7 +1587,7 @@ mod step_prompt_and_agent_config_tests {
             ..Default::default()
         };
 
-        let result = update_cmd.execute(services.steps()).await;
+        let result = update_cmd.execute(&services).await;
         assert!(result.is_err());
         let err_msg = result.unwrap_err().to_string();
         assert!(
@@ -1777,11 +1602,7 @@ mod step_prompt_and_agent_config_tests {
         let services = mock_services();
 
         let workflow_options = CreateWorkflowOptions::new("Default", vec![]);
-        let workflow_id = services
-            .workflows()
-            .create_workflow(workflow_options)
-            .await
-            .unwrap();
+        let workflow_id = services.create_workflow(workflow_options).await.unwrap();
 
         let cmd = StepAddCommand {
             name: "FullStep".to_string(),
@@ -1796,10 +1617,9 @@ mod step_prompt_and_agent_config_tests {
             ..Default::default()
         };
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("full"))
             .await
             .unwrap()
@@ -1879,10 +1699,9 @@ mod provider_tests {
         }
     }
 
-    async fn mk_workflow() -> (vertebrae_core::VertebraeServices, String) {
+    async fn mk_workflow() -> (vertebrae_sacrum_client::GraphqlClient, String) {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Default", vec![]))
             .await
             .unwrap();
@@ -1902,16 +1721,16 @@ mod provider_tests {
             let id = format!("step-{wire}");
             let mut add = add_cmd_with("Harness", workflow_id.clone(), &id, None, None, None);
             add.harness = Some(harness);
-            add.execute(services.steps()).await.unwrap();
+            add.execute(&services).await.unwrap();
 
             let mut update = update_cmd_with(&id, None, None, None);
             update.harness = Some(harness);
-            update.execute(services.steps()).await.unwrap();
+            update.execute(&services).await.unwrap();
 
             let shown = StepShowCommand {
                 id: vertebrae_core::fixture_id(&id),
             }
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
             assert!(shown.contains(&format!("Harness:       {wire}")), "{shown}");
@@ -1919,7 +1738,7 @@ mod provider_tests {
             let listed = StepListCommand {
                 workflow: workflow_id.clone(),
             }
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
             assert!(listed.contains(&format!("harness: {wire}")), "{listed}");
@@ -1947,10 +1766,9 @@ mod provider_tests {
             Some(ProviderId::anthropic()),
         );
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("ovl-1"))
             .await
             .unwrap()
@@ -1982,10 +1800,9 @@ mod provider_tests {
         );
         cmd.reasoning_effort = Some(" HIGH ".to_string());
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("reason-1"))
             .await
             .unwrap()
@@ -2018,10 +1835,9 @@ mod provider_tests {
         );
         cmd.codex_model_provider = Some(" OpenRouter ".to_string());
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("codex-provider-1"))
             .await
             .unwrap()
@@ -2054,13 +1870,12 @@ mod provider_tests {
         );
         cmd.reasoning_effort = Some("minimal".to_string());
 
-        let err = cmd.execute(services.steps()).await.expect_err("must fail");
+        let err = cmd.execute(&services).await.expect_err("must fail");
         let msg = err.to_string();
         assert!(msg.contains("minimal"), "got: {msg}");
         assert!(msg.contains("low"), "got: {msg}");
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("bad-reason-1"))
                 .await
                 .unwrap()
@@ -2081,10 +1896,9 @@ mod provider_tests {
         );
         cmd.provider = Some("OpenRouter".to_string());
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("custom-1"))
             .await
             .unwrap()
@@ -2099,13 +1913,13 @@ mod provider_tests {
         let (services, workflow_id) = mk_workflow().await;
         let mut cmd = add_cmd_with("Bad", workflow_id.clone(), "custom-bad-1", None, None, None);
         cmd.provider = Some("open router".to_string());
-        let err = cmd.execute(services.steps()).await.expect_err("must fail");
+        let err = cmd.execute(&services).await.expect_err("must fail");
         assert!(err.to_string().contains("Invalid provider ID"), "{err}");
 
         let mut cmd = add_cmd_with("Bad", workflow_id, "custom-bad-2", None, None, None);
         cmd.provider = Some("local".to_string());
         cmd.codex_model_provider = Some("openrouter".to_string());
-        let err = cmd.execute(services.steps()).await.expect_err("must fail");
+        let err = cmd.execute(&services).await.expect_err("must fail");
         assert!(err.to_string().contains("codex_model_provider"), "{err}");
     }
 
@@ -2116,7 +1930,7 @@ mod provider_tests {
         cmd.provider = Some("openrouter".to_string());
         cmd.harness = Some(CliHarness::Claude);
         cmd.reasoning_effort = Some("high".to_string());
-        let err = cmd.execute(services.steps()).await.expect_err("must fail");
+        let err = cmd.execute(&services).await.expect_err("must fail");
         assert!(err.to_string().contains("codex harness"), "{err}");
     }
 
@@ -2132,7 +1946,7 @@ mod provider_tests {
             Some(ProviderId::anthropic()),
         );
         cmd.harness = Some(CliHarness::Codex);
-        let err = cmd.execute(services.steps()).await.expect_err("must fail");
+        let err = cmd.execute(&services).await.expect_err("must fail");
         assert!(
             err.to_string()
                 .contains("provider 'anthropic' runs on the claude harness"),
@@ -2144,13 +1958,13 @@ mod provider_tests {
     async fn update_requires_harness_when_setting_provider() {
         let (services, workflow_id) = mk_workflow().await;
         add_cmd_with("Step", workflow_id, "needs-harness", None, None, None)
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
 
         let mut flag = update_cmd_with("needs-harness", None, None, None);
         flag.provider = Some("openai".to_string());
-        let err = flag.execute(services.steps()).await.expect_err("must fail");
+        let err = flag.execute(&services).await.expect_err("must fail");
         assert!(
             err.to_string()
                 .contains("--harness is required when setting the provider"),
@@ -2163,15 +1977,14 @@ mod provider_tests {
             None,
             None,
         );
-        let err = json.execute(services.steps()).await.expect_err("must fail");
+        let err = json.execute(&services).await.expect_err("must fail");
         assert!(err.to_string().contains("--harness is required"), "{err}");
 
         let mut with_harness = update_cmd_with("needs-harness", None, None, None);
         with_harness.provider = Some("openai".to_string());
         with_harness.harness = Some(CliHarness::Codex);
-        with_harness.execute(services.steps()).await.unwrap();
+        with_harness.execute(&services).await.unwrap();
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("needs-harness"))
             .await
             .unwrap()
@@ -2197,13 +2010,12 @@ mod provider_tests {
         );
         cmd.reasoning_effort = Some("high".to_string());
 
-        let err = cmd.execute(services.steps()).await.expect_err("must fail");
+        let err = cmd.execute(&services).await.expect_err("must fail");
         let msg = err.to_string();
         assert!(msg.contains("codex harness"), "got: {msg}");
         assert!(msg.contains("claude"), "got: {msg}");
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("bad-reason-2"))
                 .await
                 .unwrap()
@@ -2230,17 +2042,16 @@ mod provider_tests {
             None,
             None,
         )
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
 
         update_cmd_with("upd-1", None, None, Some(ProviderId::anthropic()))
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("upd-1"))
             .await
             .unwrap()
@@ -2267,16 +2078,15 @@ mod provider_tests {
             None,
             None,
         )
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
 
         let mut cmd = update_cmd_with("reason-upd-1", None, None, None);
         cmd.reasoning_effort = Some("xhigh".to_string());
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("reason-upd-1"))
             .await
             .unwrap()
@@ -2307,7 +2117,7 @@ mod provider_tests {
             None,
             None,
         )
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
 
@@ -2318,10 +2128,9 @@ mod provider_tests {
             Some(ProviderId::openai()),
         );
         cmd.codex_model_provider = Some("zai".to_string());
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("codex-provider-upd-1"))
             .await
             .unwrap()
@@ -2352,16 +2161,15 @@ mod provider_tests {
             None,
             None,
         )
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
 
         let mut cmd = update_cmd_with("reason-upd-2", None, None, None);
         cmd.reasoning_effort = Some(" HIGH ".to_string());
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("reason-upd-2"))
             .await
             .unwrap()
@@ -2386,7 +2194,7 @@ mod provider_tests {
             None,
             None,
         )
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
 
@@ -2396,12 +2204,11 @@ mod provider_tests {
             Some("opus".to_string()),
             Some(ProviderId::anthropic()),
         )
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("reason-upd-3"))
             .await
             .unwrap()
@@ -2432,17 +2239,16 @@ mod provider_tests {
             None,
             None,
         )
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
 
         update_cmd_with("upd-2", None, Some("opus".to_string()), None)
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("upd-2"))
             .await
             .unwrap()
@@ -2468,7 +2274,7 @@ mod provider_tests {
             Some(ProviderId::openai()),
         );
 
-        let err = cmd.execute(services.steps()).await.expect_err("must fail");
+        let err = cmd.execute(&services).await.expect_err("must fail");
         let msg = err.to_string();
         assert!(
             msg.contains("claude-opus"),
@@ -2488,7 +2294,6 @@ mod provider_tests {
 
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("bad-1"))
                 .await
                 .unwrap()
@@ -2509,7 +2314,7 @@ mod provider_tests {
             Some(ProviderId::openai()),
         );
 
-        let err = cmd.execute(services.steps()).await.expect_err("must fail");
+        let err = cmd.execute(&services).await.expect_err("must fail");
         let msg = err.to_string();
         assert!(
             msg.contains("kimi2.6"),
@@ -2524,7 +2329,6 @@ mod provider_tests {
 
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("bad-2"))
                 .await
                 .unwrap()
@@ -2546,14 +2350,13 @@ mod provider_tests {
         );
         cmd.codex_model_provider = Some("openrouter".to_string());
 
-        let err = cmd.execute(services.steps()).await.expect_err("must fail");
+        let err = cmd.execute(&services).await.expect_err("must fail");
         let msg = err.to_string();
         assert!(msg.contains("openrouter"), "got: {msg}");
         assert!(msg.contains("openai"), "got: {msg}");
         assert!(msg.contains("anthropic"), "got: {msg}");
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("bad-codex-provider-1"))
                 .await
                 .unwrap()
@@ -2575,14 +2378,13 @@ mod provider_tests {
         );
         cmd.codex_model_provider = Some("openrouter".to_string());
 
-        let err = cmd.execute(services.steps()).await.expect_err("must fail");
+        let err = cmd.execute(&services).await.expect_err("must fail");
         let msg = err.to_string();
         assert!(msg.contains("openrouter"), "got: {msg}");
         assert!(msg.contains("openai"), "got: {msg}");
         assert!(msg.contains("anthropic"), "got: {msg}");
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("bad-codex-provider-2"))
                 .await
                 .unwrap()
@@ -2602,7 +2404,7 @@ mod provider_tests {
             None,
             None,
         )
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
 
@@ -2612,7 +2414,7 @@ mod provider_tests {
             Some("claude-opus".to_string()),
             Some(ProviderId::openai()),
         )
-        .execute(services.steps())
+        .execute(&services)
         .await
         .expect_err("must fail");
         let msg = err.to_string();
@@ -2620,7 +2422,6 @@ mod provider_tests {
         assert!(msg.to_lowercase().contains("openai"));
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("upd-bad-1"))
             .await
             .unwrap()
@@ -2648,9 +2449,8 @@ mod provider_tests {
             None,
         );
 
-        cmd.execute(services.steps()).await.unwrap();
+        cmd.execute(&services).await.unwrap();
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("esc-1"))
             .await
             .unwrap()
@@ -2674,12 +2474,11 @@ mod provider_tests {
             Some("gpt-4o".to_string()),
             Some(ProviderId::openai()),
         )
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("ok-1"))
             .await
             .unwrap()
@@ -2758,18 +2557,16 @@ mod route_config_tests {
     async fn route_config_can_be_drafted_set_replaced_and_cleared_exactly() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Routes", vec![]))
             .await
             .unwrap();
 
         add_command(&workflow_id.to_string(), "router", None)
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
         assert_eq!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("router"))
                 .await
                 .unwrap()
@@ -2782,10 +2579,9 @@ mod route_config_tests {
         let first = route_config();
         let mut update = update_command("router");
         update.route_config = Some(first.to_string());
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
         assert_eq!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("router"))
                 .await
                 .unwrap()
@@ -2801,10 +2597,9 @@ mod route_config_tests {
         });
         let mut update = update_command("router");
         update.route_config = Some(replacement.to_string());
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
         assert_eq!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("router"))
                 .await
                 .unwrap()
@@ -2816,10 +2611,9 @@ mod route_config_tests {
 
         let mut update = update_command("router");
         update.clear_route_config = true;
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
         assert_eq!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("router"))
                 .await
                 .unwrap()
@@ -2834,20 +2628,19 @@ mod route_config_tests {
     async fn route_reads_show_only_route_config_and_reject_prompt_writes() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Routes", vec![]))
             .await
             .unwrap();
         let config = route_config();
         add_command(&workflow_id.to_string(), "router", Some(config.to_string()))
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
 
         let human = StepShowCommand {
             id: vertebrae_core::fixture_id("router"),
         }
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
         assert!(!human.contains("Prompt:"));
@@ -2872,7 +2665,7 @@ mod route_config_tests {
 
         let mut update = update_command("router");
         update.prompt = Some(String::new());
-        let error = update.execute(services.steps()).await.unwrap_err();
+        let error = update.execute(&services).await.unwrap_err();
         assert!(
             error
                 .to_string()
@@ -2885,7 +2678,6 @@ mod route_config_tests {
     async fn route_invariants_reject_invalid_arguments_before_mutation() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Routes", vec![]))
             .await
             .unwrap();
@@ -2896,7 +2688,7 @@ mod route_config_tests {
             Some(route_config().to_string()),
         );
         non_route.step_type = CliStepType::LlmInference;
-        let error = non_route.execute(services.steps()).await.unwrap_err();
+        let error = non_route.execute(&services).await.unwrap_err();
         assert!(
             error
                 .to_string()
@@ -2905,7 +2697,6 @@ mod route_config_tests {
         );
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("execute"))
                 .await
                 .unwrap()
@@ -2914,7 +2705,7 @@ mod route_config_tests {
 
         let mut prompted_route = add_command(&workflow_id.to_string(), "prompted", None);
         prompted_route.prompt = Some("write this".to_string());
-        let error = prompted_route.execute(services.steps()).await.unwrap_err();
+        let error = prompted_route.execute(&services).await.unwrap_err();
         assert!(
             error
                 .to_string()
@@ -2923,7 +2714,6 @@ mod route_config_tests {
         );
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("prompted"))
                 .await
                 .unwrap()
@@ -2935,11 +2725,10 @@ mod route_config_tests {
             "malformed",
             Some("{not-json}".to_string()),
         );
-        let error = malformed.execute(services.steps()).await.unwrap_err();
+        let error = malformed.execute(&services).await.unwrap_err();
         assert!(error.to_string().contains("Invalid --route-config JSON"));
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("malformed"))
                 .await
                 .unwrap()
@@ -2947,17 +2736,16 @@ mod route_config_tests {
         );
 
         add_command(&workflow_id.to_string(), "conflict", None)
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
         let mut conflict = update_command("conflict");
         conflict.route_config = Some(route_config().to_string());
         conflict.clear_route_config = true;
-        let error = conflict.execute(services.steps()).await.unwrap_err();
+        let error = conflict.execute(&services).await.unwrap_err();
         assert!(error.to_string().contains("cannot be used together"));
         assert_eq!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("conflict"))
                 .await
                 .unwrap()
@@ -2972,7 +2760,6 @@ mod route_config_tests {
     async fn config_updates_are_patches_on_an_immutable_step_type() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Routes", vec![]))
             .await
             .unwrap();
@@ -2988,15 +2775,14 @@ mod route_config_tests {
 
             ..Default::default()
         }
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
 
         let mut update = update_command("implement");
         update.prompt = Some("second".to_string());
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("implement"))
             .await
             .unwrap()
@@ -3012,9 +2798,8 @@ mod route_config_tests {
 
         let mut clear = update_command("implement");
         clear.clear_output_schema = true;
-        clear.execute(services.steps()).await.unwrap();
+        clear.execute(&services).await.unwrap();
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("implement"))
             .await
             .unwrap()
@@ -3024,7 +2809,7 @@ mod route_config_tests {
 
         let mut retarget = update_command("implement");
         retarget.route_config = Some(route_config().to_string());
-        let error = retarget.execute(services.steps()).await.unwrap_err();
+        let error = retarget.execute(&services).await.unwrap_err();
         assert!(
             error
                 .to_string()
@@ -3032,7 +2817,6 @@ mod route_config_tests {
             "{error}"
         );
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("implement"))
             .await
             .unwrap()
@@ -3070,10 +2854,9 @@ mod structured_inference_tests {
         }
     }
 
-    async fn mk_workflow() -> (vertebrae_core::VertebraeServices, String) {
+    async fn mk_workflow() -> (vertebrae_sacrum_client::GraphqlClient, String) {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Default", vec![]))
             .await
             .unwrap();
@@ -3105,13 +2888,13 @@ mod structured_inference_tests {
         add.model = Some("jev".to_string());
         add.state = Some(r#"{"title":"{{ task.title }}"}"#.to_string());
         add.questions = Some(format!("@{}", questions_path.display()));
-        add.execute(services.steps()).await.unwrap();
+        add.execute(&services).await.unwrap();
         std::fs::remove_file(&questions_path).ok();
 
         let step = StepShowCommand {
             id: vertebrae_core::fixture_id("classify"),
         }
-        .get_step(services.steps())
+        .get_step(&services)
         .await
         .unwrap();
         assert_eq!(step.step_type(), StepType::StructuredInference);
@@ -3132,7 +2915,7 @@ mod structured_inference_tests {
         let shown = StepShowCommand {
             id: vertebrae_core::fixture_id("classify"),
         }
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
         assert!(
@@ -3153,10 +2936,9 @@ mod structured_inference_tests {
         add.questions = Some(
             r#"{"label":{"type":"noul","instructions":"label","criteria":{"true":"label","false":"not label"}}}"#.to_string(),
         );
-        add.execute(services.steps()).await.unwrap();
+        add.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("classify"))
             .await
             .unwrap()
@@ -3177,15 +2959,14 @@ mod structured_inference_tests {
         add.questions = Some(
             r#"{"label":{"type":"noul","instructions":"label","criteria":{"true":"label","false":"not label"}}}"#.to_string(),
         );
-        add.execute(services.steps()).await.unwrap();
+        add.execute(&services).await.unwrap();
 
         let mut update = update_cmd("classify");
         update.questions =
             Some(r#"{"ok":{"type":"noul","instructions":"okay?","criteria":{"true":"yes","false":"no"}}}"#.to_string());
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
 
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("classify"))
             .await
             .unwrap()
@@ -3205,9 +2986,8 @@ mod structured_inference_tests {
         update.provider = Some("other".to_string());
         update.harness = Some(CliHarness::Typesafe);
         update.model = Some("m2".to_string());
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("classify"))
             .await
             .unwrap()
@@ -3234,7 +3014,7 @@ mod structured_inference_tests {
             let mut add = add_cmd(workflow_id.clone(), CliStepType::LlmInference);
             add.state = state;
             add.questions = fields;
-            let error = add.execute(services.steps()).await.unwrap_err().to_string();
+            let error = add.execute(&services).await.unwrap_err().to_string();
             assert!(
                 error.contains(&format!(
                     "config: $.{field}: is not supported for llm_inference steps"
@@ -3244,7 +3024,6 @@ mod structured_inference_tests {
         }
         assert!(
             services
-                .steps()
                 .get_step(vertebrae_core::Id::fixture("classify"))
                 .await
                 .unwrap()
@@ -3254,16 +3033,12 @@ mod structured_inference_tests {
         let mut add = add_cmd(workflow_id, CliStepType::LlmInference);
         add.provider = Some("openai".to_string());
         add.harness = Some(CliHarness::Codex);
-        add.execute(services.steps()).await.unwrap();
+        add.execute(&services).await.unwrap();
         let mut update = update_cmd("classify");
         update.questions = Some(
             r#"{"label":{"type":"noul","instructions":"label","criteria":{"true":"label","false":"not label"}}}"#.to_string(),
         );
-        let error = update
-            .execute(services.steps())
-            .await
-            .unwrap_err()
-            .to_string();
+        let error = update.execute(&services).await.unwrap_err().to_string();
         assert!(
             error.contains("config: $.questions: is not supported for llm_inference steps"),
             "{error}"
@@ -3276,7 +3051,7 @@ mod structured_inference_tests {
         let mut add = add_cmd(workflow_id, CliStepType::StructuredInference);
         add.provider = Some("typesafe".to_string());
         add.prompt = Some("not here".to_string());
-        let error = add.execute(services.steps()).await.unwrap_err().to_string();
+        let error = add.execute(&services).await.unwrap_err().to_string();
         assert!(
             error.contains("config: $.prompt: is not supported for structured_inference steps"),
             "{error}"
@@ -3284,7 +3059,6 @@ mod structured_inference_tests {
 
         let mut add = add_cmd(
             services
-                .workflows()
                 .create_workflow(CreateWorkflowOptions::new("Other", vec![]))
                 .await
                 .unwrap()
@@ -3292,7 +3066,7 @@ mod structured_inference_tests {
             CliStepType::StructuredInference,
         );
         add.reasoning_effort = Some("high".to_string());
-        let error = add.execute(services.steps()).await.unwrap_err().to_string();
+        let error = add.execute(&services).await.unwrap_err().to_string();
         assert!(
             error.contains(
                 "config: $.agent_config: is not supported for structured_inference steps"
@@ -3305,13 +3079,9 @@ mod structured_inference_tests {
 #[cfg(test)]
 mod execute_authoring_tests {
     use super::*;
-    use async_trait::async_trait;
     use clap::Parser;
     use serde_json::{Value, json};
-    use std::sync::Mutex;
-    use vertebrae_core::{
-        ExecuteConfig, ServiceResult, Step, StepConfig, StepService, StepType, StepUpdate,
-    };
+    use vertebrae_core::{ExecuteConfig, Step, StepConfig, StepType};
 
     const WORKFLOW: &str = "a1b2c3d4-0000-4000-8000-000000000006";
     const STEP: &str = "a1b2c3d4-0000-4000-8000-000000000007";
@@ -3366,84 +3136,20 @@ mod execute_authoring_tests {
         step
     }
 
-    /// Records service mutations without doing any service-side validation, so
-    /// rejected commands prove validation happened before the mutation call.
-    #[derive(Default)]
     struct RecordingSteps {
-        existing: Option<Step>,
-        created: Mutex<Vec<Step>>,
-        updated: Mutex<Vec<StepUpdate>>,
+        client: vertebrae_sacrum_client::GraphqlClient,
+        writes: std::sync::Arc<vertebrae_sacrum_client::test_support::StepWrites>,
     }
 
     impl RecordingSteps {
-        fn with_snapshot() -> Self {
-            Self {
-                existing: Some(snapshot()),
-                ..Self::default()
-            }
+        fn new(existing: Option<Step>) -> Self {
+            let (client, writes) = vertebrae_sacrum_client::test_support::record_steps(existing);
+            Self { client, writes }
         }
-        fn assert_no_mutations(&self) {
-            assert!(self.created.lock().unwrap().is_empty());
-            assert!(self.updated.lock().unwrap().is_empty());
-        }
-    }
 
-    #[async_trait]
-    impl StepService for RecordingSteps {
-        async fn create_step(&self, step: &Step) -> ServiceResult<Step> {
-            self.create_step_with_id(tid(STEP), step).await
-        }
-        async fn create_step_with_id(&self, id: StepId, step: &Step) -> ServiceResult<Step> {
-            self.created.lock().unwrap().push(step.clone());
-            let mut created = step.clone();
-            created.id = Some(tid(&id.to_string()));
-            Ok(created)
-        }
-        async fn get_step(&self, id: StepId) -> ServiceResult<Option<Step>> {
-            assert_eq!(id, tid(STEP));
-            Ok(self.existing.clone())
-        }
-        async fn update_step(&self, id: StepId, updates: &StepUpdate) -> ServiceResult<WorkflowId> {
-            assert_eq!(id, tid(STEP));
-            self.updated.lock().unwrap().push(StepUpdate {
-                name: updates.name.clone(),
-                goal: updates.goal.clone(),
-                harness: updates.harness,
-                config: updates.config.clone(),
-                persistence_options: updates.persistence_options.clone(),
-                transitions_to: updates.transitions_to.clone(),
-                transition_sessions: updates.transition_sessions.clone(),
-                order: updates.order,
-            });
-            Ok(tid(WORKFLOW))
-        }
-        async fn list_steps_for_workflow(&self, id: WorkflowId) -> ServiceResult<Vec<Step>> {
-            assert_eq!(id, tid(WORKFLOW));
-            Ok(self.existing.clone().into_iter().collect())
-        }
-        async fn resolve_short_id(&self, _: &str, _: Option<WorkflowId>) -> ServiceResult<StepId> {
-            panic!("unused")
-        }
-        async fn step_exists(&self, _: StepId) -> ServiceResult<bool> {
-            panic!("unused")
-        }
-        async fn get_step_by_id(&self, _: StepId) -> ServiceResult<Option<Step>> {
-            panic!("unused")
-        }
-        async fn delete_step(&self, _: StepId) -> ServiceResult<()> {
-            panic!("unused")
-        }
-        async fn get_initial_step(&self, _: WorkflowId) -> ServiceResult<Option<Step>> {
-            panic!("unused")
-        }
-        async fn get_transitions(&self, _: StepId) -> ServiceResult<Vec<Step>> {
-            panic!("unused")
-        }
-        async fn get_finish_steps(&self, _: WorkflowId) -> ServiceResult<Vec<Step>> {
-            panic!("unused")
-        }
-        async fn list_all_steps(&self) -> ServiceResult<Vec<Step>> {
-            panic!("unused")
+        fn assert_no_mutations(&self) {
+            assert!(self.writes.created.lock().unwrap().is_empty());
+            assert!(self.writes.updated.lock().unwrap().is_empty());
         }
     }
 
@@ -3469,13 +3175,13 @@ mod execute_authoring_tests {
     async fn inline_and_file_creation_send_authored_config_without_harness() {
         let file = ScriptFile::new(SCRIPT);
         for source in [SCRIPT.to_string(), file.flag()] {
-            let service = RecordingSteps::default();
+            let service = RecordingSteps::new(None);
             let result = add(&["--script", &source, "--output-schema", SCHEMA])
-                .execute_result(&service)
+                .execute_result(&service.client)
                 .await
                 .unwrap();
             assert_eq!(result, STEP);
-            let created = service.created.lock().unwrap();
+            let created = service.writes.created.lock().unwrap();
             assert_eq!(created.len(), 1);
             let step = &created[0];
             assert_eq!(step.step_type(), StepType::Execute);
@@ -3487,7 +3193,7 @@ mod execute_authoring_tests {
                     "version":1,"script":SCRIPT,"output_schema":serde_json::from_str::<Value>(SCHEMA).unwrap()
                 })
             );
-            assert!(service.updated.lock().unwrap().is_empty());
+            assert!(service.writes.updated.lock().unwrap().is_empty());
         }
     }
 
@@ -3495,12 +3201,12 @@ mod execute_authoring_tests {
     async fn script_and_schema_updates_send_only_requested_fields() {
         let file = ScriptFile::new("#{ total: inputs.quantity * 12 }");
         for source in ["#{ total: 36 }".to_string(), file.flag()] {
-            let service = RecordingSteps::with_snapshot();
+            let service = RecordingSteps::new(Some(snapshot()));
             update(&["--script", &source])
-                .execute(&service)
+                .execute(&service.client)
                 .await
                 .unwrap();
-            let updates = service.updated.lock().unwrap();
+            let updates = service.writes.updated.lock().unwrap();
             assert_eq!(updates.len(), 1);
             let expected = if source.starts_with('@') {
                 "#{ total: inputs.quantity * 12 }"
@@ -3513,16 +3219,16 @@ mod execute_authoring_tests {
             );
             assert_eq!(updates[0].harness, None);
         }
-        let service = RecordingSteps::with_snapshot();
+        let service = RecordingSteps::new(Some(snapshot()));
         update(&[
             "--output-schema",
             r#"{"type":"object","additionalProperties":false}"#,
         ])
-        .execute(&service)
+        .execute(&service.client)
         .await
         .unwrap();
         assert_eq!(
-            service.updated.lock().unwrap()[0].config,
+            service.writes.updated.lock().unwrap()[0].config,
             Some(
                 json!({"output_schema":{"type":"object","additionalProperties":false}})
                     .as_object()
@@ -3535,12 +3241,12 @@ mod execute_authoring_tests {
     #[tokio::test]
     async fn update_preserves_version_and_unchanged_schema_or_script_in_storage() {
         let services = mock_services();
-        services.steps().create_step(&snapshot()).await.unwrap();
+        services.create_step(&snapshot()).await.unwrap();
         update(&["--script", "#{ total: 48 }"])
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
-        let after = services.steps().get_step(tid(STEP)).await.unwrap().unwrap();
+        let after = services.get_step(tid(STEP)).await.unwrap().unwrap();
         let config = after.execute().unwrap();
         assert_eq!(config.version, 1);
         assert_eq!(config.script, "#{ total: 48 }");
@@ -3550,10 +3256,10 @@ mod execute_authoring_tests {
         );
         assert_eq!(config.context, None);
         update(&["--output-schema", r#"{"type":"object"}"#])
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
-        let after = services.steps().get_step(tid(STEP)).await.unwrap().unwrap();
+        let after = services.get_step(tid(STEP)).await.unwrap().unwrap();
         let config = after.execute().unwrap();
         assert_eq!(config.version, 1);
         assert_eq!(config.script, "#{ total: 48 }");
@@ -3598,8 +3304,12 @@ mod execute_authoring_tests {
                 "invalid JSON Schema",
             ),
         ] {
-            let service = RecordingSteps::default();
-            let error = add(&args).execute(&service).await.unwrap_err().to_string();
+            let service = RecordingSteps::new(None);
+            let error = add(&args)
+                .execute(&service.client)
+                .await
+                .unwrap_err()
+                .to_string();
             assert!(error.contains(message), "{args:?}: {error}");
             service.assert_no_mutations();
         }
@@ -3623,9 +3333,9 @@ mod execute_authoring_tests {
             ),
             (vec!["--clear-output-schema"], "cannot be cleared"),
         ] {
-            let service = RecordingSteps::with_snapshot();
+            let service = RecordingSteps::new(Some(snapshot()));
             let error = update(&args)
-                .execute(&service)
+                .execute(&service.client)
                 .await
                 .unwrap_err()
                 .to_string();
@@ -3654,9 +3364,9 @@ mod execute_authoring_tests {
         ] {
             let mut create_args = vec!["--script", SCRIPT, "--output-schema", SCHEMA];
             create_args.extend_from_slice(&args);
-            let service = RecordingSteps::default();
+            let service = RecordingSteps::new(None);
             let error = add(&create_args)
-                .execute(&service)
+                .execute(&service.client)
                 .await
                 .unwrap_err()
                 .to_string();
@@ -3665,9 +3375,9 @@ mod execute_authoring_tests {
                 "{args:?}: {error}"
             );
             service.assert_no_mutations();
-            let service = RecordingSteps::with_snapshot();
+            let service = RecordingSteps::new(Some(snapshot()));
             let error = update(&args)
-                .execute(&service)
+                .execute(&service.client)
                 .await
                 .unwrap_err()
                 .to_string();
@@ -3685,9 +3395,9 @@ mod execute_authoring_tests {
             "--clear-personality",
             "--clear-verbosity",
         ] {
-            let service = RecordingSteps::with_snapshot();
+            let service = RecordingSteps::new(Some(snapshot()));
             let error = update(&[flag])
-                .execute(&service)
+                .execute(&service.client)
                 .await
                 .unwrap_err()
                 .to_string();
@@ -3701,11 +3411,11 @@ mod execute_authoring_tests {
 
     #[tokio::test]
     async fn execute_list_reports_no_harness() {
-        let service = RecordingSteps::with_snapshot();
+        let service = RecordingSteps::new(Some(snapshot()));
         let listed = StepListCommand {
             workflow: WORKFLOW.to_string(),
         }
-        .execute(&service)
+        .execute(&service.client)
         .await
         .unwrap();
         assert!(
@@ -3726,10 +3436,14 @@ mod execute_authoring_tests {
             CliStepType::Stop,
             CliStepType::Finish,
         ] {
-            let service = RecordingSteps::default();
+            let service = RecordingSteps::new(None);
             let mut command = add(&["--script", SCRIPT, "--output-schema", SCHEMA]);
             command.step_type = step_type.clone();
-            let error = command.execute(&service).await.unwrap_err().to_string();
+            let error = command
+                .execute(&service.client)
+                .await
+                .unwrap_err()
+                .to_string();
             assert!(
                 error.contains("--harness is required"),
                 "{step_type:?}: {error}"
@@ -3740,15 +3454,19 @@ mod execute_authoring_tests {
             if StepType::from(step_type.clone()) == StepType::Stop {
                 command.transitions_to = vec![WORKFLOW.to_string()];
             }
-            let error = command.execute(&service).await.unwrap_err().to_string();
+            let error = command
+                .execute(&service.client)
+                .await
+                .unwrap_err()
+                .to_string();
             assert!(error.contains("config:"), "{step_type:?}: {error}");
             service.assert_no_mutations();
 
-            let mut service = RecordingSteps::with_snapshot();
-            service.existing.as_mut().unwrap().kind =
-                vertebrae_core::StepKind::default_for(&step_type.into()).unwrap();
+            let mut existing = snapshot();
+            existing.kind = vertebrae_core::StepKind::default_for(&step_type.into()).unwrap();
+            let service = RecordingSteps::new(Some(existing));
             let error = update(&["--script", SCRIPT])
-                .execute(&service)
+                .execute(&service.client)
                 .await
                 .unwrap_err()
                 .to_string();
@@ -3796,9 +3514,10 @@ mod wait_children_session_tests {
         }
     }
 
-    async fn session(services: &vertebrae_core::VertebraeServices) -> Option<SessionDirective> {
+    async fn session(
+        services: &vertebrae_sacrum_client::GraphqlClient,
+    ) -> Option<SessionDirective> {
         match services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("wait"))
             .await
             .unwrap()
@@ -3831,12 +3550,11 @@ mod wait_children_session_tests {
     async fn wait_children_session_is_added_shown_cleared_and_kept_across_other_updates() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Parent", vec![]))
             .await
             .unwrap();
         add_wait(&workflow_id.to_string(), Some(fork_arg()))
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
         assert_eq!(session(&services).await, Some(fork()));
@@ -3844,7 +3562,7 @@ mod wait_children_session_tests {
         let human = StepShowCommand {
             id: vertebrae_core::fixture_id("wait"),
         }
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
         assert!(
@@ -3867,27 +3585,26 @@ mod wait_children_session_tests {
 
         let mut update = update_command("wait");
         update.clear_children_session = true;
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
         assert_eq!(session(&services).await, None);
         let human = StepShowCommand {
             id: vertebrae_core::fixture_id("wait"),
         }
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap();
         assert!(human.contains("Children Session: (none)"), "{human}");
 
         let mut update = update_command("wait");
         update.children_session = Some(fork_arg());
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
         assert_eq!(session(&services).await, Some(fork()));
 
         let mut update = update_command("wait");
         update.output_schema = Some(r#"{"type":"object"}"#.to_string());
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
         assert_eq!(session(&services).await, Some(fork()));
         let step = services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("wait"))
             .await
             .unwrap()
@@ -3905,30 +3622,25 @@ mod wait_children_session_tests {
     async fn children_session_is_rejected_off_wait_children_and_with_clear() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Parent", vec![]))
             .await
             .unwrap();
         let mut add = add_wait(&workflow_id.to_string(), Some(fork_arg()));
         add.step_type = CliStepType::LlmInference;
-        let error = add.execute(services.steps()).await.unwrap_err().to_string();
+        let error = add.execute(&services).await.unwrap_err().to_string();
         assert!(
             error.contains("config: $.session: is not supported for llm_inference steps"),
             "{error}"
         );
 
         add_wait(&workflow_id.to_string(), None)
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
         let mut update = update_command("wait");
         update.children_session = Some(fork_arg());
         update.clear_children_session = true;
-        let error = update
-            .execute(services.steps())
-            .await
-            .unwrap_err()
-            .to_string();
+        let error = update.execute(&services).await.unwrap_err().to_string();
         assert!(
             error.contains("--children-session and --clear-children-session"),
             "{error}"
@@ -3961,9 +3673,8 @@ mod human_input_config_tests {
         }
     }
 
-    async fn gate_config(services: &vertebrae_core::VertebraeServices) -> HumanInputConfig {
+    async fn gate_config(services: &vertebrae_sacrum_client::GraphqlClient) -> HumanInputConfig {
         match services
-            .steps()
             .get_step(vertebrae_core::Id::fixture("gate"))
             .await
             .unwrap()
@@ -3975,11 +3686,11 @@ mod human_input_config_tests {
         }
     }
 
-    async fn show(services: &vertebrae_core::VertebraeServices) -> String {
+    async fn show(services: &vertebrae_sacrum_client::GraphqlClient) -> String {
         StepShowCommand {
             id: vertebrae_core::fixture_id("gate"),
         }
-        .execute(services.steps())
+        .execute(&services)
         .await
         .unwrap()
     }
@@ -3988,12 +3699,11 @@ mod human_input_config_tests {
     async fn human_input_config_is_added_shown_updated_and_cleared() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Gated", vec![]))
             .await
             .unwrap();
         add_gate(&workflow_id.to_string())
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
         let schema = serde_json::json!({"type": "object", "required": ["approved"]});
@@ -4037,7 +3747,7 @@ mod human_input_config_tests {
         let mut update = update_command("gate");
         update.question = Some(format!("@{}", path.display()));
         update.artifact = Some("plan_review".to_string());
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
         std::fs::remove_file(&path).unwrap();
         let config = gate_config(&services).await;
         assert_eq!(config.question.as_deref(), Some("Review the plan"));
@@ -4050,7 +3760,7 @@ mod human_input_config_tests {
         update.clear_question = true;
         update.clear_artifact = true;
         update.clear_output_schema = true;
-        update.execute(services.steps()).await.unwrap();
+        update.execute(&services).await.unwrap();
         assert_eq!(gate_config(&services).await, HumanInputConfig::default());
         let human = show(&services).await;
         assert!(human.contains("Role:          (none)"), "{human}");
@@ -4062,31 +3772,26 @@ mod human_input_config_tests {
     async fn human_input_flags_are_rejected_off_human_input_and_with_clear() {
         let services = mock_services();
         let workflow_id = services
-            .workflows()
             .create_workflow(CreateWorkflowOptions::new("Gated", vec![]))
             .await
             .unwrap();
         let mut add = add_gate(&workflow_id.to_string());
         add.step_type = CliStepType::LlmInference;
         add.output_schema = None;
-        let error = add.execute(services.steps()).await.unwrap_err().to_string();
+        let error = add.execute(&services).await.unwrap_err().to_string();
         assert!(
             error.contains("is not supported for llm_inference steps"),
             "{error}"
         );
 
         add_gate(&workflow_id.to_string())
-            .execute(services.steps())
+            .execute(&services)
             .await
             .unwrap();
         let mut update = update_command("gate");
         update.artifact = Some("approval".to_string());
         update.clear_artifact = true;
-        let error = update
-            .execute(services.steps())
-            .await
-            .unwrap_err()
-            .to_string();
+        let error = update.execute(&services).await.unwrap_err().to_string();
         assert!(
             error.contains("--artifact and --clear-artifact cannot be used together"),
             "{error}"
@@ -4094,11 +3799,7 @@ mod human_input_config_tests {
 
         let mut update = update_command("gate");
         update.prompt = Some("nope".to_string());
-        let error = update
-            .execute(services.steps())
-            .await
-            .unwrap_err()
-            .to_string();
+        let error = update.execute(&services).await.unwrap_err().to_string();
         assert!(
             error.contains("$.prompt: is not supported for human_input steps"),
             "{error}"

@@ -2,10 +2,10 @@
 use std::collections::BTreeMap;
 
 use serde_json::Value;
-use vertebrae_harness_core::{
-    HarnessError, ProviderResumeId, ToolCallId, TranscriptChildSession, TranscriptDiscoveryIndex,
-    TranscriptReplayRequest, TranscriptTailLines, record_timestamp,
+use vertebrae_core::session::{
+    HarnessError, ProviderResumeId, ToolCallId, TranscriptChildSession, TranscriptReplayRequest,
 };
+use vertebrae_harness_runtime::{TranscriptDiscoveryIndex, TranscriptTailLines, record_timestamp};
 
 use crate::CodexTranscriptReplay;
 
@@ -264,9 +264,9 @@ impl CodexTranscriptReplay {
     pub(crate) fn restore_initial_prompt(
         &self,
         request: &TranscriptReplayRequest,
-        drafts: &mut [vertebrae_harness_core::HarnessEventDraftV1],
+        drafts: &mut [vertebrae_core::session::HarnessEventDraftV1],
     ) -> Result<(), HarnessError> {
-        use vertebrae_harness_core::HarnessEventPayloadV1;
+        use vertebrae_core::session::HarnessEventPayloadV1;
 
         if !drafts.iter().any(|draft| matches!(&draft.payload, HarnessEventPayloadV1::TurnInput(input) if input.content.contains("[The prompt body is encrypted"))) {
             return Ok(());
@@ -426,7 +426,7 @@ mod tests {
     use super::*;
     use std::fs;
     use tempfile::tempdir;
-    use vertebrae_harness_core::{HarnessEventPayloadV1, StreamId, TranscriptReplayPageRequest};
+    use vertebrae_core::session::{HarnessEventPayloadV1, StreamId, TranscriptReplayPageRequest};
     const CHILD: &str = "01a17f07-7376-7ff3-92af-4aa71378c140";
 
     fn request(id: &str) -> TranscriptReplayRequest {

@@ -1,7 +1,8 @@
 //! Workflow transition delete command
 
 use clap::Args;
-use vertebrae_core::{ServiceError, WorkflowService};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Delete a workflow transition.
 ///
@@ -32,7 +33,7 @@ impl TransitionDeleteCommand {
     ///
     /// Returns `ServiceError::NotFound` if the transition doesn't exist.
     /// Returns `ServiceError` if service operations fail.
-    pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         service
             .delete_workflow_transition(
                 crate::commands::id(&self.from_workflow_id)?,

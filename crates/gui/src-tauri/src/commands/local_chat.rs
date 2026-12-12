@@ -9,13 +9,14 @@ use serde_json::Value;
 use std::fs;
 use std::path::{Path, PathBuf};
 use vertebrae_core::PermissionMode;
+use vertebrae_sacrum_client::GraphqlClient;
 
-use vertebrae_core::StepHarness;
-use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     HarnessEventPayloadV1, ProviderResumeId, StreamId, TranscriptReplayPageRequest,
     TranscriptReplayRequest, TurnInputProvenance,
 };
+use vertebrae_core::StepHarness;
+use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory};
 
 static INDEX_SERIAL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
@@ -409,11 +410,10 @@ pub fn human_input_gate_fields(
 }
 
 async fn validate_gate_binding(
-    service: &vertebrae_core::VertebraeServices,
+    service: &GraphqlClient,
     supplied: crate::local_chat::LocalChatGateBinding,
 ) -> Result<crate::local_chat::LocalChatGateBinding, LocalChatSessionError> {
     let trace = service
-        .executions()
         .task_run_trace(supplied.task_run_id.parse().map_err(|error| {
             LocalChatSessionError::StartFailed(format!("Failed to validate gate chat: {error}"))
         })?)
@@ -1224,7 +1224,7 @@ pub async fn load_local_chat_session_replay(
                 });
                 captures.attach(&request, &mut page.events, legacy.as_deref());
             }
-            Ok::<_, vertebrae_harness_core::HarnessError>(page)
+            Ok::<_, vertebrae_core::session::HarnessError>(page)
         })();
         match &result {
             Ok(page) => log::debug!(

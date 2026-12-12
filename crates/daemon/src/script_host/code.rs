@@ -16,12 +16,13 @@ mod values;
 
 use std::fmt;
 use std::path::{Path, PathBuf};
+use vertebrae_sacrum_client::GraphqlClient;
 
 use rhai::{Dynamic, Module};
 use vertebrae_code_scoring::scorer::{Client, Incompatible};
 use vertebrae_code_scoring::{pinned, wire::Priority};
+use vertebrae_core::ServiceError;
 use vertebrae_core::models::Task;
-use vertebrae_core::{ArtifactService, ServiceError, VertebraeServices};
 use vertebrae_worktree_changes::comparison::{self, WorktreeChanges};
 use vertebrae_worktree_changes::scores::{self, Document, Run, RunError, Scored, Store, UnitScore};
 use vertebrae_worktree_changes::{findings, fingerprint, units};
@@ -186,8 +187,7 @@ fn score(
         title: ticket.title,
     };
 
-    let scoring =
-        host.race(|services, _| scoring(services.artifacts(), ticket.id, run, &scorer))?;
+    let scoring = host.race(|services, _| scoring(services, ticket.id, run, &scorer))?;
 
     let found = findings::findings(&scoring.units, options.min_confidence.get(), |path| {
         worktree.keeps(path)
@@ -202,7 +202,7 @@ fn score(
 }
 
 async fn split_context(
-    services: &VertebraeServices,
+    services: &GraphqlClient,
     project: &str,
     options: &SplitOptions,
 ) -> Result<(String, Option<Document>), HostError> {
@@ -214,7 +214,7 @@ async fn split_context(
         Some(_) => {
             let task = ticket.id.to_string();
             let store = Store {
-                artifacts: services.artifacts(),
+                artifacts: services,
                 task: &task,
             };
 
@@ -229,7 +229,7 @@ async fn split_context(
 /// The ticket whose title hunk prompts carry: the one named, else the one
 /// the worktree directory names; `None` when neither names one.
 async fn ticket(
-    services: &VertebraeServices,
+    services: &GraphqlClient,
     project: &str,
     worktree: &Worktree,
 ) -> Result<Option<Task>, HostError> {
@@ -243,7 +243,7 @@ async fn ticket(
 
     let id = match &reference {
         TicketRef::Id(id) => *id,
-        TicketRef::Short(prefix) => match services.tasks().resolve_short_id(prefix).await {
+        TicketRef::Short(prefix) => match services.resolve_task_id(prefix).await {
             Ok(id) => id,
             Err(ServiceError::TaskNotFound { .. }) => return Err(missing(&reference)),
             Err(error) => return Err(transport(error)),
@@ -276,7 +276,7 @@ struct Scoring {
 }
 
 async fn scoring(
-    artifacts: &dyn ArtifactService,
+    artifacts: &GraphqlClient,
     ticket: vertebrae_core::TaskId,
     run: Run,
     scorer: &Client,

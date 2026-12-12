@@ -21,7 +21,7 @@ use rhai::{Dynamic, Map, Module};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
-use vertebrae_harness_core::{ReapMode, reap_process_tree, signal_process_group};
+use vertebrae_harness_runtime::{ReapMode, reap_process_tree, signal_process_group};
 
 use super::log::{MAX_LOG_BYTES, ScriptLog};
 use super::{map_argument, set_host_fn3, string_argument};
@@ -808,10 +808,7 @@ mod tests {
         };
         let (_cancel, cancelled) = tokio::sync::watch::channel(true);
         let scope = scope();
-        let log = super::ScriptLog::new(
-            &scope.execution_id.to_string(),
-            scope.services.executions_arc(),
-        );
+        let log = super::ScriptLog::new(&scope.execution_id.to_string(), scope.services.clone());
         let error = super::supervise(spec, CancelSignal::new(cancelled), std::sync::Arc::new(log))
             .await
             .err()

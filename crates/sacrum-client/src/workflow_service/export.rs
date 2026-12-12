@@ -16,7 +16,7 @@ use crate::queries::workflows::{
 };
 use vertebrae_core::WorkflowId;
 
-use super::SacrumWorkflowService;
+use super::GraphqlClient;
 use super::export_types::{WorkflowExport, WorkflowExportSnapshot, WorkflowExportStep};
 
 fn validate_workflow_selection(workflow_ids: &[WorkflowId]) -> ServiceResult<()> {
@@ -36,11 +36,12 @@ fn validate_workflow_selection(workflow_ids: &[WorkflowId]) -> ServiceResult<()>
     Ok(())
 }
 
-impl SacrumWorkflowService {
+impl GraphqlClient {
     pub async fn export_workflow_bundle(
         &self,
         workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<WorkflowBundleManifest> {
+        in_memory!(self, export_workflow_bundle(workflow_id));
         let workflow_ids = workflow_id.map(|workflow_id| vec![workflow_id]);
         self.export_workflow_bundle_selected(workflow_ids.as_deref())
             .await
@@ -96,10 +97,9 @@ impl SacrumWorkflowService {
             }
             None => {
                 let workflow_ids: Vec<IdOnly<WorkflowId>> = self
-                    .client
                     .execute(
                         LIST_WORKFLOW_EXPORT_IDS,
-                        json!({ "project_id": self.client.project_id() }),
+                        json!({ "project_id": self.project_id() }),
                         "workflows",
                     )
                     .await?;
@@ -113,7 +113,7 @@ impl SacrumWorkflowService {
         };
 
         let snapshot = WorkflowExportSnapshot {
-            project_id: self.client.project_id().to_string(),
+            project_id: self.project_id().to_string(),
             workflows,
         };
         Self::validate_export_snapshot(&snapshot)?;
@@ -126,7 +126,6 @@ impl SacrumWorkflowService {
         workflow_id: WorkflowId,
     ) -> ServiceResult<WorkflowExport> {
         let workflow: Option<WorkflowExport> = self
-            .client
             .execute(query, json!({ "id": workflow_id }), "workflow")
             .await?;
         let workflow = workflow.ok_or_else(|| ServiceError::workflow_not_found(workflow_id))?;
@@ -953,7 +952,7 @@ mod tests {
                 target_step_id: None,
                 label: Some("handoff".to_string()),
             });
-        let error = SacrumWorkflowService::validate_export_snapshot(&snapshot).unwrap_err();
+        let error = GraphqlClient::validate_export_snapshot(&snapshot).unwrap_err();
         let message = error.to_string();
         assert!(message.contains("missing destination"));
         assert!(message.contains("required workflow set"));

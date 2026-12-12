@@ -1,7 +1,7 @@
 use std::collections::HashSet;
 
 use serde_json::{Map, Value};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     AgentMetadata, CompletionStatus, FileChange, FileChangeEvent, FileChangeKind,
     HarnessEventDraftV1, HarnessEventPayloadV1, PlanEntry, PlanEvent, StreamId, TextEvent,
     ThreadId, ToolCallEvent, ToolCallId, ToolOutputEvent, ToolStatus, UpdateSemantics,
@@ -106,7 +106,7 @@ impl ClaudeStreamDecoder {
                             parent.clone(),
                             UpdateSemantics::Snapshot,
                             HarnessEventPayloadV1::Reasoning(
-                                vertebrae_harness_core::ReasoningEvent { text: text.into() },
+                                vertebrae_core::session::ReasoningEvent { text: text.into() },
                             ),
                         ));
                     }
@@ -218,7 +218,7 @@ impl ClaudeStreamDecoder {
                     thread_id,
                     parent.clone(),
                     UpdateSemantics::Snapshot,
-                    HarnessEventPayloadV1::Warning(vertebrae_harness_core::DiagnosticEvent {
+                    HarnessEventPayloadV1::Warning(vertebrae_core::session::DiagnosticEvent {
                         message: format!(
                             "ignored unknown Claude message content block type: {unknown}"
                         ),

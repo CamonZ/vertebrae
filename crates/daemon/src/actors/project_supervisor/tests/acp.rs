@@ -1,5 +1,6 @@
 use super::*;
 use vertebrae_core::ProviderProfile;
+use vertebrae_sacrum_client::GraphqlClient;
 
 #[tokio::test]
 async fn named_acp_provider_runs_its_model_on_workflow_dispatch() {
@@ -179,7 +180,7 @@ async fn named_acp_provider_runs_its_model_on_workflow_dispatch() {
 
 async fn create_named_acp_step(
     server: &wiremock::MockServer,
-    services: &vertebrae_core::VertebraeServices,
+    services: &GraphqlClient,
 ) -> vertebrae_core::Step {
     wiremock::Mock::given(wiremock::matchers::body_string_contains(
         "create_workflow_step",
@@ -207,7 +208,6 @@ async fn create_named_acp_step(
     .mount(server)
     .await;
     services
-        .steps()
         .create_step(
             &vertebrae_core::Step::new("Run an ACP agent", vertebrae_core::Id::fixture("workflow"))
                 .with_harness(StepHarness::Acp)

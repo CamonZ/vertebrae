@@ -107,7 +107,7 @@ fn global_json_parser_covers_artifact_link_flags_and_conflicts() {
 }
 
 async fn add_artifact(
-    services: &vertebrae_core::VertebraeServices,
+    services: &vertebrae_sacrum_client::GraphqlClient,
     filename: &str,
     body: &str,
 ) -> String {
@@ -150,7 +150,6 @@ async fn add_list_and_json_output_use_the_active_project_scope() {
 async fn task_scoped_list_resolves_short_ids_and_preserves_human_and_json_output() {
     let services = mock_services();
     services
-        .tasks()
         .create_task(CreateTaskOptions::new("Artifact task").with_id(tid(ARTIFACT_ID)))
         .await
         .unwrap();
@@ -213,7 +212,7 @@ async fn task_scoped_list_returns_only_direct_artifacts_across_task_hierarchy() 
         if let Some(parent_id) = parent_id {
             options = options.with_parent(tid(parent_id));
         }
-        services.tasks().create_task(options).await.unwrap();
+        services.create_task(options).await.unwrap();
     }
 
     for (subject_id, filename) in [
@@ -224,7 +223,6 @@ async fn task_scoped_list_returns_only_direct_artifacts_across_task_hierarchy() 
         (DESCENDANT_ID, "descendant.md"),
     ] {
         services
-            .artifacts()
             .create_artifact(
                 CreateArtifactInput::new(filename, filename).with_subject("task", subject_id),
             )
@@ -257,7 +255,6 @@ async fn mock_artifact_service_preserves_subject_link_context() {
     let metadata = ArtifactLinkMetadata::new("result", "markdown", "agent", "rendered")
         .with_extension("provider", serde_json::json!("codex"));
     let artifact = services
-        .artifacts()
         .create_artifact(
             CreateArtifactInput::new("result.md", "# Result")
                 .with_subject("task", ARTIFACT_ID)
@@ -268,7 +265,6 @@ async fn mock_artifact_service_preserves_subject_link_context() {
         .unwrap();
 
     let found = services
-        .artifacts()
         .get_artifact_by_logical_name(GetArtifactByLogicalNameInput::new(
             "task",
             ARTIFACT_ID,
@@ -280,7 +276,6 @@ async fn mock_artifact_service_preserves_subject_link_context() {
     assert_eq!(found.metadata, Some(metadata.clone()));
 
     let updated = services
-        .artifacts()
         .update_artifact(
             artifact.id,
             UpdateArtifactInput::new()
@@ -567,7 +562,6 @@ async fn artifact_lists_return_all_rows_beyond_former_limits() {
     let services = mock_services();
     for index in 0..1_001 {
         services
-            .artifacts()
             .create_artifact(
                 CreateArtifactInput::new(format!("artifact-{index}.md"), "body")
                     .with_subject("task", TASK_ID)

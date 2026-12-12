@@ -2,10 +2,10 @@ use std::{collections::BTreeMap, ffi::OsString, fs};
 
 use serde_json::json;
 use tempfile::TempDir;
+use vertebrae_core::session::{OutputVerbosity, RequestConfig, SpeedTier};
 use vertebrae_harness_claude::{
     ClaudeLaunchMode, ClaudePermissionMode, ClaudeProviderConfig, ClaudeProviderPrelude,
 };
-use vertebrae_harness_core::{OutputVerbosity, RequestConfig, SpeedTier};
 
 #[test]
 fn persistent_and_resumed_specs_preserve_exact_provider_configuration() {

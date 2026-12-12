@@ -9,7 +9,8 @@ use clap::Args;
 use serde::Serialize;
 use std::path::Path;
 use vertebrae_core::CodeRef;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Add a code reference to a testing criterion
 #[derive(Debug, Args)]
@@ -103,7 +104,7 @@ impl CriterionRefCommand {
     /// Missing files are allowed and reported as warnings in the command result.
     pub async fn execute(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<CriterionRefResult, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
@@ -119,7 +120,7 @@ impl CriterionRefCommand {
         let parsed = parse_file_ref(&self.file_spec).map_err(ServiceError::validation_failed)?;
 
         // Fetch the task to get sections
-        let task = services.tasks().get_task(crate::commands::id(&id)?).await?;
+        let task = services.get_task(crate::commands::id(&id)?).await?;
 
         // Filter to only testing_criterion sections and sort by order
         let mut criteria: Vec<(usize, &vertebrae_core::Section)> = task
@@ -161,7 +162,6 @@ impl CriterionRefCommand {
 
         // Use service to append the section ref (handles timestamp and notification)
         services
-            .tasks()
             .append_section_ref(crate::commands::id(&id)?, original_idx, &code_ref)
             .await?;
 

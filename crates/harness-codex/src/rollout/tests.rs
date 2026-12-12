@@ -241,9 +241,8 @@ fn completed_items_win_over_legacy_records_in_both_orders() {
 #[test]
 fn bounded_tail_and_all_page_sizes_match_full_replay() {
     use crate::CodexTranscriptReplay;
-    use vertebrae_harness_core::{
-        TranscriptReplayPageRequest, sequence_replay_drafts, tail_read_budget,
-    };
+    use vertebrae_core::session::{TranscriptReplayPageRequest, sequence_replay_drafts};
+    use vertebrae_harness_runtime::tail_read_budget;
 
     let home = tempdir().unwrap();
     let directory = home.path().join(".codex/sessions/2026/01/01");
@@ -326,7 +325,7 @@ fn legacy_or_orphan_output_in_tail_defers_to_context_aware_normalization() {
 #[test]
 fn pages_resolve_legacy_duplicates_and_helper_outputs_across_tail_boundary() {
     use crate::CodexTranscriptReplay;
-    use vertebrae_harness_core::TranscriptReplayPageRequest;
+    use vertebrae_core::session::TranscriptReplayPageRequest;
 
     let home = tempdir().unwrap();
     let directory = home.path().join(".codex/sessions/2026/01/01");
@@ -413,7 +412,7 @@ fn incomplete_final_records_are_tolerated_without_a_copied_history_marker() {
     let tail = read_rollout_tail(
         &path,
         &request(),
-        vertebrae_harness_core::tail_read_budget(10),
+        vertebrae_harness_runtime::tail_read_budget(10),
     )
     .unwrap();
     assert!(tail.drafts.is_empty());
@@ -423,8 +422,8 @@ fn incomplete_final_records_are_tolerated_without_a_copied_history_marker() {
 #[test]
 fn replay_recovers_only_known_owned_service_tier_settings() {
     for (wire, expected) in [
-        ("priority", Some(vertebrae_harness_core::SpeedTier::Fast)),
-        ("default", Some(vertebrae_harness_core::SpeedTier::Default)),
+        ("priority", Some(vertebrae_core::session::SpeedTier::Fast)),
+        ("default", Some(vertebrae_core::session::SpeedTier::Default)),
         ("future", None),
     ] {
         let body = json!({"type":"event_msg", "payload":{"type":"thread_settings_applied",

@@ -12,7 +12,7 @@ use crate::queries::workflows::IMPORT_WORKFLOW_BUNDLE;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
-use super::SacrumWorkflowService;
+use super::GraphqlClient;
 
 /// Sacrum's reply to a workflow bundle import.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -34,11 +34,12 @@ pub struct WorkflowBundleImportResponse {
     pub workflow_edge_count: Option<usize>,
 }
 
-impl SacrumWorkflowService {
+impl GraphqlClient {
     pub async fn import_workflow_bundle(
         &self,
         bundle: WorkflowBundleManifest,
     ) -> ServiceResult<WorkflowBundleImportResult> {
+        in_memory!(self, import_workflow_bundle(bundle));
         bundle.validate().map_err(|error| {
             ServiceError::invalid_input(format!("workflow bundle validation failed: {error}"))
         })?;
@@ -69,11 +70,10 @@ impl SacrumWorkflowService {
         })?;
 
         let response: WorkflowBundleImportResponse = self
-            .client
             .execute(
                 IMPORT_WORKFLOW_BUNDLE,
                 json!({
-                    "project_id": self.client.project_id(),
+                    "project_id": self.project_id(),
                     "bundle": encoded_bundle,
                 }),
                 "importWorkflowBundle",
@@ -299,8 +299,8 @@ fn protocol_error(message: String) -> ServiceError {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::GraphqlClient;
     use crate::config::SacrumConfig;
-    use crate::{GraphqlClient, SacrumWorkflowService};
     use serde_json::Value;
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
@@ -310,12 +310,12 @@ mod tests {
     const STEP_A_ID: &str = "33333333-3333-3333-3333-333333333333";
     const STEP_B_ID: &str = "44444444-4444-4444-4444-444444444444";
 
-    fn service(server_url: &str) -> SacrumWorkflowService {
-        SacrumWorkflowService::new(GraphqlClient::new(SacrumConfig::new(
+    fn service(server_url: &str) -> GraphqlClient {
+        GraphqlClient::new(SacrumConfig::new(
             server_url.to_string(),
             "test-token".to_string(),
             vertebrae_core::fixture_id("test-project"),
-        )))
+        ))
     }
 
     fn bundle_with_repeated_step_refs() -> WorkflowBundleManifest {

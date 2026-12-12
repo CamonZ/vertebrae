@@ -3,7 +3,8 @@
 //! Implements the `vtb archive` and `vtb unarchive` commands.
 
 use clap::Args;
-use vertebrae_core::{ServiceError, UpdateTaskOptions, VertebraeServices};
+use vertebrae_core::{ServiceError, UpdateTaskOptions};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Archive a task (set archived=true).
 #[derive(Debug, Args)]
@@ -21,11 +22,10 @@ impl ArchiveCommand {
     /// # Errors
     ///
     /// Returns `ServiceError` if the task does not exist or service operations fail.
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         let id = self.id.to_lowercase();
         let options = UpdateTaskOptions::new().with_archived(true);
         services
-            .tasks()
             .update_task(crate::commands::id(&id)?, options)
             .await?;
         Ok(format!("Task {} archived", id))
@@ -48,11 +48,10 @@ impl UnarchiveCommand {
     /// # Errors
     ///
     /// Returns `ServiceError` if the task does not exist or service operations fail.
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         let id = self.id.to_lowercase();
         let options = UpdateTaskOptions::new().with_archived(false);
         services
-            .tasks()
             .update_task(crate::commands::id(&id)?, options)
             .await?;
         Ok(format!("Task {} unarchived", id))

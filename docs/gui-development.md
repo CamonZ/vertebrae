@@ -209,7 +209,7 @@ CLI builds do not need a JavaScript package manager.
 
 The Rust backend in `src-tauri/src/` provides:
 
-- **~34 Tauri commands** (`commands.rs`) — each acquires `RwLock<Option<VertebraeServices>>`, calls service method, converts to GUI type
+- **~34 Tauri commands** (`commands.rs`) — each resolves the scoped `GraphqlClient`, calls a typed operation and converts the result to the GUI type
 - **WebSocket client** (`websocket_client.rs`) — Phoenix channel for real-time sync
 - **Local chat harness manager** (`local_chat/`) — shared Claude/Codex runtime
   adapters and normalized live event delivery
@@ -426,7 +426,7 @@ session stores `providerId`, `create_local_chat_session` and title inference
 receive `provider_id`, and saved chat defaults are keyed by provider. Both providers are built through the shared `HarnessRuntimeFactory`
 from `vertebrae-harness` (see
 [Architecture — Harness Crates](architecture.md#harness-crates)), so
-`src-tauri` depends on `vertebrae-harness` and `vertebrae-harness-core` and
+`src-tauri` depends on `vertebrae-harness` and `vertebrae_core::session` and
 never on the adapter crates directly.
 
 | Module | Responsibility |
@@ -684,7 +684,7 @@ harnesses are outside this implementation; other input retains normal chat behav
 
 Provider-native background commands are normalized by the adapters into
 `background_work` updates and, where the provider has one, `background_roster`
-snapshots (`vertebrae-harness-core` `background.rs` defines the contract; the
+snapshots (`vertebrae_core::session` `background.rs` defines the contract; the
 chat store's `stores/backgroundWork.ts` is the only projection). Subagents are not background work: they already appear
 with their threads in the threads panel. While a session has background work,
 the chat header shows a **Background tasks** toggle with the count of confirmed
@@ -1075,7 +1075,7 @@ space beside the zoom gutter; collapsing returns that space to the diagram.
 CLI mutation -> Sacrum GraphQL API -> Sacrum broadcasts on WebSocket
             -> GUI WebSocket receives -> Tauri event -> React hooks -> Refetch & re-render
 
-GUI mutation -> Tauri command -> VertebraeServices -> Sacrum GraphQL API
+GUI mutation -> Tauri command -> GraphqlClient -> Sacrum GraphQL API
             -> Sacrum broadcasts on WebSocket -> React hooks -> Update state
 
 Daemon mutation -> Sacrum GraphQL API -> `accounts:me` CDC broadcast

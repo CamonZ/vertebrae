@@ -1,7 +1,8 @@
 //! Workflow list command
 
 use clap::Args;
-use vertebrae_core::{ServiceError, WorkflowService};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// List all workflows.
 ///
@@ -27,7 +28,7 @@ impl WorkflowListCommand {
     /// # Errors
     ///
     /// Returns `ServiceError` if service operations fail.
-    pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let summaries = service.list_workflows().await?;
 
         if summaries.is_empty() {

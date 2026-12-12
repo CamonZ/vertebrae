@@ -36,7 +36,6 @@ pub async fn list_project_notifications(
         .ok_or_else(CommandError::no_project_selected)?;
 
     service
-        .notifications()
         .list_notifications(NotificationPageQuery {
             after,
             limit: limit.map(|limit| limit as usize),
@@ -59,7 +58,6 @@ pub async fn mark_notifications_read(
         .ok_or_else(CommandError::no_project_selected)?;
 
     service
-        .notifications()
         .mark_notifications_read(&ids)
         .await
         .map_err(Into::into)
@@ -80,7 +78,6 @@ mod tests {
         let services = services.as_ref().expect("services initialized");
         for message in messages {
             services
-                .notifications()
                 .publish_notification(message, vertebrae_core::NotificationSeverity::Success)
                 .await
                 .expect("publish notification");

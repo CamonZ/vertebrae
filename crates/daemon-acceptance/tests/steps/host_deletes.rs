@@ -8,10 +8,6 @@ use std::time::{Duration, Instant};
 
 use cucumber::{given, then};
 
-use vertebrae_core::ArtifactService;
-use vertebrae_core::service::TaskService;
-use vertebrae_sacrum_client::{SacrumArtifactService, SacrumTaskService};
-
 use super::execute::fenced_block;
 use super::host_reads::{add_artifact, add_task, id, install_rhai_step, vtb_ok};
 use crate::DaemonWorld;
@@ -22,14 +18,14 @@ const ACTIVE_RUN_TIMEOUT: Duration = Duration::from_secs(30);
 /// Long enough to outlast the scenario; cleanup stops the daemon first.
 const BUSY_SLEEP_MS: u64 = 120_000;
 
-fn tasks(world: &DaemonWorld) -> SacrumTaskService {
+fn tasks(world: &DaemonWorld) -> vertebrae_sacrum_client::GraphqlClient {
     let client = world.graphql_client.as_ref().expect("scenario client");
-    SacrumTaskService::new((**client).clone())
+    (**client).clone()
 }
 
-fn artifacts(world: &DaemonWorld) -> SacrumArtifactService {
+fn artifacts(world: &DaemonWorld) -> vertebrae_sacrum_client::GraphqlClient {
     let client = world.graphql_client.as_ref().expect("scenario client");
-    SacrumArtifactService::new((**client).clone())
+    (**client).clone()
 }
 
 async fn task_exists(world: &DaemonWorld, role: &str) -> bool {

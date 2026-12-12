@@ -1,5 +1,5 @@
 use serde_json::Value;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, HarnessError, OutcomeMetrics, SessionUsage, TokenUsage, TurnOutcome,
     TurnUsage,
 };

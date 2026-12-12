@@ -1006,6 +1006,32 @@ async fn gui_element_with_test_id_should_have_text_within(
     }
 }
 
+#[then(expr = "the highlighted Rhai script should contain {string} within {int} seconds")]
+async fn highlighted_rhai_script_contains(world: &mut GuiWorld, expected: String, timeout: u64) {
+    let wd = world
+        .webdriver
+        .as_ref()
+        .expect("WebDriver session not initialized");
+    let client = wd.lock().await;
+
+    gui_acceptance::wait_for_js(
+        &client,
+        &format!("highlighted Rhai script to contain {expected:?}"),
+        r#"
+          const host = document.querySelector('[data-testid="rhai-script-highlighted"] diffs-container');
+          const code = host?.shadowRoot?.querySelector('[data-code]');
+          if (!code?.querySelector('span[style]')) return false;
+
+          return Array.from(code.querySelectorAll('[data-line]'), line => line.textContent)
+            .join("\n")
+            .includes(arguments[0]);
+        "#,
+        vec![expected.into()],
+        std::time::Duration::from_secs(timeout),
+    )
+    .await;
+}
+
 #[then(
     expr = "the GUI element with test id {string} should contain text {string} within {int} seconds"
 )]

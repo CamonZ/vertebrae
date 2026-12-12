@@ -4,8 +4,9 @@
 
 use clap::Args;
 use serde::Serialize;
+use vertebrae_core::ServiceError;
 use vertebrae_core::{Level, Priority, Task, TaskFilter};
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// A summary of a task for display in the list
 #[derive(Debug, Clone, Serialize)]
@@ -167,7 +168,7 @@ impl ListCommand {
     /// - Search query is empty or whitespace-only
     pub async fn execute(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<Vec<TaskSummary>, ServiceError> {
         // Validate search query is not empty
         if let Some(ref search) = self.search
@@ -182,7 +183,7 @@ impl ListCommand {
         let filter = self.build_filter()?;
 
         // Use the service layer to execute the query
-        let results = services.tasks().list_tasks(&filter).await?;
+        let results = services.list_tasks(&filter).await?;
 
         // Convert service TaskSummary to CLI TaskSummary
         Ok(results.into_iter().map(TaskSummary::from).collect())

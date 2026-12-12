@@ -263,8 +263,9 @@ async fn then_task_in_project(world: &mut SmokeWorld) {
         .graphql_client
         .as_ref()
         .expect("graphql client configured");
-    let task_service = vertebrae_sacrum_client::SacrumTaskService::new(client.clone());
-    let task = vertebrae_core::service::TaskService::get_task(&task_service, crate::id(&task_id))
+    let task_service = client.clone();
+    let task = task_service
+        .get_task(crate::id(&task_id))
         .await
         .expect("task fetch should succeed via the configured project");
     assert_eq!(task.id, crate::id(&task_id));

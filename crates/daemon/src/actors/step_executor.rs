@@ -13,23 +13,25 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
+use vertebrae_sacrum_client::GraphqlClient;
 
 use async_trait::async_trait;
 use ractor::{Actor, ActorProcessingErr, ActorRef};
 use vertebrae_core::StepHarness;
-use vertebrae_core::execution_service::ExecutionService;
+
 use vertebrae_core::models::{AgentConfig, ExecuteConfig, PermissionMode};
-use vertebrae_harness::{
-    ClaudeMcpPolicy, HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeInstance,
-    HarnessRuntimeOptions,
-};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlDecision, ControlRequest, ControlRequestEnvelope, ControlResolution,
     ControlSink, EventSink, GrantScope, HarnessError, HarnessEventPayloadV1, HarnessEventV1,
     QuestionPresentation, RequestConfig, ResolutionSource, RunHandle, RunOutcome, SendTurnRequest,
     SessionCloseStatus, SessionHandle, SessionMode, SessionUsage, StartSessionRequest, StreamId,
-    TurnHandle, TurnId, TurnOutcome, interrupt_close_and_await,
+    TurnHandle, TurnId, TurnOutcome,
 };
+use vertebrae_harness::{
+    ClaudeMcpPolicy, HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeInstance,
+    HarnessRuntimeOptions,
+};
+use vertebrae_harness_runtime::interrupt_close_and_await;
 
 use crate::actors::project_supervisor::{ProjectMessage, VERBOSE_LOG_TARGET};
 use crate::capabilities::SharedDaemonCapabilities;
@@ -111,7 +113,7 @@ fn structured_inference_request(
     execution_id: &str,
     stream_id: StreamId,
     model: Option<String>,
-) -> Result<vertebrae_harness_core::StructuredInferenceRequest, String> {
+) -> Result<vertebrae_core::session::StructuredInferenceRequest, String> {
     let state = config
         .state
         .clone()
@@ -124,8 +126,8 @@ fn structured_inference_request(
         .clone()
         .filter(|questions| !questions.is_empty())
         .ok_or_else(|| "Structured inference requires non-empty questions".to_string())?;
-    Ok(vertebrae_harness_core::StructuredInferenceRequest {
-        run_id: vertebrae_harness_core::RunId::new(execution_id),
+    Ok(vertebrae_core::session::StructuredInferenceRequest {
+        run_id: vertebrae_core::session::RunId::new(execution_id),
         stream_id,
         state,
         model,
@@ -191,7 +193,7 @@ pub struct StepExecutorConfig {
     pub worktree: Option<PathBuf>,
     /// Immutable daemon-startup discovery consumed without re-probing.
     pub capabilities: SharedDaemonCapabilities,
-    pub execution_service: Arc<dyn ExecutionService>,
+    pub execution_service: Arc<GraphqlClient>,
     pub script_worker: Arc<ScriptWorker>,
     /// Daemon-wide provider startup state: the cold-start bound and the
     /// remembered Codex App Server endpoint.
@@ -217,7 +219,7 @@ impl std::fmt::Debug for StepExecutorConfig {
             .field("project_root", &self.project_root)
             .field("worktree", &self.worktree)
             .field("capabilities", &self.capabilities)
-            .field("execution_service", &"<ExecutionService>")
+            .field("execution_service", &"<GraphqlClient>")
             .finish()
     }
 }
@@ -677,7 +679,7 @@ pub(crate) fn step_result_for_schema_error(err: SchemaError) -> StepResult {
 
 fn persistent_turn_result(
     turn_result: Result<TurnOutcome, HarnessError>,
-    close_result: Result<vertebrae_harness_core::SessionCloseOutcome, HarnessError>,
+    close_result: Result<vertebrae_core::session::SessionCloseOutcome, HarnessError>,
 ) -> Result<RunOutcome, String> {
     let turn = turn_result.map_err(|error| error.to_string())?;
     let close = close_result.map_err(|error| error.to_string())?;
@@ -700,7 +702,7 @@ fn persistent_turn_result(
 /// Sacrum can bind it. Without the id a later step could not resume this
 /// conversation, so failing to report it fails the step.
 async fn report_native_session_id(
-    execution_service: &dyn ExecutionService,
+    execution_service: &GraphqlClient,
     execution_id: &str,
     native_session_id: &str,
 ) -> Result<(), String> {
@@ -1016,7 +1018,7 @@ impl StepExecutor {
             agent_config,
             settings_guard,
         } = launch;
-        let stream_id = vertebrae_harness_core::StreamId::new(state.execution_id.clone());
+        let stream_id = vertebrae_core::session::StreamId::new(state.execution_id.clone());
         let request_config = instance.request_config;
         if state.config.step_config.verbose_daemon_logging {
             tracing::info!(
@@ -1032,7 +1034,7 @@ impl StepExecutor {
         let event_sink: Arc<dyn EventSink> = Arc::new(DaemonHarnessEventSink {
             persistence: Arc::new(SessionLogEventSink::new(
                 &state.execution_id,
-                Arc::clone(&state.config.execution_service),
+                state.config.execution_service.clone(),
             )),
             root_stream_id: stream_id.clone(),
             usage: Arc::clone(&state.harness_usage),
@@ -1073,7 +1075,7 @@ impl StepExecutor {
                 .runtime
                 .start_session(
                     StartSessionRequest {
-                        session_id: vertebrae_harness_core::SessionId::new(
+                        session_id: vertebrae_core::session::SessionId::new(
                             state.execution_id.clone(),
                         ),
                         stream_id,
@@ -1237,8 +1239,8 @@ impl StepExecutor {
             instance
                 .runtime
                 .run_once(
-                    vertebrae_harness_core::RunRequest {
-                        run_id: vertebrae_harness_core::RunId::new(state.execution_id.clone()),
+                    vertebrae_core::session::RunRequest {
+                        run_id: vertebrae_core::session::RunId::new(state.execution_id.clone()),
                         stream_id,
                         prompt,
                         config: request_config,
@@ -1457,7 +1459,7 @@ impl StepExecutor {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vertebrae_harness_core::{ControlPresentation, ControlRequestId, UserQuestion};
+    use vertebrae_core::session::{ControlPresentation, ControlRequestId, UserQuestion};
 
     #[tokio::test]
     async fn workflow_permission_questions_follow_the_step_permission_mode() {
@@ -1566,7 +1568,7 @@ mod tests {
                 metrics: Default::default(),
                 error: Some("turn failed".into()),
             }),
-            Ok(vertebrae_harness_core::SessionCloseOutcome {
+            Ok(vertebrae_core::session::SessionCloseOutcome {
                 status: SessionCloseStatus::Closed,
                 error: None,
             }),
@@ -1585,7 +1587,7 @@ mod tests {
                 metrics: Default::default(),
                 error: None,
             }),
-            Ok(vertebrae_harness_core::SessionCloseOutcome {
+            Ok(vertebrae_core::session::SessionCloseOutcome {
                 status: SessionCloseStatus::ProcessLost,
                 error: Some("transport lost".into()),
             }),

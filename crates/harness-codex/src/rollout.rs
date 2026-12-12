@@ -13,14 +13,15 @@ use std::{
 
 use chrono::{DateTime, Utc};
 use serde_json::{Map, Value, json};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     AgentMetadata, CompletionStatus, EventCorrelation, FileChange, FileChangeEvent, FileChangeKind,
     HarnessError, HarnessEventDraftV1, HarnessEventPayloadV1, ItemId, PlanEntry, PlanEvent,
     ProviderResumeId, ProviderThreadRef, SessionId, SessionStarted, StreamId, TailReadOutcome,
     TextEvent, ThreadDeclared, ThreadId, ThreadKind, ToolCallEvent, ToolCallId, ToolOutputEvent,
-    ToolStatus, TranscriptReplayRequest, TranscriptTailLines, TurnId, TurnInput,
-    TurnInputProvenance, TurnOutcome, TurnStarted, UpdateSemantics, record_timestamp,
+    ToolStatus, TranscriptReplayRequest, TurnId, TurnInput, TurnInputProvenance, TurnOutcome,
+    TurnStarted, UpdateSemantics,
 };
+use vertebrae_harness_runtime::{TranscriptTailLines, record_timestamp};
 
 #[derive(Debug)]
 pub(crate) struct ReplayState {
@@ -464,7 +465,7 @@ fn parse_rollout_line(
             vec![state.draft(
                 timestamp,
                 provider_sequence,
-                HarnessEventPayloadV1::Error(vertebrae_harness_core::DiagnosticEvent {
+                HarnessEventPayloadV1::Error(vertebrae_core::session::DiagnosticEvent {
                     message: message.to_owned(),
                     code: Some("codex_replay_error".into()),
                 }),
@@ -570,7 +571,7 @@ fn parse_response_item(
                 vec![state.draft(
                     timestamp,
                     provider_sequence,
-                    HarnessEventPayloadV1::Reasoning(vertebrae_harness_core::ReasoningEvent {
+                    HarnessEventPayloadV1::Reasoning(vertebrae_core::session::ReasoningEvent {
                         text: content_text(payload.get("summary").or_else(|| payload.get("text"))),
                     }),
                 )]
@@ -679,7 +680,7 @@ fn parse_event_msg(
         Some("turn_aborted") => vec![state.draft(
             timestamp,
             provider_sequence,
-            HarnessEventPayloadV1::Error(vertebrae_harness_core::DiagnosticEvent {
+            HarnessEventPayloadV1::Error(vertebrae_core::session::DiagnosticEvent {
                 message: format!(
                     "Codex turn aborted: {}",
                     string(payload, "reason").unwrap_or_else(|| "unknown reason".into())
@@ -915,7 +916,7 @@ fn parse_exec_item(
                 vec![state.draft(
                     timestamp,
                     provider_sequence,
-                    HarnessEventPayloadV1::Reasoning(vertebrae_harness_core::ReasoningEvent {
+                    HarnessEventPayloadV1::Reasoning(vertebrae_core::session::ReasoningEvent {
                         text,
                     }),
                 )]

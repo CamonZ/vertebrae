@@ -39,8 +39,7 @@ Feature: Real-time step detail panel updates
     Then the GUI should show "Step configuration" within 5 seconds
     And the GUI element with test id "step-type-badge" should have text "execute" within 5 seconds
     And the GUI should show an element with test id "execute-script-section" within 5 seconds
-    And the GUI should show an element with test id "rhai-script-highlighted" within 5 seconds
-    And the GUI element with test id "rhai-script-highlighted" should contain text "result" within 5 seconds
+    And the highlighted Rhai script should contain "result" within 5 seconds
     And the GUI should show "Output schema" within 5 seconds
 
   Scenario: Harness selected in the GUI step editor is saved and displayed

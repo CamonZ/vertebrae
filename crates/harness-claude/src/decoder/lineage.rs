@@ -1,7 +1,7 @@
 use std::io::{self, Write};
 
 use serde_json::{Map, Value};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     AgentMetadata, DiagnosticEvent, HarnessEventDraftV1, HarnessEventPayloadV1, ProviderThreadRef,
     ThreadDeclared, ThreadId, ThreadKind, ToolCallId, UpdateSemantics,
 };

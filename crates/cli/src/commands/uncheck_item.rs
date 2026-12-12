@@ -5,7 +5,8 @@
 
 use clap::Args;
 use serde::Serialize;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Uncheck a previously checked checklist item within a task
 #[derive(Debug, Args)]
@@ -59,7 +60,7 @@ impl UncheckItemCommand {
     /// - Service operations fail
     pub async fn execute(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<UncheckItemResult, ServiceError> {
         let resolved = super::resolve_checklist_item(services, &self.id, self.index).await?;
 
@@ -71,7 +72,6 @@ impl UncheckItemCommand {
         }
 
         services
-            .tasks()
             .toggle_checklist_item_done(crate::commands::id(&resolved.id)?, resolved.section_order)
             .await?;
 

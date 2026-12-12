@@ -6,7 +6,8 @@
 
 use clap::{Args, Subcommand};
 use serde_json::Value;
-use vertebrae_core::{HumanInputDraft, ServiceError, VertebraeServices};
+use vertebrae_core::{HumanInputDraft, ServiceError};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Draft commands for a waiting human_input gate.
 #[derive(Debug, Subcommand)]
@@ -47,30 +48,29 @@ impl GateCommand {
     /// Run the command and return the draft Sacrum reports.
     pub async fn execute_result(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<HumanInputDraft, ServiceError> {
-        let executions = services.executions();
         match self {
             Self::Set(command) => {
                 let values = parse_values(&command.values)?;
-                executions
+                services
                     .set_human_input_draft(crate::commands::id(&command.execution_id)?, values)
                     .await
             }
             Self::Show(command) => {
-                executions
+                services
                     .human_input_draft(crate::commands::id(&command.execution_id)?)
                     .await
             }
             Self::Submit(command) => {
-                executions
+                services
                     .submit_human_input_draft(crate::commands::id(&command.execution_id)?)
                     .await
             }
         }
     }
 
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         let draft = self.execute_result(services).await?;
         Ok(match self {
             Self::Submit(_) => format!(

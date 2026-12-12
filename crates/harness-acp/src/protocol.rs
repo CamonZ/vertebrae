@@ -8,7 +8,8 @@ use tokio::{
     time::timeout,
 };
 use tokio_util::codec::{FramedRead, LinesCodec, LinesCodecError};
-use vertebrae_harness_core::{HarnessError, ReapMode, reap_process_tree, signal_process_group};
+use vertebrae_core::session::HarnessError;
+use vertebrae_harness_runtime::{ReapMode, reap_process_tree, signal_process_group};
 
 const MAX_MESSAGE_BYTES: usize = 1024 * 1024;
 

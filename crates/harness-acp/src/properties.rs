@@ -2,7 +2,7 @@ use std::collections::HashSet;
 
 use hegel::{Hegel, Settings, TestCase, generators as gs};
 use serde_json::{Value, json};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     ControlDecision, ControlRequest, ControlResolution, EventCorrelation, QuestionAnswer,
     ResolutionSource,
 };
@@ -234,7 +234,7 @@ fn rpc_errors_redact_agent_supplied_strings() {
 #[test]
 fn prose_tracker_matches_segment_oracle() {
     use crate::updates::{TextTracker, update};
-    use vertebrae_harness_core::{CompletionStatus, HarnessEventPayloadV1 as Event};
+    use vertebrae_core::session::{CompletionStatus, HarnessEventPayloadV1 as Event};
 
     Hegel::new(|tc: TestCase| {
         let mut tracker = TextTracker::segmented();

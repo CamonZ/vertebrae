@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot, watch};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     HarnessError, RunHandle, RunId, RunOutcome, SendTurnRequest, SessionCloseOutcome,
     SessionHandle, SessionId, TurnHandle, TurnId, TurnOutcome,
 };
@@ -28,7 +28,7 @@ pub(super) struct ClaudeTurnHandle {
 
 pub(super) struct ClaudeSessionHandle {
     pub(super) session_id: SessionId,
-    pub(super) provider_resume_id: Option<vertebrae_harness_core::ProviderResumeId>,
+    pub(super) provider_resume_id: Option<vertebrae_core::session::ProviderResumeId>,
     /// The `--json-schema` the process was launched with. A turn may restate
     /// it; any other per-turn schema needs a new process.
     pub(super) process_output_schema: Option<serde_json::Value>,
@@ -106,7 +106,7 @@ impl SessionHandle for ClaudeSessionHandle {
         &self.session_id
     }
 
-    fn provider_resume_id(&self) -> Option<&vertebrae_harness_core::ProviderResumeId> {
+    fn provider_resume_id(&self) -> Option<&vertebrae_core::session::ProviderResumeId> {
         self.provider_resume_id.as_ref()
     }
 

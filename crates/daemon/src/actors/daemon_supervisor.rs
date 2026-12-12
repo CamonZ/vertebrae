@@ -820,7 +820,6 @@ impl DaemonSupervisor {
             )
             .with_daemon_credential_recovery(state.coordinator.clone()),
         );
-        let services = Arc::new(vertebrae_sacrum_client::from_sacrum(client));
 
         let project = std::path::Path::new(project_id);
         if !matches!(project.components().next(), Some(std::path::Component::Normal(name)) if name == project_id)
@@ -835,7 +834,7 @@ impl DaemonSupervisor {
             script_worker: Arc::clone(&state.script_worker),
             harness_startups: Arc::clone(&state.harness_startups),
             project_id: project_id.to_string(),
-            services,
+            services: client,
             project_root: project_root.to_path_buf(),
             capabilities: state.config.capabilities.clone(),
         };

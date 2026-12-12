@@ -7,7 +7,7 @@ use std::{
 
 use serde_json::{Value, json};
 use tokio::{net::TcpListener, task::JoinHandle};
-use vertebrae_harness_core::HarnessError;
+use vertebrae_core::session::HarnessError;
 
 use crate::{protocol::operation, updates::option_of_kind};
 

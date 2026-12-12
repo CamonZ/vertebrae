@@ -12,6 +12,7 @@ use reqwest::Client;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
+use vertebrae_core::{ServiceError, ServiceResult};
 
 /// GraphQL response envelope
 #[derive(Debug, Deserialize)]
@@ -54,6 +55,8 @@ struct GraphqlRequest<'a> {
 /// headers in the constructor.
 #[derive(Clone)]
 pub struct GraphqlClient {
+    #[cfg(feature = "test-support")]
+    pub(crate) memory: Option<std::sync::Arc<crate::test_support::Memory>>,
     client: Client,
     endpoint: String,
     pub(crate) project_id: String,
@@ -104,6 +107,12 @@ impl std::fmt::Debug for SharedBearerToken {
 }
 
 impl GraphqlClient {
+    pub(crate) fn validated_id(id: &str, field: &str) -> ServiceResult<String> {
+        uuid::Uuid::parse_str(id)
+            .map(|_| id.to_owned())
+            .map_err(|e| ServiceError::InvalidInput(format!("invalid {field}: {e}")))
+    }
+
     /// Create a new GraphqlClient from configuration
     ///
     /// Sets the bearer token and content-type as default headers on
@@ -144,6 +153,8 @@ impl GraphqlClient {
         let connection_identity = connection_identity(&config.base_url, &config.api_token);
 
         GraphqlClient {
+            #[cfg(feature = "test-support")]
+            memory: None,
             client,
             endpoint,
             project_id: config.project_id,

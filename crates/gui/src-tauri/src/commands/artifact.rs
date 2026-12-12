@@ -1,5 +1,6 @@
 use super::*;
 use vertebrae_core::Artifact;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// List artifact files in the active project.
 #[tauri::command]
@@ -10,11 +11,7 @@ pub async fn list_project_artifacts(
 ) -> Result<Vec<Artifact>, CommandError> {
     let service = state.read_services(scope.as_ref()).await?;
 
-    service
-        .artifacts()
-        .list_artifacts()
-        .await
-        .map_err(Into::into)
+    service.list_artifacts().await.map_err(Into::into)
 }
 
 /// A diagram kind a chat fence can be promoted to.
@@ -99,21 +96,16 @@ async fn save_chat_diagram(
         .with_subject("task", ticket_id)
         .with_metadata(metadata);
 
-    service
-        .artifacts()
-        .create_artifact(input)
-        .await
-        .map_err(Into::into)
+    service.create_artifact(input).await.map_err(Into::into)
 }
 
 pub(crate) async fn require_active_task(
-    service: &VertebraeServices,
+    service: &GraphqlClient,
     project_id: &str,
     task_id: &str,
     what: &str,
 ) -> Result<vertebrae_core::Task, CommandError> {
     let task = service
-        .tasks()
         .get_task_without_lookups(crate::commands::parse_id(task_id)?)
         .await?;
     if task
@@ -128,7 +120,7 @@ pub(crate) async fn require_active_task(
 }
 
 pub(crate) async fn require_active_ticket(
-    service: &VertebraeServices,
+    service: &GraphqlClient,
     project_id: &str,
     ticket_id: &str,
     what: &str,
@@ -153,7 +145,6 @@ pub async fn list_task_artifacts(
     let service = state.read_services(scope.as_ref()).await?;
 
     service
-        .artifacts()
         .list_task_artifacts(crate::commands::parse_id(&task_id)?)
         .await
         .map_err(Into::into)
@@ -190,60 +181,23 @@ async fn artifact_presentations(
 ) -> Result<Vec<Artifact>, CommandError> {
     use std::collections::HashSet;
 
-    #[derive(Deserialize)]
-    struct Subject {
-        artifacts: Vec<Artifact>,
-    }
-
-    #[derive(Deserialize)]
-    struct TaskSubject {
-        id: String,
-        artifacts: Vec<Artifact>,
-    }
-
-    #[derive(Deserialize)]
-    struct Presentations {
-        project: Subject,
-        tasks: Vec<TaskSubject>,
-    }
-
     // Capture one client/project before the await. The frontend independently
     // retires this result when its initiating project generation changes.
     let client = state.read_client(scope).await?;
     let project_id = client.project_id();
-    let variables = json!({ "project_id": project_id });
-
-    let query = format!(
-        r#"
-        query ArtifactPresentations($project_id: Uuid4!) {{
-            project(id: $project_id) {{ artifacts {{ ...ArtifactFields }} }}
-            tasks(project_id: $project_id, include_archived: true) {{
-                id artifacts {{ ...ArtifactFields }}
-            }}
-        }}
-        {}"#,
-        vertebrae_sacrum_client::queries::artifacts::ARTIFACT_FIELDS
-    );
-
-    let mut data: Presentations =
-        client
-            .execute_compound(&query, variables)
-            .await
-            .map_err(|error| CommandError {
-                message: error.to_string(),
-            })?;
-
-    // Presentation belongs to an attachment. Prefer the explicit project
-    // projection, then task UUID order, independent of backend list ordering.
-    data.tasks.sort_by(|a, b| a.id.cmp(&b.id));
-    let task_artifacts = data.tasks.into_iter().flat_map(|task| task.artifacts);
-    let artifacts = data.project.artifacts.into_iter().chain(task_artifacts);
+    let artifacts = client
+        .artifact_presentations()
+        .await
+        .map_err(|error| CommandError {
+            message: error.to_string(),
+        })?;
     let mut seen = HashSet::new();
     let artifact_id: Option<vertebrae_core::ArtifactId> =
         artifact_id.map(crate::commands::parse_id).transpose()?;
     let project_id = crate::commands::parse_id(project_id)?;
 
     Ok(artifacts
+        .into_iter()
         .filter(|artifact| artifact_id.is_none_or(|id| artifact.id == id))
         .filter(|artifact| seen.insert(artifact.id))
         .map(|mut artifact| {
@@ -269,10 +223,7 @@ mod tests {
         let artifact_service = {
             let app_state = app.state::<AppState>();
             let services = app_state.services.read().await;
-            services
-                .as_ref()
-                .expect("services initialized")
-                .artifacts_arc()
+            services.as_ref().expect("services initialized").clone()
         };
 
         for index in 0..count {
@@ -682,7 +633,7 @@ mod tests {
         ] {
             let mut options = vertebrae_core::CreateTaskOptions::new(format!("Item {level:?}"));
             options.level = Some(level.clone());
-            let created = service.tasks().create_task(options).await.unwrap();
+            let created = service.create_task(options).await.unwrap();
 
             let resolved =
                 require_active_task(&service, &project_id, &created.to_string(), "Code scores")

@@ -3,7 +3,7 @@
 This crate owns attachment to the Codex App Server, websocket transport,
 JSON-RPC correlation, provider notification decoding, thread/turn lifecycle,
 controls, and bounded cleanup. GUI and daemon crates supply provider
-configuration and consume provider-neutral `vertebrae-harness-core` events.
+configuration and consume provider-neutral `vertebrae_core::session` events.
 
 ## Managed App Server daemon
 

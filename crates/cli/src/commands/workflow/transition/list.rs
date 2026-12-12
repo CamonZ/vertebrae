@@ -1,7 +1,8 @@
 //! Workflow transition list command
 
 use clap::Args;
-use vertebrae_core::{ServiceError, WorkflowService};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// List workflow transitions.
 ///
@@ -30,7 +31,7 @@ impl TransitionListCommand {
     /// # Errors
     ///
     /// Returns `ServiceError` if service operations fail.
-    pub async fn execute(&self, service: &dyn WorkflowService) -> Result<String, ServiceError> {
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let transitions = service
             .list_workflow_transitions(
                 self.workflow_id

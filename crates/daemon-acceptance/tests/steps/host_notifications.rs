@@ -6,25 +6,21 @@
 use cucumber::gherkin::Step;
 use cucumber::{given, then, when};
 use serde_json::{Value, json};
-use vertebrae_core::{
-    Notification, NotificationCursor, NotificationPageQuery, NotificationService,
-};
-use vertebrae_sacrum_client::{SacrumArtifactService, SacrumNotificationService};
+use vertebrae_core::{Notification, NotificationCursor, NotificationPageQuery};
 
 use super::execute::fenced_block;
 use super::host_reads::{docstring, id, install_rhai_step, substitute};
 use crate::DaemonWorld;
-use vertebrae_core::ArtifactService;
 
 const DOC: &str =
     include_str!("../../../../docs/agent-context/workflows/steps/execute/host-notifications.md");
 
-fn service(world: &DaemonWorld) -> SacrumNotificationService {
+fn service(world: &DaemonWorld) -> vertebrae_sacrum_client::GraphqlClient {
     let client = world
         .graphql_client
         .as_ref()
         .expect("graphql_client not configured");
-    SacrumNotificationService::new((**client).clone())
+    (**client).clone()
 }
 
 async fn page(world: &DaemonWorld, query: NotificationPageQuery) -> (Vec<Notification>, bool) {
@@ -62,7 +58,8 @@ async fn artifact_role(world: &mut DaemonWorld, subject: String, name: String, r
         .graphql_client
         .as_ref()
         .expect("graphql_client not configured");
-    let artifacts = SacrumArtifactService::new((**client).clone())
+    let artifacts = (**client)
+        .clone()
         .list_task_artifacts(crate::id(&id(world, &subject)))
         .await
         .unwrap_or_else(|error| panic!("list {subject} artifacts: {error}"));

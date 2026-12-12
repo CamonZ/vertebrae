@@ -1,13 +1,15 @@
 //! Attempt-scoped logs shared by Rhai and command stdout.
 
 use std::sync::Arc;
+use vertebrae_sacrum_client::GraphqlClient;
 
 use rhai::{Dynamic, Module};
-use vertebrae_core::ExecutionService;
-use vertebrae_harness_core::{
-    EventSequencer, EventSink, HarnessEventDraftV1, HarnessEventPayloadV1, HarnessEventV1,
-    StreamId, TextEvent, UpdateSemantics,
+
+use vertebrae_core::session::{
+    EventSink, HarnessEventDraftV1, HarnessEventPayloadV1, HarnessEventV1, StreamId, TextEvent,
+    UpdateSemantics,
 };
+use vertebrae_harness_runtime::EventSequencer;
 
 use super::{set_host_fn, string_argument};
 use crate::script_worker::{HostContext, HostError, HostErrorKind};
@@ -23,7 +25,7 @@ pub(crate) struct ScriptLog {
 }
 
 impl ScriptLog {
-    pub(crate) fn new(execution_id: &str, service: Arc<dyn ExecutionService>) -> Self {
+    pub(crate) fn new(execution_id: &str, service: Arc<GraphqlClient>) -> Self {
         Self {
             stream_id: StreamId::new(execution_id.to_owned()),
             sequencer: EventSequencer::default(),

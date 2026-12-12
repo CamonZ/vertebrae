@@ -19,9 +19,8 @@ const WF_PREFIX: &str = "deadbeef";
 const STEP_FULL: &str = "cafef00d-0000-4000-8000-000000000003";
 const STEP_PREFIX: &str = "cafef00d";
 
-async fn seed_task(services: &vertebrae_core::VertebraeServices, id: &str, title: &str) {
+async fn seed_task(services: &vertebrae_sacrum_client::GraphqlClient, id: &str, title: &str) {
     services
-        .tasks()
         .create_task(CreateTaskOptions {
             id: Some(tid(id)),
             title: title.to_string(),
@@ -38,13 +37,9 @@ async fn seed_task(services: &vertebrae_core::VertebraeServices, id: &str, title
         .unwrap();
 }
 
-async fn seed_step(services: &vertebrae_core::VertebraeServices, id: &str, workflow_id: &str) {
+async fn seed_step(services: &vertebrae_sacrum_client::GraphqlClient, id: &str, workflow_id: &str) {
     let step = Step::new("step", tid(workflow_id));
-    services
-        .steps()
-        .create_step_with_id(tid(id), &step)
-        .await
-        .unwrap();
+    services.create_step_with_id(tid(id), &step).await.unwrap();
 }
 
 #[tokio::test]

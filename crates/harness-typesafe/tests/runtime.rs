@@ -6,7 +6,7 @@ use std::{
 
 use async_trait::async_trait;
 use serde_json::{Value, json};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlRequestEnvelope, ControlResolution, ControlSink, EventSink,
     HarnessCapabilities, HarnessError, HarnessEventPayloadV1, HarnessEventV1, HarnessRuntime,
     RequestConfig, RunId, RunRequest, SessionMode, StartSessionRequest, StreamId,
@@ -160,7 +160,7 @@ async fn persistent_sessions_and_agent_options_are_rejected_without_network_work
             ..Default::default()
         },
         RequestConfig {
-            speed_tier: Some(vertebrae_harness_core::SpeedTier::Fast),
+            speed_tier: Some(vertebrae_core::session::SpeedTier::Fast),
             ..Default::default()
         },
         RequestConfig {
@@ -168,7 +168,7 @@ async fn persistent_sessions_and_agent_options_are_rejected_without_network_work
             ..Default::default()
         },
         RequestConfig {
-            verbosity: Some(vertebrae_harness_core::OutputVerbosity::Low),
+            verbosity: Some(vertebrae_core::session::OutputVerbosity::Low),
             ..Default::default()
         },
         RequestConfig {

@@ -57,9 +57,9 @@ fn add_section(host: &HostContext, id: Dynamic, section: Dynamic) -> Result<Dyna
     }
     let stored = host.call(|services, _| async move {
         if single {
-            services.tasks().upsert_section(id, section).await
+            services.upsert_section(id, section).await
         } else {
-            services.tasks().add_section(id, section).await
+            services.add_section(id, section).await
         }
     })?;
     Ok(section_value(&stored))
@@ -81,11 +81,8 @@ fn edit_section(
     if stored.content == content {
         return Ok(section_value(stored));
     }
-    let edited = host.call(|services, _| {
-        services
-            .tasks()
-            .edit_section_by_ordinal(id, section_type, order, &content)
-    })?;
+    let edited = host
+        .call(|services, _| services.edit_section_by_ordinal(id, section_type, order, &content))?;
     Ok(section_value(&edited))
 }
 
@@ -114,9 +111,9 @@ fn set_item_done(
     }
     let updated = host.call(|services, _| async move {
         if done {
-            services.tasks().mark_checklist_item_done(id, order).await
+            services.mark_checklist_item_done(id, order).await
         } else {
-            services.tasks().toggle_checklist_item_done(id, order).await
+            services.toggle_checklist_item_done(id, order).await
         }
     })?;
     Ok(section_value(&updated))
@@ -127,7 +124,7 @@ fn add_code_ref(host: &HostContext, id: Dynamic, code_ref: Dynamic) -> Result<Dy
     let code_ref = code_ref_input(code_ref)?;
     let task = require_task(host, id, ServiceError::task_not_found)?;
     if !task.code_refs.contains(&code_ref) {
-        host.call(|services, _| services.tasks().add_code_ref(id, code_ref))?;
+        host.call(|services, _| services.add_code_ref(id, code_ref))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -149,7 +146,7 @@ fn remove_code_ref(
         .filter_map(|(index, stored)| (*stored == code_ref).then_some(index))
         .collect();
     if !matches.is_empty() {
-        host.call(|services, _| services.tasks().remove_code_refs(id, Some(matches)))?;
+        host.call(|services, _| services.remove_code_refs(id, Some(matches)))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -174,7 +171,7 @@ fn set_parent(host: &HostContext, id: Dynamic, parent_id: Dynamic) -> Result<Dyn
             "Task {parent_id} is a descendant of {id}, so it cannot become its parent"
         )));
     }
-    host.call(|services, _| services.tasks().set_parent(id, parent_id))?;
+    host.call(|services, _| services.set_parent(id, parent_id))?;
     Ok(Dynamic::UNIT)
 }
 
@@ -208,7 +205,7 @@ fn remove_parent(host: &HostContext, id: Dynamic) -> Result<Dynamic, HostError> 
         .parent_id
         .is_some()
     {
-        host.call(|services, _| services.tasks().remove_parent(id))?;
+        host.call(|services, _| services.remove_parent(id))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -221,7 +218,7 @@ fn add_dependency(
 ) -> Result<Dynamic, HostError> {
     let (id, depends_on, present) = dependency_edge(host, id, depends_on)?;
     if !present {
-        host.call(|services, _| services.tasks().add_dependency(id, depends_on))?;
+        host.call(|services, _| services.add_dependency(id, depends_on))?;
     }
     Ok(Dynamic::UNIT)
 }
@@ -233,7 +230,7 @@ fn remove_dependency(
 ) -> Result<Dynamic, HostError> {
     let (id, depends_on, present) = dependency_edge(host, id, depends_on)?;
     if present {
-        host.call(|services, _| services.tasks().remove_dependency(id, depends_on))?;
+        host.call(|services, _| services.remove_dependency(id, depends_on))?;
     }
     Ok(Dynamic::UNIT)
 }

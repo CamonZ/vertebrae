@@ -835,12 +835,12 @@ fn the_store_itself_keeps_the_first_turn_even_without_a_recorder_cache() {
 #[test]
 fn replay_pages_resolve_captured_contents_for_both_providers() {
     use serde_json::json;
-    use vertebrae_core::StepHarness;
-    use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory};
-    use vertebrae_harness_core::{
+    use vertebrae_core::session::{
         HarnessEventPayloadV1, ProviderResumeId, StreamId, TranscriptReplayPageRequest,
         TranscriptReplayRequest,
     };
+    use vertebrae_core::StepHarness;
+    use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory};
 
     for provider in [StepHarness::Codex, StepHarness::Claude] {
         let dir = TempDir::new().unwrap();

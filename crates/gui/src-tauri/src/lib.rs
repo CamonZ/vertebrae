@@ -21,7 +21,7 @@ pub mod websocket_client;
 pub mod worktree_watch;
 
 #[cfg(test)]
-pub mod mock;
+pub use vertebrae_sacrum_client::test_support as mock;
 
 use std::path::PathBuf;
 use tokio::sync::RwLock;
@@ -505,8 +505,7 @@ pub fn run() {
                 Some(config) => {
                     let client = GraphqlClient::new(config.clone());
                     let client_arc = std::sync::Arc::new(client);
-                    let services = vertebrae_sacrum_client::from_sacrum(client_arc.clone());
-                    (current_slug.as_ref().map(|_| services), Some(client_arc))
+                    (current_slug.as_ref().map(|_| client_arc.clone()), Some(client_arc))
                 }
                 None => (None, None),
             };

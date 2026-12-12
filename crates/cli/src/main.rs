@@ -1,7 +1,6 @@
 use clap::Parser;
 use serde::Serialize;
 use std::process;
-use std::sync::Arc;
 use tracing_subscriber::EnvFilter;
 
 use vertebrae_cli::CliArgs;
@@ -85,20 +84,15 @@ async fn run_with_args(args: CliArgs) -> Result<(), ServiceError> {
 
     // Initialize Sacrum HTTP client
     let client = vertebrae_sacrum_client::GraphqlClient::new(config);
-    let client_arc = Arc::new(client);
-
-    // Create services using Sacrum backend
-    // Sacrum automatically broadcasts all mutations to connected clients
-    let services = vertebrae_sacrum_client::from_sacrum(client_arc);
 
     // Run the command or show welcome message
     match args.command {
         Some(mut cmd) => {
-            cmd.resolve_ids(&services).await?;
+            cmd.resolve_ids(&client).await?;
             let result = if args.json {
-                cmd.execute_json(&services).await?
+                cmd.execute_json(&client).await?
             } else {
-                cmd.execute(&services).await?
+                cmd.execute(&client).await?
             };
             print_command_result(result);
         }

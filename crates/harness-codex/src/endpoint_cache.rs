@@ -6,7 +6,7 @@
 
 use std::future::Future;
 
-use vertebrae_harness_core::HarnessError;
+use vertebrae_core::session::HarnessError;
 
 use crate::CodexAppServerEndpoint;
 

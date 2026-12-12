@@ -4,11 +4,11 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use async_trait::async_trait;
 use tokio::sync::{Mutex, RwLock};
-use vertebrae_harness::{AcpDiscovery, AcpRuntime, HarnessFactoryConfig, HarnessRuntimeFactory};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     HarnessError, HarnessRuntime, RequestConfig, SendTurnRequest, SessionHandle, SessionMode,
     SpeedTier, StartSessionRequest, TurnHandle, TurnId, TurnSettings,
 };
+use vertebrae_harness::{AcpDiscovery, AcpRuntime, HarnessFactoryConfig, HarnessRuntimeFactory};
 use vertebrae_sacrum_client::config::lock_config_snapshot_at;
 
 use super::shared::{steer_session, LocalChatControlSink, LocalChatHarnessEventSink};

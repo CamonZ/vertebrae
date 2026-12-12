@@ -2,13 +2,14 @@ use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::fs;
 use std::path::{Path, PathBuf};
+use vertebrae_sacrum_client::GraphqlClient;
 
 use clap::Args;
 use serde::Serialize;
 use serde_json::Value;
 use vertebrae_core::{
     ServiceError, ServiceResult, Workflow, WorkflowBundleImportResult, WorkflowBundleManifest,
-    WorkflowBundleNameConflict, WorkflowId, WorkflowService, parse_manifest,
+    WorkflowBundleNameConflict, WorkflowId, parse_manifest,
 };
 
 const DESTINATION: &str = "active project";
@@ -54,12 +55,12 @@ struct WorkflowImportReport {
 }
 
 impl WorkflowImportCommand {
-    pub async fn execute(&self, service: &dyn WorkflowService) -> ServiceResult<String> {
+    pub async fn execute(&self, service: &GraphqlClient) -> ServiceResult<String> {
         let report = self.run(service).await?;
         Ok(render_human(&report))
     }
 
-    pub async fn execute_json(&self, service: &dyn WorkflowService) -> ServiceResult<Value> {
+    pub async fn execute_json(&self, service: &GraphqlClient) -> ServiceResult<Value> {
         let report = self.run(service).await?;
         serde_json::to_value(report).map_err(|error| {
             ServiceError::validation_failed(format!(
@@ -68,7 +69,7 @@ impl WorkflowImportCommand {
         })
     }
 
-    async fn run(&self, service: &dyn WorkflowService) -> ServiceResult<WorkflowImportReport> {
+    async fn run(&self, service: &GraphqlClient) -> ServiceResult<WorkflowImportReport> {
         let bundle = read_bundle(&self.input)?;
         let existing_workflows = service.list_workflows_full().await?;
         let mut report = build_report(&bundle, &existing_workflows, self.dry_run);

@@ -67,13 +67,11 @@ pub async fn create_project_and_daemon(world: &mut DaemonWorld) -> (String, Stri
         .insert("VTB_PROJECT_ID".into(), project_id.clone());
 
     let name = format!("daemon-acc-{}", uuid::Uuid::new_v4());
-    let bootstrap = vertebrae_sacrum_client::SacrumDaemonService::new(
-        (**world
-            .graphql_client
-            .as_ref()
-            .expect("graphql client configured"))
-        .clone(),
-    )
+    let bootstrap = (**world
+        .graphql_client
+        .as_ref()
+        .expect("graphql client configured"))
+    .clone()
     .create_daemon(Some(&name))
     .await
     .expect("failed to create daemon enrollment");

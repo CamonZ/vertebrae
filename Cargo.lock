@@ -2623,7 +2623,7 @@ dependencies = [
  "vertebrae-credentials",
  "vertebrae-github",
  "vertebrae-harness",
- "vertebrae-harness-core",
+ "vertebrae-harness-runtime",
  "vertebrae-installer",
  "vertebrae-sacrum-client",
  "vertebrae-skills-assets",
@@ -8400,7 +8400,7 @@ dependencies = [
  "vertebrae-code-scoring",
  "vertebrae-core",
  "vertebrae-harness",
- "vertebrae-harness-core",
+ "vertebrae-harness-runtime",
  "vertebrae-installer",
  "vertebrae-sacrum-client",
  "vertebrae-syntax",
@@ -8438,7 +8438,7 @@ dependencies = [
  "vertebrae-harness-acp",
  "vertebrae-harness-claude",
  "vertebrae-harness-codex",
- "vertebrae-harness-core",
+ "vertebrae-harness-runtime",
  "vertebrae-harness-typesafe",
 ]
 
@@ -8459,7 +8459,8 @@ dependencies = [
  "tokio",
  "tokio-util",
  "uuid",
- "vertebrae-harness-core",
+ "vertebrae-core",
+ "vertebrae-harness-runtime",
 ]
 
 [[package]]
@@ -8476,7 +8477,8 @@ dependencies = [
  "thiserror 2.0.18",
  "tokio",
  "uuid",
- "vertebrae-harness-core",
+ "vertebrae-core",
+ "vertebrae-harness-runtime",
 ]
 
 [[package]]
@@ -8498,11 +8500,12 @@ dependencies = [
  "tungstenite 0.24.0",
  "url",
  "uuid",
- "vertebrae-harness-core",
+ "vertebrae-core",
+ "vertebrae-harness-runtime",
 ]
 
 [[package]]
-name = "vertebrae-harness-core"
+name = "vertebrae-harness-runtime"
 version = "0.1.0"
 dependencies = [
  "async-trait",
@@ -8512,7 +8515,6 @@ dependencies = [
  "serde",
  "serde_json",
  "tempfile",
- "thiserror 2.0.18",
  "tokio",
  "uuid",
  "vertebrae-core",
@@ -8530,7 +8532,8 @@ dependencies = [
  "serde_json",
  "thiserror 2.0.18",
  "tokio",
- "vertebrae-harness-core",
+ "vertebrae-core",
+ "vertebrae-harness-runtime",
  "wiremock",
 ]
 

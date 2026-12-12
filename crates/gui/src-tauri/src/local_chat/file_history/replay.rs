@@ -3,7 +3,7 @@ use std::collections::{HashMap, VecDeque};
 use std::sync::{Arc, Mutex};
 
 use chrono::{DateTime, Utc};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     EventId, HarnessEventPayloadV1, HarnessEventV1, TranscriptReplayRequest, TurnId,
 };
 
@@ -386,7 +386,7 @@ fn is_reply(event: &HarnessEventV1) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vertebrae_harness_core::{StreamId, TextEvent, TurnStarted, UpdateSemantics};
+    use vertebrae_core::session::{StreamId, TextEvent, TurnStarted, UpdateSemantics};
 
     fn time(seconds: i64) -> DateTime<Utc> {
         DateTime::from_timestamp(seconds, 0).unwrap()

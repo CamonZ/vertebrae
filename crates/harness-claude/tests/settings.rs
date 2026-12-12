@@ -3,12 +3,12 @@
 use std::{fs, os::unix::fs::PermissionsExt, sync::Arc, time::Duration};
 
 use tempfile::TempDir;
-use vertebrae_harness_claude::{ClaudePermissionMode, ClaudeProviderConfig, ClaudeRuntime};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     ControlRequestEnvelope, ControlResolution, ControlSink, EventSink, HarnessError,
     HarnessEventV1, HarnessRuntime, PermissionMode, RequestConfig, SendTurnRequest, SessionHandle,
     SessionId, SessionMode, SpeedTier, StartSessionRequest, StreamId, TurnId, TurnSettings,
 };
+use vertebrae_harness_claude::{ClaudePermissionMode, ClaudeProviderConfig, ClaudeRuntime};
 
 struct Sink;
 #[async_trait::async_trait]

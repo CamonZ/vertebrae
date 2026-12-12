@@ -355,7 +355,7 @@ impl DaemonWorld {
             .as_ref()
             .expect("graphql client configured")
             .clone();
-        let service = vertebrae_sacrum_client::SacrumDaemonService::new((*client).clone());
+        let service = (*client).clone();
         let deadline = Instant::now() + Duration::from_secs(30);
         let mut last_observation = String::from("no daemon snapshot");
 
@@ -379,7 +379,7 @@ impl DaemonWorld {
             .as_ref()
             .expect("graphql client configured")
             .clone();
-        let service = vertebrae_sacrum_client::SacrumDaemonService::new((*client).clone());
+        let service = (*client).clone();
         let deadline = Instant::now() + Duration::from_secs(30);
 
         loop {
@@ -599,19 +599,15 @@ async fn cleanup(world: &mut DaemonWorld) {
         return;
     };
     for id in world.created_task_ids.drain(..).rev() {
-        let svc = vertebrae_sacrum_client::SacrumTaskService::new((*client).clone());
-        let _ = vertebrae_core::service::TaskService::delete_task(&svc, crate::id(&id), true).await;
+        let svc = (*client).clone();
+        let _ = svc.delete_task(crate::id(&id), true).await;
     }
     for id in world.created_workflow_ids.drain(..).rev() {
-        let svc = vertebrae_sacrum_client::SacrumWorkflowService::new((*client).clone());
-        let _ = vertebrae_core::workflow_service::WorkflowService::delete_workflow(
-            &svc,
-            crate::id(&id),
-        )
-        .await;
+        let svc = (*client).clone();
+        let _ = svc.delete_workflow(crate::id(&id)).await;
     }
     for id in world.created_daemon_ids.drain(..).rev() {
-        let svc = vertebrae_sacrum_client::SacrumDaemonService::new((*client).clone());
+        let svc = (*client).clone();
         let _ = svc.unregister_daemon(&id).await;
     }
     // Sacrum exposes no delete-project mutation in the client queries module;

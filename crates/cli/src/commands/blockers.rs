@@ -5,7 +5,8 @@
 
 use clap::Args;
 use serde::Serialize;
-use vertebrae_core::{ServiceError, Task, VertebraeServices};
+use vertebrae_core::{ServiceError, Task};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Show all tasks blocking a given task
 #[derive(Debug, Args)]
@@ -57,24 +58,17 @@ impl BlockersCommand {
     /// Recursively traverses the dependency graph to find all tasks
     /// blocking the specified task.
     ///
-    /// # Arguments
-    ///
-    /// * `services` - Reference to the services container
-    ///
     /// # Errors
     ///
     /// Returns `ServiceError` if:
     /// - The task with the given ID does not exist
     /// - Service operations fail
-    pub async fn execute(
-        &self,
-        services: &VertebraeServices,
-    ) -> Result<BlockersResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<BlockersResult, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
 
         // Fetch the target task to verify it exists and get its title
-        let task = services.tasks().get_task(crate::commands::id(&id)?).await?;
+        let task = services.get_task(crate::commands::id(&id)?).await?;
 
         // Build the blocker tree
         let blockers = self.build_blocker_tree(services, &task, 0).await?;
@@ -96,7 +90,7 @@ impl BlockersCommand {
     /// the optional depth limit.
     async fn build_blocker_tree(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
         task: &Task,
         current_depth: usize,
     ) -> Result<Vec<BlockerNode>, ServiceError> {
@@ -147,11 +141,11 @@ impl BlockersCommand {
     /// When `--all` is set, returns blockers regardless of completion status.
     async fn fetch_direct_blockers(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
         task_id: vertebrae_core::TaskId,
     ) -> Result<Vec<vertebrae_core::Task>, ServiceError> {
         // Get the task to access its embedded blockers.
-        let task = services.tasks().get_task(task_id).await?;
+        let task = services.get_task(task_id).await?;
         Ok(self.visible_blockers(task.blockers))
     }
 

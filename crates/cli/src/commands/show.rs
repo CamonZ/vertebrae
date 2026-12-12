@@ -8,7 +8,8 @@ use crate::output::format_task_run_brief;
 use clap::Args;
 use serde::Serialize;
 use vertebrae_core::{CodeRef, Section, SectionType, TaskRunControls, TaskRunSummary};
-use vertebrae_core::{ServiceError, VertebraeServices, WorkflowInfo, WorkflowService};
+use vertebrae_core::{ServiceError, WorkflowInfo};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Show full details of a task
 #[derive(Debug, Args)]
@@ -170,12 +171,11 @@ impl ShowCommand {
         clippy::too_many_lines,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<TaskDetail, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<TaskDetail, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
 
         let bundle = services
-            .tasks()
             .get_task_show_bundle(crate::commands::id(&id)?)
             .await?;
 
@@ -202,14 +202,13 @@ impl ShowCommand {
             // Fetch workflow info if task is assigned to a workflow
             let workflow = self
                 .fetch_workflow_info(
-                    services.workflows(),
+                    services,
                     task.workflow_id.as_deref(),
                     task.current_step_id.as_deref(),
                 )
                 .await?;
 
             let run_history: Vec<TaskRunSummary> = services
-                .executions()
                 .task_runs(crate::commands::id(&id)?)
                 .await?
                 .iter()
@@ -334,11 +333,11 @@ impl ShowCommand {
     /// Fetch the main task by ID using the service layer.
     async fn fetch_task(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
         id: &str,
     ) -> Result<TaskRow, ServiceError> {
         // Use service method to get the task
-        let task = services.tasks().get_task(crate::commands::id(id)?).await?;
+        let task = services.get_task(crate::commands::id(id)?).await?;
 
         // Convert Task to TaskRow for display
         Ok(task_to_row(task))
@@ -347,7 +346,7 @@ impl ShowCommand {
     /// Fetch the parent task (if any) using the service layer.
     async fn fetch_parent(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
         parent_id: Option<&str>,
     ) -> Result<Option<TaskSummary>, ServiceError> {
         let parent_id = match parent_id {
@@ -356,7 +355,6 @@ impl ShowCommand {
         };
 
         let task = services
-            .tasks()
             .get_task_summary(crate::commands::id(parent_id)?)
             .await?;
 
@@ -369,7 +367,7 @@ impl ShowCommand {
     /// Fetch workflow information for a task assigned to a workflow.
     async fn fetch_workflow_info(
         &self,
-        service: &dyn WorkflowService,
+        service: &GraphqlClient,
         workflow_id: Option<&str>,
         current_step_id: Option<&str>,
     ) -> Result<Option<WorkflowInfo>, ServiceError> {

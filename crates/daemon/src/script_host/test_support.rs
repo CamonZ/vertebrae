@@ -32,12 +32,10 @@ pub(super) fn scope_for(server: &MockServer, task_id: &str) -> ScriptScope {
         project_id: PROJECT.into(),
         execution_id: vertebrae_core::Id::fixture(EXECUTION),
         task_id: vertebrae_core::Id::fixture(task_id),
-        services: Arc::new(vertebrae_sacrum_client::from_sacrum(Arc::new(
-            GraphqlClient::new(SacrumConfig::new(
-                server.uri(),
-                "token".into(),
-                PROJECT.into(),
-            )),
+        services: Arc::new(GraphqlClient::new(SacrumConfig::new(
+            server.uri(),
+            "token".into(),
+            PROJECT.into(),
         ))),
         working_dir: std::env::temp_dir(),
         search_path: std::env::var("PATH").unwrap_or_default(),

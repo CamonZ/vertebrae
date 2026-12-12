@@ -7,7 +7,7 @@ use std::{
 use async_trait::async_trait;
 use serde_json::json;
 use tokio::sync::Notify;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     EventSink, HarnessError, HarnessEventPayloadV1, HarnessEventV1, HarnessRuntime, RunId,
     StreamId, StructuredInferenceRequest,
 };
@@ -112,7 +112,7 @@ async fn blocked_one_shot_cancellation_has_exactly_one_terminal_outcome() {
         .unwrap();
     assert_eq!(
         outcome.status,
-        vertebrae_harness_core::CompletionStatus::Cancelled
+        vertebrae_core::session::CompletionStatus::Cancelled
     );
     assert!(outcome.result_text.is_none());
     assert!(outcome.structured_output.is_none());
@@ -128,6 +128,6 @@ async fn blocked_one_shot_cancellation_has_exactly_one_terminal_outcome() {
     assert!(matches!(
         events.last().map(|event| &event.payload),
         Some(HarnessEventPayloadV1::RunFinished(finished))
-            if finished.status == vertebrae_harness_core::CompletionStatus::Cancelled
+            if finished.status == vertebrae_core::session::CompletionStatus::Cancelled
     ));
 }

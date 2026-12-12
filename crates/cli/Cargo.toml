@@ -38,6 +38,7 @@ unicode-width = "0.2.2"
 rquickjs = "0.14"
 
 [dev-dependencies]
+vertebrae-sacrum-client = { path = "../sacrum-client", features = ["test-support"] }
 serial_test = "3"
 async-trait = "0.1"
 vertebrae-core = { path = "../core", features = ["test-support"] }

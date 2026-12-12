@@ -9,7 +9,7 @@ use std::{
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
-use vertebrae_harness_core::{HarnessCapabilities, HarnessError, PermissionMode, RequestConfig};
+use vertebrae_core::session::{HarnessCapabilities, HarnessError, PermissionMode, RequestConfig};
 
 use crate::{CodexAppServerLauncher, EndpointCache};
 

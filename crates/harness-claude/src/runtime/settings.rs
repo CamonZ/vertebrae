@@ -5,7 +5,7 @@ use std::collections::HashMap;
 
 use serde_json::{Value, json};
 use tokio::sync::{oneshot, watch};
-use vertebrae_harness_core::{SendTurnRequest, SpeedTier, TurnOutcome, TurnSettings};
+use vertebrae_core::session::{SendTurnRequest, SpeedTier, TurnOutcome, TurnSettings};
 
 use super::OutcomeState;
 use crate::ClaudePermissionMode;
@@ -144,7 +144,7 @@ impl PendingSettings {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use vertebrae_harness_core::TurnId;
+    use vertebrae_core::session::TurnId;
 
     fn pending() -> PendingSettings {
         let (response, _) = oneshot::channel();

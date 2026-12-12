@@ -1,14 +1,7 @@
-//! ExecutionService implementation for Sacrum GraphQL API
-//!
-//! Implements the ExecutionService trait by making GraphQL calls to the Sacrum API.
-//! Supports reading and updating executions plus creating/listing session logs.
-
-use async_trait::async_trait;
 use serde_json::json;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::execution_service::{
-    ExecutionService, StopRunTarget, TASK_RUN_HISTORY_PAGE_MAX, TaskRunHistoryPage,
-    TaskRunHistoryQuery,
+    StopRunTarget, TASK_RUN_HISTORY_PAGE_MAX, TaskRunHistoryPage, TaskRunHistoryQuery,
 };
 use vertebrae_core::models::{
     ExecutionStatus, HumanInputDraft, SessionLog, StepExecution, TaskRun, TaskRunTrace,
@@ -23,80 +16,34 @@ use crate::queries::executions::{
 };
 use vertebrae_core::{SessionLogId, StepExecutionId, TaskId, TaskRunId};
 
-fn uuid_arg(id: &str, field: &str) -> ServiceResult<String> {
-    uuid::Uuid::parse_str(id)
-        .map(|_| id.to_owned())
-        .map_err(|e| ServiceError::InvalidInput(format!("invalid {field}: {e}")))
-}
-
-/// ExecutionService implementation for Sacrum GraphQL client
-pub struct SacrumExecutionService {
-    client: GraphqlClient,
-}
-
-impl SacrumExecutionService {
-    /// Create a new SacrumExecutionService with a GraphQL client
-    pub fn new(client: GraphqlClient) -> Self {
-        Self { client }
-    }
-}
-
-#[async_trait]
-impl ExecutionService for SacrumExecutionService {
-    async fn get_execution(&self, id: StepExecutionId) -> ServiceResult<Option<StepExecution>> {
+impl GraphqlClient {
+    pub async fn get_execution(&self, id: StepExecutionId) -> ServiceResult<Option<StepExecution>> {
+        in_memory!(self, get_execution(id));
         let query = with_fragments(GET_EXECUTION, &[EXECUTION_FIELDS]);
         let variables = json!({ "id": id });
 
-        let execution: StepExecution = self
-            .client
-            .execute(&query, variables, "step_execution")
-            .await?;
+        let execution: StepExecution = self.execute(&query, variables, "step_execution").await?;
 
         Ok(Some(execution))
     }
 
-    async fn list_executions_for_task(&self, task_id: TaskId) -> ServiceResult<Vec<StepExecution>> {
+    pub async fn list_executions_for_task(
+        &self,
+        task_id: TaskId,
+    ) -> ServiceResult<Vec<StepExecution>> {
+        in_memory!(self, list_executions_for_task(task_id));
         let query = with_fragments(LIST_EXECUTIONS, &[EXECUTION_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
-        Ok(self
-            .client
-            .execute(&query, variables, "step_executions")
-            .await?)
+        Ok(self.execute(&query, variables, "step_executions").await?)
     }
 
-    async fn get_latest_execution_for_task(
-        &self,
-        task_id: TaskId,
-    ) -> ServiceResult<Option<StepExecution>> {
-        let executions = self.list_executions_for_task(task_id).await?;
-        Ok(executions.into_iter().last())
-    }
-
-    async fn update_execution(
-        &self,
-        execution_id: StepExecutionId,
-        output: Option<String>,
-        transition_result: Option<String>,
-    ) -> ServiceResult<()> {
-        let variables = json!({
-            "id": execution_id,
-            "output": output,
-            "transition_result": transition_result,
-        });
-
-        self.client
-            .execute_void(UPDATE_EXECUTION, variables)
-            .await?;
-
-        Ok(())
-    }
-
-    async fn update_execution_status(
+    pub async fn update_execution_status(
         &self,
         execution_id: StepExecutionId,
         params: vertebrae_core::execution_service::UpdateExecutionStatusParams,
     ) -> ServiceResult<()> {
+        in_memory!(self, update_execution_status(execution_id, params));
         let mut variables = json!({
             "id": execution_id,
             "status": params.status.as_str(),
@@ -135,7 +82,6 @@ impl ExecutionService for SacrumExecutionService {
             status: ExecutionStatus,
         }
         let ack: StatusAcknowledgment = self
-            .client
             .execute(UPDATE_EXECUTION, variables, "update_step_execution")
             .await?;
         // Sacrum can reject structured output and durably fail a completion.
@@ -152,7 +98,8 @@ impl ExecutionService for SacrumExecutionService {
         Ok(())
     }
 
-    async fn add_log(&self, log: SessionLog) -> ServiceResult<SessionLogId> {
+    pub async fn add_log(&self, log: SessionLog) -> ServiceResult<SessionLogId> {
+        in_memory!(self, add_log(log));
         let variables = json!({
             "step_execution_id": log.step_execution_id,
             "content": log.content,
@@ -161,69 +108,69 @@ impl ExecutionService for SacrumExecutionService {
         });
 
         let result: IdOnly<SessionLogId> = self
-            .client
             .execute(CREATE_LOG, variables, "create_session_log")
             .await?;
 
         Ok(result.id)
     }
 
-    async fn list_logs_for_execution(
+    pub async fn list_logs_for_execution(
         &self,
         execution_id: StepExecutionId,
     ) -> ServiceResult<Vec<SessionLog>> {
+        in_memory!(self, list_logs_for_execution(execution_id));
         let variables = json!({ "step_execution_id": execution_id });
 
-        Ok(self
-            .client
-            .execute(LIST_LOGS, variables, "session_logs")
-            .await?)
+        Ok(self.execute(LIST_LOGS, variables, "session_logs").await?)
     }
 
-    async fn orchestrate_task(&self, task_id: TaskId) -> ServiceResult<()> {
+    pub async fn orchestrate_task(&self, task_id: TaskId) -> ServiceResult<()> {
+        in_memory!(self, orchestrate_task(task_id));
         let variables = json!({
             "task_id": task_id,
         });
 
         let _: IdOnly = self
-            .client
             .execute(ORCHESTRATE_TASK, variables, "orchestrate_task")
             .await?;
 
         Ok(())
     }
 
-    async fn stop_orchestrator(&self, task_id: TaskId) -> ServiceResult<()> {
+    pub async fn stop_orchestrator(&self, task_id: TaskId) -> ServiceResult<()> {
+        in_memory!(self, stop_orchestrator(task_id));
         let variables = json!({
             "task_id": task_id,
         });
 
         let _: IdOnly = self
-            .client
             .execute(STOP_ORCHESTRATOR, variables, "stop_orchestrator")
             .await?;
 
         Ok(())
     }
 
-    async fn active_run(&self, task_id: TaskId) -> ServiceResult<Option<TaskRun>> {
+    pub async fn active_run(&self, task_id: TaskId) -> ServiceResult<Option<TaskRun>> {
+        in_memory!(self, active_run(task_id));
         let query = with_fragments(ACTIVE_RUN, &[TASK_RUN_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
-        Ok(self.client.execute(&query, variables, "active_run").await?)
+        Ok(self.execute(&query, variables, "active_run").await?)
     }
 
-    async fn task_runs(&self, task_id: TaskId) -> ServiceResult<Vec<TaskRun>> {
+    pub async fn task_runs(&self, task_id: TaskId) -> ServiceResult<Vec<TaskRun>> {
+        in_memory!(self, task_runs(task_id));
         let query = with_fragments(TASK_RUNS, &[TASK_RUN_FIELDS]);
         let variables = json!({ "task_id": task_id });
 
-        Ok(self.client.execute(&query, variables, "task_runs").await?)
+        Ok(self.execute(&query, variables, "task_runs").await?)
     }
 
-    async fn task_run_history(
+    pub async fn task_run_history(
         &self,
         query: TaskRunHistoryQuery,
     ) -> ServiceResult<TaskRunHistoryPage> {
+        in_memory!(self, task_run_history(query));
         if let Some(limit) = query.limit
             && !(1..=TASK_RUN_HISTORY_PAGE_MAX).contains(&limit)
         {
@@ -234,7 +181,7 @@ impl ExecutionService for SacrumExecutionService {
         let mut variables = serde_json::Map::new();
         variables.insert(
             "project_id".into(),
-            json!(uuid_arg(self.client.project_id(), "active project id")?),
+            json!(Self::validated_id(self.project_id(), "active project id")?),
         );
         variables.insert("include_completed".into(), json!(query.include_completed));
         // Omitted rather than null: Sacrum treats an explicit null cursor
@@ -258,7 +205,6 @@ impl ExecutionService for SacrumExecutionService {
         }
 
         Ok(self
-            .client
             .execute(
                 TASK_RUN_HISTORY,
                 serde_json::Value::Object(variables),
@@ -267,14 +213,16 @@ impl ExecutionService for SacrumExecutionService {
             .await?)
     }
 
-    async fn task_run(&self, task_run_id: TaskRunId) -> ServiceResult<Option<TaskRun>> {
+    pub async fn task_run(&self, task_run_id: TaskRunId) -> ServiceResult<Option<TaskRun>> {
+        in_memory!(self, task_run(task_run_id));
         let query = with_fragments(TASK_RUN, &[TASK_RUN_FIELDS]);
         let variables = json!({ "id": task_run_id });
 
-        Ok(self.client.execute(&query, variables, "task_run").await?)
+        Ok(self.execute(&query, variables, "task_run").await?)
     }
 
-    async fn task_run_trace(&self, root_task_run_id: TaskRunId) -> ServiceResult<TaskRunTrace> {
+    pub async fn task_run_trace(&self, root_task_run_id: TaskRunId) -> ServiceResult<TaskRunTrace> {
+        in_memory!(self, task_run_trace(root_task_run_id));
         let query = with_fragments(
             TASK_RUN_TRACE,
             &[
@@ -286,30 +234,26 @@ impl ExecutionService for SacrumExecutionService {
         );
         let variables = json!({ "root_task_run_id": root_task_run_id });
 
-        Ok(self
-            .client
-            .execute(&query, variables, "task_run_trace")
-            .await?)
+        Ok(self.execute(&query, variables, "task_run_trace").await?)
     }
 
-    async fn run_workflow(
+    pub async fn run_workflow(
         &self,
         task_id: TaskId,
         max_concurrency: Option<i32>,
     ) -> ServiceResult<TaskRun> {
+        in_memory!(self, run_workflow(task_id, max_concurrency));
         let query = with_fragments(RUN_WORKFLOW, &[TASK_RUN_FIELDS]);
         let variables = json!({
             "task_id": task_id,
             "max_concurrency": max_concurrency,
         });
 
-        Ok(self
-            .client
-            .execute(&query, variables, "run_workflow")
-            .await?)
+        Ok(self.execute(&query, variables, "run_workflow").await?)
     }
 
-    async fn stop_run(&self, target: StopRunTarget) -> ServiceResult<Option<TaskRun>> {
+    pub async fn stop_run(&self, target: StopRunTarget) -> ServiceResult<Option<TaskRun>> {
+        in_memory!(self, stop_run(target));
         let query = with_fragments(STOP_RUN, &[TASK_RUN_FIELDS]);
         let mut variables = serde_json::Map::new();
         match target {
@@ -322,44 +266,43 @@ impl ExecutionService for SacrumExecutionService {
         }
 
         Ok(self
-            .client
             .execute(&query, serde_json::Value::Object(variables), "stop_run")
             .await?)
     }
 
-    async fn human_input_draft(
+    pub async fn human_input_draft(
         &self,
         execution_id: StepExecutionId,
     ) -> ServiceResult<HumanInputDraft> {
+        in_memory!(self, human_input_draft(execution_id));
         let variables = json!({ "execution_id": execution_id });
         Ok(self
-            .client
             .execute(HUMAN_INPUT_DRAFT, variables, "human_input_draft")
             .await?)
     }
 
-    async fn set_human_input_draft(
+    pub async fn set_human_input_draft(
         &self,
         execution_id: StepExecutionId,
         values: serde_json::Map<String, serde_json::Value>,
     ) -> ServiceResult<HumanInputDraft> {
+        in_memory!(self, set_human_input_draft(execution_id, values));
         // The Json scalar parses its input from a string.
         let values = serde_json::to_string(&values)
             .map_err(|e| ServiceError::validation_failed(format!("Invalid draft values: {e}")))?;
         let variables = json!({ "execution_id": execution_id, "values": values });
         Ok(self
-            .client
             .execute(SET_HUMAN_INPUT_DRAFT, variables, "set_human_input_draft")
             .await?)
     }
 
-    async fn submit_human_input_draft(
+    pub async fn submit_human_input_draft(
         &self,
         execution_id: StepExecutionId,
     ) -> ServiceResult<HumanInputDraft> {
+        in_memory!(self, submit_human_input_draft(execution_id));
         let variables = json!({ "execution_id": execution_id });
         Ok(self
-            .client
             .execute(
                 SUBMIT_HUMAN_INPUT_DRAFT,
                 variables,
@@ -374,20 +317,6 @@ mod tests {
     use super::*;
     use vertebrae_core::models::{Level, StepConfig, TaskRunStatus};
     use vertebrae_core::{Id, fixture_id as fid};
-
-    fn create_test_client() -> GraphqlClient {
-        GraphqlClient::new(crate::config::SacrumConfig::new(
-            "http://localhost:4000".to_string(),
-            "token".to_string(),
-            fid("test-project"),
-        ))
-    }
-
-    #[test]
-    fn test_service_new_creates_service() {
-        let client = create_test_client();
-        let _service = SacrumExecutionService::new(client);
-    }
 
     #[test]
     fn test_decode_execution_conversion() {
@@ -519,15 +448,6 @@ mod tests {
     }
 
     #[test]
-    fn test_multiple_service_instances() {
-        let client1 = create_test_client();
-        let client2 = create_test_client();
-
-        let _s1 = SacrumExecutionService::new(client1);
-        let _s2 = SacrumExecutionService::new(client2);
-    }
-
-    #[test]
     fn test_execution_variables_maps_token_usage() {
         use vertebrae_core::models::TokenUsage;
 
@@ -566,13 +486,13 @@ mod tests {
     use wiremock::matchers::{method, path};
     use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    fn create_wiremock_service(server_url: &str) -> SacrumExecutionService {
+    fn create_wiremock_service(server_url: &str) -> GraphqlClient {
         let client = GraphqlClient::new(crate::config::SacrumConfig::new(
             server_url.to_string(),
             "test-token".to_string(),
             fid("test-proj"),
         ));
-        SacrumExecutionService::new(client)
+        client
     }
 
     #[tokio::test]
@@ -660,7 +580,7 @@ mod tests {
             "test-token".to_string(),
             "11111111-1111-4111-8111-111111111111".to_string(),
         ));
-        let service = SacrumExecutionService::new(client);
+        let service = client;
         let cursor_at = chrono::DateTime::parse_from_rfc3339("2026-11-15T05:00:00.5Z")
             .unwrap()
             .with_timezone(&chrono::Utc);
@@ -726,7 +646,7 @@ mod tests {
             "test-token".to_string(),
             "11111111-1111-4111-8111-111111111111".to_string(),
         ));
-        let service = SacrumExecutionService::new(client);
+        let service = client;
 
         service
             .task_run_history(TaskRunHistoryQuery {
@@ -1064,79 +984,6 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_update_execution_success() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": {
-                    "update_step_execution": {
-                        "id": fid("exec-1")
-                    }
-                }
-            })))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let result = service
-            .update_execution(
-                Id::fixture("exec-1"),
-                Some("updated output".to_string()),
-                Some("advance".to_string()),
-            )
-            .await;
-
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_update_execution_partial() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": {
-                    "update_step_execution": {
-                        "id": fid("exec-2")
-                    }
-                }
-            })))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let result = service
-            .update_execution(Id::fixture("exec-2"), Some("just output".to_string()), None)
-            .await;
-
-        assert!(result.is_ok());
-    }
-
-    #[tokio::test]
-    async fn test_update_execution_graphql_error() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": null,
-                "errors": [{"message": "not_found"}]
-            })))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let result = service
-            .update_execution(Id::fixture("nonexistent"), None, None)
-            .await;
-
-        assert!(result.is_err());
-    }
-
-    #[tokio::test]
     async fn test_add_log_returns_id() {
         let server = MockServer::start().await;
 
@@ -1285,73 +1132,6 @@ mod tests {
         assert_eq!(result.len(), 2);
         assert_eq!(result[0].content, "First log entry");
         assert_eq!(result[1].content, "Second log entry");
-    }
-
-    #[tokio::test]
-    async fn test_get_latest_execution_for_task() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": {
-                    "step_executions": [
-                        {
-                            "id": fid("exec-1"),
-                            "task_id": fid("task-1"),
-                            "workflow_id": fid("wf-1"),
-                            "step_name": "backlog",
-                            "status": "completed",
-                            "inserted_at": "2024-01-01T00:00:00Z",
-                            "updated_at": "2024-01-01T00:01:00Z"
-                        },
-                        {
-                            "id": fid("exec-2"),
-                            "task_id": fid("task-1"),
-                            "workflow_id": fid("wf-1"),
-                            "step_name": "review",
-                            "status": "in_progress",
-                            "inserted_at": "2024-01-01T01:00:00Z",
-                            "updated_at": "2024-01-01T01:00:00Z"
-                        }
-                    ]
-                }
-            })))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let result = service
-            .get_latest_execution_for_task(Id::fixture("task-1"))
-            .await
-            .unwrap();
-
-        let exec = result.unwrap();
-        assert_eq!(exec.id, Some(Id::fixture("exec-2")));
-        assert_eq!(exec.step_name, "review");
-    }
-
-    #[tokio::test]
-    async fn test_get_latest_execution_for_task_empty() {
-        let server = MockServer::start().await;
-
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": {
-                    "step_executions": []
-                }
-            })))
-            .mount(&server)
-            .await;
-
-        let service = create_wiremock_service(&server.uri());
-        let result = service
-            .get_latest_execution_for_task(Id::fixture("task-1"))
-            .await
-            .unwrap();
-
-        assert!(result.is_none());
     }
 
     // =========================================================================

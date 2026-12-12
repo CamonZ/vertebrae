@@ -1,6 +1,6 @@
 use serde_json::json;
 use tokio::sync::{mpsc, watch};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, HarnessError, HarnessEventPayloadV1, RunId, TurnId, TurnInput,
     TurnInputProvenance, TurnOutcome, TurnStarted, UpdateSemantics,
 };
@@ -21,12 +21,12 @@ impl SessionState {
     )]
     pub(super) async fn execute_turn(
         &self,
-        request: vertebrae_harness_core::SendTurnRequest,
+        request: vertebrae_core::session::SendTurnRequest,
         run_id: Option<RunId>,
         provenance: TurnInputProvenance,
         mut cancel_rx: watch::Receiver<bool>,
     ) -> Result<TurnOutcome, HarnessError> {
-        let vertebrae_harness_core::SendTurnRequest {
+        let vertebrae_core::session::SendTurnRequest {
             turn_id,
             content,
             output_schema,
@@ -143,10 +143,10 @@ impl SessionState {
                 self.emit(
                     self.root_stream_id.clone(),
                     self.root_correlation(None, None),
-                    HarnessEventPayloadV1::SessionStarted(vertebrae_harness_core::SessionStarted {
+                    HarnessEventPayloadV1::SessionStarted(vertebrae_core::session::SessionStarted {
                         provider: "openai".into(),
                         model: confirmed_model,
-                        provider_resume_id: Some(vertebrae_harness_core::ProviderResumeId::new(self.root_thread_id.as_str())),
+                        provider_resume_id: Some(vertebrae_core::session::ProviderResumeId::new(self.root_thread_id.as_str())),
                         speed_tier_status: None,
                         tools: Vec::new(),
                     }),

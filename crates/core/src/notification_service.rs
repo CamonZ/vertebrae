@@ -1,15 +1,6 @@
-//! Durable project notifications.
-//!
-//! A notification is a Markdown message published to a project and owned by
-//! the publishing account. Sacrum stores it, broadcasts it on the project
-//! channel, serves it as paginated history and keeps its read state. It
-//! references nothing else; the message links to entities with
-//! `vtb://<type>/<uuid>` URIs.
-
 use std::fmt;
 use std::str::FromStr;
 
-use async_trait::async_trait;
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
@@ -120,31 +111,6 @@ pub struct NotificationPage {
     pub notifications: Vec<Notification>,
     /// True when more notifications follow the last one returned.
     pub has_more: bool,
-}
-
-/// Publishing, history and read state for the active project's notifications.
-#[async_trait]
-pub trait NotificationService: Send + Sync {
-    /// Publish a notification to the active project. Each call creates a new
-    /// notification.
-    async fn publish_notification(
-        &self,
-        message: &str,
-        severity: NotificationSeverity,
-    ) -> ServiceResult<Notification>;
-
-    /// Read one page of the active project's notification history.
-    async fn list_notifications(
-        &self,
-        query: NotificationPageQuery,
-    ) -> ServiceResult<NotificationPage>;
-
-    /// Mark the caller's notifications among `ids` read and return them.
-    /// Unknown IDs are ignored; each notification keeps its first `read_at`.
-    async fn mark_notifications_read(
-        &self,
-        ids: &[NotificationId],
-    ) -> ServiceResult<Vec<Notification>>;
 }
 
 #[cfg(test)]

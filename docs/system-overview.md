@@ -61,7 +61,7 @@ Vertebrae is the interface and execution layer. It has three runnable components
 | GUI | Tauri desktop app | Visual task management and monitoring |
 | Daemon | `vtb-daemon` | Background worker for provider inference and Rhai JSON transformations |
 
-All three share the same service layer abstraction (`VertebraeServices`) built on trait-based interfaces backed by the Sacrum HTTP client.
+All three use the typed `GraphqlClient` in `crates/sacrum-client` for Sacrum operations.
 
 ---
 

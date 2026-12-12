@@ -16,17 +16,17 @@ use std::{
 use async_trait::async_trait;
 use serde_json::{Value, json};
 use tempfile::TempDir;
-use vertebrae_harness_claude::{
-    ClaudeLaunchMode, ClaudePermissionMode, ClaudeProviderConfig, ClaudeProviderPrelude,
-    ClaudeRuntime,
-};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlDecision, ControlRequestEnvelope, ControlResolution, ControlSink,
     EventId, EventSink, FileChange, FileChangeEvent, FileChangeKind, HarnessError,
     HarnessEventPayloadV1, HarnessEventV1, HarnessProjection, HarnessRuntime, ProviderResumeId,
     ProviderThreadRef, RequestConfig, ResolutionSource, RunId, RunRequest, SendTurnRequest,
     SessionId, SessionMode, StartSessionRequest, StreamId, ToolCallId, ToolStatus, TurnId,
     TurnInputProvenance, UpdateSemantics,
+};
+use vertebrae_harness_claude::{
+    ClaudeLaunchMode, ClaudePermissionMode, ClaudeProviderConfig, ClaudeProviderPrelude,
+    ClaudeRuntime,
 };
 
 /// These events differ because one surface owns a reusable session while the

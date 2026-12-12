@@ -2,8 +2,7 @@ use std::io::Write;
 
 use cucumber::{given, then, when};
 use tokio::time::{Duration, Instant, sleep};
-use vertebrae_core::{ExecutionService, HumanInputConfig, StepConfig, StepService};
-use vertebrae_sacrum_client::{SacrumExecutionService, SacrumStepService};
+use vertebrae_core::{HumanInputConfig, StepConfig};
 
 use crate::SmokeWorld;
 
@@ -42,7 +41,7 @@ fn at_path(world: &mut SmokeWorld, contents: &str) -> String {
 /// Read a step's config back from Sacrum through the client's GraphQL
 /// fragments, so the assertion covers the real schema round trip.
 async fn stored_human_input_config(world: &SmokeWorld, name: &str) -> HumanInputConfig {
-    let step = SacrumStepService::new(client(world))
+    let step = client(world)
         .get_step(crate::id(&step_id(world, name)))
         .await
         .expect("failed to read step from Sacrum")
@@ -249,7 +248,7 @@ async fn waiting_execution_carries_rendered_config(
     artifact: String,
 ) {
     let execution_id = world.resolve_vars("<step_execution_id>");
-    let execution = SacrumExecutionService::new(client(world))
+    let execution = client(world)
         .get_execution(crate::id(&execution_id))
         .await
         .expect("failed to read the waiting execution")

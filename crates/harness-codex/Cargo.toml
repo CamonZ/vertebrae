@@ -20,7 +20,8 @@ uuid = { version = "1", features = ["v4"] }
 tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt", "sync", "time"] }
 tokio-tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
 tungstenite = { version = "0.24", features = ["rustls-tls-native-roots"] }
-vertebrae-harness-core = { path = "../harness-core" }
+vertebrae-core = { path = "../core" }
+vertebrae-harness-runtime = { path = "../harness-runtime" }
 
 [dev-dependencies]
 hegeltest = "0.50.3"

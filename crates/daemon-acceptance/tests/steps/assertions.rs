@@ -1,6 +1,4 @@
 use cucumber::then;
-use vertebrae_core::artifact_service::ArtifactService;
-use vertebrae_sacrum_client::SacrumArtifactService;
 
 use crate::{DaemonWorld, PolledExecution};
 
@@ -18,7 +16,8 @@ pub(crate) async fn task_artifacts(world: &DaemonWorld) -> Vec<vertebrae_core::A
         .as_ref()
         .expect("graphql_client not configured")
         .clone();
-    SacrumArtifactService::new((*client).clone())
+    (*client)
+        .clone()
         .list_task_artifacts(crate::id(task_id))
         .await
         .expect("list task artifacts failed")

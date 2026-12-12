@@ -11,12 +11,13 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::Arc;
 use std::time::Duration;
+use vertebrae_sacrum_client::GraphqlClient;
 
 use futures::future::join_all;
 use ractor::{Actor, ActorProcessingErr, ActorRef, SupervisionEvent};
 use vertebrae_core::execution_service::UpdateExecutionStatusParams;
 use vertebrae_core::models::{AgentConfig, ExecutionStatus};
-use vertebrae_core::{ProviderId, StepHarness, VertebraeServices};
+use vertebrae_core::{ProviderId, StepHarness};
 
 use super::receipts::{Receipt, Receipts};
 use crate::actors::step_executor::{
@@ -59,7 +60,7 @@ pub struct ProjectConfig {
     /// The Sacrum project ID (UUID string).
     pub project_id: String,
     /// Per-project Sacrum-backed services (tasks, workflows, executions, steps).
-    pub services: Arc<VertebraeServices>,
+    pub services: Arc<GraphqlClient>,
     /// Project root directory (for running Claude Code CLI).
     pub project_root: PathBuf,
     /// Immutable daemon-startup discovery shared with every step executor.
@@ -75,7 +76,7 @@ impl std::fmt::Debug for ProjectConfig {
             .field("project_id", &self.project_id)
             .field("project_root", &self.project_root)
             .field("capabilities", &self.capabilities)
-            .field("services", &"<VertebraeServices>")
+            .field("services", &"<GraphqlClient>")
             .finish()
     }
 }
@@ -617,7 +618,7 @@ pub struct ProjectState {
     /// The project ID this actor manages.
     project_id: String,
     /// Per-project Sacrum-backed services.
-    services: Arc<VertebraeServices>,
+    services: Arc<GraphqlClient>,
     /// Project root directory (for running Claude Code CLI).
     project_root: PathBuf,
     /// Immutable daemon-startup discovery shared with every step executor.
@@ -1131,8 +1132,7 @@ impl ProjectSupervisor {
         }
 
         if let Err(e) =
-            update_status_by_wire_id(state.services.executions(), execution_id, running_params)
-                .await
+            update_status_by_wire_id(&state.services, execution_id, running_params).await
         {
             tracing::error!(
                 "[project:{}] Failed to update execution {} to running: {}",
@@ -1169,7 +1169,7 @@ impl ProjectSupervisor {
             project_root: state.project_root.clone(),
             worktree,
             capabilities: request_capabilities,
-            execution_service: state.services.executions_arc(),
+            execution_service: state.services.clone(),
             script_worker: Arc::clone(&state.script_worker),
             harness_startups: Arc::clone(&state.harness_startups),
             script_scope: ScriptScope {
@@ -1343,7 +1343,7 @@ impl ProjectSupervisor {
         params: UpdateExecutionStatusParams,
         state: &mut ProjectState,
     ) -> std::io::Result<()> {
-        match update_status_by_wire_id(state.services.executions(), id, params).await {
+        match update_status_by_wire_id(&state.services, id, params).await {
             Ok(()) => {
                 state.receipts.acknowledge(id)?;
             }
@@ -1384,7 +1384,7 @@ impl ProjectSupervisor {
             Some(Receipt::Started) if state.receipts.recovery.contains(id) => (),
             _ => return Ok(()),
         }
-        let remote = match execution_by_wire_id(state.services.executions(), id).await {
+        let remote = match execution_by_wire_id(&state.services, id).await {
             Ok(Some(remote))
                 if remote
                     .id
@@ -1421,7 +1421,7 @@ impl ProjectSupervisor {
 }
 
 async fn update_status_by_wire_id(
-    executions: &dyn vertebrae_core::ExecutionService,
+    executions: &GraphqlClient,
     id: &str,
     params: UpdateExecutionStatusParams,
 ) -> vertebrae_core::ServiceResult<()> {
@@ -1431,7 +1431,7 @@ async fn update_status_by_wire_id(
 }
 
 async fn execution_by_wire_id(
-    executions: &dyn vertebrae_core::ExecutionService,
+    executions: &GraphqlClient,
     id: &str,
 ) -> vertebrae_core::ServiceResult<Option<vertebrae_core::StepExecution>> {
     executions.get_execution(id.parse()?).await
@@ -1552,12 +1552,10 @@ mod tests {
         receipt_dir: PathBuf,
     ) -> ProjectConfig {
         use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
-        let services = Arc::new(vertebrae_sacrum_client::from_sacrum(Arc::new(
-            GraphqlClient::new(SacrumConfig::new(
-                server.uri(),
-                "token".into(),
-                vertebrae_core::fixture_id("execute-project"),
-            )),
+        let services = Arc::new(GraphqlClient::new(SacrumConfig::new(
+            server.uri(),
+            "token".into(),
+            vertebrae_core::fixture_id("execute-project"),
         )));
         let capabilities = Arc::new(DaemonCapabilities {
             harnesses: HashMap::new(),
@@ -2542,7 +2540,7 @@ done
 
     // ===== ProjectConfig tests =====
 
-    fn test_services() -> Arc<VertebraeServices> {
+    fn test_services() -> Arc<GraphqlClient> {
         use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 
         let config = SacrumConfig::new(
@@ -2551,7 +2549,7 @@ done
             "test-project".to_string(),
         );
         let client = Arc::new(GraphqlClient::new(config));
-        Arc::new(vertebrae_sacrum_client::from_sacrum(client))
+        client
     }
 
     #[test]
@@ -2586,7 +2584,7 @@ done
         };
         let debug = format!("{:?}", config);
         assert!(debug.contains("proj-123"));
-        assert!(debug.contains("VertebraeServices"));
+        assert!(debug.contains("GraphqlClient"));
         assert!(debug.contains("/home/user/project"));
     }
 

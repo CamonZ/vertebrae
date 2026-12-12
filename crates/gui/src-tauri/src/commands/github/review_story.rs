@@ -207,7 +207,6 @@ async fn ticket_context(state: &AppState, ticket_id: Option<&str>) -> Option<Tic
     let services = state.services.read().await;
     let task = services
         .as_ref()?
-        .tasks()
         .get_task_without_lookups(ticket_id.parse().ok()?)
         .await
         .ok()?;
@@ -286,7 +285,7 @@ async fn story_scores(
     let ticket = request.ticket_id.as_deref()?;
     let services = state.services.read().await;
     let document = vertebrae_worktree_changes::scores::Store {
-        artifacts: services.as_ref()?.artifacts(),
+        artifacts: services.as_deref()?,
         task: ticket,
     }
     .load()
@@ -392,7 +391,6 @@ pub async fn load_review_story(
         .as_ref()
         .ok_or_else(CommandError::no_project_selected)?;
     Ok(service
-        .artifacts()
         .find_artifact_by_logical_name(address(ticket_id, &pr))
         .await?
         .map(|artifact| artifact.body))
@@ -479,7 +477,6 @@ pub async fn save_review_story(
         .ok_or_else(CommandError::no_project_selected)?;
     require_active_ticket(service, client.project_id(), &ticket_id, "Review stories").await?;
     service
-        .artifacts()
         .put_artifact_by_logical_name(
             address(ticket_id, &pr),
             pr.filename(),
@@ -766,8 +763,7 @@ mod tests {
             .build()
             .unwrap();
         runtime.block_on(async {
-            let services = crate::mock::mock_services();
-            let artifacts = services.artifacts();
+            let artifacts = crate::mock::mock_services();
             let mut model: HashMap<(String, u32), (String, String)> = HashMap::new();
             let saves = tc.draw(gs::integers::<usize>().min_value(1).max_value(12));
             for n in 0..saves {

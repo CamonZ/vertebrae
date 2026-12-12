@@ -9,7 +9,8 @@
 
 use rhai::{Array, Dynamic, Map, Module};
 use vertebrae_core::models::{CodeRef, Level, Priority, Section, Task, TaskFilter};
-use vertebrae_core::{ServiceError, ServiceResult, TaskId, VertebraeServices};
+use vertebrae_core::{ServiceError, ServiceResult, TaskId};
+use vertebrae_sacrum_client::GraphqlClient;
 
 use super::{
     bool_argument, id_value, in_active_project, optional_id, optional_string, read, set_host_fn,
@@ -90,10 +91,7 @@ fn find(host: &HostContext, filter: Dynamic) -> Result<Dynamic, HostError> {
         {
             return Ok(None);
         }
-        let listed = services
-            .tasks()
-            .list_tasks_without_lookups(&query.filter)
-            .await?;
+        let listed = services.list_tasks_without_lookups(&query.filter).await?;
         // List rows carry no sections or refs; reread each match in full.
         let mut tasks = Vec::new();
         for summary in listed.iter().filter(|task| query.matches(task)) {
@@ -110,11 +108,11 @@ fn find(host: &HostContext, filter: Dynamic) -> Result<Dynamic, HostError> {
 
 /// Read a task, treating an absent task or one from another project as `None`.
 pub(super) async fn scoped_task(
-    services: &VertebraeServices,
+    services: &GraphqlClient,
     project: &str,
     id: TaskId,
 ) -> ServiceResult<Option<Task>> {
-    match services.tasks().get_task_without_lookups(id).await {
+    match services.get_task_without_lookups(id).await {
         Ok(task) if in_active_project(task.project_id, project) => Ok(Some(task)),
         Ok(_) | Err(ServiceError::TaskNotFound { .. }) => Ok(None),
         Err(error) => Err(error),

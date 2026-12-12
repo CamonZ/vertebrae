@@ -7,7 +7,7 @@ use tokio::{
     task::JoinHandle,
 };
 use tokio_tungstenite::{connect_async_with_config, tungstenite, tungstenite::Message};
-use vertebrae_harness_core::{ControlSink, HarnessError, ThreadId, TurnId};
+use vertebrae_core::session::{ControlSink, HarnessError, ThreadId, TurnId};
 
 use super::control::{RootTurnIdentity, control_request, respond_to_control_request};
 use super::subscription::OwnedThreads;

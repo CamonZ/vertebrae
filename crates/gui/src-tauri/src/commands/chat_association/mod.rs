@@ -247,22 +247,20 @@ async fn lookup_project_entity(
     reference: &str,
 ) -> Result<Option<AssociationEntity>, ()> {
     let project_id = config.project_id.clone();
-    let services = vertebrae_sacrum_client::from_sacrum(std::sync::Arc::new(
-        vertebrae_sacrum_client::GraphqlClient::new(config),
-    ));
+    let services = std::sync::Arc::new(vertebrae_sacrum_client::GraphqlClient::new(config));
     // Sacrum accepts only 1-8 hex characters in resolveShortId. Full UUIDs
     // use the direct read, then verify ownership before exposing any metadata.
     let id = if let Ok(id) = reference.parse() {
         id
     } else {
-        match services.tasks().resolve_short_id(&reference[..8]).await {
+        match services.resolve_task_id(&reference[..8]).await {
             Ok(id) => id,
             Err(vertebrae_core::ServiceError::TaskNotFound { .. }) => return Ok(None),
             Err(_) => return Err(()),
         }
     };
 
-    let task = match services.tasks().get_task_summary(id).await {
+    let task = match services.get_task_summary(id).await {
         Ok(task) => task,
         Err(vertebrae_core::ServiceError::TaskNotFound { .. }) => return Ok(None),
         Err(_) => return Err(()),

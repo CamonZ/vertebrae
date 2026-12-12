@@ -5,8 +5,9 @@
 
 use clap::Args;
 use serde::Serialize;
+use vertebrae_core::ServiceError;
 use vertebrae_core::{Section, SectionType};
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// List all sections for a task
 #[derive(Debug, Args)]
@@ -206,16 +207,12 @@ impl SectionsCommand {
         clippy::wildcard_enum_match_arm,
         reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
     )]
-    pub async fn execute(
-        &self,
-        services: &VertebraeServices,
-    ) -> Result<SectionsResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<SectionsResult, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
 
         // Fetch task using service
         let task = services
-            .tasks()
             .get_task(crate::commands::id(&id)?)
             .await
             .map_err(|_e| ServiceError::task_not_found(&self.id))?;

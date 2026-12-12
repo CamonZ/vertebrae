@@ -64,7 +64,7 @@ impl TypeSafeClient {
     pub(crate) async fn system_one_correlated(
         &self,
         request: SystemOneRequest,
-        run_id: Option<&vertebrae_harness_core::RunId>,
+        run_id: Option<&vertebrae_core::session::RunId>,
     ) -> Result<SystemOneResponse, TypeSafeError> {
         let started = std::time::Instant::now();
         let result = self.system_one_inner(request, run_id).await;
@@ -85,7 +85,7 @@ impl TypeSafeClient {
     async fn system_one_inner(
         &self,
         request: SystemOneRequest,
-        run_id: Option<&vertebrae_harness_core::RunId>,
+        run_id: Option<&vertebrae_core::session::RunId>,
     ) -> Result<SystemOneResponse, TypeSafeError> {
         request.validate()?;
         let body = serde_json::to_vec(&request).map_err(TypeSafeError::RequestSerialization)?;
@@ -115,7 +115,7 @@ impl TypeSafeClient {
     async fn send_once(
         &self,
         body: &[u8],
-        run_id: Option<&vertebrae_harness_core::RunId>,
+        run_id: Option<&vertebrae_core::session::RunId>,
     ) -> Result<SystemOneResponse, TypeSafeError> {
         let started = std::time::Instant::now();
         let destination = reqwest::Url::parse(&self.endpoint)

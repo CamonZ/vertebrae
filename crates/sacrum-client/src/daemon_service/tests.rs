@@ -26,12 +26,12 @@ impl Match for VariablesExactly {
     }
 }
 
-fn service(server: &MockServer) -> SacrumDaemonService {
-    SacrumDaemonService::new(GraphqlClient::new(SacrumConfig::new(
+fn service(server: &MockServer) -> GraphqlClient {
+    GraphqlClient::new(SacrumConfig::new(
         server.uri(),
         "test-account-token".into(),
         "irrelevant-project-id".into(),
-    )))
+    ))
 }
 
 fn daemon_json(status: &str, name: Option<&str>) -> Value {
@@ -627,9 +627,7 @@ async fn connect_failures_are_unavailable_not_ambiguous() {
         "test-account-token".into(),
         "irrelevant".into(),
     ));
-    let result = SacrumDaemonService::new(unreachable)
-        .create_daemon(None)
-        .await;
+    let result = unreachable.create_daemon(None).await;
     assert!(
         matches!(result, Err(DaemonServiceError::Unavailable(_))),
         "a request that never connected must be retryable, got: {result:?}"

@@ -9,7 +9,7 @@ use vertebrae_cli::commands::*;
 use vertebrae_core::SectionType;
 
 /// Helper to create a task with a specific ID for testing
-async fn create_task(services: &vertebrae_core::VertebraeServices, title: &str) -> String {
+async fn create_task(services: &vertebrae_sacrum_client::GraphqlClient, title: &str) -> String {
     let cmd = AddCommand {
         title: title.to_string(),
         level: None,
@@ -26,7 +26,7 @@ async fn create_task(services: &vertebrae_core::VertebraeServices, title: &str) 
 
 /// Helper to add a section to a task
 async fn add_section(
-    services: &vertebrae_core::VertebraeServices,
+    services: &vertebrae_sacrum_client::GraphqlClient,
     task_id: &str,
     section_type: SectionType,
     content: &str,
@@ -85,7 +85,7 @@ async fn test_update_edit_section_valid_step() {
     cmd.execute(&services).await.unwrap();
 
     // Verify the section was edited
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     let steps: Vec<_> = task
         .sections
         .iter()
@@ -127,7 +127,7 @@ async fn test_update_edit_section_second_ordinal() {
     cmd.execute(&services).await.unwrap();
 
     // Verify correct step was edited
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     let steps: Vec<_> = task
         .sections
         .iter()
@@ -172,7 +172,7 @@ async fn test_update_edit_constraint_section() {
 
     cmd.execute(&services).await.unwrap();
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     let constraints: Vec<_> = task
         .sections
         .iter()
@@ -334,7 +334,7 @@ async fn test_update_remove_section_valid_step() {
     cmd.execute(&services).await.unwrap();
 
     // Verify only second step remains
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     let steps: Vec<_> = task
         .sections
         .iter()
@@ -371,7 +371,7 @@ async fn test_update_remove_section_second_ordinal() {
     cmd.execute(&services).await.unwrap();
 
     // Verify correct step was removed
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     let steps: Vec<_> = task
         .sections
         .iter()
@@ -412,7 +412,7 @@ async fn test_update_remove_constraint_section() {
 
     cmd.execute(&services).await.unwrap();
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     let constraints: Vec<_> = task
         .sections
         .iter()
@@ -447,7 +447,7 @@ async fn test_update_remove_section_invalid_ordinal() {
     assert!(result.is_err());
 
     // Verify the step at ordinal 0 still exists (999 never existed)
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     let steps: Vec<_> = task
         .sections
         .iter()
@@ -593,7 +593,7 @@ async fn test_update_no_changes_specified() {
     let task_id = create_task(&services, "No changes").await;
 
     // Get original state
-    let original = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let original = services.get_task(tid(&task_id)).await.unwrap();
 
     // Update with no changes
     let cmd = UpdateCommand {
@@ -613,7 +613,7 @@ async fn test_update_no_changes_specified() {
     assert_eq!(result, task_id);
 
     // Verify task is unchanged
-    let after = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let after = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(original.title, after.title);
     assert_eq!(original.description, after.description);
     assert_eq!(original.priority, after.priority);
@@ -639,7 +639,7 @@ async fn test_update_title_and_description() {
 
     cmd.execute(&services).await.unwrap();
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.title, "New title");
     assert_eq!(task.description, Some("New description".to_string()));
 }
@@ -663,7 +663,7 @@ async fn test_update_clear_description() {
     let task_id = cmd.execute(&services).await.unwrap();
 
     // Verify original description
-    let task_before = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task_before = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(
         task_before.description,
         Some("Original description".to_string())
@@ -686,7 +686,7 @@ async fn test_update_clear_description() {
     update.execute(&services).await.unwrap();
 
     // Verify description was updated
-    let task_after = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task_after = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(
         task_after.description,
         Some("Updated description".to_string())
@@ -727,7 +727,7 @@ async fn test_update_tags_combined() {
 
     update.execute(&services).await.unwrap();
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     // Note: mock implementation just clones tags, so we verify the update was called
     assert!(!task.tags.is_empty());
 }
@@ -752,7 +752,7 @@ async fn test_update_title_and_priority_and_tags() {
 
     cmd.execute(&services).await.unwrap();
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.title, "Updated title");
     assert_eq!(task.priority, Some(vertebrae_core::Priority::Critical));
 }
@@ -791,7 +791,7 @@ async fn test_update_edit_and_field_change() {
 
     cmd.execute(&services).await.unwrap();
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.title, "Updated title");
     let steps: Vec<_> = task
         .sections
@@ -844,7 +844,7 @@ async fn test_update_case_insensitive_id() {
     let result = cmd.execute(&services).await.unwrap();
     assert_eq!(result, task_id);
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.title, "Changed");
 }
 
@@ -879,7 +879,7 @@ async fn test_update_all_fields_at_once() {
 
     cmd.execute(&services).await.unwrap();
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.title, "Complete new title");
     assert_eq!(
         task.description,
@@ -919,7 +919,7 @@ async fn test_update_set_worktree() {
 
     cmd.execute(&services).await.unwrap();
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(
         task.worktree.as_deref(),
         Some("/home/user/projects/my-worktree")
@@ -946,7 +946,7 @@ async fn test_update_clear_worktree() {
     };
     set_cmd.execute(&services).await.unwrap();
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert_eq!(task.worktree.as_deref(), Some("/some/path"));
 
     // Clear it with empty string
@@ -964,6 +964,6 @@ async fn test_update_clear_worktree() {
     };
     clear_cmd.execute(&services).await.unwrap();
 
-    let task = services.tasks().get_task(tid(&task_id)).await.unwrap();
+    let task = services.get_task(tid(&task_id)).await.unwrap();
     assert!(task.worktree.is_none());
 }

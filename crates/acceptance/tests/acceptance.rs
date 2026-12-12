@@ -103,7 +103,7 @@ impl SmokeWorld {
             .as_ref()
             .expect("configured Sacrum client")
             .clone();
-        let bootstrap = vertebrae_sacrum_client::SacrumDaemonService::new(client)
+        let bootstrap = client
             .create_daemon(Some(&format!("acceptance-{daemon_id}")))
             .await
             .expect("create daemon enrollment");
@@ -200,9 +200,7 @@ impl SmokeWorld {
         if let Some(daemon_id) = self.daemon_id.take()
             && let Some(client) = &self.graphql_client
         {
-            let _ = vertebrae_sacrum_client::SacrumDaemonService::new(client.clone())
-                .unregister_daemon(&daemon_id)
-                .await;
+            let _ = client.clone().unregister_daemon(&daemon_id).await;
         }
         if let Some(home) = self.daemon_home.take() {
             let _ = std::fs::remove_dir_all(home);
@@ -391,39 +389,23 @@ async fn main() {
                     world.stop_daemon().await;
                     // Cleanup created artifacts before their attached tasks/projects.
                     if let Some(client) = &world.graphql_client {
-                        let artifact_service =
-                            vertebrae_sacrum_client::SacrumArtifactService::new(client.clone());
+                        let artifact_service = client.clone();
                         for artifact_id in world.created_artifact_ids.iter().rev() {
-                            let _ =
-                                vertebrae_core::artifact_service::ArtifactService::delete_artifact(
-                                    &artifact_service,
-                                    crate::id(artifact_id),
-                                )
+                            let _ = artifact_service
+                                .delete_artifact(crate::id(artifact_id))
                                 .await;
                         }
                     }
 
                     // Cleanup created tasks in reverse order
                     if let Some(client) = &world.graphql_client {
-                        let task_service =
-                            vertebrae_sacrum_client::SacrumTaskService::new(client.clone());
+                        let task_service = client.clone();
                         for task_id in world.created_task_ids.iter().rev() {
-                            let _ = vertebrae_core::service::TaskService::delete_task(
-                                &task_service,
-                                crate::id(task_id),
-                                true,
-                            )
-                            .await;
+                            let _ = task_service.delete_task(crate::id(task_id), true).await;
                         }
-                        let wf_service =
-                            vertebrae_sacrum_client::SacrumWorkflowService::new(client.clone());
+                        let wf_service = client.clone();
                         for wf_id in world.created_workflow_ids.iter().rev() {
-                            let _ =
-                                vertebrae_core::workflow_service::WorkflowService::delete_workflow(
-                                    &wf_service,
-                                    crate::id(wf_id),
-                                )
-                                .await;
+                            let _ = wf_service.delete_workflow(crate::id(wf_id)).await;
                         }
                         const DELETE_PROJECT: &str = r#"
                             mutation DeleteAcceptanceProject($id: Uuid4!) {

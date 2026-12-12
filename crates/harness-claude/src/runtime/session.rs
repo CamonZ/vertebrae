@@ -5,12 +5,12 @@ use tokio::{
     process::{Child, ChildStdin},
     sync::{mpsc, oneshot, watch},
 };
-use vertebrae_harness_core::{
-    CompletionStatus, ControlSink, EventCorrelation, EventSequencer, EventSink, HarnessError,
-    HarnessEventPayloadV1, ResolutionSource, SequencedEventSink, SessionCloseOutcome,
-    SessionCloseStatus, StreamId, ThreadKind, TurnId, TurnInput, TurnInputProvenance, TurnOutcome,
-    TurnSettings, TurnStarted,
+use vertebrae_core::session::{
+    CompletionStatus, ControlSink, EventCorrelation, EventSink, HarnessError,
+    HarnessEventPayloadV1, ResolutionSource, SessionCloseOutcome, SessionCloseStatus, StreamId,
+    ThreadKind, TurnId, TurnInput, TurnInputProvenance, TurnOutcome, TurnSettings, TurnStarted,
 };
+use vertebrae_harness_runtime::{EventSequencer, SequencedEventSink};
 
 use crate::{ClaudeDecodeContext, ClaudeRootLocatorResolver, ClaudeStreamDecoder};
 
@@ -333,7 +333,7 @@ pub(super) async fn run_persistent_process_v2(
                         }
                     }
                     Err(error) => {
-                        let resolution = vertebrae_harness_core::ControlResolution {
+                        let resolution = vertebrae_core::session::ControlResolution {
                             request_id: pending_control.request.request_id.clone(),
                             source: ResolutionSource::Fallback,
                             decision: None,
@@ -771,7 +771,7 @@ pub(super) async fn run_persistent_process_v2(
             result_text: None,
             structured_output: None,
             usage: None,
-            metrics: vertebrae_harness_core::OutcomeMetrics::default(),
+            metrics: vertebrae_core::session::OutcomeMetrics::default(),
             error: (stop_source != ResolutionSource::Cancelled).then_some(error),
         };
         let context = decoder.context().clone();
@@ -892,7 +892,7 @@ fn event_sink_message(error: &HarnessError) -> String {
 )]
 pub(super) async fn begin_persistent_turn(
     stdin: &mut ChildStdin,
-    request: vertebrae_harness_core::SendTurnRequest,
+    request: vertebrae_core::session::SendTurnRequest,
     outcome_tx: watch::Sender<OutcomeState<TurnOutcome>>,
     response: oneshot::Sender<Result<(), String>>,
     decoder: &mut ClaudeStreamDecoder,
@@ -1021,7 +1021,7 @@ async fn accept_steering(
             outcome_tx: watch::channel(OutcomeState::Pending).0,
         });
     }
-    correlation.item_id = Some(vertebrae_harness_core::ItemId::new(format!(
+    correlation.item_id = Some(vertebrae_core::session::ItemId::new(format!(
         "steer:{}",
         steer.id
     )));

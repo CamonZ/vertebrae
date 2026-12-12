@@ -2,7 +2,8 @@
 
 use super::types::{StepDisplayInfo, WorkflowDetail};
 use clap::Args;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Show details of a specific workflow
 #[derive(Debug, Args)]
@@ -17,34 +18,27 @@ impl WorkflowShowCommand {
     ///
     /// Fetches the workflow with the given ID and returns detailed information.
     ///
-    /// # Arguments
-    ///
-    /// * `services` - Reference to the services container
-    ///
     /// # Errors
     ///
     /// Returns `ServiceError::NotFound` if the workflow doesn't exist.
     /// Returns `ServiceError` if service operations fail.
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         let detail = self.execute_detail(services).await?;
         Ok(detail.to_string())
     }
 
     pub async fn execute_detail(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<WorkflowDetail, ServiceError> {
         let requested = crate::commands::id(&self.id)?;
-        let workflow = services.workflows().get_workflow(requested).await?;
+        let workflow = services.get_workflow(requested).await?;
 
         let workflow_id = workflow.id.unwrap_or(requested);
 
         // Get steps from first-class Step entities
         let steps = if let Some(workflow_id) = workflow.id {
-            let first_class_steps = services
-                .steps()
-                .list_steps_for_workflow(workflow_id)
-                .await?;
+            let first_class_steps = services.list_steps_for_workflow(workflow_id).await?;
             first_class_steps
                 .into_iter()
                 .map(|s| StepDisplayInfo {

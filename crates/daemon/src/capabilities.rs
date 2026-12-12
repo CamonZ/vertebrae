@@ -365,11 +365,11 @@ mod tests {
     use crate::helpers::{ProviderBinaries, ProviderDiscoveryDiagnostics};
     use async_trait::async_trait;
     use serde_json::json;
-    use vertebrae_harness::{HarnessRuntimeFactory, HarnessRuntimeOptions};
-    use vertebrae_harness_core::{
+    use vertebrae_core::session::{
         CompletionStatus, EventSink, HarnessError, HarnessEventV1, RunId, StreamId,
         StructuredInferenceRequest,
     };
+    use vertebrae_harness::{HarnessRuntimeFactory, HarnessRuntimeOptions};
     use wiremock::{Mock, MockServer, ResponseTemplate, matchers};
 
     struct DiscardEvents;

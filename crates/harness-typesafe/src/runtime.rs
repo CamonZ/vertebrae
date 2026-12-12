@@ -2,13 +2,14 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::watch;
-use vertebrae_harness_core::{
-    CompletionStatus, EventCorrelation, EventSequencer, EventSink, HarnessCapabilities,
-    HarnessError, HarnessEventDraftV1, HarnessEventPayloadV1, HarnessRuntime, ModelCapability,
-    OutcomeMetrics, QuestionCapabilities, RunHandle, RunId, RunOutcome, RunRequest,
-    SequencedEventSink, SessionHandle, StartSessionRequest, StructuredInferenceRequest, ThreadId,
-    TokenUsage, TurnInput, TurnInputProvenance, TurnUsage, UpdateSemantics, UsageEvent,
+use vertebrae_core::session::{
+    CompletionStatus, EventCorrelation, EventSink, HarnessCapabilities, HarnessError,
+    HarnessEventDraftV1, HarnessEventPayloadV1, HarnessRuntime, ModelCapability, OutcomeMetrics,
+    QuestionCapabilities, RunHandle, RunId, RunOutcome, RunRequest, SessionHandle,
+    StartSessionRequest, StructuredInferenceRequest, ThreadId, TokenUsage, TurnInput,
+    TurnInputProvenance, TurnUsage, UpdateSemantics, UsageEvent,
 };
+use vertebrae_harness_runtime::{EventSequencer, SequencedEventSink};
 
 use crate::{
     DEFAULT_MODEL, SystemOneRequest, SystemOneResponse, TypeSafeClient, TypeSafeClientConfig,
@@ -127,7 +128,7 @@ impl HarnessRuntime for TypeSafeRuntime {
         &self,
         _request: StartSessionRequest,
         _event_sink: Arc<dyn EventSink>,
-        _control_sink: Arc<dyn vertebrae_harness_core::ControlSink>,
+        _control_sink: Arc<dyn vertebrae_core::session::ControlSink>,
     ) -> Result<Arc<dyn SessionHandle>, HarnessError> {
         Err(HarnessError::Unsupported(
             "TypeSafe only supports one-shot judgment runs; persistent sessions are unsupported"
@@ -139,7 +140,7 @@ impl HarnessRuntime for TypeSafeRuntime {
         &self,
         _request: RunRequest,
         _event_sink: Arc<dyn EventSink>,
-        _control_sink: Arc<dyn vertebrae_harness_core::ControlSink>,
+        _control_sink: Arc<dyn vertebrae_core::session::ControlSink>,
     ) -> Result<Arc<dyn RunHandle>, HarnessError> {
         Err(HarnessError::Unsupported(
             "TypeSafe requires the structured inference request API".into(),
@@ -186,7 +187,7 @@ impl TypeSafeRuntime {
     fn start_judgment(
         &self,
         run_id: RunId,
-        stream_id: vertebrae_harness_core::StreamId,
+        stream_id: vertebrae_core::session::StreamId,
         prompt: String,
         judgment: SystemOneRequest,
         event_sink: Arc<dyn EventSink>,
@@ -382,7 +383,7 @@ fn type_safe_error_message(error: &TypeSafeError) -> String {
 
 async fn emit_event(
     sink: &SequencedEventSink,
-    stream_id: vertebrae_harness_core::StreamId,
+    stream_id: vertebrae_core::session::StreamId,
     correlation: EventCorrelation,
     payload: HarnessEventPayloadV1,
 ) -> Result<(), HarnessError> {

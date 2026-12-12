@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::{mpsc, oneshot, watch};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     HarnessCapabilities, HarnessError, HarnessRuntime, ModelCapability, PermissionModeCapability,
     ProviderResumeId, QuestionCapabilities, RunHandle, RunRequest, SendTurnRequest,
     SessionCloseOutcome, SessionHandle, SessionId, SessionMode, SpeedTier, StartSessionRequest,
@@ -165,8 +165,8 @@ impl HarnessRuntime for ClaudeRuntime {
     async fn start_session(
         &self,
         request: StartSessionRequest,
-        event_sink: Arc<dyn vertebrae_harness_core::EventSink>,
-        control_sink: Arc<dyn vertebrae_harness_core::ControlSink>,
+        event_sink: Arc<dyn vertebrae_core::session::EventSink>,
+        control_sink: Arc<dyn vertebrae_core::session::ControlSink>,
     ) -> Result<Arc<dyn SessionHandle>, HarnessError> {
         // A new or forked conversation gets an engine-chosen id so callers
         // know the provider id before Claude emits system/init on the first
@@ -210,7 +210,7 @@ impl HarnessRuntime for ClaudeRuntime {
             session_id: resume_id
                 .as_ref()
                 .map(|resume_id| SessionId::new(resume_id.as_str())),
-            root_thread_id: vertebrae_harness_core::ThreadId::new(request.session_id.as_str()),
+            root_thread_id: vertebrae_core::session::ThreadId::new(request.session_id.as_str()),
             root_stream_id: request.stream_id,
             turn_id: None,
             run_id: None,
@@ -223,7 +223,7 @@ impl HarnessRuntime for ClaudeRuntime {
             acknowledgement: self.config.acknowledgement_timeout,
         };
         let root_locator_resolver = self.config.root_locator_resolver.clone();
-        let initial_settings = vertebrae_harness_core::TurnSettings {
+        let initial_settings = vertebrae_core::session::TurnSettings {
             model: request.config.model.clone(),
             reasoning_effort: request.config.reasoning_effort.clone(),
             speed_tier: request.config.speed_tier,
@@ -262,8 +262,8 @@ impl HarnessRuntime for ClaudeRuntime {
     async fn run_once(
         &self,
         request: RunRequest,
-        event_sink: Arc<dyn vertebrae_harness_core::EventSink>,
-        control_sink: Arc<dyn vertebrae_harness_core::ControlSink>,
+        event_sink: Arc<dyn vertebrae_core::session::EventSink>,
+        control_sink: Arc<dyn vertebrae_core::session::ControlSink>,
     ) -> Result<Arc<dyn RunHandle>, HarnessError> {
         let spec = self.config.command_spec(
             ClaudeLaunchMode::OneShot {

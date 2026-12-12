@@ -6,7 +6,8 @@ use std::{collections::HashMap, fmt, path::PathBuf, sync::Mutex};
 use tauri::{ipc::Channel, AppHandle, Manager};
 use tokio_util::sync::CancellationToken;
 use vertebrae_code_scoring::{scorer::Client, wire::Priority, Scores, Signal};
-use vertebrae_core::VertebraeServices;
+use vertebrae_sacrum_client::GraphqlClient;
+
 use vertebrae_worktree_changes::{
     comparison::{ComparisonSnapshot, WorktreeChange},
     scores::{self, PullRequest, Run, RunError, Scored, Store, UnitScore},
@@ -133,7 +134,7 @@ impl fmt::Display for ScoreStop {
 async fn resolve_target(
     state: &AppState,
     target: &ScoreTarget,
-) -> Result<(String, VertebraeServices), String> {
+) -> Result<(String, std::sync::Arc<GraphqlClient>), String> {
     let services = {
         let guard = state.services.read().await;
         guard.clone().ok_or("No project selected")?
@@ -228,11 +229,11 @@ async fn run_scoring_job(
     run: Run,
     scorer: Client,
     results: Channel<ComparisonScore>,
-    store_target: Option<(String, VertebraeServices)>,
+    store_target: Option<(String, std::sync::Arc<GraphqlClient>)>,
     token: CancellationToken,
 ) {
     let store = store_target.as_ref().map(|(task, services)| Store {
-        artifacts: services.artifacts(),
+        artifacts: services.as_ref(),
         task,
     });
 

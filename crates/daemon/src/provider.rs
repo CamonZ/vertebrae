@@ -6,9 +6,9 @@
 //! configuration or startup-resolution errors to the workflow.
 
 use vertebrae_core::models::AgentConfig;
+use vertebrae_core::session::HarnessError;
 use vertebrae_core::{ProviderId, StepHarness};
 use vertebrae_harness::ResolvedProvider;
-use vertebrae_harness_core::HarnessError;
 
 use crate::actors::step_executor::StepExecutorConfig;
 use crate::capabilities::DaemonCapabilities;

@@ -1,11 +1,12 @@
 //! Undepend command for removing task dependencies
 //!
 //! Implements the `vtb undepend` command to remove dependency relationships between tasks.
-//! Uses the TaskService layer to ensure MutationCallback fires properly for GUI cache invalidation.
+//! Uses the GraphqlClient layer to ensure MutationCallback fires properly for GUI cache invalidation.
 
 use clap::Args;
 use serde::Serialize;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Remove a dependency relationship between tasks
 #[derive(Debug, Args)]
@@ -54,10 +55,6 @@ impl UndependCommand {
     /// Removes a dependency relationship where the task identified by `id`
     /// depends on (is blocked by) the task identified by `blocker_id`.
     ///
-    /// # Arguments
-    ///
-    /// * `services` - Reference to the services container
-    ///
     /// # Errors
     ///
     /// Returns `ServiceError` if:
@@ -65,10 +62,7 @@ impl UndependCommand {
     /// - Service operations fail
     ///
     /// Note: Non-existent dependency is handled gracefully with a warning.
-    pub async fn execute(
-        &self,
-        services: &VertebraeServices,
-    ) -> Result<UndependResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<UndependResult, ServiceError> {
         // Normalize IDs to lowercase for case-insensitive lookup
         let task_id = self.id.to_lowercase();
         let blocker_id = self.blocker_id.to_lowercase();
@@ -78,7 +72,6 @@ impl UndependCommand {
 
         // Fetch the task - validates it exists and gives us dependency_ids
         let task = services
-            .tasks()
             .get_task(task_key)
             .await
             .map_err(|_| ServiceError::task_not_found(&self.id))?;
@@ -88,10 +81,7 @@ impl UndependCommand {
 
         if existed {
             // Remove the dependency using the service layer (fires mutation callback)
-            services
-                .tasks()
-                .remove_dependency(task_key, blocker_key)
-                .await?;
+            services.remove_dependency(task_key, blocker_key).await?;
         }
 
         Ok(UndependResult {

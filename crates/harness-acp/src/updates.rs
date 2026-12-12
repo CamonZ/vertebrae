@@ -2,7 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use serde::Deserialize;
 use serde_json::{Value, json};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlDecision, ControlPresentation, ControlRequest, ControlRequestEnvelope,
     ControlRequestId, ControlResolution, EventCorrelation, HarnessEventPayloadV1 as Event, ItemId,
     QuestionOption, SessionUsage, TextEvent, ToolCallEvent, ToolCallId, ToolOutputEvent,
@@ -136,7 +136,7 @@ pub(crate) fn session_title(value: &Value) -> Option<Event> {
         return None;
     }
 
-    Some(Event::SessionTitle(vertebrae_harness_core::SessionTitle {
+    Some(Event::SessionTitle(vertebrae_core::session::SessionTitle {
         title: title.to_owned(),
     }))
 }
@@ -380,9 +380,9 @@ pub(crate) fn permission(
         // The approval card and the tool activity have separate identities.
         presentation: Some(ControlPresentation {
             question_presentation: Some(if fixed_choice {
-                vertebrae_harness_core::QuestionPresentation::FixedChoice
+                vertebrae_core::session::QuestionPresentation::FixedChoice
             } else {
-                vertebrae_harness_core::QuestionPresentation::Approval
+                vertebrae_core::session::QuestionPresentation::Approval
             }),
             ..Default::default()
         }),

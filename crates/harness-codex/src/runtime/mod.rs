@@ -18,10 +18,10 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 use tokio::sync::watch;
-use vertebrae_harness_core::{HarnessEventPayloadV1, ProviderResumeId, UpdateSemantics};
+use vertebrae_core::session::{HarnessEventPayloadV1, ProviderResumeId, UpdateSemantics};
 
 use crate::CodexProviderConfig;
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     ApprovalCategory, CompletionStatus, ControlSink, EventSink, HarnessCapabilities, HarnessError,
     HarnessRuntime, OutcomeMetrics, QuestionCapabilities, RunHandle, RunOutcome, RunRequest,
     SessionCloseStatus, SessionHandle, SessionMode, StartSessionRequest, TurnId,
@@ -137,7 +137,7 @@ impl HarnessRuntime for CodexRuntime {
             } else {
                 task_state
                     .execute_turn(
-                        vertebrae_harness_core::SendTurnRequest {
+                        vertebrae_core::session::SendTurnRequest {
                             turn_id: TurnId::new(turn_key.clone()),
                             content: request.prompt,
                             output_schema: task_state.default_output_schema.clone(),

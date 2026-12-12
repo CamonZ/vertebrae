@@ -8,7 +8,8 @@
 use clap::Args;
 use serde::Serialize;
 use std::io::{self, Write};
-use vertebrae_core::{ServiceError, TaskId, VertebraeServices};
+use vertebrae_core::{ServiceError, TaskId};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Delete a task with optional cascade behavior.
 #[derive(Debug, Args)]
@@ -64,13 +65,13 @@ impl DeleteCommand {
     /// without mutating the task.
     pub async fn execute_result(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
     ) -> Result<DeleteResult, ServiceError> {
         // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
         let task_id = crate::commands::id(&id)?;
 
-        let task = services.tasks().get_task(task_id).await?;
+        let task = services.get_task(task_id).await?;
         let task_title = &task.title;
         let children_ids: Vec<TaskId> = task.children.iter().map(|child| child.id).collect();
         let children_count = children_ids.len();
@@ -122,7 +123,7 @@ impl DeleteCommand {
         };
 
         // Perform the deletion via service
-        services.tasks().delete_task(task_id, cascade).await?;
+        services.delete_task(task_id, cascade).await?;
 
         Ok(DeleteResult {
             task_id: id,
@@ -132,7 +133,7 @@ impl DeleteCommand {
         })
     }
 
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<String, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
         let result = self.execute_result(services).await?;
 
         if !result.deleted {
@@ -152,13 +153,13 @@ impl DeleteCommand {
     /// Count descendants from an already-known child list.
     async fn count_descendants_from_children(
         &self,
-        services: &VertebraeServices,
+        services: &GraphqlClient,
         children_ids: &[TaskId],
     ) -> Result<usize, ServiceError> {
         let mut count = children_ids.len();
 
         for child_id in children_ids {
-            let grandchildren_ids = services.tasks().get_children(*child_id).await?;
+            let grandchildren_ids = services.get_children(*child_id).await?;
             count += Box::pin(self.count_descendants_from_children(services, &grandchildren_ids))
                 .await?;
         }

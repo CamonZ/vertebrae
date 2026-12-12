@@ -181,7 +181,7 @@ fn upsert(
         // more than one subject (`ambiguous_attachment`, so `invalid`) and
         // rolls the whole update back.
         Some(artifact) => host.call(|services, _| {
-            services.artifacts().update_artifact(
+            services.update_artifact(
                 artifact.id,
                 UpdateArtifactInput::new()
                     .with_filename(filename)
@@ -190,7 +190,7 @@ fn upsert(
             )
         })?,
         None => host.call(|services, _| {
-            services.artifacts().create_artifact(
+            services.create_artifact(
                 CreateArtifactInput::new(filename, body)
                     .with_subject(address.subject_type, address.subject_id)
                     .with_logical_name(address.logical_name)
@@ -221,7 +221,7 @@ fn delete(host: &HostContext, subject: Dynamic, name: Dynamic) -> Result<Dynamic
             ),
         ));
     };
-    host.call(|services, _| services.artifacts().delete_artifact(artifact.id))?;
+    host.call(|services, _| services.delete_artifact(artifact.id))?;
     Ok(Dynamic::UNIT)
 }
 
@@ -251,7 +251,7 @@ fn provenance(
         None => {
             let execution_id = host.execution_id();
             let task_run_id = read(host, |services, _| async move {
-                let execution = services.executions().get_execution(execution_id).await?;
+                let execution = services.get_execution(execution_id).await?;
                 Ok(execution.and_then(|execution| execution.task_run_id))
             })?;
             *host.task_run_id().get_or_init(|| task_run_id)

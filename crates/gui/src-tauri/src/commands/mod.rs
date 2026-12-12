@@ -22,13 +22,13 @@ use tauri::State;
 use tokio::sync::RwLock;
 use vertebrae_core::{
     Section, SessionLog, Step, StepExecution, StopRunTarget, Task, TaskRun, TaskRunHistoryCursor,
-    TaskRunHistoryPage, TaskRunTrace, VertebraeServices, Workflow,
+    TaskRunHistoryPage, TaskRunTrace, Workflow,
 };
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Application state holding the services
 pub struct AppState {
-    /// Unified services container (None until a project is selected)
-    pub services: RwLock<Option<VertebraeServices>>,
+    pub services: RwLock<Option<std::sync::Arc<GraphqlClient>>>,
     /// Raw Sacrum GraphQL client used for queries that bypass the service
     /// trait abstractions (e.g. `pipeline_summary`, which is GUI-specific).
     pub sacrum_client: RwLock<Option<std::sync::Arc<vertebrae_sacrum_client::GraphqlClient>>>,
@@ -40,7 +40,7 @@ impl AppState {
     async fn read_services(
         &self,
         scope: Option<&crate::events::ProjectScope>,
-    ) -> Result<VertebraeServices, CommandError> {
+    ) -> Result<std::sync::Arc<GraphqlClient>, CommandError> {
         if let Some(scope) = scope {
             // Project selection replaces both handles under these locks in this order.
             let services = self.services.read().await;
@@ -51,7 +51,7 @@ impl AppState {
                     .clone()
                     .ok_or_else(CommandError::no_project_selected);
             }
-            return Ok(vertebrae_sacrum_client::from_sacrum(client));
+            return Ok(client);
         }
         self.services
             .read()
@@ -222,7 +222,7 @@ pub(crate) mod test_support {
 
         tauri::test::mock_builder()
             .manage(AppState {
-                services: RwLock::new(Some(services)),
+                services: RwLock::new(Some(std::sync::Arc::new(services))),
                 sacrum_client: RwLock::new(Some(std::sync::Arc::new(test_client()))),
                 project_config,
             })
@@ -262,26 +262,25 @@ pub(crate) mod test_support {
         app: &tauri::App<tauri::test::MockRuntime>,
     ) -> String {
         let app_state = app.state::<AppState>();
-        let (tasks, workflows) = {
-            let services_guard = app_state.services.read().await;
-            let services = services_guard.as_ref().expect("services initialized");
-            (services.tasks_arc(), services.workflows_arc())
-        };
+        let client = app_state
+            .read_services(None)
+            .await
+            .expect("services initialized");
 
-        let task_id = tasks
+        let task_id = client
             .create_task(vertebrae_core::CreateTaskOptions::new(
                 "TaskRun command task",
             ))
             .await
             .expect("create task");
-        let workflow_id = workflows
+        let workflow_id = client
             .create_workflow(vertebrae_core::CreateWorkflowOptions::new(
                 "TaskRun command workflow",
                 vec![],
             ))
             .await
             .expect("create workflow");
-        tasks
+        client
             .assign_workflow(task_id, workflow_id)
             .await
             .expect("assign workflow");

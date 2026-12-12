@@ -1,6 +1,6 @@
 #![cfg(unix)]
 
-#[path = "../../harness-core/tests/common/lifecycle.rs"]
+#[path = "../../core/tests/common/lifecycle.rs"]
 mod lifecycle;
 
 use std::{
@@ -17,8 +17,7 @@ use std::{
 
 use async_trait::async_trait;
 use tempfile::TempDir;
-use vertebrae_harness_claude::{ClaudeProviderConfig, ClaudeRuntime};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompactionState, CompletionStatus, ControlDecision, ControlRequest, ControlRequestEnvelope,
     ControlResolution, ControlSink, EventSink, GrantScope, HarnessError, HarnessEventPayloadV1,
     HarnessEventV1, HarnessProjection, HarnessRuntime, ProviderThreadRef, QuestionAnswer,
@@ -26,6 +25,7 @@ use vertebrae_harness_core::{
     StartSessionRequest, StreamId, ThreadKind, ToolStatus, TurnId, TurnInputProvenance,
     UpdateSemantics,
 };
+use vertebrae_harness_claude::{ClaudeProviderConfig, ClaudeRuntime};
 
 use lifecycle::{LifecycleProbeSink, assert_balanced_turn};
 
@@ -54,7 +54,7 @@ impl ControlSink for ResolvingControls {
             request_id: request.request_id,
             source: ResolutionSource::Consumer,
             decision: Some(
-                vertebrae_harness_core::ControlDecision::PermissionsGranted {
+                vertebrae_core::session::ControlDecision::PermissionsGranted {
                     permissions: vec!["fixture".into()],
                     scope: GrantScope::Turn,
                 },
@@ -319,7 +319,7 @@ printf '%s\n' '{"type":"result","subtype":"success","result":"finished"}'
     let tool = &projection
         .stream(&StreamId::from("progress-stream"))
         .unwrap()
-        .tools[&vertebrae_harness_core::ToolCallId::from("tool-1")];
+        .tools[&vertebrae_core::session::ToolCallId::from("tool-1")];
     assert_eq!(tool.output_deltas.len(), 2);
     assert_eq!(tool.output_deltas[0]["task_id"], "task-1");
     assert_eq!(tool.output_snapshot.as_ref().unwrap().output, "done");
@@ -547,7 +547,7 @@ done
     let close = session.close().await.unwrap();
     assert_eq!(
         close.status,
-        vertebrae_harness_core::SessionCloseStatus::Closed
+        vertebrae_core::session::SessionCloseStatus::Closed
     );
 
     let lines = fs::read_to_string(capture).unwrap();
@@ -667,7 +667,7 @@ done
 
     assert_eq!(
         session.close().await.unwrap().status,
-        vertebrae_harness_core::SessionCloseStatus::Closed
+        vertebrae_core::session::SessionCloseStatus::Closed
     );
 
     let events = sink.0.lock().unwrap();
@@ -765,7 +765,7 @@ done
     }
     assert_eq!(
         session.close().await.unwrap().status,
-        vertebrae_harness_core::SessionCloseStatus::Closed
+        vertebrae_core::session::SessionCloseStatus::Closed
     );
     let events = sink.0.lock().unwrap();
     let compactions = events
@@ -1202,7 +1202,7 @@ exit 9
     let close = session.close().await.unwrap();
     assert_eq!(
         close.status,
-        vertebrae_harness_core::SessionCloseStatus::Failed
+        vertebrae_core::session::SessionCloseStatus::Failed
     );
 }
 
@@ -1250,7 +1250,7 @@ sleep 30
     assert!(outcome.error.is_none());
     assert_eq!(
         close.await.unwrap().unwrap().status,
-        vertebrae_harness_core::SessionCloseStatus::Closed
+        vertebrae_core::session::SessionCloseStatus::Closed
     );
 }
 
@@ -1389,7 +1389,7 @@ async fn interrupt_protocol_matches_the_turn_lifecycle_model() {
 
                     assert_eq!(
                         session.close().await.unwrap().status,
-                        vertebrae_harness_core::SessionCloseStatus::Closed
+                        vertebrae_core::session::SessionCloseStatus::Closed
                     );
                     let events = sink.0.lock().unwrap();
                     assert_balanced_turn(&events, first.turn_id().as_str(), &outcome);
@@ -1494,7 +1494,7 @@ sleep 30
     assert_eq!(outcome.result_text.as_deref(), Some("done"));
     assert_eq!(
         close.await.unwrap().unwrap().status,
-        vertebrae_harness_core::SessionCloseStatus::Closed
+        vertebrae_core::session::SessionCloseStatus::Closed
     );
     let events = sink.events();
     let finishes = events
@@ -1607,7 +1607,7 @@ sleep 30
     assert_eq!(sink.terminal_attempts.load(Ordering::SeqCst), 1);
     assert_eq!(
         session.close().await.unwrap().status,
-        vertebrae_harness_core::SessionCloseStatus::Failed
+        vertebrae_core::session::SessionCloseStatus::Failed
     );
     assert_eq!(sink.terminal_attempts.load(Ordering::SeqCst), 1);
 }
@@ -1640,7 +1640,7 @@ while IFS= read -r _; do :; done
             StartSessionRequest {
                 session_id: SessionId::from("placeholder"),
                 stream_id: StreamId::from("resume-stream"),
-                mode: SessionMode::Resume(vertebrae_harness_core::ProviderResumeId::from(
+                mode: SessionMode::Resume(vertebrae_core::session::ProviderResumeId::from(
                     "resume-canonical",
                 )),
                 config: RequestConfig {
@@ -1761,7 +1761,7 @@ while IFS= read -r _; do :; done
             StartSessionRequest {
                 session_id: SessionId::from("execution-2"),
                 stream_id: StreamId::from("resume-stream"),
-                mode: SessionMode::Resume(vertebrae_harness_core::ProviderResumeId::from("bound")),
+                mode: SessionMode::Resume(vertebrae_core::session::ProviderResumeId::from("bound")),
                 config: RequestConfig {
                     model: Some("sonnet".into()),
                     developer_instructions: Some("standing rules".into()),
@@ -1809,7 +1809,7 @@ async fn unknown_resume_that_closes_stdin_before_reporting_fails_with_the_provid
 
 #[tokio::test]
 async fn fork_of_an_unknown_conversation_fails_with_the_provider_reason() {
-    let missing = vertebrae_harness_core::ProviderResumeId::from("missing");
+    let missing = vertebrae_core::session::ProviderResumeId::from("missing");
     assert_unknown_source_fails_with_provider_reason(
         SessionMode::Fork(missing),
         MISSING_RESUME,
@@ -1841,7 +1841,7 @@ while IFS= read -r _; do :; done
             StartSessionRequest {
                 session_id: SessionId::from("execution-5"),
                 stream_id: StreamId::from("fork-stream"),
-                mode: SessionMode::Fork(vertebrae_harness_core::ProviderResumeId::from("source")),
+                mode: SessionMode::Fork(vertebrae_core::session::ProviderResumeId::from("source")),
                 config: RequestConfig {
                     developer_instructions: Some("standing rules".into()),
                     ..RequestConfig::default()
@@ -1879,7 +1879,7 @@ exit 1
 "#;
 
 async fn assert_unknown_resume_fails_with_provider_reason(body: &str, send_delay: Duration) {
-    let missing = vertebrae_harness_core::ProviderResumeId::from("missing");
+    let missing = vertebrae_core::session::ProviderResumeId::from("missing");
     assert_unknown_source_fails_with_provider_reason(
         SessionMode::Resume(missing),
         body,
@@ -2384,7 +2384,7 @@ async fn capabilities_advertise_confirmed_fable_5_2_and_keep_legacy_ids() {
     assert!(
         model
             .supported_speed_tiers
-            .contains(&vertebrae_harness_core::SpeedTier::Fast)
+            .contains(&vertebrae_core::session::SpeedTier::Fast)
     );
     assert!(
         capabilities

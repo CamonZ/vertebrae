@@ -5,8 +5,9 @@
 
 use clap::Args;
 use serde::Serialize;
+use vertebrae_core::ServiceError;
 use vertebrae_core::Task;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Show actionable items
 #[derive(Debug, Args)]
@@ -40,15 +41,11 @@ impl ReadyCommand {
     /// Finds and returns actionable items from the backend ready query.
     /// The CLI filters archived items from that result.
     ///
-    /// # Arguments
-    ///
-    /// * `services` - Reference to the services container
-    ///
     /// # Errors
     ///
     /// Returns `ServiceError` if database operations fail.
-    pub async fn execute(&self, services: &VertebraeServices) -> Result<ReadyResult, ServiceError> {
-        let mut backlog_ready = services.tasks().list_ready().await?;
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<ReadyResult, ServiceError> {
+        let mut backlog_ready = services.list_ready().await?;
 
         // Filter out archived tasks
         backlog_ready.retain(|t| !t.archived);

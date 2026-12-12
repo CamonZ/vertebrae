@@ -4,7 +4,8 @@
 
 use clap::Args;
 use serde::Serialize;
-use vertebrae_core::{ServiceError, VertebraeServices};
+use vertebrae_core::ServiceError;
+use vertebrae_sacrum_client::GraphqlClient;
 
 /// Mark a checklist item as done within a task
 #[derive(Debug, Args)]
@@ -54,14 +55,10 @@ impl CheckItemCommand {
     /// - The task does not exist
     /// - The checklist item index is out of bounds
     /// - Service operations fail
-    pub async fn execute(
-        &self,
-        services: &VertebraeServices,
-    ) -> Result<CheckItemResult, ServiceError> {
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<CheckItemResult, ServiceError> {
         let item = super::resolve_checklist_item(services, &self.id, self.index).await?;
 
         services
-            .tasks()
             .mark_checklist_item_done(crate::commands::id(&item.id)?, item.section_order)
             .await?;
 

@@ -20,12 +20,11 @@ vertebrae/
 │   └── setup.sh            # Initial dev environment setup
 ├── skills/                 # Claude Code skills (each is a folder with SKILL.md)
 ├── crates/
-│   ├── core/               # vertebrae-core: Shared contract layer (traits + models)
+│   ├── core/               # vertebrae-core: Shared traits, models, and session events
 │   ├── sacrum-client/      # vertebrae-sacrum-client: GraphQL client for Sacrum
 │   ├── cli/                # vertebrae-cli: CLI binary (vtb)
 │   ├── daemon/             # vertebrae-daemon: Background step executor (vtb-daemon)
 │   ├── harness/             # Provider selection/composition for HarnessRuntime
-│   ├── harness-core/        # Provider-neutral harness runtime/event contracts
 │   ├── harness-claude/      # Claude streaming CLI adapter
 │   ├── harness-codex/       # Codex App Server streaming adapter
 │   ├── installer/          # vertebrae-installer: Stages binaries + registers the daemon service

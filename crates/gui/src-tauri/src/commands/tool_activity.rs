@@ -12,11 +12,11 @@ use std::{
     time::{Duration, Instant},
 };
 use tokio::sync::Semaphore;
-use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, EventSink, HarnessError, HarnessEventV1, RequestConfig, RunId, StreamId,
     StructuredInferenceRequest,
 };
+use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory};
 use vertebrae_syntax::{analyze_activity_until, ActivityAnalysis, ActivityInput, ActivityValue};
 
 static IN_FLIGHT: Semaphore = Semaphore::const_new(2);

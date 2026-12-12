@@ -182,7 +182,7 @@ impl ProcessRunner for SystemProcessRunner {
                 output: error.to_string(),
             })?,
             Err(_) => {
-                vertebrae_harness_core::signal_process_group(child.id(), true);
+                vertebrae_harness_runtime::signal_process_group(child.id(), true);
                 let _ = child.kill().await;
                 let _ = child.wait().await;
                 let stdout = stdout_task.await.unwrap_or_default();

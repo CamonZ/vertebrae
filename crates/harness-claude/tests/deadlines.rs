@@ -21,13 +21,13 @@ use std::{
 use hegel::{TestCase, generators as gs};
 use tempfile::TempDir;
 use tokio::{sync::watch, task::JoinHandle, time::Instant};
-use vertebrae_harness_claude::{ClaudeProviderConfig, ClaudeRuntime};
-use vertebrae_harness_core::{
+use vertebrae_core::session::{
     CompletionStatus, ControlRequestEnvelope, ControlResolution, ControlSink, EventSink,
     HarnessError, HarnessEventPayloadV1, HarnessEventV1, HarnessRuntime, ProviderResumeId,
     RequestConfig, SendTurnRequest, SessionCloseStatus, SessionHandle, SessionId, SessionMode,
     StartSessionRequest, StreamId, TurnHandle, TurnId, TurnSettings,
 };
+use vertebrae_harness_claude::{ClaudeProviderConfig, ClaudeRuntime};
 
 /// The budgets the defaults must provide, restated as the contract.
 const STARTUP_BUDGET: Duration = Duration::from_secs(60);
