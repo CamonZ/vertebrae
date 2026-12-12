@@ -899,6 +899,36 @@ impl SacrumSocket {
         });
     }
 
+    fn non_empty_field(payload: &serde_json::Value, key: &str) -> Option<String> {
+        payload
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::trim)
+            .filter(|value| !value.is_empty())
+            .map(ToString::to_string)
+    }
+
+    fn artifact_changed_hints(
+        payload: &serde_json::Value,
+    ) -> (Option<String>, Option<String>, Option<String>) {
+        let presentation = payload.get("metadata").and_then(|value| match value {
+            serde_json::Value::Object(_) => Self::non_empty_field(value, "presentation"),
+            serde_json::Value::String(raw) => serde_json::from_str::<serde_json::Value>(raw)
+                .ok()
+                .and_then(|parsed| Self::non_empty_field(&parsed, "presentation")),
+            serde_json::Value::Null
+            | serde_json::Value::Bool(_)
+            | serde_json::Value::Number(_)
+            | serde_json::Value::Array(_) => None,
+        });
+
+        (
+            Self::non_empty_field(payload, "filename"),
+            Self::non_empty_field(payload, "logical_name"),
+            presentation,
+        )
+    }
+
     fn handle_artifact_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
@@ -910,17 +940,22 @@ impl SacrumSocket {
             .and_then(|value| value.as_str())
             .ok_or("Missing artifact_id in payload")?
             .to_string();
+
         let change_type = match event {
             "artifact_created" => ArtifactChangeType::Created,
             "artifact_updated" => ArtifactChangeType::Updated,
             "artifact_deleted" => ArtifactChangeType::Deleted,
             _ => return Err(format!("Unhandled artifact event: {event}")),
         };
+
         let task_id = payload
             .get("task_id")
             .or_else(|| payload.get("subject_id"))
             .and_then(|value| value.as_str())
             .map(ToString::to_string);
+
+        let (filename, logical_name, presentation) = Self::artifact_changed_hints(payload);
+
         app_handle
             .app
             .emit(
@@ -930,21 +965,15 @@ impl SacrumSocket {
                     artifact_id,
                     task_id,
                     change_type,
-                    // Artifact CDC records only contain the file fields. The
-                    // list projection also carries attachment-local logical
-                    // name and presentation metadata, so upserting this raw
-                    // record would erase those fields from the GUI cache.
-                    // The browser refreshes the affected list instead.
                     artifact: None,
+                    filename,
+                    logical_name,
+                    presentation,
                 },
             )
             .map_err(|error| format!("Failed to emit artifact event: {error}"))
     }
 
-    /// Link events carry the subject-local presentation metadata and target,
-    /// while artifact CDC carries the file body. They do not introduce a link
-    /// cache or logical-name lookup: the frontend simply refreshes the one
-    /// initialized Artifact list affected by the attachment change.
     fn handle_artifact_link_event<R: Runtime>(
         event: &str,
         payload: &serde_json::Value,
@@ -955,10 +984,12 @@ impl SacrumSocket {
             .and_then(|value| value.as_str())
             .ok_or("Missing artifact_id in artifact link payload")?
             .to_string();
+
         let subject_type = payload
             .get("subject_type")
             .and_then(|value| value.as_str())
             .ok_or("Missing subject_type in artifact link payload")?;
+
         let task_id = if subject_type == "task" {
             payload
                 .get("subject_id")
@@ -967,15 +998,20 @@ impl SacrumSocket {
         } else {
             None
         };
+
         if subject_type != "task" && subject_type != "project" {
             return Ok(());
         }
+
         if !matches!(
             event,
             "artifact_link_created" | "artifact_link_updated" | "artifact_link_deleted"
         ) {
             return Err(format!("Unhandled artifact link event: {event}"));
         }
+
+        let (filename, logical_name, presentation) = Self::artifact_changed_hints(payload);
+
         app_handle
             .app
             .emit(
@@ -984,10 +1020,11 @@ impl SacrumSocket {
                     scope: app_handle.scope.clone(),
                     artifact_id,
                     task_id,
-                    // This signals a projection refresh, not an artifact
-                    // delete: the artifact may remain attached elsewhere.
                     change_type: ArtifactChangeType::Updated,
                     artifact: None,
+                    filename,
+                    logical_name,
+                    presentation,
                 },
             )
             .map_err(|error| format!("Failed to emit artifact link event: {error}"))
@@ -3289,6 +3326,91 @@ mod tests {
         assert_eq!(event.artifact_id, vertebrae_core::fixture_id("artifact-1"));
         assert!(matches!(event.change_type, ArtifactChangeType::Updated));
         assert!(event.artifact.is_none());
+        assert_eq!(event.filename.as_deref(), Some("notes.md"));
+        assert_eq!(event.logical_name, None);
+        assert_eq!(event.presentation, None);
+    }
+
+    #[test]
+    fn artifact_link_events_forward_logical_name_and_presentation_hints() {
+        let app = build_test_app();
+        let handle = app.handle();
+        let (tx, rx) = mpsc::channel();
+        app.listen_any("artifact-changed-event", move |event| {
+            tx.send(event.payload().to_string()).unwrap();
+        });
+
+        let cases = [
+            (
+                "artifact_link_updated",
+                serde_json::json!({
+                    "artifact_id": vertebrae_core::fixture_id("artifact-raw"),
+                    "subject_type": "task",
+                    "subject_id": vertebrae_core::fixture_id("task-1"),
+                    "logical_name": "code-scores",
+                    "metadata": {
+                        "version": 1,
+                        "content_kind": "code_scores",
+                        "format": "json",
+                        "origin": "classifier",
+                        "presentation": "raw",
+                        "extensions": {}
+                    }
+                }),
+                Some(vertebrae_core::fixture_id("task-1")),
+                Some("code-scores"),
+                Some("raw"),
+            ),
+            (
+                "artifact_link_created",
+                serde_json::json!({
+                    "artifact_id": vertebrae_core::fixture_id("artifact-rendered"),
+                    "subject_type": "project",
+                    "subject_id": vertebrae_core::fixture_id("project-1"),
+                    "logical_name": "workflow-diagram",
+                    "metadata": r#"{"version":1,"content_kind":"statechart","format":"json","origin":"agent","presentation":"rendered","extensions":{}}"#
+                }),
+                None,
+                Some("workflow-diagram"),
+                Some("rendered"),
+            ),
+            (
+                "artifact_link_updated",
+                serde_json::json!({
+                    "artifact_id": vertebrae_core::fixture_id("artifact-blank"),
+                    "subject_type": "task",
+                    "subject_id": vertebrae_core::fixture_id("task-2"),
+                    "logical_name": "   ",
+                    "metadata": { "presentation": "" }
+                }),
+                Some(vertebrae_core::fixture_id("task-2")),
+                None,
+                None,
+            ),
+        ];
+
+        for (event_name, payload, expected_task_id, expected_logical_name, expected_presentation) in
+            cases
+        {
+            SacrumSocket::handle_artifact_link_event(
+                event_name,
+                &payload,
+                &test_project_emitter(handle),
+            )
+            .expect("artifact link event should be forwarded");
+
+            let emitted = rx
+                .recv_timeout(StdDuration::from_secs(1))
+                .expect("artifact link update should emit a webview event");
+            let event: ArtifactChangedEvent =
+                serde_json::from_str(&emitted).expect("event payload should deserialize");
+
+            assert!(matches!(event.change_type, ArtifactChangeType::Updated));
+            assert!(event.artifact.is_none());
+            assert_eq!(event.task_id, expected_task_id);
+            assert_eq!(event.logical_name.as_deref(), expected_logical_name);
+            assert_eq!(event.presentation.as_deref(), expected_presentation);
+        }
     }
 
     #[test]

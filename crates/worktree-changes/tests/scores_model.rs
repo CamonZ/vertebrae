@@ -14,7 +14,7 @@ use support::repos::{git, write};
 use vertebrae_code_scoring::{Outcome, Scores};
 use vertebrae_core::{
     Artifact, ArtifactId, ArtifactStore, CreateArtifactInput, GetArtifactByLogicalNameInput, Id,
-    ServiceError, ServiceResult, TaskId, UpdateArtifactInput,
+    ServiceError, ServiceResult, UpdateArtifactInput,
 };
 use vertebrae_worktree_changes::{
     comparison::{load_comparison, ComparisonEndpoint, ComparisonRequest, WorktreeChanges},
@@ -26,11 +26,21 @@ use vertebrae_worktree_changes::{
 struct Artifacts {
     entries: Mutex<BTreeMap<(String, String, String), Artifact>>,
     writes: AtomicUsize,
+    reads: AtomicUsize,
+    update_metadata_sent: Mutex<Vec<bool>>,
 }
 
 impl Artifacts {
     fn write_count(&self) -> usize {
         self.writes.load(Ordering::SeqCst)
+    }
+
+    fn read_count(&self) -> usize {
+        self.reads.load(Ordering::SeqCst)
+    }
+
+    fn take_update_metadata_sent(&self) -> Vec<bool> {
+        std::mem::take(&mut *self.update_metadata_sent.lock().unwrap())
     }
 }
 
@@ -65,6 +75,7 @@ impl ArtifactStore for Artifacts {
         &self,
         input: GetArtifactByLogicalNameInput,
     ) -> ServiceResult<Option<Artifact>> {
+        self.reads.fetch_add(1, Ordering::SeqCst);
         let key = (input.subject_type, input.subject_id, input.logical_name);
         Ok(self.entries.lock().unwrap().get(&key).cloned())
     }
@@ -75,6 +86,10 @@ impl ArtifactStore for Artifacts {
         input: UpdateArtifactInput,
     ) -> ServiceResult<Artifact> {
         self.writes.fetch_add(1, Ordering::SeqCst);
+        self.update_metadata_sent
+            .lock()
+            .unwrap()
+            .push(input.metadata.is_some());
         let mut artifacts = self.entries.lock().unwrap();
         let artifact = artifacts
             .values_mut()
@@ -232,6 +247,11 @@ fn score_store_merges_incrementally_across_edits_cancellations_and_comparisons(t
                     let mut document: Document = serde_json::from_str(&artifact.body).unwrap();
                     document.model = "an-earlier-model".into();
                     artifact.body = serde_json::to_string(&document).unwrap();
+                    if let Some(metadata) = artifact.metadata.as_mut() {
+                        metadata
+                            .extensions
+                            .insert("model".into(), serde_json::json!("an-earlier-model"));
+                    }
                 }
                 reference.clear();
             }
@@ -304,6 +324,22 @@ fn score_store_merges_incrementally_across_edits_cancellations_and_comparisons(t
         let emitted = AtomicUsize::new(0);
         let model_calls = AtomicUsize::new(0);
 
+        let writes_before = artifacts.write_count();
+        let reads_before = artifacts.read_count();
+        let had_stale_metadata = artifacts
+            .entries
+            .lock()
+            .unwrap()
+            .values()
+            .next()
+            .is_some_and(|artifact| {
+                artifact.metadata.as_ref().is_none_or(|meta| {
+                    meta.extensions.get("model")
+                        != Some(&serde_json::json!(vertebrae_code_scoring::pinned::version()))
+                })
+            });
+        let _ = artifacts.take_update_metadata_sent();
+
         let result = runtime.block_on(score(
             run,
             Some(store),
@@ -343,6 +379,27 @@ fn score_store_merges_incrementally_across_edits_cancellations_and_comparisons(t
         assert_eq!(unique_calls.len(), called.len());
 
         let finished_new = finished_new.into_inner().unwrap();
+        let writes_delta = artifacts.write_count() - writes_before;
+        let reads_delta = artifacts.read_count() - reads_before;
+        let metadata_updates = artifacts.take_update_metadata_sent();
+
+        if finished_new.len() > 1 {
+            assert!(
+                writes_delta < finished_new.len(),
+                "expected batched writes for {} newly scored units, got {} writes ({} reads)",
+                finished_new.len(),
+                writes_delta,
+                reads_delta
+            );
+        }
+
+        if had_stale_metadata && !metadata_updates.is_empty() {
+            assert!(metadata_updates[0]);
+            assert!(metadata_updates[1..].iter().all(|sent| !*sent));
+        } else {
+            assert!(metadata_updates.iter().all(|sent| !*sent));
+        }
+
         for key in &finished_new {
             reference.insert(key.clone(), fake(key));
         }
@@ -521,4 +578,152 @@ async fn two_interleaved_writers_never_lose_each_others_units() {
             Some(&fake(&format!("daemon-{i}")))
         );
     }
+}
+
+#[hegel::test(test_cases = 15)]
+fn multi_file_batched_scoring_preserves_units_across_scorer_and_emit_stops(tc: TestCase) {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+
+    let file_count = tc.draw(gs::integers::<usize>().min_value(2).max_value(4));
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.email", "scores@example.com"]);
+    git(root, &["config", "user.name", "Scores"]);
+
+    for idx in 0..file_count {
+        write(root, &format!("src/f{idx}.rs"), source(0, &[1, 2, 3]));
+    }
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "base"]);
+
+    for idx in 0..file_count {
+        write(
+            root,
+            &format!("src/f{idx}.rs"),
+            source(1, &[10 + idx as u32, 20 + idx as u32, 30 + idx as u32]),
+        );
+    }
+
+    let changes = load_worktree(root);
+    let all_keys: BTreeSet<String> = changes
+        .files
+        .iter()
+        .flat_map(|change| units(root, &changes.comparison, change, "Multi").unwrap())
+        .map(|unit| unit.job.key())
+        .collect();
+    assert!(all_keys.len() > 6);
+
+    let stop_at = tc.draw(
+        gs::integers::<usize>()
+            .min_value(0)
+            .max_value(all_keys.len()),
+    );
+    let stop_in_scorer = tc.draw(gs::booleans());
+
+    let artifacts = Artifacts::default();
+    let store = Store {
+        artifacts: &artifacts,
+        task: TASK,
+    };
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+
+    let emitted = Mutex::new(BTreeSet::new());
+    let scorer_calls = AtomicUsize::new(0);
+    let emit_calls = AtomicUsize::new(0);
+
+    let first_run = Run {
+        root: root.to_owned(),
+        scored: Scored::new(&changes.comparison, None, root.display().to_string()),
+        comparison: changes.comparison,
+        files: changes.files,
+        title: "Multi".into(),
+    };
+
+    let first_result = runtime.block_on(score(
+        first_run,
+        Some(&store),
+        |job| {
+            let key = job.key();
+            let index = scorer_calls.fetch_add(1, Ordering::SeqCst);
+            async move {
+                if stop_in_scorer && index >= stop_at {
+                    Err("cancelled")
+                } else {
+                    Ok(Outcome::Scored(fake(&key)))
+                }
+            }
+        },
+        |unit| {
+            let index = emit_calls.fetch_add(1, Ordering::SeqCst);
+            if !stop_in_scorer && index >= stop_at {
+                return Err("cancelled".into());
+            }
+            emitted.lock().unwrap().insert(unit.key.clone());
+            Ok(())
+        },
+    ));
+
+    if stop_at < all_keys.len() {
+        if stop_in_scorer {
+            assert!(matches!(first_result, Err(RunError::Scorer("cancelled"))));
+        } else {
+            assert!(matches!(first_result, Err(RunError::Stopped(_))));
+        }
+    } else {
+        assert!(first_result.is_ok());
+    }
+
+    let persisted = emitted.into_inner().unwrap();
+    let first_writes = artifacts.write_count();
+
+    if persisted.is_empty() {
+        assert_eq!(first_writes, 0);
+        assert!(runtime.block_on(store.load()).unwrap().is_none());
+    } else {
+        let max_expected_writes = persisted.len().div_ceil(16);
+        assert!(
+            first_writes <= max_expected_writes,
+            "expected <= {max_expected_writes} batched writes for {} units, got {first_writes}",
+            persisted.len()
+        );
+        let doc = runtime.block_on(store.load()).unwrap().unwrap();
+        assert_eq!(
+            doc.units.keys().cloned().collect::<BTreeSet<_>>(),
+            persisted
+        );
+    }
+
+    let second_calls = Mutex::new(BTreeSet::new());
+    let changes_again = load_worktree(root);
+    let second_run = Run {
+        root: root.to_owned(),
+        scored: Scored::new(&changes_again.comparison, None, root.display().to_string()),
+        comparison: changes_again.comparison,
+        files: changes_again.files,
+        title: "Multi".into(),
+    };
+
+    let summary = runtime
+        .block_on(score(
+            second_run,
+            Some(&store),
+            |job| {
+                let key = job.key();
+                second_calls.lock().unwrap().insert(key.clone());
+                async move { Ok::<_, std::convert::Infallible>(Outcome::Scored(fake(&key))) }
+            },
+            |_| Ok(()),
+        ))
+        .unwrap();
+
+    assert!(summary.complete);
+    let remaining: BTreeSet<String> = all_keys.difference(&persisted).cloned().collect();
+    assert_eq!(second_calls.into_inner().unwrap(), remaining);
+    assert!(artifacts
+        .take_update_metadata_sent()
+        .iter()
+        .all(|sent| !*sent));
 }

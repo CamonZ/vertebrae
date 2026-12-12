@@ -1,8 +1,9 @@
 import { testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact, ArtifactChangedEvent } from "../bindings";
 import { queryClient, queryKeys } from "../query";
+import { ARTIFACT_CHANGE_COALESCE_MS } from "../query/artifactChanges";
 import { resetProjectScopedStores } from "../stores/projectScopedStores";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 
@@ -15,22 +16,26 @@ vi.mock("../bindings", () => ({
 
 import { useArtifactChangeListener } from "./useArtifactChangeListener";
 
-const artifact = (body = "# Initial"): Artifact => ({
+const artifact = (
+  overrides: Partial<Artifact> = {},
+  presentation = "rendered"
+): Artifact => ({
   id: "artifact-1",
   project_id: "project-1",
   filename: "notes.md",
-  body,
+  body: "# Initial",
   logical_name: "notes",
   metadata: {
     version: 1,
     content_kind: "document",
     format: "markdown",
     origin: "test",
-    presentation: "rendered",
+    presentation,
     extensions: {},
   },
   created_at: null,
   updated_at: null,
+  ...overrides,
 });
 
 describe("useArtifactChangeListener", () => {
@@ -47,19 +52,30 @@ describe("useArtifactChangeListener", () => {
     );
   });
 
-  it("refreshes raw artifact updates without discarding attachment metadata", async () => {
-    const generation = getSelectedProjectScope();
-    const queryKey = queryKeys.artifacts.project(generation);
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("refreshes rendered artifact updates without discarding attachment metadata", async () => {
+    const scope = getSelectedProjectScope();
+    const queryKey = queryKeys.artifacts.project(scope);
     const initial = artifact();
     queryClient.setQueryData(queryKey, [initial]);
-    const presentationKey = queryKeys.artifacts.presentations(generation);
+    const presentationKey = queryKeys.artifacts.presentations(scope);
     queryClient.setQueryData(presentationKey, [initial]);
-    const taskKey = queryKeys.artifacts.task(generation, "task-1");
+    const taskKey = queryKeys.artifacts.task(scope, "task-1");
     queryClient.setQueryData(taskKey, [initial]);
-    const inspectorKey = queryKeys.artifacts.inspector(generation, initial.id);
+    const inspectorKey = queryKeys.artifacts.inspector(scope, initial.id);
     queryClient.setQueryData(inspectorKey, initial);
-    renderHook(() => useArtifactChangeListener());
-    await waitFor(() => expect(listen).toHaveBeenCalledOnce());
+
+    renderHook(() => {
+      useArtifactChangeListener();
+    });
+    await waitFor(() => {
+      expect(listen).toHaveBeenCalledOnce();
+    });
+
+    vi.useFakeTimers();
 
     act(() => {
       handler?.({
@@ -68,21 +84,17 @@ describe("useArtifactChangeListener", () => {
           artifact_id: "artifact-1",
           task_id: null,
           change_type: "Updated",
-          // The artifact CDC payload has file fields but not attachment
-          // metadata. It must not overwrite the rendered projection.
-          artifact: { ...artifact("# Updated"), metadata: null },
+          artifact: { ...artifact({ body: "# Updated" }), metadata: null },
         },
       });
+      vi.advanceTimersByTime(ARTIFACT_CHANGE_COALESCE_MS);
     });
-    const cachedArtifacts = queryClient.getQueryData<Artifact[]>(queryKey);
-    const projectInvalidated =
-      queryClient.getQueryState(queryKey)?.isInvalidated;
-    const presentationsInvalidated =
-      queryClient.getQueryState(presentationKey)?.isInvalidated;
 
-    expect(cachedArtifacts).toEqual([initial]);
-    expect(projectInvalidated).toBe(true);
-    expect(presentationsInvalidated).toBe(true);
+    expect(queryClient.getQueryData<Artifact[]>(queryKey)).toEqual([initial]);
+    expect(queryClient.getQueryState(queryKey)?.isInvalidated).toBe(true);
+    expect(queryClient.getQueryState(presentationKey)?.isInvalidated).toBe(
+      true
+    );
     expect(queryClient.getQueryState(taskKey)?.isInvalidated).toBe(true);
 
     act(() => {
@@ -95,33 +107,230 @@ describe("useArtifactChangeListener", () => {
           artifact: null,
         },
       });
+      vi.advanceTimersByTime(ARTIFACT_CHANGE_COALESCE_MS);
     });
-    const artifactsAfterDeletion = queryClient.getQueryData(queryKey);
 
-    expect(artifactsAfterDeletion).toEqual([]);
+    expect(queryClient.getQueryData(queryKey)).toEqual([]);
     expect(queryClient.getQueryData(taskKey)).toEqual([]);
     expect(queryClient.getQueryState(inspectorKey)?.isInvalidated).toBe(true);
   });
 
-  it("ignores a delayed event from a previous project generation", async () => {
-    renderHook(() => useArtifactChangeListener());
-    await waitFor(() => expect(listen).toHaveBeenCalledOnce());
-    const staleHandler = handler!;
+  it("skips ArtifactPresentations invalidation for raw code-scores updates while still invalidating the task list once", async () => {
+    const scope = getSelectedProjectScope();
+    const codeScores = artifact(
+      {
+        id: "scores-1",
+        filename: "code-scores.json",
+        logical_name: "code-scores",
+        body: "{}",
+        metadata: {
+          version: 1,
+          content_kind: "code_scores",
+          format: "json",
+          origin: "classifier",
+          presentation: "raw",
+          extensions: {},
+        },
+      },
+      "raw"
+    );
 
-    act(() => resetProjectScopedStores());
-    await waitFor(() => expect(listen).toHaveBeenCalledTimes(2));
+    const presentationKey = queryKeys.artifacts.presentations(scope);
+    const taskKey = queryKeys.artifacts.task(scope, "task-1");
+    queryClient.setQueryData(presentationKey, [codeScores]);
+    queryClient.setQueryData(taskKey, [codeScores]);
+
+    const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+    renderHook(() => {
+      useArtifactChangeListener();
+    });
+    await waitFor(() => {
+      expect(listen).toHaveBeenCalledOnce();
+    });
+
+    vi.useFakeTimers();
 
     act(() => {
-      staleHandler({
+      handler?.({
+        payload: {
+          scope: { ...testProjectScope },
+          artifact_id: "scores-1",
+          task_id: null,
+          change_type: "Updated",
+          artifact: null,
+          filename: "code-scores.json",
+        },
+      });
+      handler?.({
+        payload: {
+          scope: { ...testProjectScope },
+          artifact_id: "scores-1",
+          task_id: "task-1",
+          change_type: "Updated",
+          artifact: null,
+          logical_name: "code-scores",
+          presentation: "raw",
+        },
+      });
+      vi.advanceTimersByTime(ARTIFACT_CHANGE_COALESCE_MS);
+    });
+
+    expect(queryClient.getQueryState(presentationKey)?.isInvalidated).toBe(
+      false
+    );
+    expect(queryClient.getQueryState(taskKey)?.isInvalidated).toBe(true);
+
+    const taskInvalidations = invalidateSpy.mock.calls.filter(
+      ([filters]) =>
+        JSON.stringify(filters?.queryKey) === JSON.stringify(taskKey)
+    );
+    const presentationInvalidations = invalidateSpy.mock.calls.filter(
+      ([filters]) =>
+        JSON.stringify(filters?.queryKey) === JSON.stringify(presentationKey)
+    );
+
+    expect(taskInvalidations).toHaveLength(1);
+    expect(presentationInvalidations).toHaveLength(0);
+
+    invalidateSpy.mockRestore();
+  });
+
+  it("invalidates presentations once for coalesced statechart, flow, and image bursts", async () => {
+    const scope = getSelectedProjectScope();
+    const presentationKey = queryKeys.artifacts.presentations(scope);
+
+    const renderedCases = [
+      {
+        id: "sc-1",
+        filename: "workflow.statechart.json",
+        logicalName: "workflow-statechart",
+        presentation: "rendered",
+      },
+      {
+        id: "flow-1",
+        filename: "pipeline.flow.yaml",
+        logicalName: "pipeline-flow",
+        presentation: "rendered",
+      },
+      {
+        id: "img-1",
+        filename: "screenshot.png",
+        logicalName: "screenshot",
+        presentation: "rendered",
+      },
+    ];
+
+    renderHook(() => {
+      useArtifactChangeListener();
+    });
+    await waitFor(() => {
+      expect(listen).toHaveBeenCalledOnce();
+    });
+
+    vi.useFakeTimers();
+
+    for (const item of renderedCases) {
+      queryClient.setQueryData(presentationKey, []);
+      const taskKey = queryKeys.artifacts.task(scope, "task-1");
+      queryClient.setQueryData(taskKey, []);
+
+      const invalidateSpy = vi.spyOn(queryClient, "invalidateQueries");
+
+      act(() => {
+        handler?.({
+          payload: {
+            scope: { ...testProjectScope },
+            artifact_id: item.id,
+            task_id: null,
+            change_type: "Updated",
+            artifact: null,
+            filename: item.filename,
+          },
+        });
+        handler?.({
+          payload: {
+            scope: { ...testProjectScope },
+            artifact_id: item.id,
+            task_id: "task-1",
+            change_type: "Updated",
+            artifact: null,
+            logical_name: item.logicalName,
+            presentation: item.presentation,
+          },
+        });
+        vi.advanceTimersByTime(ARTIFACT_CHANGE_COALESCE_MS);
+      });
+
+      const presentationCalls = invalidateSpy.mock.calls.filter(
+        ([filters]) =>
+          JSON.stringify(filters?.queryKey) === JSON.stringify(presentationKey)
+      );
+      const taskCalls = invalidateSpy.mock.calls.filter(
+        ([filters]) =>
+          JSON.stringify(filters?.queryKey) === JSON.stringify(taskKey)
+      );
+
+      expect(presentationCalls).toHaveLength(1);
+      expect(taskCalls).toHaveLength(1);
+      expect(queryClient.getQueryState(presentationKey)?.isInvalidated).toBe(
+        true
+      );
+
+      invalidateSpy.mockRestore();
+    }
+  });
+
+  it("ignores delayed events and cancels pending timers across connection retirement", async () => {
+    renderHook(() => {
+      useArtifactChangeListener();
+    });
+    await waitFor(() => {
+      expect(listen).toHaveBeenCalledOnce();
+    });
+    const staleHandler = handler;
+
+    vi.useFakeTimers();
+
+    act(() => {
+      staleHandler?.({
+        payload: {
+          scope: { ...testProjectScope },
+          artifact_id: "pending-artifact",
+          task_id: null,
+          change_type: "Created",
+          artifact: null,
+          filename: "diagram.statechart.json",
+        },
+      });
+    });
+
+    expect(vi.getTimerCount()).toBe(1);
+
+    vi.useRealTimers();
+
+    act(() => {
+      resetProjectScopedStores();
+    });
+    await waitFor(() => {
+      expect(listen).toHaveBeenCalledTimes(2);
+    });
+
+    vi.useFakeTimers();
+
+    act(() => {
+      staleHandler?.({
         payload: {
           scope: { ...testProjectScope },
           artifact_id: "stale-artifact",
           task_id: null,
           change_type: "Created",
-          artifact: { ...artifact(), id: "stale-artifact" },
+          artifact: artifact({ id: "stale-artifact" }),
         },
       });
+      vi.advanceTimersByTime(ARTIFACT_CHANGE_COALESCE_MS);
     });
+
     expect(
       queryClient.getQueryData(
         queryKeys.artifacts.project(getSelectedProjectScope())
