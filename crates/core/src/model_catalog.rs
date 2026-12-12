@@ -25,8 +25,11 @@ use crate::{AgentConfig, OutputVerbosity, ProviderId, StepHarness};
 use serde::{Deserialize, Serialize};
 use std::fmt;
 
-/// Codex reasoning efforts currently accepted by the Codex harness.
+/// Reasoning efforts accepted by the Codex harness and by ACP agents.
 pub const SUPPORTED_OPENAI_REASONING_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh"];
+
+/// Reasoning efforts accepted by Claude Code's `--effort` option.
+pub const SUPPORTED_CLAUDE_REASONING_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
 
 pub const DEFAULT_TYPESAFE_MODEL: &str = "jev-latest";
 
@@ -251,10 +254,20 @@ fn wrong_provider_error(provider: BuiltinProvider, model: &str) -> Option<Provid
     })
 }
 
+/// Reasoning efforts a workflow step may request on the harness. An empty
+/// list means the harness has no reasoning effort setting.
+pub const fn harness_reasoning_efforts(harness: StepHarness) -> &'static [&'static str] {
+    match harness {
+        StepHarness::Claude => SUPPORTED_CLAUDE_REASONING_EFFORTS,
+        StepHarness::Codex | StepHarness::Acp => SUPPORTED_OPENAI_REASONING_EFFORTS,
+        StepHarness::Typesafe => &[],
+    }
+}
+
 /// Validate that a reasoning effort is supported by the harness.
 ///
-/// Reasoning effort is a Codex-only setting. Claude and TypeSafe steps reject
-/// it before persistence or spawn so it never leaks into Claude argv.
+/// TypeSafe steps reject any effort, and every other harness rejects values
+/// outside its own list, before persistence or spawn.
 pub fn normalize_harness_reasoning_effort(
     harness: StepHarness,
     reasoning_effort: Option<&str>,
@@ -263,21 +276,23 @@ pub fn normalize_harness_reasoning_effort(
         return Ok(None);
     };
     let normalized = reasoning_effort.trim().to_ascii_lowercase();
-    if normalized.is_empty() {
-        return Err(ProviderReasoningEffortMismatch::UnsupportedEffort {
-            effort: reasoning_effort.to_string(),
-        });
-    }
-    if harness != StepHarness::Codex {
+    let supported = harness_reasoning_efforts(harness);
+
+    if supported.is_empty() {
         return Err(ProviderReasoningEffortMismatch::UnsupportedHarness {
             harness,
             effort: normalized,
         });
     }
-    if SUPPORTED_OPENAI_REASONING_EFFORTS.contains(&normalized.as_str()) {
+
+    if supported.contains(&normalized.as_str()) {
         return Ok(Some(normalized));
     }
-    Err(ProviderReasoningEffortMismatch::UnsupportedEffort { effort: normalized })
+
+    Err(ProviderReasoningEffortMismatch::UnsupportedEffort {
+        harness,
+        effort: normalized,
+    })
 }
 
 pub fn validate_harness_reasoning_effort(
@@ -303,7 +318,10 @@ pub fn validate_harness_agent_config(
             "codex_model_provider",
             config.codex_model_provider.is_some(),
         ),
-        ("reasoning_effort", config.reasoning_effort.is_some()),
+        (
+            "reasoning_effort",
+            harness_reasoning_efforts(harness).is_empty() && config.reasoning_effort.is_some(),
+        ),
         ("speed_tier", config.speed_tier.is_some()),
         ("personality", config.personality.is_some()),
         ("verbosity", config.verbosity.is_some()),
@@ -442,9 +460,12 @@ impl std::error::Error for ProviderModelMismatch {}
 /// Reasons a harness/reasoning-effort pair can fail validation.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProviderReasoningEffortMismatch {
-    /// The effort value is not in Codex's supported allowlist.
-    UnsupportedEffort { effort: String },
-    /// The effort is valid for Codex but was attached to another harness.
+    /// The effort value is not in the harness's supported list.
+    UnsupportedEffort {
+        harness: StepHarness,
+        effort: String,
+    },
+    /// The effort was attached to a harness without an effort setting.
     UnsupportedHarness {
         harness: StepHarness,
         effort: String,
@@ -526,15 +547,16 @@ impl std::error::Error for ProviderVerbosityMismatch {}
 impl fmt::Display for ProviderReasoningEffortMismatch {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            ProviderReasoningEffortMismatch::UnsupportedEffort { effort } => write!(
+            ProviderReasoningEffortMismatch::UnsupportedEffort { harness, effort } => write!(
                 f,
-                "Reasoning effort '{}' is not supported. Supported OpenAI/Codex reasoning efforts: {}.",
+                "Reasoning effort '{}' is not supported on the {} harness. Supported reasoning efforts: {}.",
                 effort,
-                SUPPORTED_OPENAI_REASONING_EFFORTS.join(", ")
+                harness,
+                harness_reasoning_efforts(*harness).join(", ")
             ),
             ProviderReasoningEffortMismatch::UnsupportedHarness { harness, effort } => write!(
                 f,
-                "Reasoning effort '{}' is only supported on the codex harness (--provider openai or a codex custom provider). Current harness is {}.",
+                "Reasoning effort '{}' is not supported on the {} harness.",
                 effort, harness
             ),
         }
@@ -832,54 +854,91 @@ mod tests {
         }
     }
 
-    #[test]
-    fn validate_reasoning_effort_accepts_openai_allowlist() {
-        for effort in SUPPORTED_OPENAI_REASONING_EFFORTS {
-            assert!(
-                validate_harness_reasoning_effort(StepHarness::Codex, Some(effort)).is_ok(),
-                "{effort} should be accepted"
-            );
-        }
-        assert!(validate_harness_reasoning_effort(StepHarness::Codex, None).is_ok());
-    }
+    fn reasoning_effort_oracle(
+        harness: StepHarness,
+        effort: &str,
+    ) -> Result<Option<String>, ProviderReasoningEffortMismatch> {
+        let normalized = effort.trim().to_ascii_lowercase();
 
-    #[test]
-    fn normalize_reasoning_effort_trims_and_lowercases() {
-        assert_eq!(
-            normalize_harness_reasoning_effort(StepHarness::Codex, Some(" HIGH ")).unwrap(),
-            Some("high".to_string())
-        );
-    }
-
-    #[test]
-    fn validate_reasoning_effort_rejects_unknown_values() {
-        let err = validate_harness_reasoning_effort(StepHarness::Codex, Some("minimal"))
-            .expect_err("unsupported effort must fail");
-        assert!(matches!(
-            err,
-            ProviderReasoningEffortMismatch::UnsupportedEffort { .. }
-        ));
-        let msg = err.to_string();
-        assert!(msg.contains("minimal"));
-        assert!(msg.contains("low"));
-        assert!(msg.contains("xhigh"));
-    }
-
-    #[test]
-    fn validate_reasoning_effort_rejects_anthropic_provider() {
-        let err = validate_harness_reasoning_effort(StepHarness::Claude, Some("high"))
-            .expect_err("anthropic reasoning effort must fail");
-        assert!(matches!(
-            err,
-            ProviderReasoningEffortMismatch::UnsupportedHarness {
-                harness: StepHarness::Claude,
-                ..
+        let accepted = match (harness, normalized.as_str()) {
+            (StepHarness::Typesafe, _) => {
+                return Err(ProviderReasoningEffortMismatch::UnsupportedHarness {
+                    harness,
+                    effort: normalized,
+                });
             }
-        ));
-        let msg = err.to_string();
-        assert!(msg.contains("high"));
-        assert!(msg.contains("codex"));
-        assert!(msg.contains("claude"));
+            (_, "low" | "medium" | "high" | "xhigh") => true,
+            (StepHarness::Claude, "max") => true,
+            _ => false,
+        };
+
+        if accepted {
+            Ok(Some(normalized))
+        } else {
+            Err(ProviderReasoningEffortMismatch::UnsupportedEffort {
+                harness,
+                effort: normalized,
+            })
+        }
+    }
+
+    fn any_harness() -> impl proptest::strategy::Strategy<Value = StepHarness> {
+        proptest::sample::select(vec![
+            StepHarness::Claude,
+            StepHarness::Codex,
+            StepHarness::Typesafe,
+            StepHarness::Acp,
+        ])
+    }
+
+    fn any_reasoning_effort() -> impl proptest::strategy::Strategy<Value = String> {
+        use proptest::prelude::*;
+
+        let padded_known = (
+            "[ \t]{0,2}",
+            proptest::sample::select(vec!["low", "Medium", "HIGH", "xHigh", "MAX", "minimal", ""]),
+            "[ \t]{0,2}",
+        )
+            .prop_map(|(lead, effort, trail)| format!("{lead}{effort}{trail}"));
+
+        prop_oneof![padded_known, "[ a-zA-Z]{0,8}"]
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn normalize_reasoning_effort_matches_harness_oracle(
+            harness in any_harness(),
+            effort in any_reasoning_effort(),
+        ) {
+            proptest::prop_assert_eq!(
+                normalize_harness_reasoning_effort(harness, Some(&effort)),
+                reasoning_effort_oracle(harness, &effort)
+            );
+            proptest::prop_assert_eq!(normalize_harness_reasoning_effort(harness, None), Ok(None));
+        }
+    }
+
+    #[test]
+    fn reasoning_effort_errors_name_the_harness_and_its_efforts() {
+        let codex = validate_harness_reasoning_effort(StepHarness::Codex, Some("max"))
+            .expect_err("Codex has no max effort")
+            .to_string();
+        assert!(codex.contains("'max'"), "{codex}");
+        assert!(codex.contains("codex harness"), "{codex}");
+        assert!(codex.ends_with("low, medium, high, xhigh."), "{codex}");
+
+        let claude = validate_harness_reasoning_effort(StepHarness::Claude, Some("minimal"))
+            .expect_err("Claude has no minimal effort")
+            .to_string();
+        assert!(
+            claude.ends_with("low, medium, high, xhigh, max."),
+            "{claude}"
+        );
+
+        let typesafe = validate_harness_reasoning_effort(StepHarness::Typesafe, Some("high"))
+            .expect_err("TypeSafe has no effort setting")
+            .to_string();
+        assert!(typesafe.contains("typesafe harness"), "{typesafe}");
     }
 
     #[test]
@@ -948,10 +1007,29 @@ mod tests {
         assert_eq!(error.option, "json_schema");
 
         let config = AgentConfig::new().with_reasoning_effort("high");
-        let error = validate_harness_agent_config(StepHarness::Acp, &config)
-            .expect_err("ACP must reject unsupported agent options");
+        assert!(validate_harness_agent_config(StepHarness::Acp, &config).is_ok());
+        let error = validate_harness_agent_config(StepHarness::Typesafe, &config)
+            .expect_err("TypeSafe must reject reasoning effort");
         assert_eq!(error.option, "reasoning_effort");
-        assert!(error.to_string().contains("acp"));
+
+        for (option, config) in [
+            (
+                "speed_tier",
+                config.clone().with_speed_tier(crate::SpeedTier::Fast),
+            ),
+            (
+                "permission_mode",
+                AgentConfig {
+                    permission_mode: Some(crate::PermissionMode::Plan),
+                    ..config
+                },
+            ),
+        ] {
+            let error = validate_harness_agent_config(StepHarness::Acp, &config)
+                .expect_err("ACP must reject unsupported agent options");
+            assert_eq!(error.option, option);
+            assert!(error.to_string().contains("acp"));
+        }
     }
 
     #[test]

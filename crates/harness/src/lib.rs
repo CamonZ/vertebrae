@@ -1617,6 +1617,39 @@ mod tests {
         );
     }
 
+    #[test]
+    fn acp_runtime_inherits_step_reasoning_effort() {
+        let id = ProviderId::new("test-agent").unwrap();
+        let factory = HarnessRuntimeFactory::new(HarnessFactoryConfig {
+            provider_profiles: [(
+                id.clone(),
+                ProviderProfile {
+                    executable: Some(executable()),
+                    ..ProviderProfile::new(StepHarness::Acp)
+                },
+            )]
+            .into(),
+            ..Default::default()
+        });
+
+        let instance = factory
+            .create_for_harness(
+                Some(StepHarness::Acp),
+                HarnessRuntimeOptions {
+                    agent_config: AgentConfig::new()
+                        .with_provider(id)
+                        .with_reasoning_effort(" HIGH "),
+                    request_config: RequestConfig::default(),
+                },
+            )
+            .unwrap();
+
+        assert_eq!(
+            instance.request_config.reasoning_effort.as_deref(),
+            Some("high")
+        );
+    }
+
     fn custom_id(id: &str) -> ProviderId {
         ProviderId::new(id).unwrap()
     }
@@ -1754,9 +1787,9 @@ mod tests {
             None,
             AgentConfig::new()
                 .with_provider(custom_id("openrouter"))
-                .with_reasoning_effort("high"),
+                .with_reasoning_effort("minimal"),
         );
-        assert!(effort.to_string().contains("codex harness"), "{effort}");
+        assert!(effort.to_string().contains("claude harness"), "{effort}");
     }
 
     #[test]
@@ -1951,12 +1984,17 @@ mod tests {
             .create(HarnessRuntimeOptions {
                 agent_config: AgentConfig::new()
                     .with_provider(ProviderId::anthropic())
-                    .with_model("sonnet"),
+                    .with_model("sonnet")
+                    .with_reasoning_effort(" MAX "),
                 request_config: RequestConfig::default(),
             })
             .expect("Claude runtime should be selected");
         assert_eq!(claude.provider, ProviderId::anthropic());
         assert_eq!(claude.request_config.model.as_deref(), Some("sonnet"));
+        assert_eq!(
+            claude.request_config.reasoning_effort.as_deref(),
+            Some("max")
+        );
 
         let codex = factory
             .create(HarnessRuntimeOptions {

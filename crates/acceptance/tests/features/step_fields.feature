@@ -53,9 +53,14 @@ Feature: Step questions: prompt and agent-config
     When I add a step "BadCodex" to the workflow with provider "openai", model "gpt-5.5", and reasoning effort "minimal"
     Then the command should fail with "minimal"
 
-  Scenario: Anthropic step with reasoning effort is rejected
-    When I add a step "BadClaude" to the workflow with provider "anthropic", model "opus", and reasoning effort "high"
-    Then the command should fail with "only supported on the codex harness"
+  Scenario: Create an Anthropic step with reasoning effort
+    When I add a step "Claude" to the workflow with provider "anthropic", model "opus", and reasoning effort "max"
+    Then the command should succeed
+    And the step "Claude" in the workflow should have agent_config field "reasoning_effort" equal to "max"
+
+  Scenario: Codex step rejects the Claude-only max reasoning effort
+    When I add a step "BadCodexMax" to the workflow with provider "openai", model "gpt-5.5", and reasoning effort "max"
+    Then the command should fail with "not supported on the codex harness"
 
   Scenario: Create a Codex step with speed tier, personality, and verbosity
     When I add a step "ConfiguredCodex" to the workflow with provider "openai", model "gpt-5.5", speed tier "fast", personality "friendly", and verbosity "high"

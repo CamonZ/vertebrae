@@ -31,8 +31,8 @@ and in the desktop Anthropic chat model picker. Both paths require Claude Code
 alias to Haiku 5.5; alias resolution on other platforms can differ. Use the
 explicit model ID to select this version. Haiku 5.5 has a native 1M-token
 context window, reflected in the chat utilization badge. Claude Code manages
-adaptive thinking and its default medium effort; Vertebrae's explicit
-`reasoning_effort` setting remains Codex-only. See the
+adaptive thinking and its default medium effort unless a step sets
+`reasoning_effort`, which Vertebrae passes as `--effort`. See the
 [Claude Code model configuration](https://code.claude.com/docs/en/model-config)
 for provider availability and configuration.
 

@@ -27,7 +27,7 @@ pub const DEFAULT_CLAUDE_MODELS: &[(&str, &str)] = &[
     ("claude-haiku-5-5", "Claude Haiku 5.5"),
 ];
 
-pub const CLAUDE_REASONING_EFFORTS: &[&str] = &["low", "medium", "high", "xhigh", "max"];
+pub const CLAUDE_REASONING_EFFORTS: &[&str] = vertebrae_core::SUPPORTED_CLAUDE_REASONING_EFFORTS;
 
 /// Claude tools a read-only run may use: they inspect files under the
 /// working directory and never change state.

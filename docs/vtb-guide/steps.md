@@ -235,7 +235,7 @@ request with no property changes before reporting success.
 | `--state <JSON\|STRING>` | | Replace a `structured_inference` step's state; JSON or string template, or `@path` |
 | `--questions <JSON>` | | Replace a `structured_inference` step's question map, inline or `@path` |
 | `--codex-model-provider <PROVIDER>` | | Set `agent_config.codex_model_provider`; alias `--codex-provider`; only valid when the resulting provider is OpenAI/Codex |
-| `--reasoning-effort <EFFORT>` | | Set `agent_config.reasoning_effort`; valid values are `low`, `medium`, `high`, and `xhigh`; only valid on the Codex harness |
+| `--reasoning-effort <EFFORT>` | | Set `agent_config.reasoning_effort`; valid values are `low`, `medium`, `high`, and `xhigh`, plus `max` on Claude; not valid on the TypeSafe harness |
 | `--speed-tier <TIER>` | | Set `agent_config.speed_tier`; values are `default` and `fast` |
 | `--personality <STYLE>` | | Set the provider style identifier; Codex accepts `none`, `friendly`, and `pragmatic` when the selected model advertises support |
 | `--verbosity <LEVEL>` | | Set `agent_config.verbosity` to `low`, `medium`, or `high`; alias `--output-verbosity`; currently valid for OpenAI/Codex |
@@ -278,8 +278,9 @@ path in the CLI diagnostic. A route may be created without configuration as a
 non-runnable draft, and `--clear-route-config` returns a configured route to
 that draft state.
 Built-in provider/model mismatches, Codex upstream provider usage when the
-resulting provider is Anthropic, and reasoning effort or output verbosity on a
-non-Codex harness are rejected by the CLI before the step is updated. For a
+resulting provider is Anthropic, reasoning effort the harness does not accept,
+and output verbosity on a non-Codex harness are rejected by the CLI before the
+step is updated. For a
 custom provider the CLI applies harness rules only when the step selects a
 harness explicitly; the executing daemon validates the rest against its
 profile.
@@ -343,7 +344,7 @@ matching step exists, the command fails with `Step not found: <id>`. If an
 | `agent-config` | Full LLM config JSON (model, budget, tools, permissions) |
 | `provider` | Provider shortcut: built-in (`anthropic`/`claude`, `openai`/`codex`, or `typesafe`) or a custom `[providers.<id>]` ID; `--model-provider` is an alias |
 | `codex-model-provider` | Codex upstream provider shortcut from `~/.codex/config.toml`; `--codex-provider` is an alias |
-| `reasoning-effort` | OpenAI/Codex reasoning effort (`low`, `medium`, `high`, `xhigh`) |
+| `reasoning-effort` | Reasoning effort (`low`, `medium`, `high`, `xhigh`; `max` on Claude) |
 | `agents` | Agent file paths for AI-assisted execution |
 | `skills` | Slash commands available during this step |
 | `transition-to` | Restrict which steps can follow this one |
@@ -709,10 +710,14 @@ The daemon sends `model_provider` through the Codex App Server initialization
 request. Keep API keys and bearer tokens in Codex config or environment, not
 in Vertebrae task data.
 
-Reasoning effort is OpenAI/Codex-only. Valid values are `low`, `medium`,
-`high`, and `xhigh`; unsupported values such as `minimal` are rejected. A step
-with `--provider anthropic` / Claude plus `--reasoning-effort` is rejected
-before persistence or execution.
+Reasoning effort is supported on the Claude, Codex, and ACP harnesses. Valid
+values are `low`, `medium`, `high`, and `xhigh`, and Claude also accepts `max`;
+unsupported values such as `minimal` are rejected. Claude receives the value as
+its `--effort` option. An ACP step sends the value to the agent as its
+`thought_level` session option, and the run fails if the agent does not offer
+that value. A TypeSafe step plus `--reasoning-effort` is rejected before
+persistence or execution. When `--provider` moves a step to another harness,
+an existing effort that harness does not accept is cleared.
 
 Speed tier accepts `default` and `fast`. Codex maps these to its `default` and
 `priority` service tiers; Claude preserves its existing standard/fast-mode

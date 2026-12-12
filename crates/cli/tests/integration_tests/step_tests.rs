@@ -1822,6 +1822,54 @@ mod provider_tests {
     }
 
     #[tokio::test]
+    async fn acp_step_persists_reasoning_effort_on_create_and_update() {
+        let (services, workflow_id) = mk_workflow().await;
+        let step_id = vertebrae_core::Id::fixture("acp-reason-1");
+
+        let mut add = add_cmd_with("Agent", workflow_id, "acp-reason-1", None, None, None);
+        add.harness = Some(CliHarness::Acp);
+        add.reasoning_effort = Some(" HIGH ".to_string());
+        add.execute(&services).await.unwrap();
+
+        let step = services.get_step(step_id).await.unwrap().unwrap();
+        assert_eq!(
+            step.agent_config().unwrap().reasoning_effort.as_deref(),
+            Some("high")
+        );
+
+        let mut update = update_cmd_with("acp-reason-1", None, None, None);
+        update.reasoning_effort = Some("xhigh".to_string());
+        update.execute(&services).await.unwrap();
+
+        let step = services.get_step(step_id).await.unwrap().unwrap();
+        assert_eq!(step.harness, Some(vertebrae_core::StepHarness::Acp));
+        assert_eq!(
+            step.agent_config().unwrap().reasoning_effort.as_deref(),
+            Some("xhigh")
+        );
+    }
+
+    #[tokio::test]
+    async fn acp_step_rejects_unknown_reasoning_effort_before_persistence() {
+        let (services, workflow_id) = mk_workflow().await;
+
+        let mut add = add_cmd_with("Agent", workflow_id, "acp-reason-2", None, None, None);
+        add.harness = Some(CliHarness::Acp);
+        add.reasoning_effort = Some("minimal".to_string());
+
+        let err = add.execute(&services).await.expect_err("must fail");
+
+        assert!(err.to_string().contains("minimal"), "got: {err}");
+        assert!(
+            services
+                .get_step(vertebrae_core::Id::fixture("acp-reason-2"))
+                .await
+                .unwrap()
+                .is_none()
+        );
+    }
+
+    #[tokio::test]
     async fn add_persists_codex_model_provider_with_provider_scoped_model() {
         let (services, workflow_id) = mk_workflow().await;
 
@@ -1929,9 +1977,9 @@ mod provider_tests {
         let mut cmd = add_cmd_with("Bad", workflow_id, "custom-bad-3", None, None, None);
         cmd.provider = Some("openrouter".to_string());
         cmd.harness = Some(CliHarness::Claude);
-        cmd.reasoning_effort = Some("high".to_string());
+        cmd.reasoning_effort = Some("minimal".to_string());
         let err = cmd.execute(&services).await.expect_err("must fail");
-        assert!(err.to_string().contains("codex harness"), "{err}");
+        assert!(err.to_string().contains("claude harness"), "{err}");
     }
 
     #[tokio::test]
@@ -1997,7 +2045,33 @@ mod provider_tests {
     }
 
     #[tokio::test]
-    async fn add_rejects_anthropic_reasoning_effort() {
+    async fn add_persists_anthropic_reasoning_effort() {
+        let (services, workflow_id) = mk_workflow().await;
+
+        let mut cmd = add_cmd_with(
+            "Claude",
+            workflow_id,
+            "claude-reason-1",
+            None,
+            Some("opus".to_string()),
+            Some(ProviderId::anthropic()),
+        );
+        cmd.reasoning_effort = Some(" MAX ".to_string());
+        cmd.execute(&services).await.unwrap();
+
+        let step = services
+            .get_step(vertebrae_core::Id::fixture("claude-reason-1"))
+            .await
+            .unwrap()
+            .unwrap();
+        assert_eq!(
+            step.agent_config().unwrap().reasoning_effort.as_deref(),
+            Some("max")
+        );
+    }
+
+    #[tokio::test]
+    async fn add_rejects_typesafe_reasoning_effort_before_persistence() {
         let (services, workflow_id) = mk_workflow().await;
 
         let mut cmd = add_cmd_with(
@@ -2005,15 +2079,14 @@ mod provider_tests {
             workflow_id,
             "bad-reason-2",
             None,
-            Some("opus".to_string()),
-            Some(ProviderId::anthropic()),
+            None,
+            Some(ProviderId::typesafe()),
         );
         cmd.reasoning_effort = Some("high".to_string());
 
         let err = cmd.execute(&services).await.expect_err("must fail");
-        let msg = err.to_string();
-        assert!(msg.contains("codex harness"), "got: {msg}");
-        assert!(msg.contains("claude"), "got: {msg}");
+
+        assert!(err.to_string().contains("typesafe harness"), "got: {err}");
         assert!(
             services
                 .get_step(vertebrae_core::Id::fixture("bad-reason-2"))
@@ -2181,44 +2254,51 @@ mod provider_tests {
     }
 
     #[tokio::test]
-    async fn update_to_anthropic_clears_stale_reasoning_effort() {
+    async fn switching_provider_keeps_only_efforts_the_new_harness_accepts() {
         let (services, workflow_id) = mk_workflow().await;
 
-        add_cmd_with(
-            "Codex",
-            workflow_id,
-            "reason-upd-3",
-            Some(
-                r#"{"provider":"openai","model":"gpt-5.5","reasoning_effort":"high"}"#.to_string(),
+        for (id, initial, provider, model, expected) in [
+            (
+                "reason-upd-3",
+                r#"{"provider":"openai","model":"gpt-5.5","reasoning_effort":"high"}"#,
+                ProviderId::anthropic(),
+                "opus",
+                Some("high"),
             ),
-            None,
-            None,
-        )
-        .execute(&services)
-        .await
-        .unwrap();
-
-        update_cmd_with(
-            "reason-upd-3",
-            None,
-            Some("opus".to_string()),
-            Some(ProviderId::anthropic()),
-        )
-        .execute(&services)
-        .await
-        .unwrap();
-
-        let step = services
-            .get_step(vertebrae_core::Id::fixture("reason-upd-3"))
+            (
+                "reason-upd-4",
+                r#"{"provider":"anthropic","model":"opus","reasoning_effort":"max"}"#,
+                ProviderId::openai(),
+                "gpt-5.5",
+                None,
+            ),
+        ] {
+            add_cmd_with(
+                "Switch",
+                workflow_id.clone(),
+                id,
+                Some(initial.to_string()),
+                None,
+                None,
+            )
+            .execute(&services)
             .await
-            .unwrap()
             .unwrap();
-        assert_eq!(
-            step.agent_config().unwrap().provider,
-            Some(ProviderId::anthropic())
-        );
-        assert_eq!(step.agent_config().unwrap().model.as_deref(), Some("opus"));
-        assert_eq!(step.agent_config().unwrap().reasoning_effort, None);
+
+            update_cmd_with(id, None, Some(model.to_string()), Some(provider.clone()))
+                .execute(&services)
+                .await
+                .unwrap();
+
+            let step = services
+                .get_step(vertebrae_core::Id::fixture(id))
+                .await
+                .unwrap()
+                .unwrap();
+            let config = step.agent_config().unwrap();
+            assert_eq!(config.provider, Some(provider));
+            assert_eq!(config.reasoning_effort.as_deref(), expected, "{id}");
+        }
     }
 
     #[tokio::test]
