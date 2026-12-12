@@ -24,7 +24,7 @@ async fn named_acp_provider_runs_its_model_on_workflow_dispatch() {
     for (scenario, expected_status, expected_output) in [
         ("saved", "completed", "Hello workflow"),
         ("provider", "completed", "Hello workflow"),
-        ("cancel", "failed", "Cancelled"),
+        ("cancel", "in_progress", ""),
         (
             "unlisted-model",
             "failed",
@@ -136,24 +136,44 @@ async fn named_acp_provider_runs_its_model_on_workflow_dispatch() {
                     task_id: vertebrae_core::fixture_id("session-task"),
                 })
                 .unwrap();
+            wait_for_cancellation_read(&server).await;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !normalized_events(&server)
+                    .await
+                    .iter()
+                    .any(|event| event["type"] == "run_finished")
+                {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            })
+            .await
+            .expect("agent did not finish after cancellation");
+            let updates = execution_requests(&server, 1).await;
+            assert!(
+                updates
+                    .iter()
+                    .all(|update| update["status"] == expected_status),
+                "{updates:?}"
+            );
+        } else {
+            let updates = execution_updates(&server, |updates| {
+                updates
+                    .iter()
+                    .any(|update| update["status"] != "in_progress")
+            })
+            .await;
+            let terminal = updates.last().unwrap();
+            assert_eq!(
+                terminal["status"], expected_status,
+                "{scenario}: {updates:?}"
+            );
+            assert!(
+                terminal["output"]
+                    .as_str()
+                    .is_some_and(|output| output.contains(expected_output)),
+                "{scenario}: {updates:?}"
+            );
         }
-        let updates = execution_updates(&server, |updates| {
-            updates
-                .iter()
-                .any(|update| update["status"] != "in_progress")
-        })
-        .await;
-        let terminal = updates.last().unwrap();
-        assert_eq!(
-            terminal["status"], expected_status,
-            "{scenario}: {updates:?}"
-        );
-        assert!(
-            terminal["output"]
-                .as_str()
-                .is_some_and(|output| output.contains(expected_output)),
-            "{scenario}: {updates:?}"
-        );
         if expected_status == "completed" || scenario == "cancel" {
             let normalized = normalized_events(&server).await;
             assert!(

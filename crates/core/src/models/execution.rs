@@ -9,13 +9,15 @@ use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
 
 /// Execution status for a workflow step
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[cfg_attr(feature = "specta", derive(specta::Type))]
 #[serde(rename_all = "snake_case")]
 pub enum ExecutionStatus {
     InProgress,
+    Cancelling,
     Completed,
     Failed,
+    Cancelled,
 }
 
 impl ExecutionStatus {
@@ -24,6 +26,8 @@ impl ExecutionStatus {
             ExecutionStatus::InProgress => "in_progress",
             ExecutionStatus::Completed => "completed",
             ExecutionStatus::Failed => "failed",
+            ExecutionStatus::Cancelling => "cancelling",
+            ExecutionStatus::Cancelled => "cancelled",
         }
     }
 
@@ -32,12 +36,17 @@ impl ExecutionStatus {
             "in_progress" => Some(ExecutionStatus::InProgress),
             "completed" => Some(ExecutionStatus::Completed),
             "failed" => Some(ExecutionStatus::Failed),
+            "cancelling" => Some(ExecutionStatus::Cancelling),
+            "cancelled" => Some(ExecutionStatus::Cancelled),
             _ => None,
         }
     }
 
     pub fn is_terminal(&self) -> bool {
-        matches!(self, ExecutionStatus::Completed | ExecutionStatus::Failed)
+        matches!(
+            self,
+            ExecutionStatus::Completed | ExecutionStatus::Failed | ExecutionStatus::Cancelled
+        )
     }
 }
 
@@ -790,6 +799,8 @@ mod tests {
         assert_eq!(ExecutionStatus::InProgress.as_str(), "in_progress");
         assert_eq!(ExecutionStatus::Completed.as_str(), "completed");
         assert_eq!(ExecutionStatus::Failed.as_str(), "failed");
+        assert_eq!(ExecutionStatus::Cancelling.as_str(), "cancelling");
+        assert_eq!(ExecutionStatus::Cancelled.as_str(), "cancelled");
     }
 
     #[test]
@@ -797,6 +808,8 @@ mod tests {
         assert_eq!(ExecutionStatus::InProgress.to_string(), "in_progress");
         assert_eq!(ExecutionStatus::Completed.to_string(), "completed");
         assert_eq!(ExecutionStatus::Failed.to_string(), "failed");
+        assert_eq!(ExecutionStatus::Cancelling.to_string(), "cancelling");
+        assert_eq!(ExecutionStatus::Cancelled.to_string(), "cancelled");
     }
 
     #[test]
@@ -813,6 +826,14 @@ mod tests {
             ExecutionStatus::parse("failed"),
             Some(ExecutionStatus::Failed)
         );
+        assert_eq!(
+            ExecutionStatus::parse("cancelling"),
+            Some(ExecutionStatus::Cancelling)
+        );
+        assert_eq!(
+            ExecutionStatus::parse("cancelled"),
+            Some(ExecutionStatus::Cancelled)
+        );
         assert_eq!(ExecutionStatus::parse("invalid"), None);
         assert_eq!(ExecutionStatus::parse(""), None);
     }
@@ -822,5 +843,7 @@ mod tests {
         assert!(!ExecutionStatus::InProgress.is_terminal());
         assert!(ExecutionStatus::Completed.is_terminal());
         assert!(ExecutionStatus::Failed.is_terminal());
+        assert!(!ExecutionStatus::Cancelling.is_terminal());
+        assert!(ExecutionStatus::Cancelled.is_terminal());
     }
 }

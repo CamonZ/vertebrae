@@ -119,20 +119,18 @@ async fn a_step_cancelled_while_queued_at_the_startup_gate_never_spawns() {
             task_id: vertebrae_core::fixture_id("queued-task"),
         })
         .unwrap();
-    let updates = execution_updates(&step.server, |updates| {
-        updates
-            .iter()
-            .any(|update| update["status"] != "in_progress")
-    })
-    .await;
-
-    let terminal = updates.last().unwrap();
-    assert_eq!(terminal["status"], "failed", "{updates:?}");
-    assert_eq!(terminal["output"], "Cancelled", "{updates:?}");
+    wait_for_cancellation_read(&step.server).await;
     // The slot a cancelled step was queued for goes to nobody.
     step.held.release();
     tokio::time::sleep(Duration::from_millis(200)).await;
     assert!(!step.spawned.exists());
+    let updates = execution_requests(&step.server, 1).await;
+    assert!(
+        updates
+            .iter()
+            .all(|update| update["status"] == "in_progress"),
+        "{updates:?}"
+    );
     step.stop().await;
 }
 

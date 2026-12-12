@@ -15,6 +15,7 @@ use vertebrae_sacrum_client::GraphqlClient;
 
 use futures::future::join_all;
 use ractor::{Actor, ActorProcessingErr, ActorRef, SupervisionEvent};
+use vertebrae_core::error::ServiceError;
 use vertebrae_core::execution_service::UpdateExecutionStatusParams;
 use vertebrae_core::models::{AgentConfig, ExecutionStatus};
 use vertebrae_core::{ProviderId, StepHarness};
@@ -602,6 +603,28 @@ fn completed_update_params(
     params
 }
 
+fn terminal_update_params(
+    result: &StepResult,
+    metadata: Option<&ExecutionMetadata>,
+) -> UpdateExecutionStatusParams {
+    match result {
+        StepResult::Completed { output, .. } => completed_update_params(output.as_ref(), metadata),
+        StepResult::Failed {
+            error,
+            schema_errors,
+            ..
+        } => {
+            let output = build_failure_output_payload(error, schema_errors.as_deref());
+            let params =
+                UpdateExecutionStatusParams::new(ExecutionStatus::Failed).with_output(output);
+            match metadata {
+                Some(metadata) => attach_resolved_metadata(params, metadata),
+                None => params,
+            }
+        }
+    }
+}
+
 /// Stable tracing target for verbose daemon diagnostics.
 ///
 /// Lines emitted under this target are gated behind a step's
@@ -1134,6 +1157,20 @@ impl ProjectSupervisor {
         if let Err(e) =
             update_status_by_wire_id(&state.services, execution_id, running_params).await
         {
+            if classify_delivery_error(&e) == DeliveryFailure::Rejected
+                && let Some(remote_status) = self
+                    .acknowledge_if_remote_terminal(execution_id, state)
+                    .await?
+            {
+                tracing::warn!(
+                    execution_id,
+                    remote_status = remote_status.as_str(),
+                    %e,
+                    "Execution already terminal on Sacrum before launch; acknowledging receipt"
+                );
+                return Ok(());
+            }
+
             tracing::error!(
                 "[project:{}] Failed to update execution {} to running: {}",
                 state.project_id,
@@ -1241,7 +1278,6 @@ impl ProjectSupervisor {
         Ok(())
     }
 
-    /// Handle a cancel_step request by finding and stopping the running executor.
     async fn handle_cancel_step(
         &self,
         step_execution_id: &str,
@@ -1255,6 +1291,7 @@ impl ProjectSupervisor {
                 step_execution_id,
                 task_id
             );
+
             if let Err(e) = executor_ref.cast(StepExecutorMessage::Cancel) {
                 tracing::warn!(
                     "[project:{}] Failed to send Cancel to StepExecutor: {} (may have already stopped)",
@@ -1262,25 +1299,16 @@ impl ProjectSupervisor {
                     e
                 );
             }
-        } else if matches!(
-            state.receipts.read(step_execution_id),
-            Ok(Some(Receipt::Received { .. }))
-        ) {
-            let params = UpdateExecutionStatusParams::new(ExecutionStatus::Failed)
-                .with_output("Cancelled before executor launch");
-            if let Err(error) = self
-                .persist_terminal(step_execution_id, params, state)
-                .await
-            {
-                tracing::error!(execution_id = step_execution_id, %error, "Could not journal cancellation");
-            }
-        } else {
-            tracing::warn!(
-                "[project:{}] cancel_step for unknown execution {}, task {}",
-                state.project_id,
-                step_execution_id,
-                task_id
-            );
+        }
+
+        // Both whole-run stops and individual cancellations send cancel_step.
+        // Journal intent before any queued executor result can overwrite it.
+        let cancellation = UpdateExecutionStatusParams::new(ExecutionStatus::Cancelled);
+        if let Err(error) = self
+            .persist_terminal(step_execution_id, cancellation, state)
+            .await
+        {
+            tracing::error!(execution_id = step_execution_id, %error, "Could not journal cancellation");
         }
     }
 
@@ -1291,35 +1319,31 @@ impl ProjectSupervisor {
         result: &StepResult,
         state: &mut ProjectState,
     ) {
-        // Remove from running executors map (it may already be removed by cancel).
         state.running_executors.remove(execution_id);
         state.active_sessions.remove(execution_id);
         let metadata = state.pending_metadata.remove(execution_id);
         state.script_completions.remove(execution_id);
-        let params = match result {
-            StepResult::Completed { output, .. } => {
-                completed_update_params(output.as_ref(), metadata.as_ref())
+        // A cancellation journaled while the executor was running can now
+        // be finalized. StepFinished follows provider or script cleanup.
+        if state.receipts.recovery.contains(execution_id)
+            && let Ok(Some(Receipt::Pending(params))) = state.receipts.read(execution_id)
+            && params.status == ExecutionStatus::Cancelled
+        {
+            if let Err(error) = self.deliver(execution_id, params, state).await {
+                tracing::error!(execution_id, %error, "Could not settle cancellation");
             }
-            StepResult::Failed {
-                error,
-                schema_errors,
-                ..
-            } => {
-                let params = UpdateExecutionStatusParams::new(ExecutionStatus::Failed).with_output(
-                    build_failure_output_payload(error, schema_errors.as_deref()),
-                );
-                match metadata.as_ref() {
-                    Some(metadata) => attach_resolved_metadata(params, metadata),
-                    None => params,
-                }
-            }
-        };
+            return;
+        }
+
+        let params = terminal_update_params(result, metadata.as_ref());
+
         tracing::info!(
             execution_id,
             task_id,
             status = params.status.as_str(),
             "Step executor finished"
         );
+
         if let Err(error) = self.persist_terminal(execution_id, params, state).await {
             tracing::error!(execution_id, task_id, %error, "Could not journal terminal result");
         }
@@ -1343,15 +1367,84 @@ impl ProjectSupervisor {
         params: UpdateExecutionStatusParams,
         state: &mut ProjectState,
     ) -> std::io::Result<()> {
-        match update_status_by_wire_id(&state.services, id, params).await {
-            Ok(()) => {
-                state.receipts.acknowledge(id)?;
+        if params.status == ExecutionStatus::Cancelled {
+            // A recovery tick can race with the executor shutting down.
+            if state.running_executors.contains_key(id) {
+                return Ok(());
             }
-            Err(error) => {
-                tracing::warn!(execution_id=id, %error, "Terminal acknowledgment pending")
+            match self.remote_execution(id, state).await {
+                RemoteExecutionMatch::Cancelling => (),
+                RemoteExecutionMatch::Terminal(_) => return state.receipts.acknowledge(id),
+                RemoteExecutionMatch::Active | RemoteExecutionMatch::Unverified => return Ok(()),
             }
         }
+
+        let local_status = params.status;
+        let error = match update_status_by_wire_id(&state.services, id, params).await {
+            Ok(()) => {
+                state.receipts.acknowledge(id)?;
+                return Ok(());
+            }
+            Err(error) => error,
+        };
+
+        if classify_delivery_error(&error) == DeliveryFailure::Rejected
+            && let Some(remote_status) = self.acknowledge_if_remote_terminal(id, state).await?
+        {
+            if remote_status != local_status {
+                tracing::warn!(
+                    execution_id = id,
+                    local_status = local_status.as_str(),
+                    remote_status = remote_status.as_str(),
+                    %error,
+                    "Rejected pending execution update conflicts with terminal remote status; acknowledging receipt"
+                );
+            } else {
+                tracing::info!(
+                    execution_id = id,
+                    remote_status = remote_status.as_str(),
+                    "Execution already terminal on Sacrum; acknowledging receipt"
+                );
+            }
+
+            return Ok(());
+        }
+
+        tracing::warn!(execution_id = id, %error, "Terminal acknowledgment pending");
         Ok(())
+    }
+
+    async fn acknowledge_if_remote_terminal(
+        &self,
+        id: &str,
+        state: &mut ProjectState,
+    ) -> std::io::Result<Option<ExecutionStatus>> {
+        let RemoteExecutionMatch::Terminal(remote_status) = self.remote_execution(id, state).await
+        else {
+            return Ok(None);
+        };
+
+        state.receipts.acknowledge(id)?;
+        Ok(Some(remote_status))
+    }
+
+    async fn remote_execution(&self, id: &str, state: &ProjectState) -> RemoteExecutionMatch {
+        let remote = match execution_by_wire_id(&state.services, id).await {
+            Ok(remote) => remote,
+            Err(error) => {
+                tracing::debug!(execution_id = id, %error, "Execution reconciliation deferred");
+                return RemoteExecutionMatch::Unverified;
+            }
+        };
+
+        let outcome = evaluate_remote_execution(id, remote.as_ref());
+        if outcome == RemoteExecutionMatch::Unverified {
+            tracing::warn!(
+                execution_id = id,
+                "Could not identify execution during reconciliation"
+            );
+        }
+        outcome
     }
 
     async fn recover_receipt(
@@ -1384,29 +1477,9 @@ impl ProjectSupervisor {
             Some(Receipt::Started) if state.receipts.recovery.contains(id) => (),
             _ => return Ok(()),
         }
-        let remote = match execution_by_wire_id(&state.services, id).await {
-            Ok(Some(remote))
-                if remote
-                    .id
-                    .is_some_and(|remote_id| remote_id.to_string() == id) =>
-            {
-                remote
-            }
-            Ok(_) => {
-                tracing::warn!(
-                    execution_id = id,
-                    "Could not identify execution during reconciliation"
-                );
-                return Ok(());
-            }
-            Err(error) => {
-                tracing::debug!(execution_id=id, %error, "Execution reconciliation deferred");
-                return Ok(());
-            }
-        };
-        if remote.status.is_terminal() {
-            state.receipts.acknowledge(id)?;
-        }
+
+        self.acknowledge_if_remote_terminal(id, state).await?;
+
         Ok(())
     }
 
@@ -1417,6 +1490,68 @@ impl ProjectSupervisor {
             state.project_id
         );
         myself.stop(Some("shutdown requested".to_string()));
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DeliveryFailure {
+    Transient,
+    Rejected,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum RemoteExecutionMatch {
+    Terminal(ExecutionStatus),
+    Cancelling,
+    Active,
+    Unverified,
+}
+
+pub(crate) fn classify_delivery_error(error: &ServiceError) -> DeliveryFailure {
+    match error {
+        ServiceError::NetworkError(_) => DeliveryFailure::Transient,
+        ServiceError::ApiError { status, .. }
+            if *status == 408 || *status == 429 || *status >= 500 =>
+        {
+            DeliveryFailure::Transient
+        }
+        ServiceError::ApiError { .. }
+        | ServiceError::TaskNotFound { .. }
+        | ServiceError::WorkflowNotFound { .. }
+        | ServiceError::ArtifactNotFound { .. }
+        | ServiceError::InvalidTransition { .. }
+        | ServiceError::TaskBlocked { .. }
+        | ServiceError::ValidationFailed { .. }
+        | ServiceError::ParentNotFound { .. }
+        | ServiceError::DependencyNotFound { .. }
+        | ServiceError::CyclicDependency
+        | ServiceError::InvalidInput(_)
+        | ServiceError::ConfigError(_)
+        | ServiceError::HumanInputRejected(_) => DeliveryFailure::Rejected,
+    }
+}
+
+pub(crate) fn evaluate_remote_execution(
+    expected_id: &str,
+    remote: Option<&vertebrae_core::StepExecution>,
+) -> RemoteExecutionMatch {
+    let Some(execution) = remote else {
+        return RemoteExecutionMatch::Unverified;
+    };
+
+    if !execution
+        .id
+        .is_some_and(|remote_id| remote_id.to_string() == expected_id)
+    {
+        return RemoteExecutionMatch::Unverified;
+    }
+
+    if execution.status.is_terminal() {
+        RemoteExecutionMatch::Terminal(execution.status)
+    } else if execution.status == ExecutionStatus::Cancelling {
+        RemoteExecutionMatch::Cancelling
+    } else {
+        RemoteExecutionMatch::Active
     }
 }
 
@@ -1613,13 +1748,28 @@ mod tests {
     ) -> Vec<serde_json::Value> {
         tokio::time::timeout(Duration::from_secs(5), async {
             loop {
-                let requests = server.received_requests().await.unwrap();
+                let requests: Vec<_> = server
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .into_iter()
+                    .filter_map(|request| {
+                        let body =
+                            serde_json::from_slice::<serde_json::Value>(&request.body).unwrap();
+                        body["query"]
+                            .as_str()
+                            .is_some_and(|query| query.contains("update_step_execution"))
+                            .then(|| body["variables"].clone())
+                    })
+                    .collect();
                 if requests.len() >= count {
-                    return requests.into_iter().map(|request| serde_json::from_slice::<serde_json::Value>(&request.body).unwrap()["variables"].clone()).collect();
+                    return requests;
                 }
                 tokio::time::sleep(Duration::from_millis(5)).await;
             }
-        }).await.unwrap()
+        })
+        .await
+        .unwrap()
     }
 
     fn acknowledge_execution(request: &wiremock::Request) -> wiremock::ResponseTemplate {
@@ -1685,7 +1835,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn execute_cancel_and_project_shutdown_settle_before_one_terminal_persistence() {
+    async fn execute_cancel_reconciles_and_project_shutdown_reports_one_failure() {
         // A busy script and a hung host call must both stop on cancellation;
         // the actor stays responsive to CancelStep while either runs.
         for (shutdown, script) in [
@@ -1724,28 +1874,26 @@ mod tests {
                         task_id: vertebrae_core::fixture_id("execute-task"),
                     })
                     .unwrap();
-                execution_requests(&server, 2).await;
+                wait_for_cancellation_read(&server).await;
                 project
                     .stop_and_wait(None, Some(Duration::from_secs(5)))
                     .await
                     .unwrap();
             }
             handle.await.unwrap();
-            let requests = execution_requests(&server, 2).await;
-            assert_eq!(
-                requests.len(),
-                2,
-                "one terminal report on shutdown={shutdown} for {script}"
-            );
-            assert_eq!(requests[1]["status"], "failed");
-            assert!(
-                requests[1]["output"]
-                    .as_str()
-                    .unwrap()
-                    .contains("Cancelled"),
-                "{requests:?}"
-            );
-            assert!(requests[1].get("model_provider").is_none());
+            let requests = execution_requests(&server, 1).await;
+            assert_eq!(requests.len(), if shutdown { 2 } else { 1 }, "{script}");
+            if shutdown {
+                assert_eq!(requests[1]["status"], "failed");
+                assert!(
+                    requests[1]["output"]
+                        .as_str()
+                        .unwrap()
+                        .contains("Cancelled"),
+                    "{requests:?}"
+                );
+                assert!(requests[1].get("model_provider").is_none());
+            }
             let recovered = worker
                 .admit(
                     vertebrae_core::models::ExecuteConfig {
@@ -2040,6 +2188,28 @@ done
             payload["session"] = session;
         }
         payload
+    }
+
+    async fn wait_for_cancellation_read(server: &wiremock::MockServer) {
+        tokio::time::timeout(Duration::from_secs(5), async {
+            loop {
+                if server
+                    .received_requests()
+                    .await
+                    .unwrap()
+                    .iter()
+                    .any(|request| {
+                        let body: serde_json::Value = request.body_json().unwrap();
+                        body["query"].as_str().unwrap().contains("GetExecution")
+                    })
+                {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("cancellation was not reconciled");
     }
 
     /// Ordered `updateStepExecution` variables, once `done` accepts them.
