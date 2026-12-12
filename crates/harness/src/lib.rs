@@ -331,7 +331,10 @@ pub struct HarnessRuntimeFactory {
 mod decision_model;
 pub use decision_model::ResolvedDecisionModel;
 
-pub use vertebrae_harness_acp::{AcpRuntime, Discovery as AcpDiscovery};
+pub use vertebrae_harness_acp::{
+    AcpRuntime, Discovery as AcpDiscovery,
+    run_stdio_bridge_if_requested as run_acp_mcp_bridge_if_requested,
+};
 
 /// Validated executable and literal arguments for an ACP agent.
 #[derive(Clone)]

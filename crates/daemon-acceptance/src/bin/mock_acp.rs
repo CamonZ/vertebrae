@@ -1,6 +1,7 @@
 use std::{
-    io::{BufRead, Lines, Read, StdinLock, Write},
+    io::{BufRead, BufReader, Lines, Read, StdinLock, Write},
     net::TcpStream,
+    process::{Child, ChildStdin, ChildStdout, Command, Stdio},
     time::Duration,
 };
 
@@ -8,11 +9,27 @@ use serde_json::{Value, json};
 
 const SESSION: &str = "mock-acp-session";
 const MODEL: &str = "mock-model";
-const NUDGE_PREFIX: &str = "You finished without submitting your answer.";
+const NUDGE_PREFIX: &str = "You finished without submitting";
 
-struct Endpoint {
-    address: String,
-    authorization: String,
+enum Endpoint {
+    Http {
+        address: String,
+        authorization: String,
+    },
+    Stdio {
+        child: Child,
+        stdin: ChildStdin,
+        stdout: BufReader<ChildStdout>,
+    },
+}
+
+impl Drop for Endpoint {
+    fn drop(&mut self) {
+        if let Self::Stdio { child, .. } = self {
+            let _ = child.kill();
+            let _ = child.wait();
+        }
+    }
 }
 
 struct Agent {
@@ -156,8 +173,8 @@ impl Agent {
         }
     }
 
-    fn submit(&self, attempt: &str) {
-        let Some(endpoint) = &self.endpoint else {
+    fn submit(&mut self, attempt: &str) {
+        let Some(endpoint) = &mut self.endpoint else {
             fail("mock-acp was asked to submit, but the session has no vertebrae MCP server");
         };
         let (arguments, rejected) = match attempt {
@@ -181,33 +198,52 @@ impl Agent {
 }
 
 impl Endpoint {
-    fn call(&self, message: Value) -> Value {
-        let body = message.to_string();
-        let request = format!(
-            "POST /mcp HTTP/1.1\r\nHost: {}\r\nAuthorization: {}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
-            self.address,
-            self.authorization,
-            body.len()
-        );
+    fn call(&mut self, message: Value) -> Value {
+        match self {
+            Self::Http {
+                address,
+                authorization,
+            } => {
+                let body = message.to_string();
+                let request = format!(
+                    "POST /mcp HTTP/1.1\r\nHost: {address}\r\nAuthorization: {authorization}\r\nContent-Type: application/json\r\nAccept: application/json, text/event-stream\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len()
+                );
 
-        let mut stream = TcpStream::connect(&self.address).unwrap_or_else(|error| {
-            fail(&format!("mock-acp could not reach the MCP server: {error}"))
-        });
-        let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
-        let mut response = String::new();
-        if let Err(error) = stream
-            .write_all(request.as_bytes())
-            .and_then(|()| stream.read_to_string(&mut response))
-        {
-            fail(&format!("mock-acp MCP exchange failed: {error}"));
-        }
+                let mut stream = TcpStream::connect(&*address).unwrap_or_else(|error| {
+                    fail(&format!("mock-acp could not reach the MCP server: {error}"))
+                });
+                let _ = stream.set_read_timeout(Some(Duration::from_secs(10)));
+                let mut response = String::new();
+                if let Err(error) = stream
+                    .write_all(request.as_bytes())
+                    .and_then(|()| stream.read_to_string(&mut response))
+                {
+                    fail(&format!("mock-acp MCP exchange failed: {error}"));
+                }
 
-        let (head, body) = response.split_once("\r\n\r\n").unwrap_or((&response, ""));
-        if !head.starts_with("HTTP/1.1 200") {
-            fail(&format!("MCP server answered {head}"));
+                let (head, body) = response.split_once("\r\n\r\n").unwrap_or((&response, ""));
+                if !head.starts_with("HTTP/1.1 200") {
+                    fail(&format!("MCP server answered {head}"));
+                }
+                serde_json::from_str(body).unwrap_or_else(|error| {
+                    fail(&format!("MCP reply is not JSON ({error}): {body}"))
+                })
+            }
+            Self::Stdio { stdin, stdout, .. } => {
+                let line = message.to_string();
+                if let Err(error) = writeln!(stdin, "{line}").and_then(|()| stdin.flush()) {
+                    fail(&format!("mock-acp stdio MCP write failed: {error}"));
+                }
+                let mut reply = String::new();
+                if let Err(error) = stdout.read_line(&mut reply) {
+                    fail(&format!("mock-acp stdio MCP read failed: {error}"));
+                }
+                serde_json::from_str(reply.trim()).unwrap_or_else(|error| {
+                    fail(&format!("stdio MCP reply is not JSON ({error}): {reply}"))
+                })
+            }
         }
-        serde_json::from_str(body)
-            .unwrap_or_else(|error| fail(&format!("MCP reply is not JSON ({error}): {body}")))
     }
 }
 
@@ -215,23 +251,63 @@ fn endpoint(servers: &Value) -> Option<Endpoint> {
     let server = servers
         .as_array()?
         .iter()
-        .find(|server| server["type"] == "http" && server["name"] == "vertebrae")?;
-    let address = server["url"]
-        .as_str()?
-        .strip_prefix("http://")?
-        .strip_suffix("/mcp")?
-        .to_string();
-    let authorization = server["headers"]
-        .as_array()?
-        .iter()
-        .find(|header| header["name"] == "Authorization")?["value"]
-        .as_str()?
-        .to_string();
+        .find(|server| server["name"] == "vertebrae")?;
 
-    let endpoint = Endpoint {
-        address,
-        authorization,
+    let mut endpoint = if server["type"] == "http" {
+        let address = server["url"]
+            .as_str()?
+            .strip_prefix("http://")?
+            .strip_suffix("/mcp")?
+            .to_string();
+        let authorization = server["headers"]
+            .as_array()?
+            .iter()
+            .find(|header| header["name"] == "Authorization")?["value"]
+            .as_str()?
+            .to_string();
+        Endpoint::Http {
+            address,
+            authorization,
+        }
+    } else {
+        let command = server["command"].as_str()?;
+        let args: Vec<&str> = server["args"]
+            .as_array()
+            .map(|items| items.iter().filter_map(Value::as_str).collect())
+            .unwrap_or_default();
+        let mut cmd = Command::new(command);
+        cmd.args(args)
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::inherit());
+        if let Some(env) = server["env"].as_array() {
+            for entry in env {
+                if let (Some(name), Some(value)) = (entry["name"].as_str(), entry["value"].as_str())
+                {
+                    cmd.env(name, value);
+                }
+            }
+        }
+        let mut child = cmd
+            .spawn()
+            .unwrap_or_else(|error| fail(&format!("mock-acp could not spawn stdio MCP: {error}")));
+        let stdin = child
+            .stdin
+            .take()
+            .unwrap_or_else(|| fail("stdio MCP stdin was not piped"));
+        let stdout = BufReader::new(
+            child
+                .stdout
+                .take()
+                .unwrap_or_else(|| fail("stdio MCP stdout was not piped")),
+        );
+        Endpoint::Stdio {
+            child,
+            stdin,
+            stdout,
+        }
     };
+
     endpoint.call(json!({
         "jsonrpc": "2.0",
         "id": "init",

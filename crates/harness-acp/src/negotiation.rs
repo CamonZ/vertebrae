@@ -10,6 +10,7 @@ pub(crate) struct AgentCapabilities {
     pub(crate) fork: bool,
     pub(crate) close: bool,
     pub(crate) steering: bool,
+    pub(crate) mcp_http: bool,
 }
 
 impl AgentCapabilities {
@@ -29,6 +30,10 @@ impl AgentCapabilities {
             fork: session("fork"),
             close: session("close"),
             steering: config::supports_steering(initialized),
+            mcp_http: initialized
+                .pointer("/agentCapabilities/mcpCapabilities/http")
+                .and_then(Value::as_bool)
+                == Some(true),
         }
     }
 

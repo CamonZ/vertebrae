@@ -18,6 +18,7 @@ use vertebrae_core::session::{
 };
 
 pub use config::{Discovery, SessionConfig};
+pub use structured_output::{run_stdio_bridge, run_stdio_bridge_if_requested};
 
 /// A text message recovered from an adapter's session history.
 #[derive(Debug, PartialEq, Eq)]
@@ -249,7 +250,6 @@ impl AcpRuntime {
             cancel,
             output,
         } = opening;
-        let mcp_servers: Vec<&Value> = output.iter().map(OutputTool::mcp_server).collect();
 
         let cwd = tokio::task::spawn_blocking(move || {
             directory
@@ -275,14 +275,12 @@ impl AcpRuntime {
             }
             let capabilities = AgentCapabilities::negotiate(&initialized);
             let method = attach.method(capabilities, history.is_some())?;
-            if !mcp_servers.is_empty()
-                && initialized.pointer("/agentCapabilities/mcpCapabilities/http")
-                    != Some(&Value::Bool(true))
-            {
-                return Err(HarnessError::Unsupported(
-                    "This ACP agent does not accept HTTP MCP servers, so it cannot return structured output".into(),
-                ));
-            }
+            let mcp_servers: Vec<Value> = output
+                .as_ref()
+                .map(|tool| tool.mcp_server(capabilities.mcp_http))
+                .transpose()?
+                .into_iter()
+                .collect();
             let params = match attach.source() {
                 Some(id) => json!({"cwd":cwd, "sessionId":id, "mcpServers":mcp_servers}),
                 None => json!({"cwd":cwd, "mcpServers":mcp_servers}),
