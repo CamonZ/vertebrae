@@ -2649,7 +2649,7 @@ context?: JsonValue | null; output_schema: JsonValue }
 /**
  * Execution status for a workflow step
  */
-export type ExecutionStatus = "in_progress" | "completed" | "failed"
+export type ExecutionStatus = "in_progress" | "cancelling" | "completed" | "failed" | "cancelled"
 /**
  * One fact about a change, e.g. "now calls `retry`".
  */

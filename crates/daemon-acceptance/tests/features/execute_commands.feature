@@ -52,6 +52,6 @@ Feature: Rhai commands
     When I start a TaskRun
     And the command has written "leader.pid" and "child.pid" in the worktree
     And Sacrum broadcasts cancel_step for the running execution
-    And I wait for the execution to reach status "failed"
-    Then the execution status is "failed"
+    And I wait for the execution to reach status "cancelled"
+    Then the execution status is "cancelled"
     And neither "leader.pid" nor "child.pid" is still running
