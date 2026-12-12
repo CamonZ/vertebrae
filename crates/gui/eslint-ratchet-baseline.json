@@ -4498,8 +4498,8 @@
       "complexity": 6,
       "@typescript-eslint/no-base-to-string": 10,
       "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-condition": 5,
-      "max-depth": 7,
+      "@typescript-eslint/no-unnecessary-condition": 4,
+      "max-depth": 6,
       "@typescript-eslint/restrict-template-expressions": 1
     },
     "src/update.test.ts": {

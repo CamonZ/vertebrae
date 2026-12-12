@@ -16,7 +16,10 @@ import type {
   StepExecution,
   TaskRun,
 } from "../../bindings";
-import type { ConversationEvent } from "../../types/conversation";
+import {
+  parseSessionLogs,
+  type ConversationEvent,
+} from "../../types/conversation";
 import type {
   AgentMessage,
   ResultMessage,
@@ -411,12 +414,43 @@ describe("runToThreads — normalized harness events", () => {
       (m) => m.type === "tool"
     ) as ToolMessage[];
     expect(tools).toHaveLength(1);
-    expect(tools[0].evt).toBe("tu-1");
+    expect(tools[0].toolId).toBe("tu-1");
     expect(tools[0].kind).toBe("shell");
     expect(tools[0].cmd).toBe("mix test");
     expect(tools[0].status).toBe("done");
     expect(tools[0].body).toBe("41 tests, 0 failures");
     expect(t.summary?.tools).toBe(1);
+  });
+
+  it("pairs reused call ids with results from their own stream", () => {
+    const call = { tool_call_id: "read", name: "Read", input: {} };
+    const logs = [
+      harnessLog("e2", "tool_call", call, "2024-01-01T10:00:01Z"),
+      harnessLog("e2", "tool_call", call, "2024-01-01T10:00:02Z", {
+        streamId: "other",
+      }),
+      harnessLog(
+        "e2",
+        "tool_output",
+        { tool_call_id: "read", output: "other", status: "failed" },
+        "2024-01-01T10:00:03Z",
+        { streamId: "other" }
+      ),
+      harnessLog(
+        "e2",
+        "tool_output",
+        { tool_call_id: "read", output: "root", status: "completed" },
+        "2024-01-01T10:00:04Z"
+      ),
+    ];
+
+    const thread = conversationEventsToThread(parseSessionLogs(logs));
+    const messages = thread.turns.flatMap((turn) => turn.messages);
+    expect(messages).toMatchObject([
+      { toolId: "read", status: "done", recordedResult: "root" },
+      { toolId: "read", status: "err", recordedResult: "other" },
+    ]);
+    expect(new Set(messages.map((message) => message.evt)).size).toBe(2);
   });
 
   it("maps normalized reasoning, text and failing tool output for Codex", () => {
@@ -738,7 +772,9 @@ describe("runToThreads — normalized spawn correlation", () => {
       | undefined;
     expect(spawn).toBeDefined();
     expect(
-      msgs.find((m) => m.type === "tool" && (m as ToolMessage).evt === "task-1")
+      msgs.find(
+        (m) => m.type === "tool" && (m as ToolMessage).toolId === "task-1"
+      )
     ).toBeUndefined();
     const child = spawn!.thread;
     const childProse = child.turns[0].messages.find(
@@ -748,7 +784,7 @@ describe("runToThreads — normalized spawn correlation", () => {
     const childTool = child.turns[0].messages.find(
       (m) => m.type === "tool"
     ) as ToolMessage;
-    expect(childTool.evt).toBe("child-bash");
+    expect(childTool.toolId).toBe("child-bash");
     expect(childTool.body).toBe("a b c");
     expect(
       msgs.filter(

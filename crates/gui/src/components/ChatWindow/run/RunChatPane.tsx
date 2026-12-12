@@ -32,6 +32,7 @@ import { EventLog, Thread, runToThreads } from "../../thread";
 import type { Thread as ThreadModel } from "../../thread/types";
 import { PaneControls, SvgIcon, type HeaderAction } from "../ChatHeader";
 import { HumanInputGate } from "./HumanInputGate";
+import { RunScrollAnchor } from "./RunScrollAnchor";
 import { usePaneFind } from "../usePaneFind";
 import { ThreadFindContext } from "../../thread/find";
 import { findThread, countThreadMessages } from "./runThreads";
@@ -355,7 +356,13 @@ export const RunPaneWindow = memo(function RunPaneWindow({
               el.scrollHeight - el.scrollTop - el.clientHeight < PIN_THRESHOLD;
           }}
         >
-          {body}
+          <RunScrollAnchor
+            viewport={scrollRef}
+            pinned={pinnedRef}
+            threads={shownThreads}
+          >
+            {body}
+          </RunScrollAnchor>
         </div>
         {humanInputGate && (
           <div className="border-t border-[var(--color-line)] p-3">

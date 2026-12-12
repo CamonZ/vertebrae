@@ -709,3 +709,100 @@ describe("parseHarnessJsonl", () => {
     expect(events).toMatchObject([{ kind: "user_message", text: content }]);
   });
 });
+
+describe("harness replay", () => {
+  function log(
+    sequence: number,
+    type: string,
+    data: Record<string, unknown>,
+    semantics = "delta"
+  ): SessionLog {
+    return {
+      id: String(sequence),
+      step_execution_id: "exec",
+      format: "harness",
+      created_at: "2026-03-17T10:00:00Z",
+      content: JSON.stringify({
+        version: 1,
+        event_id: String(sequence),
+        stream_id: "root",
+        correlation: { item_id: "message", turn_id: "turn" },
+        sequence,
+        type,
+        data,
+        semantics,
+      }),
+    };
+  }
+
+  it("matches the ordered transcript for every history cut and replay overlap", () => {
+    const call = { tool_call_id: "a", name: "Read", status: "running" };
+    const line = {
+      tool_call_id: "a",
+      output: "same\n",
+      status: "running",
+      content_semantics: "delta",
+    };
+    const stream = [
+      log(1, "tool_call", { ...call, input: { path: "fi" } }, "snapshot"),
+      log(2, "text", { text: "one" }),
+      log(3, "tool_output", line),
+      log(
+        4,
+        "tool_call",
+        { ...call, tool_call_id: "b", input: { path: "file" } },
+        "snapshot"
+      ),
+      log(5, "text", { text: " " }),
+      log(6, "tool_call", { ...call, input: { path: "le" } }),
+      log(7, "tool_output", line),
+      log(8, "text", { text: "two" }),
+    ];
+
+    for (let cut = 0; cut <= stream.length; cut++) {
+      for (let overlap = 0; overlap <= cut; overlap++) {
+        const logs = [...stream.slice(cut - overlap), ...stream.slice(0, cut)];
+        expect(parseSessionLogs(logs)).toMatchObject([
+          { kind: "tool_call", toolId: "a", input: { path: "file" } },
+          { kind: "assistant_message", text: "one two" },
+          { kind: "tool_result", result: "same\nsame\n", status: "running" },
+          { kind: "tool_call", toolId: "b", input: { path: "file" } },
+        ]);
+      }
+    }
+  });
+
+  it.each(["failed", "cancelled", "declined", "completed"])(
+    "keeps %s results isolated across executions",
+    (status) => {
+      const tool = { tool_call_id: "a" };
+      const stream = [
+        log(1, "tool_call", { ...tool, name: "Read", input: {} }, "snapshot"),
+        log(2, "tool_output", { ...tool, status, output: "final" }, "snapshot"),
+        log(
+          3,
+          "tool_output",
+          { ...tool, status: "running", output: "late" },
+          "snapshot"
+        ),
+      ];
+      const other = stream.map((row) => ({
+        ...row,
+        step_execution_id: "other",
+      }));
+      const expected = [
+        { kind: "tool_call", toolId: "a" },
+        {
+          kind: "tool_result",
+          result: "final",
+          status,
+          isError: status !== "completed",
+        },
+      ];
+      expect(parseSessionLogs([...stream, ...other])).toMatchObject([
+        ...expected,
+        ...expected,
+      ]);
+    }
+  );
+});

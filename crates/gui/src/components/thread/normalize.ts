@@ -254,6 +254,15 @@ function nextEvt(prefix: string): string {
   return `${prefix}-${EVT_SEQ}`;
 }
 
+function indexToolResults(events: readonly ConversationEvent[]) {
+  const results = new Map<string, ToolResultEvent>();
+  for (const event of events) {
+    if (event.kind === "tool_result")
+      results.set(event.toolKey ?? event.toolUseId, event);
+  }
+  return results;
+}
+
 /** Build a ToolMessage from a tool_call, merging its matching tool_result. */
 function toolMessage(
   call: ToolCallEvent,
@@ -261,14 +270,14 @@ function toolMessage(
   runStartMs: number | null
 ): ToolMessage {
   const isShell = call.toolName === "Bash";
-  const status: ToolMessage["status"] = result
-    ? result.isError
-      ? "err"
-      : "done"
-    : "pending";
+  const status = result
+    ? toolMessageStatus(
+        result.status ?? (result.isError ? "failed" : "completed")
+      )
+    : toolMessageStatus(call.status ?? "started");
   const atMs = ms(call.timestamp);
   const m: ToolMessage = {
-    evt: call.toolId || nextEvt("tool"),
+    evt: call.toolKey ?? (call.toolId || nextEvt("tool")),
     toolId: call.toolId || undefined,
     type: "tool",
     activityInput: { name: call.toolName, input: call.input },
@@ -278,7 +287,7 @@ function toolMessage(
     at: clock(call.timestamp),
     rel: rel(runStartMs, atMs),
     status,
-    error: result?.isError || undefined,
+    error: status === "err" || undefined,
     // Collapsed by default; ToolRow self-toggles on click (read-only Traces).
     collapsed: true,
   };
@@ -347,9 +356,9 @@ function fileEditMessage(
   // recorded worktree annotation still renders the change.
   const actual =
     texts.length > 0 && texts.every((t) => HUNK_HEADER.test(t.diff));
-  const status = fileEditMessageStatus(ev.status);
+  const status = toolMessageStatus(ev.status);
   return {
-    evt: ev.toolId || nextEvt("edit"),
+    evt: ev.toolKey ?? (ev.toolId || nextEvt("edit")),
     toolId: ev.toolId || undefined,
     payloadDiffs: actual ? texts : undefined,
     body: actual ? undefined : texts.map((t) => t.diff).join("\n") || undefined,
@@ -368,7 +377,7 @@ function fileEditMessage(
   };
 }
 
-function fileEditMessageStatus(status: string): ToolMessage["status"] {
+function toolMessageStatus(status: string): ToolMessage["status"] {
   switch (status.toLowerCase()) {
     case "started":
     case "running":
@@ -841,10 +850,7 @@ function eventsToTurns(
 ): Turn[] {
   // Pre-index tool_results by id for O(1) pairing across the WHOLE execution
   // (a subagent's tool_result pairs with the subagent's tool_call by id).
-  const resultById = new Map<string, ToolResultEvent>();
-  for (const ev of events) {
-    if (ev.kind === "tool_result") resultById.set(ev.toolUseId, ev);
-  }
+  const resultById = indexToolResults(events);
 
   // Resolve the per-execution speaker/model from the (first) session_start.
   let speaker: string | undefined;
@@ -926,7 +932,7 @@ function eventsToMessages(
         (event): event is FileEditEvent =>
           event.kind === "file_edit" && event.toolId.length > 0
       )
-      .map((event) => event.toolId)
+      .map((event) => event.toolKey ?? event.toolId)
   );
   for (const ev of events) {
     switch (ev.kind) {
@@ -992,8 +998,10 @@ function eventsToMessages(
         );
         break;
       case "tool_call":
-        if (fileEditIds.has(ev.toolId)) break;
-        out.push(toolMessage(ev, resultById.get(ev.toolId), runStartMs));
+        if (fileEditIds.has(ev.toolKey ?? ev.toolId)) break;
+        out.push(
+          toolMessage(ev, resultById.get(ev.toolKey ?? ev.toolId), runStartMs)
+        );
         break;
       case "tool_result":
         // Merged into its tool_call — not its own row.
@@ -1459,13 +1467,7 @@ export function chatTurnEventsToMessages(
   events: ConversationEvent[],
   opts: ChatTurnOptions = {}
 ): Message[] {
-  let resultById = opts.resultById;
-  if (!resultById) {
-    resultById = new Map<string, ToolResultEvent>();
-    for (const ev of events) {
-      if (ev.kind === "tool_result") resultById.set(ev.toolUseId, ev);
-    }
-  }
+  const resultById = opts.resultById ?? indexToolResults(events);
   const msgs = groupBySpawn(
     events,
     resultById,
@@ -1490,13 +1492,7 @@ export function chatTurnEventsToMessages(
 export function conversationEventsToThread(
   events: readonly ConversationEvent[]
 ): Thread {
-  const resultById = new Map<string, ToolResultEvent>();
-  for (const event of events) {
-    if (event.kind === "tool_result") {
-      resultById.set(event.toolUseId, event);
-    }
-  }
-
+  const resultById = indexToolResults(events);
   const assistantLabel = events.find(
     (event): event is Extract<ConversationEvent, { kind: "session_start" }> =>
       event.kind === "session_start"
