@@ -4,6 +4,8 @@ use crate::git::{self, GitError, Limits, MarkerReason, Side};
 use crate::patch::{self, FileStatus};
 use std::{collections::BTreeMap, path::Path};
 
+mod totals;
+
 const FILE_LIMIT: usize = 512 * 1024;
 const TOTAL_LIMIT: usize = 4 * 1024 * 1024;
 
@@ -353,23 +355,18 @@ pub fn load_comparison(
 
     let rendered = patch::compare(&before, &after, &limits)?;
 
-    let base_tree = repo
-        .find_commit(git2::Oid::from_str(&comparison.base_commit)?)?
-        .tree()?;
-    let target_tree = repo
-        .find_commit(git2::Oid::from_str(&comparison.target_commit)?)?
-        .tree()?;
+    let counter = totals::Counter {
+        repo: &repo,
+        root,
+        comparison: &comparison,
+        before: &before,
+        after: &after,
+    };
     let mut files = Vec::with_capacity(rendered.len());
 
     for (entry, patch) in rendered {
-        let totals = file_totals(
-            &repo,
-            &base_tree,
-            &target_tree,
-            working_tree,
-            &entry.path,
-            entry.old_path.as_deref(),
-        )?;
+        let totals = counter.count(&entry.path, entry.old_path.as_deref())?;
+
         files.push(WorktreeChange {
             path: entry.path,
             old_path: entry.old_path,
@@ -402,69 +399,6 @@ pub fn load_comparison(
                 Ok::<_, GitError>(sum)
             })?,
         files,
-    })
-}
-
-/// Count independently of the renderer's content and patch budgets. Libgit2
-/// owns line statistics and binary classification; no Git subprocess is used.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn file_totals(
-    repo: &git2::Repository,
-    base: &git2::Tree<'_>,
-    target: &git2::Tree<'_>,
-    working_tree: bool,
-    path: &str,
-    old_path: Option<&str>,
-) -> Result<DiffTotals, GitError> {
-    let mut options = git2::DiffOptions::new();
-    options
-        .update_index(false)
-        .ignore_submodules(true)
-        .disable_pathspec_match(true)
-        .pathspec(path)
-        .include_untracked(true)
-        .recurse_untracked_dirs(true)
-        .show_untracked_content(true);
-
-    if let Some(old) = old_path {
-        options.pathspec(old);
-    }
-
-    let mut diff = if working_tree {
-        repo.diff_tree_to_workdir_with_index(Some(base), Some(&mut options))?
-    } else {
-        repo.diff_tree_to_tree(Some(base), Some(target), Some(&mut options))?
-    };
-
-    if old_path.is_some() {
-        let mut find = git2::DiffFindOptions::new();
-        find.renames(true)
-            .for_untracked(true)
-            .rename_threshold(50)
-            .rename_limit(50);
-        diff.find_similar(Some(&mut find))?;
-    }
-
-    let stats = diff.stats()?;
-    let mut binary_files = 0;
-
-    for delta in diff.deltas() {
-        if delta.flags().contains(git2::DiffFlags::BINARY) {
-            binary_files += 1;
-        }
-    }
-
-    let count = |value| {
-        u32::try_from(value).map_err(|_| GitError::Malformed("diff totals overflow".into()))
-    };
-
-    Ok(DiffTotals {
-        additions: count(stats.insertions())?,
-        deletions: count(stats.deletions())?,
-        binary_files,
     })
 }
 
@@ -699,7 +633,7 @@ mod comparison_tests {
     use super::*;
     use std::fs;
 
-    fn git(root: &Path, args: &[&str], _limit: usize) -> Result<Vec<u8>, GitError> {
+    pub(super) fn git(root: &Path, args: &[&str], _limit: usize) -> Result<Vec<u8>, GitError> {
         let output = crate::fixture_git()
             .arg("--no-optional-locks")
             .arg("-C")
@@ -714,7 +648,7 @@ mod comparison_tests {
         }
     }
 
-    fn git_ok(root: &Path, args: &[&str]) {
+    pub(super) fn git_ok(root: &Path, args: &[&str]) {
         let output = crate::fixture_git()
             .arg("-C")
             .arg(root)
@@ -729,7 +663,7 @@ mod comparison_tests {
         );
     }
 
-    fn fixture() -> tempfile::TempDir {
+    pub(super) fn fixture() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
 
@@ -749,7 +683,11 @@ mod comparison_tests {
         git_ok(root, &["commit", "-m", path]);
     }
 
-    fn request(base: &str, target: ComparisonEndpoint, merge_base: bool) -> ComparisonRequest {
+    pub(super) fn request(
+        base: &str,
+        target: ComparisonEndpoint,
+        merge_base: bool,
+    ) -> ComparisonRequest {
         ComparisonRequest {
             base: Some(ComparisonEndpoint::Ref(base.into())),
             target,
@@ -862,66 +800,5 @@ mod comparison_tests {
         git_ok(root, &["checkout", "--orphan", "unrelated"]);
         git_ok(root, &["commit", "--allow-empty", "-m", "unrelated"]);
         assert!(load_comparison(root, request("main", ComparisonEndpoint::Head, true)).is_err());
-    }
-
-    #[hegel::test]
-    fn generated_library_totals_agree_with_git_numstat(tc: hegel::TestCase) {
-        use hegel::generators as gs;
-        let dir = fixture();
-        let root = dir.path();
-
-        git_ok(root, &["mv", "original", "renamed with\tλ\n"]);
-        let count = tc.draw(gs::integers::<usize>().max_value(6));
-        let mut additions = 0;
-        let mut binary = 0;
-
-        for index in 0..count {
-            let lines = tc.draw(gs::integers::<u8>().max_value(100));
-            let is_binary = tc.draw(gs::booleans());
-            let bytes = if is_binary {
-                binary += 1;
-                vec![0, 1, 2]
-            } else {
-                additions += u32::from(lines);
-                "line\n".repeat(usize::from(lines)).into_bytes()
-            };
-            fs::write(root.join(format!(":(literal) file {index}\tλ\n")), bytes).unwrap();
-        }
-
-        git_ok(root, &["add", "."]);
-        let result = load_comparison(
-            root,
-            request("HEAD", ComparisonEndpoint::WorkingTree, false),
-        )
-        .unwrap();
-        let independent =
-            parse_numstat(&git(root, &["diff", "HEAD", "--numstat", "-z"], LIST_LIMIT).unwrap())
-                .unwrap();
-
-        assert_eq!(
-            (
-                result.totals.additions,
-                result.totals.deletions,
-                result.totals.binary_files
-            ),
-            (additions, 0, binary)
-        );
-        assert_eq!(
-            (
-                result.totals.additions,
-                result.totals.deletions,
-                result.totals.binary_files
-            ),
-            (
-                independent.additions,
-                independent.deletions,
-                independent.binary_files
-            )
-        );
-        assert!(result
-            .files
-            .iter()
-            .any(|file| file.path == "renamed with\tλ\n"
-                && file.old_path.as_deref() == Some("original")));
     }
 }
