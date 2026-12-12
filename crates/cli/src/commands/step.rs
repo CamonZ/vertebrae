@@ -389,10 +389,10 @@ pub struct StepAddCommand {
     #[arg(long, alias = "codex-provider", value_name = "PROVIDER")]
     pub codex_model_provider: Option<String>,
 
-    /// OpenAI/Codex reasoning effort (low, medium, high, xhigh).
+    /// Reasoning effort (low, medium, high, xhigh; max on claude).
     ///
-    /// Convenience shortcut for `agent_config.reasoning_effort`. Only valid
-    /// with `--provider openai`.
+    /// Convenience shortcut for `agent_config.reasoning_effort`. Not valid
+    /// on the typesafe harness.
     #[arg(long, value_name = "EFFORT")]
     pub reasoning_effort: Option<String>,
 
@@ -557,7 +557,9 @@ fn build_overlayed_agent_config(
     };
     if provider_overridden
         && overrides.reasoning_effort.is_none()
-        && harness.is_some_and(|harness| harness != StepHarness::Codex)
+        && harness.is_some_and(|harness| {
+            normalize_harness_reasoning_effort(harness, config.reasoning_effort.as_deref()).is_err()
+        })
     {
         config.reasoning_effort = None;
     }
@@ -1227,10 +1229,10 @@ pub struct StepUpdateCommand {
     #[arg(long, alias = "codex-provider", value_name = "PROVIDER")]
     pub codex_model_provider: Option<String>,
 
-    /// New OpenAI/Codex reasoning effort (low, medium, high, xhigh).
+    /// New reasoning effort (low, medium, high, xhigh; max on claude).
     ///
-    /// Convenience shortcut for `agent_config.reasoning_effort`. Only valid
-    /// when the resulting provider is OpenAI/Codex.
+    /// Convenience shortcut for `agent_config.reasoning_effort`. Not valid
+    /// when the resulting harness is typesafe.
     #[arg(long, value_name = "EFFORT")]
     pub reasoning_effort: Option<String>,
 

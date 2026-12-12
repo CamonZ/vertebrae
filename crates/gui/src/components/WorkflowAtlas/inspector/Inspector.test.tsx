@@ -353,6 +353,9 @@ describe("WorkflowInspector", () => {
         fireEvent.change(screen.getByLabelText("Model"), {
           target: { value: "agent-model" },
         });
+        fireEvent.change(screen.getByLabelText("Reasoning effort"), {
+          target: { value: "medium" },
+        });
       }
       fireEvent.click(screen.getByRole("button", { name: "Create step" }));
 
@@ -366,6 +369,7 @@ describe("WorkflowInspector", () => {
                     agent_config: expect.objectContaining({
                       provider: "gemini-neon",
                       model: "agent-model",
+                      reasoning_effort: "medium",
                     }),
                   }),
                 }
@@ -1271,7 +1275,10 @@ describe("StepInspector", () => {
             output_schema: null,
             agents: [],
             skills: [],
-            agent_config: createMockAgentConfig({ provider: "gemini-neon" }),
+            agent_config: createMockAgentConfig({
+              provider: "gemini-neon",
+              reasoning_effort: "high",
+            }),
           },
         })
       );
@@ -1295,7 +1302,10 @@ describe("StepInspector", () => {
           expect.objectContaining({
             harness,
             config: expect.objectContaining({
-              agent_config: expect.objectContaining({ provider: null }),
+              agent_config: expect.objectContaining({
+                provider: null,
+                reasoning_effort: "high",
+              }),
             }),
           }),
           testProjectScope
@@ -1303,6 +1313,90 @@ describe("StepInspector", () => {
       );
     }
   );
+
+  function renderInferenceStep(harness: StepHarness, reasoningEffort: string) {
+    mockUseStep(
+      stepFixture({
+        harness,
+        config: {
+          version: 1,
+          prompt: "Run",
+          output_schema: null,
+          agents: [],
+          skills: [],
+          agent_config: createMockAgentConfig({
+            provider: harness === "acp" ? "gemini-neon" : null,
+            reasoning_effort: reasoningEffort,
+          }),
+        },
+      })
+    );
+    render(
+      <StepInspector
+        model={MODEL}
+        workflowId="wf-build"
+        stepId="s1"
+        onSelect={vi.fn()}
+        onClose={vi.fn()}
+      />
+    );
+    fireEvent.click(screen.getByRole("button", { name: "Edit" }));
+  }
+
+  async function savedAgentConfig() {
+    fireEvent.click(screen.getByRole("button", { name: "Save step" }));
+    const { calls } = vi.mocked(commands).updateStep.mock;
+
+    await waitFor(() => {
+      expect(calls).toHaveLength(1);
+    });
+
+    return calls[0]?.[0].config;
+  }
+
+  it.each([
+    ["claude", ["", "low", "medium", "high", "xhigh", "max"], "max", "max"],
+    ["codex", ["", "low", "medium", "high", "xhigh"], "xhigh", "xhigh"],
+    ["acp", ["", "low", "medium", "high", "xhigh"], "", null],
+  ] as const)(
+    "edits the %s step reasoning effort",
+    async (harness, options, selection, saved) => {
+      renderInferenceStep(harness, "high");
+      const effort = screen.getByLabelText("Reasoning effort");
+
+      expect(effort).toHaveValue("high");
+      expect(
+        within(effort)
+          .getAllByRole("option")
+          .map((option) => option.getAttribute("value"))
+      ).toEqual(options);
+
+      fireEvent.change(effort, { target: { value: selection } });
+
+      expect(await savedAgentConfig()).toMatchObject({
+        agent_config: { reasoning_effort: saved },
+      });
+    }
+  );
+
+  it("drops a reasoning effort the new harness does not accept", async () => {
+    renderInferenceStep("claude", "max");
+
+    fireEvent.change(screen.getByLabelText("Step harness"), {
+      target: { value: "codex" },
+    });
+
+    expect(screen.getByLabelText("Reasoning effort")).toHaveValue("");
+    expect(await savedAgentConfig()).toMatchObject({
+      agent_config: { reasoning_effort: null },
+    });
+  });
+
+  it("offers no reasoning effort on TypeSafe steps", () => {
+    renderInferenceStep("typesafe", "");
+
+    expect(screen.queryByLabelText("Reasoning effort")).not.toBeInTheDocument();
+  });
 
   it("rejects invalid structured_inference questions without saving", () => {
     mockUseStep(

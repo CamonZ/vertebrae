@@ -3,7 +3,8 @@ import {
   useSelectedProjectScope,
 } from "../../../stores/projectSelection";
 import { AcpStepProviderFields } from "./AcpStepProviderFields";
-import { STEP_HARNESS_LABELS } from "./stepHarnessOptions";
+import { StepReasoningEffortField } from "./StepReasoningEffortField";
+import { STEP_HARNESS_LABELS, stepReasoningEffort } from "./stepHarnessOptions";
 /* ──────────────────────────────────────────────────────────────────
    Workflow Atlas — Inspector content (workflow mode).
 
@@ -83,6 +84,7 @@ export function WorkflowInspector({
   const [newHarness, setNewHarness] = useState<StepHarness | null>(null);
   const [acpProvider, setAcpProvider] = useState("");
   const [acpModel, setAcpModel] = useState("");
+  const [newReasoningEffort, setNewReasoningEffort] = useState("");
   const [newTransition, setNewTransition] = useState("");
   const [newStructured, setNewStructured] = useState<StructuredInferenceInput>(
     EMPTY_STRUCTURED_INPUT
@@ -159,6 +161,10 @@ export function WorkflowInspector({
       return;
     }
     const acp = newHarness === "acp" && newType === "llm_inference";
+    const reasoningEffort =
+      newType === "llm_inference" && newHarness
+        ? stepReasoningEffort(newHarness, newReasoningEffort)
+        : null;
     if (acp && !acpProvider.trim()) {
       setAddError("Enter a configured ACP provider ID.");
       return;
@@ -185,11 +191,16 @@ export function WorkflowInspector({
             config:
               newType === "structured_inference"
                 ? structuredConfig
-                : acp
+                : acp || reasoningEffort
                   ? {
                       agent_config: {
-                        provider: acpProvider.trim(),
-                        model: acpModel.trim() || null,
+                        ...(acp
+                          ? {
+                              provider: acpProvider.trim(),
+                              model: acpModel.trim() || null,
+                            }
+                          : {}),
+                        reasoning_effort: reasoningEffort,
                       },
                     }
                   : newType === "llm_inference" ||
@@ -210,6 +221,7 @@ export function WorkflowInspector({
       setNewHarness(null);
       setAcpProvider("");
       setAcpModel("");
+      setNewReasoningEffort("");
       setNewStructured(EMPTY_STRUCTURED_INPUT);
       setAdding(false);
       if (created.id)
@@ -449,6 +461,13 @@ export function WorkflowInspector({
                     setAcpModel("");
                   }}
                   onModel={setAcpModel}
+                />
+              )}
+              {newType === "llm_inference" && (
+                <StepReasoningEffortField
+                  harness={newHarness}
+                  value={newReasoningEffort}
+                  onChange={setNewReasoningEffort}
                 />
               )}
               {newType === "structured_inference" ? (

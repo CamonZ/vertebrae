@@ -39,9 +39,10 @@ pub use id::{
 pub use model_catalog::{
     BuiltinProvider, DEFAULT_TYPESAFE_MODEL, ProviderAgentOptionMismatch, ProviderModelMismatch,
     ProviderPersonalityMismatch, ProviderReasoningEffortMismatch, ProviderVerbosityMismatch,
-    SUPPORTED_OPENAI_REASONING_EFFORTS, classify_model, normalize_harness_personality,
-    normalize_harness_reasoning_effort, normalize_harness_verbosity, normalize_personality,
-    validate_harness_agent_config, validate_harness_reasoning_effort, validate_provider_model,
+    SUPPORTED_CLAUDE_REASONING_EFFORTS, SUPPORTED_OPENAI_REASONING_EFFORTS, classify_model,
+    harness_reasoning_efforts, normalize_harness_personality, normalize_harness_reasoning_effort,
+    normalize_harness_verbosity, normalize_personality, validate_harness_agent_config,
+    validate_harness_reasoning_effort, validate_provider_model,
     validate_provider_model_with_codex_provider,
 };
 pub use notification_service::{

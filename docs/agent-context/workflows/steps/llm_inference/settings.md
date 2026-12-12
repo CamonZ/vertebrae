@@ -11,7 +11,9 @@ Use this when: the user names a model, or wants faster, deeper or cheaper runs.
   models in its `[providers.<id>]` `models` list. Do not hard-code model IDs;
   ask, or check `vtb step add --help`.
 - `speed_tier`: `default` or `fast` (Codex priority tier / Claude fast mode).
-- `reasoning_effort` (Codex only): `low`, `medium`, `high`, `xhigh`.
+- `reasoning_effort` (Claude, Codex and ACP): `low`, `medium`, `high`,
+  `xhigh`, plus `max` on Claude. ACP applies it as the agent's `thought_level`;
+  the run fails if the agent does not offer the value.
 - `verbosity` (Codex only), `personality` (model-dependent), and
   `codex_model_provider` for an upstream from `~/.codex/config.toml` (built-in
   `openai` only; prefer a custom provider).

@@ -4,7 +4,8 @@ import {
   useProjectScopeGeneration,
 } from "../../../stores/projectSelection";
 import { AcpStepProviderFields } from "./AcpStepProviderFields";
-import { STEP_HARNESS_LABELS } from "./stepHarnessOptions";
+import { StepReasoningEffortField } from "./StepReasoningEffortField";
+import { STEP_HARNESS_LABELS, stepReasoningEffort } from "./stepHarnessOptions";
 /* ──────────────────────────────────────────────────────────────────
    Workflow Atlas — Inspector content (step mode).
 
@@ -185,6 +186,7 @@ function StepInspectorContent({
   const [seededTransitionsTo, setSeededTransitionsTo] = useState("");
   const [acpProvider, setAcpProvider] = useState("");
   const [modelValue, setModelValue] = useState("");
+  const [reasoningEffort, setReasoningEffort] = useState("");
   const [outputSchema, setOutputSchema] = useState("");
   const [routeConfig, setRouteConfig] = useState("");
   const [persistenceOptions, setPersistenceOptions] = useState("");
@@ -219,6 +221,7 @@ function StepInspectorContent({
     setSeededTransitionsTo(seededTransitions);
     setModelValue(inferenceConfig?.agent_config?.model ?? "");
     setAcpProvider(inferenceConfig?.agent_config?.provider ?? "");
+    setReasoningEffort(inferenceConfig?.agent_config?.reasoning_effort ?? "");
     setOutputSchema(
       cfg.config && "output_schema" in cfg.config && cfg.config.output_schema
         ? JSON.stringify(cfg.config.output_schema, null, 2)
@@ -334,8 +337,7 @@ function StepInspectorContent({
                 routeStepId: sessionStepId,
                 routeConfig:
                   sessionStep?.step_type === "route"
-                    ? (sessionStep.config as RouteConfig | null)
-                        ?.route_config
+                    ? (sessionStep.config as RouteConfig | null)?.route_config
                     : null,
               };
             })
@@ -392,9 +394,7 @@ function StepInspectorContent({
       ? (cfg.config as LlmInferenceConfig | null)
       : null;
   const executeConfig =
-    cfg?.step_type === "execute"
-      ? (cfg.config as ExecuteConfig | null)
-      : null;
+    cfg?.step_type === "execute" ? (cfg.config as ExecuteConfig | null) : null;
   const isExecute = cfg?.step_type === "execute";
   const route =
     cfg?.step_type === "route" ? (cfg.config as RouteConfig | null) : null;
@@ -562,6 +562,14 @@ function StepInspectorContent({
                   : cfg?.harness === "acp"
                     ? { provider: null }
                     : {}),
+                ...(harness
+                  ? {
+                      reasoning_effort: stepReasoningEffort(
+                        harness,
+                        reasoningEffort
+                      ),
+                    }
+                  : {}),
                 model: modelValue || null,
               },
               output_schema: parsedSchema,
@@ -734,6 +742,11 @@ function StepInspectorContent({
                   />
                 </label>
               )}
+              <StepReasoningEffortField
+                harness={harness}
+                value={reasoningEffort}
+                onChange={setReasoningEffort}
+              />
             </>
           ) : null}
           {isStructured ? (
