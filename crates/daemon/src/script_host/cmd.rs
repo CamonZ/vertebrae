@@ -45,6 +45,7 @@ struct Spec {
     cwd: PathBuf,
     env: BTreeMap<String, String>,
     stdin: Option<String>,
+    log_stdout: bool,
 }
 
 /// What the finished leader left behind.
@@ -102,6 +103,7 @@ impl Spec {
             cwd: working_dir.to_path_buf(),
             env: BTreeMap::from([("PATH".to_owned(), search_path.to_owned())]),
             stdin: None,
+            log_stdout: true,
         };
         for (key, value) in map_argument(opts, "Command options")? {
             match key.as_str() {
@@ -112,12 +114,17 @@ impl Spec {
                     }
                     spec.cwd = working_dir.join(cwd);
                 }
+                "log_stdout" => {
+                    spec.log_stdout = value
+                        .as_bool()
+                        .map_err(|_| HostError::invalid("log_stdout must be a boolean"))?;
+                }
                 "env" => spec.env.extend(env_argument(value)?),
                 "stdin" if value.is_unit() => spec.stdin = None,
                 "stdin" => spec.stdin = Some(string_argument(value, "stdin")?),
                 other => {
                     return Err(HostError::invalid(format!(
-                        "Unknown command option {other:?}; accepted keys are cwd, env and stdin"
+                        "Unknown command option {other:?}; accepted keys are cwd, env, stdin and log_stdout"
                     )));
                 }
             }
@@ -184,8 +191,8 @@ async fn supervise(
     // Tokio forgets the pid once the leader is reaped; the group outlives it.
     let group = child.id();
     let stdin = feed(&mut child, spec.stdin);
-    let stdout = tokio::spawn(drain_stdout(child.stdout.take(), log));
-    let stderr = drain(child.stderr.take());
+    let stdout = drain(child.stdout.take(), spec.log_stdout.then_some(log));
+    let stderr = drain(child.stderr.take(), None);
     let aborts = [
         stdin.abort_handle(),
         stdout.abort_handle(),
@@ -252,7 +259,12 @@ fn feed(child: &mut Child, input: Option<String>) -> JoinHandle<std::io::Result<
 
 fn drain(
     pipe: Option<impl AsyncRead + Unpin + Send + 'static>,
+    preview: Option<Arc<ScriptLog>>,
 ) -> JoinHandle<std::io::Result<Vec<u8>>> {
+    if let Some(log) = preview {
+        return tokio::spawn(drain_stdout(pipe, log));
+    }
+
     tokio::spawn(async move {
         let mut output = Vec::new();
         if let Some(mut pipe) = pipe {
@@ -274,43 +286,97 @@ async fn drain_stdout(
     };
     let mut chunk = [0; MAX_LOG_BYTES];
     let mut line_start = 0;
-    let mut dropped = 0;
+    let mut preview = Preview::new(&log);
+
     loop {
-        let read = pipe.read(&mut chunk).await?;
+        let read = tokio::select! {
+            biased;
+            () = tokio::time::sleep_until(preview.deadline), if preview.lines > 0 => {
+                preview.send();
+                continue;
+            }
+            read = pipe.read(&mut chunk) => read?,
+        };
         if read == 0 {
             if line_start < output.len() {
-                dropped += usize::from(!offer_line(&log, &output[line_start..]));
+                preview.push(&output[line_start..]);
             }
-            break;
+            return Ok(output);
         }
+
         let offset = output.len();
         output.extend_from_slice(&chunk[..read]);
-        for (index, _) in chunk[..read]
-            .iter()
-            .enumerate()
-            .filter(|(_, byte)| **byte == b'\n')
-        {
-            let end = offset + index;
-            dropped += usize::from(!offer_line(&log, &output[line_start..end]));
-            line_start = end + 1;
+        for (index, byte) in chunk[..read].iter().enumerate() {
+            if *byte == b'\n' {
+                let end = offset + index;
+                preview.push(&output[line_start..end]);
+                line_start = end + 1;
+            }
         }
     }
-    if dropped > 0 {
-        tracing::warn!(
-            dropped,
-            "Skipped command stdout session logs while the queue was full"
-        );
-    }
-    Ok(output)
 }
 
-fn offer_line(log: &ScriptLog, line: &[u8]) -> bool {
-    let line = line.strip_suffix(b"\r").unwrap_or(line);
-    let mut text = String::from_utf8_lossy(&line[..line.len().min(MAX_LOG_BYTES)]).into_owned();
-    if line.len() > MAX_LOG_BYTES {
-        text.push_str(" … [stdout line truncated]");
+struct Preview<'a> {
+    log: &'a ScriptLog,
+    text: String,
+    lines: usize,
+    dropped: usize,
+    deadline: tokio::time::Instant,
+}
+
+impl<'a> Preview<'a> {
+    fn new(log: &'a ScriptLog) -> Self {
+        Self {
+            log,
+            text: String::new(),
+            lines: 0,
+            dropped: 0,
+            deadline: tokio::time::Instant::now(),
+        }
     }
-    log.offer_stdout(text)
+
+    fn push(&mut self, line: &[u8]) {
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let text = String::from_utf8_lossy(&line[..line.len().min(MAX_LOG_BYTES)]);
+        let (text, truncated) = vertebrae_worktree_changes::excerpt::cut(&text, MAX_LOG_BYTES);
+        let oversized = truncated || line.len() > MAX_LOG_BYTES;
+        if oversized || self.text.len() + 1 + text.len() > MAX_LOG_BYTES {
+            self.send();
+        }
+
+        if self.lines == 0 {
+            self.deadline = tokio::time::Instant::now() + Duration::from_millis(40);
+        } else {
+            self.text.push('\n');
+        }
+        self.lines += 1;
+        self.text.push_str(text);
+        if oversized {
+            self.text.push_str(" … [stdout line truncated]");
+        }
+        if self.text.len() >= MAX_LOG_BYTES {
+            self.send();
+        }
+    }
+
+    fn send(&mut self) {
+        if self.lines > 0 && !self.log.offer_stdout(std::mem::take(&mut self.text)) {
+            self.dropped += self.lines;
+        }
+        self.lines = 0;
+    }
+}
+
+impl Drop for Preview<'_> {
+    fn drop(&mut self) {
+        self.send();
+        if self.dropped > 0 {
+            tracing::warn!(
+                dropped_lines = self.dropped,
+                "Skipped command stdout previews"
+            );
+        }
+    }
 }
 
 fn joined(
@@ -499,7 +565,18 @@ mod tests {
         }
     }
 
-    async fn log_server() -> (
+    async fn log_server(
+        delay: Duration,
+    ) -> (
+        wiremock::MockServer,
+        tokio::sync::mpsc::UnboundedReceiver<Value>,
+    ) {
+        responding_log_server(move || delay).await
+    }
+
+    async fn responding_log_server(
+        acknowledge: impl Fn() -> Duration + Send + Sync + 'static,
+    ) -> (
         wiremock::MockServer,
         tokio::sync::mpsc::UnboundedReceiver<Value>,
     ) {
@@ -516,18 +593,188 @@ mod tests {
                 format!("harness:{}", record["event_id"].as_str().unwrap())
             );
             let _ = tx.send(record);
-            wiremock::ResponseTemplate::new(200).set_body_json(json!({
-                "data": {"create_session_log": {"id": vertebrae_core::fixture_id("log-id")}}
-            }))
+            wiremock::ResponseTemplate::new(200)
+                .set_delay(acknowledge())
+                .set_body_json(json!({
+                    "data": {"create_session_log": {"id": vertebrae_core::fixture_id("log-id")}}
+                }))
         })
         .await;
         (server, rx)
     }
 
+    #[derive(Clone, Copy, PartialEq)]
+    enum Settlement {
+        Acknowledged,
+        Cancelled,
+        Deadline,
+    }
+
+    async fn check_settlement(outcome: Settlement) {
+        use std::sync::{Arc, Mutex, mpsc};
+        use tokio::sync::oneshot::error::TryRecvError;
+
+        let (release, gate) = mpsc::channel();
+        let gate = Mutex::new(gate);
+        let (server, mut records) = responding_log_server(move || {
+            let _ = gate.lock().unwrap().recv_timeout(Duration::from_secs(8));
+            Duration::ZERO
+        })
+        .await;
+
+        let scope = scope_for(&server, "script-task");
+        let writer = Arc::downgrade(&scope.services);
+        let (logs, mut registered) = tokio::sync::mpsc::unbounded_channel();
+        let worker = ScriptWorker::with_host_api(Arc::new(move |engine, host| {
+            crate::script_host::register(engine, host);
+            logs.send(host.log.clone()).unwrap();
+        }));
+
+        let (settled, mut terminal) = tokio::sync::oneshot::channel();
+        let script = r#"vtb::cmd::run("printf", ["%08192d\nlast", "0"], #{}).exit_code"#;
+        let attempt = admit_in(&worker, scope, script, move |_| {
+            let _ = settled.send(writer.upgrade().is_none());
+        });
+        let log = registered.recv().await.unwrap();
+        assert_eq!(records.recv().await.unwrap()["sequence"], 1);
+        while !log.delivery_state().1 {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(log.delivery_state().0, 2);
+        assert!(matches!(terminal.try_recv(), Err(TryRecvError::Empty)));
+
+        match outcome {
+            Settlement::Acknowledged => {
+                release.send(()).unwrap();
+                assert_eq!(records.recv().await.unwrap()["sequence"], 2);
+                assert!(matches!(terminal.try_recv(), Err(TryRecvError::Empty)));
+                release.send(()).unwrap();
+            }
+            Settlement::Cancelled => attempt.cancel(),
+            Settlement::Deadline => {}
+        }
+
+        let result = attempt.settle().await;
+        drop(release);
+        assert!(
+            terminal.await.unwrap(),
+            "log writer still alive at settlement"
+        );
+        assert!(records.try_recv().is_err());
+        let unconfirmed = if outcome == Settlement::Acknowledged {
+            0
+        } else {
+            2
+        };
+        assert_eq!(log.delivery_state(), (unconfirmed, false));
+        if outcome == Settlement::Cancelled {
+            assert_eq!(failure(result), "Cancelled");
+        } else {
+            assert_eq!(completed(result, script), json!(0));
+        }
+    }
+
+    #[tokio::test]
+    async fn settlement_waits_for_both_acknowledgements() {
+        bounded(check_settlement(Settlement::Acknowledged)).await;
+    }
+
+    #[tokio::test]
+    async fn settlement_stops_blocked_writer_on_cancellation() {
+        bounded(check_settlement(Settlement::Cancelled)).await;
+    }
+
+    #[tokio::test]
+    async fn settlement_stops_blocked_writer_at_flush_deadline() {
+        bounded(check_settlement(Settlement::Deadline)).await;
+    }
+
+    #[tokio::test]
+    async fn slow_transport_reconstructs_burst_before_settlement() {
+        let dir = TempDir::new().unwrap();
+        let lines = (0..1632)
+            .map(|index| format!("{index:036}{}", if index < 760 { "+" } else { "" }))
+            .collect::<Vec<_>>();
+        let input = lines.join("\n");
+        assert_eq!(input.len(), 61_143);
+        std::fs::write(dir.path().join("patch"), &input).unwrap();
+
+        let (server, mut records) = log_server(Duration::from_millis(25)).await;
+        let mut scope = scope_for(&server, "script-task");
+        scope.working_dir = dir.path().to_path_buf();
+        let script = r#"vtb::cmd::run("cat", ["patch"], #{})"#;
+        let attempt = admit_in(&ScriptWorker::default(), scope, script, |_| {});
+        let result = completed(bounded(attempt.settle()).await, script);
+        assert_eq!(result["stdout"], input);
+
+        let mut batches = Vec::new();
+        while let Ok(record) = records.try_recv() {
+            assert_eq!(record["sequence"], batches.len() + 1);
+            batches.push(record["data"]["text"].as_str().unwrap().to_owned());
+        }
+        assert_eq!(batches.join("\n"), input);
+        assert!(batches.len() <= 10, "{} requests", batches.len());
+        println!("1632 lines persisted in {} requests", batches.len());
+    }
+
+    #[tokio::test]
+    async fn preview_records_match_line_oracle_across_read_boundaries() {
+        bounded(async {
+            let (server, mut records) = log_server(Duration::ZERO).await;
+            let scope = scope_for(&server, "script-task");
+            let log = std::sync::Arc::new(super::ScriptLog::new(
+                &scope.execution_id.to_string(),
+                scope.services,
+            ));
+            for width in [0, 1, 2, 4095, 4096, 8190, 8191, 8192, 8193] {
+                let input = format!("\n{}\r\n\n✓\nfinal", "x".repeat(width));
+                let captured = super::drain_stdout(Some(input.as_bytes()), log.clone())
+                    .await
+                    .unwrap();
+                assert_eq!(captured, input.as_bytes());
+                log.flush().await;
+
+                let marker = " … [stdout line truncated]";
+                let mut observed = Vec::new();
+                while let Ok(record) = records.try_recv() {
+                    let text = record["data"]["text"].as_str().unwrap();
+                    assert!(text.strip_suffix(marker).unwrap_or(text).len() <= 8192);
+                    observed.extend(text.split('\n').map(str::to_owned));
+                }
+                let mut expected = input.lines().map(str::to_owned).collect::<Vec<_>>();
+                if width == 8193 {
+                    expected[1] = format!("{}{marker}", "x".repeat(8192));
+                }
+                assert_eq!(observed, expected);
+            }
+            log.stop().await;
+        })
+        .await;
+    }
+
+    #[tokio::test]
+    async fn suppressing_previews_preserves_command_result_and_explicit_logs() {
+        let (server, mut records) = log_server(Duration::ZERO).await;
+        let scope = scope_for(&server, "script-task");
+        let script = r#"
+            let result = vtb::cmd::run("sh", ["-c", "echo out; echo err >&2; exit 3"], #{ log_stdout: false });
+            vtb::log::info("done");
+            result
+        "#;
+        let attempt = admit_in(&ScriptWorker::default(), scope, script, |_| {});
+        let result = completed(bounded(attempt.settle()).await, script);
+        assert_eq!(
+            result,
+            json!({"exit_code": 3, "stdout": "out\n", "stderr": "err\n"})
+        );
+        assert_eq!(records.try_recv().unwrap()["data"]["text"], "done");
+        assert!(records.try_recv().is_err());
+    }
+
     #[tokio::test]
     async fn streams_split_stdout_with_noisy_stderr_and_keeps_the_complete_result() {
         let dir = TempDir::new().unwrap();
-        let (server, mut records) = log_server().await;
+        let (server, mut records) = log_server(Duration::ZERO).await;
         let mut scope = scope_for(&server, "script-task");
         scope.working_dir = dir.path().to_path_buf();
         // Write more than a pipe can hold before the first complete stdout line.
@@ -670,6 +917,7 @@ mod tests {
     async fn invalid_arguments_raise_invalid_before_spawning() {
         let dir = TempDir::new().unwrap();
         for call in [
+            r#"vtb::cmd::run("true", [], #{ log_stdout: 1 })"#,
             r#"vtb::cmd::run("", [], #{})"#,
             r#"vtb::cmd::run("  ", [], #{})"#,
             r#"vtb::cmd::run(1, [], #{})"#,
@@ -712,7 +960,7 @@ mod tests {
         let dir = TempDir::new().unwrap();
         let worker = ScriptWorker::default();
         let (terminal_tx, mut terminal_rx) = tokio::sync::mpsc::unbounded_channel();
-        let (server, mut records) = log_server().await;
+        let (server, mut records) = log_server(Duration::ZERO).await;
         let mut scope = scope_for(&server, "script-task");
         scope.working_dir = dir.path().to_path_buf();
         let attempt = admit_in(
@@ -805,6 +1053,7 @@ mod tests {
             cwd: std::env::temp_dir(),
             env: std::collections::BTreeMap::new(),
             stdin: None,
+            log_stdout: true,
         };
         let (_cancel, cancelled) = tokio::sync::watch::channel(true);
         let scope = scope();

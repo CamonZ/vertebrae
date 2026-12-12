@@ -46,14 +46,19 @@ impl ScriptLog {
         record
     }
 
-    /// Give queued stdout a chance to reach Sacrum before terminal reporting.
-    /// A slow backend can keep draining after the attempt settles.
+    #[cfg(test)]
+    pub(super) fn delivery_state(&self) -> (usize, bool) {
+        self.sink.delivery_state()
+    }
+
     pub(crate) async fn flush(&self) {
-        if !matches!(
-            tokio::time::timeout(std::time::Duration::from_secs(2), self.sink.flush()).await,
-            Ok(Ok(()))
-        ) {
-            tracing::warn!(execution_id = %self.stream_id.as_str(), "Execute session logs are still pending");
+        let _ = tokio::time::timeout(std::time::Duration::from_secs(2), self.sink.flush()).await;
+    }
+
+    pub(crate) async fn stop(&self) {
+        let unconfirmed = self.sink.stop().await;
+        if unconfirmed > 0 {
+            tracing::warn!(execution_id = %self.stream_id.as_str(), unconfirmed, "Execute session log records were not acknowledged");
         }
     }
 

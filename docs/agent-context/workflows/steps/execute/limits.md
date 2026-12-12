@@ -45,12 +45,23 @@ reaps it before the slot is released; it raises `cancelled` and does not undo
 side effects. Background processes a command leaves in its group are killed when
 it exits.
 
-Execute stdout is also streamed to the attempt's session log and run trace.
-Each newline ends a record, and a final unterminated line is sent at EOF.
-The log preview decodes UTF-8 lossily and keeps the first 8 KiB of an
-oversized line with a truncation marker. If the 256-record persistence queue
-is full, the preview skips new stdout records so the process can keep
-writing. The complete stdout and stderr remain available in the command result.
+By default, `vtb::cmd::run` previews stdout in the session log and run trace.
+Pass `#{ log_stdout: false }` to suppress previews for one command. This leaves
+the exit code, complete stdout and stderr, and explicit log calls unchanged.
+
+The daemon groups complete lines into ordered records of up to 8 KiB of content, flushing
+after 40 ms or at EOF, including a final unterminated line. A newline separates
+lines within a record. CRLF becomes LF and invalid UTF-8 is decoded lossily.
+An oversized line gets its own record. The daemon appends
+` … [stdout line truncated]` after the retained content, so the marker can
+bring the record above 8 KiB. Command capture remains uncapped.
+
+Delivery is best effort. A full 256-record queue skips new batches without
+blocking the command and the daemon warns with the skipped line count.
+Retries reuse the same record key. Before reporting completion, the daemon
+waits up to two seconds for acknowledgements. Cancellation skips that wait.
+The daemon stops the writer and warns with the count of unconfirmed records,
+including any in-flight request that Sacrum may already have received.
 
 Use `vtb::log::info("message")` to write a message to the same attempt without
 running a command. Each call creates a separate record, even for repeated
