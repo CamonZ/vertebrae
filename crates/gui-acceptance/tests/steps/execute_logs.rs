@@ -15,9 +15,11 @@ async fn create_execute_log_step(world: &mut GuiWorld, fixture: String) {
         "stdout" => (
             r#"
                 vtb::log::info("execute-info");
-                vtb::cmd::run("sh", ["-c",
-                    "for i in $(seq 60); do test -f execute-print && break; sleep 1; done; test -f execute-print || exit 98; printf execute-; printf 'stdout\n'; for i in $(seq 60); do if test -f execute-release; then printf final-line; printf stderr >&2; exit 3; fi; sleep 1; done; exit 99"
-                ], #{})
+                let result = vtb::cmd::run("sh", [], #{
+                    stdin: "printf 'execute-stdout\\n'; for i in $(seq 60); do if test -f execute-release; then printf final-line; printf stderr >&2; exit 3; fi; sleep 1; done; exit 99"
+                });
+                vtb::log::info("execute-done");
+                result
             "#,
             r#"{"type":"object","required":["exit_code","stdout","stderr"],"properties":{"exit_code":{"const":3},"stdout":{"const":"execute-stdout\nfinal-line"},"stderr":{"const":"stderr"}}}"#,
         ),
@@ -62,11 +64,10 @@ async fn create_execute_log_step(world: &mut GuiWorld, fixture: String) {
     world.step_id = Some(step_id);
 }
 
-#[when(expr = "I signal the execute command to {string}")]
-async fn signal_execute_command(world: &mut GuiWorld, signal: String) {
+#[when("I release the execute command")]
+async fn signal_execute_command(world: &mut GuiWorld) {
     let dir = world.temp_dir.as_ref().expect("project path");
-    assert!(matches!(signal.as_str(), "print" | "release"));
-    std::fs::write(dir.join(format!("execute-{signal}")), "").expect("signal the command");
+    std::fs::write(dir.join("execute-release"), "").expect("signal the command");
 }
 
 #[when("I release the script log fixture")]
@@ -141,7 +142,7 @@ fn assert_execute_logs(execution: &Value, logs: &Value, expected: &str) {
         .iter()
         .filter_map(|log| {
             let content: Value = serde_json::from_str(log["content"].as_str()?).ok()?;
-            if content["type"] != "text" {
+            if content["type"] != "text" && content["type"] != "tool_call" {
                 return None;
             }
             assert_eq!(log["step_execution_id"], execution["id"]);
@@ -151,7 +152,15 @@ fn assert_execute_logs(execution: &Value, logs: &Value, expected: &str) {
     records.sort_by_key(|(sequence, _)| *sequence);
     let texts: Vec<_> = records
         .iter()
-        .map(|(_, event)| event["data"]["text"].as_str().expect("text"))
+        .map(|(_, event)| {
+            let data = &event["data"];
+            if event["type"] == "tool_call" {
+                assert_eq!(data["name"], "vtb::cmd::run");
+                assert_eq!(data["input"], json!({"program": "sh", "args": []}));
+                return data["summary"].as_str().expect("command summary");
+            }
+            data["text"].as_str().expect("text")
+        })
         .collect();
     assert_eq!(texts, expected.split(',').collect::<Vec<_>>());
     let identities: std::collections::HashSet<_> = records
@@ -171,7 +180,7 @@ async fn execute_trace_messages(world: &mut GuiWorld, expected: String) {
         let mut texts = Vec::new();
         for element in client
             .find_all(Locator::Css(
-                "[data-testid='run-pane-scroll'] .evrow--agent .evprose",
+                "[data-testid='run-pane-scroll'] .evrow--agent .evprose, [data-testid='run-pane-scroll'] .tool-activity-label",
             ))
             .await
             .unwrap_or_default()

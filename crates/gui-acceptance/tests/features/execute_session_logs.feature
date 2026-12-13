@@ -1,5 +1,5 @@
 Feature: Execute session logs stream in the run trace
-  Scenario: Script and stdout records arrive before the command exits
+  Scenario: Explicit progress and one tool call survive reload without stdout
     Given the daemon is running for the project
     And I create a workflow with:
       | name | Execute Log Workflow |
@@ -13,13 +13,12 @@ Feature: Execute session logs stream in the run trace
     And I start the task workflow via the CLI
     And I open the created task's run in the chat
     Then the conversation should show "execute-info" exactly once within 30 seconds
-    When I signal the execute command to "print"
-    Then the conversation should show "execute-stdout" exactly once within 30 seconds
-    And the running execute attempt has durable logs "execute-info,execute-stdout"
-    When I signal the execute command to "release"
+    And the running execute attempt has durable logs "execute-info,sh"
+    And the execute trace shows these messages in order "execute-info,sh"
+    When I release the execute command
     And I wait up to 30 seconds for the task to have a completed execution
     And I reload the GUI and reopen the created task's run in the chat
-    Then the execute trace shows these messages in order "execute-info,execute-stdout,final-line"
+    Then the execute trace shows these messages in order "execute-info,sh,execute-done"
 
   Scenario: Equal script messages remain separate without a command
     Given the daemon is running for the project

@@ -2,7 +2,7 @@ use super::*;
 use serde_json::{Value, json};
 use std::path::Path;
 use std::sync::Mutex;
-use wiremock::{Mock, MockServer, Request, ResponseTemplate, matchers::method};
+use wiremock::{Mock, Request, ResponseTemplate, matchers::method};
 
 #[derive(Default)]
 struct Backend {
@@ -90,7 +90,7 @@ async fn marker_oracle_across_rejection_lost_ack_and_restart() {
         for commit_before_loss in [false, true] {
             let temp = tempfile::tempdir().unwrap();
             let dir = temp.path().join("receipts");
-            let server = MockServer::start().await;
+            let server = session_log_server(|_| {}).await;
             let backend = Arc::new(Mutex::new(Backend {
                 commit_before_loss,
                 ..Backend::default()
@@ -409,7 +409,7 @@ async fn individual_cancel_finalizes_once_after_executor_cleanup() {
 async fn exercise_cancellation(project: &str, read_outage: bool, individual: bool) {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("receipts");
-    let server = MockServer::start().await;
+    let server = session_log_server(|_| {}).await;
     let backend = Arc::new(Mutex::new(ReconciliationBackend::default()));
     let responder = Arc::clone(&backend);
 
@@ -531,7 +531,7 @@ async fn restart_with_pending_failure_and_conflicting_remote_terminal_logs_once_
             assert!(receipts.record(&exec_id, &pending).unwrap());
         }
 
-        let server = MockServer::start().await;
+        let server = session_log_server(|_| {}).await;
         let backend = Arc::new(Mutex::new(ReconciliationBackend {
             update_mode: UpdateMode::RejectGraphql(rejection_message.to_owned()),
             ..ReconciliationBackend::default()
@@ -613,7 +613,7 @@ async fn pending_result_retained_across_transient_active_unavailable_and_mismatc
  {
     let temp = tempfile::tempdir().unwrap();
     let dir = temp.path().join("receipts");
-    let server = MockServer::start().await;
+    let server = session_log_server(|_| {}).await;
     let backend = Arc::new(Mutex::new(ReconciliationBackend {
         update_mode: UpdateMode::Transient(503),
         read_mode: RemoteReadMode::Normal,

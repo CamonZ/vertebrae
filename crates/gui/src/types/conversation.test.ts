@@ -715,7 +715,8 @@ describe("harness replay", () => {
     sequence: number,
     type: string,
     data: Record<string, unknown>,
-    semantics = "delta"
+    semantics = "delta",
+    itemId = "message"
   ): SessionLog {
     return {
       id: String(sequence),
@@ -726,7 +727,7 @@ describe("harness replay", () => {
         version: 1,
         event_id: String(sequence),
         stream_id: "root",
-        correlation: { item_id: "message", turn_id: "turn" },
+        correlation: { item_id: itemId, turn_id: "turn" },
         sequence,
         type,
         data,
@@ -734,6 +735,31 @@ describe("harness replay", () => {
       }),
     };
   }
+
+  it("keeps repeated execute updates on either side of one launch across replay overlaps", () => {
+    const input = { program: "cat", args: ["two words", ""] };
+    const call = {
+      name: "vtb::cmd::run",
+      tool_call_id: "launch",
+      status: "completed",
+      summary: 'cat "two words" ""',
+      input,
+    };
+    const stream = [
+      log(1, "text", { text: "checking" }, "snapshot", "before"),
+      log(2, "tool_call", call, "snapshot", "launch"),
+      log(3, "text", { text: "checking" }, "snapshot", "after"),
+    ];
+
+    for (let cut = 0; cut <= stream.length; cut++) {
+      const logs = [...stream.slice(cut), ...stream];
+      expect(parseSessionLogs(logs)).toMatchObject([
+        { kind: "assistant_message", text: "checking" },
+        { kind: "tool_call", input, reportedSummary: call.summary },
+        { kind: "assistant_message", text: "checking" },
+      ]);
+    }
+  });
 
   it("matches the ordered transcript for every history cut and replay overlap", () => {
     const call = { tool_call_id: "a", name: "Read", status: "running" };

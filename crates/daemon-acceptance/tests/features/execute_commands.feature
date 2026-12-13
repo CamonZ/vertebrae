@@ -11,7 +11,8 @@ Feature: Rhai commands
   Scenario: a command runs in the worktree and a non-zero exit is data
     Given a Rhai command step running:
       """
-      let result = vtb::cmd::run("sh", ["-c", "pwd -P; printf oops >&2; exit 3"], #{ stdin: "unread" });
+      vtb::log::info("Checking worktree");
+      let result = vtb::cmd::run("sh", ["-c", "pwd -P; printf oops >&2; exit 3"], #{ stdin: "unread", log_stdout: true });
       #{ exit_code: result.exit_code, in_worktree: result.stdout == $WORKTREE + "\n", stderr: result.stderr }
       """
     When I start a TaskRun

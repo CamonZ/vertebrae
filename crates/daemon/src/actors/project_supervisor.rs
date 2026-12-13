@@ -2128,6 +2128,24 @@ done
         on_log: impl Fn(&wiremock::Request) + Send + Sync + 'static,
     ) -> wiremock::MockServer {
         use wiremock::{
+            Mock,
+            matchers::{method, path},
+        };
+
+        let server = session_log_server(on_log).await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(acknowledge_execution)
+            .with_priority(2)
+            .mount(&server)
+            .await;
+        server
+    }
+
+    async fn session_log_server(
+        on_log: impl Fn(&wiremock::Request) + Send + Sync + 'static,
+    ) -> wiremock::MockServer {
+        use wiremock::{
             Mock, MockServer, ResponseTemplate,
             matchers::{body_string_contains, method, path},
         };
@@ -2142,12 +2160,6 @@ done
                 )
             })
             .with_priority(1)
-            .mount(&server)
-            .await;
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .respond_with(acknowledge_execution)
-            .with_priority(2)
             .mount(&server)
             .await;
         server
