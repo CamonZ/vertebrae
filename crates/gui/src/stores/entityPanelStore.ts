@@ -4,6 +4,7 @@ import { usePanelFocusStore } from "./panelFocusStore";
 import { projectScopeKey, sameProjectScope } from "./projectSelection";
 
 export const TASK_DETAIL_PANEL_ID = "task-detail";
+export const GLOBAL_ENTITY_PANEL_ID = "global-entity-panel";
 export const ARTIFACT_INSPECTOR_PANEL_ID = "artifact-inspector";
 
 export type EntityPanelScope =
@@ -90,6 +91,13 @@ function keepsTaskArtifact(
   );
 }
 
+function focusOpenPanel(panelId: string) {
+  const panels = usePanelFocusStore.getState();
+  if (panels.stack.includes(panelId)) {
+    panels.focus(panelId);
+  }
+}
+
 export const useEntityPanelStore = create<EntityPanelState>((set) => ({
   selection: null,
   artifactId: null,
@@ -105,15 +113,12 @@ export const useEntityPanelStore = create<EntityPanelState>((set) => ({
           : null,
       hoveredEdgeId: null,
     }));
-    const panels = usePanelFocusStore.getState();
-    if (panels.stack.includes(ARTIFACT_INSPECTOR_PANEL_ID)) {
-      panels.focus(ARTIFACT_INSPECTOR_PANEL_ID);
-    }
+    focusOpenPanel(ARTIFACT_INSPECTOR_PANEL_ID);
   },
   closeArtifact: () =>
     set({ artifactId: null, artifactScope: SELECTED_ENTITY_SCOPE }),
   hoveredEdgeId: null,
-  openTask: (taskId, scope = SELECTED_ENTITY_SCOPE) =>
+  openTask: (taskId, scope = SELECTED_ENTITY_SCOPE) => {
     set((state) => {
       const keepArtifact = keepsTaskArtifact(state, taskId, scope);
       return {
@@ -124,8 +129,14 @@ export const useEntityPanelStore = create<EntityPanelState>((set) => ({
           : SELECTED_ENTITY_SCOPE,
         hoveredEdgeId: null,
       };
-    }),
-  openWorkflow: (workflowId, scope = SELECTED_ENTITY_SCOPE) =>
+    });
+    focusOpenPanel(
+      scope.kind === "unavailable"
+        ? GLOBAL_ENTITY_PANEL_ID
+        : TASK_DETAIL_PANEL_ID
+    );
+  },
+  openWorkflow: (workflowId, scope = SELECTED_ENTITY_SCOPE) => {
     set({
       selection: withOptionalScope(
         { type: "workflow" as const, workflowId },
@@ -134,8 +145,10 @@ export const useEntityPanelStore = create<EntityPanelState>((set) => ({
       artifactId: null,
       artifactScope: SELECTED_ENTITY_SCOPE,
       hoveredEdgeId: null,
-    }),
-  openStep: (stepId, workflowId = null, scope = SELECTED_ENTITY_SCOPE) =>
+    });
+    focusOpenPanel(GLOBAL_ENTITY_PANEL_ID);
+  },
+  openStep: (stepId, workflowId = null, scope = SELECTED_ENTITY_SCOPE) => {
     set({
       selection: withOptionalScope(
         { type: "step" as const, stepId, workflowId },
@@ -144,7 +157,9 @@ export const useEntityPanelStore = create<EntityPanelState>((set) => ({
       artifactId: null,
       artifactScope: SELECTED_ENTITY_SCOPE,
       hoveredEdgeId: null,
-    }),
+    });
+    focusOpenPanel(GLOBAL_ENTITY_PANEL_ID);
+  },
   setHoveredEdge: (hoveredEdgeId) => set({ hoveredEdgeId }),
   close: () => set({ selection: null, hoveredEdgeId: null }),
   reset: () =>

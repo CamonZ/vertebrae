@@ -5,6 +5,7 @@ import { usePanelExitTransition } from "../hooks/usePanelExitTransition";
 import { usePipelineSummary } from "../hooks/usePipelineSummary";
 import {
   entityPanelScopeKey,
+  GLOBAL_ENTITY_PANEL_ID,
   selectionEntityScope,
   useEntityPanelStore,
   type EntityPanelScope,
@@ -212,7 +213,7 @@ function AtlasEntityPanel({
 
   return (
     <FloatingDetailPanel
-      panelId="global-entity-panel"
+      panelId={GLOBAL_ENTITY_PANEL_ID}
       widthStorageKey="global-entity-panel-width"
       className="workflow-atlas detail-opaque"
       closing={closing}
