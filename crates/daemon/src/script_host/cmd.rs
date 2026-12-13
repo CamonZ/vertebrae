@@ -23,7 +23,7 @@ use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
 use vertebrae_harness::runtime::{ReapMode, reap_process_tree, signal_process_group};
 
-use super::log::{MAX_LOG_BYTES, ScriptLog};
+use super::log::ScriptLog;
 use super::{map_argument, set_host_fn3, string_argument};
 use crate::script_worker::{CancelSignal, HostContext, HostError, HostErrorKind};
 
@@ -45,7 +45,6 @@ struct Spec {
     cwd: PathBuf,
     env: BTreeMap<String, String>,
     stdin: Option<String>,
-    log_stdout: bool,
 }
 
 /// What the finished leader left behind.
@@ -103,7 +102,6 @@ impl Spec {
             cwd: working_dir.to_path_buf(),
             env: BTreeMap::from([("PATH".to_owned(), search_path.to_owned())]),
             stdin: None,
-            log_stdout: true,
         };
         for (key, value) in map_argument(opts, "Command options")? {
             match key.as_str() {
@@ -115,7 +113,7 @@ impl Spec {
                     spec.cwd = working_dir.join(cwd);
                 }
                 "log_stdout" => {
-                    spec.log_stdout = value
+                    value
                         .as_bool()
                         .map_err(|_| HostError::invalid("log_stdout must be a boolean"))?;
                 }
@@ -129,17 +127,24 @@ impl Spec {
                 }
             }
         }
-        // A relative path with a separator names a file under the command's
-        // working directory, not the daemon's.
-        if spec.program.is_relative() && spec.program.components().count() > 1 {
-            spec.program = spec.cwd.join(&spec.program);
-        }
         Ok(spec)
     }
 
-    fn command(&self) -> Command {
-        let mut command = Command::new(&self.program);
-        command
+    fn spawn(&self) -> Result<Child, HostError> {
+        if !self.cwd.is_dir() {
+            return Err(HostError::new(
+                HostErrorKind::NotFound,
+                format!("Working directory {} does not exist", self.cwd.display()),
+            ));
+        }
+
+        let program = if self.program.is_relative() && self.program.components().count() > 1 {
+            self.cwd.join(&self.program)
+        } else {
+            self.program.clone()
+        };
+
+        Command::new(&program)
             .args(&self.args)
             .current_dir(&self.cwd)
             .envs(&self.env)
@@ -151,17 +156,23 @@ impl Spec {
             .stdout(Stdio::piped())
             .stderr(Stdio::piped())
             .kill_on_drop(true)
-            .process_group(0);
-        command
+            .process_group(0)
+            .spawn()
+            .map_err(|error| {
+                if error.kind() == ErrorKind::NotFound {
+                    HostError::new(
+                        HostErrorKind::NotFound,
+                        format!("Program {} not found", program.display()),
+                    )
+                } else {
+                    transport(format!("Could not start {}", program.display()), &error)
+                }
+            })
     }
 }
 
 /// Run the command to completion or cancellation. On cancel the group is
 /// terminated and the leader reaped before `cancelled` is returned.
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 async fn supervise(
     spec: Spec,
     mut cancel: CancelSignal,
@@ -172,27 +183,12 @@ async fn supervise(
     if cancel.is_cancelled() {
         return Err(HostError::cancelled());
     }
-    if !spec.cwd.is_dir() {
-        return Err(HostError::new(
-            HostErrorKind::NotFound,
-            format!("Working directory {} does not exist", spec.cwd.display()),
-        ));
-    }
-    let mut child = spec.command().spawn().map_err(|error| match error.kind() {
-        ErrorKind::NotFound => HostError::new(
-            HostErrorKind::NotFound,
-            format!("Program {} not found", spec.program.display()),
-        ),
-        _ => transport(
-            format!("Could not start {}", spec.program.display()),
-            &error,
-        ),
-    })?;
+    let mut child = spec.spawn()?;
     // Tokio forgets the pid once the leader is reaped; the group outlives it.
     let group = child.id();
     let stdin = feed(&mut child, spec.stdin);
-    let stdout = drain(child.stdout.take(), spec.log_stdout.then_some(log));
-    let stderr = drain(child.stderr.take(), None);
+    let stdout = drain(child.stdout.take());
+    let stderr = drain(child.stderr.take());
     let aborts = [
         stdin.abort_handle(),
         stdout.abort_handle(),
@@ -203,7 +199,10 @@ async fn supervise(
     let status = tokio::select! {
         biased;
         () = cancel.cancelled() => None,
-        status = child.wait() => Some(status),
+        status = async {
+            log.record_launch(&spec.program, &spec.args).await;
+            child.wait().await
+        } => Some(status),
     };
     let Some(status) = status else {
         terminate(&mut child).await;
@@ -259,12 +258,7 @@ fn feed(child: &mut Child, input: Option<String>) -> JoinHandle<std::io::Result<
 
 fn drain(
     pipe: Option<impl AsyncRead + Unpin + Send + 'static>,
-    preview: Option<Arc<ScriptLog>>,
 ) -> JoinHandle<std::io::Result<Vec<u8>>> {
-    if let Some(log) = preview {
-        return tokio::spawn(drain_stdout(pipe, log));
-    }
-
     tokio::spawn(async move {
         let mut output = Vec::new();
         if let Some(mut pipe) = pipe {
@@ -272,111 +266,6 @@ fn drain(
         }
         Ok(output)
     })
-}
-
-/// Captures exactly the same bytes as the ordinary drain and independently
-/// offers a bounded preview for each LF-delimited line (or EOF remainder).
-async fn drain_stdout(
-    pipe: Option<impl AsyncRead + Unpin>,
-    log: Arc<ScriptLog>,
-) -> std::io::Result<Vec<u8>> {
-    let mut output = Vec::new();
-    let Some(mut pipe) = pipe else {
-        return Ok(output);
-    };
-    let mut chunk = [0; MAX_LOG_BYTES];
-    let mut line_start = 0;
-    let mut preview = Preview::new(&log);
-
-    loop {
-        let read = tokio::select! {
-            biased;
-            () = tokio::time::sleep_until(preview.deadline), if preview.lines > 0 => {
-                preview.send();
-                continue;
-            }
-            read = pipe.read(&mut chunk) => read?,
-        };
-        if read == 0 {
-            if line_start < output.len() {
-                preview.push(&output[line_start..]);
-            }
-            return Ok(output);
-        }
-
-        let offset = output.len();
-        output.extend_from_slice(&chunk[..read]);
-        for (index, byte) in chunk[..read].iter().enumerate() {
-            if *byte == b'\n' {
-                let end = offset + index;
-                preview.push(&output[line_start..end]);
-                line_start = end + 1;
-            }
-        }
-    }
-}
-
-struct Preview<'a> {
-    log: &'a ScriptLog,
-    text: String,
-    lines: usize,
-    dropped: usize,
-    deadline: tokio::time::Instant,
-}
-
-impl<'a> Preview<'a> {
-    fn new(log: &'a ScriptLog) -> Self {
-        Self {
-            log,
-            text: String::new(),
-            lines: 0,
-            dropped: 0,
-            deadline: tokio::time::Instant::now(),
-        }
-    }
-
-    fn push(&mut self, line: &[u8]) {
-        let line = line.strip_suffix(b"\r").unwrap_or(line);
-        let text = String::from_utf8_lossy(&line[..line.len().min(MAX_LOG_BYTES)]);
-        let (text, truncated) = vertebrae_worktree_changes::excerpt::cut(&text, MAX_LOG_BYTES);
-        let oversized = truncated || line.len() > MAX_LOG_BYTES;
-        if oversized || self.text.len() + 1 + text.len() > MAX_LOG_BYTES {
-            self.send();
-        }
-
-        if self.lines == 0 {
-            self.deadline = tokio::time::Instant::now() + Duration::from_millis(40);
-        } else {
-            self.text.push('\n');
-        }
-        self.lines += 1;
-        self.text.push_str(text);
-        if oversized {
-            self.text.push_str(" … [stdout line truncated]");
-        }
-        if self.text.len() >= MAX_LOG_BYTES {
-            self.send();
-        }
-    }
-
-    fn send(&mut self) {
-        if self.lines > 0 && !self.log.offer_stdout(std::mem::take(&mut self.text)) {
-            self.dropped += self.lines;
-        }
-        self.lines = 0;
-    }
-}
-
-impl Drop for Preview<'_> {
-    fn drop(&mut self) {
-        self.send();
-        if self.dropped > 0 {
-            tracing::warn!(
-                dropped_lines = self.dropped,
-                "Skipped command stdout previews"
-            );
-        }
-    }
 }
 
 fn joined(
@@ -631,7 +520,7 @@ mod tests {
         }));
 
         let (settled, mut terminal) = tokio::sync::oneshot::channel();
-        let script = r#"vtb::cmd::run("printf", ["%08192d\nlast", "0"], #{}).exit_code"#;
+        let script = r#"vtb::cmd::run("true", [], #{}); vtb::cmd::run("printf", ["%08192d\nlast", "0"], #{}).exit_code"#;
         let attempt = admit_in(&worker, scope, script, move |_| {
             let _ = settled.send(writer.upgrade().is_none());
         });
@@ -690,89 +579,64 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn slow_transport_reconstructs_burst_before_settlement() {
-        let dir = TempDir::new().unwrap();
-        let lines = (0..1632)
-            .map(|index| format!("{index:036}{}", if index < 760 { "+" } else { "" }))
-            .collect::<Vec<_>>();
-        let input = lines.join("\n");
-        assert_eq!(input.len(), 61_143);
-        std::fs::write(dir.path().join("patch"), &input).unwrap();
-
-        let (server, mut records) = log_server(Duration::from_millis(25)).await;
-        let mut scope = scope_for(&server, "script-task");
-        scope.working_dir = dir.path().to_path_buf();
-        let script = r#"vtb::cmd::run("cat", ["patch"], #{})"#;
-        let attempt = admit_in(&ScriptWorker::default(), scope, script, |_| {});
-        let result = completed(bounded(attempt.settle()).await, script);
-        assert_eq!(result["stdout"], input);
-
-        let mut batches = Vec::new();
-        while let Ok(record) = records.try_recv() {
-            assert_eq!(record["sequence"], batches.len() + 1);
-            batches.push(record["data"]["text"].as_str().unwrap().to_owned());
-        }
-        assert_eq!(batches.join("\n"), input);
-        assert!(batches.len() <= 10, "{} requests", batches.len());
-        println!("1632 lines persisted in {} requests", batches.len());
-    }
-
-    #[tokio::test]
-    async fn preview_records_match_line_oracle_across_read_boundaries() {
-        bounded(async {
-            let (server, mut records) = log_server(Duration::ZERO).await;
-            let scope = scope_for(&server, "script-task");
-            let log = std::sync::Arc::new(super::ScriptLog::new(
-                &scope.execution_id.to_string(),
-                scope.services,
-            ));
-            for width in [0, 1, 2, 4095, 4096, 8190, 8191, 8192, 8193] {
-                let input = format!("\n{}\r\n\n✓\nfinal", "x".repeat(width));
-                let captured = super::drain_stdout(Some(input.as_bytes()), log.clone())
-                    .await
-                    .unwrap();
-                assert_eq!(captured, input.as_bytes());
-                log.flush().await;
-
-                let marker = " … [stdout line truncated]";
-                let mut observed = Vec::new();
-                while let Ok(record) = records.try_recv() {
-                    let text = record["data"]["text"].as_str().unwrap();
-                    assert!(text.strip_suffix(marker).unwrap_or(text).len() <= 8192);
-                    observed.extend(text.split('\n').map(str::to_owned));
-                }
-                let mut expected = input.lines().map(str::to_owned).collect::<Vec<_>>();
-                if width == 8193 {
-                    expected[1] = format!("{}{marker}", "x".repeat(8192));
-                }
-                assert_eq!(observed, expected);
-            }
-            log.stop().await;
-        })
-        .await;
-    }
-
-    #[tokio::test]
-    async fn suppressing_previews_preserves_command_result_and_explicit_logs() {
+    async fn trace_matches_invocations_independently_of_command_output() {
         let (server, mut records) = log_server(Duration::ZERO).await;
         let scope = scope_for(&server, "script-task");
         let script = r#"
-            let result = vtb::cmd::run("sh", ["-c", "echo out; echo err >&2; exit 3"], #{ log_stdout: false });
-            vtb::log::info("done");
-            result
+            let outputs = [];
+            for options in [#{}, #{ log_stdout: false }, #{ log_stdout: true }] {
+                options.stdin = "private input";
+                options.env = #{ SECRET: "private value" };
+
+                let args = [
+                    "-c", "cat; echo $SECRET >&2; exit $1", "two words",
+                    outputs.len().to_string(), "", "✓",
+                    "--token", "private token", "--password=private"
+                ];
+                outputs.push(vtb::cmd::run("sh", args, options));
+                vtb::log::info("done");
+            }
+            outputs
         "#;
         let attempt = admit_in(&ScriptWorker::default(), scope, script, |_| {});
-        let result = completed(bounded(attempt.settle()).await, script);
-        assert_eq!(
-            result,
-            json!({"exit_code": 3, "stdout": "out\n", "stderr": "err\n"})
-        );
-        assert_eq!(records.try_recv().unwrap()["data"]["text"], "done");
+        let results = completed(bounded(attempt.settle()).await, script);
+        let mut ids = std::collections::HashSet::new();
+        for index in 0..3 {
+            assert_eq!(
+                results[index],
+                json!({
+                    "exit_code": index, "stdout": "private input", "stderr": "private value\n"
+                })
+            );
+
+            let call = records.try_recv().unwrap();
+            assert_eq!(call["sequence"], 2 * index + 1);
+            assert_eq!(call["type"], "tool_call");
+            let data = &call["data"];
+            assert!(ids.insert(data["tool_call_id"].as_str().unwrap().to_owned()));
+            assert_eq!(data["name"], "vtb::cmd::run");
+            assert_eq!(
+                data["input"],
+                json!({
+                    "program": "sh",
+                    "args": [
+                        "-c", "cat; echo $SECRET >&2; exit $1", "two words",
+                        index.to_string(), "", "✓",
+                        "--token", "<redacted>", "--password=<redacted>"
+                    ]
+                })
+            );
+            assert!(!call.to_string().contains("private"));
+
+            let text = records.try_recv().unwrap();
+            assert_eq!(text["sequence"], 2 * index + 2);
+            assert_eq!(text["data"]["text"], "done");
+        }
         assert!(records.try_recv().is_err());
     }
 
     #[tokio::test]
-    async fn streams_split_stdout_with_noisy_stderr_and_keeps_the_complete_result() {
+    async fn reports_launch_before_exit_and_drains_both_pipes_without_previews() {
         let dir = TempDir::new().unwrap();
         let (server, mut records) = log_server(Duration::ZERO).await;
         let mut scope = scope_for(&server, "script-task");
@@ -786,16 +650,17 @@ mod tests {
         let attempt = admit_in(&ScriptWorker::default(), scope, script, |_| {});
         let first = bounded(records.recv()).await.unwrap();
         let second = bounded(records.recv()).await.unwrap();
-        let stdout = bounded(records.recv()).await.unwrap();
+        let call = bounded(records.recv()).await.unwrap();
         assert_eq!(first["data"]["text"], "same");
         assert_eq!(second["data"]["text"], "same");
         assert_ne!(first["event_id"], second["event_id"]);
-        assert_eq!(stdout["data"]["text"], "split");
+        assert_eq!(call["type"], "tool_call");
+        assert_eq!(call["data"]["status"], "completed");
         assert_eq!(
             [
                 first["sequence"].as_u64(),
                 second["sequence"].as_u64(),
-                stdout["sequence"].as_u64()
+                call["sequence"].as_u64()
             ],
             [Some(1), Some(2), Some(3)]
         );
@@ -808,18 +673,7 @@ mod tests {
             format!("split\n{}\nfinal", "0".repeat(9000))
         );
         assert_eq!(result["stderr"], "\0".repeat(256 * 1024));
-        let oversized = bounded(records.recv()).await.unwrap();
-        assert_eq!(
-            oversized["data"]["text"],
-            format!(
-                "{} … [stdout line truncated]",
-                "0".repeat(super::MAX_LOG_BYTES)
-            )
-        );
-        assert_eq!(
-            bounded(records.recv()).await.unwrap()["data"]["text"],
-            "final"
-        );
+        assert!(records.try_recv().is_err());
     }
 
     #[tokio::test]
@@ -978,10 +832,7 @@ mod tests {
         let mut survivors = Survivors::default();
         let leader = survivors.own(&read_when_written(&dir.path().join("leader")).await);
         let child = survivors.own(&read_when_written(&dir.path().join("child")).await);
-        assert_eq!(
-            bounded(records.recv()).await.unwrap()["data"]["text"],
-            "child-ready"
-        );
+        assert_eq!(bounded(records.recv()).await.unwrap()["type"], "tool_call");
         let (concurrent_tx, mut concurrent_rx) = tokio::sync::mpsc::unbounded_channel();
         let concurrent = admit(&worker, dir.path(), "5", move |result| {
             let _ = concurrent_tx.send(result);
@@ -1053,7 +904,6 @@ mod tests {
             cwd: std::env::temp_dir(),
             env: std::collections::BTreeMap::new(),
             stdin: None,
-            log_stdout: true,
         };
         let (_cancel, cancelled) = tokio::sync::watch::channel(true);
         let scope = scope();

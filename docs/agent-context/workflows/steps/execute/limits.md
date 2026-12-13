@@ -45,30 +45,27 @@ reaps it before the slot is released; it raises `cancelled` and does not undo
 side effects. Background processes a command leaves in its group are killed when
 it exits.
 
-By default, `vtb::cmd::run` previews stdout in the session log and run trace.
-Pass `#{ log_stdout: false }` to suppress previews for one command. This leaves
-the exit code, complete stdout and stderr, and explicit log calls unchanged.
+Use `vtb::log::info("Checking worktree")` to send a text update to the run
+trace. Each call creates a separate record, even for repeated text. It waits
+for Sacrum to accept the record or for cancellation. Messages can contain up
+to 8 KiB of UTF-8 text.
 
-The daemon groups complete lines into ordered records of up to 8 KiB of content, flushing
-after 40 ms or at EOF, including a final unterminated line. A newline separates
-lines within a record. CRLF becomes LF and invalid UTF-8 is decoded lossily.
-An oversized line gets its own record. The daemon appends
-` … [stdout line truncated]` after the retained content, so the marker can
-bring the record above 8 KiB. Command capture remains uncapped.
+Each successful `vtb::cmd::run` launch records one tool call with the program
+and ordered arguments. A completed call means the process started successfully.
+The exit code is available to the script when the process ends.
+The trace omits command options, stdin, stdout and
+stderr. The script still receives the full command result. The legacy boolean
+`log_stdout` option is accepted and has no effect.
 
-Delivery is best effort. A full 256-record queue skips new batches without
-blocking the command and the daemon warns with the skipped line count.
+Project members with run access can see messages and arguments, including
+inline shell scripts. Common credential flags such as `--token` and
+`--password` have their values masked, but arbitrary arguments and shell
+source can contain secrets. Keep secrets out of both. Use stdin for sensitive data.
+
 Retries reuse the same record key. Before reporting completion, the daemon
 waits up to two seconds for acknowledgements. Cancellation skips that wait.
 The daemon stops the writer and warns with the count of unconfirmed records,
 including any in-flight request that Sacrum may already have received.
-
-Use `vtb::log::info("message")` to write a message to the same attempt without
-running a command. Each call creates a separate record, even for repeated
-text. It waits for Sacrum to accept the record or for the attempt to be
-cancelled, and accepts strings up to 8 KiB in UTF-8. Session logs are visible
-to project members who have access
-to the run, so keep secrets out of messages and command stdout.
 
 Sacrum owns retries; the worker does not select transitions or start new attempts.
 
