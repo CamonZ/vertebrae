@@ -1,33 +1,25 @@
 import {
   getSelectedProjectScope,
   getConnectionGeneration,
+  sameProjectScope,
   useSelectedProjectScope,
 } from "../stores/projectSelection";
 import { useState, useCallback } from "react";
-import { commands } from "../bindings";
+import { commands, type ProjectScope } from "../bindings";
 import { removeTaskFromQueryCache } from "../query";
 
 interface UseDeleteTaskOptions {
   onDeleted?: () => void;
+  scope?: ProjectScope | null;
 }
 
-/**
- * Hook for deleting a task with confirmation state management.
- *
- * Provides delete functionality with:
- * - Confirmation dialog state (open/closed)
- * - Cascade delete option (delete children or orphan them)
- * - Loading and error states
- * - Immediate cache removal on success (idempotent with the websocket event)
- *
- * @param taskId - The task ID to delete
- * @returns Object containing delete state and handlers
- */
 export function useDeleteTask(
   taskId: string | null | undefined,
   options: UseDeleteTaskOptions = {}
 ) {
-  const scope = useSelectedProjectScope();
+  const selectedScope = useSelectedProjectScope();
+  const hasExplicitScope = options.scope !== undefined;
+  const scope = hasExplicitScope ? (options.scope ?? null) : selectedScope;
   const { onDeleted } = options;
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [cascade, setCascade] = useState(false);
@@ -57,7 +49,8 @@ export function useDeleteTask(
       if (result.status === "ok") {
         if (connection !== getConnectionGeneration()) return;
         removeTaskFromQueryCache(taskId, scope);
-        if (scope !== getSelectedProjectScope()) return;
+        if (!hasExplicitScope && !sameProjectScope(scope, getSelectedProjectScope()))
+          return;
         setIsDeleteDialogOpen(false);
         onDeleted?.();
       } else {
@@ -70,7 +63,7 @@ export function useDeleteTask(
     } finally {
       setIsDeleting(false);
     }
-  }, [scope, taskId, cascade, onDeleted]);
+  }, [hasExplicitScope, scope, taskId, cascade, onDeleted]);
 
   return {
     isDeleteDialogOpen,

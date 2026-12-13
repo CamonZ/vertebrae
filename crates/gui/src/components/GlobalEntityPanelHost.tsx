@@ -1,9 +1,15 @@
 import { useEffect, useMemo, useRef } from "react";
 import { useLocation } from "react-router-dom";
+import type { ProjectScope } from "../bindings";
 import { usePanelExitTransition } from "../hooks/usePanelExitTransition";
 import { usePipelineSummary } from "../hooks/usePipelineSummary";
-import { useEntityPanelStore } from "../stores/entityPanelStore";
-import type { EntityPanelSelection } from "../stores/entityPanelStore";
+import {
+  entityPanelScopeKey,
+  selectionEntityScope,
+  useEntityPanelStore,
+  type EntityPanelScope,
+  type EntityPanelSelection,
+} from "../stores/entityPanelStore";
 import { ArtifactPanelHost } from "./Artifacts/ArtifactPanelHost";
 import { TaskDetailPanel } from "./TaskDetail";
 import {
@@ -24,12 +30,15 @@ function selectionFromPanelTarget(
   return selectionFromWorkflowTarget(model, target);
 }
 
-function setAtlasSelection(selection: AtlasSelection) {
+function setAtlasSelection(
+  selection: AtlasSelection,
+  scope: EntityPanelScope
+) {
   const store = useEntityPanelStore.getState();
   if (selection.type === "workflow") {
-    store.openWorkflow(selection.workflowId);
+    store.openWorkflow(selection.workflowId, scope);
   } else {
-    store.openStep(selection.stepId, selection.workflowId);
+    store.openStep(selection.stepId, selection.workflowId, scope);
   }
 }
 
@@ -69,6 +78,65 @@ function EmptyAtlasPanel({
   );
 }
 
+const UNAVAILABLE_PROJECT_MESSAGE =
+  "This conversation is not associated with an available project.";
+
+function renderAtlasPanelContent(input: {
+  panelScope: EntityPanelScope;
+  explicitScope: ProjectScope | null | undefined;
+  isLoading: boolean;
+  error: string | null;
+  model: AtlasModel | null;
+  atlasSelection: AtlasSelection | null;
+  close: () => void;
+  onHoverEdge: (edgeId: string | null) => void;
+}) {
+  const empty = (title: string, message: string) => (
+    <EmptyAtlasPanel title={title} message={message} onClose={input.close} />
+  );
+
+  if (input.panelScope.kind === "unavailable") {
+    return empty("Project unavailable", UNAVAILABLE_PROJECT_MESSAGE);
+  }
+  if (input.isLoading) return empty("Loading", "Loading workflow topology...");
+  if (input.error) return empty("Could not load entity", input.error);
+  if (!input.model || !input.atlasSelection) {
+    return empty(
+      "Entity not found",
+      "The linked workflow or step is not available in this project."
+    );
+  }
+
+  const onSelect = (next: AtlasSelection) => {
+    setAtlasSelection(next, input.panelScope);
+  };
+
+  if (input.atlasSelection.type === "workflow") {
+    return (
+      <WorkflowInspector
+        model={input.model}
+        workflowId={input.atlasSelection.workflowId}
+        scope={input.explicitScope}
+        onSelect={onSelect}
+        onClose={input.close}
+        onHoverEdge={input.onHoverEdge}
+      />
+    );
+  }
+
+  return (
+    <StepInspector
+      model={input.model}
+      workflowId={input.atlasSelection.workflowId}
+      stepId={input.atlasSelection.stepId}
+      scope={input.explicitScope}
+      onSelect={onSelect}
+      onClose={input.close}
+      onDeleted={input.close}
+    />
+  );
+}
+
 function AtlasEntityPanel({
   selection,
   close,
@@ -85,7 +153,14 @@ function AtlasEntityPanel({
     currentTarget: EventTarget;
   }) => void;
 }) {
-  const { summary, isLoading, error } = usePipelineSummary();
+  const panelScope = selectionEntityScope(selection);
+  const explicitScope =
+    panelScope.kind === "project"
+      ? panelScope.scope
+      : panelScope.kind === "unavailable"
+        ? null
+        : undefined;
+  const { summary, isLoading, error } = usePipelineSummary(explicitScope);
   const model = useMemo(
     () => (summary ? buildAtlasModel(summary) : null),
     [summary]
@@ -94,17 +169,16 @@ function AtlasEntityPanel({
     () => (model ? selectionFromPanelTarget(model, selection) : null),
     [model, selection]
   );
-  const selectionKey = `${selection.type}:${
+  const selectionKey = `${entityPanelScopeKey(panelScope)}:${selection.type}:${
     selection.type === "workflow"
       ? selection.workflowId
       : `${selection.workflowId ?? ""}:${selection.stepId}`
   }`;
   const resolvedSelectionKey = useRef<string | null>(null);
 
-  // Realtime summary updates can remove a selected step or workflow. Close a
-  // selection that was previously valid, but leave a newly linked entity open
-  // while its project summary is still loading or catching up.
   useEffect(() => {
+    if (panelScope.kind === "unavailable") return;
+
     if (atlasSelection) {
       resolvedSelectionKey.current = selectionKey;
     } else if (
@@ -115,55 +189,26 @@ function AtlasEntityPanel({
     ) {
       close();
     }
-  }, [atlasSelection, close, error, isLoading, model, selectionKey]);
+  }, [
+    atlasSelection,
+    close,
+    error,
+    isLoading,
+    model,
+    panelScope.kind,
+    selectionKey,
+  ]);
 
-  let content;
-  if (isLoading) {
-    content = (
-      <EmptyAtlasPanel
-        title="Loading"
-        message="Loading workflow topology..."
-        onClose={close}
-      />
-    );
-  } else if (error) {
-    content = (
-      <EmptyAtlasPanel
-        title="Could not load entity"
-        message={error}
-        onClose={close}
-      />
-    );
-  } else if (!model || !atlasSelection) {
-    content = (
-      <EmptyAtlasPanel
-        title="Entity not found"
-        message="The linked workflow or step is not available in this project."
-        onClose={close}
-      />
-    );
-  } else if (atlasSelection.type === "workflow") {
-    content = (
-      <WorkflowInspector
-        model={model}
-        workflowId={atlasSelection.workflowId}
-        onSelect={setAtlasSelection}
-        onClose={close}
-        onHoverEdge={onHoverEdge}
-      />
-    );
-  } else {
-    content = (
-      <StepInspector
-        model={model}
-        workflowId={atlasSelection.workflowId}
-        stepId={atlasSelection.stepId}
-        onSelect={setAtlasSelection}
-        onClose={close}
-        onDeleted={close}
-      />
-    );
-  }
+  const content = renderAtlasPanelContent({
+    panelScope,
+    explicitScope,
+    isLoading,
+    error,
+    model,
+    atlasSelection,
+    close,
+    onHoverEdge,
+  });
 
   return (
     <FloatingDetailPanel
@@ -188,8 +233,6 @@ function PrimaryEntityPanel() {
   const lastSelection = useRef<EntityPanelSelection | null>(null);
   if (selection) lastSelection.current = selection;
 
-  // The detail panel belongs to the page it was opened from: switching pages
-  // closes it instead of leaving it floating over Artifacts, Daemons or Atlas.
   const { pathname } = useLocation();
   const previousPathname = useRef(pathname);
   useEffect(() => {
@@ -208,14 +251,39 @@ function PrimaryEntityPanel() {
   if (!panelMounted || !activeSelection) return null;
 
   if (activeSelection.type === "task") {
+    const taskScope = selectionEntityScope(activeSelection);
+
+    if (taskScope.kind === "unavailable") {
+      return (
+        <FloatingDetailPanel
+          panelId="global-entity-panel"
+          widthStorageKey="global-entity-panel-width"
+          className="workflow-atlas detail-opaque"
+          closing={panelClosing}
+          onExitAnimationEnd={panelOnAnimationEnd}
+          onClose={close}
+          testId="global-entity-panel"
+        >
+          <EmptyAtlasPanel
+            title="Project unavailable"
+            message="This conversation is not associated with an available project."
+            onClose={close}
+          />
+        </FloatingDetailPanel>
+      );
+    }
+
     return (
       <TaskDetailPanel
-        key={`task:${activeSelection.taskId}`}
+        key={`task:${entityPanelScopeKey(taskScope)}:${activeSelection.taskId}`}
         taskId={activeSelection.taskId}
+        scope={taskScope.kind === "project" ? taskScope.scope : undefined}
         closing={panelClosing}
         onExitAnimationEnd={panelOnAnimationEnd}
         onClose={close}
-        onTaskSelect={openTask}
+        onTaskSelect={(nextTaskId) => {
+          openTask(nextTaskId, taskScope);
+        }}
       />
     );
   }

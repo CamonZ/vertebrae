@@ -109,9 +109,11 @@ export function useTaskRuns(
 }
 
 export function useActiveTaskRunsForTasks(
-  taskIds: readonly string[]
+  taskIds: readonly string[],
+  owner?: ProjectScope | null
 ): UseTaskRunsForTasksResult {
-  const generation = useSelectedProjectScope();
+  const selected = useSelectedProjectScope();
+  const generation = owner === undefined ? selected : owner;
   const taskIdsKey = [...new Set(taskIds)].sort().join("|");
   const stableTaskIds = useMemo(
     () => (taskIdsKey ? taskIdsKey.split("|") : []),
@@ -144,9 +146,13 @@ export function useActiveTaskRunsForTasks(
   };
 }
 
-export function useActiveTaskRun(taskId: string | null | undefined) {
+export function useActiveTaskRun(
+  taskId: string | null | undefined,
+  owner?: ProjectScope | null
+) {
   const { activeRunsByTaskId } = useActiveTaskRunsForTasks(
-    taskId ? [taskId] : []
+    taskId ? [taskId] : [],
+    owner
   );
   return taskId ? (activeRunsByTaskId.get(taskId) ?? null) : null;
 }

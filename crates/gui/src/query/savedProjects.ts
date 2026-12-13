@@ -2,10 +2,15 @@ import { retainedProjectScopes } from "./retainedProject";
 import { queryClient } from "./queryClient";
 import { normalizeProjectPath } from "../utils/localChatPersistence";
 import type { ProjectScope, SavedProject } from "../bindings";
-import { queryOptions } from "@tanstack/react-query";
+import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { commands } from "../bindings";
 import { unwrapCommand } from "./commandResult";
 import { queryKeys } from "./queryKeys";
+
+export type ConversationProjectScopeResolution =
+  | { kind: "loading" }
+  | { kind: "project"; scope: ProjectScope }
+  | { kind: "unavailable" };
 
 export function savedProjectsOptions(connectionId: string | null) {
   return queryOptions({
@@ -14,26 +19,79 @@ export function savedProjectsOptions(connectionId: string | null) {
   });
 }
 
+export function findProjectIdForPath(
+  path: string | null | undefined,
+  projects: readonly SavedProject[] | undefined
+): string | null {
+  const normalized = normalizeProjectPath(path);
+  if (!normalized || !projects) return null;
+
+  const matched = projects.find(
+    (project) => normalizeProjectPath(project.path) === normalized
+  );
+
+  return matched?.project_id ?? null;
+}
+
 export function projectIdLookupByPath(
   connectionId: string | undefined,
-  scopes: ProjectScope[]
+  scopes: ProjectScope[],
+  client: QueryClient = queryClient
 ) {
   const byPath = new Map<string, string>();
+
   function add(path: string, id: string) {
     const normalized = normalizeProjectPath(path);
     if (normalized) byPath.set(normalized, id);
   }
-  const projects = queryClient.getQueryData<SavedProject[]>(
+
+  const projects = client.getQueryData<SavedProject[]>(
     queryKeys.savedProjects(connectionId ?? null)
   );
   for (const project of projects ?? []) add(project.path, project.project_id);
+
   for (const scope of scopes) {
-    const current = queryClient.getQueryData<{ path: string }>(
+    const current = client.getQueryData<{ path: string }>(
       queryKeys.currentProject(scope)
     );
     if (current?.path) add(current.path, scope.project_id);
   }
+
   return (path: string) => byPath.get(normalizeProjectPath(path) ?? "");
+}
+
+export function resolveConversationProjectScope(input: {
+  projectPath: string | null | undefined;
+  connectionId: string | null;
+  savedProjects: readonly SavedProject[] | undefined;
+  savedProjectsStatus: "pending" | "success" | "error";
+  cachedProjectId?: string | null | undefined;
+}): ConversationProjectScopeResolution {
+  const normalized = normalizeProjectPath(input.projectPath);
+  if (!normalized || !input.connectionId) {
+    return { kind: "unavailable" };
+  }
+
+  const projectId =
+    findProjectIdForPath(normalized, input.savedProjects) ??
+    input.cachedProjectId ??
+    null;
+
+  if (projectId) {
+    return {
+      kind: "project",
+      scope: {
+        connection_id: input.connectionId,
+        project_id: projectId,
+      },
+    };
+  }
+
+  if (input.savedProjectsStatus === "pending") {
+    return { kind: "loading" };
+  }
+
+  return { kind: "unavailable" };
 }
 
 export async function scopeForProjectPath(

@@ -6,6 +6,7 @@ import { StatechartPreview } from "../Artifacts/StatechartPreview";
 import { isStatechartMetadata } from "../Artifacts/statechart";
 import { isFlowMetadata } from "../Artifacts/flowArtifact";
 import { FlowSpecView } from "./FlowSpecView";
+import { useVtbEntityScope, vtbEntityScopeKey } from "./vtbEntityScope";
 
 function ResolvedArtifactEmbed({
   id,
@@ -14,10 +15,12 @@ function ResolvedArtifactEmbed({
   id: string;
   children: ReactNode;
 }) {
-  const { artifacts, error, refetch } = useArtifactPresentations();
+  const scopeResolution = useVtbEntityScope();
+  const { artifacts, error, refetch } = useArtifactPresentations(scopeResolution);
   const artifact = artifacts.find((item) => item.id === id);
   const showStatechart = artifact && isStatechartMetadata(artifact.metadata);
   const showFlow = artifact && isFlowMetadata(artifact.metadata);
+  const embedKey = `${vtbEntityScopeKey(scopeResolution)}:${id}`;
 
   return (
     <span>
@@ -30,13 +33,14 @@ function ResolvedArtifactEmbed({
           </button>
         </span>
       )}
-      {showStatechart && <StatechartPreview key={id} body={artifact.body} />}
-      {showFlow && <FlowSpecView key={id} source={artifact.body} />}
+      {showStatechart && (
+        <StatechartPreview key={embedKey} body={artifact.body} />
+      )}
+      {showFlow && <FlowSpecView key={embedKey} source={artifact.body} />}
     </span>
   );
 }
 
-/** Reuse the project's shared, scope-guarded artifact projection and CDC cache. */
 export function ArtifactEntityEmbed(props: {
   id: string;
   children: ReactNode;

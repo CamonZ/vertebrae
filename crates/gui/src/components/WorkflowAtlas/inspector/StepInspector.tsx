@@ -1,4 +1,5 @@
 import {
+  projectScopeKey,
   requireProjectScope,
   useSelectedProjectScope,
   useProjectScopeGeneration,
@@ -34,6 +35,7 @@ import { useStep, useSteps } from "../../../hooks";
 import {
   commands,
   type JsonValue,
+  type ProjectScope,
   type ExecuteConfig,
   type LlmInferenceConfig,
   type RouteConfig,
@@ -69,20 +71,23 @@ import {
 export interface StepInspectorProps {
   model: AtlasModel;
   workflowId: string;
-  /** Bare backend step id (unique within the workflow). */
   stepId: string;
-  /** Walk the topology — select another step or a workflow. */
+  scope?: ProjectScope | null | undefined;
   onSelect: (sel: AtlasSelection) => void;
-  /** Close the panel (also reachable via Escape through the glass-panel stack). */
   onClose: () => void;
   onDeleted?: () => void;
 }
 
 export function StepInspector(props: StepInspectorProps) {
   const generation = useProjectScopeGeneration();
+  const scopePart =
+    props.scope !== undefined
+      ? projectScopeKey(props.scope)
+      : String(generation);
+
   return (
     <StepInspectorContent
-      key={`${generation}:${props.workflowId}:${props.stepId}`}
+      key={`${scopePart}:${props.workflowId}:${props.stepId}`}
       {...props}
     />
   );
@@ -135,11 +140,13 @@ function StepInspectorContent({
   model,
   workflowId,
   stepId,
+  scope: explicitScope,
   onSelect,
   onClose,
   onDeleted,
 }: StepInspectorProps) {
-  const scope = useSelectedProjectScope();
+  const selectedScope = useSelectedProjectScope();
+  const scope = explicitScope === undefined ? selectedScope : explicitScope;
   const wfById = useMemo(() => {
     const m = new Map<string, AtlasWorkflow>();
     model.workflows.forEach((w) => m.set(w.id, w));
@@ -151,8 +158,7 @@ function StepInspectorContent({
   const idx = wf ? wf.stepIds.indexOf(stepId) : -1;
   const step = model.steps.find((s) => s.id === ref) ?? null;
 
-  // Rich config — fetched live; PipelineStep has no goal/prompt/agents/etc.
-  const { step: cfg, isLoading } = useStep(stepId);
+  const { step: cfg, isLoading } = useStep(stepId, explicitScope);
   const sessionStepIds = useMemo(
     () =>
       model.steps
@@ -164,11 +170,10 @@ function StepInspectorContent({
         .map((s) => s.stepId),
     [model.steps, workflowId]
   );
-  // Sibling route and wait_children configs, shared with useStep's cache,
-  // for "Conversation".
   const sessionSteps = useSteps(
     sessionStepIds,
-    cfg?.step_type === "llm_inference"
+    cfg?.step_type === "llm_inference",
+    ...(explicitScope !== undefined ? [explicitScope] : [])
   );
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);

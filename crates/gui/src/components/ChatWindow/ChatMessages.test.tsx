@@ -147,6 +147,7 @@ describe("ChatMessages", () => {
       expect(useEntityPanelStore.getState().selection).toEqual({
         type: "task",
         taskId: id,
+        scope: { kind: "unavailable" },
       });
     }
   );
@@ -610,6 +611,7 @@ describe("ChatMessages", () => {
     expect(useEntityPanelStore.getState().selection).toEqual({
       type: "task",
       taskId,
+      scope: { kind: "unavailable" },
     });
   });
 

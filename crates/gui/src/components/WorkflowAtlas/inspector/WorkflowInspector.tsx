@@ -26,6 +26,7 @@ import { IdChip } from "../../shared/HearthPrimitives";
 import {
   commands,
   type JsonValue,
+  type ProjectScope,
   type StepHarness,
   type StepType,
 } from "../../../bindings";
@@ -44,12 +45,9 @@ import {
 export interface WorkflowInspectorProps {
   model: AtlasModel;
   workflowId: string;
-  /** Walk the topology — select another workflow or a step. */
+  scope?: ProjectScope | null | undefined;
   onSelect: (sel: AtlasSelection) => void;
-  /** Close the panel (also reachable via Escape through the glass-panel stack). */
   onClose: () => void;
-  /** Highlight the matching edge in the canvas while a transition row is hovered.
-   *  Called with the model edge id on enter, `null` on leave. */
   onHoverEdge?: (edgeId: string | null) => void;
 }
 
@@ -66,11 +64,13 @@ interface FlowEdge {
 export function WorkflowInspector({
   model,
   workflowId,
+  scope: explicitScope,
   onSelect,
   onClose,
   onHoverEdge,
 }: WorkflowInspectorProps) {
-  const scope = useSelectedProjectScope();
+  const selectedScope = useSelectedProjectScope();
+  const scope = explicitScope === undefined ? selectedScope : explicitScope;
   const wfById = useMemo(() => {
     const m = new Map<string, AtlasWorkflow>();
     model.workflows.forEach((w) => m.set(w.id, w));

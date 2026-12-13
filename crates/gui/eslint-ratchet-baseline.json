@@ -2899,7 +2899,6 @@
       "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/components/WorkflowAtlas/inspector/StepInspector.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
       "complexity": 4,
       "@typescript-eslint/no-unnecessary-condition": 5,
       "@typescript-eslint/no-confusing-void-expression": 17,
@@ -4401,7 +4400,7 @@
     },
     "src/stores/projectSelection.ts": {
       "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/no-unnecessary-condition": 3,
+      "@typescript-eslint/no-unnecessary-condition": 2,
       "@typescript-eslint/use-unknown-in-catch-callback-variable": 2
     },
     "src/stores/providerReplay.ts": {

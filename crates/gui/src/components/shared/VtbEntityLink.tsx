@@ -8,10 +8,20 @@ import {
 } from "react";
 import { ArtifactEntityEmbed } from "./ArtifactEntityEmbed";
 import { useInRouterContext, useNavigate } from "react-router-dom";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
+import {
+  SELECTED_ENTITY_SCOPE,
+  UNAVAILABLE_ENTITY_SCOPE,
+  useEntityPanelStore,
+  type EntityPanelScope,
+} from "../../stores/entityPanelStore";
 import { ClipboardIconButton } from "./ClipboardIconButton";
 import { LevelMark } from "./LevelMark";
 import type { VtbEntityTarget } from "./vtbEntityLinkTarget";
+import {
+  useVtbEntityScope,
+  vtbEntityScopeKey,
+  type VtbEntityScopeResolution,
+} from "./vtbEntityScope";
 
 const EntityCopyContext = createContext(false);
 
@@ -128,22 +138,40 @@ export function VtbEntityLink({
   );
 }
 
-function openTargetPanel(target: VtbEntityTarget): boolean {
+function panelScopeFromResolution(
+  resolution: VtbEntityScopeResolution
+): EntityPanelScope {
+  switch (resolution.kind) {
+    case "inherit":
+      return SELECTED_ENTITY_SCOPE;
+    case "project":
+      return { kind: "project", scope: resolution.scope };
+    case "loading":
+    case "unavailable":
+      return UNAVAILABLE_ENTITY_SCOPE;
+  }
+}
+
+function openTargetPanel(
+  target: VtbEntityTarget,
+  scope: EntityPanelScope
+): boolean {
   const store = useEntityPanelStore.getState();
+
   switch (target.type) {
     case "epic":
     case "ticket":
     case "task":
-      store.openTask(target.id);
+      store.openTask(target.id, scope);
       return true;
     case "workflow":
-      store.openWorkflow(target.id);
+      store.openWorkflow(target.id, scope);
       return true;
     case "step":
-      store.openStep(target.id);
+      store.openStep(target.id, null, scope);
       return true;
     case "artifact":
-      store.openArtifact(target.id);
+      store.openArtifact(target.id, scope);
       return true;
     case "project":
       return false;
@@ -152,13 +180,14 @@ function openTargetPanel(target: VtbEntityTarget): boolean {
 
 function BrowserVtbEntityLink({
   target,
+  scope,
   children,
-}: Omit<VtbEntityLinkProps, "onOpen">) {
+}: Omit<VtbEntityLinkProps, "onOpen"> & { scope: EntityPanelScope }) {
   return (
     <VtbEntityLink
       target={target}
       onOpen={(opened) => {
-        if (openTargetPanel(opened)) return;
+        if (openTargetPanel(opened, scope)) return;
         window.location.href = opened.route;
       }}
     >
@@ -169,14 +198,16 @@ function BrowserVtbEntityLink({
 
 function RoutedVtbEntityLink({
   target,
+  scope,
   children,
-}: Omit<VtbEntityLinkProps, "onOpen">) {
+}: Omit<VtbEntityLinkProps, "onOpen"> & { scope: EntityPanelScope }) {
   const navigate = useNavigate();
+
   return (
     <VtbEntityLink
       target={target}
       onOpen={(opened) => {
-        if (openTargetPanel(opened)) return;
+        if (openTargetPanel(opened, scope)) return;
         navigate(opened.route);
       }}
     >
@@ -190,15 +221,28 @@ export function VtbEntityMarkdownLink({
   children,
 }: Omit<VtbEntityLinkProps, "onOpen">) {
   const routed = useInRouterContext();
+  const resolution = useVtbEntityScope();
+  const scope = panelScopeFromResolution(resolution);
   const link = routed ? (
-    <RoutedVtbEntityLink target={target}>{children}</RoutedVtbEntityLink>
+    <RoutedVtbEntityLink target={target} scope={scope}>
+      {children}
+    </RoutedVtbEntityLink>
   ) : (
-    <BrowserVtbEntityLink target={target}>{children}</BrowserVtbEntityLink>
+    <BrowserVtbEntityLink target={target} scope={scope}>
+      {children}
+    </BrowserVtbEntityLink>
   );
 
-  return target.type === "artifact" ? (
-    <ArtifactEntityEmbed id={target.id}>{link}</ArtifactEntityEmbed>
-  ) : (
-    link
+  const content =
+    target.type === "artifact" ? (
+      <ArtifactEntityEmbed id={target.id}>{link}</ArtifactEntityEmbed>
+    ) : (
+      link
+    );
+
+  if (resolution.kind === "inherit") return content;
+
+  return (
+    <span data-vtb-entity-scope={vtbEntityScopeKey(resolution)}>{content}</span>
   );
 }

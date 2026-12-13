@@ -40,8 +40,9 @@ export const MAX_SUMMARY_FETCH_ATTEMPTS = 3;
 const noteSummaryChange = (scope: ProjectScope) =>
   markListChanged(queryKeys.pipelineSummary(scope));
 
-export function usePipelineSummary() {
-  const viewScope = useSelectedProjectScope();
+export function usePipelineSummary(owner?: ProjectScope | null) {
+  const selectedScope = useSelectedProjectScope();
+  const viewScope = owner === undefined ? selectedScope : owner;
   const query = useQuery({
     queryKey: queryKeys.pipelineSummary(viewScope),
     queryFn: viewScope
@@ -57,11 +58,11 @@ export function usePipelineSummary() {
   const refetch = query.refetch;
 
   return {
-    summary: query.data ?? null,
-    isLoading: query.isLoading,
-    error: query.error ? errorMessage(query.error) : null,
+    summary: viewScope ? (query.data ?? null) : null,
+    isLoading: Boolean(viewScope) && query.isLoading,
+    error: viewScope && query.error ? errorMessage(query.error) : null,
     refetch: () => {
-      void refetch();
+      if (viewScope) void refetch();
     },
   };
 }

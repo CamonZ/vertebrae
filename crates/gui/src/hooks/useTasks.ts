@@ -1,6 +1,6 @@
 import { taskListOptions } from "../query/taskListOptions";
 import { partialMatchKey, useQuery } from "@tanstack/react-query";
-import type { Task, TaskFilterOptions } from "../bindings";
+import type { ProjectScope, Task, TaskFilterOptions } from "../bindings";
 import { useSelectedProjectScope } from "../stores/projectSelection";
 import {
   errorMessage,
@@ -10,30 +10,39 @@ import {
 } from "../query";
 import { taskMatchesFilter } from "../utils/taskMerge";
 
-// Stable fallback for renders where the query has no data yet (loading or
-// error). A fresh `[]` per render changes identity every time and re-fires
-// any effect/memo that depends on `tasks`, which can loop render → effect →
-// state update → render.
 const NO_TASKS: Task[] = [];
 
-/**
- * Hook for fetching and managing the task list.
- *
- * TanStack Query owns the server-state cache for task list data.
- */
+function resolveTaskListTarget(
+  explicitScope: ProjectScope | null | undefined,
+  selectedScope: ProjectScope | null,
+  enabled: boolean
+): { viewScope: ProjectScope | null; canQuery: boolean } {
+  if (explicitScope === undefined) {
+    return { viewScope: selectedScope, canQuery: enabled };
+  }
+
+  return {
+    viewScope: explicitScope,
+    canQuery: enabled && explicitScope !== null,
+  };
+}
+
 export function useTasks(
   filter?: TaskFilterOptions,
-  options: { enabled?: boolean } = {}
+  options: { enabled?: boolean; scope?: ProjectScope | null } = {}
 ) {
   const activeFilter = normalizeTaskFilter(filter);
-  const viewScope = useSelectedProjectScope();
+  const selectedScope = useSelectedProjectScope();
+  const { viewScope, canQuery } = resolveTaskListTarget(
+    options.scope,
+    selectedScope,
+    options.enabled ?? true
+  );
 
   const query = useQuery(
     {
       ...taskListOptions(viewScope, activeFilter),
-      enabled: options.enabled ?? true,
-      // Keep matching rows mounted across filter requests in the same project.
-      // Never carry a previous project's data into a new scope.
+      enabled: canQuery,
       placeholderData: (previous, previousQuery) => {
         if (
           !previous ||
@@ -47,16 +56,15 @@ export function useTasks(
         return matching.length === previous.length ? previous : matching;
       },
     },
-    // Explicit client: also used by surfaces mounted outside the provider.
     queryClient
   );
 
   return {
-    tasks: query.data ?? NO_TASKS,
-    isLoading: query.isLoading,
-    error: query.error ? errorMessage(query.error) : null,
+    tasks: canQuery ? (query.data ?? NO_TASKS) : NO_TASKS,
+    isLoading: canQuery && query.isLoading,
+    error: canQuery && query.error ? errorMessage(query.error) : null,
     refetch: () => {
-      void query.refetch();
+      if (canQuery) void query.refetch();
     },
   };
 }
