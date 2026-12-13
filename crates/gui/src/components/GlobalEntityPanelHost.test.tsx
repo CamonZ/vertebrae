@@ -157,6 +157,7 @@ describe("GlobalEntityPanelHost page switching", () => {
     expect(useEntityPanelStore.getState().selection).toEqual({
       type: "task",
       taskId: "task-2",
+      target: { kind: "selected" },
     });
   });
 

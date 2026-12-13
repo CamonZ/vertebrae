@@ -34,7 +34,10 @@ import {
 import { useGlassPanel } from "../../hooks/useGlassPanel";
 import { CloseIcon, IconButton, PlayIcon, StopIcon } from "../panels";
 import { Glyph, IdChip } from "../shared/HearthPrimitives";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
+import {
+  useEntityPanelStore,
+  useSelectedProjectTaskId,
+} from "../../stores/entityPanelStore";
 import { useRunConsoleTasks } from "./hooks/useRunConsoleTasks";
 import { useActiveTaskRunsForTasks } from "../../hooks/useTaskRuns";
 import { useTaskLocation } from "../../hooks/useTaskLocation";
@@ -214,9 +217,7 @@ export function RunConsole({ summary, factoryName = null }: RunConsoleProps) {
   const [tab, setTab] = useState<ConsoleTab>("ready");
   const [query, setQuery] = useState("");
   const openTask = useEntityPanelStore((state) => state.openTask);
-  const selectedTaskId = useEntityPanelStore((state) =>
-    state.selection?.type === "task" ? state.selection.taskId : null
-  );
+  const selectedTaskId = useSelectedProjectTaskId();
   const [now, setNow] = useState(() => Date.now());
 
   // Horizontal resize. Left-docked, so a drag on the RIGHT edge widens the panel

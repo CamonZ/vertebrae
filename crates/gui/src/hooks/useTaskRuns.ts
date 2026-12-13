@@ -2,6 +2,11 @@ import { useCallback, useMemo } from "react";
 import { useQueries, useQuery } from "@tanstack/react-query";
 import type { ProjectScope, Task, TaskRun } from "../bindings";
 import { useSelectedProjectScope } from "../stores/projectSelection";
+import {
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../query/projectTarget";
 import { errorMessage, queryClient, taskRunsQueryOptions } from "../query";
 import { isActiveRunStatus } from "../utils/runState";
 
@@ -110,10 +115,9 @@ export function useTaskRuns(
 
 export function useActiveTaskRunsForTasks(
   taskIds: readonly string[],
-  owner?: ProjectScope | null
+  target: ProjectTarget = SELECTED_PROJECT_TARGET
 ): UseTaskRunsForTasksResult {
-  const selected = useSelectedProjectScope();
-  const generation = owner === undefined ? selected : owner;
+  const { scope: generation, canQuery } = useProjectQueryTarget(target);
   const taskIdsKey = [...new Set(taskIds)].sort().join("|");
   const stableTaskIds = useMemo(
     () => (taskIdsKey ? taskIdsKey.split("|") : []),
@@ -133,13 +137,15 @@ export function useActiveTaskRunsForTasks(
   );
   const activeRunsByTaskId = useMemo(
     () =>
-      new Map(
-        stableTaskIds.flatMap((taskId, index) => {
-          const active = selectActiveTaskRun(result.queries[index]?.data);
-          return active ? [[taskId, active] as [string, TaskRun]] : [];
-        })
-      ),
-    [result.queries, stableTaskIds]
+      canQuery
+        ? new Map(
+            stableTaskIds.flatMap((taskId, index) => {
+              const active = selectActiveTaskRun(result.queries[index]?.data);
+              return active ? [[taskId, active] as [string, TaskRun]] : [];
+            })
+          )
+        : new Map<string, TaskRun>(),
+    [canQuery, result.queries, stableTaskIds]
   );
   return {
     activeRunsByTaskId,
@@ -148,11 +154,11 @@ export function useActiveTaskRunsForTasks(
 
 export function useActiveTaskRun(
   taskId: string | null | undefined,
-  owner?: ProjectScope | null
+  target: ProjectTarget = SELECTED_PROJECT_TARGET
 ) {
   const { activeRunsByTaskId } = useActiveTaskRunsForTasks(
     taskId ? [taskId] : [],
-    owner
+    target
   );
   return taskId ? (activeRunsByTaskId.get(taskId) ?? null) : null;
 }

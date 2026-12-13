@@ -1,7 +1,9 @@
+import { requireProjectScope } from "../../../stores/projectSelection";
 import {
-  requireProjectScope,
-  useSelectedProjectScope,
-} from "../../../stores/projectSelection";
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../../../query/projectTarget";
 import { AcpStepProviderFields } from "./AcpStepProviderFields";
 import { StepReasoningEffortField } from "./StepReasoningEffortField";
 import { STEP_HARNESS_LABELS, stepReasoningEffort } from "./stepHarnessOptions";
@@ -26,7 +28,6 @@ import { IdChip } from "../../shared/HearthPrimitives";
 import {
   commands,
   type JsonValue,
-  type ProjectScope,
   type StepHarness,
   type StepType,
 } from "../../../bindings";
@@ -45,7 +46,7 @@ import {
 export interface WorkflowInspectorProps {
   model: AtlasModel;
   workflowId: string;
-  scope?: ProjectScope | null | undefined;
+  target?: ProjectTarget;
   onSelect: (sel: AtlasSelection) => void;
   onClose: () => void;
   onHoverEdge?: (edgeId: string | null) => void;
@@ -64,13 +65,12 @@ interface FlowEdge {
 export function WorkflowInspector({
   model,
   workflowId,
-  scope: explicitScope,
+  target = SELECTED_PROJECT_TARGET,
   onSelect,
   onClose,
   onHoverEdge,
 }: WorkflowInspectorProps) {
-  const selectedScope = useSelectedProjectScope();
-  const scope = explicitScope === undefined ? selectedScope : explicitScope;
+  const { scope } = useProjectQueryTarget(target);
   const wfById = useMemo(() => {
     const m = new Map<string, AtlasWorkflow>();
     model.workflows.forEach((w) => m.set(w.id, w));

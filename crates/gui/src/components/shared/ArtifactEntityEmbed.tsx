@@ -1,12 +1,13 @@
-import type { ReactNode } from "react";
-import { QueryClientProvider } from "@tanstack/react-query";
+import { useContext, type ReactNode } from "react";
+import { QueryClientContext, QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "../../query/queryClient";
+import { projectTargetKey } from "../../query/projectTarget";
 import { useArtifactPresentations } from "../../hooks/useArtifactPresentations";
 import { StatechartPreview } from "../Artifacts/StatechartPreview";
 import { isStatechartMetadata } from "../Artifacts/statechart";
 import { isFlowMetadata } from "../Artifacts/flowArtifact";
 import { FlowSpecView } from "./FlowSpecView";
-import { useVtbEntityScope, vtbEntityScopeKey } from "./vtbEntityScope";
+import { useVtbEntityTarget } from "./vtbEntityScope";
 
 function ResolvedArtifactEmbed({
   id,
@@ -15,12 +16,12 @@ function ResolvedArtifactEmbed({
   id: string;
   children: ReactNode;
 }) {
-  const scopeResolution = useVtbEntityScope();
-  const { artifacts, error, refetch } = useArtifactPresentations(scopeResolution);
+  const target = useVtbEntityTarget();
+  const { artifacts, error, refetch } = useArtifactPresentations(target);
   const artifact = artifacts.find((item) => item.id === id);
   const showStatechart = artifact && isStatechartMetadata(artifact.metadata);
   const showFlow = artifact && isFlowMetadata(artifact.metadata);
-  const embedKey = `${vtbEntityScopeKey(scopeResolution)}:${id}`;
+  const embedKey = `${projectTargetKey(target)}:${id}`;
 
   return (
     <span>
@@ -45,6 +46,12 @@ export function ArtifactEntityEmbed(props: {
   id: string;
   children: ReactNode;
 }) {
+  const existingClient = useContext(QueryClientContext);
+
+  if (existingClient) {
+    return <ResolvedArtifactEmbed {...props} />;
+  }
+
   return (
     <QueryClientProvider client={queryClient}>
       <ResolvedArtifactEmbed {...props} />

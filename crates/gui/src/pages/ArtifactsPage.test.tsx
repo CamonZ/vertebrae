@@ -343,6 +343,7 @@ describe("ArtifactsPage", () => {
       expect(useEntityPanelStore.getState().selection).toEqual({
         type: "task",
         taskId: "t-1",
+        target: { kind: "selected" },
       });
       expect(
         screen.getByTestId("artifact-inspector-panel")

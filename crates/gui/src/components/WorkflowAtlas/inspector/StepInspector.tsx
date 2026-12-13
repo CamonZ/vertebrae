@@ -1,9 +1,13 @@
 import {
-  projectScopeKey,
   requireProjectScope,
-  useSelectedProjectScope,
   useProjectScopeGeneration,
 } from "../../../stores/projectSelection";
+import {
+  projectTargetKey,
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../../../query/projectTarget";
 import { AcpStepProviderFields } from "./AcpStepProviderFields";
 import { StepReasoningEffortField } from "./StepReasoningEffortField";
 import { STEP_HARNESS_LABELS, stepReasoningEffort } from "./stepHarnessOptions";
@@ -35,7 +39,6 @@ import { useStep, useSteps } from "../../../hooks";
 import {
   commands,
   type JsonValue,
-  type ProjectScope,
   type ExecuteConfig,
   type LlmInferenceConfig,
   type RouteConfig,
@@ -72,7 +75,7 @@ export interface StepInspectorProps {
   model: AtlasModel;
   workflowId: string;
   stepId: string;
-  scope?: ProjectScope | null | undefined;
+  target?: ProjectTarget;
   onSelect: (sel: AtlasSelection) => void;
   onClose: () => void;
   onDeleted?: () => void;
@@ -81,8 +84,8 @@ export interface StepInspectorProps {
 export function StepInspector(props: StepInspectorProps) {
   const generation = useProjectScopeGeneration();
   const scopePart =
-    props.scope !== undefined
-      ? projectScopeKey(props.scope)
+    props.target !== undefined
+      ? projectTargetKey(props.target)
       : String(generation);
 
   return (
@@ -140,13 +143,13 @@ function StepInspectorContent({
   model,
   workflowId,
   stepId,
-  scope: explicitScope,
+  target,
   onSelect,
   onClose,
   onDeleted,
 }: StepInspectorProps) {
-  const selectedScope = useSelectedProjectScope();
-  const scope = explicitScope === undefined ? selectedScope : explicitScope;
+  const effectiveTarget = target ?? SELECTED_PROJECT_TARGET;
+  const { scope } = useProjectQueryTarget(effectiveTarget);
   const wfById = useMemo(() => {
     const m = new Map<string, AtlasWorkflow>();
     model.workflows.forEach((w) => m.set(w.id, w));
@@ -158,7 +161,7 @@ function StepInspectorContent({
   const idx = wf ? wf.stepIds.indexOf(stepId) : -1;
   const step = model.steps.find((s) => s.id === ref) ?? null;
 
-  const { step: cfg, isLoading } = useStep(stepId, explicitScope);
+  const { step: cfg, isLoading } = useStep(stepId, effectiveTarget);
   const sessionStepIds = useMemo(
     () =>
       model.steps
@@ -173,7 +176,7 @@ function StepInspectorContent({
   const sessionSteps = useSteps(
     sessionStepIds,
     cfg?.step_type === "llm_inference",
-    ...(explicitScope !== undefined ? [explicitScope] : [])
+    ...(target !== undefined ? [target] : [])
   );
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);

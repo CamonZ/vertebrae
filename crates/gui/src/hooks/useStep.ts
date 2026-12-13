@@ -1,17 +1,19 @@
 import { useQueries, useQuery } from "@tanstack/react-query";
-import { commands } from "../bindings";
-import type { ProjectScope, Step } from "../bindings";
+import { commands, type Step } from "../bindings";
 import { errorMessage, queryClient, queryKeys, unwrapCommand } from "../query";
-import { useSelectedProjectScope } from "../stores/projectSelection";
+import {
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../query/projectTarget";
 
 export function useStep(
   stepId: string | null | undefined,
-  owner?: ProjectScope | null
+  target: ProjectTarget = SELECTED_PROJECT_TARGET
 ) {
-  const selectedScope = useSelectedProjectScope();
-  const scope = owner === undefined ? selectedScope : owner;
+  const { scope, canQuery } = useProjectQueryTarget(target);
   const queryKey = queryKeys.steps.byId(scope, stepId ?? "");
-  const enabled = Boolean(stepId) && (owner === undefined || scope !== null);
+  const enabled = Boolean(stepId) && canQuery;
   const query = useQuery({
     queryKey,
     queryFn: () => unwrapCommand(commands.getStep(stepId!, scope)),
@@ -19,8 +21,9 @@ export function useStep(
   });
 
   const applyUpdate = (data: Step) => {
-    if (data.id)
+    if (data.id) {
       queryClient.setQueryData(queryKeys.steps.byId(scope, data.id), data);
+    }
   };
 
   return {
@@ -37,18 +40,17 @@ export function useStep(
 export function useSteps(
   stepIds: string[],
   enabled = true,
-  owner?: ProjectScope | null
+  target: ProjectTarget = SELECTED_PROJECT_TARGET
 ): (Step | null)[] {
-  const selectedScope = useSelectedProjectScope();
-  const scope = owner === undefined ? selectedScope : owner;
-  const canQuery = enabled && (owner === undefined || scope !== null);
+  const { scope, canQuery } = useProjectQueryTarget(target);
+  const active = enabled && canQuery;
   const queries = useQueries({
     queries: stepIds.map((stepId) => ({
       queryKey: queryKeys.steps.byId(scope, stepId),
       queryFn: () => unwrapCommand(commands.getStep(stepId, scope)),
-      enabled: canQuery && Boolean(stepId),
+      enabled: active && Boolean(stepId),
     })),
   });
 
-  return queries.map((query) => (canQuery ? (query.data ?? null) : null));
+  return queries.map((query) => (active ? (query.data ?? null) : null));
 }

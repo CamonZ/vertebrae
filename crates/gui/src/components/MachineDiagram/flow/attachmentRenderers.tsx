@@ -2,6 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import type { ReactNode } from "react";
 import { createContext, lazy, Suspense, useContext, useState } from "react";
 import { useArtifactPresentations } from "../../../hooks/useArtifactPresentations";
+import { useVtbEntityTarget } from "../../shared/vtbEntityScope";
 import { queryClient } from "../../../query/queryClient";
 import type { SourceLocation } from "../../shared/EvidenceNavigationContext";
 import type { AttachmentSpec } from "./spec";
@@ -167,7 +168,9 @@ function ArtifactCrop({
   attachment: AttachmentSpec;
   id: string;
 }) {
-  const { artifacts, error, isLoading, refetch } = useArtifactPresentations();
+  const target = useVtbEntityTarget();
+  const { artifacts, error, isLoading, refetch } =
+    useArtifactPresentations(target);
   const artifact = artifacts.find((item) => item.id === id);
   const src = artifact?.body.trim();
   if (src && imageUrl(src))

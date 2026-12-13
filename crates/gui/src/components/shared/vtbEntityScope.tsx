@@ -1,67 +1,66 @@
-import { createContext, useContext, useMemo, type ReactNode } from "react";
+import {
+  createContext,
+  useCallback,
+  useContext,
+  useEffect,
+  useMemo,
+  useState,
+  type ReactNode,
+} from "react";
 import { QueryClientContext, useQuery } from "@tanstack/react-query";
+import {
+  loadingProjectTarget,
+  SELECTED_PROJECT_TARGET,
+  type ProjectTarget,
+} from "../../query/projectTarget";
 import { queryClient } from "../../query/queryClient";
 import { retainedProjectScopes } from "../../query/retainedProject";
 import {
   projectIdLookupByPath,
   resolveConversationProjectScope,
   savedProjectsOptions,
-  type ConversationProjectScopeResolution,
 } from "../../query/savedProjects";
+import type { SavedProject } from "../../bindings";
+import { queryKeys } from "../../query/queryKeys";
 import {
-  projectScopeKey,
+  sameProjectScope,
   useSelectedProjectScope,
 } from "../../stores/projectSelection";
 import { normalizeProjectPath } from "../../utils/localChatPersistence";
 
-export type VtbEntityScopeResolution =
-  | { kind: "inherit" }
-  | ConversationProjectScopeResolution;
+interface VtbEntityTargetContextValue {
+  target: ProjectTarget;
+  requestScope?: () => void;
+}
 
-type VtbEntityScopeContextValue =
-  | { mode: "resolved"; resolution: VtbEntityScopeResolution }
-  | { mode: "conversation"; projectPath: string | null };
-
-export const INHERIT_VTB_ENTITY_SCOPE: VtbEntityScopeResolution = {
-  kind: "inherit",
+const DEFAULT_CONTEXT_VALUE: VtbEntityTargetContextValue = {
+  target: SELECTED_PROJECT_TARGET,
 };
 
-const DEFAULT_CONTEXT_VALUE: VtbEntityScopeContextValue = {
-  mode: "resolved",
-  resolution: INHERIT_VTB_ENTITY_SCOPE,
-};
-
-const VtbEntityScopeContext = createContext<VtbEntityScopeContextValue>(
+const VtbEntityTargetContext = createContext<VtbEntityTargetContextValue>(
   DEFAULT_CONTEXT_VALUE
 );
 
-export function vtbEntityScopeKey(resolution: VtbEntityScopeResolution): string {
-  if (resolution.kind === "project") {
-    return `project:${projectScopeKey(resolution.scope)}`;
-  }
-
-  return resolution.kind;
-}
-
-export function useConversationProjectScope(
+export function useConversationProjectTarget(
   projectPath: string | null | undefined,
   enabled = true
-): ConversationProjectScopeResolution {
+): ProjectTarget {
   const activeClient = useContext(QueryClientContext) ?? queryClient;
   const selectedScope = useSelectedProjectScope();
   const connectionId = selectedScope?.connection_id ?? null;
-  const normalizedPath = enabled ? normalizeProjectPath(projectPath) : null;
+  const normalizedPath = normalizeProjectPath(projectPath);
+  const canFetch = Boolean(enabled && normalizedPath && connectionId);
 
   const savedProjectsQuery = useQuery(
     {
       ...savedProjectsOptions(connectionId),
-      enabled: Boolean(enabled && normalizedPath && connectionId),
+      enabled: canFetch,
     },
     activeClient
   );
 
   const cachedProjectId = useMemo(() => {
-    if (!enabled || !normalizedPath || !connectionId) return null;
+    if (!canFetch || !normalizedPath || !connectionId) return null;
 
     const lookup = projectIdLookupByPath(
       connectionId,
@@ -72,58 +71,84 @@ export function useConversationProjectScope(
     return lookup(normalizedPath) ?? null;
   }, [
     activeClient,
+    canFetch,
     connectionId,
-    enabled,
     normalizedPath,
     savedProjectsQuery.dataUpdatedAt,
     selectedScope,
   ]);
 
-  return useMemo(
-    () =>
-      resolveConversationProjectScope({
-        projectPath: normalizedPath,
-        connectionId,
-        savedProjects: savedProjectsQuery.data,
-        savedProjectsStatus: savedProjectsQuery.status,
-        cachedProjectId,
-      }),
-    [
-      cachedProjectId,
-      connectionId,
-      normalizedPath,
-      savedProjectsQuery.data,
-      savedProjectsQuery.status,
-    ]
-  );
+  if (!enabled && normalizedPath && connectionId) {
+    return loadingProjectTarget(normalizedPath);
+  }
+
+  return resolveConversationProjectScope({
+    projectPath: normalizedPath,
+    connectionId,
+    savedProjects: savedProjectsQuery.data,
+    savedProjectsStatus: savedProjectsQuery.status,
+    cachedProjectId,
+  });
 }
 
-export function useVtbEntityScope(): VtbEntityScopeResolution {
-  const ctx = useContext(VtbEntityScopeContext);
-  const conversationResolution = useConversationProjectScope(
-    ctx.mode === "conversation" ? ctx.projectPath : null,
-    ctx.mode === "conversation"
+export function useResolvedProjectTarget(target: ProjectTarget): ProjectTarget {
+  const loadingPath = target.kind === "loading" ? target.projectPath : null;
+  const resolved = useConversationProjectTarget(
+    loadingPath,
+    target.kind === "loading"
   );
 
-  return ctx.mode === "resolved" ? ctx.resolution : conversationResolution;
+  return target.kind === "loading" ? resolved : target;
+}
+
+export function useCrossProjectLabel(target: ProjectTarget): string | null {
+  const activeClient = useContext(QueryClientContext) ?? queryClient;
+  const selectedScope = useSelectedProjectScope();
+
+  if (
+    target.kind !== "project" ||
+    !selectedScope ||
+    sameProjectScope(target.scope, selectedScope)
+  ) {
+    return null;
+  }
+
+  const projects = activeClient.getQueryData<SavedProject[]>(
+    queryKeys.savedProjects(target.scope.connection_id)
+  );
+  const matched = projects?.find(
+    (project) => project.project_id === target.scope.project_id
+  );
+
+  return matched?.slug ?? target.scope.project_id.slice(0, 8);
+}
+
+export function useVtbEntityTarget(): ProjectTarget {
+  const { target, requestScope } = useContext(VtbEntityTargetContext);
+
+  useEffect(() => {
+    requestScope?.();
+  }, [requestScope]);
+
+  return target;
 }
 
 export function VtbEntityScopeProvider({
   value,
   children,
 }: {
-  value: VtbEntityScopeResolution;
+  value: ProjectTarget;
   children: ReactNode;
 }) {
-  const contextValue = useMemo<VtbEntityScopeContextValue>(
-    () => ({ mode: "resolved", resolution: value }),
+  const contextValue = useMemo<VtbEntityTargetContextValue>(
+    () => ({ target: value }),
     [value]
   );
 
   return (
-    <VtbEntityScopeContext.Provider value={contextValue}>
+    <VtbEntityTargetContext.Provider value={contextValue}>
       {children}
-    </VtbEntityScopeContext.Provider>
+    </VtbEntityTargetContext.Provider>
   );
 }
 
@@ -134,14 +159,19 @@ export function ConversationVtbEntityScopeProvider({
   projectPath?: string | null | undefined;
   children: ReactNode;
 }) {
-  const contextValue = useMemo<VtbEntityScopeContextValue>(
-    () => ({ mode: "conversation", projectPath: projectPath ?? null }),
-    [projectPath]
+  const [needsScope, setNeedsScope] = useState(false);
+  const requestScope = useCallback(() => {
+    setNeedsScope(true);
+  }, []);
+  const target = useConversationProjectTarget(projectPath, needsScope);
+  const contextValue = useMemo<VtbEntityTargetContextValue>(
+    () => ({ target, requestScope }),
+    [requestScope, target]
   );
 
   return (
-    <VtbEntityScopeContext.Provider value={contextValue}>
+    <VtbEntityTargetContext.Provider value={contextValue}>
       {children}
-    </VtbEntityScopeContext.Provider>
+    </VtbEntityTargetContext.Provider>
   );
 }

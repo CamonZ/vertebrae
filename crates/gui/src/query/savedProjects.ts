@@ -6,11 +6,12 @@ import { queryOptions, type QueryClient } from "@tanstack/react-query";
 import { commands } from "../bindings";
 import { unwrapCommand } from "./commandResult";
 import { queryKeys } from "./queryKeys";
-
-export type ConversationProjectScopeResolution =
-  | { kind: "loading" }
-  | { kind: "project"; scope: ProjectScope }
-  | { kind: "unavailable" };
+import {
+  loadingProjectTarget,
+  projectTargetForScope,
+  UNAVAILABLE_PROJECT_TARGET,
+  type ProjectTarget,
+} from "./projectTarget";
 
 export function savedProjectsOptions(connectionId: string | null) {
   return queryOptions({
@@ -66,10 +67,10 @@ export function resolveConversationProjectScope(input: {
   savedProjects: readonly SavedProject[] | undefined;
   savedProjectsStatus: "pending" | "success" | "error";
   cachedProjectId?: string | null | undefined;
-}): ConversationProjectScopeResolution {
+}): ProjectTarget {
   const normalized = normalizeProjectPath(input.projectPath);
   if (!normalized || !input.connectionId) {
-    return { kind: "unavailable" };
+    return UNAVAILABLE_PROJECT_TARGET;
   }
 
   const projectId =
@@ -78,20 +79,17 @@ export function resolveConversationProjectScope(input: {
     null;
 
   if (projectId) {
-    return {
-      kind: "project",
-      scope: {
-        connection_id: input.connectionId,
-        project_id: projectId,
-      },
-    };
+    return projectTargetForScope({
+      connection_id: input.connectionId,
+      project_id: projectId,
+    });
   }
 
   if (input.savedProjectsStatus === "pending") {
-    return { kind: "loading" };
+    return loadingProjectTarget(normalized);
   }
 
-  return { kind: "unavailable" };
+  return UNAVAILABLE_PROJECT_TARGET;
 }
 
 export async function scopeForProjectPath(

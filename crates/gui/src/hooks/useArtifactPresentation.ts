@@ -3,33 +3,17 @@ import { commands } from "../bindings";
 import { queryKeys, unwrapCommand } from "../query";
 import { findCachedArtifact } from "../query/artifactChanges";
 import {
-  SELECTED_ENTITY_SCOPE,
-  type EntityPanelScope,
-} from "../stores/entityPanelStore";
-import {
-  getConnectionGeneration,
-  isCurrentProjectScopeGeneration,
-  useConnectionGeneration,
-  useProjectScopeGeneration,
-  useSelectedProjectScope,
-} from "../stores/projectSelection";
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../query/projectTarget";
 
 export function useArtifactPresentation(
   artifactId: string,
-  target: EntityPanelScope = SELECTED_ENTITY_SCOPE
+  target: ProjectTarget = SELECTED_PROJECT_TARGET
 ) {
-  const selectedScope = useSelectedProjectScope();
-  const viewGeneration = useProjectScopeGeneration();
-  const connectionGeneration = useConnectionGeneration();
+  const { scope, canQuery, isResultCurrent } = useProjectQueryTarget(target);
   const client = useQueryClient();
-
-  const canQuery = target.kind !== "unavailable";
-  const scope =
-    target.kind === "project"
-      ? target.scope
-      : target.kind === "selected"
-        ? selectedScope
-        : null;
   const queryKey = queryKeys.artifacts.inspector(scope, artifactId);
 
   return useQuery({
@@ -51,15 +35,7 @@ export function useArtifactPresentation(
             commands.findArtifactPresentation(artifactId, scope)
           );
 
-          if (target.kind === "project") {
-            return connectionGeneration === getConnectionGeneration()
-              ? artifact
-              : null;
-          }
-
-          return isCurrentProjectScopeGeneration(viewGeneration)
-            ? artifact
-            : null;
+          return isResultCurrent() ? artifact : null;
         }
       : skipToken,
   });

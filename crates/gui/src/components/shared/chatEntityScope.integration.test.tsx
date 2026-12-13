@@ -1,5 +1,5 @@
 import { QueryClientProvider } from "@tanstack/react-query";
-import { cleanup, render, screen, waitFor } from "@testing-library/react";
+import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -197,9 +197,15 @@ describe("chat Vertebrae entity link project scoping", () => {
     await user.click(screen.getByRole("link", { name: `Open artifact ${IDS.document}` }));
     expect(await screen.findByRole("heading", { name: "Alpha Doc" })).toBeInTheDocument();
     expect(screen.queryByRole("heading", { name: "Beta Doc" })).toBeNull();
+    expect(screen.getByTestId("cross-project-indicator")).toHaveTextContent("alpha");
 
     await user.click(screen.getByRole("link", { name: `Open epic ${IDS.epic}` }));
     expect(await screen.findByText("Alpha Epic")).toBeInTheDocument();
+    expect(
+      within(screen.getByTestId("task-detail-panel")).getByTestId(
+        "cross-project-indicator"
+      )
+    ).toHaveTextContent("alpha");
 
     await user.click(screen.getByRole("link", { name: `Open ticket ${IDS.ticket}` }));
     expect(await screen.findByText("Alpha Ticket")).toBeInTheDocument();
@@ -274,7 +280,7 @@ describe("chat Vertebrae entity link project scoping", () => {
     await user.click(screen.getByRole("link", { name: `Open artifact ${IDS.statechart}` }));
     expect(
       await screen.findByText(
-        "This artifact is missing or unavailable in the active project."
+        "This artifact is missing or unavailable in this project."
       )
     ).toBeInTheDocument();
     expect(mockedCommands.findArtifactPresentation).toHaveBeenCalledWith(

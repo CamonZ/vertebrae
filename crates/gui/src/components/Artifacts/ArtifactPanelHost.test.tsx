@@ -113,7 +113,9 @@ describe("artifact links in the shared inspector", () => {
   let client: QueryClient;
 
   beforeEach(() => {
-    client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client = new QueryClient({
+      defaultOptions: { queries: { retry: false, staleTime: Infinity } },
+    });
     vi.mocked(invoke).mockReset();
     useEntityPanelStore.getState().reset();
     usePanelFocusStore.getState().reset();
@@ -274,12 +276,16 @@ describe("artifact links in the shared inspector", () => {
       const cachedReport = { ...report, body: "# Cached preview" };
       const serverReport = { ...report, body: "# Server preview" };
       client.setQueryData(key, [cachedReport]);
-      if (invalidated) await client.invalidateQueries({ queryKey: key });
-      vi.mocked(invoke).mockImplementation(async (command) =>
-        command === "find_artifact_presentation" ? serverReport : [cachedReport]
-      );
+      vi.mocked(invoke).mockImplementation(async (command) => {
+        if (command === "find_artifact_presentation") return serverReport;
+        if (command === "list_task_artifacts") return [cachedReport];
+        return [];
+      });
 
       const user = renderChat();
+      if (invalidated) {
+        await client.invalidateQueries({ queryKey: key, refetchType: "none" });
+      }
       if (source === "ticket" && currentProject) {
         act(() => {
           useEntityPanelStore.getState().openTask("current-ticket");
@@ -346,7 +352,7 @@ describe("artifact links in the shared inspector", () => {
     await user.click(link(missing));
 
     expect(await screen.findByRole("alert")).toHaveTextContent(
-      "This artifact is missing or unavailable in the active project."
+      "This artifact is missing or unavailable in this project."
     );
     expect(
       screen.getByRole("complementary", { name: "Current ticket" })

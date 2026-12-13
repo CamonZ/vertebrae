@@ -1,48 +1,52 @@
 import { useEffect, useRef } from "react";
-import type { ProjectScope } from "../../bindings";
 import { useArtifactPresentation } from "../../hooks/useArtifactPresentation";
 import { usePanelExitTransition } from "../../hooks/usePanelExitTransition";
 import { useTaskArtifacts } from "../../hooks/useTaskArtifacts";
 import {
-  entityPanelScopeKey,
-  sameEntityPanelScope,
-  selectionEntityScope,
+  projectTargetKey,
+  sameProjectTarget,
+  SELECTED_PROJECT_TARGET,
+  type ProjectTarget,
+} from "../../query/projectTarget";
+import {
+  ARTIFACT_INSPECTOR_PANEL_ID,
   TASK_DETAIL_PANEL_ID,
   useEntityPanelStore,
-  type EntityPanelScope,
+  type EntityArtifactSelection,
 } from "../../stores/entityPanelStore";
 import { usePanelFocusStore } from "../../stores/panelFocusStore";
 import { useProjectScopeGeneration } from "../../stores/projectSelection";
-import { VtbEntityScopeProvider } from "../shared/vtbEntityScope";
+import {
+  useCrossProjectLabel,
+  useResolvedProjectTarget,
+  VtbEntityScopeProvider,
+} from "../shared/vtbEntityScope";
 import { ArtifactInspectorPanel } from "./ArtifactInspectorPanel";
 
 interface ResolvedArtifactPanelProps {
   artifactId: string;
-  scope: EntityPanelScope;
+  target: ProjectTarget;
   closing: boolean;
   onExitAnimationEnd: ReturnType<
     typeof usePanelExitTransition
   >["onAnimationEnd"];
 }
 
-function taskScopeForPanel(
-  scope: EntityPanelScope | null
-): ProjectScope | null | undefined {
-  if (!scope || scope.kind === "selected") return undefined;
-  return scope.kind === "project" ? scope.scope : null;
-}
-
 function artifactPanelStatus(
-  scope: EntityPanelScope,
+  target: ProjectTarget,
   presentation: ReturnType<typeof useArtifactPresentation>,
   hasArtifact: boolean
 ) {
-  if (scope.kind === "unavailable") {
+  if (target.kind === "unavailable") {
     return (
       <p role="alert">
         This conversation is not associated with an available project.
       </p>
     );
+  }
+
+  if (target.kind === "loading" || presentation.isLoading) {
+    return <p role="status">Loading artifact…</p>;
   }
 
   if (presentation.isError) {
@@ -60,14 +64,10 @@ function artifactPanelStatus(
     );
   }
 
-  if (presentation.isLoading) {
-    return <p role="status">Loading artifact…</p>;
-  }
-
   if (!hasArtifact) {
     return (
       <p role="alert">
-        This artifact is missing or unavailable in the active project.
+        This artifact is missing or unavailable in this project.
       </p>
     );
   }
@@ -77,47 +77,48 @@ function artifactPanelStatus(
 
 function shouldCloseDetachedTask(
   artifactId: string,
-  scope: EntityPanelScope,
+  target: ProjectTarget,
   taskId: string | null
 ): boolean {
   const state = useEntityPanelStore.getState();
 
   return (
-    state.artifactId === artifactId &&
-    sameEntityPanelScope(state.artifactScope, scope) &&
+    state.artifact?.id === artifactId &&
+    sameProjectTarget(state.artifact.target, target) &&
     state.selection?.type === "task" &&
     state.selection.taskId === taskId &&
-    sameEntityPanelScope(selectionEntityScope(state.selection), scope)
+    sameProjectTarget(state.selection.target, target)
   );
 }
 
 function ResolvedArtifactPanel({
   artifactId,
-  scope,
+  target: rawTarget,
   closing,
   onExitAnimationEnd,
 }: ResolvedArtifactPanelProps) {
+  const target = useResolvedProjectTarget(rawTarget);
+  const crossProjectLabel = useCrossProjectLabel(target);
   const taskSelection = useEntityPanelStore((state) =>
     state.selection?.type === "task" ? state.selection : null
   );
   const closeArtifact = useEntityPanelStore((state) => state.closeArtifact);
 
-  const taskPanelScope = taskSelection
-    ? selectionEntityScope(taskSelection)
-    : null;
-  const sameTaskScope =
-    taskSelection != null &&
-    taskPanelScope != null &&
-    sameEntityPanelScope(taskPanelScope, scope);
-  const taskId = sameTaskScope ? taskSelection.taskId : null;
-  const taskScope = taskScopeForPanel(taskPanelScope);
+  const sameTaskTarget =
+    taskSelection != null && sameProjectTarget(taskSelection.target, rawTarget);
+  const taskId = sameTaskTarget ? taskSelection.taskId : null;
 
-  const presentation = useArtifactPresentation(artifactId, scope);
+  const presentation = useArtifactPresentation(artifactId, target);
   const resolvedArtifact =
-    scope.kind !== "unavailable" && presentation.isSuccess
+    target.kind !== "unavailable" &&
+    target.kind !== "loading" &&
+    presentation.isSuccess
       ? presentation.data
       : null;
-  const taskArtifacts = useTaskArtifacts(taskId, taskScope);
+  const taskArtifacts = useTaskArtifacts(
+    taskId,
+    sameTaskTarget ? target : SELECTED_PROJECT_TARGET
+  );
   const relationshipKnown =
     taskId != null && !taskArtifacts.isLoading && !taskArtifacts.error;
   const attachment = relationshipKnown
@@ -127,25 +128,26 @@ function ResolvedArtifactPanel({
   useEffect(() => {
     if (closing || !resolvedArtifact || !relationshipKnown || attachment)
       return;
-    if (shouldCloseDetachedTask(artifactId, scope, taskId)) {
+    if (shouldCloseDetachedTask(artifactId, rawTarget, taskId)) {
       useEntityPanelStore.getState().close();
     }
   }, [
     artifactId,
     attachment,
     closing,
+    rawTarget,
     resolvedArtifact,
     relationshipKnown,
-    scope,
     taskId,
   ]);
 
   const artifact = resolvedArtifact ? (attachment ?? resolvedArtifact) : null;
-  const status = artifactPanelStatus(scope, presentation, artifact != null);
+  const status = artifactPanelStatus(target, presentation, artifact != null);
 
   const panel = (
     <ArtifactInspectorPanel
       artifact={artifact}
+      projectLabel={crossProjectLabel}
       status={status}
       closing={closing}
       onClose={() => {
@@ -160,11 +162,9 @@ function ResolvedArtifactPanel({
     />
   );
 
-  if (scope.kind === "project") {
+  if (target.kind === "project") {
     return (
-      <VtbEntityScopeProvider value={{ kind: "project", scope: scope.scope }}>
-        {panel}
-      </VtbEntityScopeProvider>
+      <VtbEntityScopeProvider value={target}>{panel}</VtbEntityScopeProvider>
     );
   }
 
@@ -172,31 +172,36 @@ function ResolvedArtifactPanel({
 }
 
 function ArtifactPanelPresence() {
-  const artifactId = useEntityPanelStore((state) => state.artifactId);
-  const artifactScope = useEntityPanelStore((state) => state.artifactScope);
-  const lastArtifact = useRef<{ id: string; scope: EntityPanelScope } | null>(
-    null
+  const artifact = useEntityPanelStore((state) => state.artifact);
+  const artifactRevision = useEntityPanelStore(
+    (state) => state.artifactRevision
   );
+  const lastArtifact = useRef<EntityArtifactSelection | null>(null);
 
-  if (artifactId) {
-    lastArtifact.current = { id: artifactId, scope: artifactScope };
+  if (artifact) {
+    lastArtifact.current = artifact;
   }
 
+  useEffect(() => {
+    if (!artifact) return;
+    const panels = usePanelFocusStore.getState();
+    if (panels.stack.includes(ARTIFACT_INSPECTOR_PANEL_ID)) {
+      panels.focus(ARTIFACT_INSPECTOR_PANEL_ID);
+    }
+  }, [artifact, artifactRevision]);
+
   const { mounted, closing, onAnimationEnd } = usePanelExitTransition(
-    artifactId != null,
+    artifact != null,
     180
   );
-  const active = artifactId
-    ? { id: artifactId, scope: artifactScope }
-    : lastArtifact.current;
-
+  const active = artifact ?? lastArtifact.current;
   if (!mounted || !active) return null;
 
   return (
     <ResolvedArtifactPanel
-      key={`${entityPanelScopeKey(active.scope)}:${active.id}`}
+      key={`${projectTargetKey(active.target)}:${active.id}`}
       artifactId={active.id}
-      scope={active.scope}
+      target={active.target}
       closing={closing}
       onExitAnimationEnd={onAnimationEnd}
     />

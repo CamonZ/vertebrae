@@ -1,77 +1,45 @@
 import { create } from "zustand";
-import type { ProjectScope } from "../bindings";
-import { usePanelFocusStore } from "./panelFocusStore";
-import { projectScopeKey, sameProjectScope } from "./projectSelection";
+import {
+  sameProjectTarget,
+  SELECTED_PROJECT_TARGET,
+  targetsSelectedProject,
+  type ProjectTarget,
+} from "../query/projectTarget";
+import { useSelectedProjectScope } from "./projectSelection";
 
 export const TASK_DETAIL_PANEL_ID = "task-detail";
 export const GLOBAL_ENTITY_PANEL_ID = "global-entity-panel";
 export const ARTIFACT_INSPECTOR_PANEL_ID = "artifact-inspector";
 
-export type EntityPanelScope =
-  | { kind: "selected" }
-  | { kind: "project"; scope: ProjectScope }
-  | { kind: "unavailable" };
-
-export const SELECTED_ENTITY_SCOPE: EntityPanelScope = { kind: "selected" };
-
-export const UNAVAILABLE_ENTITY_SCOPE: EntityPanelScope = {
-  kind: "unavailable",
-};
-
-export function sameEntityPanelScope(
-  left: EntityPanelScope,
-  right: EntityPanelScope
-): boolean {
-  if (left.kind !== right.kind) return false;
-  if (left.kind === "project" && right.kind === "project") {
-    return sameProjectScope(left.scope, right.scope);
-  }
-  return true;
-}
-
-export function entityPanelScopeKey(scope: EntityPanelScope): string {
-  if (scope.kind === "project") {
-    return `project:${projectScopeKey(scope.scope)}`;
-  }
-  return scope.kind;
-}
-
-export function selectionEntityScope(
-  selection: { scope?: EntityPanelScope } | null | undefined
-): EntityPanelScope {
-  return selection?.scope ?? SELECTED_ENTITY_SCOPE;
-}
-
 export type EntityPanelSelection =
-  | { type: "task"; taskId: string; scope?: EntityPanelScope }
-  | { type: "workflow"; workflowId: string; scope?: EntityPanelScope }
+  | { type: "task"; taskId: string; target: ProjectTarget }
+  | { type: "workflow"; workflowId: string; target: ProjectTarget }
   | {
       type: "step";
       stepId: string;
       workflowId?: string | null;
-      scope?: EntityPanelScope;
+      target: ProjectTarget;
     };
 
-function withOptionalScope<T extends object>(
-  selection: T,
-  scope: EntityPanelScope
-): T & { scope?: EntityPanelScope } {
-  return scope.kind === "selected" ? selection : { ...selection, scope };
+export interface EntityArtifactSelection {
+  id: string;
+  target: ProjectTarget;
 }
 
 interface EntityPanelState {
   selection: EntityPanelSelection | null;
-  artifactId: string | null;
-  artifactScope: EntityPanelScope;
-  openArtifact: (artifactId: string, scope?: EntityPanelScope) => void;
-  closeArtifact: () => void;
+  selectionRevision: number;
+  artifact: EntityArtifactSelection | null;
+  artifactRevision: number;
   hoveredEdgeId: string | null;
-  openTask: (taskId: string, scope?: EntityPanelScope) => void;
-  openWorkflow: (workflowId: string, scope?: EntityPanelScope) => void;
+  openArtifact: (artifactId: string, target?: ProjectTarget) => void;
+  closeArtifact: () => void;
+  openTask: (taskId: string, target?: ProjectTarget) => void;
+  openWorkflow: (workflowId: string, target?: ProjectTarget) => void;
   openStep: (
     stepId: string,
     workflowId?: string | null,
-    scope?: EntityPanelScope
+    target?: ProjectTarget
   ) => void;
   setHoveredEdge: (edgeId: string | null) => void;
   close: () => void;
@@ -79,94 +47,88 @@ interface EntityPanelState {
 }
 
 function keepsTaskArtifact(
-  state: Pick<EntityPanelState, "selection" | "artifactScope">,
+  state: Pick<EntityPanelState, "selection" | "artifact">,
   taskId: string,
-  scope: EntityPanelScope
+  target: ProjectTarget
 ): boolean {
   return (
     state.selection?.type === "task" &&
     state.selection.taskId === taskId &&
-    sameEntityPanelScope(selectionEntityScope(state.selection), scope) &&
-    sameEntityPanelScope(state.artifactScope, scope)
+    sameProjectTarget(state.selection.target, target) &&
+    state.artifact !== null &&
+    sameProjectTarget(state.artifact.target, target)
   );
-}
-
-function focusOpenPanel(panelId: string) {
-  const panels = usePanelFocusStore.getState();
-  if (panels.stack.includes(panelId)) {
-    panels.focus(panelId);
-  }
 }
 
 export const useEntityPanelStore = create<EntityPanelState>((set) => ({
   selection: null,
-  artifactId: null,
-  artifactScope: SELECTED_ENTITY_SCOPE,
-  openArtifact: (artifactId, scope = SELECTED_ENTITY_SCOPE) => {
+  selectionRevision: 0,
+  artifact: null,
+  artifactRevision: 0,
+  hoveredEdgeId: null,
+  openArtifact: (artifactId, target = SELECTED_PROJECT_TARGET) => {
     set((state) => ({
-      artifactId,
-      artifactScope: scope,
+      artifact: { id: artifactId, target },
+      artifactRevision: state.artifactRevision + 1,
       selection:
         state.selection?.type === "task" &&
-        sameEntityPanelScope(selectionEntityScope(state.selection), scope)
+        sameProjectTarget(state.selection.target, target)
           ? state.selection
           : null,
       hoveredEdgeId: null,
     }));
-    focusOpenPanel(ARTIFACT_INSPECTOR_PANEL_ID);
   },
-  closeArtifact: () =>
-    set({ artifactId: null, artifactScope: SELECTED_ENTITY_SCOPE }),
-  hoveredEdgeId: null,
-  openTask: (taskId, scope = SELECTED_ENTITY_SCOPE) => {
-    set((state) => {
-      const keepArtifact = keepsTaskArtifact(state, taskId, scope);
-      return {
-        selection: withOptionalScope({ type: "task" as const, taskId }, scope),
-        artifactId: keepArtifact ? state.artifactId : null,
-        artifactScope: keepArtifact
-          ? state.artifactScope
-          : SELECTED_ENTITY_SCOPE,
-        hoveredEdgeId: null,
-      };
-    });
-    focusOpenPanel(
-      scope.kind === "unavailable"
-        ? GLOBAL_ENTITY_PANEL_ID
-        : TASK_DETAIL_PANEL_ID
-    );
-  },
-  openWorkflow: (workflowId, scope = SELECTED_ENTITY_SCOPE) => {
-    set({
-      selection: withOptionalScope(
-        { type: "workflow" as const, workflowId },
-        scope
-      ),
-      artifactId: null,
-      artifactScope: SELECTED_ENTITY_SCOPE,
+  closeArtifact: () => set({ artifact: null }),
+  openTask: (taskId, target = SELECTED_PROJECT_TARGET) => {
+    set((state) => ({
+      selection: { type: "task", taskId, target },
+      selectionRevision: state.selectionRevision + 1,
+      artifact: keepsTaskArtifact(state, taskId, target)
+        ? state.artifact
+        : null,
       hoveredEdgeId: null,
-    });
-    focusOpenPanel(GLOBAL_ENTITY_PANEL_ID);
+    }));
   },
-  openStep: (stepId, workflowId = null, scope = SELECTED_ENTITY_SCOPE) => {
-    set({
-      selection: withOptionalScope(
-        { type: "step" as const, stepId, workflowId },
-        scope
-      ),
-      artifactId: null,
-      artifactScope: SELECTED_ENTITY_SCOPE,
+  openWorkflow: (workflowId, target = SELECTED_PROJECT_TARGET) => {
+    set((state) => ({
+      selection: { type: "workflow", workflowId, target },
+      selectionRevision: state.selectionRevision + 1,
+      artifact: null,
       hoveredEdgeId: null,
-    });
-    focusOpenPanel(GLOBAL_ENTITY_PANEL_ID);
+    }));
+  },
+  openStep: (stepId, workflowId = null, target = SELECTED_PROJECT_TARGET) => {
+    set((state) => ({
+      selection: { type: "step", stepId, workflowId, target },
+      selectionRevision: state.selectionRevision + 1,
+      artifact: null,
+      hoveredEdgeId: null,
+    }));
   },
   setHoveredEdge: (hoveredEdgeId) => set({ hoveredEdgeId }),
   close: () => set({ selection: null, hoveredEdgeId: null }),
-  reset: () =>
-    set({
-      selection: null,
-      artifactId: null,
-      artifactScope: SELECTED_ENTITY_SCOPE,
-      hoveredEdgeId: null,
-    }),
+  reset: () => set({ selection: null, artifact: null, hoveredEdgeId: null }),
 }));
+
+export function useSelectedProjectEntitySelection(): EntityPanelSelection | null {
+  const selection = useEntityPanelStore((state) => state.selection);
+  const selectedScope = useSelectedProjectScope();
+
+  return selection && targetsSelectedProject(selection.target, selectedScope)
+    ? selection
+    : null;
+}
+
+export function useSelectedProjectTaskId(): string | null {
+  const selection = useSelectedProjectEntitySelection();
+  return selection?.type === "task" ? selection.taskId : null;
+}
+
+export function useSelectedProjectArtifactId(): string | null {
+  const artifact = useEntityPanelStore((state) => state.artifact);
+  const selectedScope = useSelectedProjectScope();
+
+  return artifact && targetsSelectedProject(artifact.target, selectedScope)
+    ? artifact.id
+    : null;
+}

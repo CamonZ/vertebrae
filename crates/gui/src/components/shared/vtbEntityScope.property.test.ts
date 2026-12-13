@@ -3,16 +3,18 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { ProjectScope, SavedProject } from "../../bindings";
 import {
-  resolveConversationProjectScope,
-  type ConversationProjectScopeResolution,
-} from "../../query/savedProjects";
+  loadingProjectTarget,
+  projectTargetForScope,
+  sameProjectTarget,
+  SELECTED_PROJECT_TARGET,
+  targetsSelectedProject,
+  UNAVAILABLE_PROJECT_TARGET,
+  type ProjectTarget,
+} from "../../query/projectTarget";
+import { resolveConversationProjectScope } from "../../query/savedProjects";
 import {
-  SELECTED_ENTITY_SCOPE,
-  UNAVAILABLE_ENTITY_SCOPE,
-  sameEntityPanelScope,
-  selectionEntityScope,
   useEntityPanelStore,
-  type EntityPanelScope,
+  type EntityArtifactSelection,
   type EntityPanelSelection,
 } from "../../stores/entityPanelStore";
 
@@ -25,8 +27,7 @@ const KNOWN_PATHS = [
 
 interface PanelModelState {
   selection: EntityPanelSelection | null;
-  artifactId: string | null;
-  artifactScope: EntityPanelScope;
+  artifact: EntityArtifactSelection | null;
 }
 
 type PanelOp =
@@ -67,9 +68,9 @@ function expectedScopeResolution(input: {
   savedProjects: SavedProject[] | undefined;
   status: "pending" | "success" | "error";
   cachedProjectId: string | null | undefined;
-}): ConversationProjectScopeResolution {
+}): ProjectTarget {
   const normalized = normalizeOraclePath(input.rawPath);
-  if (!normalized || !input.connectionId) return { kind: "unavailable" };
+  if (!normalized || !input.connectionId) return UNAVAILABLE_PROJECT_TARGET;
 
   const fromSaved =
     input.savedProjects?.find(
@@ -78,72 +79,56 @@ function expectedScopeResolution(input: {
   const resolvedId = fromSaved ?? input.cachedProjectId ?? null;
 
   if (resolvedId) {
-    return {
-      kind: "project",
-      scope: { connection_id: input.connectionId, project_id: resolvedId },
-    };
+    return projectTargetForScope({
+      connection_id: input.connectionId,
+      project_id: resolvedId,
+    });
   }
 
   return input.status === "pending"
-    ? { kind: "loading" }
-    : { kind: "unavailable" };
-}
-
-function scopedSelection<T extends object>(
-  base: T,
-  scope: EntityPanelScope
-): T & { scope?: EntityPanelScope } {
-  return scope.kind === "selected" ? base : { ...base, scope };
+    ? loadingProjectTarget(normalized)
+    : UNAVAILABLE_PROJECT_TARGET;
 }
 
 const PANEL_HANDLERS: Record<
   PanelOp,
-  (model: PanelModelState, id: string, scope: EntityPanelScope) => PanelModelState
+  (model: PanelModelState, id: string, target: ProjectTarget) => PanelModelState
 > = {
-  openTask: (model, id, scope) => {
-    useEntityPanelStore.getState().openTask(id, scope);
+  openTask: (model, id, target) => {
+    useEntityPanelStore.getState().openTask(id, target);
     const keepArtifact =
       model.selection?.type === "task" &&
       model.selection.taskId === id &&
-      sameEntityPanelScope(selectionEntityScope(model.selection), scope) &&
-      sameEntityPanelScope(model.artifactScope, scope);
+      sameProjectTarget(model.selection.target, target) &&
+      model.artifact !== null &&
+      sameProjectTarget(model.artifact.target, target);
     return {
-      selection: scopedSelection({ type: "task" as const, taskId: id }, scope),
-      artifactId: keepArtifact ? model.artifactId : null,
-      artifactScope: keepArtifact ? model.artifactScope : SELECTED_ENTITY_SCOPE,
+      selection: { type: "task", taskId: id, target },
+      artifact: keepArtifact ? model.artifact : null,
     };
   },
-  openWorkflow: (_model, id, scope) => {
-    useEntityPanelStore.getState().openWorkflow(id, scope);
+  openWorkflow: (_model, id, target) => {
+    useEntityPanelStore.getState().openWorkflow(id, target);
     return {
-      selection: scopedSelection(
-        { type: "workflow" as const, workflowId: id },
-        scope
-      ),
-      artifactId: null,
-      artifactScope: SELECTED_ENTITY_SCOPE,
+      selection: { type: "workflow", workflowId: id, target },
+      artifact: null,
     };
   },
-  openStep: (_model, id, scope) => {
-    useEntityPanelStore.getState().openStep(id, null, scope);
+  openStep: (_model, id, target) => {
+    useEntityPanelStore.getState().openStep(id, null, target);
     return {
-      selection: scopedSelection(
-        { type: "step" as const, stepId: id, workflowId: null },
-        scope
-      ),
-      artifactId: null,
-      artifactScope: SELECTED_ENTITY_SCOPE,
+      selection: { type: "step", stepId: id, workflowId: null, target },
+      artifact: null,
     };
   },
-  openArtifact: (model, id, scope) => {
-    useEntityPanelStore.getState().openArtifact(id, scope);
+  openArtifact: (model, id, target) => {
+    useEntityPanelStore.getState().openArtifact(id, target);
     const keepTask =
       model.selection?.type === "task" &&
-      sameEntityPanelScope(selectionEntityScope(model.selection), scope);
+      sameProjectTarget(model.selection.target, target);
     return {
       selection: keepTask ? model.selection : null,
-      artifactId: id,
-      artifactScope: scope,
+      artifact: { id, target },
     };
   },
   close: (model) => {
@@ -152,15 +137,11 @@ const PANEL_HANDLERS: Record<
   },
   closeArtifact: (model) => {
     useEntityPanelStore.getState().closeArtifact();
-    return { ...model, artifactId: null, artifactScope: SELECTED_ENTITY_SCOPE };
+    return { ...model, artifact: null };
   },
   reset: () => {
     useEntityPanelStore.getState().reset();
-    return {
-      selection: null,
-      artifactId: null,
-      artifactScope: SELECTED_ENTITY_SCOPE,
-    };
+    return { selection: null, artifact: null };
   },
 };
 
@@ -168,27 +149,16 @@ function assertPanelInvariants(model: PanelModelState) {
   const current = useEntityPanelStore.getState();
 
   expect(current.selection).toEqual(model.selection);
-  expect(current.artifactId).toBe(model.artifactId);
-  expect(current.artifactScope).toEqual(model.artifactScope);
+  expect(current.artifact).toEqual(model.artifact);
 
-  if (current.selection?.type === "task" && current.artifactId !== null) {
+  if (current.selection?.type === "task" && current.artifact !== null) {
     expect(
-      sameEntityPanelScope(
-        selectionEntityScope(current.selection),
-        current.artifactScope
-      )
+      sameProjectTarget(current.selection.target, current.artifact.target)
     ).toBe(true);
   }
 
-  if (
-    current.selection &&
-    selectionEntityScope(current.selection).kind === "selected"
-  ) {
-    expect("scope" in current.selection).toBe(false);
-  }
-
-  if (current.selection?.scope?.kind === "project") {
-    const projectScope: ProjectScope = current.selection.scope.scope;
+  if (current.selection?.target.kind === "project") {
+    const projectScope: ProjectScope = current.selection.target.scope;
     expect(projectScope.connection_id.length).toBeGreaterThan(0);
     expect(projectScope.project_id.length).toBeGreaterThan(0);
   }
@@ -248,15 +218,16 @@ describe("vtbEntityScope properties", () => {
     );
   });
 
-  it("model: entityPanelStore isolates task and artifact selections across scopes even with identical IDs", () => {
+  it("model: entityPanelStore isolates task and artifact selections across targets even with identical IDs", () => {
     hegel.test(
       (tc) => {
-        const scopes: EntityPanelScope[] = [
-          SELECTED_ENTITY_SCOPE,
-          UNAVAILABLE_ENTITY_SCOPE,
-          { kind: "project", scope: { connection_id: "conn-1", project_id: "proj-a" } },
-          { kind: "project", scope: { connection_id: "conn-1", project_id: "proj-b" } },
-          { kind: "project", scope: { connection_id: "conn-2", project_id: "proj-a" } },
+        const targets: ProjectTarget[] = [
+          SELECTED_PROJECT_TARGET,
+          UNAVAILABLE_PROJECT_TARGET,
+          loadingProjectTarget("/repo/alpha"),
+          projectTargetForScope({ connection_id: "conn-1", project_id: "proj-a" }),
+          projectTargetForScope({ connection_id: "conn-1", project_id: "proj-b" }),
+          projectTargetForScope({ connection_id: "conn-2", project_id: "proj-a" }),
         ];
         const actions = tc.draw(
           gs.arrays(
@@ -271,26 +242,56 @@ describe("vtbEntityScope properties", () => {
                 "reset",
               ] as const),
               id: gs.sampledFrom(["same-id", "other-id"] as const),
-              scopeIndex: gs.integers({ minValue: 0, maxValue: scopes.length - 1 }),
+              targetIndex: gs.integers({ minValue: 0, maxValue: targets.length - 1 }),
             }),
             { minSize: 1, maxSize: 30 }
           )
         );
 
         useEntityPanelStore.getState().reset();
-        let model: PanelModelState = {
-          selection: null,
-          artifactId: null,
-          artifactScope: SELECTED_ENTITY_SCOPE,
-        };
+        let model: PanelModelState = { selection: null, artifact: null };
 
         for (const action of actions) {
-          const scope = scopes.at(action.scopeIndex) ?? SELECTED_ENTITY_SCOPE;
-          model = PANEL_HANDLERS[action.op](model, action.id, scope);
+          const target = targets.at(action.targetIndex) ?? SELECTED_PROJECT_TARGET;
+          model = PANEL_HANDLERS[action.op](model, action.id, target);
           assertPanelInvariants(model);
         }
       },
       { testCases: 100 }
+    );
+  });
+
+  it("property: targetsSelectedProject only matches selected or identical project scope", () => {
+    hegel.test(
+      (tc) => {
+        const selected = tc.draw(
+          gs.sampledFrom([
+            { connection_id: "conn-1", project_id: "proj-a" },
+            { connection_id: "conn-1", project_id: "proj-b" },
+            null,
+          ] as const)
+        );
+        const target = tc.draw(
+          gs.sampledFrom<ProjectTarget>([
+            SELECTED_PROJECT_TARGET,
+            UNAVAILABLE_PROJECT_TARGET,
+            loadingProjectTarget("/repo/alpha"),
+            projectTargetForScope({ connection_id: "conn-1", project_id: "proj-a" }),
+            projectTargetForScope({ connection_id: "conn-1", project_id: "proj-b" }),
+            projectTargetForScope({ connection_id: "conn-2", project_id: "proj-a" }),
+          ])
+        );
+
+        const expected =
+          target.kind === "selected" ||
+          (target.kind === "project" &&
+            selected !== null &&
+            target.scope.connection_id === selected.connection_id &&
+            target.scope.project_id === selected.project_id);
+
+        expect(targetsSelectedProject(target, selected)).toBe(expected);
+      },
+      { testCases: 60 }
     );
   });
 });

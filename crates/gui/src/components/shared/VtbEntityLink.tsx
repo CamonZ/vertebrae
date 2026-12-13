@@ -9,19 +9,14 @@ import {
 import { ArtifactEntityEmbed } from "./ArtifactEntityEmbed";
 import { useInRouterContext, useNavigate } from "react-router-dom";
 import {
-  SELECTED_ENTITY_SCOPE,
-  UNAVAILABLE_ENTITY_SCOPE,
-  useEntityPanelStore,
-  type EntityPanelScope,
-} from "../../stores/entityPanelStore";
+  projectTargetKey,
+  type ProjectTarget,
+} from "../../query/projectTarget";
+import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { ClipboardIconButton } from "./ClipboardIconButton";
 import { LevelMark } from "./LevelMark";
 import type { VtbEntityTarget } from "./vtbEntityLinkTarget";
-import {
-  useVtbEntityScope,
-  vtbEntityScopeKey,
-  type VtbEntityScopeResolution,
-} from "./vtbEntityScope";
+import { useVtbEntityTarget } from "./vtbEntityScope";
 
 const EntityCopyContext = createContext(false);
 
@@ -138,23 +133,9 @@ export function VtbEntityLink({
   );
 }
 
-function panelScopeFromResolution(
-  resolution: VtbEntityScopeResolution
-): EntityPanelScope {
-  switch (resolution.kind) {
-    case "inherit":
-      return SELECTED_ENTITY_SCOPE;
-    case "project":
-      return { kind: "project", scope: resolution.scope };
-    case "loading":
-    case "unavailable":
-      return UNAVAILABLE_ENTITY_SCOPE;
-  }
-}
-
 function openTargetPanel(
   target: VtbEntityTarget,
-  scope: EntityPanelScope
+  projectTarget: ProjectTarget
 ): boolean {
   const store = useEntityPanelStore.getState();
 
@@ -162,16 +143,16 @@ function openTargetPanel(
     case "epic":
     case "ticket":
     case "task":
-      store.openTask(target.id, scope);
+      store.openTask(target.id, projectTarget);
       return true;
     case "workflow":
-      store.openWorkflow(target.id, scope);
+      store.openWorkflow(target.id, projectTarget);
       return true;
     case "step":
-      store.openStep(target.id, null, scope);
+      store.openStep(target.id, null, projectTarget);
       return true;
     case "artifact":
-      store.openArtifact(target.id, scope);
+      store.openArtifact(target.id, projectTarget);
       return true;
     case "project":
       return false;
@@ -180,14 +161,14 @@ function openTargetPanel(
 
 function BrowserVtbEntityLink({
   target,
-  scope,
+  projectTarget,
   children,
-}: Omit<VtbEntityLinkProps, "onOpen"> & { scope: EntityPanelScope }) {
+}: Omit<VtbEntityLinkProps, "onOpen"> & { projectTarget: ProjectTarget }) {
   return (
     <VtbEntityLink
       target={target}
       onOpen={(opened) => {
-        if (openTargetPanel(opened, scope)) return;
+        if (openTargetPanel(opened, projectTarget)) return;
         window.location.href = opened.route;
       }}
     >
@@ -198,16 +179,16 @@ function BrowserVtbEntityLink({
 
 function RoutedVtbEntityLink({
   target,
-  scope,
+  projectTarget,
   children,
-}: Omit<VtbEntityLinkProps, "onOpen"> & { scope: EntityPanelScope }) {
+}: Omit<VtbEntityLinkProps, "onOpen"> & { projectTarget: ProjectTarget }) {
   const navigate = useNavigate();
 
   return (
     <VtbEntityLink
       target={target}
       onOpen={(opened) => {
-        if (openTargetPanel(opened, scope)) return;
+        if (openTargetPanel(opened, projectTarget)) return;
         navigate(opened.route);
       }}
     >
@@ -221,14 +202,13 @@ export function VtbEntityMarkdownLink({
   children,
 }: Omit<VtbEntityLinkProps, "onOpen">) {
   const routed = useInRouterContext();
-  const resolution = useVtbEntityScope();
-  const scope = panelScopeFromResolution(resolution);
+  const projectTarget = useVtbEntityTarget();
   const link = routed ? (
-    <RoutedVtbEntityLink target={target} scope={scope}>
+    <RoutedVtbEntityLink target={target} projectTarget={projectTarget}>
       {children}
     </RoutedVtbEntityLink>
   ) : (
-    <BrowserVtbEntityLink target={target} scope={scope}>
+    <BrowserVtbEntityLink target={target} projectTarget={projectTarget}>
       {children}
     </BrowserVtbEntityLink>
   );
@@ -240,9 +220,11 @@ export function VtbEntityMarkdownLink({
       link
     );
 
-  if (resolution.kind === "inherit") return content;
+  if (projectTarget.kind === "selected") return content;
 
   return (
-    <span data-vtb-entity-scope={vtbEntityScopeKey(resolution)}>{content}</span>
+    <span data-vtb-entity-scope={projectTargetKey(projectTarget)}>
+      {content}
+    </span>
   );
 }

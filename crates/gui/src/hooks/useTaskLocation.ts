@@ -1,16 +1,18 @@
 import { useQuery } from "@tanstack/react-query";
-import { commands, type ProjectScope, type Task } from "../bindings";
+import { commands, type Task } from "../bindings";
 import { queryKeys, unwrapCommand } from "../query";
-import { useSelectedProjectScope } from "../stores/projectSelection";
+import {
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../query/projectTarget";
 import { resolveTaskLocation, type TaskLocation } from "../utils/taskLocation";
 
 export function useTaskLocation(
   task: Task | null | undefined,
-  owner?: ProjectScope | null
+  target: ProjectTarget = SELECTED_PROJECT_TARGET
 ): TaskLocation {
-  const selectedScope = useSelectedProjectScope();
-  const scope = owner === undefined ? selectedScope : owner;
-  const canQuery = owner === undefined || scope !== null;
+  const { scope, canQuery } = useProjectQueryTarget(target);
   const stepId = task?.current_step_id ?? "";
   const workflowId = task?.workflow_id ?? "";
 
