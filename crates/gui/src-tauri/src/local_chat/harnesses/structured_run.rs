@@ -123,7 +123,8 @@ pub(crate) fn request_config(input: &StructuredRunInput, model: Option<String>) 
 /// undecoded, and a run past the buffer's bound fails.
 fn run_factory(mut config: HarnessFactoryConfig) -> HarnessFactoryConfig {
     config
-        .claude_root_locator_resolver
+        .claude
+        .root_locator_resolver
         .get_or_insert_with(|| Arc::new(vertebrae_harness::daemon_opaque_claude_locator));
     config
 }
@@ -213,17 +214,22 @@ mod tests {
     fn a_runs_claude_root_thread_is_named_for_its_session_unless_given() {
         let session = vertebrae_core::session::SessionId::new("s-1");
         let resolver = run_factory(HarnessFactoryConfig::default())
-            .claude_root_locator_resolver
+            .claude
+            .root_locator_resolver
             .expect("a run names Claude's root thread");
         assert!(resolver.resolve(&session).unwrap().is_some());
 
         // One given is kept, not replaced.
         let given = resolver;
         let kept = run_factory(HarnessFactoryConfig {
-            claude_root_locator_resolver: Some(given.clone()),
+            claude: vertebrae_harness::ClaudeSettings {
+                root_locator_resolver: Some(given.clone()),
+                ..Default::default()
+            },
             ..HarnessFactoryConfig::default()
         })
-        .claude_root_locator_resolver
+        .claude
+        .root_locator_resolver
         .unwrap();
         assert!(Arc::ptr_eq(&kept, &given));
     }

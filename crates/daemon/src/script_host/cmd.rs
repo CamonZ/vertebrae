@@ -21,7 +21,7 @@ use rhai::{Dynamic, Map, Module};
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWriteExt};
 use tokio::process::{Child, Command};
 use tokio::task::JoinHandle;
-use vertebrae_harness_runtime::{ReapMode, reap_process_tree, signal_process_group};
+use vertebrae_harness::runtime::{ReapMode, reap_process_tree, signal_process_group};
 
 use super::log::{MAX_LOG_BYTES, ScriptLog};
 use super::{map_argument, set_host_fn3, string_argument};

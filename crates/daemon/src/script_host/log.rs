@@ -9,7 +9,7 @@ use vertebrae_core::session::{
     EventSink, HarnessEventDraftV1, HarnessEventPayloadV1, HarnessEventV1, StreamId, TextEvent,
     UpdateSemantics,
 };
-use vertebrae_harness_runtime::EventSequencer;
+use vertebrae_harness::runtime::EventSequencer;
 
 use super::{set_host_fn, string_argument};
 use crate::script_worker::{HostContext, HostError, HostErrorKind};

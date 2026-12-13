@@ -244,7 +244,9 @@ async fn decide_inner(
             config.typesafe.api_key.clone(),
             config.typesafe.url.clone(),
         );
-    factory_config.typesafe_api_key_secret = config.typesafe.api_key_secret.clone();
+    factory_config
+        .typesafe
+        .set_secret(config.typesafe.api_key_secret.clone());
     factory_config.provider_profiles = config.providers.clone();
 
     let instance = HarnessRuntimeFactory::new(factory_config)

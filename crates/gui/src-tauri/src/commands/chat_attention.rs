@@ -292,7 +292,9 @@ fn decision_judge(
         config.typesafe.api_key.clone(),
         config.typesafe.url.clone(),
     );
-    factory.typesafe_api_key_secret = config.typesafe.api_key_secret.clone();
+    factory
+        .typesafe
+        .set_secret(config.typesafe.api_key_secret.clone());
     factory.provider_profiles = config.providers.clone();
     Ok(HarnessRuntimeFactory::new(factory)
         .create_decision_runtime(&config.decision_model, RequestConfig::default())?

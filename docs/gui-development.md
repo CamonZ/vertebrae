@@ -425,9 +425,9 @@ OpenAI choices run on the `claude` and `codex` harnesses, and each
 session stores `providerId`, `create_local_chat_session` and title inference
 receive `provider_id`, and saved chat defaults are keyed by provider. Both providers are built through the shared `HarnessRuntimeFactory`
 from `vertebrae-harness` (see
-[Architecture — Harness Crates](architecture.md#harness-crates)), so
+[Architecture — Harness Modules](architecture.md#harness-modules)), so
 `src-tauri` depends on `vertebrae-harness` and `vertebrae_core::session` and
-never on the adapter crates directly.
+never on the adapter modules directly.
 
 | Module | Responsibility |
 |--------|----------------|

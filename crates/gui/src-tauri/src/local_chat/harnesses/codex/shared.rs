@@ -7,10 +7,10 @@ use vertebrae_core::session::{
     StartSessionRequest, StreamId, TurnHandle, TurnId, TurnSettings,
 };
 use vertebrae_core::{AgentConfig, ProviderId};
+use vertebrae_harness::runtime::interrupt_close_and_await;
 use vertebrae_harness::{
     CodexEndpointCache, HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeOptions,
 };
-use vertebrae_harness_runtime::interrupt_close_and_await;
 
 use crate::helpers::build_augmented_path_from;
 use crate::local_chat::binaries::ProviderBinaries;
@@ -61,14 +61,13 @@ impl CodexLocalChatHarness {
         binary: PathBuf,
         installed_skills_roots: Vec<PathBuf>,
     ) -> HarnessFactoryConfig {
-        HarnessFactoryConfig {
-            codex_endpoints: Arc::clone(&self.endpoints),
-            ..codex_factory_config(
-                binary,
-                installed_skills_roots,
-                self.binaries.shell_environment(),
-            )
-        }
+        let mut config = codex_factory_config(
+            binary,
+            installed_skills_roots,
+            self.binaries.shell_environment(),
+        );
+        config.codex.endpoints = Arc::clone(&self.endpoints);
+        config
     }
 
     fn installed_skills_root(&self) -> Result<PathBuf, String> {
@@ -426,7 +425,10 @@ fn codex_factory_config(
     shell_environment: &ShellEnvironment,
 ) -> HarnessFactoryConfig {
     HarnessFactoryConfig {
-        openai_executable: Some(binary),
+        codex: vertebrae_harness::CodexSettings {
+            executable: vertebrae_harness::ExecutableState::Configured(binary),
+            ..Default::default()
+        },
         search_path: Some(build_augmented_path_from(&shell_environment.path).into()),
         environment: shell_environment.variables.clone(),
         installed_skills_roots,
@@ -776,14 +778,14 @@ mod tests {
         let binary = PathBuf::from("/tmp/codex");
         let skills_root = PathBuf::from("/tmp/skills");
 
-        let shell_environment = user_shell_environment();
-        let config = codex_factory_config(
-            binary.clone(),
-            vec![skills_root.clone()],
-            &shell_environment,
-        );
+        let harness = super::CodexLocalChatHarness::new();
+        let config = harness.factory_config(binary.clone(), vec![skills_root.clone()]);
 
-        assert_eq!(config.openai_executable, Some(binary));
+        assert!(std::sync::Arc::ptr_eq(
+            &config.codex.endpoints,
+            &harness.endpoints
+        ));
+        assert_eq!(config.codex.executable.path(), Some(&binary));
         assert_eq!(config.installed_skills_roots, vec![skills_root]);
         let search_path = config
             .search_path

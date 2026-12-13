@@ -121,7 +121,7 @@ selects and configures the provider adapter from `AgentConfig` plus surface
 options, then returns the provider-neutral `HarnessRuntime` and normalized
 request. Provider-specific executable paths, launch arguments, app-server
 protocols, feature flags, and permission/control plumbing remain behind that
-factory and inside the adapter crates. Do not tunnel those settings through
+factory and inside the adapter modules. Do not tunnel those settings through
 `RequestConfig` or encode them as provider-specific event data.
 
 ## V1 extensibility

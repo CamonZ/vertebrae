@@ -374,7 +374,7 @@ describe("parts", () => {
       /now/
     );
     expect(inspector).toHaveTextContent(
-      "crates/harness-claude/src/config.rs:33"
+      "crates/harness/src/claude/config.rs:28"
     );
     expect(inspector).toHaveTextContent("verified");
     fireEvent.mouseLeave(part("process"));

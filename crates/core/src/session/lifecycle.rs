@@ -173,7 +173,7 @@ pub struct StructuredInferenceRequest {
     pub questions: BTreeMap<String, Value>,
 }
 
-#[derive(Debug, thiserror::Error)]
+#[derive(Debug, Clone, thiserror::Error)]
 pub enum HarnessError {
     #[error("harness is unavailable: {0}")]
     Unavailable(String),

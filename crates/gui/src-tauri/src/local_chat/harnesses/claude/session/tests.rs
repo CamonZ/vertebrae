@@ -380,12 +380,12 @@ fn provider_config_preserves_every_gui_claude_process_setting() {
         Some(&permission_socket),
     );
 
-    assert_eq!(config.anthropic_executable.as_ref(), Some(&claude_binary));
+    assert_eq!(config.claude.executable.path(), Some(&claude_binary));
     assert_eq!(
         config.search_path.as_deref(),
         Some(std::ffi::OsStr::new(augmented_path))
     );
-    assert_eq!(config.claude_plugin_roots, [plugin_root]);
+    assert_eq!(config.claude.plugin_roots, [plugin_root]);
     assert_eq!(
         config
             .environment
@@ -401,17 +401,18 @@ fn provider_config_preserves_every_gui_claude_process_setting() {
         Some(permission_socket.to_string_lossy().as_ref())
     );
     assert_eq!(
-        config.claude_permission_prompt_tool.as_deref(),
+        config.claude.permission_prompt_tool.as_deref(),
         Some("mcp__vtb-gate__permission_prompt")
     );
     assert_eq!(
-        config.claude_mcp_config,
+        config.claude.mcp_config,
         Some(serde_json::json!({
             "mcpServers": { "vtb-gate": { "command": gate_binary } }
         }))
     );
     let locator = config
-        .claude_root_locator_resolver
+        .claude
+        .root_locator_resolver
         .as_ref()
         .expect("GUI config should resolve Claude transcript locators")
         .resolve(&SessionId::new("provider-session"))

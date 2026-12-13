@@ -217,9 +217,9 @@ mod tests {
 #[cfg(all(test, unix))]
 mod discovery_tests {
     use super::*;
+    use crate::codex::{CodexProviderConfig, CodexRuntime};
     use std::{fs, os::unix::fs::PermissionsExt};
     use vertebrae_core::session::{HarnessRuntime, SpeedTier};
-    use vertebrae_harness_codex::{CodexProviderConfig, CodexRuntime};
 
     #[tokio::test]
     async fn bundled_fallback_is_curated_without_restricting_raw_execution_catalog() {

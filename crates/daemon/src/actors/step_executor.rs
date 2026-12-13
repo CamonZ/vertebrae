@@ -27,11 +27,11 @@ use vertebrae_core::session::{
     SessionCloseStatus, SessionHandle, SessionMode, SessionUsage, StartSessionRequest, StreamId,
     TurnHandle, TurnId, TurnOutcome,
 };
+use vertebrae_harness::runtime::interrupt_close_and_await;
 use vertebrae_harness::{
     ClaudeMcpPolicy, HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeInstance,
     HarnessRuntimeOptions,
 };
-use vertebrae_harness_runtime::interrupt_close_and_await;
 
 use crate::actors::project_supervisor::{ProjectMessage, VERBOSE_LOG_TARGET};
 use crate::capabilities::SharedDaemonCapabilities;
@@ -831,7 +831,7 @@ impl StepExecutor {
                 ),
             });
         }
-        let resolved_harness = resolved.harness;
+        let resolved_harness = resolved.harness();
         let settings_guard = if resolved_harness == StepHarness::Claude {
             match SyntheticSettings::create(&state.execution_id) {
                 Ok(guard) => Some(guard),
@@ -882,50 +882,56 @@ impl StepExecutor {
             }
         }
 
+        let capabilities = &state.config.capabilities;
+        let snapshot = |harness, path, provider| {
+            vertebrae_harness::ExecutableState::snapshot(
+                path,
+                capabilities
+                    .harnesses
+                    .get(&harness)
+                    .and_then(|capability| capability.discovery_diagnostic.clone()),
+                provider,
+            )
+        };
         let mut factory_config = HarnessFactoryConfig {
-            anthropic_executable: state
-                .config
-                .capabilities
-                .provider_binaries
-                .anthropic
-                .clone(),
-            openai_executable: state.config.capabilities.provider_binaries.openai.clone(),
-            anthropic_executable_diagnostic: state
-                .config
-                .capabilities
-                .harnesses
-                .get(&StepHarness::Claude)
-                .and_then(|capability| capability.discovery_diagnostic.clone()),
-            openai_executable_diagnostic: state
-                .config
-                .capabilities
-                .harnesses
-                .get(&StepHarness::Codex)
-                .and_then(|capability| capability.discovery_diagnostic.clone()),
-            provider_resolution_cached: true,
-            claude_mcp_policy: ClaudeMcpPolicy::DeclaredOnly,
-            codex_endpoints: Arc::clone(&state.config.harness_startups.codex_endpoints),
+            claude: vertebrae_harness::ClaudeSettings {
+                executable: snapshot(
+                    StepHarness::Claude,
+                    capabilities.provider_binaries.anthropic.clone(),
+                    "Anthropic",
+                ),
+                mcp_policy: ClaudeMcpPolicy::DeclaredOnly,
+                managed_plugin_root: state
+                    .config
+                    .capabilities
+                    .claude_plugin_dir
+                    .plugin_root
+                    .clone(),
+                settings_path: settings_guard
+                    .as_ref()
+                    .map(SyntheticSettings::settings_path),
+                agent_paths: state
+                    .config
+                    .step_config
+                    .agents
+                    .iter()
+                    .map(PathBuf::from)
+                    .collect(),
+                root_locator_resolver: Some(Arc::new(
+                    vertebrae_harness::daemon_opaque_claude_locator,
+                )),
+                ..Default::default()
+            },
+            codex: vertebrae_harness::CodexSettings {
+                executable: snapshot(
+                    StepHarness::Codex,
+                    capabilities.provider_binaries.openai.clone(),
+                    "OpenAI",
+                ),
+                endpoints: Arc::clone(&state.config.harness_startups.codex_endpoints),
+            },
             search_path: Some(state.config.capabilities.shell_path.clone().into()),
             installed_skills_roots: state.config.capabilities.installed_skills_roots.clone(),
-            claude_managed_plugin_root: state
-                .config
-                .capabilities
-                .claude_plugin_dir
-                .plugin_root
-                .clone(),
-            claude_settings_path: settings_guard
-                .as_ref()
-                .map(SyntheticSettings::settings_path),
-            claude_agent_paths: state
-                .config
-                .step_config
-                .agents
-                .iter()
-                .map(PathBuf::from)
-                .collect(),
-            claude_root_locator_resolver: Some(Arc::new(
-                vertebrae_harness::daemon_opaque_claude_locator,
-            )),
             default_permission_mode: Some(PermissionMode::BypassPermissions),
             ..HarnessFactoryConfig::default()
         };

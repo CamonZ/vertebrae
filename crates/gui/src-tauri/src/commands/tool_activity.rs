@@ -474,7 +474,7 @@ async fn classify(
         config.typesafe.api_key,
         config.typesafe.url,
     );
-    factory.typesafe_api_key_secret = config.typesafe.api_key_secret;
+    factory.typesafe.set_secret(config.typesafe.api_key_secret);
     factory.provider_profiles = config.providers;
     let instance = HarnessRuntimeFactory::new(factory)
         .create_decision_runtime(&config.decision_model, RequestConfig::default())

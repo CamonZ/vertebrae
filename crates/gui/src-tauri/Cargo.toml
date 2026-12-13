@@ -63,7 +63,6 @@ futures = "0.3"
 
 # Workspace dependencies
 vertebrae-core = { path = "../../core", features = ["specta"] }
-vertebrae-harness-runtime = { path = "../../harness-runtime" }
 vertebrae-github = { path = "../../github" }
 vertebrae-harness = { path = "../../harness" }
 vertebrae-sacrum-client = { path = "../../sacrum-client" }

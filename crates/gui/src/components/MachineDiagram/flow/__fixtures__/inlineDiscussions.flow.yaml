@@ -23,12 +23,12 @@ parts:
     position: { x: 520, y: 150 }
     attachments:
       - kind: ref
-        path: crates/harness-claude/src/config.rs
-        line: 33
+        path: crates/harness/src/claude/config.rs
+        line: 28
         claim: 'Before: discussions launched with --tools "" (no tools)'
         status: verified
       - kind: ref
-        path: crates/harness-codex/src/runtime/setup.rs
+        path: crates/harness/src/codex/runtime/setup.rs
         line: 284
         claim: "Codex: shell_tool true in the read-only sandbox; threads resume"
         status: verified
