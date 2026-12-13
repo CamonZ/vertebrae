@@ -20,6 +20,11 @@ if ("Bun" in globalThis) {
   });
 }
 
+// jsdom has no canvas and logs "Not implemented" on every getContext call.
+// Report no context instead; ThinkingLine and textFit already fall back.
+HTMLCanvasElement.prototype.getContext = (() =>
+  null) as typeof HTMLCanvasElement.prototype.getContext;
+
 const createStorageMock = (): Storage => {
   let store: Record<string, string> = {};
 

@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import type { PendingComment } from "./assistantTextComments";
 import { useCommentCardAnchor } from "./useCommentCardAnchor";
+import { useCommentPins, type OpenCommentRequest } from "./useCommentPins";
 import { PendingCommentChip, type ChipControls } from "./PendingCommentChip";
 import {
   chipKeyAction,
@@ -19,7 +20,7 @@ interface PendingCommentChipsProps {
   onRemoveComment?: ((id: string) => void) | undefined;
   onNavigateComment?: ((id: string) => void) | undefined;
   onActiveCommentChange?: ((id: string | null) => void) | undefined;
-  openCommentRequest?: { id: string; nonce: number } | null | undefined;
+  openCommentRequest?: OpenCommentRequest | null | undefined;
   /** The transcript a text comment quotes, found from the chip row. */
   /** The transcript a comment quotes, for its card and highlight. */
   transcriptOf: (
@@ -50,9 +51,6 @@ export function PendingCommentChips({
   onLeaveUp,
   onLeaveDown,
 }: PendingCommentChipsProps) {
-  const [activeCommentId, setActiveCommentId] = useState<string | null>(null);
-  const [pinnedCommentId, setPinnedCommentId] = useState<string | null>(null);
-  const [editingCommentId, setEditingCommentId] = useState<string | null>(null);
   const [editingCommentBody, setEditingCommentBody] = useState("");
   const [chipFocusIndex, setChipFocusIndex] = useState<number | null>(null);
   const [keyboardChipId, setKeyboardChipId] = useState<string | null>(null);
@@ -60,42 +58,14 @@ export function PendingCommentChips({
   const pointerFocusRef = useRef(false);
   const rowRef = useRef<HTMLDivElement | null>(null);
   const cardRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!openCommentRequest) return;
-    setPinnedCommentId(openCommentRequest.id);
-    setActiveCommentId(openCommentRequest.id);
-  }, [openCommentRequest]);
-
-  const pinnedIsQueued = pendingComments.some(
-    (comment) => comment.id === pinnedCommentId
-  );
-  useEffect(() => {
-    if (!pinnedCommentId || pinnedIsQueued) return;
-    setPinnedCommentId(null);
-    setActiveCommentId(null);
-    setEditingCommentId(null);
-  }, [pinnedCommentId, pinnedIsQueued]);
-
-  useEffect(() => {
-    if (!pinnedCommentId || !pinnedIsQueued) return;
-
-    const dismissPinnedComment = (event: PointerEvent) => {
-      const target = event.target;
-      if (
-        target instanceof Node &&
-        !rowRef.current?.contains(target) &&
-        !cardRef.current?.contains(target)
-      ) {
-        setPinnedCommentId(null);
-        setActiveCommentId(null);
-      }
-    };
-    document.addEventListener("pointerdown", dismissPinnedComment);
-    return () => {
-      document.removeEventListener("pointerdown", dismissPinnedComment);
-    };
-  }, [pinnedCommentId, pinnedIsQueued]);
+  const {
+    activeCommentId,
+    setActiveCommentId,
+    pinnedCommentId,
+    setPinnedCommentId,
+    editingCommentId,
+    setEditingCommentId,
+  } = useCommentPins(pendingComments, openCommentRequest, rowRef, cardRef);
 
   const shownCommentId = pinnedCommentId ?? activeCommentId;
   useCommentCardAnchor(
@@ -104,6 +74,11 @@ export function PendingCommentChips({
     pendingComments.find((comment) => comment.id === shownCommentId),
     transcriptOf
   );
+  // Kept as an effect on purpose: the shown comment changes from hover,
+  // focus, pointer pins, outside clicks, Escape, removal, open requests and
+  // unpinning, and the parent's highlight measures the transcript only after
+  // this row has rendered. Reporting from each handler would leave a stale
+  // highlight whenever one path is missed.
   useEffect(() => {
     onActiveCommentChange?.(shownCommentId);
   }, [shownCommentId, onActiveCommentChange]);

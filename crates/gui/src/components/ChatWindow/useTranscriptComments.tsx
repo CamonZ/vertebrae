@@ -171,10 +171,18 @@ export function useTranscriptComments({
     };
   }, [trackSelection]);
 
-  useEffect(() => {
+  // A new session starts without the last one's pill, card or draft. The
+  // hook stays mounted so the transcript keeps its scroll and caret owners.
+  const [seenResetKey, setSeenResetKey] = useState(resetKey);
+  if (resetKey !== seenResetKey) {
+    setSeenResetKey(resetKey);
     setSelectionAction(null);
     setCommentEditorOpen(false);
     setCommentDraft("");
+  }
+
+  // The document selection and the caret live outside React state.
+  useEffect(() => {
     window.getSelection()?.removeAllRanges();
     clearCursor();
   }, [resetKey, clearCursor]);
