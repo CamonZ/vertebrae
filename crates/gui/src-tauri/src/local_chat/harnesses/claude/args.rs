@@ -1,6 +1,7 @@
 use crate::local_chat::LocalChatPersonalityOption;
 
 const DEFAULT_CLAUDE_MODEL_ID: &str = "sonnet";
+
 const BUILTIN_CLAUDE_OUTPUT_STYLES: &[(&str, &str, bool)] = &[
     ("Default", "Default", true),
     ("Proactive", "Proactive", false),
@@ -32,13 +33,6 @@ fn is_supported_claude_model_id(model_id: &str) -> bool {
         .any(|model| model.id == model_id)
 }
 
-fn safe_warning_model_id(model_id: &str) -> String {
-    model_id
-        .chars()
-        .flat_map(|ch| ch.escape_default())
-        .collect()
-}
-
 pub(crate) fn resolve_requested_claude_model(
     model_id: Option<String>,
     is_resume: bool,
@@ -50,6 +44,7 @@ pub(crate) fn resolve_requested_claude_model(
             warning: None,
         };
     }
+
     if is_supported_claude_model_id(&normalized) {
         return ResolvedClaudeModel {
             model_id: Some(normalized),
@@ -57,7 +52,7 @@ pub(crate) fn resolve_requested_claude_model(
         };
     }
 
-    let safe_model_id = safe_warning_model_id(&normalized);
+    let safe_model_id = normalized.escape_default();
     if is_resume {
         return ResolvedClaudeModel {
             model_id: None,

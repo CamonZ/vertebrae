@@ -32,7 +32,7 @@ fn uncommitted(root: &Path) -> Result<WorktreeChanges, git::GitError> {
 }
 use super::*;
 use crate::local_chat::annotations::MAX_ANNOTATION_LINE_BYTES;
-use crate::local_chat::harnesses::shared::LocalChatHarnessEventSink;
+use crate::local_chat::harnesses::InteractiveSession;
 use crate::local_chat::{
     CreateLocalChatSessionInput, HarnessCreateSessionInput, LocalChatAnnotation,
     LocalChatEventSink, LocalChatHarness, LocalChatHarnessInfo, LocalChatHarnessKind,
@@ -188,7 +188,7 @@ fn turn_finished() -> HarnessEventPayloadV1 {
 /// Codex session does.
 struct Session {
     backend: String,
-    sink: LocalChatHarnessEventSink,
+    interactive: Arc<InteractiveSession>,
     captured: Arc<std::sync::Mutex<Vec<crate::local_chat::LocalChatEvent>>>,
     sequence: AtomicU64,
     store: LocalChatAnnotationStore,
@@ -198,17 +198,10 @@ struct Session {
 impl Session {
     fn new(backend: &str, chat: &str, tap: RecordingTap, store: LocalChatAnnotationStore) -> Self {
         let (event_sink, captured) = LocalChatEventSink::capturing_for_tests();
+        let runtime = LocalChatRuntime::for_tests(event_sink, tap);
         Self {
             backend: backend.into(),
-            sink: LocalChatHarnessEventSink::new(
-                backend.into(),
-                LocalChatHarnessKind::Claude,
-                event_sink,
-                None,
-                0,
-                false,
-            )
-            .with_recording(tap),
+            interactive: InteractiveSession::for_tests(&runtime, backend),
             captured,
             sequence: AtomicU64::new(0),
             store,
@@ -238,7 +231,8 @@ impl Session {
 
     async fn emit(&self, child: bool, parent: Option<&str>, payload: HarnessEventPayloadV1) {
         let sequence = self.sequence.fetch_add(1, Ordering::Relaxed);
-        self.sink
+        self.interactive
+            .events
             .emit(event(&self.backend, sequence, child, parent, payload))
             .await
             .expect("chat events keep flowing");
@@ -1329,24 +1323,7 @@ mod branch_guard;
 
 mod library_git;
 
-#[tokio::test]
-async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
-    let (_dir, worktree) = repo();
-    let (_annotations, store) = store();
-    let session = Session::recording(&worktree, store.clone(), fast_config());
-    tool_starts().await;
-    let mut started = event(
-        "backend-1",
-        0,
-        false,
-        None,
-        HarnessEventPayloadV1::TurnStarted(vertebrae_core::session::TurnStarted {
-            input_summary: None,
-        }),
-    );
-    started.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
-    session.sink.emit(started).await.unwrap();
-    write(&worktree, "edit.txt", "edited externally during turn\n");
+async fn emit_history_replies(session: &Session) -> [HarnessEventV1; 2] {
     let mut replayed = [
         (Some("message"), "live-block", "replayed-block"),
         (None, "stable-item", "stable-item"),
@@ -1368,21 +1345,56 @@ async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
         reply.correlation.item_id = Some(vertebrae_core::session::ItemId::new(live_item));
         (reply, replayed_item)
     });
+
     for (reply, replayed_item) in &mut replayed {
-        session.sink.emit(reply.clone()).await.unwrap();
+        session
+            .interactive
+            .events
+            .emit(reply.clone())
+            .await
+            .unwrap();
+
         reply.stream_id = StreamId::new("replay");
         reply.correlation.turn_id = None;
         reply.correlation.item_id = Some(vertebrae_core::session::ItemId::new(*replayed_item));
     }
+
+    replayed.map(|(event, _)| event)
+}
+
+#[tokio::test]
+async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
+    let (_dir, worktree) = repo();
+    let (_annotations, store) = store();
+    let session = Session::recording(&worktree, store.clone(), fast_config());
+    tool_starts().await;
+
+    let mut started = event(
+        "backend-1",
+        0,
+        false,
+        None,
+        HarnessEventPayloadV1::TurnStarted(vertebrae_core::session::TurnStarted {
+            input_summary: None,
+        }),
+    );
+    started.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
+    session.interactive.events.emit(started).await.unwrap();
+
+    write(&worktree, "edit.txt", "edited externally during turn\n");
+    let mut replies = emit_history_replies(&session).await;
+
     let mut terminal = event("backend-1", 1, false, None, turn_finished());
     terminal.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
-    session.sink.emit(terminal).await.unwrap();
+    session.interactive.events.emit(terminal).await.unwrap();
+
     let body =
         crate::local_chat::file_history::read(&store, CHAT, "history-turn", "edit.txt").unwrap();
     assert!(
         matches!(body, vertebrae_worktree_changes::files::FileBody::Text { contents, .. }
         if contents == "edited externally during turn\n")
     );
+
     let entries = store.load(CHAT).unwrap();
     let captures = crate::local_chat::file_history::ReplayCaptureIndex::new(&entries);
     let request = vertebrae_core::session::TranscriptReplayRequest {
@@ -1391,18 +1403,20 @@ async fn a_correlated_turn_terminal_persists_history_without_any_tool_call() {
         project_path: None,
         created_at: None,
     };
-    let mut replies = replayed.map(|(event, _)| event);
+
     captures.attach(&request, &mut replies, None);
     assert!(replies.iter().all(|reply| reply
         .correlation
         .turn_id
         .as_ref()
         .is_some_and(|id| id.as_str() == "history-turn")));
+
     // A duplicate terminal after further edits must not rewrite that turn.
     write(&worktree, "edit.txt", "later edit\n");
     let mut duplicate = event("backend-1", 2, false, None, turn_finished());
     duplicate.correlation.turn_id = Some(vertebrae_core::session::TurnId::new("history-turn"));
-    session.sink.emit(duplicate).await.unwrap();
+    session.interactive.events.emit(duplicate).await.unwrap();
+
     let body =
         crate::local_chat::file_history::read(&store, CHAT, "history-turn", "edit.txt").unwrap();
     assert!(

@@ -44,6 +44,7 @@ impl ProgressEvents {
             .last
             .lock()
             .unwrap_or_else(|poison| poison.into_inner());
+
         if let Some(next) = progressed(&last, payload) {
             *last = next.clone();
             drop(last);
@@ -59,6 +60,7 @@ fn progressed(last: &RunProgress, payload: &HarnessEventPayloadV1) -> Option<Run
         if call.status != ToolStatus::Started {
             return None;
         }
+
         next.tools += 1;
         RunActivity::Tool {
             summary: call.summary.clone().unwrap_or_else(|| call.name.clone()),
@@ -70,6 +72,7 @@ fn progressed(last: &RunProgress, payload: &HarnessEventPayloadV1) -> Option<Run
     } else {
         return None;
     };
+
     (next != *last).then_some(next)
 }
 
@@ -130,6 +133,7 @@ pub(crate) async fn run_structured(
     if let Some(provider) = &input.provider {
         provider.apply(&mut factory_config, &mut agent_config);
     }
+
     let request_config = request_config(&input, agent_config.model.clone());
     let stop = input.stop.clone();
     let created = HarnessRuntimeFactory::new(run_factory(factory_config)).create_async(
@@ -143,6 +147,7 @@ pub(crate) async fn run_structured(
             .map_err(|error| Error::StartFailed(error.to_string()))?,
         () = stop.stopped() => return Err(Error::RunStopped {}),
     };
+
     let id = uuid::Uuid::new_v4().to_string();
     let run = instance
         .runtime
@@ -158,6 +163,7 @@ pub(crate) async fn run_structured(
         )
         .await
         .map_err(|error| Error::StartFailed(error.to_string()))?;
+
     let cancel = || tokio::time::timeout(std::time::Duration::from_secs(5), run.cancel());
     let outcome = tokio::select! {
         outcome = tokio::time::timeout(input.timeout, run.await_outcome()) => outcome,
@@ -166,6 +172,7 @@ pub(crate) async fn run_structured(
             return Err(Error::RunStopped {});
         }
     };
+
     let outcome = match outcome {
         Ok(outcome) => outcome.map_err(|error| Error::RunFailed(error.to_string()))?,
         Err(_) => {
@@ -176,6 +183,7 @@ pub(crate) async fn run_structured(
             )));
         }
     };
+
     answer(outcome.status, outcome.structured_output, outcome.error)
 }
 

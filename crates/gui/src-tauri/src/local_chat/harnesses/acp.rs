@@ -1,18 +1,15 @@
-use super::{Error, Info, Input, Kind, Runtime};
+use super::{Error, Info, Input, Kind, Policy, Runtime, Settings};
 use async_trait::async_trait;
 use futures::{stream, StreamExt};
 use std::time::{Duration, Instant};
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use tokio::sync::Mutex;
-use vertebrae_core::session::SpeedTier;
-use vertebrae_harness::{AcpDiscovery, AcpRuntime, HarnessFactoryConfig, HarnessRuntimeFactory};
+
+use vertebrae_harness::{AcpRuntime, HarnessFactoryConfig, HarnessRuntimeFactory};
 use vertebrae_sacrum_client::config::lock_config_snapshot_at;
 
 use super::{Launch, Provider, Sessions};
-use crate::local_chat::harness::{
-    LocalChatModelOption, LocalChatPermissionModeOption, LocalChatProviderInfo,
-    LocalChatReasoningEffortOption, LocalChatSpeedTierOption,
-};
+use crate::local_chat::harness::{LocalChatModelOption, LocalChatProviderInfo};
 
 type DiscoveryCache = HashMap<String, (Arc<AcpRuntime>, Instant, LocalChatProviderInfo)>;
 
@@ -21,6 +18,7 @@ pub(crate) struct AcpLocalChatHarness {
     config_path: Option<PathBuf>,
     sessions: Sessions,
 }
+
 #[derive(serde::Serialize, specta::Type)]
 pub(crate) struct RecoveredAcpMessage {
     user: bool,
@@ -96,6 +94,7 @@ impl AcpLocalChatHarness {
             .load_history(Some(working_dir), &provider_resume_id)
             .await
             .map_err(|error| Error::StartFailed(error.to_string()))?;
+
         Ok(messages
             .into_iter()
             .map(|message| RecoveredAcpMessage {
@@ -103,6 +102,20 @@ impl AcpLocalChatHarness {
                 text: message.text,
             })
             .collect())
+    }
+
+    async fn merge_discovery(&self, removed: DiscoveryCache, refreshed: DiscoveryCache) {
+        let mut cache = self.discovery_cache.lock().await;
+        for (id, (_, checked, _)) in removed {
+            if cache.get(&id).is_some_and(|entry| entry.1 == checked) {
+                cache.remove(&id);
+            }
+        }
+        for (id, new) in refreshed {
+            if cache.get(&id).is_none_or(|entry| entry.1 < new.1) {
+                cache.insert(id, new);
+            }
+        }
     }
 
     async fn entries(
@@ -144,17 +157,39 @@ impl AcpLocalChatHarness {
         .await
     }
 }
+
 #[async_trait]
 impl Provider for AcpLocalChatHarness {
+    const POLICY: Policy = Policy::new(Kind::Acp, "Agent default", |s| {
+        let requested = s.speed_tier.is_some();
+        let settings = super::settings(s);
+        if requested && settings.speed_tier.is_none() {
+            return Err(Error::SendFailed("Unsupported ACP speed tier".into()));
+        }
+        Ok(settings)
+    });
+
+    fn initial_settings(&self, input: &Input) -> Settings {
+        Settings {
+            model_id: input.model_id.clone(),
+            reasoning_effort: input.reasoning_effort.clone(),
+            speed_tier: input.speed_tier.clone(),
+            permission_mode: input.permission_mode.clone(),
+        }
+    }
+
     fn sessions(&self) -> &Sessions {
         &self.sessions
     }
+
     async fn prepare(&self, input: &Input, _: &Runtime) -> Result<Launch, Error> {
         if input.gate.is_some() {
             return Err(Error::UnsupportedHarness(self.kind()));
         }
+
         let adapter =
             Self::configured_adapter(self.config_path.clone(), input.provider_id.clone()).await?;
+
         Ok(Launch::new(
             adapter,
             input,
@@ -165,18 +200,17 @@ impl Provider for AcpLocalChatHarness {
             },
         ))
     }
-    fn kind(&self) -> Kind {
-        Kind::Acp
-    }
 
     async fn info(&self) -> Info {
         Info::from_capabilities(super::catalog::Capabilities::Acp(None))
     }
+
     async fn catalog_entries(&self) -> Result<(Info, Vec<LocalChatProviderInfo>), Error> {
         let entries = self.entries().await?;
 
-        let mut cache = self.discovery_cache.lock().await;
-        let mut previous = std::mem::take(&mut *cache);
+        // Keep the last complete snapshot available if discovery is cancelled.
+        let mut previous = self.discovery_cache.lock().await.clone();
+        let mut refreshed = DiscoveryCache::new();
         let probes = entries.into_iter().map(|(mut provider, adapter)| {
             let cached = previous.remove(&provider.id);
 
@@ -184,6 +218,7 @@ impl Provider for AcpLocalChatHarness {
                 let Some(adapter) = adapter else {
                     return (provider, None);
                 };
+
                 if let Some((old, checked, result)) = cached {
                     if old == adapter && checked.elapsed() < Duration::from_secs(60) {
                         provider.discovered = result.discovered.clone();
@@ -193,6 +228,7 @@ impl Provider for AcpLocalChatHarness {
                         return (provider, Some((old, checked, result)));
                     }
                 }
+
                 match tokio::time::timeout(Duration::from_secs(12), adapter.discover())
                     .await
                     .map_err(|_| "ACP connection discovery timed out.".to_owned())
@@ -209,24 +245,31 @@ impl Provider for AcpLocalChatHarness {
                         provider.unavailable_reason = Some(error);
                     }
                 }
+
                 let cached = (adapter, Instant::now(), provider.clone());
                 (provider, Some(cached))
             }
         });
+
         let mut probes = stream::iter(probes).buffered(2);
         let mut providers = Vec::new();
         while let Some((mut provider, cached)) = probes.next().await {
             if let Some(cached) = cached {
-                cache.insert(provider.id.clone(), cached);
+                refreshed.insert(provider.id.clone(), cached);
             }
             restrict_models(&mut provider);
             providers.push(provider);
         }
+
+        drop(probes);
+        self.merge_discovery(previous, refreshed).await;
+
         let mut info = self.info().await;
         info.available = providers.iter().any(|provider| provider.available);
         Ok((info, providers))
     }
 }
+
 fn restrict_models(provider: &mut LocalChatProviderInfo) {
     if let Some(discovered) = &mut provider.discovered {
         if let Some(configured) = provider.models.take() {
@@ -239,6 +282,7 @@ fn restrict_models(provider: &mut LocalChatProviderInfo) {
                     Some("The ACP agent did not advertise any configured models.".into());
             }
         }
+
         let preferred = provider
             .default_model_id
             .take()
@@ -249,98 +293,7 @@ fn restrict_models(provider: &mut LocalChatProviderInfo) {
             preferred.or_else(|| discovered.models.first().map(|entry| entry.id.clone()));
     }
 }
-impl Info {
-    pub(super) fn with_discovery(mut self, discovery: AcpDiscovery) -> Self {
-        let info = &mut self;
-        add_options(info, &discovery);
-        let AcpDiscovery {
-            config,
-            model_options,
-            supports_resume,
-            ..
-        } = discovery;
-        info.supports_resume = supports_resume;
-        info.default_model_id = config.current("model").map(str::to_owned);
-        info.default_reasoning_effort = config.current("thought_level").map(str::to_owned);
-        info.models = config
-            .choices("model")
-            .map(|choice| {
-                let settings = model_options
-                    .iter()
-                    .find(|(model, _)| model == &choice.value)
-                    .map(|(_, settings)| settings)
-                    .or_else(|| {
-                        (config.current("model") == Some(&choice.value)).then_some(&config)
-                    });
-                LocalChatModelOption {
-                    id: choice.value.clone(),
-                    label: choice.name.clone(),
-                    supported_reasoning_effort_ids: Some(
-                        settings
-                            .into_iter()
-                            .flat_map(|settings| settings.choices("thought_level"))
-                            .map(|effort| effort.value.clone())
-                            .collect(),
-                    ),
-                    supported_speed_tier_ids: Some(
-                        settings
-                            .into_iter()
-                            .flat_map(|settings| settings.choices("speed"))
-                            .filter(|tier| SpeedTier::parse(&tier.value).is_some())
-                            .map(|tier| tier.value.clone())
-                            .collect(),
-                    ),
-                    supports_personality: None,
-                }
-            })
-            .collect();
-        info.permission_modes = Some(
-            config
-                .permission_modes()
-                .map(|(mode, choice)| LocalChatPermissionModeOption {
-                    id: mode,
-                    label: choice.name.clone(),
-                    is_default: config.current("mode") == Some(&choice.value),
-                })
-                .collect(),
-        );
-        self
-    }
-}
-fn add_options(info: &mut Info, discovery: &AcpDiscovery) {
-    let AcpDiscovery {
-        config,
-        model_options,
-        ..
-    } = discovery;
-    for settings in
-        std::iter::once(config).chain(model_options.iter().map(|(_, settings)| settings))
-    {
-        for choice in settings.choices("thought_level") {
-            if !info
-                .reasoning_efforts
-                .iter()
-                .any(|effort| effort.id == choice.value)
-            {
-                info.reasoning_efforts.push(LocalChatReasoningEffortOption {
-                    id: choice.value.clone(),
-                    label: choice.name.clone(),
-                });
-            }
-        }
-        for choice in settings.choices("speed") {
-            if SpeedTier::parse(&choice.value).is_some()
-                && !info.speed_tiers.iter().any(|tier| tier.id == choice.value)
-            {
-                info.speed_tiers.push(LocalChatSpeedTierOption {
-                    id: choice.value.clone(),
-                    label: choice.name.clone(),
-                    is_default: config.current("speed") == Some(&choice.value),
-                });
-            }
-        }
-    }
-}
+
 #[tokio::test]
 async fn missing_connection_does_not_fall_back_to_another_agent() {
     assert!(matches!(

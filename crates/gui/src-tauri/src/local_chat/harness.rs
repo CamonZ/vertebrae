@@ -473,6 +473,16 @@ impl LocalChatRuntime {
     }
 
     #[cfg(test)]
+    pub(crate) fn for_tests(event_sink: LocalChatEventSink, recording: RecordingTap) -> Self {
+        Self {
+            app_handle: None,
+            event_sink,
+            permission_bridge: PermissionBridge::new(),
+            recording,
+        }
+    }
+
+    #[cfg(test)]
     pub(crate) fn inert_for_tests() -> Self {
         Self {
             app_handle: None,

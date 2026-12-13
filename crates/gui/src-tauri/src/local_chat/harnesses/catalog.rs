@@ -11,7 +11,9 @@ const CLAUDE_EFFORT_LEVELS: &[(&str, &str)] = &[
 use super::{Info, Kind};
 use std::collections::BTreeSet;
 
-use vertebrae_core::session::HarnessCapabilities;
+use crate::local_chat::LocalChatSpeedTierOption;
+use vertebrae_core::session::{HarnessCapabilities, SpeedTier};
+use vertebrae_harness::AcpDiscovery;
 
 use crate::local_chat::{
     LocalChatModelOption, LocalChatPermissionModeOption, LocalChatPersonalityOption,
@@ -30,6 +32,7 @@ pub(super) enum Capabilities<'a> {
     Codex(Result<HarnessCapabilities, String>),
     Acp(Option<vertebrae_harness::AcpDiscovery>),
 }
+
 impl Info {
     pub(super) fn from_capabilities(source: Capabilities<'_>) -> Self {
         match source {
@@ -46,6 +49,7 @@ impl Info {
             }
         }
     }
+
     fn empty(kind: Kind, label: &str, error: Option<String>) -> Self {
         Info {
             harness: kind,
@@ -74,6 +78,7 @@ impl Info {
             .or_else(|| models.first())
             .map(|m| m.id.clone());
         let speed_tiers = super::speed_tiers(&models);
+
         Info {
             harness: Kind::Claude,
             label: "Claude".into(),
@@ -114,6 +119,7 @@ impl Info {
             supports_resume: true,
         }
     }
+
     fn codex(mut capabilities: HarnessCapabilities) -> Self {
         capabilities.models = vertebrae_harness::curate_local_chat_models(
             vertebrae_core::BuiltinProvider::Openai,
@@ -123,6 +129,7 @@ impl Info {
             .models
             .iter()
             .any(|model| model.supports_personality.is_some());
+
         let mut reasoning_effort_ids = BTreeSet::<String>::new();
         let speed_tiers = super::speed_tiers(&capabilities.models);
         let models = capabilities
@@ -133,6 +140,7 @@ impl Info {
                 LocalChatModelOption::from_model(m, true)
             })
             .collect();
+
         let permission_modes = capabilities
             .permission_modes
             .into_iter()
@@ -176,6 +184,7 @@ impl Info {
         }
     }
 }
+
 impl LocalChatModelOption {
     pub(crate) fn from_model(m: vertebrae_core::session::ModelCapability, efforts: bool) -> Self {
         Self {
@@ -193,6 +202,7 @@ impl LocalChatModelOption {
         }
     }
 }
+
 fn permission_mode_from_id(id: &str) -> Option<PermissionMode> {
     match id {
         "accept_edits" => Some(PermissionMode::AcceptEdits),
@@ -214,6 +224,107 @@ fn reasoning_effort_label(effort: &str) -> String {
                 first.make_ascii_uppercase();
             }
             label
+        }
+    }
+}
+
+impl Info {
+    fn with_discovery(mut self, discovery: AcpDiscovery) -> Self {
+        let info = &mut self;
+        add_options(info, &discovery);
+
+        let AcpDiscovery {
+            config,
+            model_options,
+            supports_resume,
+            ..
+        } = discovery;
+        info.supports_resume = supports_resume;
+        info.default_model_id = config.current("model").map(str::to_owned);
+        info.default_reasoning_effort = config.current("thought_level").map(str::to_owned);
+
+        info.models = config
+            .choices("model")
+            .map(|choice| {
+                let settings = model_options
+                    .iter()
+                    .find(|(model, _)| model == &choice.value)
+                    .map(|(_, settings)| settings)
+                    .or_else(|| {
+                        (config.current("model") == Some(&choice.value)).then_some(&config)
+                    });
+
+                LocalChatModelOption {
+                    id: choice.value.clone(),
+                    label: choice.name.clone(),
+                    supported_reasoning_effort_ids: Some(
+                        settings
+                            .into_iter()
+                            .flat_map(|settings| settings.choices("thought_level"))
+                            .map(|effort| effort.value.clone())
+                            .collect(),
+                    ),
+                    supported_speed_tier_ids: Some(
+                        settings
+                            .into_iter()
+                            .flat_map(|settings| settings.choices("speed"))
+                            .filter(|tier| SpeedTier::parse(&tier.value).is_some())
+                            .map(|tier| tier.value.clone())
+                            .collect(),
+                    ),
+                    supports_personality: None,
+                }
+            })
+            .collect();
+
+        info.permission_modes = Some(
+            config
+                .permission_modes()
+                .map(|(mode, choice)| LocalChatPermissionModeOption {
+                    id: mode,
+                    label: choice.name.clone(),
+                    is_default: config.current("mode") == Some(&choice.value),
+                })
+                .collect(),
+        );
+
+        self
+    }
+}
+
+fn add_options(info: &mut Info, discovery: &AcpDiscovery) {
+    let AcpDiscovery {
+        config,
+        model_options,
+        ..
+    } = discovery;
+
+    for settings in
+        std::iter::once(config).chain(model_options.iter().map(|(_, settings)| settings))
+    {
+        for choice in settings.choices("thought_level") {
+            if !info
+                .reasoning_efforts
+                .iter()
+                .any(|effort| effort.id == choice.value)
+            {
+                info.reasoning_efforts.push(LocalChatReasoningEffortOption {
+                    id: choice.value.clone(),
+                    label: choice.name.clone(),
+                });
+            }
+        }
+
+        for choice in settings.choices("speed") {
+            if SpeedTier::parse(&choice.value).is_some()
+                && !info.speed_tiers.iter().any(|tier| tier.id == choice.value)
+            {
+                info.speed_tiers.push(LocalChatSpeedTierOption {
+                    id: choice.value.clone(),
+                    label: choice.name.clone(),
+                    is_default: config.current("speed") == Some(&choice.value),
+                });
+            }
         }
     }
 }

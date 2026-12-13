@@ -4,6 +4,7 @@ use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
 };
+
 pub(super) fn discover_claude_output_styles(
     working_dir: &Path,
     managed_root: Option<&Path>,
@@ -21,14 +22,17 @@ pub(super) fn discover_claude_output_styles(
             files.sort();
             files
         });
+
     let mut styles = builtin_claude_output_styles()
         .into_iter()
         .map(|style| (style.id.clone(), style))
         .collect::<BTreeMap<_, _>>();
+
     for file in files {
         let Ok(contents) = std::fs::read_to_string(&file) else {
             continue;
         };
+
         let Some(name) = output_style_name(&contents).or_else(|| {
             file.file_stem()
                 .and_then(|stem| stem.to_str())
@@ -36,6 +40,7 @@ pub(super) fn discover_claude_output_styles(
         }) else {
             continue;
         };
+
         let name = name.trim().to_string();
         if name.is_empty() {
             continue;
@@ -49,6 +54,7 @@ pub(super) fn discover_claude_output_styles(
             },
         );
     }
+
     styles.into_values().collect()
 }
 
@@ -57,6 +63,7 @@ fn output_style_name(contents: &str) -> Option<String> {
     if lines.next()?.trim() != "---" {
         return None;
     }
+
     for line in lines {
         let line = line.trim();
         if line == "---" {
@@ -77,32 +84,28 @@ pub(super) fn resolve_requested_claude_output_style(
     let Some(requested) = requested.map(str::trim).filter(|value| !value.is_empty()) else {
         return (None, None);
     };
+
     if is_resume {
         return (
             None,
             Some(format!(
                 "Claude output style '{}' is session-scoped; the resumed conversation keeps its existing style.",
-                safe_style_id(requested)
+                requested.escape_default()
             )),
         );
     }
+
     if available.iter().any(|style| style.id == requested) {
         return (Some(requested.to_string()), None);
     }
+
     (
         None,
         Some(format!(
             "Claude output style '{}' is unavailable in the installed Claude Code configuration; using the provider default.",
-            safe_style_id(requested)
+            requested.escape_default()
         )),
     )
-}
-
-fn safe_style_id(value: &str) -> String {
-    value
-        .chars()
-        .flat_map(|character| character.escape_default())
-        .collect()
 }
 
 /// Every directory that can define an output style for a session in

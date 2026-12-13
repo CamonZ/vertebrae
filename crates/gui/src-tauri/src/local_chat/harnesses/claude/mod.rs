@@ -1,8 +1,10 @@
 pub(crate) mod args;
+mod observation;
 mod output_styles;
+
 use self::output_styles::{discover_claude_output_styles, resolve_requested_claude_output_style};
 use super::{warn, Launch, Provider, Sessions};
-use super::{Error, Info, Input, Kind, Runtime};
+use super::{Error, Info, Input, Kind, Policy, Runtime};
 use crate::commands::AppState;
 use crate::helpers::{build_augmented_path_from, find_claude_binary_with_shell_environment};
 use crate::local_chat::binaries::ProviderBinaries;
@@ -21,6 +23,7 @@ use vertebrae_core::{
 };
 use vertebrae_harness::HarnessFactoryConfig;
 use vertebrae_installer::{resolve_claude_plugin_dir, ClaudePluginDirResolution};
+
 /// GUI startup discovery shared by every Claude local-chat session.
 #[derive(Debug, Clone)]
 pub(crate) struct ClaudeStartupCapabilities {
@@ -48,6 +51,7 @@ impl ClaudeStartupCapabilities {
         );
         caps
     }
+
     /// Build the compatibility-free default used by unit-test adapters. The
     /// production Tauri path always uses [`Self::resolve`] during setup.
     fn without_compatibility_probe() -> Self {
@@ -58,6 +62,7 @@ impl ClaudeStartupCapabilities {
                 Ok(binary) => (Some(binary), None),
                 Err(error) => (None, Some(error)),
             };
+
         Self {
             binary,
             binary_diagnostic,
@@ -77,12 +82,14 @@ pub(crate) struct ClaudeLocalChatHarness {
     startup_capabilities: ClaudeStartupCapabilities,
     binaries: Arc<ProviderBinaries>,
 }
+
 impl ClaudeLocalChatHarness {
     pub(crate) fn new() -> Self {
         let caps = ClaudeStartupCapabilities::without_compatibility_probe();
         let binaries = Arc::new(ProviderBinaries::new(caps.shell_environment.clone()));
         Self::with_startup_capabilities(caps, binaries)
     }
+
     pub(crate) fn with_startup_capabilities(
         startup_capabilities: ClaudeStartupCapabilities,
         binaries: Arc<ProviderBinaries>,
@@ -94,28 +101,44 @@ impl ClaudeLocalChatHarness {
         }
     }
 }
+
 #[async_trait]
 impl Provider for ClaudeLocalChatHarness {
+    const POLICY: Policy = Policy {
+        terminal_window: Some(200_000),
+        missing_turn_error: Some("Claude turn handle is not available"),
+        prestart: true,
+        ..Policy::new(Kind::Claude, "Claude default", |mut s| {
+            s.model_id = resolve_requested_claude_model(s.model_id, true).model_id;
+            s.reasoning_effort = s
+                .reasoning_effort
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty());
+            Ok(super::settings(s))
+        })
+    };
+
     fn sessions(&self) -> &Sessions {
         &self.sessions
     }
-    fn kind(&self) -> Kind {
-        Kind::Claude
-    }
+
     async fn info(&self) -> Info {
         Info::from_capabilities(super::catalog::Capabilities::Claude(
             &self.startup_capabilities,
         ))
     }
+
     async fn run_structured(
         &self,
         input: crate::local_chat::StructuredRunInput,
     ) -> Result<serde_json::Value, Error> {
         let factory_config = self.startup_capabilities.base_config()?;
-        let model = match &input.provider {
-            Some(provider) => Some(provider.resolve_model(input.model_id.as_deref()).0),
-            None => resolve_requested_claude_model(input.model_id.clone(), false).model_id,
-        };
+        let (model, _) =
+            super::resolve_model(input.provider.as_ref(), input.model_id.as_deref(), || {
+                let resolved = resolve_requested_claude_model(input.model_id.clone(), false);
+                (resolved.model_id, resolved.warning)
+            });
+
         super::structured_run::run_structured(
             factory_config,
             AgentConfig {
@@ -127,6 +150,7 @@ impl Provider for ClaudeLocalChatHarness {
         )
         .await
     }
+
     async fn prepare(&self, input: &Input, runtime: &Runtime) -> Result<Launch, Error> {
         let startup_capabilities = &self.startup_capabilities;
         let app_handle = runtime.app_handle().ok_or_else(|| {
@@ -150,6 +174,7 @@ impl Provider for ClaudeLocalChatHarness {
             "VTB_GATE_SOCKET".into(),
             permission_socket.path().to_string_lossy().into_owned(),
         );
+
         let mut launch = Launch::build(
             config,
             input,
@@ -163,19 +188,22 @@ impl Provider for ClaudeLocalChatHarness {
             },
         )
         .await?;
-        #[cfg(unix)]
-        {
-            launch.socket = Some(permission_socket);
-        }
+
+        launch.observer = Some(Box::new(observation::ClaudeObserver::new(
+            #[cfg(unix)]
+            permission_socket,
+        )));
         Ok(launch)
     }
 }
+
 fn working_directory(input: &Input, app_handle: &tauri::AppHandle) -> Result<PathBuf, Error> {
     let working_dir = resolve_working_dir(input.working_dir.clone(), app_handle)
         .map(PathBuf::from)
         .ok_or_else(|| {
             Error::StartFailed("Cannot start Claude session without a selected project path".into())
         })?;
+
     if !working_dir.is_dir() {
         return Err(Error::StartFailed(format!(
             "Working directory does not exist or is not a directory: {}",
@@ -184,6 +212,7 @@ fn working_directory(input: &Input, app_handle: &tauri::AppHandle) -> Result<Pat
     }
     Ok(working_dir)
 }
+
 impl ClaudeStartupCapabilities {
     fn base_config(&self) -> Result<HarnessFactoryConfig, Error> {
         let binary = self.binary.clone().ok_or_else(|| {
@@ -193,6 +222,7 @@ impl ClaudeStartupCapabilities {
                     .unwrap_or_else(|| "Claude Code CLI was not resolved at startup".into()),
             )
         })?;
+
         Ok(HarnessFactoryConfig {
             claude: vertebrae_harness::ClaudeSettings {
                 executable: vertebrae_harness::ExecutableState::Resolved(binary),
@@ -203,6 +233,7 @@ impl ClaudeStartupCapabilities {
             ..Default::default()
         })
     }
+
     fn config(
         &self,
         input: &Input,
@@ -236,12 +267,15 @@ impl ClaudeStartupCapabilities {
             })),
             ..factory.claude
         };
+
         Ok(factory)
     }
 }
+
 fn current_project_path<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) -> Option<String> {
     let state = app_handle.try_state::<AppState>()?;
     let slug = state.project_config.get_current_project()?;
+
     match vertebrae_sacrum_client::load_config_file() {
         Ok(config) => config
             .projects
@@ -295,16 +329,17 @@ impl ClaudeLocalChatHarness {
         })
         .await
         .unwrap_or_else(|_| builtin_claude_output_styles());
+
         let resume = input.provider_resume_id.is_some();
         let (style, warning) =
             resolve_requested_claude_output_style(input.personality.as_deref(), &styles, resume);
-        let (model, model_warning) = if let Some(provider) = &input.provider {
-            let (id, w) = provider.resolve_model(input.model_id.as_deref());
-            (Some(id), w)
-        } else {
-            let m = resolve_requested_claude_model(input.model_id.clone(), resume);
-            (m.model_id, m.warning)
-        };
+
+        let (model, model_warning) =
+            super::resolve_model(input.provider.as_ref(), input.model_id.as_deref(), || {
+                let resolved = resolve_requested_claude_model(input.model_id.clone(), resume);
+                (resolved.model_id, resolved.warning)
+            });
+
         for w in [model_warning, warning, plugin.warning.clone()]
             .into_iter()
             .flatten()
@@ -314,13 +349,17 @@ impl ClaudeLocalChatHarness {
         (model, style)
     }
 }
+
 #[test]
 fn config_preserves_startup_resolution() {
     let mut caps = ClaudeStartupCapabilities::without_compatibility_probe();
     caps.binary = Some("/test/claude".into());
+
     let config = caps.base_config().unwrap();
-    assert!(
-        matches!(config.claude.executable,vertebrae_harness::ExecutableState::Resolved(path) if path==Path::new("/test/claude"))
-    );
+
+    assert!(matches!(
+        config.claude.executable,
+        vertebrae_harness::ExecutableState::Resolved(path) if path == Path::new("/test/claude")
+    ));
     assert_eq!(config.environment, caps.shell_environment.variables);
 }

@@ -1,6 +1,6 @@
 use std::sync::{Mutex, Weak};
 
-use super::interactive::InteractiveSession;
+use super::{interactive::InteractiveSession, Policy};
 use crate::local_chat::worktree_delta::RecordingTap;
 use crate::local_chat::{
     LocalChatBackgroundRosterEntry, LocalChatBackgroundRosterEvent, LocalChatBackgroundWorkEvent,
@@ -22,7 +22,9 @@ use vertebrae_core::session::{
 fn narrow(v: u64) -> u32 {
     v.min(u64::from(u32::MAX)) as u32
 }
+
 type Delivery = Result<(), HarnessError>;
+
 #[derive(Default)]
 struct LocalChatSessionStats {
     pub(crate) turns: u32,
@@ -48,88 +50,51 @@ pub(crate) struct LocalChatHarnessEventSink {
     harness: LocalChatHarnessKind,
     sink: LocalChatEventSink,
     stats: Mutex<LocalChatSessionStats>,
-    default_context_window: u32,
-    inherit_terminal_usage: bool,
+    policy: &'static Policy,
     recording: RecordingTap,
-    session: Option<Weak<InteractiveSession>>,
+    session: Weak<InteractiveSession>,
 }
+
 impl LocalChatHarnessEventSink {
-    #[cfg(test)]
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "The worktree delta fixture constructs a detached sink with the legacy six-argument test API"
-    )]
-    pub(crate) fn new(
-        backend_session_id: String,
-        harness: LocalChatHarnessKind,
-        sink: LocalChatEventSink,
-        model: Option<String>,
-        default_context_window: u32,
-        inherit_terminal_usage: bool,
-    ) -> Self {
-        let events = Self {
-            backend_session_id,
-            harness,
-            sink,
-            session: Default::default(),
-            stats: Default::default(),
-            recording: Default::default(),
-            default_context_window,
-            inherit_terminal_usage,
-        };
-        events.set_model(model);
-        events
-    }
-    #[cfg(test)]
-    pub(crate) fn with_recording(mut self, tap: RecordingTap) -> Self {
-        self.recording = tap;
-        self
-    }
     pub(super) fn attached(
         backend_session_id: String,
-        harness: LocalChatHarnessKind,
+        policy: &'static Policy,
         runtime: &LocalChatRuntime,
         session: Weak<InteractiveSession>,
     ) -> Self {
-        let claude = harness == LocalChatHarnessKind::Claude;
         Self {
             backend_session_id,
-            harness,
-            session: Some(session),
+            harness: policy.kind,
+            policy,
+            session,
             sink: runtime.event_sink(),
             stats: Default::default(),
-            default_context_window: if claude { 200_000 } else { 0 },
-            inherit_terminal_usage: !claude,
             recording: runtime.recording(),
         }
     }
-    pub(super) fn set_model(&self, model: Option<String>) {
-        self.stats
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
-            .model = model.unwrap_or_default();
+
+    pub(super) fn set_model(&self, model: Option<String>) -> Delivery {
+        self.stats()?.model = model.unwrap_or_default();
+        Ok(())
     }
-    pub(super) fn record_turn(&self) -> u32 {
-        let mut stats = self
-            .stats
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
+
+    pub(super) fn record_turn(&self) -> Result<u32, HarnessError> {
+        let mut stats = self.stats()?;
         stats.turns = stats.turns.saturating_add(1);
-        stats.turns
+        Ok(stats.turns)
     }
+
     fn value_text(value: &serde_json::Value) -> String {
         value
             .as_str()
             .map_or_else(|| value.to_string(), str::to_owned)
     }
+
     pub(crate) fn emit_error(&self, error: impl Into<String>) -> Delivery {
-        if self
-            .session
-            .as_ref()
-            .is_some_and(|s| s.upgrade().is_none_or(|s| s.closed()))
-        {
+        if self.session.upgrade().is_none_or(|s| s.closed()) {
             return Ok(());
         }
+
         self.emit_local(LocalChatEvent::Error(LocalChatSessionErrorEvent {
             backend_session_id: self.backend_session_id.clone(),
             harness: self.harness,
@@ -146,6 +111,7 @@ impl LocalChatHarnessEventSink {
             .lock()
             .map_err(|_| HarnessError::EventSink("GUI event state is poisoned".into()))
     }
+
     fn emit_local(&self, event: LocalChatEvent) -> Delivery {
         self.sink.try_emit(event).map_err(HarnessError::EventSink)
     }
@@ -168,11 +134,11 @@ impl LocalChatHarnessEventSink {
             if metrics.turn_count.is_some() {
                 stats.turns = num_turns;
             }
-            if self.inherit_terminal_usage {
-                num_turns = stats.turns;
-            } else {
+            if let Some(window) = self.policy.terminal_window {
                 stats.context_tokens = 0;
-                stats.context_window = self.default_context_window;
+                stats.context_window = window;
+            } else {
+                num_turns = stats.turns;
             }
             if let Some(n) = metrics.context_tokens {
                 stats.context_tokens = narrow(n);
@@ -184,6 +150,7 @@ impl LocalChatHarnessEventSink {
         } else {
             (0, 0)
         };
+
         self.emit_local(LocalChatEvent::End(LocalChatSessionEndEvent {
             backend_session_id: ctx.backend_session_id,
             harness: ctx.harness,
@@ -206,14 +173,11 @@ impl LocalChatHarnessEventSink {
 #[async_trait]
 impl EventSink for LocalChatHarnessEventSink {
     async fn emit(&self, event: HarnessEventV1) -> Delivery {
-        if let Some(session) = self.session.as_ref().and_then(Weak::upgrade) {
-            if session.closed() {
-                return Ok(());
-            }
-            session.observe(&event);
-        } else if self.session.is_some() {
+        let Some(session) = self.session.upgrade().filter(|s| !s.closed()) else {
             return Ok(());
-        }
+        };
+        session.observe(&event);
+
         let backend_session_id = self.backend_session_id.clone();
         let harness = self.harness;
         let parent_tool_use_id = event
@@ -237,6 +201,7 @@ impl EventSink for LocalChatHarnessEventSink {
             .or(event.correlation.item_id.as_ref());
         let event_id = event.event_id.to_string();
         let observed_at = event.timestamp.to_rfc3339();
+
         self.recording
             .forward(
                 &event.payload,
@@ -266,9 +231,11 @@ impl EventSink for LocalChatHarnessEventSink {
         self.dispatch(ctx, event.payload)
     }
 }
+
 impl LocalChatHarnessEventSink {
     fn dispatch(&self, ctx: Context, payload: HarnessEventPayloadV1) -> Delivery {
         use HarnessEventPayloadV1 as P;
+
         match payload {
             P::SessionStarted(v) => self.session_started(ctx, v),
             P::SessionTitle(v) => self.session_title(ctx, v),
@@ -290,7 +257,7 @@ impl LocalChatHarnessEventSink {
             P::BackgroundRoster(v) => self.background_roster(ctx, v),
             P::Error(v) => self.error(ctx, v),
             P::SessionClosed(outcome) => {
-                if let Some(session) = self.session.as_ref().and_then(Weak::upgrade) {
+                if let Some(session) = self.session.upgrade() {
                     if outcome.status != SessionCloseStatus::Closed {
                         let _ = self.emit_error(
                             outcome
@@ -311,6 +278,7 @@ impl LocalChatHarnessEventSink {
         }
     }
 }
+
 struct Context {
     backend_session_id: String,
     harness: LocalChatHarnessKind,
@@ -323,24 +291,22 @@ struct Context {
     event_id: String,
     partial: bool,
 }
+
 impl LocalChatHarnessEventSink {
     fn session_started(&self, ctx: Context, started: session::SessionStarted) -> Delivery {
         let mut stats = self.stats()?;
         if let Some(model) = started.model {
             stats.model = model;
         }
+
         let model = if stats.model.is_empty() {
-            match ctx.harness {
-                LocalChatHarnessKind::Claude => "Claude default",
-                LocalChatHarnessKind::Codex => "Codex default",
-                LocalChatHarnessKind::Acp => "Agent default",
-            }
-            .to_string()
+            self.policy.default_model.to_owned()
         } else {
             stats.model.clone()
         };
         stats.model = model.clone();
         drop(stats);
+
         self.emit_local(LocalChatEvent::Init(LocalChatSessionInitEvent {
             backend_session_id: ctx.backend_session_id,
             harness: ctx.harness,
@@ -358,20 +324,24 @@ impl LocalChatHarnessEventSink {
                 }),
         }))
     }
+
     fn session_title(&self, ctx: Context, value: session::SessionTitle) -> Delivery {
         if !ctx.is_root_stream {
             return Ok(());
         }
+
         self.emit_local(LocalChatEvent::Title(LocalChatSessionTitleEvent {
             backend_session_id: ctx.backend_session_id,
             harness: ctx.harness,
             title: value.title,
         }))
     }
+
     fn turn_started(&self, ctx: Context, _: session::TurnStarted) -> Delivery {
         let Some(turn_id) = ctx.turn_id else {
             return Ok(());
         };
+
         self.emit_local(LocalChatEvent::TurnStarted(LocalChatTurnStartedEvent {
             backend_session_id: ctx.backend_session_id,
             harness: ctx.harness,
@@ -380,10 +350,12 @@ impl LocalChatHarnessEventSink {
             is_root: ctx.is_root_stream,
         }))
     }
+
     fn turn_input(&self, ctx: Context, input: session::TurnInput) -> Delivery {
         if !ctx.is_root_stream {
             return Ok(());
         }
+
         if let (Some(turn_id), Some(input_id)) = (
             ctx.turn_id,
             ctx.item_id.filter(|id| id.starts_with("steer:")),
@@ -398,8 +370,10 @@ impl LocalChatHarnessEventSink {
                 },
             ))?;
         }
+
         Ok(())
     }
+
     fn text(&self, ctx: Context, value: session::TextEvent) -> Delivery {
         self.emit_local(LocalChatEvent::Text(LocalChatTextEvent {
             backend_session_id: ctx.backend_session_id,
@@ -417,10 +391,12 @@ impl LocalChatHarnessEventSink {
             item_id: ctx.item_id,
         }))
     }
+
     fn tool_call(&self, ctx: Context, value: session::ToolCallEvent) -> Delivery {
         if value.name == crate::local_chat::permissions::ASK_USER_QUESTION_TOOL {
             return Ok(());
         }
+
         self.emit_local(LocalChatEvent::ToolCall(LocalChatToolCallEvent {
             summary: value.summary,
             backend_session_id: ctx.backend_session_id,
@@ -434,6 +410,7 @@ impl LocalChatHarnessEventSink {
             parent_tool_use_id: ctx.parent_tool_use_id,
         }))
     }
+
     fn tool_output(&self, ctx: Context, value: session::ToolOutputEvent) -> Delivery {
         self.emit_local(LocalChatEvent::ToolResult(LocalChatToolResultEvent {
             backend_session_id: ctx.backend_session_id,
@@ -450,6 +427,7 @@ impl LocalChatHarnessEventSink {
             parent_tool_use_id: ctx.parent_tool_use_id,
         }))
     }
+
     fn file_change(&self, ctx: Context, value: session::FileChangeEvent) -> Delivery {
         self.emit_local(LocalChatEvent::FileChange(LocalChatFileChangeEvent {
             backend_session_id: ctx.backend_session_id,
@@ -474,10 +452,12 @@ impl LocalChatHarnessEventSink {
             parent_tool_use_id: ctx.parent_tool_use_id,
         }))
     }
+
     fn usage(&self, ctx: Context, value: session::UsageEvent) -> Delivery {
         if !ctx.is_root_stream {
             return Ok(());
         }
+
         if let Some(snapshot) = value.session_snapshot {
             let mut stats = self.stats()?;
             stats.context_tokens = narrow(snapshot.context_tokens.unwrap_or_default());
@@ -490,6 +470,7 @@ impl LocalChatHarnessEventSink {
             let model = stats.model.clone();
             let context_tokens = stats.context_tokens;
             let context_window = stats.context_window;
+
             drop(stats);
             self.emit_local(LocalChatEvent::Usage(LocalChatSessionUsageEvent {
                 backend_session_id: ctx.backend_session_id,
@@ -503,14 +484,17 @@ impl LocalChatHarnessEventSink {
                 thread_total_tokens,
             }))?;
         }
+
         Ok(())
     }
+
     fn turn_finished(&self, ctx: Context, outcome: session::TurnOutcome) -> Delivery {
         if ctx.is_root_stream && outcome.status == CompletionStatus::Interrupted {
-            if let Some(session) = self.session.as_ref().and_then(Weak::upgrade) {
+            if let Some(session) = self.session.upgrade() {
                 session.interrupted();
             }
         }
+
         let result = if ctx.is_root_stream {
             outcome.result_text.or(outcome.error)
         } else {
@@ -518,6 +502,7 @@ impl LocalChatHarnessEventSink {
         };
         self.emit_end(ctx, outcome.status, result, &outcome.metrics)
     }
+
     fn compaction(&self, ctx: Context, value: session::CompactionEvent) -> Delivery {
         self.emit_local(LocalChatEvent::Compaction(LocalChatCompactionEvent {
             backend_session_id: ctx.backend_session_id,
@@ -532,6 +517,7 @@ impl LocalChatHarnessEventSink {
                 .map(|tokens| tokens.min(u64::from(u32::MAX)) as u32),
         }))
     }
+
     fn warning(&self, ctx: Context, value: session::DiagnosticEvent) -> Delivery {
         self.emit_local(LocalChatEvent::Warning(LocalChatSessionWarningEvent {
             backend_session_id: ctx.backend_session_id,
@@ -542,6 +528,7 @@ impl LocalChatHarnessEventSink {
             warning: value.message,
         }))
     }
+
     fn background_work(&self, ctx: Context, work: session::BackgroundWorkEvent) -> Delivery {
         self.emit_local(LocalChatEvent::BackgroundWork(Box::new(
             LocalChatBackgroundWorkEvent {
@@ -552,9 +539,9 @@ impl LocalChatHarnessEventSink {
                 thread_id: ctx.thread_id,
                 work_id: work.work_id.to_string(),
                 generation: work.generation,
-                kind: wire_name(work.kind),
+                kind: work_kind(work.kind).into(),
                 provider_kind: work.provider_kind,
-                status: wire_name(work.status),
+                status: work_status(work.status).into(),
                 description: work.description,
                 progress: work.progress,
                 launch_tool_id: work.launch_tool_call_id.map(|id| id.to_string()),
@@ -565,6 +552,7 @@ impl LocalChatHarnessEventSink {
             },
         )))
     }
+
     fn background_roster(&self, ctx: Context, roster: session::BackgroundRosterEvent) -> Delivery {
         self.emit_local(LocalChatEvent::BackgroundRoster(
             LocalChatBackgroundRosterEvent {
@@ -577,7 +565,7 @@ impl LocalChatHarnessEventSink {
                     .into_iter()
                     .map(|entry| LocalChatBackgroundRosterEntry {
                         work_id: entry.work_id.to_string(),
-                        kind: wire_name(entry.kind),
+                        kind: work_kind(entry.kind).into(),
                         provider_kind: entry.provider_kind,
                         description: entry.description,
                     })
@@ -586,6 +574,7 @@ impl LocalChatHarnessEventSink {
             },
         ))
     }
+
     fn error(&self, ctx: Context, value: session::DiagnosticEvent) -> Delivery {
         self.emit_local(LocalChatEvent::Error(LocalChatSessionErrorEvent {
             backend_session_id: ctx.backend_session_id,
@@ -598,12 +587,24 @@ impl LocalChatHarnessEventSink {
         }))
     }
 }
-/// The snake_case name the harness contract serializes the value as.
-fn wire_name(value: impl serde::Serialize) -> String {
-    serde_json::to_value(value)
-        .ok()
-        .and_then(|value| value.as_str().map(str::to_owned))
-        .unwrap_or_default()
+
+fn work_kind(kind: session::BackgroundWorkKind) -> &'static str {
+    use session::BackgroundWorkKind;
+    match kind {
+        BackgroundWorkKind::Command => "command",
+        BackgroundWorkKind::Other => "other",
+    }
+}
+
+fn work_status(status: session::BackgroundWorkStatus) -> &'static str {
+    use session::BackgroundWorkStatus as Status;
+    match status {
+        Status::Running => "running",
+        Status::Completed => "completed",
+        Status::Failed => "failed",
+        Status::Cancelled => "cancelled",
+        Status::Unknown => "unknown",
+    }
 }
 
 fn file_change_status(status: ToolStatus) -> String {
@@ -639,6 +640,7 @@ pub(super) struct LocalChatControlSink(
     pub(super) Weak<InteractiveSession>,
     pub(super) LocalChatRuntime,
 );
+
 #[async_trait]
 impl ControlSink for LocalChatControlSink {
     async fn request(
@@ -650,24 +652,24 @@ impl ControlSink for LocalChatControlSink {
             .upgrade()
             .filter(|s| !s.closed())
             .ok_or_else(|| HarnessError::Control("Session closed".into()))?;
+
         self.1
             .permission_bridge()
             .request_harness_control(session.id(), self.1.app_handle(), request)
             .await
     }
 }
+
 #[test]
 fn delivery_errors_reach_the_harness() {
-    let sink = LocalChatHarnessEventSink::new(
-        "test".into(),
-        LocalChatHarnessKind::Claude,
+    let runtime = LocalChatRuntime::for_tests(
         LocalChatEventSink::failing_for_tests("unavailable"),
-        None,
-        0,
-        false,
+        RecordingTap::default(),
     );
+    let session = InteractiveSession::for_tests(&runtime, "test");
+
     assert!(matches!(
-        sink.emit_error("failed"),
+        session.events.emit_error("failed"),
         Err(HarnessError::EventSink(_))
     ));
 }

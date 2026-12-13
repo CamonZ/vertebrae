@@ -1,23 +1,21 @@
 use super::catalog::Capabilities;
 use super::{warn, Launch, Provider, Sessions};
-use super::{Error, Info, Input, Kind, Runtime};
+use super::{Error, Info, Input, Kind, Policy, Runtime};
 use crate::helpers::build_augmented_path_from;
 use crate::local_chat::binaries::ProviderBinaries;
 
 use crate::shell_environment::user_shell_environment;
 use async_trait::async_trait;
-pub(super) fn explicit(value: Option<&str>) -> Option<&str> {
-    value.filter(|v| *v != "default")
-}
+
 use std::{path::PathBuf, sync::Arc};
 use tokio::sync::OnceCell;
 use vertebrae_core::{AgentConfig, ProviderId};
 use vertebrae_harness::{
     CodexEndpointCache, HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeOptions,
 };
+
 pub(crate) struct CodexLocalChatHarness {
     sessions: Sessions,
-
     catalog: Arc<OnceCell<Info>>,
     binaries: Arc<ProviderBinaries>,
     /// Where the managed App Server daemon was last found, shared by every
@@ -33,7 +31,6 @@ impl CodexLocalChatHarness {
     pub(crate) fn with_binaries(binaries: Arc<ProviderBinaries>) -> Self {
         Self {
             sessions: Sessions::default(),
-
             catalog: Arc::new(OnceCell::new()),
             binaries,
             endpoints: Arc::default(),
@@ -46,6 +43,7 @@ impl CodexLocalChatHarness {
         installed_skills_roots: Vec<PathBuf>,
     ) -> HarnessFactoryConfig {
         let shell_environment = self.binaries.shell_environment();
+
         HarnessFactoryConfig {
             codex: vertebrae_harness::CodexSettings {
                 endpoints: self.endpoints.clone(),
@@ -73,6 +71,7 @@ impl CodexLocalChatHarness {
     async fn discover_info(&self) -> Info {
         Info::from_capabilities(Capabilities::Codex(self.discover().await))
     }
+
     async fn discover(&self) -> Result<vertebrae_core::session::HarnessCapabilities, String> {
         let binary = self.binaries.codex().await?;
         let instance = HarnessRuntimeFactory::new(self.factory_config(binary, vec![]))
@@ -89,13 +88,28 @@ impl CodexLocalChatHarness {
             .map_err(|e| e.to_string())
     }
 }
+
 #[async_trait]
 impl Provider for CodexLocalChatHarness {
+    const POLICY: Policy = Policy {
+        compaction: true,
+        background_send: true,
+        turn_id: |id, n| vertebrae_core::session::TurnId::new(format!("{id}:{n}")),
+        ..Policy::new(Kind::Codex, "Codex default", |mut s| {
+            s.model_id = explicit(
+                s.model_id
+                    .as_deref()
+                    .map(str::trim)
+                    .filter(|v| !v.is_empty()),
+            )
+            .map(str::to_owned);
+            s.reasoning_effort = explicit(s.reasoning_effort.as_deref()).map(str::to_owned);
+            Ok(super::settings(s))
+        })
+    };
+
     fn sessions(&self) -> &Sessions {
         &self.sessions
-    }
-    fn kind(&self) -> Kind {
-        Kind::Codex
     }
 
     /// Starts the managed App Server daemon, so the first session only has
@@ -127,17 +141,11 @@ impl Provider for CodexLocalChatHarness {
 
     async fn prepare(&self, input: &Input, runtime: &Runtime) -> Result<Launch, Error> {
         let skills = self.installed_skills_root().map_err(Error::StartFailed)?;
-        // Custom providers accept exactly their configured models.
-        let model = match &input.provider {
-            Some(provider) => {
-                let (model, warning) = provider.resolve_model(input.model_id.as_deref());
-                if let Some(warning) = warning {
-                    warn(runtime, input, self.kind(), warning);
-                }
-                Some(model)
-            }
-            None => explicit(input.model_id.as_deref()).map(str::to_owned),
-        };
+
+        let (model, warning) = model_for(input.provider.as_ref(), input.model_id.as_deref());
+        if let Some(warning) = warning {
+            warn(runtime, input, self.kind(), warning);
+        }
 
         let reasoning_effort = explicit(input.reasoning_effort.as_deref()).map(str::to_owned);
         let (personality, personality_warning) = resolve_codex_personality(
@@ -163,22 +171,22 @@ impl Provider for CodexLocalChatHarness {
         )
         .await
     }
+
     async fn run_structured(
         &self,
         input: crate::local_chat::StructuredRunInput,
     ) -> Result<serde_json::Value, Error> {
         let binary = self.binaries.codex().await.map_err(Error::StartFailed)?;
         let factory_config = self.factory_config(binary, Vec::new());
-        let model = match &input.provider {
-            Some(provider) => Some(provider.resolve_model(input.model_id.as_deref()).0),
-            None => explicit(input.model_id.as_deref()).map(str::to_owned),
-        };
+
+        let (model, _) = model_for(input.provider.as_ref(), input.model_id.as_deref());
         let agent_config = AgentConfig {
             provider: Some(ProviderId::openai()),
             model,
             reasoning_effort: explicit(input.reasoning_effort.as_deref()).map(str::to_owned),
             ..AgentConfig::default()
         };
+
         let input = crate::local_chat::StructuredRunInput {
             reasoning_effort: agent_config.reasoning_effort.clone(),
             ..input
@@ -192,6 +200,19 @@ impl Provider for CodexLocalChatHarness {
     }
 }
 
+fn explicit(value: Option<&str>) -> Option<&str> {
+    value.filter(|v| *v != "default")
+}
+
+fn model_for(
+    provider: Option<&super::LocalChatProviderSelection>,
+    requested: Option<&str>,
+) -> (Option<String>, Option<String>) {
+    super::resolve_model(provider, requested, || {
+        (explicit(requested).map(str::to_owned), None)
+    })
+}
+
 fn resolve_codex_personality(
     info: &Info,
     model_id: Option<&str>,
@@ -203,12 +224,14 @@ fn resolve_codex_personality(
     else {
         return (None, None);
     };
+
     let supported_option = info
         .personality_options
         .as_deref()
         .unwrap_or_default()
         .iter()
         .any(|option| option.id == requested);
+
     let selected_model = model_id
         .and_then(|id| info.models.iter().find(|model| model.id == id))
         .or_else(|| info.models.iter().find(|model| model.id == "default"));
@@ -216,9 +239,11 @@ fn resolve_codex_personality(
     let supported = supported_option
         && (supports_personality == Some(true)
             || (requested == "none" && supports_personality == Some(false)));
+
     if supported {
         return (Some(requested), None);
     }
+
     (
         None,
         Some(format!(
@@ -227,13 +252,17 @@ fn resolve_codex_personality(
         )),
     )
 }
+
 #[test]
 fn config_reuses_the_endpoint_cache_and_pins_the_binary() {
     let harness = CodexLocalChatHarness::new();
     let binary = PathBuf::from("/test/codex");
+
     let config = harness.factory_config(binary.clone(), vec![]);
+
     assert!(Arc::ptr_eq(&config.codex.endpoints, &harness.endpoints));
-    assert!(
-        matches!(config.codex.executable,vertebrae_harness::ExecutableState::Configured(path) if path==binary)
-    );
+    assert!(matches!(
+        config.codex.executable,
+        vertebrae_harness::ExecutableState::Configured(path) if path == binary
+    ));
 }
