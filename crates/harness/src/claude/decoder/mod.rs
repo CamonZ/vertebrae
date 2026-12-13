@@ -96,6 +96,22 @@ struct PendingAgent {
     records: Vec<PendingRecord>,
 }
 
+struct SnapshotBlockState {
+    message_id: ItemId,
+    seen_blocks: u64,
+    matched_streamed_blocks: HashSet<u64>,
+}
+
+#[derive(Default)]
+struct StreamMessageState {
+    current_item_id: Option<ItemId>,
+    streamed_text_blocks: HashMap<u64, String>,
+    streamed_reasoning_blocks: HashMap<u64, String>,
+    /// Content blocks and consumed streamed indices already seen in completed
+    /// snapshots of the current message on this stream.
+    snapshot_state: Option<SnapshotBlockState>,
+}
+
 /// Stateful live decoder. State is scoped to one process invocation so spawn
 /// tool calls can be resolved into immediate child lineage without GUI state.
 /// Init establishes the root identity. A child waits until both the root and
@@ -122,8 +138,9 @@ pub(crate) struct ClaudeStreamDecoder {
     compaction_boundary_emitted: bool,
     event_timestamp: Option<DateTime<Utc>>,
     fast_mode_state: Option<String>,
-    current_item_id: Option<ItemId>,
-    streamed_text_blocks: HashMap<u64, String>,
+    /// Per-stream message identity, streamed block text, and snapshot progress
+    /// so interleaved subagent records cannot clobber another stream's state.
+    stream_messages: HashMap<StreamId, StreamMessageState>,
 }
 
 impl ClaudeStreamDecoder {
@@ -156,8 +173,7 @@ impl ClaudeStreamDecoder {
             compaction_boundary_emitted: false,
             event_timestamp: None,
             fast_mode_state: None,
-            current_item_id: None,
-            streamed_text_blocks: HashMap::new(),
+            stream_messages: HashMap::new(),
         }
     }
 

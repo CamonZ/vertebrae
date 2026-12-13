@@ -4256,6 +4256,33 @@ mod tests {
     }
 
     #[test]
+    fn handle_phoenix_message_forwards_item_start_with_microseconds() {
+        let app = build_test_app();
+        let handle = app.handle();
+        let (tx, rx) = mpsc::channel();
+        app.listen_any("session-log-created-event", move |event| {
+            tx.send(event.payload().to_string()).unwrap();
+        });
+
+        let msg = r#"["ref1", "1", "accounts:me", "session_log_created", {"project_id": "bf24b192-022a-5c61-a12a-68ccdc65e941", "id": "9fb977a7-5007-5367-80d2-bbef1e7cf0c8", "step_execution_id": "a1655008-2bd0-5f07-b10d-781919365884", "content": "{}", "format": "harness", "logical_key": "harness:event-5", "item_started_at": "2026-12-13T10:00:01.000001Z", "inserted_at": "2026-12-13T10:00:05.123456Z"}]"#;
+        SacrumSocket::handle_phoenix_message_for_topic(msg, handle, "test-connection").unwrap();
+
+        let emitted: serde_json::Value = serde_json::from_str(
+            &rx.recv_timeout(StdDuration::from_secs(1))
+                .expect("session log should emit"),
+        )
+        .unwrap();
+        assert_eq!(
+            emitted["session_log"]["item_started_at"],
+            "2026-12-13T10:00:01.000001Z"
+        );
+        assert_eq!(
+            emitted["session_log"]["created_at"],
+            "2026-12-13T10:00:05.123456Z"
+        );
+    }
+
+    #[test]
     fn test_handle_phoenix_message_session_log_updated() {
         let app = build_test_app();
         let handle = app.handle();

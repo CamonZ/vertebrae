@@ -74,6 +74,7 @@ pub const SESSION_LOG_FIELDS: &str = r#"
         content
         format
         logical_key
+        item_started_at
         inserted_at
         updated_at
     }
@@ -304,6 +305,7 @@ pub const LIST_LOGS: &str = r#"
             content
             format
             logical_key
+            item_started_at
             inserted_at
         }
     }

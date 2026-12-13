@@ -1,19 +1,16 @@
 import { afterEach, expect, it, vi } from "vitest";
-import { render, screen, fireEvent, act } from "@testing-library/react";
-import {
-  createMockStepExecution,
-  createMockTaskRun,
-  testProjectScope,
-} from "../test/test-utils";
-import type { SessionLog, SessionLogCreatedEvent } from "../bindings";
-import { Thread } from "../components/thread/Thread";
-import { runToThreads } from "../components/thread/normalize";
+import { screen, fireEvent, act } from "@testing-library/react";
 import { mergeFetchedSessionLogs } from "../stores/mergeFetchedSessionLogs";
-import type { ExecutionLogBucket } from "../stores/sessionLogStore";
 import { useSessionLogStore } from "../stores";
-import { useSessionLogChangeListener } from "./useSessionLogChangeListener";
+import {
+  execution,
+  executionLogs,
+  project,
+  renderTrace as renderWith,
+  snapshot,
+  type Receive,
+} from "../test/liveExecutionTrace";
 
-type Receive = (event: { payload: SessionLogCreatedEvent }) => void;
 const { listen } = vi.hoisted(() => ({
   listen: vi
     .fn<(receive: Receive) => Promise<() => void>>()
@@ -32,40 +29,7 @@ vi.mock("../bindings", () => ({
   },
 }));
 
-const execution = "exec-live";
-
-function executionLogs({
-  logsByExecutionId,
-}: {
-  logsByExecutionId: Partial<Record<string, ExecutionLogBucket>>;
-}) {
-  return logsByExecutionId[execution]?.logs;
-}
-
-const startedAt = "2026-03-17T10:00:00Z";
-const taskRun = createMockTaskRun({ id: "run", started_at: startedAt });
-const step = createMockStepExecution({
-  id: execution,
-  task_run_id: taskRun.id,
-  started_at: startedAt,
-  step_type: "llm_inference",
-});
-
-function project(logs: SessionLog[]) {
-  const thread = runToThreads({
-    taskRun,
-    stepExecutions: [step],
-    logsByExecutionId: { [execution]: logs },
-  }).at(0);
-  if (!thread) throw new Error("Missing execution thread");
-  return thread;
-}
-
-function Trace() {
-  useSessionLogChangeListener();
-  const logs = useSessionLogStore(executionLogs);
-  return <Thread thread={project(logs ?? [])} />;
-}
+const renderTrace = () => renderWith(listen);
 
 afterEach(() => {
   useSessionLogStore.getState().reset();
@@ -73,27 +37,6 @@ afterEach(() => {
   vi.useRealTimers();
 });
 
-const snapshot = (
-  sequence: number,
-  type: string,
-  data: Record<string, unknown>,
-  stream = "root"
-): SessionLog => ({
-  id: `row-${String(sequence)}`,
-  step_execution_id: execution,
-  format: "harness",
-  logical_key: `harness:event-${String(sequence)}`,
-  created_at: `2026-03-17T10:00:0${String(sequence)}Z`,
-  content: JSON.stringify({
-    version: 1,
-    event_id: `event-${String(sequence)}`,
-    stream_id: stream,
-    sequence,
-    semantics: "snapshot",
-    type,
-    data: type === "text" ? data : { tool_call_id: "search", ...data },
-  }),
-});
 const call = (sequence: number, query: string, stream = "root") =>
   snapshot(
     sequence,
@@ -107,27 +50,6 @@ const call = (sequence: number, query: string, stream = "root") =>
   );
 const output = (sequence: number, text: string, status = "running") =>
   snapshot(sequence, "tool_output", { output: text, status });
-
-function renderTrace() {
-  vi.useFakeTimers();
-  render(<Trace />);
-  const receive = listen.mock.calls.at(0)?.[0];
-  if (!receive) throw new Error("Missing session log listener");
-
-  return async (log: SessionLog) => {
-    receive({
-      payload: {
-        scope: testProjectScope,
-        log_id: log.id ?? "",
-        step_execution_id: execution,
-        session_log: log,
-      },
-    });
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(50);
-    });
-  };
-}
 
 it("keeps a child disclosure on its original call when history prepends the same id from another stream", async () => {
   const deliver = renderTrace();

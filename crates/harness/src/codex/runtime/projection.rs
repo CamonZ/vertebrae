@@ -66,8 +66,12 @@ impl SessionState {
 
         match notification {
             CodexNotification::AgentMessageDelta(params) => {
-                correlation.item_id =
-                    optional_string(&params, &["/itemId", "/item_id", "/item/id"]).map(ItemId::new);
+                correlation.item_id = Some(root_turn.message_id(
+                    optional_string(&params, &["/itemId", "/item_id", "/item/id"]),
+                    stream.as_str(),
+                    turn_key(&correlation),
+                    false,
+                ));
                 let text = required_string(&params, &["/delta"], "agent message delta")
                     .map_err(HarnessError::Operation)?;
                 if !is_child {
@@ -171,6 +175,12 @@ impl SessionState {
                             }
                         }
                         Some("agentMessage") => {
+                            correlation.item_id = Some(root_turn.message_id(
+                                optional_string(item, &["/id", "/itemId", "/item_id"]),
+                                stream.as_str(),
+                                turn_key(&correlation),
+                                true,
+                            ));
                             if let Some(text) = item.get("text").and_then(Value::as_str) {
                                 if !is_child {
                                     root_turn.text = text.to_string();
@@ -600,4 +610,11 @@ mod tests {
         assert_eq!(completed.status, ToolStatus::Completed);
         assert_eq!(completed.changes[0].path, "src/new.rs");
     }
+}
+
+fn turn_key(correlation: &vertebrae_core::session::EventCorrelation) -> &str {
+    correlation
+        .turn_id
+        .as_ref()
+        .map_or("turn", |turn| turn.as_str())
 }

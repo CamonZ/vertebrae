@@ -556,7 +556,7 @@ fn parse_response_item(
                 _ => vec![state.item_draft(
                     timestamp,
                     provider_sequence,
-                    string(payload, "id").map(ItemId::new),
+                    line_item_id(string(payload, "id"), provider_sequence),
                     HarnessEventPayloadV1::Text(TextEvent {
                         text,
                         completion_status: Some(CompletionStatus::Completed),
@@ -568,9 +568,10 @@ fn parse_response_item(
             .is_empty()
             .then(Vec::new)
             .unwrap_or_else(|| {
-                vec![state.draft(
+                vec![state.item_draft(
                     timestamp,
                     provider_sequence,
+                    line_item_id(string(payload, "id"), provider_sequence),
                     HarnessEventPayloadV1::Reasoning(vertebrae_core::session::ReasoningEvent {
                         text: content_text(payload.get("summary").or_else(|| payload.get("text"))),
                     }),
@@ -902,7 +903,7 @@ fn parse_exec_item(
                 vec![state.item_draft(
                     timestamp,
                     provider_sequence,
-                    string(item, "id").map(ItemId::new),
+                    line_item_id(string(item, "id"), provider_sequence),
                     HarnessEventPayloadV1::Text(TextEvent {
                         text,
                         completion_status: Some(CompletionStatus::Completed),
@@ -913,9 +914,10 @@ fn parse_exec_item(
         Some("reasoning") => string(item, "text")
             .filter(|text| !text.is_empty())
             .map(|text| {
-                vec![state.draft(
+                vec![state.item_draft(
                     timestamp,
                     provider_sequence,
+                    line_item_id(string(item, "id"), provider_sequence),
                     HarnessEventPayloadV1::Reasoning(vertebrae_core::session::ReasoningEvent {
                         text,
                     }),
@@ -1175,9 +1177,10 @@ fn todo_list_draft(
     if entries.is_empty() {
         return Vec::new();
     }
-    vec![state.draft(
+    vec![state.item_draft(
         timestamp,
         provider_sequence,
+        Some(ItemId::new(id)),
         HarnessEventPayloadV1::Plan(PlanEvent { entries }),
     )]
 }
@@ -1310,6 +1313,14 @@ fn status(value: Option<&str>) -> ToolStatus {
         "running" => ToolStatus::Running,
         _ => ToolStatus::Completed,
     }
+}
+
+/// Identity of an updatable rollout item: the provider's id, or one derived
+/// from the rollout line so every replay of the file reproduces it.
+fn line_item_id(id: Option<String>, provider_sequence: u64) -> Option<ItemId> {
+    Some(ItemId::new(id.unwrap_or_else(|| {
+        format!("codex-line-{provider_sequence}")
+    })))
 }
 
 #[cfg(test)]

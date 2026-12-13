@@ -5,6 +5,8 @@ import {
   getToolIcon,
 } from "./conversation";
 import type { SessionLog } from "../bindings";
+import { conversationEventsToThread } from "../components/thread/normalize";
+import { mergeFetchedSessionLogs } from "../stores/mergeFetchedSessionLogs";
 import { GATE_CHAT_KICKOFF, hiddenTurn } from "../utils/gateChat";
 
 describe("getToolIcon", () => {
@@ -831,4 +833,270 @@ describe("harness replay", () => {
       ]);
     }
   );
+});
+
+describe("logical item order", () => {
+  const row = (
+    sequence: number,
+    created: string,
+    tool: string,
+    data: Record<string, unknown>,
+    started?: string
+  ): SessionLog => ({
+    id: String(sequence),
+    step_execution_id: "exec",
+    format: "harness",
+    created_at: `2026-03-17T10:00:${created}Z`,
+    ...(started ? { item_started_at: `2026-03-17T10:00:${started}Z` } : {}),
+    content: JSON.stringify({
+      version: 1,
+      event_id: String(sequence),
+      stream_id: "root",
+      sequence,
+      semantics: "snapshot",
+      type: "output" in data ? "tool_output" : "tool_call",
+      data: { tool_call_id: tool, name: "Read", status: "running", ...data },
+    }),
+  });
+  const calls = (logs: SessionLog[]) =>
+    parseSessionLogs(logs).flatMap((event) =>
+      event.kind === "tool_call" ? [[event.toolId, event.input]] : []
+    );
+
+  it("applies a legacy item's updates in sequence order when its timestamps run backwards", () => {
+    const logs = [
+      row(1, "02", "a", { input: { path: "v1" } }),
+      row(2, "01", "a", { input: { path: "v2" } }),
+    ];
+    expect(calls(logs)).toEqual([["a", { path: "v2" }]]);
+    expect(calls([...logs].reverse())).toEqual([["a", { path: "v2" }]]);
+  });
+
+  it("places legacy items by their earliest row and keeps update order", () => {
+    const logs = [
+      row(2, "02", "b", { input: { path: "b" } }),
+      row(3, "05", "a", { input: { path: "a-final" } }),
+      row(4, "03", "b", { output: "b", status: "completed" }),
+      row(5, "01", "a", { output: "a", status: "completed" }),
+    ];
+    expect(calls(logs)).toEqual([
+      ["a", { path: "a-final" }],
+      ["b", { path: "b" }],
+    ]);
+  });
+
+  it("places a mixed legacy/current item by the item start of its current rows", () => {
+    const logs = [
+      row(2, "02", "b", { input: { path: "b" } }, "02"),
+      row(3, "03", "a", { input: { path: "a-final" } }),
+      row(4, "04", "b", { output: "b", status: "completed" }, "02"),
+      row(5, "05", "a", { output: "a", status: "completed" }, "01"),
+    ];
+    expect(calls(logs)).toEqual([
+      ["a", { path: "a-final" }],
+      ["b", { path: "b" }],
+    ]);
+    const [result] = parseSessionLogs(logs).filter(
+      (event) => event.kind === "tool_result" && event.toolUseId === "a"
+    );
+    expect(result).toMatchObject({ result: "a", status: "completed" });
+  });
+});
+
+describe("turn membership", () => {
+  interface Fixture {
+    sequence: number;
+    created: number;
+    turn: string;
+    started?: number;
+    type: "turn_input" | "tool_call";
+    data: Record<string, unknown>;
+  }
+  const prompt = (
+    sequence: number,
+    created: number,
+    turn: string,
+    content: string
+  ): Fixture => ({
+    sequence,
+    created,
+    turn,
+    type: "turn_input",
+    data: { provenance: "human", content },
+  });
+  const tool = (
+    sequence: number,
+    created: number,
+    turn: string,
+    id: string,
+    path = id,
+    started?: number
+  ): Fixture => ({
+    sequence,
+    created,
+    turn,
+    type: "tool_call",
+    data: {
+      tool_call_id: id,
+      name: "Read",
+      input: { path },
+      status: "completed",
+    },
+    ...(started === undefined ? {} : { started }),
+  });
+  const at = (second: number) => `2026-03-17T10:00:0${String(second)}Z`;
+  const log = (record: Fixture, turnIds: boolean): SessionLog => ({
+    id: String(record.sequence),
+    step_execution_id: "exec",
+    format: "harness",
+    created_at: at(record.created),
+    ...(record.started === undefined
+      ? {}
+      : { item_started_at: at(record.started) }),
+    content: JSON.stringify({
+      version: 1,
+      event_id: `event-${String(record.sequence)}`,
+      stream_id: "root",
+      sequence: record.sequence,
+      semantics: "snapshot",
+      ...(turnIds ? { correlation: { turn_id: record.turn } } : {}),
+      type: record.type,
+      data: record.data,
+    }),
+  });
+
+  // Prompts and tools in sequence order, with legacy times that put the
+  // second prompt (2) before the first turn's tool (3).
+  const base = [
+    prompt(1, 1, "t1", "first"),
+    tool(2, 3, "t1", "A"),
+    prompt(3, 2, "t2", "second"),
+    tool(4, 4, "t2", "B"),
+  ];
+  const fixtures = {
+    legacy: base,
+    // A late update of turn 1's tool, correlated to turn 1.
+    "late update": [...base, tool(5, 5, "t1", "A", "A-final")],
+    // Explicit item starts that are skewed past the next prompt.
+    "skewed item start": [
+      { ...prompt(1, 1, "t1", "first"), started: 1 },
+      tool(2, 3, "t1", "A", "A", 3),
+      { ...prompt(3, 2, "t2", "second"), started: 2 },
+      tool(4, 4, "t2", "B", "B", 4),
+    ],
+  };
+
+  const order = (logs: SessionLog[]) => {
+    const events = parseSessionLogs(logs);
+    const parsed = events.flatMap((event) =>
+      event.kind === "user_message"
+        ? [event.text]
+        : event.kind === "tool_call"
+          ? [event.toolId]
+          : []
+    );
+    const turns = conversationEventsToThread(events).turns.map((turn) =>
+      turn.messages.flatMap((message) =>
+        message.type === "user"
+          ? [message.text]
+          : message.type === "tool"
+            ? [message.toolId]
+            : []
+      )
+    );
+    return { parsed, turns };
+  };
+
+  const paths = (records: Fixture[], turnIds: boolean) => {
+    const live = records.map((record) => log(record, turnIds));
+    const history = [...live].sort((a, b) =>
+      a.created_at.localeCompare(b.created_at)
+    );
+    return {
+      live,
+      overlap: mergeFetchedSessionLogs(history, live, live.slice(0, 2)),
+      reload: history,
+    };
+  };
+
+  for (const [name, records] of Object.entries(fixtures))
+    for (const turnIds of [false, true]) {
+      if (name === "late update" && !turnIds) continue;
+      for (const [path, logs] of Object.entries(paths(records, turnIds)))
+        it(`keeps each tool in its prompt's turn: ${name}, ${turnIds ? "explicit" : "absent"} turn ids, ${path}`, () => {
+          const { parsed, turns } = order(logs);
+          expect(parsed).toEqual(["first", "A", "second", "B"]);
+          expect(turns).toEqual([
+            ["first", "A"],
+            ["second", "B"],
+          ]);
+          const final = parseSessionLogs(logs).find(
+            (event) => event.kind === "tool_call" && event.toolId === "A"
+          );
+          expect(final).toMatchObject({
+            input: { path: name === "late update" ? "A-final" : "A" },
+          });
+        });
+    }
+});
+
+describe("terminal lifecycle order", () => {
+  const event = (
+    sequence: number,
+    created: number,
+    type: string,
+    data: Record<string, unknown>,
+    item?: string
+  ): SessionLog => ({
+    id: String(sequence),
+    step_execution_id: "exec",
+    format: "harness",
+    created_at: `2026-03-17T10:00:0${String(created)}Z`,
+    content: JSON.stringify({
+      version: 1,
+      event_id: `event-${String(sequence)}`,
+      stream_id: "root",
+      sequence,
+      semantics: type === "text" ? "delta" : "snapshot",
+      correlation: { turn_id: "t1", ...(item ? { item_id: item } : {}) },
+      type,
+      data,
+    }),
+  });
+  // Two legacy deltas, then a terminal event stamped before both.
+  const terminals = {
+    "cancelled turn_finished": event(3, 1, "turn_finished", {
+      status: "cancelled",
+    }),
+    error: event(3, 1, "error", { message: "provider failed" }),
+  };
+
+  for (const [name, terminal] of Object.entries(terminals)) {
+    const live = [
+      event(1, 2, "text", { text: "partial " }, "message"),
+      event(2, 3, "text", { text: "answer" }, "message"),
+      terminal,
+    ];
+    const reload = [terminal, ...live.slice(0, 2)];
+    const paths = {
+      live,
+      reconnect: mergeFetchedSessionLogs(reload, live, live.slice(0, 1)),
+      reload,
+    };
+    for (const [path, logs] of Object.entries(paths))
+      it(`interrupts text before a skewed ${name}: ${path}`, () => {
+        const events = parseSessionLogs(logs);
+        const messages = events.filter(
+          (item) => item.kind === "assistant_message"
+        );
+        expect(messages).toMatchObject([
+          { text: "partial answer", lifecycle: "interrupted" },
+        ]);
+        const end = events.findIndex((item) => item.kind === "session_end");
+        if (end >= 0)
+          expect(end).toBeGreaterThan(
+            events.findIndex((item) => item.kind === "assistant_message")
+          );
+      });
+  }
 });

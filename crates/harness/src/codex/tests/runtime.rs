@@ -406,6 +406,16 @@ async fn persistent_session_emits_normalized_turn_and_human_input() {
     assert!(events.iter().any(
         |event| matches!(&event.payload, HarnessEventPayloadV1::Text(text) if text.text == "hello")
     ));
+    // The provider sent neither the delta nor the completed message an item
+    // id; both carry one generated identity so the snapshot replaces the delta.
+    let message_ids: Vec<_> = events
+        .iter()
+        .filter(|event| matches!(&event.payload, HarnessEventPayloadV1::Text(_)))
+        .map(|event| event.correlation.item_id.clone())
+        .collect();
+    assert_eq!(message_ids.len(), 2);
+    assert!(message_ids[0].is_some());
+    assert_eq!(message_ids[0], message_ids[1]);
     assert!(events.iter().any(|event| matches!(&event.payload, HarnessEventPayloadV1::TurnFinished(outcome) if outcome.status == CompletionStatus::Completed)));
     let correlated_root_events = events
         .iter()
@@ -1853,6 +1863,124 @@ async fn installed_skill_roots_are_registered_in_one_request() {
     let session = start_test_session(&runtime, Arc::new(CapturingSink::default())).await;
 
     assert_eq!(registrations.lock().unwrap().as_slice(), [json!(usable)]);
+    session.close().await.unwrap();
+    tokio::time::timeout(Duration::from_secs(2), server)
+        .await
+        .unwrap()
+        .unwrap();
+}
+
+#[tokio::test]
+async fn projected_agent_messages_keep_canonical_ids_across_mixed_provider_id_availability() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let url = format!("ws://{}", listener.local_addr().unwrap());
+    let server = tokio::spawn(async move {
+        let (stream, _) = listener.accept().await.unwrap();
+        let mut socket = accept_async(stream).await.unwrap();
+        while let Some(Ok(Message::Text(text))) = socket.next().await {
+            let request: Value = serde_json::from_str(&text).unwrap();
+            let Some(id) = request.get("id") else {
+                continue;
+            };
+            match request["method"].as_str() {
+                Some("initialize") => {
+                    socket
+                        .send(Message::Text(
+                            json!({"id": id, "result": {"capabilities": {}}}).to_string(),
+                        ))
+                        .await
+                        .unwrap();
+                }
+                Some("thread/start") => {
+                    socket
+                        .send(Message::Text(
+                            json!({"id": id, "result": {"thread": {"id": "root-thread"}}})
+                                .to_string(),
+                        ))
+                        .await
+                        .unwrap();
+                }
+                Some("turn/start") => {
+                    socket
+                        .send(Message::Text(
+                            json!({"id": id, "result": {"turn": {"id": "provider-turn"}}})
+                                .to_string(),
+                        ))
+                        .await
+                        .unwrap();
+                    for notification in [
+                        json!({"method": "item/agentMessage/delta", "params": {"threadId": "root-thread", "turnId": "provider-turn", "delta": "first "}}),
+                        json!({"method": "item/completed", "params": {"threadId": "root-thread", "turnId": "provider-turn", "item": {"type": "agentMessage", "id": "p1", "text": "first done"}}}),
+                        json!({"method": "item/agentMessage/delta", "params": {"threadId": "root-thread", "turnId": "provider-turn", "delta": "second "}}),
+                        json!({"method": "item/completed", "params": {"threadId": "root-thread", "turnId": "provider-turn", "item": {"type": "agentMessage", "id": "p2", "text": "second done"}}}),
+                        json!({"method": "item/agentMessage/delta", "params": {"threadId": "root-thread", "turnId": "provider-turn", "itemId": "p3", "delta": "third "}}),
+                        json!({"method": "item/completed", "params": {"threadId": "root-thread", "turnId": "provider-turn", "item": {"type": "agentMessage", "text": "third done"}}}),
+                        json!({"method": "turn/completed", "params": {"threadId": "root-thread", "turn": {"id": "provider-turn", "status": "completed"}}}),
+                    ] {
+                        socket
+                            .send(Message::Text(notification.to_string()))
+                            .await
+                            .unwrap();
+                    }
+                }
+                _ => {
+                    socket
+                        .send(Message::Text(json!({"id": id, "result": {}}).to_string()))
+                        .await
+                        .unwrap();
+                }
+            }
+        }
+    });
+
+    let runtime = CodexRuntime::new(CodexProviderConfig {
+        launcher: Some(Arc::new(TestLauncher { url })),
+        ..Default::default()
+    });
+    let sink = Arc::new(CapturingSink::default());
+    let session = start_test_session(&runtime, sink.clone()).await;
+    let turn = session
+        .send(SendTurnRequest {
+            turn_id: TurnId::from("turn-mixed-ids"),
+            content: "test mixed ids".into(),
+            output_schema: None,
+            settings: Default::default(),
+        })
+        .await
+        .unwrap();
+    let outcome = tokio::time::timeout(Duration::from_secs(2), turn.await_outcome())
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(outcome.status, CompletionStatus::Completed);
+
+    let text_events: Vec<_> = sink
+        .events
+        .lock()
+        .unwrap()
+        .iter()
+        .filter_map(|event| match &event.payload {
+            HarnessEventPayloadV1::Text(text) => Some((
+                event.semantics,
+                event
+                    .correlation
+                    .item_id
+                    .as_ref()
+                    .map(|id| id.as_str().to_owned()),
+                text.text.clone(),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(text_events.len(), 6, "{text_events:?}");
+    let g1 = text_events[0].1.clone().expect("first delta id");
+    let g2 = text_events[2].1.clone().expect("second delta id");
+    assert_ne!(g1, g2);
+    assert_eq!(text_events[1].1.as_deref(), Some(g1.as_str()));
+    assert_eq!(text_events[3].1.as_deref(), Some(g2.as_str()));
+    assert_eq!(text_events[4].1.as_deref(), Some("p3"));
+    assert_eq!(text_events[5].1.as_deref(), Some("p3"));
+
     session.close().await.unwrap();
     tokio::time::timeout(Duration::from_secs(2), server)
         .await

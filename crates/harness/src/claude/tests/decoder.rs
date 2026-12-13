@@ -1334,7 +1334,100 @@ fn text_after_a_per_block_thinking_snapshot_keeps_its_streamed_item_id() {
         .decode_line(r#"{"type":"stream_event","event":{"type":"message_stop"}}"#)
         .unwrap();
     let orphan = decoder.decode_line(r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"late"}}}"#).unwrap();
-    assert!(orphan[0].correlation.item_id.is_none());
+    let orphan_id = orphan[0].correlation.item_id.as_ref().map(|id| id.as_str());
+    // A delta outside any provider message still gets a generated identity,
+    // never the stopped message's.
+    assert!(
+        orphan_id.is_some_and(|id| id.starts_with("claude-message:") && id.ends_with(":block:0"))
+    );
+    let again = decoder.decode_line(r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":" more"}}}"#).unwrap();
+    assert_eq!(
+        again[0].correlation.item_id.as_ref().map(|id| id.as_str()),
+        orphan_id
+    );
+}
+
+fn item_ids(drafts: &[vertebrae_core::session::HarnessEventDraftV1]) -> Vec<(String, String)> {
+    drafts
+        .iter()
+        .filter_map(|draft| {
+            let kind = match &draft.payload {
+                HarnessEventPayloadV1::Text(_) => "text",
+                HarnessEventPayloadV1::Reasoning(_) => "reasoning",
+                HarnessEventPayloadV1::Plan(_) => "plan",
+                _ => return None,
+            };
+            Some((
+                kind.to_owned(),
+                draft.correlation.item_id.as_ref()?.as_str().to_owned(),
+            ))
+        })
+        .collect()
+}
+
+fn decode_all(lines: &[&str]) -> Vec<vertebrae_core::session::HarnessEventDraftV1> {
+    let mut decoder = configured_decoder(ClaudeDecodeContext::one_shot(
+        RunId::from("run"),
+        StreamId::from("stream"),
+    ));
+    decoder
+        .decode_line(r#"{"type":"system","subtype":"init","session_id":"session"}"#)
+        .unwrap();
+    lines
+        .iter()
+        .flat_map(|line| decoder.decode_line(line).unwrap())
+        .collect()
+}
+
+const THINKING_SNAPSHOT: &str = r#"{"type":"assistant","message":{"id":"msg","content":[{"type":"thinking","thinking":"plan it","signature":"sig"}]}}"#;
+const FIRST_TEXT_SNAPSHOT: &str =
+    r#"{"type":"assistant","message":{"id":"msg","content":[{"type":"text","text":"first"}]}}"#;
+const TODO_SNAPSHOT: &str = r#"{"type":"assistant","message":{"id":"msg","content":[{"type":"tool_use","id":"todo-1","name":"TodoWrite","input":{"todos":[{"content":"step","status":"pending"}]}}]}}"#;
+const SECOND_TEXT_SNAPSHOT: &str =
+    r#"{"type":"assistant","message":{"id":"msg","content":[{"type":"text","text":"second"}]}}"#;
+
+#[test]
+fn every_updatable_item_keeps_one_id_across_deltas_snapshots_and_replay() {
+    let live = decode_all(&[
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"plan "}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"it"}}}"#,
+        THINKING_SNAPSHOT,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"first"}}}"#,
+        FIRST_TEXT_SNAPSHOT,
+        TODO_SNAPSHOT,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":3,"delta":{"type":"text_delta","text":"second"}}}"#,
+        SECOND_TEXT_SNAPSHOT,
+        r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+    ]);
+    let expected = [
+        ("reasoning", "msg:block:0"),
+        ("reasoning", "msg:block:0"),
+        ("reasoning", "msg:block:0"),
+        ("text", "msg:block:1"),
+        ("text", "msg:block:1"),
+        ("plan", "plan:todo-1"),
+        ("text", "msg:block:3"),
+        ("text", "msg:block:3"),
+    ]
+    .map(|(kind, id)| (kind.to_owned(), id.to_owned()));
+    assert_eq!(item_ids(&live), expected);
+
+    // A transcript stores one record per block and no stream events; each
+    // snapshot keeps the identity its live deltas had.
+    let replay = decode_all(&[
+        THINKING_SNAPSHOT,
+        FIRST_TEXT_SNAPSHOT,
+        TODO_SNAPSHOT,
+        SECOND_TEXT_SNAPSHOT,
+    ]);
+    let snapshots: Vec<_> = expected
+        .iter()
+        .enumerate()
+        .filter(|(index, _)| [2, 4, 5, 7].contains(index))
+        .map(|(_, id)| id.clone())
+        .collect();
+    assert_eq!(item_ids(&replay), snapshots);
 }
 
 #[test]
@@ -1564,4 +1657,179 @@ fn deferred_root_falls_back_when_unresolved_children_exhaust_the_shared_budget()
     }
     assert_eq!(seen, ["overflow", "root declared", "root text"]);
     assert!(decoder.unresolved_diagnostics().is_empty());
+}
+
+#[test]
+fn id_less_message_keeps_its_generated_identity_through_its_snapshot() {
+    let drafts = decode_all(&[
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"hel"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"lo"}}}"#,
+        r#"{"type":"assistant","uuid":"record-1","message":{"content":[{"type":"text","text":"hello"}]}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"next"}}}"#,
+        r#"{"type":"assistant","uuid":"record-2","message":{"content":[{"type":"text","text":"next"}]}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+    ]);
+    let ids: Vec<_> = item_ids(&drafts).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(ids.len(), 5, "{ids:?}");
+    assert!(ids[0].starts_with("claude-message:"), "{ids:?}");
+    // Both deltas and the completed snapshot share one identity.
+    assert_eq!(ids[0..3], [ids[0].clone(), ids[0].clone(), ids[0].clone()]);
+    let messages: Vec<_> = drafts
+        .iter()
+        .filter(|draft| matches!(draft.payload, HarnessEventPayloadV1::Text(_)))
+        .map(|draft| draft.correlation.message_id.clone())
+        .collect();
+    let message = ids[0].trim_end_matches(":block:0");
+    assert_eq!(messages[2].as_ref().map(|id| id.as_str()), Some(message));
+    // The next ID-less message gets its own identity.
+    assert_eq!(ids[3], ids[4]);
+    assert_ne!(ids[0], ids[3]);
+}
+
+#[test]
+fn identical_text_blocks_with_separate_snapshots_keep_distinct_live_and_replay_ids() {
+    let first_snapshot =
+        r#"{"type":"assistant","message":{"id":"msg","content":[{"type":"text","text":"same"}]}}"#;
+    let second_snapshot =
+        r#"{"type":"assistant","message":{"id":"msg","content":[{"type":"text","text":"same"}]}}"#;
+    let live = decode_all(&[
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"same"}}}"#,
+        first_snapshot,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"same"}}}"#,
+        second_snapshot,
+        r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg2"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"same"}}}"#,
+        r#"{"type":"assistant","message":{"id":"msg2","content":[{"type":"text","text":"same"}]}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+    ]);
+    let live_ids: Vec<_> = item_ids(&live).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(
+        live_ids,
+        [
+            "msg:block:0",
+            "msg:block:0",
+            "msg:block:1",
+            "msg:block:1",
+            "msg2:block:0",
+            "msg2:block:0",
+        ]
+    );
+
+    let live_completed_msg_ids: Vec<_> = live
+        .iter()
+        .filter(|draft| {
+            draft.semantics == UpdateSemantics::Snapshot
+                && matches!(&draft.payload, HarnessEventPayloadV1::Text(_))
+                && draft
+                    .correlation
+                    .item_id
+                    .as_ref()
+                    .is_some_and(|id| id.as_str().starts_with("msg:"))
+        })
+        .map(|draft| draft.correlation.item_id.as_ref().unwrap().as_str())
+        .collect();
+    assert_eq!(live_completed_msg_ids, ["msg:block:0", "msg:block:1"]);
+
+    let replay = decode_all(&[first_snapshot, second_snapshot]);
+    let replay_ids: Vec<_> = item_ids(&replay).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(replay_ids, ["msg:block:0", "msg:block:1"]);
+    assert_eq!(live_completed_msg_ids, replay_ids);
+}
+
+#[test]
+fn identical_thinking_blocks_and_repeated_whole_message_snapshots_keep_stable_ids() {
+    let first_thinking = r#"{"type":"assistant","message":{"id":"msg","content":[{"type":"thinking","thinking":"same"}]}}"#;
+    let second_thinking = r#"{"type":"assistant","message":{"id":"msg","content":[{"type":"thinking","thinking":"same"}]}}"#;
+    let live = decode_all(&[
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"same"}}}"#,
+        first_thinking,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"thinking_delta","thinking":"same"}}}"#,
+        second_thinking,
+        r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"msg2"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"thinking_delta","thinking":"same"}}}"#,
+        r#"{"type":"assistant","message":{"id":"msg2","content":[{"type":"thinking","thinking":"same"}]}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+    ]);
+    let live_ids: Vec<_> = item_ids(&live).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(
+        live_ids,
+        [
+            "msg:block:0",
+            "msg:block:0",
+            "msg:block:1",
+            "msg:block:1",
+            "msg2:block:0",
+            "msg2:block:0",
+        ]
+    );
+    let replay = decode_all(&[first_thinking, second_thinking]);
+    let replay_ids: Vec<_> = item_ids(&replay).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(replay_ids, ["msg:block:0", "msg:block:1"]);
+
+    // A repeated whole-message snapshot maps back to the original block IDs.
+    let whole = r#"{"type":"assistant","message":{"id":"whole","content":[{"type":"text","text":"same"},{"type":"text","text":"same"}]}}"#;
+    let repeated = decode_all(&[whole, whole]);
+    let repeated_ids: Vec<_> = item_ids(&repeated).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(
+        repeated_ids,
+        [
+            "whole:block:0",
+            "whole:block:1",
+            "whole:block:0",
+            "whole:block:1",
+        ]
+    );
+}
+
+#[test]
+fn interleaved_subagent_assistant_record_does_not_clobber_root_snapshot_state() {
+    let drafts = decode_all(&[
+        r#"{"type":"assistant","message":{"id":"spawn-msg","content":[{"type":"tool_use","id":"spawn-1","name":"Agent","input":{"prompt":"work"}}]}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_start","message":{"id":"root-msg"}}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":0,"delta":{"type":"text_delta","text":"same"}}}"#,
+        r#"{"type":"assistant","message":{"id":"root-msg","content":[{"type":"text","text":"same"}]}}"#,
+        r#"{"type":"assistant","agent_id":"sub-1","parent_tool_use_id":"spawn-1","message":{"id":"sub-msg","content":[{"type":"text","text":"same"}]}}"#,
+        r#"{"type":"stream_event","event":{"type":"content_block_delta","index":1,"delta":{"type":"text_delta","text":"same"}}}"#,
+        r#"{"type":"assistant","message":{"id":"root-msg","content":[{"type":"text","text":"same"}]}}"#,
+        r#"{"type":"stream_event","event":{"type":"message_stop"}}"#,
+    ]);
+    let ids: Vec<_> = item_ids(&drafts).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(
+        ids,
+        [
+            "root-msg:block:0",
+            "root-msg:block:0",
+            "sub-msg:block:0",
+            "root-msg:block:1",
+            "root-msg:block:1",
+        ]
+    );
+}
+
+#[test]
+fn result_clears_stream_state_across_turns_without_message_start_or_stop() {
+    let drafts = decode_all(&[
+        r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Fixture "}}"#,
+        r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"answer."}}"#,
+        r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Fixture answer."}]}}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#,
+        r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"Fixture "}}"#,
+        r#"{"type":"content_block_delta","delta":{"type":"text_delta","text":"answer."}}"#,
+        r#"{"type":"assistant","message":{"role":"assistant","content":[{"type":"text","text":"Fixture answer."}]}}"#,
+        r#"{"type":"result","subtype":"success","is_error":false,"result":"done"}"#,
+    ]);
+    let ids: Vec<_> = item_ids(&drafts).into_iter().map(|(_, id)| id).collect();
+    assert_eq!(ids.len(), 6, "{ids:?}");
+    // Turn 1 deltas and snapshot share one generated identity.
+    assert_eq!(ids[0..3], [ids[0].clone(), ids[0].clone(), ids[0].clone()]);
+    // Turn 2 gets a fresh identity shared by its deltas and snapshot.
+    assert_eq!(ids[3..6], [ids[3].clone(), ids[3].clone(), ids[3].clone()]);
+    assert_ne!(ids[0], ids[3]);
 }

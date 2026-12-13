@@ -122,6 +122,23 @@ Provider transcript files are discovered and parsed only by their individual
 harness modules; the GUI receives normalized V1 events through
 `HarnessRuntimeFactory`.
 
+Every independently updatable item carries a stable identity: tools by
+`tool_call_id`, and text, reasoning and plan items by `correlation.item_id`.
+Adapters generate an ID when the provider omits one, and reuse it for that
+item's deltas, its snapshots and transcript replay. The GUI orders an
+execution's events from that identity in `gui/src/types/harnessOrder.ts`. Only
+explicit turn or lifecycle events split ordering segments: session and turn
+starts, `turn_input`, `turn_finished`, `run_finished`, `error` and
+`session_closed`. Within a segment, items sit at their first-seen
+`item_started_at`. An item whose first events compaction dropped stays in the
+segment it started in, never before its own turn's start. Events without an
+item ID, such as usage, background work and diagnostics, never start a
+segment. As a result, live views, reconnects and refreshes from compacted
+history show items in the same order. That order only affects display. The
+parser still reduces every event in stream sequence, so lifecycle events such
+as errors and turn ends apply exactly between the updates before and after
+them.
+
 Durable replay is paged newest-first at the provider-neutral boundary. Each
 page retains chronological event order and returns an opaque cursor for the
 next older page. The cursor binds its event boundary to a transcript revision
@@ -211,8 +228,9 @@ that accepts the `acp` selector.
    provider catalog is actually fixed).
 2. Create `crates/harness-<name>` implementing `HarnessRuntime` from
    `core::session`. Emit `HarnessEventDraftV1` — never a provider-shaped event —
-   map provider approvals onto `ControlRequestEnvelope`, and own the
-   translation of a `ProviderProfile` into launch settings.
+   give every updatable item a stable ID shared by live and replay, map
+   provider approvals onto `ControlRequestEnvelope`, and own the translation
+   of a `ProviderProfile` into launch settings.
 3. Add the crate as a dependency of `crates/harness` only, and extend
    `HarnessRuntimeFactory::create_for_resolved` plus
    `normalized_request_config` with the new match arm.

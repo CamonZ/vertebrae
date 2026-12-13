@@ -445,6 +445,27 @@ mod tests {
         assert_eq!(log.content, "Log content");
         assert_eq!(log.format.as_deref(), Some("openai"));
         assert_eq!(log.logical_key.as_deref(), Some("rate_limit:sess-1"));
+        assert_eq!(log.item_started_at, None);
+    }
+
+    #[test]
+    fn test_decode_session_log_item_start_keeps_microseconds() {
+        let log: SessionLog = serde_json::from_value(json!({
+            "id": fid("log-1"),
+            "step_execution_id": fid("exec-1"),
+            "content": "{}",
+            "format": "harness",
+            "item_started_at": "2026-12-13T10:00:01.000001Z",
+            "inserted_at": "2026-12-13T10:00:05Z",
+        }))
+        .unwrap();
+
+        let started = log.item_started_at.expect("item start decoded");
+        assert_eq!(started.timestamp_subsec_micros(), 1);
+        assert_eq!(
+            serde_json::to_value(&log).unwrap()["item_started_at"],
+            "2026-12-13T10:00:01.000001Z"
+        );
     }
 
     #[test]
