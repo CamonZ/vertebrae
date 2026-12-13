@@ -1,33 +1,40 @@
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { commands, type Artifact } from "../bindings";
 import { errorMessage, queryKeys, unwrapCommand } from "../query";
 import {
-  isCurrentProjectScopeGeneration,
-  useProjectScopeGeneration,
-  useSelectedProjectScope,
-} from "../stores/projectSelection";
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../query/projectTarget";
 
 const NO_ARTIFACTS: Artifact[] = [];
 
-/** Fetches the artifact projections attached to one task. */
-export function useTaskArtifacts(taskId: string | null | undefined) {
-  const scope = useSelectedProjectScope();
-  const viewGeneration = useProjectScopeGeneration();
+export function useTaskArtifacts(
+  taskId: string | null | undefined,
+  target: ProjectTarget = SELECTED_PROJECT_TARGET
+) {
+  const { scope, canQuery, isResultCurrent } = useProjectQueryTarget(target);
+  const enabled = Boolean(taskId) && canQuery;
+
   const query = useQuery({
     queryKey: queryKeys.artifacts.task(scope, taskId ?? ""),
-    enabled: Boolean(taskId),
-    queryFn: async () => {
-      const artifacts = await unwrapCommand(
-        commands.listTaskArtifacts(taskId!, scope)
-      );
-      return isCurrentProjectScopeGeneration(viewGeneration) ? artifacts : [];
-    },
+    queryFn: enabled
+      ? async () => {
+          const artifacts = await unwrapCommand(
+            commands.listTaskArtifacts(taskId!, scope)
+          );
+
+          return isResultCurrent() ? artifacts : [];
+        }
+      : skipToken,
   });
 
   return {
-    artifacts: query.data ?? NO_ARTIFACTS,
-    isLoading: query.isLoading,
-    error: query.error ? errorMessage(query.error) : null,
-    refetch: () => void query.refetch(),
+    artifacts: enabled ? (query.data ?? NO_ARTIFACTS) : NO_ARTIFACTS,
+    isLoading: enabled && query.isLoading,
+    error: enabled && query.error ? errorMessage(query.error) : null,
+    refetch: () => {
+      if (enabled) void query.refetch();
+    },
   };
 }

@@ -52,13 +52,25 @@ export function belongsToCurrentConnection(
   );
 }
 
-export function isSelectedProject(scope: ProjectScope) {
-  const selected = getSelectedProjectScope();
+export function sameProjectScope(
+  left: ProjectScope | null | undefined,
+  right: ProjectScope | null | undefined
+): boolean {
+  if (left === right) return true;
+  if (!left || !right) return false;
+
   return (
-    !!selected &&
-    scope?.project_id === selected.project_id &&
-    scope.connection_id === selected.connection_id
+    left.connection_id === right.connection_id &&
+    left.project_id === right.project_id
   );
+}
+
+export function projectScopeKey(scope: ProjectScope | null | undefined): string {
+  return scope ? `${scope.connection_id}:${scope.project_id}` : "none";
+}
+
+export function isSelectedProject(scope: ProjectScope) {
+  return sameProjectScope(scope, getSelectedProjectScope());
 }
 
 export function getConnectionGeneration() {

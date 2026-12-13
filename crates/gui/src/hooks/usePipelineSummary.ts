@@ -1,8 +1,12 @@
 import {
   getConnectionGeneration,
   useConnectionGeneration,
-  useSelectedProjectScope,
 } from "../stores/projectSelection";
+import {
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../query/projectTarget";
 import { readListSnapshot, markListChanged } from "../query/listSnapshot";
 import { retainedProject } from "../query/retainedProject";
 import type { ProjectScope } from "../bindings";
@@ -40,11 +44,16 @@ export const MAX_SUMMARY_FETCH_ATTEMPTS = 3;
 const noteSummaryChange = (scope: ProjectScope) =>
   markListChanged(queryKeys.pipelineSummary(scope));
 
-export function usePipelineSummary() {
-  const viewScope = useSelectedProjectScope();
+export function usePipelineSummary(
+  target: ProjectTarget = SELECTED_PROJECT_TARGET
+) {
+  const { scope: viewScope, canQuery, isLoadingTarget } =
+    useProjectQueryTarget(target);
+  const enabled = canQuery && viewScope !== null;
+
   const query = useQuery({
     queryKey: queryKeys.pipelineSummary(viewScope),
-    queryFn: viewScope
+    queryFn: enabled
       ? ({ signal }) =>
           readListSnapshot(
             queryKeys.pipelineSummary(viewScope),
@@ -57,11 +66,11 @@ export function usePipelineSummary() {
   const refetch = query.refetch;
 
   return {
-    summary: query.data ?? null,
-    isLoading: query.isLoading,
-    error: query.error ? errorMessage(query.error) : null,
+    summary: enabled ? (query.data ?? null) : null,
+    isLoading: isLoadingTarget || (enabled && query.isLoading),
+    error: enabled && query.error ? errorMessage(query.error) : null,
     refetch: () => {
-      void refetch();
+      if (enabled) void refetch();
     },
   };
 }

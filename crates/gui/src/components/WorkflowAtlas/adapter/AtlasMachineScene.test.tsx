@@ -135,6 +135,7 @@ it("real scene activates exact entities, traces neighbours and individual parall
     expect(useEntityPanelStore.getState().selection).toEqual({
       type: "workflow",
       workflowId: "a",
+      target: { kind: "selected" },
     });
     if (key === "click") fireEvent.click(part("choose"));
     else fireEvent.keyDown(part("choose"), { key });
@@ -142,6 +143,7 @@ it("real scene activates exact entities, traces neighbours and individual parall
       type: "step",
       workflowId: "a",
       stepId: "choose",
+      target: { kind: "selected" },
     });
   }
   act(() => useEntityPanelStore.getState().close());

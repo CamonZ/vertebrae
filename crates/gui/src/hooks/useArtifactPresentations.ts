@@ -1,33 +1,40 @@
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { commands, type Artifact } from "../bindings";
 import { errorMessage, queryKeys, unwrapCommand } from "../query";
 import {
-  isCurrentProjectScopeGeneration,
-  useProjectScopeGeneration,
-  useSelectedProjectScope,
-} from "../stores/projectSelection";
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../query/projectTarget";
 
 const NO_ARTIFACTS: Artifact[] = [];
 
-/** Shares project and ticket attachment presentations for inline entity links. */
-export function useArtifactPresentations() {
-  const scope = useSelectedProjectScope();
-  const viewGeneration = useProjectScopeGeneration();
+export function useArtifactPresentations(
+  target: ProjectTarget = SELECTED_PROJECT_TARGET
+) {
+  const { scope, canQuery, isLoadingTarget, isResultCurrent } =
+    useProjectQueryTarget(target);
   const queryKey = queryKeys.artifacts.presentations(scope);
+
   const query = useQuery({
     queryKey,
-    queryFn: async () => {
-      const request = commands.listArtifactPresentations(scope);
-      const artifacts = await unwrapCommand(request);
+    queryFn: canQuery
+      ? async () => {
+          const artifacts = await unwrapCommand(
+            commands.listArtifactPresentations(scope)
+          );
 
-      return isCurrentProjectScopeGeneration(viewGeneration) ? artifacts : [];
-    },
+          return isResultCurrent() ? artifacts : [];
+        }
+      : skipToken,
   });
 
   return {
-    artifacts: query.data ?? NO_ARTIFACTS,
-    isLoading: query.isLoading,
-    error: query.error ? errorMessage(query.error) : null,
-    refetch: () => void query.refetch(),
+    artifacts: canQuery ? (query.data ?? NO_ARTIFACTS) : NO_ARTIFACTS,
+    isLoading: isLoadingTarget || (canQuery && query.isLoading),
+    error: canQuery && query.error ? errorMessage(query.error) : null,
+    refetch: () => {
+      if (canQuery) void query.refetch();
+    },
   };
 }

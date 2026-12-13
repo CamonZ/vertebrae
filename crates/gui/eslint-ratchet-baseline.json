@@ -1479,10 +1479,6 @@
     "src/components/FirstRunShell.tsx": {
       "@typescript-eslint/restrict-template-expressions": 1
     },
-    "src/components/GlobalEntityPanelHost.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/no-floating-promises": 1
-    },
     "src/components/GlobalListeners.test.tsx": {
       "@typescript-eslint/no-unsafe-return": 16
     },
@@ -2899,7 +2895,6 @@
       "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/components/WorkflowAtlas/inspector/StepInspector.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
       "complexity": 4,
       "@typescript-eslint/no-unnecessary-condition": 5,
       "@typescript-eslint/no-confusing-void-expression": 17,
@@ -4308,7 +4303,7 @@
       "@typescript-eslint/no-dynamic-delete": 1
     },
     "src/stores/entityPanelStore.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 7
+      "@typescript-eslint/no-confusing-void-expression": 4
     },
     "src/stores/factoryFilterStore.test.ts": {
       "@typescript-eslint/no-confusing-void-expression": 1
@@ -4401,7 +4396,7 @@
     },
     "src/stores/projectSelection.ts": {
       "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/no-unnecessary-condition": 3,
+      "@typescript-eslint/no-unnecessary-condition": 2,
       "@typescript-eslint/use-unknown-in-catch-callback-variable": 2
     },
     "src/stores/providerReplay.ts": {

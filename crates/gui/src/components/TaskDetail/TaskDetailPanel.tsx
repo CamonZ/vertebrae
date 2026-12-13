@@ -1,7 +1,14 @@
+import { sameProjectScope } from "../../stores/projectSelection";
 import {
-  useSelectedProjectScope,
-  isSelectedProject,
-} from "../../stores/projectSelection";
+  sameProjectTarget,
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../../query/projectTarget";
+import {
+  useCrossProjectLabel,
+  VtbEntityScopeProvider,
+} from "../shared/vtbEntityScope";
 import { locationCrumb } from "./locationCrumb";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import type { Task, TaskChangedEvent } from "../../bindings";
@@ -71,8 +78,14 @@ function SectionLabel({ children }: { children: string }) {
   );
 }
 
-function TaskLocationBadge({ task }: { task: Task }) {
-  const location = useTaskLocation(task);
+function TaskLocationBadge({
+  task,
+  target,
+}: {
+  task: Task;
+  target: ProjectTarget;
+}) {
+  const location = useTaskLocation(task, target);
   return (
     <StatusBadge
       state={{
@@ -89,6 +102,7 @@ const DEBOUNCE_MS = 100;
 
 interface TaskDetailPanelProps {
   taskId: string | null;
+  target?: ProjectTarget;
   onClose?: () => void;
   onTaskSelect?: (taskId: string) => void;
   /** Drilling out on close — applies the exit animation and drops focus. The
@@ -177,23 +191,27 @@ function DetailRow({
  */
 export function TaskDetailPanel({
   taskId,
+  target = SELECTED_PROJECT_TARGET,
   onClose,
   onTaskSelect,
   closing = false,
   onExitAnimationEnd,
 }: TaskDetailPanelProps) {
-  const owner = useSelectedProjectScope();
-  const artifactId = useEntityPanelStore((state) => state.artifactId);
+  const { scope: owner } = useProjectQueryTarget(target);
+  const crossProjectLabel = useCrossProjectLabel(target);
+  const openArtifactSelection = useEntityPanelStore((state) => state.artifact);
   const openArtifact = useEntityPanelStore((state) => state.openArtifact);
   const {
     artifacts,
     isLoading: artifactsLoading,
     error: artifactsError,
-  } = useTaskArtifacts(taskId);
+  } = useTaskArtifacts(taskId, target);
   const hasOpenAttachment =
     !closing &&
     !artifactsError &&
-    artifacts.some((artifact) => artifact.id === artifactId);
+    openArtifactSelection != null &&
+    sameProjectTarget(openArtifactSelection.target, target) &&
+    artifacts.some((artifact) => artifact.id === openArtifactSelection.id);
   const [editingField, setEditingField] = useState<
     "title" | "priority" | "level" | null
   >(null);
@@ -214,10 +232,10 @@ export function TaskDetailPanel({
   const [workflowError, setWorkflowError] = useState<string | null>(null);
   const [maxConcurrencyInput, setMaxConcurrencyInput] = useState("");
 
-  const { task: taskData, isLoading, error, refetch } = useTask(taskId);
-  const taskLocation = useTaskLocation(taskData);
-  const { tasks: allTasks } = useTasks();
-  const activeRun = useActiveTaskRun(taskId);
+  const { task: taskData, isLoading, error, refetch } = useTask(taskId, owner);
+  const taskLocation = useTaskLocation(taskData, target);
+  const { tasks: allTasks } = useTasks(undefined, { target });
+  const activeRun = useActiveTaskRun(taskId, target);
   useEffect(() => {
     if (!isWorkflowRunRequested || !activeRun) return;
     if (!isActiveRunStatus(activeRun.status)) {
@@ -231,7 +249,7 @@ export function TaskDetailPanel({
   const { stepExecutions: activeRunExecutions } = useRunTrace(
     taskId,
     activeRun?.status === "waiting" ? activeRun.id : null,
-    { includeExecutionLogs: false }
+    { includeExecutionLogs: false, scope: owner }
   );
 
   const {
@@ -243,7 +261,7 @@ export function TaskDetailPanel({
     isDeleting,
     deleteError,
     confirmDelete,
-  } = useDeleteTask(taskData?.id, { onDeleted: onClose });
+  } = useDeleteTask(taskData?.id, { onDeleted: onClose, target });
 
   // Children and dependents come from the live task list: realtime updates
   // move parent_id and dependency_ids, while the detail read's relation lists
@@ -254,7 +272,8 @@ export function TaskDetailPanel({
     return allTasks.filter((t) => t.parent_id === taskId);
   }, [taskId, allTasks]);
   const { activeRunsByTaskId: childActiveRuns } = useActiveTaskRunsForTasks(
-    children.map((child) => child.id)
+    children.map((child) => child.id),
+    target
   );
 
   const childrenIds = useMemo(() => children.map((t) => t.id), [children]);
@@ -360,7 +379,7 @@ export function TaskDetailPanel({
 
   const handleTaskChanged = useCallback(
     (event: { payload: TaskChangedEvent }) => {
-      if (!isSelectedProject(event.payload.scope)) return;
+      if (!sameProjectScope(event.payload.scope, owner)) return;
       const { task_id, change_type } = event.payload;
 
       if (task_id !== taskId) return;
@@ -391,7 +410,7 @@ export function TaskDetailPanel({
         pendingRefetch.current = null;
       }, DEBOUNCE_MS);
     },
-    [taskId]
+    [owner, taskId]
   );
 
   useEffect(() => {
@@ -767,6 +786,22 @@ export function TaskDetailPanel({
       >
         {taskData.level}
       </span>
+      {crossProjectLabel && (
+        <>
+          <span
+            aria-hidden
+            className="font-mono text-meta text-[var(--color-fg-faint)]"
+          >
+            ·
+          </span>
+          <span
+            data-testid="cross-project-indicator"
+            className="font-mono text-meta text-[var(--color-accent)]"
+          >
+            {crossProjectLabel}
+          </span>
+        </>
+      )}
       {taskData.parent_id && parentTitle && (
         <>
           <span
@@ -987,7 +1022,7 @@ export function TaskDetailPanel({
                       {child.title}
                     </span>
                     <span className="flex-shrink-0">
-                      <TaskLocationBadge task={child} />
+                      <TaskLocationBadge task={child} target={target} />
                     </span>
                   </button>
                 ))}
@@ -1055,7 +1090,7 @@ export function TaskDetailPanel({
                     key={artifact.id}
                     type="button"
                     data-testid={`task-artifact-${artifact.id}`}
-                    onClick={() => openArtifact(artifact.id)}
+                    onClick={() => openArtifact(artifact.id, target)}
                     className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 text-left hover:bg-[var(--color-bg-2)]"
                   >
                     <span className="min-w-0 flex-1 truncate text-content text-[var(--color-fg-soft)]">
@@ -1278,7 +1313,13 @@ export function TaskDetailPanel({
       testId="task-detail-panel"
       aboveChat={hasOpenAttachment}
     >
-      {content}
+      {target.kind === "project" ? (
+        <VtbEntityScopeProvider value={target}>
+          {content}
+        </VtbEntityScopeProvider>
+      ) : (
+        content
+      )}
     </FloatingDetailPanel>
   );
 }

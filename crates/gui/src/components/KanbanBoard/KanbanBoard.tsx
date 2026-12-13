@@ -17,7 +17,10 @@ import {
 } from "../../utils/workflowFactory";
 import { PaletteSearchButton } from "../molecules/PaletteSearchButton";
 import { Dropdown } from "../molecules/Dropdown";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
+import {
+  useEntityPanelStore,
+  useSelectedProjectTaskId,
+} from "../../stores/entityPanelStore";
 
 const UNASSIGNED_COLUMN = "Unassigned";
 
@@ -55,9 +58,7 @@ interface KanbanBoardProps {
  */
 export function KanbanBoard({ factoryName }: KanbanBoardProps) {
   const openTask = useEntityPanelStore((state) => state.openTask);
-  const selectedTaskId = useEntityPanelStore((state) =>
-    state.selection?.type === "task" ? state.selection.taskId : null
-  );
+  const selectedTaskId = useSelectedProjectTaskId();
   const [levelFilter, setLevelFilter] = useState<Level | "">("");
 
   const {

@@ -1,33 +1,28 @@
 import {
-  getSelectedProjectScope,
   getConnectionGeneration,
-  useSelectedProjectScope,
+  getSelectedProjectScope,
+  sameProjectScope,
 } from "../stores/projectSelection";
+import {
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../query/projectTarget";
 import { useState, useCallback } from "react";
 import { commands } from "../bindings";
 import { removeTaskFromQueryCache } from "../query";
 
 interface UseDeleteTaskOptions {
   onDeleted?: () => void;
+  target?: ProjectTarget;
 }
 
-/**
- * Hook for deleting a task with confirmation state management.
- *
- * Provides delete functionality with:
- * - Confirmation dialog state (open/closed)
- * - Cascade delete option (delete children or orphan them)
- * - Loading and error states
- * - Immediate cache removal on success (idempotent with the websocket event)
- *
- * @param taskId - The task ID to delete
- * @returns Object containing delete state and handlers
- */
 export function useDeleteTask(
   taskId: string | null | undefined,
   options: UseDeleteTaskOptions = {}
 ) {
-  const scope = useSelectedProjectScope();
+  const target = options.target ?? SELECTED_PROJECT_TARGET;
+  const { scope } = useProjectQueryTarget(target);
   const { onDeleted } = options;
   const [isDeleteDialogOpen, setIsDeleteDialogOpen] = useState(false);
   const [cascade, setCascade] = useState(false);
@@ -57,7 +52,11 @@ export function useDeleteTask(
       if (result.status === "ok") {
         if (connection !== getConnectionGeneration()) return;
         removeTaskFromQueryCache(taskId, scope);
-        if (scope !== getSelectedProjectScope()) return;
+        if (
+          target.kind === "selected" &&
+          !sameProjectScope(scope, getSelectedProjectScope())
+        )
+          return;
         setIsDeleteDialogOpen(false);
         onDeleted?.();
       } else {
@@ -70,7 +69,7 @@ export function useDeleteTask(
     } finally {
       setIsDeleting(false);
     }
-  }, [scope, taskId, cascade, onDeleted]);
+  }, [target.kind, scope, taskId, cascade, onDeleted]);
 
   return {
     isDeleteDialogOpen,

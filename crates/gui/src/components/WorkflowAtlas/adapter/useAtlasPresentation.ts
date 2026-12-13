@@ -1,5 +1,8 @@
 import { useState } from "react";
-import { useEntityPanelStore } from "../../../stores/entityPanelStore";
+import {
+  useEntityPanelStore,
+  useSelectedProjectEntitySelection,
+} from "../../../stores/entityPanelStore";
 import type { DiagramTimeline } from "../../MachineDiagram/flow/compile";
 import type { FlowPresentation } from "../../MachineDiagram/flow/presentation";
 import type { DiagramInteraction } from "../../MachineDiagram/interaction";
@@ -37,7 +40,7 @@ export function useAtlasPresentation(
   /** A part pointed at from outside the scene (the step index beside it). */
   pointed: string | null = null
 ) {
-  const selection = useEntityPanelStore((s) => s.selection);
+  const selection = useSelectedProjectEntitySelection();
   const edge = useEntityPanelStore((s) => s.hoveredEdgeId);
   const [hover, setHover] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);

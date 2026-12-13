@@ -441,6 +441,7 @@ describe("MarkdownContent", () => {
       expect(useEntityPanelStore.getState().selection).toEqual({
         type: "task",
         taskId,
+        target: { kind: "selected" },
       });
     });
 

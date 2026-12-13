@@ -230,6 +230,7 @@ describe("RunConsole", () => {
     expect(useEntityPanelStore.getState().selection).toEqual({
       type: "task",
       taskId: "ready-aaaa",
+      target: { kind: "selected" },
     });
   });
 

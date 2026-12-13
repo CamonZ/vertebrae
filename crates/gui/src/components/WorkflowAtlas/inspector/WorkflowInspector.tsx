@@ -1,7 +1,9 @@
+import { requireProjectScope } from "../../../stores/projectSelection";
 import {
-  requireProjectScope,
-  useSelectedProjectScope,
-} from "../../../stores/projectSelection";
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../../../query/projectTarget";
 import { AcpStepProviderFields } from "./AcpStepProviderFields";
 import { StepReasoningEffortField } from "./StepReasoningEffortField";
 import { STEP_HARNESS_LABELS, stepReasoningEffort } from "./stepHarnessOptions";
@@ -44,12 +46,9 @@ import {
 export interface WorkflowInspectorProps {
   model: AtlasModel;
   workflowId: string;
-  /** Walk the topology — select another workflow or a step. */
+  target?: ProjectTarget;
   onSelect: (sel: AtlasSelection) => void;
-  /** Close the panel (also reachable via Escape through the glass-panel stack). */
   onClose: () => void;
-  /** Highlight the matching edge in the canvas while a transition row is hovered.
-   *  Called with the model edge id on enter, `null` on leave. */
   onHoverEdge?: (edgeId: string | null) => void;
 }
 
@@ -66,11 +65,12 @@ interface FlowEdge {
 export function WorkflowInspector({
   model,
   workflowId,
+  target = SELECTED_PROJECT_TARGET,
   onSelect,
   onClose,
   onHoverEdge,
 }: WorkflowInspectorProps) {
-  const scope = useSelectedProjectScope();
+  const { scope } = useProjectQueryTarget(target);
   const wfById = useMemo(() => {
     const m = new Map<string, AtlasWorkflow>();
     model.workflows.forEach((w) => m.set(w.id, w));

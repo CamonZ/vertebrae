@@ -14,7 +14,10 @@ import { Spinner } from "../components/Spinner";
 import { ScopeChip } from "../components/molecules/ScopeChip";
 import { useExpandedNodes } from "../hooks/useExpandedNodes";
 import { useProjectArtifacts } from "../hooks/useProjectArtifacts";
-import { useEntityPanelStore } from "../stores/entityPanelStore";
+import {
+  useEntityPanelStore,
+  useSelectedProjectArtifactId,
+} from "../stores/entityPanelStore";
 import { useShellHeader } from "../hooks/useShellHeader";
 import { formatRelative } from "../utils/formatRelative";
 import {
@@ -246,7 +249,7 @@ export function ArtifactsPage() {
     [activeType, allArtifacts]
   );
   const expandedNodes = useExpandedNodes();
-  const selectedArtifactId = useEntityPanelStore((state) => state.artifactId);
+  const selectedArtifactId = useSelectedProjectArtifactId();
   const openArtifact = useEntityPanelStore((state) => state.openArtifact);
   const expansionProjectRef = useRef<string | null | undefined>(undefined);
   const initializedExpansionRef = useRef(false);

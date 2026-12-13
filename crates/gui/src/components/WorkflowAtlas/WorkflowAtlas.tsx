@@ -35,7 +35,10 @@ import {
 import { usePipelineSummary } from "../../hooks/usePipelineSummary";
 import { useSteps } from "../../hooks/useStep";
 import type { JsonValue, RouteConfig } from "../../bindings";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
+import {
+  useEntityPanelStore,
+  useSelectedProjectEntitySelection,
+} from "../../stores/entityPanelStore";
 import { KindLegend } from "./KindLegend";
 import { RunConsole } from "./RunConsole";
 import {
@@ -116,7 +119,7 @@ export function WorkflowAtlas() {
   const query = queries[scopeKey] ?? "";
   const setQuery = (text: string) =>
     setQueries((current) => ({ ...current, [scopeKey]: text }));
-  const entitySelection = useEntityPanelStore((state) => state.selection);
+  const entitySelection = useSelectedProjectEntitySelection();
 
   // The root lists factories; views only apply inside one, or to a single
   // workflow opened from the root (always drawn at step level).

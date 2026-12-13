@@ -263,6 +263,7 @@ describe("CommandPalette", () => {
     expect(useEntityPanelStore.getState().selection).toEqual({
       type: "task",
       taskId: "df875b15-de5c-47b4-9d13-9e967b2487ea",
+      target: { kind: "selected" },
     });
   });
 

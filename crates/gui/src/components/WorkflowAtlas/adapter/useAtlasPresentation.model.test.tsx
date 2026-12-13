@@ -148,6 +148,7 @@ it("removed hover/focus IDs stay retired on reintroduction; out-of-scope global 
     type: "step",
     stepId: "elsewhere",
     workflowId: "other",
+    target: { kind: "selected" },
   });
 });
 

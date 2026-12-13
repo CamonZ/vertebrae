@@ -11,6 +11,7 @@ import {
 
 interface ArtifactInspectorPanelProps {
   artifact: Artifact | null;
+  projectLabel?: string | null;
   status?: ReactNode;
   closing?: boolean;
   onClose: () => void;
@@ -23,6 +24,7 @@ interface ArtifactInspectorPanelProps {
 
 export function ArtifactInspectorPanel({
   artifact,
+  projectLabel,
   status,
   closing = false,
   onClose,
@@ -64,12 +66,20 @@ export function ArtifactInspectorPanel({
             </span>
           }
           metadata={
-            artifact && (
+            (artifact || projectLabel) && (
               <>
-                {artifact.filename !== label && (
+                {projectLabel && (
+                  <span
+                    data-testid="cross-project-indicator"
+                    className="font-mono text-[var(--color-accent)]"
+                  >
+                    {projectLabel}
+                  </span>
+                )}
+                {artifact && artifact.filename !== label && (
                   <span className="font-mono">{artifact.filename}</span>
                 )}
-                {artifact.metadata && (
+                {artifact?.metadata && (
                   <span>
                     {artifact.metadata.content_kind} ·{" "}
                     {artifact.metadata.format}

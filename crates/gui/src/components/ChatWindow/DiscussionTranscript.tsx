@@ -6,6 +6,7 @@ import {
 } from "./assistantTextComments";
 import { isAreaKey } from "./chatAreas";
 import { ChatTranscript } from "./ChatMessages";
+import { ConversationVtbEntityScopeProvider } from "../shared/vtbEntityScope";
 import { useMainChatCommentsOn } from "./mainChatComments";
 import { TranscriptCommentMarks } from "./TranscriptCommentMarks";
 import {
@@ -96,14 +97,15 @@ export function DiscussionTranscript({
       <div ref={contentRef}>
         {earlier}
         {session && (
-          <ChatTranscript
-            sessionId={session.id}
-            messages={messages}
-            // Discussions show no model labels; the composer owns that choice.
-            assistantLabel="Assistant"
-            isActive={!!session.backendSessionId}
-            streamingAssistant={session.streamingAssistant ?? null}
-          />
+          <ConversationVtbEntityScopeProvider projectPath={session.projectPath}>
+            <ChatTranscript
+              sessionId={session.id}
+              messages={messages}
+              assistantLabel="Assistant"
+              isActive={!!session.backendSessionId}
+              streamingAssistant={session.streamingAssistant ?? null}
+            />
+          </ConversationVtbEntityScopeProvider>
         )}
       </div>
 

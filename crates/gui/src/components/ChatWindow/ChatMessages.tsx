@@ -29,6 +29,7 @@ import { useChatStore } from "../../stores/chatStore";
 import { useUIStore } from "../../stores/uiStore";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { VtbEntityCopyProvider } from "../shared/VtbEntityLink";
+import { ConversationVtbEntityScopeProvider } from "../shared/vtbEntityScope";
 import { MarkdownProjectRootProvider } from "../shared/MarkdownContent";
 import {
   CHAT_HELP_SHORTCUT,
@@ -748,10 +749,11 @@ export function ChatMessages({
 
   return (
     <VtbEntityCopyProvider>
-      <MarkdownProjectRootProvider
-        projectPath={projectPath}
-        projectRoots={projectRoots}
-      >
+      <ConversationVtbEntityScopeProvider projectPath={projectPath}>
+        <MarkdownProjectRootProvider
+          projectPath={projectPath}
+          projectRoots={projectRoots}
+        >
         <div
           ref={messagesContainerRef}
           className="min-h-0 flex-1 overflow-y-auto p-4"
@@ -912,7 +914,8 @@ export function ChatMessages({
           </div>
           {commentOverlays}
         </div>
-      </MarkdownProjectRootProvider>
+        </MarkdownProjectRootProvider>
+      </ConversationVtbEntityScopeProvider>
     </VtbEntityCopyProvider>
   );
 }

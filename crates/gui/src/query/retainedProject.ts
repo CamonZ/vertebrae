@@ -1,3 +1,4 @@
+import type { QueryClient } from "@tanstack/react-query";
 import type { ProjectScope } from "../bindings";
 import {
   belongsToCurrentConnection,
@@ -22,14 +23,19 @@ export function retainedProject({
     : null;
 }
 
-export function retainedProjectScopes(connectionId: string): ProjectScope[] {
+export function retainedProjectScopes(
+  connectionId: string,
+  client: QueryClient = queryClient
+): ProjectScope[] {
   const projectIds = new Set<string>();
-  for (const { queryKey } of queryClient
+
+  for (const { queryKey } of client
     .getQueryCache()
     .findAll({ queryKey: queryKeys.connection(connectionId) })) {
     const projectId = queryKey[2];
     if (typeof projectId === "string") projectIds.add(projectId);
   }
+
   return Array.from(projectIds, (project_id) => ({
     connection_id: connectionId,
     project_id,

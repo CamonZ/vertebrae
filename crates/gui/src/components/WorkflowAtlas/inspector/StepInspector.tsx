@@ -1,8 +1,13 @@
 import {
   requireProjectScope,
-  useSelectedProjectScope,
   useProjectScopeGeneration,
 } from "../../../stores/projectSelection";
+import {
+  projectTargetKey,
+  SELECTED_PROJECT_TARGET,
+  useProjectQueryTarget,
+  type ProjectTarget,
+} from "../../../query/projectTarget";
 import { AcpStepProviderFields } from "./AcpStepProviderFields";
 import { StepReasoningEffortField } from "./StepReasoningEffortField";
 import { STEP_HARNESS_LABELS, stepReasoningEffort } from "./stepHarnessOptions";
@@ -69,20 +74,23 @@ import {
 export interface StepInspectorProps {
   model: AtlasModel;
   workflowId: string;
-  /** Bare backend step id (unique within the workflow). */
   stepId: string;
-  /** Walk the topology — select another step or a workflow. */
+  target?: ProjectTarget;
   onSelect: (sel: AtlasSelection) => void;
-  /** Close the panel (also reachable via Escape through the glass-panel stack). */
   onClose: () => void;
   onDeleted?: () => void;
 }
 
 export function StepInspector(props: StepInspectorProps) {
   const generation = useProjectScopeGeneration();
+  const scopePart =
+    props.target !== undefined
+      ? projectTargetKey(props.target)
+      : String(generation);
+
   return (
     <StepInspectorContent
-      key={`${generation}:${props.workflowId}:${props.stepId}`}
+      key={`${scopePart}:${props.workflowId}:${props.stepId}`}
       {...props}
     />
   );
@@ -135,11 +143,13 @@ function StepInspectorContent({
   model,
   workflowId,
   stepId,
+  target,
   onSelect,
   onClose,
   onDeleted,
 }: StepInspectorProps) {
-  const scope = useSelectedProjectScope();
+  const effectiveTarget = target ?? SELECTED_PROJECT_TARGET;
+  const { scope } = useProjectQueryTarget(effectiveTarget);
   const wfById = useMemo(() => {
     const m = new Map<string, AtlasWorkflow>();
     model.workflows.forEach((w) => m.set(w.id, w));
@@ -151,8 +161,7 @@ function StepInspectorContent({
   const idx = wf ? wf.stepIds.indexOf(stepId) : -1;
   const step = model.steps.find((s) => s.id === ref) ?? null;
 
-  // Rich config — fetched live; PipelineStep has no goal/prompt/agents/etc.
-  const { step: cfg, isLoading } = useStep(stepId);
+  const { step: cfg, isLoading } = useStep(stepId, effectiveTarget);
   const sessionStepIds = useMemo(
     () =>
       model.steps
@@ -164,11 +173,10 @@ function StepInspectorContent({
         .map((s) => s.stepId),
     [model.steps, workflowId]
   );
-  // Sibling route and wait_children configs, shared with useStep's cache,
-  // for "Conversation".
   const sessionSteps = useSteps(
     sessionStepIds,
-    cfg?.step_type === "llm_inference"
+    cfg?.step_type === "llm_inference",
+    ...(target !== undefined ? [target] : [])
   );
   const [editing, setEditing] = useState(false);
   const [saving, setSaving] = useState(false);

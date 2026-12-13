@@ -10,6 +10,7 @@ import {
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient } from "../../query/queryClient";
 import { useArtifactPresentations } from "../../hooks/useArtifactPresentations";
+import { useVtbEntityTarget } from "./vtbEntityScope";
 import { isFlowMetadata } from "../Artifacts/flowArtifact";
 import { Button } from "../atoms";
 import { FlowPlayer } from "../MachineDiagram/flow/FlowPlayer";
@@ -285,7 +286,9 @@ function ArtifactDrill({
   suspended: boolean;
   onOpen: OpenPart;
 }) {
-  const { artifacts, isLoading, error, refetch } = useArtifactPresentations();
+  const target = useVtbEntityTarget();
+  const { artifacts, isLoading, error, refetch } =
+    useArtifactPresentations(target);
   if (error)
     return (
       <DrillError>
