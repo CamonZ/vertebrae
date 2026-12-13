@@ -36,7 +36,7 @@ impl HarnessRuntimeFactory {
         }
         let agent = AgentConfig::new().with_provider(provider.clone());
         let resolved = self.resolve_provider(None, &agent)?;
-        if let Some(profile) = &resolved.profile {
+        if let Some(profile) = resolved.profile() {
             profile
                 .resolve_model(&provider, Some(model))
                 .map_err(HarnessError::InvalidRequest)?;
@@ -46,7 +46,7 @@ impl HarnessRuntimeFactory {
         }
         Ok(Some(ResolvedDecisionModel {
             provider,
-            harness: resolved.harness,
+            harness: resolved.harness(),
             model: model.into(),
         }))
     }
@@ -159,8 +159,10 @@ mod tests {
     #[test]
     fn unavailable_harness_does_not_fall_back() {
         let factory = HarnessRuntimeFactory::new(HarnessFactoryConfig {
-            provider_resolution_cached: true,
-            openai_executable_diagnostic: Some("Codex is not installed".into()),
+            codex: crate::CodexSettings {
+                executable: crate::ExecutableState::Unavailable("Codex is not installed".into()),
+                ..Default::default()
+            },
             ..Default::default()
         });
         assert!(

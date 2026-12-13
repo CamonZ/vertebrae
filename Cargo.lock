@@ -2623,7 +2623,6 @@ dependencies = [
  "vertebrae-credentials",
  "vertebrae-github",
  "vertebrae-harness",
- "vertebrae-harness-runtime",
  "vertebrae-installer",
  "vertebrae-sacrum-client",
  "vertebrae-skills-assets",
@@ -8400,7 +8399,6 @@ dependencies = [
  "vertebrae-code-scoring",
  "vertebrae-core",
  "vertebrae-harness",
- "vertebrae-harness-runtime",
  "vertebrae-installer",
  "vertebrae-sacrum-client",
  "vertebrae-syntax",
@@ -8428,112 +8426,30 @@ dependencies = [
 name = "vertebrae-harness"
 version = "0.1.0"
 dependencies = [
- "hegeltest",
- "json-patch",
- "serde_json",
- "tempfile",
- "tokio",
- "vertebrae-core",
- "vertebrae-credentials",
- "vertebrae-harness-acp",
- "vertebrae-harness-claude",
- "vertebrae-harness-codex",
- "vertebrae-harness-runtime",
- "vertebrae-harness-typesafe",
-]
-
-[[package]]
-name = "vertebrae-harness-acp"
-version = "0.1.0"
-dependencies = [
  "async-trait",
+ "chrono",
  "futures",
  "hegeltest",
  "http-body-util",
  "hyper",
  "hyper-util",
+ "json-patch",
  "jsonschema",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "tokio-util",
- "uuid",
- "vertebrae-core",
- "vertebrae-harness-runtime",
-]
-
-[[package]]
-name = "vertebrae-harness-claude"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "hegeltest",
- "log",
- "serde",
- "serde_json",
- "tempfile",
- "thiserror 2.0.18",
- "tokio",
- "uuid",
- "vertebrae-core",
- "vertebrae-harness-runtime",
-]
-
-[[package]]
-name = "vertebrae-harness-codex"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
- "futures",
- "hegeltest",
- "jsonschema",
- "log",
- "serde",
- "serde_json",
- "shlex 1.3.0",
- "tempfile",
- "tokio",
- "tokio-tungstenite 0.24.0",
- "tungstenite 0.24.0",
- "url",
- "uuid",
- "vertebrae-core",
- "vertebrae-harness-runtime",
-]
-
-[[package]]
-name = "vertebrae-harness-runtime"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "chrono",
  "libc",
- "log",
- "serde",
- "serde_json",
- "tempfile",
- "tokio",
- "uuid",
- "vertebrae-core",
-]
-
-[[package]]
-name = "vertebrae-harness-typesafe"
-version = "0.1.0"
-dependencies = [
- "async-trait",
- "futures-util",
  "log",
  "reqwest",
  "serde",
  "serde_json",
+ "shlex 1.3.0",
+ "tempfile",
  "thiserror 2.0.18",
  "tokio",
+ "tokio-tungstenite 0.24.0",
+ "tokio-util",
+ "url",
+ "uuid",
  "vertebrae-core",
- "vertebrae-harness-runtime",
+ "vertebrae-credentials",
  "wiremock",
 ]
 

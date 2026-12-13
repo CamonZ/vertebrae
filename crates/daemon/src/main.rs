@@ -152,9 +152,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             provider_binaries,
             provider_diagnostics,
             &compatibility_working_dir,
-            typesafe_factory_config.typesafe_api_key,
-            typesafe_factory_config.typesafe_base_url,
-            typesafe_factory_config.typesafe_url,
+            typesafe_factory_config
+                .typesafe
+                .credential
+                .inline()
+                .cloned(),
+            typesafe_factory_config.typesafe.base_url,
+            typesafe_factory_config.typesafe.url,
         )
         .with_provider_profiles(provider_profiles)
         .with_typesafe_api_key_secret(typesafe_api_key_secret)

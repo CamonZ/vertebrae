@@ -1081,9 +1081,11 @@ fn prewarm_codex_app_server(
     let codex = capabilities.provider_binaries.openai.clone()?;
     let factory =
         vertebrae_harness::HarnessRuntimeFactory::new(vertebrae_harness::HarnessFactoryConfig {
-            openai_executable: Some(codex),
+            codex: vertebrae_harness::CodexSettings {
+                executable: vertebrae_harness::ExecutableState::Configured(codex),
+                endpoints: Arc::clone(&startups.codex_endpoints),
+            },
             search_path: Some(capabilities.shell_path.clone().into()),
-            codex_endpoints: Arc::clone(&startups.codex_endpoints),
             ..Default::default()
         });
     Some(tokio::spawn(async move {

@@ -177,7 +177,7 @@ visible so animation frames advance. At 1200 × 850, the narrow run pane wraps
 the pending status onto a second line that disappears on completion.
 
 The fixture uses the Bash input and output from the
-[captured Codex child session](../../harness-codex/tests/fixtures/child-sessions/child.jsonl)
+[captured Codex child session](../../harness/tests/codex/fixtures/child-sessions/child.jsonl)
 with synthetic event IDs, progress, a second call and surrounding text.
 It mocks Tauri commands and events and mounts the production run pane.
 A pass requires the same disclosure to stay expanded and visible within one

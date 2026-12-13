@@ -1,7 +1,7 @@
 //! Provider selection and pre-launch validation for daemon harness runs.
 //!
 //! Provider-specific launch arguments and protocols live in the reusable
-//! harness crates. The daemon only selects the requested provider (built-in or
+//! harness crate. The daemon only selects the requested provider (built-in or
 //! a custom `[providers.<id>]` profile from its request config) and reports
 //! configuration or startup-resolution errors to the workflow.
 
@@ -64,7 +64,7 @@ pub fn reported_provider_and_harness(
     capabilities: &DaemonCapabilities,
 ) -> (ProviderId, Option<StepHarness>) {
     match resolve_provider_from_agent_config(harness, agent_config, capabilities) {
-        Ok(resolved) => (resolved.id, Some(resolved.harness)),
+        Ok(resolved) => (resolved.id(), Some(resolved.harness())),
         Err(_) => (
             agent_config
                 .provider

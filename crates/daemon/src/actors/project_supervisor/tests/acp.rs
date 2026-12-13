@@ -14,7 +14,7 @@ async fn named_acp_provider_runs_its_model_on_workflow_dispatch() {
         std::env::var("PATH").unwrap_or_default()
     );
     let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-        .join("../harness-acp/tests/fixtures/agent.py");
+        .join("../harness/tests/acp/fixtures/agent.py");
     let args = vec![
         "python3".into(),
         fixture.display().to_string(),
@@ -354,7 +354,7 @@ impl SessionAgent {
         let worktree = tempfile::tempdir().unwrap();
         let server = provider_execution_server().await;
         let fixture = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-            .join("../harness-acp/tests/fixtures/session_agent.py");
+            .join("../harness/tests/acp/fixtures/session_agent.py");
         let mut config = test_execute_config(
             &server,
             Arc::new(ScriptWorker::default()),

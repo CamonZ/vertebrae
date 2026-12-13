@@ -633,7 +633,7 @@ The harnesses emit normalized events through the shared runtime contract. The
 daemon persists those events as `format=harness` session logs and the GUI
 replays them through one projection. TypeSafe is supported for
 `structured_inference`; Claude, Codex, and ACP support `llm_inference`. See
-[Architecture — Harness Crates](../architecture.md#harness-crates) for crate
+[Architecture — Harness Modules](../architecture.md#harness-modules) for crate
 ownership and runtime selection.
 
 When no explicit harness is present, the daemon defaults to **Anthropic** if

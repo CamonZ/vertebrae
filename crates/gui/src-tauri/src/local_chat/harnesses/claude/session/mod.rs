@@ -20,8 +20,8 @@ use vertebrae_core::session::{
     TurnInputProvenance, TurnSettings, UpdateSemantics,
 };
 use vertebrae_core::{AgentConfig, ProviderId};
+use vertebrae_harness::runtime::interrupt_close_and_await;
 use vertebrae_harness::{HarnessFactoryConfig, HarnessRuntimeFactory, HarnessRuntimeOptions};
-use vertebrae_harness_runtime::interrupt_close_and_await;
 
 use self::output_styles::{
     discover_claude_output_styles, resolve_requested_claude_output_style, OutputStyleCache,
@@ -771,8 +771,10 @@ impl ClaudeSessionRuntime {
             )
         })?;
         let mut factory_config = HarnessFactoryConfig {
-            anthropic_executable: Some(binary),
-            provider_resolution_cached: true,
+            claude: vertebrae_harness::ClaudeSettings {
+                executable: vertebrae_harness::ExecutableState::Resolved(binary),
+                ..Default::default()
+            },
             search_path: Some(capabilities.augmented_path.clone().into()),
             environment: capabilities.shell_environment.variables.clone(),
             ..HarnessFactoryConfig::default()
@@ -1373,23 +1375,25 @@ fn build_factory_config(
         );
     }
     HarnessFactoryConfig {
-        anthropic_executable: Some(claude_binary),
-        provider_resolution_cached: true,
+        claude: vertebrae_harness::ClaudeSettings {
+            executable: vertebrae_harness::ExecutableState::Resolved(claude_binary),
+            plugin_roots: plugin_resolution.plugin_root.clone().into_iter().collect(),
+            permission_prompt_tool: Some("mcp__vtb-gate__permission_prompt".into()),
+            mcp_config: Some(serde_json::json!({
+                "mcpServers": { "vtb-gate": { "command": gate } }
+            })),
+            root_locator_resolver: Some(Arc::new(move |session_id: &SessionId| {
+                Ok(Some(ProviderThreadRef::new(
+                    root_locator_dir
+                        .join(format!("{}.jsonl", session_id.as_str()))
+                        .to_string_lossy()
+                        .into_owned(),
+                )))
+            })),
+            ..Default::default()
+        },
         search_path: Some(augmented_path.into()),
         environment,
-        claude_plugin_roots: plugin_resolution.plugin_root.clone().into_iter().collect(),
-        claude_permission_prompt_tool: Some("mcp__vtb-gate__permission_prompt".into()),
-        claude_mcp_config: Some(serde_json::json!({
-            "mcpServers": { "vtb-gate": { "command": gate } }
-        })),
-        claude_root_locator_resolver: Some(Arc::new(move |session_id: &SessionId| {
-            Ok(Some(ProviderThreadRef::new(
-                root_locator_dir
-                    .join(format!("{}.jsonl", session_id.as_str()))
-                    .to_string_lossy()
-                    .into_owned(),
-            )))
-        })),
         ..HarnessFactoryConfig::default()
     }
 }

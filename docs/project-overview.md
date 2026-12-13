@@ -24,9 +24,7 @@ vertebrae/
 │   ├── sacrum-client/      # vertebrae-sacrum-client: GraphQL client for Sacrum
 │   ├── cli/                # vertebrae-cli: CLI binary (vtb)
 │   ├── daemon/             # vertebrae-daemon: Background step executor (vtb-daemon)
-│   ├── harness/             # Provider selection/composition for HarnessRuntime
-│   ├── harness-claude/      # Claude streaming CLI adapter
-│   ├── harness-codex/       # Codex App Server streaming adapter
+│   ├── harness/             # Provider selection, adapters and runtime support
 │   ├── installer/          # vertebrae-installer: Stages binaries + registers the daemon service
 │   ├── gui/                # Tauri + React desktop application
 │   ├── acceptance/         # Acceptance tests (Docker only)

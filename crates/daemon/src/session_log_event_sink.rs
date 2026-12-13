@@ -346,7 +346,7 @@ mod tests {
         OutcomeMetrics, RunOutcome, ThreadKind, TurnInputProvenance,
     };
     use vertebrae_core::{ServiceError, ServiceResult, SessionLog, SessionLogId};
-    use vertebrae_harness_runtime::{EventSequencer, SequencedEventSink};
+    use vertebrae_harness::runtime::{EventSequencer, SequencedEventSink};
 
     use super::{OUTPUT_QUEUE_CAPACITY, SessionLogEventSink};
 

@@ -9,11 +9,12 @@ Vertebrae is a Rust workspace with interface, daemon, and test crates. The produ
 ```
 vertebrae/
 ├── crates/core/           # Shared traits, domain models, and session events
-├── crates/harness-runtime/ # Process lifetime, sequencing and replay I/O
 ├── crates/harness/        # Provider selection/composition for HarnessRuntime
-├── crates/harness-claude/ # Claude streaming CLI adapter
-├── crates/harness-codex/  # Codex App Server streaming adapter
-├── crates/harness-acp/   # Shared ACP chat and workflow adapter
+├── crates/harness/src/runtime/ # Shared process, sequencing and replay support
+├── crates/harness/src/typesafe/ # TypeSafe HTTP adapter
+├── crates/harness/src/claude/ # Claude streaming CLI adapter
+├── crates/harness/src/codex/  # Codex App Server streaming adapter
+├── crates/harness/src/acp/   # Shared ACP chat and workflow adapter
 ├── crates/sacrum-client/  # Typed GraphQL operations and transport
 ├── crates/cli/            # CLI binary (vtb)
 ├── crates/daemon/         # Background step executor (vtb-daemon)
@@ -30,9 +31,9 @@ flowchart TB
 
     Core["Domain models and session contracts"]
     Factory["HarnessRuntimeFactory<br/>crates/harness"]
-    Claude["Claude adapter<br/>crates/harness-claude"]
-    Codex["Codex adapter<br/>crates/harness-codex"]
-    ACP["Shared ACP adapter<br/>crates/harness-acp"]
+    Claude["Claude adapter<br/>crates/harness/src/claude"]
+    Codex["Codex adapter<br/>crates/harness/src/codex"]
+    ACP["Shared ACP adapter<br/>crates/harness/src/acp"]
 
     subgraph "Backend Client (crates/sacrum-client)"
         SC["GraphqlClient (reqwest)"]
@@ -77,36 +78,31 @@ DTOs: `CreateTaskOptions`, `UpdateTaskOptions`, `CreateWorkflowOptions`, `Create
 
 Error types: `ServiceError`, `ServiceResult`
 
-## Harness Crates
+## Harness Modules
 
-The harness crates are the only place provider wire protocols live. Every
-surface — GUI local chat and daemon step execution — talks to them through one
+The harness crate is the only place provider wire protocols live. Every
+surface — GUI local chat and daemon step execution — talks to it through one
 provider-neutral contract, so there is a single normalized event stream for
 both live delivery and `format=harness` `SessionLog` replay.
 
-### Crate ownership
+### Module ownership
 
-| Crate | Owns | Must not contain |
+| Module | Owns | Must not contain |
 |-------|------|------------------|
 | `crates/core/src/session` | The V1 contract: `HarnessRuntime`, `SessionHandle`/`TurnHandle`, `HarnessEventV1` + drafts, `EventSink`, `ControlSink`, capabilities, and the canonical projection | Provider wire types, surface orchestration |
-| `crates/harness-runtime` | Event sequencing, shutdown, process management and transcript I/O | Provider wire protocols |
-| `crates/harness-claude` | Claude Code discovery, launch policy, live stream-json decoding, durable transcript discovery/replay, control responses, process lifetime | GUI, daemon, actor, persistence, or provider-settings code |
-| `crates/harness-codex` | Codex managed App Server daemon attachment, WebSocket JSON-RPC, durable rollout discovery/replay, model catalog, turn and control mapping | GUI, daemon, actor, persistence, or provider-settings code |
-| `crates/harness-acp` | ACP v1 session negotiation, model discovery and selection, interactive chat, new/resumed/forked workflow sessions, one-shot runs, and normalized V1 events | GUI, daemon, actor, persistence, or provider-settings code |
-| `crates/harness` | Runtime **selection** only: `HarnessRuntimeFactory` maps a step's explicit `harness` (`claude`, `codex`, `typesafe`, `acp`) to an adapter; when absent, it preserves the legacy `AgentConfig.provider` default/backfill path | Wire protocols, event decoding |
+| `crates/harness/src/runtime` | Run handles and outcomes, control request lifetimes, event sequencing, tracing, schema validation, process management, shutdown and transcript I/O | Provider wire protocols |
+| `crates/harness/src/claude` | Claude Code discovery, launch policy, live stream-json decoding, durable transcript discovery/replay, control responses, process lifetime | GUI, daemon, actor, persistence, or provider-settings code |
+| `crates/harness/src/codex` | Codex managed App Server daemon attachment, WebSocket JSON-RPC, durable rollout discovery/replay, model catalog, turn and control mapping | GUI, daemon, actor, persistence, or provider-settings code |
+| `crates/harness/src/acp` | ACP v1 session negotiation, model discovery and selection, interactive chat, new/resumed/forked workflow sessions, one-shot runs, and normalized V1 events | GUI, daemon, actor, persistence, or provider-settings code |
+| `crates/harness/src/typesafe` | TypeSafe HTTP requests, response validation and translation | GUI and daemon orchestration |
+| `crates/harness/src/lib.rs` | Runtime **selection** only: `HarnessRuntimeFactory` maps a step's explicit `harness` (`claude`, `codex`, `typesafe`, `acp`) to an adapter; when absent, it preserves the legacy `AgentConfig.provider` default/backfill path | Wire protocols, event decoding |
 
-Only `crates/harness` depends on the adapter crates. Surfaces depend on
-`vertebrae-harness` (construction) and `vertebrae_core::session` (contract), and
-never on a concrete adapter crate directly — that is what keeps provider
-knowledge out of the daemon and the GUI.
-
-```
-crates/daemon ──┐                  ┌── crates/harness-claude
-                ├── crates/harness ┤
-crates/gui ─────┘        │         └── crates/harness-codex
-                         │                     │
-                         └── core::session ────┘
-```
+The GUI and daemon use the factory in `vertebrae-harness` and the session
+contract in `vertebrae_core::session`. Provider modules translate wire events
+and decide which control requests to forward. The shared control broker tracks
+each pending request by task ID so that a late answer cannot resolve a new
+request with the same provider ID. Adapters keep their own response formats,
+transcript decoders and background activity rules.
 
 ### Event flow
 
@@ -123,7 +119,7 @@ sequence numbers and produces `HarnessEventV1`. That single stream feeds:
   shown live
 
 Provider transcript files are discovered and parsed only by their individual
-harness crates; the GUI receives normalized V1 events through
+harness modules; the GUI receives normalized V1 events through
 `HarnessRuntimeFactory`.
 
 Durable replay is paged newest-first at the provider-neutral boundary. Each
@@ -148,7 +144,7 @@ single-flight loading), and `mod.rs` (the page contract and the
 only discovery, its projection key, a bounded tail decoder, and a full
 normalizer; every branching decision — cold tail, cache hit, deferred
 normalization — lives in the one shared driver. Codex keeps its rollout record
-parsing in `harness-codex/src/rollout.rs`; the GUI keeps replay bookkeeping
+parsing in `harness/src/codex/rollout.rs`; the GUI keeps replay bookkeeping
 in `gui/src/stores/providerReplay.ts` beside the chat store.
 
 ### Harnesses and providers
@@ -352,7 +348,7 @@ project root) carried on `ScriptScope`, with the login-shell `PATH` that
 provider subprocesses get unless the script's `env` overrides it. It runs through
 `HostContext::block_on_owned` instead of `call`: the future is never dropped on
 cancel; it terminates the group (SIGTERM, then SIGKILL after a grace period via
-`vertebrae_harness_runtime::reap_process_tree`) and reaps the leader before raising
+`vertebrae_harness::runtime::reap_process_tree`) and reaps the leader before raising
 `cancelled`, so the slot stays held until then. When the leader exits normally,
 remaining group members are killed.
 
@@ -403,5 +399,5 @@ merges metrics only into existing connection-scoped cache entries. Live health,
 freshness, and capability values shown by the inspector therefore remain
 server-derived and unavailable values are not inferred locally.
 - **Provider-neutral local chat harnesses** for Claude and Codex sessions,
-  built through the shared `HarnessRuntimeFactory` (see [Harness Crates](#harness-crates))
+  built through the shared `HarnessRuntimeFactory` (see [Harness Modules](#harness-modules))
 - Workflow execution commands delegate to Sacrum; daemon clients pick up execution events

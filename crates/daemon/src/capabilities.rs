@@ -216,10 +216,10 @@ impl DaemonCapabilities {
             config.typesafe.url.clone(),
         );
         let mut current = self.clone();
-        current.typesafe_api_key = factory.typesafe_api_key;
+        current.typesafe_api_key = factory.typesafe.credential.inline().cloned();
         current.typesafe_api_key_secret = config.typesafe.api_key_secret.clone();
-        current.typesafe_base_url = factory.typesafe_base_url;
-        current.typesafe_url = factory.typesafe_url;
+        current.typesafe_base_url = factory.typesafe.base_url;
+        current.typesafe_url = factory.typesafe.url;
         current.provider_profiles = config.providers.clone();
         if let Some(capability) = current.harnesses.get_mut(&StepHarness::Typesafe) {
             capability.discovery_diagnostic = None;
@@ -262,8 +262,8 @@ impl DaemonCapabilities {
                     .resolve_request_credentials(harness, &agent)
                     .map_err(|error| error.to_string())?;
                 current.provider_profiles = factory.provider_profiles;
-                current.typesafe_api_key = factory.typesafe_api_key;
-                current.typesafe_api_key_secret = factory.typesafe_api_key_secret;
+                current.typesafe_api_key = factory.typesafe.credential.inline().cloned();
+                current.typesafe_api_key_secret = factory.typesafe.credential.secret().cloned();
                 current.provider_config_path = None;
                 Ok(current)
             })
@@ -275,10 +275,12 @@ impl DaemonCapabilities {
     /// Copy server-owned provider settings (the `[typesafe]` section and
     /// custom provider profiles) into a harness factory configuration.
     pub(crate) fn configure_provider_harnesses(&self, config: &mut HarnessFactoryConfig) {
-        config.typesafe_api_key = self.typesafe_api_key.clone();
-        config.typesafe_api_key_secret = self.typesafe_api_key_secret.clone();
-        config.typesafe_base_url = self.typesafe_base_url.clone();
-        config.typesafe_url = self.typesafe_url.clone();
+        config.typesafe.credential = self.typesafe_api_key.clone().into();
+        config
+            .typesafe
+            .set_secret(self.typesafe_api_key_secret.clone());
+        config.typesafe.base_url = self.typesafe_base_url.clone();
+        config.typesafe.url = self.typesafe_url.clone();
         config.provider_profiles = self.provider_profiles.clone();
     }
 
@@ -499,10 +501,10 @@ mod tests {
         let mut factory_config = HarnessFactoryConfig::default();
         capabilities.configure_provider_harnesses(&mut factory_config);
         assert_eq!(
-            factory_config.typesafe_api_key_secret,
+            factory_config.typesafe.credential.secret().cloned(),
             capabilities.typesafe_api_key_secret
         );
-        assert!(factory_config.typesafe_api_key.is_none());
+        assert!(factory_config.typesafe.credential.inline().is_none());
     }
 
     #[test]
