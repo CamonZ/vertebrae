@@ -47,7 +47,7 @@ run_rust_coverage() (
   eval "$coverage_env"
   time "$rust_driver" test --llvm --locked --tests "${packages[@]}"
   # --no-run supports package exclusions in the report.
-  "$rust_driver" llvm-cov --no-run "${packages[@]}" --fail-under-lines 75
+  "$rust_driver" llvm-cov report --fail-under-lines 75
 )
 
 run_rust() {
