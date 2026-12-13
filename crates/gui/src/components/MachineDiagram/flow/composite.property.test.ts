@@ -134,11 +134,16 @@ async function laidOut(spec: FlowSpec, cache = true) {
   const layout = await layoutFlowComposite(compileFlowOrThrow(spec), {
     cache,
   });
-  const d = compileFlowOrThrow(spec, { layout: layoutFrom(layout) })
-    .arrangements.at(0);
+  const d = compileFlowOrThrow(spec, {
+    layout: layoutFrom(layout),
+  }).arrangements.at(0);
   if (!d) throw new Error("the factory has no arrangement");
 
   return { layout, d };
+}
+
+function onCanvas(box: Box, d: DiagramTimeline): boolean {
+  return box.x0 >= 0 && box.y0 >= 0 && box.x1 <= d.width && box.y1 <= d.height;
 }
 
 /**
@@ -166,9 +171,13 @@ function handoffLabels(d: DiagramTimeline): void {
     a.x0 < b.x1 && b.x0 < a.x1 && a.y0 < b.y1 && b.y0 < a.y1;
   for (const [i, l] of labelled.entries()) {
     if (!l.handoff) continue;
+    check(
+      onCanvas(l.box, d),
+      `handoff label ${l.id} is outside the canvas`
+    );
     for (const p of d.parts)
       check(
-        !crosses(l.box, partFrame(p)),
+        !crosses(l.box, partExtent(p)),
         `handoff label ${l.id} covers ${p.id}`
       );
     for (const g of d.regions)
@@ -193,7 +202,7 @@ function geometry(d: DiagramTimeline): void {
   const boxes = d.parts.map((p) => [p.id, partExtent(p)] as const);
   boxes.forEach(([a, ba], i) => {
     check(
-      ba.x0 >= 0 && ba.y0 >= 0 && ba.x1 <= d.width && ba.y1 <= d.height,
+      onCanvas(ba, d),
       `${a} is outside the ${d.width}×${d.height} canvas`
     );
     for (const [b, bb] of boxes.slice(i + 1))
@@ -324,7 +333,10 @@ function samePicture(
 }
 
 /** Add a step before the edited workflow's finish. */
-function withAddedStep(summary: PipelineSummary, edited: number): PipelineSummary {
+function withAddedStep(
+  summary: PipelineSummary,
+  edited: number
+): PipelineSummary {
   const wf = summary.workflows[edited];
   const added = step(`${wf.id}x`, "execute", wf.workflow_steps.length);
   return {
@@ -368,6 +380,49 @@ test("a sibling translation preserves an inner rail at a rounding tie", async ()
   const region = before.d.regions.find((g) => g.label === "w1")!;
   check(samePicture(before.d, after.d, region.id), "w1 changed inside");
 });
+
+test.each([
+  { count: 2, handoffs: [[0, 1]] },
+  {
+    count: 6,
+    handoffs: [
+      [0, 2],
+      [4, 0],
+    ],
+  },
+] as const)(
+  "long handoffs fit among $count workflows",
+  async ({ count, handoffs }) => {
+    const workflows = Array.from({ length: count }, (_, index) => {
+      const name = `w${String(index)}`;
+      if (count === 2 || (index !== 1 && index !== 3))
+        return workflow(name, [step(`${name}0`, "finish", 0)]);
+
+      const start = step(`${name}0`, "llm_inference", 0);
+      const middle = step(`${name}1`, "finish", 1);
+      start.transitions_to = [middle.id];
+      middle.transitions_to = [`${name}2`];
+      return workflow(name, [start, middle, step(`${name}2`, "finish", 2)]);
+    });
+
+    for (const [index, [from, to]] of handoffs.entries()) {
+      const source = workflows.at(from);
+      const target = workflows.at(to);
+      if (!source || !target) throw new Error("Missing handoff workflow");
+
+      source.transitions.push({
+        id: `h${String(index)}`,
+        from_workflow_id: source.id,
+        to_workflow_id: target.id,
+        target_step_id: null,
+        label: "review units complete, export the findings",
+      });
+    }
+
+    const { d } = await laidOut(specOf({ workflows }), false);
+    geometry(d);
+  }
+);
 
 test("a long handoff label still finds room beside two short ones", async () => {
   const handoff = (

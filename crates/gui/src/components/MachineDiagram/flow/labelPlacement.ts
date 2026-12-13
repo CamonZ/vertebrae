@@ -47,7 +47,8 @@ export function labelOnRoute(
   points: readonly Point[],
   text: string,
   obstacles: readonly Box[],
-  size = RAIL_LABEL_SIZE
+  size = RAIL_LABEL_SIZE,
+  reach = LABEL_REACH
 ): Point | undefined {
   const runs = segments(points);
   const width = textWidth(text, size) + LABEL_PAD_X;
@@ -98,7 +99,7 @@ export function labelOnRoute(
         return at;
     }
   }
-  return clearSpotNear(runs, text, size, obstacles);
+  return clearSpotNear(runs, text, size, obstacles, reach);
 }
 
 /** Farthest a fallback label may sit from its rail. */
@@ -106,14 +107,15 @@ const LABEL_REACH = 160;
 
 /**
  * Fallback when no spot right beside the route is free: slide along each run
- * and step away from it past whatever is in the way (up to LABEL_REACH), and
+ * and step away from it past whatever is in the way, and
  * take the free spot nearest the route. Never over a part, label or rail.
  */
 function clearSpotNear(
   runs: readonly Segment[],
   text: string,
   size: number,
-  obstacles: readonly Box[]
+  obstacles: readonly Box[],
+  reach: number
 ): Point | undefined {
   const width = textWidth(text, size) + LABEL_PAD_X;
   const height = labelHeight(size);
@@ -135,7 +137,7 @@ function clearSpotNear(
     );
     const near = solid.filter((e) => {
       const [e0, e1] = j === 0 ? [e.x0, e.x1] : [e.y0, e.y1];
-      return e1 >= line - LABEL_REACH && e0 <= line + LABEL_REACH;
+      return e1 >= line - reach && e0 <= line + reach;
     });
     const across = [
       line - acrossHalf - 5,
@@ -145,7 +147,7 @@ function clearSpotNear(
           ? [e.x0 - acrossHalf - 5, e.x1 + acrossHalf + 5]
           : [e.y0 - acrossHalf - 5, e.y1 + acrossHalf + 5]
       ),
-    ].filter((c) => Math.abs(c - line) - acrossHalf <= LABEL_REACH);
+    ].filter((c) => Math.abs(c - line) - acrossHalf <= reach);
     for (const u of along)
       for (const v of across) {
         const distance = Math.max(0, Math.abs(v - line) - acrossHalf);
