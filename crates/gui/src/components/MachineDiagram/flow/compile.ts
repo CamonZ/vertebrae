@@ -42,14 +42,17 @@ import { layoutBand, type DiagramBand } from "./band";
 import { createFlowRegistry } from "./defaults";
 import { FlowSpecErrors, type FlowSpecError } from "./errors";
 import {
+  CROSS_LABEL_SIZE,
   partExtent,
   railLabels,
+  railLabelText,
   regionBox,
   regionContents,
   regionLabels,
   union,
 } from "./extent";
 import { own, withDefaults } from "./fields";
+import { labelBox } from "./labelPlacement";
 import {
   HELD,
   resolvePart,
@@ -1033,7 +1036,19 @@ function withRegions(
   spec: FlowSpec,
   phased: boolean
 ): DiagramTimeline[] {
-  const grouped = new Set((spec.regions ?? []).flatMap((g) => g.parts));
+  const regionOf = new Map(
+    (spec.regions ?? []).flatMap((g) => g.parts.map((id) => [id, g.id] as const))
+  );
+  const grouped = new Set(regionOf.keys());
+  const canvasLabels = (rail: DiagramRail) => {
+    const from = regionOf.get(rail.from.part);
+    const to = regionOf.get(rail.to.part);
+    const text = railLabelText(rail);
+    if (from && to && from !== to && rail.labelAt && text)
+      return [labelBox(rail.labelAt, text, CROSS_LABEL_SIZE)];
+    return railLabels(rail);
+  };
+
   const regions: DiagramRegion[] = (spec.regions ?? []).map((g) => {
     const box = regionBox(
       arranged.flatMap((d) => regionContents(d, g.parts, grouped))
@@ -1055,7 +1070,7 @@ function withRegions(
       { x0: 0, y0: 0, x1: d.width, y1: d.height },
       ...d.rails.flatMap((r) => [
         ...r.points.map(([x, y]) => ({ x0: x, y0: y, x1: x, y1: y })),
-        ...railLabels(r),
+        ...canvasLabels(r),
       ]),
     ]),
     ...regions.flatMap((g) => [

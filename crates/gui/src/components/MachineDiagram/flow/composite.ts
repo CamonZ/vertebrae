@@ -32,6 +32,7 @@ import {
   union,
   type Box,
 } from "./extent";
+import { labelBox, labelOnRoute, segmentBox, segments } from "./labelPlacement";
 import {
   DIAGRAM_PAD,
   LANE_GAP,
@@ -42,14 +43,11 @@ import {
   cachedLevel,
   dedupe,
   keptOnCanvas,
-  labelBox,
-  labelOnRoute,
   layoutFlow,
   layoutLevel,
   legToLane,
   levelKey,
   reservedRuns,
-  segments,
   unspiked,
   verticalRuns,
   type FlowLayout,
@@ -60,7 +58,7 @@ import type { Position } from "./spec";
 export { unspiked };
 
 /** Bump when the composition below changes its output. */
-const COMPOSITE_VERSION = 5;
+const COMPOSITE_VERSION = 6;
 
 /**
  * Lay out a flow, composing its top level from per-region layouts when it is
@@ -187,7 +185,7 @@ async function layoutComposite(
         ...Object.entries(laidOut.routes ?? {}).flatMap(([id, route]) => {
           const text = labelOf(id);
           return [
-            ...segments(route.points).map(boxOf),
+            ...segments(route.points).map(segmentBox),
             ...(route.labelAt && text ? [labelBox(route.labelAt, text)] : []),
           ];
         }),
@@ -206,7 +204,7 @@ async function layoutComposite(
       ...Object.entries(layout.routes ?? {}).flatMap(([id, route]) => {
         const text = labelOf(id);
         return [
-          ...segments(route.points).map(boxOf),
+          ...segments(route.points).map(segmentBox),
           ...(route.labelAt && text ? [labelBox(route.labelAt, text)] : []),
         ];
       }),
@@ -334,6 +332,7 @@ async function layoutComposite(
     return [x + dx * LANE_STUB, y + dy * LANE_STUB];
   };
   const allExtents = first.parts.map((p) => extentOf(p.id));
+  const handoffLabels: Box[] = [];
   const routedCross: DiagramRail[] = [];
   const labelWidth = (r: DiagramRail) =>
     textWidth(labelOf(r.id) ?? "", CROSS_LABEL_SIZE);
@@ -401,23 +400,26 @@ async function layoutComposite(
           [
             ...obstacles,
             ...reservedRails.flatMap((q) =>
-              segments(routes[q.id].points).map(boxOf)
+              segments(routes[q.id].points).map(segmentBox)
             ),
-            // Handoffs already placed: their labels too.
-            ...routedCross.flatMap((q) => {
-              const at = routes[q.id].labelAt;
-              const own = labelOf(q.id);
-              return at && own ? [labelBox(at, own, CROSS_LABEL_SIZE)] : [];
-            }),
+            ...handoffLabels,
           ],
-          CROSS_LABEL_SIZE
+          CROSS_LABEL_SIZE,
+          Infinity
         )
       : undefined;
+    if (labelAt && text)
+      handoffLabels.push(labelBox(labelAt, text, CROSS_LABEL_SIZE));
     routes[r.id] = { points, ...(labelAt ? { labelAt } : {}) };
     routedCross.push(r);
   }
 
-  const kept = keptOnCanvas(positions, routes, allExtents, labelOf);
+  const kept = keptOnCanvas(
+    positions,
+    routes,
+    [...allExtents, ...handoffLabels],
+    labelOf
+  );
   const ids = first.rails.filter((r) => kept.routes?.[r.id]).map((r) => r.id);
   const jumps = crossingJumps(ids.map((id) => kept.routes![id].points));
   return {
@@ -474,15 +476,6 @@ function degraded(
   const out = legToLane(exit, fromSide, lane, parts, [], []);
   const home = legToLane(entry, toSide, lane, parts, [], []);
   return out && home ? [...out, ...[...home].reverse()] : undefined;
-}
-
-function boxOf([a, b]: readonly [Point, Point]): Box {
-  return {
-    x0: Math.min(a[0], b[0]),
-    y0: Math.min(a[1], b[1]),
-    x1: Math.max(a[0], b[0]),
-    y1: Math.max(a[1], b[1]),
-  };
 }
 
 function longestLabel(
