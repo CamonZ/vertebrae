@@ -1,327 +1,365 @@
-use async_trait::async_trait;
-
 pub(crate) mod args;
-pub(crate) mod session;
+mod observation;
+mod output_styles;
 
-use crate::local_chat::{
-    HarnessCreateSessionInput, LocalChatHarness, LocalChatHarnessInfo, LocalChatHarnessKind,
-    LocalChatModelOption, LocalChatPermissionModeOption, LocalChatReasoningEffortOption,
-    LocalChatRuntime, LocalChatSessionError, LocalChatSpeedTierOption, LocalChatTurnSettings,
+use self::output_styles::{discover_claude_output_styles, resolve_requested_claude_output_style};
+use super::{warn, Launch, Provider, Sessions};
+use super::{Error, Info, Input, Kind, Policy, Runtime};
+use crate::commands::AppState;
+use crate::helpers::{build_augmented_path_from, find_claude_binary_with_shell_environment};
+use crate::local_chat::binaries::ProviderBinaries;
+use crate::local_chat::LocalChatPersonalityOption;
+use crate::shell_environment::{user_shell_environment, ShellEnvironment};
+use args::{builtin_claude_output_styles, resolve_requested_claude_model};
+use async_trait::async_trait;
+use std::{
+    path::{Path, PathBuf},
+    sync::Arc,
 };
-use vertebrae_core::PermissionMode;
+use tauri::Manager;
+use vertebrae_core::{
+    session::{ProviderThreadRef, RequestConfig, SessionId},
+    AgentConfig, ProviderId,
+};
+use vertebrae_harness::HarnessFactoryConfig;
+use vertebrae_installer::{resolve_claude_plugin_dir, ClaudePluginDirResolution};
 
-pub(crate) use session::{ClaudeSessionRuntime, ClaudeStartupCapabilities};
+/// GUI startup discovery shared by every Claude local-chat session.
+#[derive(Debug, Clone)]
+pub(crate) struct ClaudeStartupCapabilities {
+    pub(crate) binary: Option<PathBuf>,
+    pub(crate) binary_diagnostic: Option<String>,
+    pub(crate) augmented_path: String,
+    pub(crate) shell_environment: ShellEnvironment,
+    pub(crate) plugin_resolution: ClaudePluginDirResolution,
+    pub(crate) output_styles: Vec<LocalChatPersonalityOption>,
+}
 
-use self::args::supported_claude_model_catalog;
+impl ClaudeStartupCapabilities {
+    /// Resolve Claude and its managed-skill compatibility once from the Tauri
+    /// setup hook. A missing executable is retained as a diagnostic without
+    /// preventing the GUI from launching.
+    pub(crate) fn resolve(working_dir: &Path) -> Self {
+        let mut caps = Self::without_compatibility_probe();
+        if let Some(binary) = &caps.binary {
+            caps.plugin_resolution =
+                resolve_claude_plugin_dir(binary, working_dir, &caps.augmented_path);
+        }
+        caps.output_styles = discover_claude_output_styles(
+            working_dir,
+            caps.plugin_resolution.plugin_root.as_deref(),
+        );
+        caps
+    }
 
-#[cfg(test)]
-use self::args::builtin_claude_output_styles;
+    /// Build the compatibility-free default used by unit-test adapters. The
+    /// production Tauri path always uses [`Self::resolve`] during setup.
+    fn without_compatibility_probe() -> Self {
+        let shell_environment = user_shell_environment();
+        let augmented_path = build_augmented_path_from(&shell_environment.path);
+        let (binary, binary_diagnostic) =
+            match find_claude_binary_with_shell_environment(&shell_environment) {
+                Ok(binary) => (Some(binary), None),
+                Err(error) => (None, Some(error)),
+            };
 
-/// Claude Code's `--effort` levels, also accepted in-session as the
-/// `effortLevel` flag setting.
-const CLAUDE_EFFORT_LEVELS: &[(&str, &str)] = &[
-    ("low", "Low"),
-    ("medium", "Medium"),
-    ("high", "High"),
-    ("xhigh", "Extra high"),
-    ("max", "Max"),
-];
+        Self {
+            binary,
+            binary_diagnostic,
+            augmented_path,
+            shell_environment,
+            plugin_resolution: ClaudePluginDirResolution {
+                plugin_root: None,
+                warning: None,
+            },
+            output_styles: builtin_claude_output_styles(),
+        }
+    }
+}
 
-#[derive(Clone)]
 pub(crate) struct ClaudeLocalChatHarness {
-    runtime: ClaudeSessionRuntime,
+    sessions: Sessions,
+    startup_capabilities: ClaudeStartupCapabilities,
+    binaries: Arc<ProviderBinaries>,
 }
 
 impl ClaudeLocalChatHarness {
     pub(crate) fn new() -> Self {
-        Self {
-            runtime: ClaudeSessionRuntime::new(),
-        }
+        let caps = ClaudeStartupCapabilities::without_compatibility_probe();
+        let binaries = Arc::new(ProviderBinaries::new(caps.shell_environment.clone()));
+        Self::with_startup_capabilities(caps, binaries)
     }
 
     pub(crate) fn with_startup_capabilities(
         startup_capabilities: ClaudeStartupCapabilities,
-        binaries: std::sync::Arc<crate::local_chat::binaries::ProviderBinaries>,
+        binaries: Arc<ProviderBinaries>,
     ) -> Self {
         Self {
-            runtime: ClaudeSessionRuntime::with_startup_capabilities(
-                startup_capabilities,
-                binaries,
-            ),
+            startup_capabilities,
+            binaries,
+            sessions: Sessions::default(),
         }
     }
 }
 
-impl Default for ClaudeLocalChatHarness {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn claude_local_chat_harness_info_from_resolution(
-    resolution: Result<(), String>,
-    output_styles: Vec<crate::local_chat::LocalChatPersonalityOption>,
-) -> LocalChatHarnessInfo {
-    let catalog = supported_claude_model_catalog();
-    let speed_tiers = if catalog.models.iter().any(|model| {
-        model
-            .supported_speed_tier_ids
-            .as_ref()
-            .is_some_and(|ids| ids.iter().any(|id| id == "fast"))
-    }) {
-        vec![
-            LocalChatSpeedTierOption {
-                id: "default".into(),
-                label: "Standard".into(),
-                is_default: true,
-            },
-            LocalChatSpeedTierOption {
-                id: "fast".into(),
-                label: "Fast".into(),
-                is_default: false,
-            },
-        ]
-    } else {
-        Vec::new()
-    };
-    let (available, unavailable_reason) = match resolution {
-        Ok(()) => (true, None),
-        Err(error) => (false, Some(error)),
-    };
-    LocalChatHarnessInfo {
-        harness: LocalChatHarnessKind::Claude,
-        label: "Claude".to_string(),
-        available,
-        unavailable_reason,
-        default_model_id: Some(catalog.default_model_id),
-        models: catalog
-            .models
-            .into_iter()
-            .map(|model| LocalChatModelOption {
-                id: model.id,
-                label: model.label,
-                supported_reasoning_effort_ids: None,
-                supported_speed_tier_ids: model.supported_speed_tier_ids,
-                supports_personality: None,
-            })
-            .collect(),
-        default_reasoning_effort: None,
-        reasoning_efforts: CLAUDE_EFFORT_LEVELS
-            .iter()
-            .map(|(id, label)| LocalChatReasoningEffortOption {
-                id: (*id).into(),
-                label: (*label).into(),
-            })
-            .collect(),
-        speed_tiers,
-        permission_modes: Some(vec![
-            LocalChatPermissionModeOption {
-                id: PermissionMode::Default,
-                label: "Ask before edits".to_string(),
-                is_default: true,
-            },
-            LocalChatPermissionModeOption {
-                id: PermissionMode::AcceptEdits,
-                label: "Edit automatically".to_string(),
-                is_default: false,
-            },
-            LocalChatPermissionModeOption {
-                id: PermissionMode::Plan,
-                label: "Plan mode".to_string(),
-                is_default: false,
-            },
-            LocalChatPermissionModeOption {
-                id: PermissionMode::Auto,
-                label: "Auto mode".to_string(),
-                is_default: false,
-            },
-            LocalChatPermissionModeOption {
-                id: PermissionMode::DontAsk,
-                label: "Don't ask".to_string(),
-                is_default: false,
-            },
-            LocalChatPermissionModeOption {
-                id: PermissionMode::BypassPermissions,
-                label: "Bypass permissions".to_string(),
-                is_default: false,
-            },
-        ]),
-        personality_options: Some(output_styles),
-        supports_resume: true,
-    }
-}
-
 #[async_trait]
-impl LocalChatHarness for ClaudeLocalChatHarness {
-    fn kind(&self) -> LocalChatHarnessKind {
-        LocalChatHarnessKind::Claude
+impl Provider for ClaudeLocalChatHarness {
+    const POLICY: Policy = Policy {
+        terminal_window: Some(200_000),
+        missing_turn_error: Some("Claude turn handle is not available"),
+        prestart: true,
+        ..Policy::new(Kind::Claude, "Claude default", |mut s| {
+            s.model_id = resolve_requested_claude_model(s.model_id, true).model_id;
+            s.reasoning_effort = s
+                .reasoning_effort
+                .map(|v| v.trim().to_owned())
+                .filter(|v| !v.is_empty());
+            Ok(super::settings(s))
+        })
+    };
+
+    fn sessions(&self) -> &Sessions {
+        &self.sessions
     }
 
-    /// The CLI loads its plugins and connects its MCP servers as soon as it
-    /// is spawned, and writes no transcript until its first turn.
-    fn starts_sessions_ahead(&self) -> bool {
-        true
-    }
-
-    async fn info(&self) -> LocalChatHarnessInfo {
-        claude_local_chat_harness_info_from_resolution(
-            self.runtime.startup_binary_resolution(),
-            self.runtime.startup_capabilities.output_styles.clone(),
-        )
-    }
-
-    async fn create_session(
-        &self,
-        input: HarnessCreateSessionInput,
-        runtime: LocalChatRuntime,
-    ) -> Result<(), LocalChatSessionError> {
-        self.runtime.create_session(input, runtime).await
-    }
-
-    async fn send_message(
-        &self,
-        backend_session_id: &str,
-        content: &str,
-        settings: LocalChatTurnSettings,
-    ) -> Result<(), LocalChatSessionError> {
-        self.runtime
-            .send_message(backend_session_id, content, settings)
-            .await
-    }
-
-    async fn close_session(&self, backend_session_id: &str) -> Result<(), LocalChatSessionError> {
-        self.runtime.close_session(backend_session_id).await
-    }
-
-    async fn steer_turn(
-        &self,
-        backend_session_id: &str,
-        expected_turn_id: &str,
-        content: String,
-    ) -> Result<String, LocalChatSessionError> {
-        self.runtime
-            .steer_turn(backend_session_id, expected_turn_id, content)
-            .await
-    }
-
-    async fn interrupt_turn(
-        &self,
-        backend_session_id: &str,
-        expected_turn_id: Option<&str>,
-    ) -> Result<(), LocalChatSessionError> {
-        self.runtime
-            .interrupt_turn(backend_session_id, expected_turn_id)
-            .await
-    }
-
-    async fn has_session(&self, backend_session_id: &str) -> bool {
-        self.runtime.has_session(backend_session_id).await
+    async fn info(&self) -> Info {
+        Info::from_capabilities(super::catalog::Capabilities::Claude(
+            &self.startup_capabilities,
+        ))
     }
 
     async fn run_structured(
         &self,
         input: crate::local_chat::StructuredRunInput,
-    ) -> Result<serde_json::Value, LocalChatSessionError> {
-        self.runtime.run_structured(input).await
+    ) -> Result<serde_json::Value, Error> {
+        let factory_config = self.startup_capabilities.base_config()?;
+        let (model, _) =
+            super::resolve_model(input.provider.as_ref(), input.model_id.as_deref(), || {
+                let resolved = resolve_requested_claude_model(input.model_id.clone(), false);
+                (resolved.model_id, resolved.warning)
+            });
+
+        super::structured_run::run_structured(
+            factory_config,
+            AgentConfig {
+                provider: Some(ProviderId::anthropic()),
+                model,
+                ..Default::default()
+            },
+            input,
+        )
+        .await
+    }
+
+    async fn prepare(&self, input: &Input, runtime: &Runtime) -> Result<Launch, Error> {
+        let startup_capabilities = &self.startup_capabilities;
+        let app_handle = runtime.app_handle().ok_or_else(|| {
+            Error::SpawnFailed("Tauri app handle is required to start a Claude session".into())
+        })?;
+        let working_dir = working_directory(input, &app_handle)?;
+
+        let gate = self.binaries.gate().await.map_err(Error::StartFailed)?;
+        #[cfg(unix)]
+        let permission_socket = runtime
+            .permission_bridge()
+            .start_socket(&input.backend_session_id, app_handle)
+            .map_err(Error::StartFailed)?;
+
+        // Custom providers accept exactly their configured models; the
+        // built-in Claude catalog applies only to the Anthropic provider.
+        let (model, personality) = self.preferences(input, runtime, &working_dir).await;
+        let mut config = startup_capabilities.config(input, gate, &working_dir)?;
+        #[cfg(unix)]
+        config.environment.insert(
+            "VTB_GATE_SOCKET".into(),
+            permission_socket.path().to_string_lossy().into_owned(),
+        );
+
+        let mut launch = Launch::build(
+            config,
+            input,
+            ProviderId::anthropic(),
+            RequestConfig {
+                working_directory: Some(working_dir),
+                model,
+                personality,
+                reasoning_effort: input.reasoning_effort.clone(),
+                ..Default::default()
+            },
+        )
+        .await?;
+
+        launch.observer = Some(Box::new(observation::ClaudeObserver::new(
+            #[cfg(unix)]
+            permission_socket,
+        )));
+        Ok(launch)
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::local_chat::HarnessCreateSessionInput;
-    use vertebrae_core::PermissionMode;
+fn working_directory(input: &Input, app_handle: &tauri::AppHandle) -> Result<PathBuf, Error> {
+    let working_dir = resolve_working_dir(input.working_dir.clone(), app_handle)
+        .map(PathBuf::from)
+        .ok_or_else(|| {
+            Error::StartFailed("Cannot start Claude session without a selected project path".into())
+        })?;
 
-    #[test]
-    fn neutral_claude_catalog_matches_supported_claude_models() {
-        let info =
-            claude_local_chat_harness_info_from_resolution(Ok(()), builtin_claude_output_styles());
+    if !working_dir.is_dir() {
+        return Err(Error::StartFailed(format!(
+            "Working directory does not exist or is not a directory: {}",
+            working_dir.display()
+        )));
+    }
+    Ok(working_dir)
+}
 
-        assert_eq!(info.harness, LocalChatHarnessKind::Claude);
-        assert_eq!(info.label, "Claude");
-        assert!(info.available);
-        assert_eq!(info.unavailable_reason, None);
-        assert_eq!(info.default_model_id, Some("claude-sonnet-5-5".to_string()));
-        assert!(info.supports_resume);
-        assert_eq!(
-            info.speed_tiers,
-            vec![
-                LocalChatSpeedTierOption {
-                    id: "default".into(),
-                    label: "Standard".into(),
-                    is_default: true,
-                },
-                LocalChatSpeedTierOption {
-                    id: "fast".into(),
-                    label: "Fast".into(),
-                    is_default: false,
-                },
-            ]
-        );
-        let catalog = supported_claude_model_catalog();
-        assert_eq!(
-            info.models
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect::<Vec<_>>(),
-            catalog
-                .models
-                .iter()
-                .map(|model| model.id.as_str())
-                .collect::<Vec<_>>()
-        );
-        assert_eq!(
-            info.models[0].supported_speed_tier_ids,
-            Some(vec!["default".into(), "fast".into()])
-        );
+impl ClaudeStartupCapabilities {
+    fn base_config(&self) -> Result<HarnessFactoryConfig, Error> {
+        let binary = self.binary.clone().ok_or_else(|| {
+            Error::SpawnFailed(
+                self.binary_diagnostic
+                    .clone()
+                    .unwrap_or_else(|| "Claude Code CLI was not resolved at startup".into()),
+            )
+        })?;
+
+        Ok(HarnessFactoryConfig {
+            claude: vertebrae_harness::ClaudeSettings {
+                executable: vertebrae_harness::ExecutableState::Resolved(binary),
+                ..Default::default()
+            },
+            search_path: Some(self.augmented_path.clone().into()),
+            environment: self.shell_environment.variables.clone(),
+            ..Default::default()
+        })
     }
 
-    #[test]
-    fn neutral_claude_catalog_retains_cli_resolution_error() {
-        let info = claude_local_chat_harness_info_from_resolution(
-            Err("Claude Code CLI not found".to_string()),
-            builtin_claude_output_styles(),
+    fn config(
+        &self,
+        input: &Input,
+        gate: PathBuf,
+        dir: &Path,
+    ) -> Result<HarnessFactoryConfig, Error> {
+        let root_locator_dir = claude_project_directory(dir);
+        let mut factory = self.base_config()?;
+        factory.environment.insert(
+            "VTB_CLAUDE_SESSION_ID".into(),
+            input.backend_session_id.clone(),
         );
-
-        assert!(!info.available);
-        assert_eq!(
-            info.unavailable_reason,
-            Some("Claude Code CLI not found".to_string())
-        );
-        assert_eq!(info.default_model_id, Some("claude-sonnet-5-5".to_string()));
-    }
-
-    #[test]
-    fn harness_create_input_is_passed_directly_to_runtime() {
-        let input = HarnessCreateSessionInput {
-            discussion: false,
-            backend_session_id: "backend-1".to_string(),
-            working_dir: Some("/tmp/project".to_string()),
-            initial_prompt: Some("start".to_string()),
-            provider_resume_id: Some("claude-conversation-1".to_string()),
-            model_id: Some("opus".to_string()),
-            reasoning_effort: Some("high".to_string()),
-            speed_tier: None,
-            permission_mode: Some(PermissionMode::Plan),
-            personality: Some("Explanatory".to_string()),
-            provider_id: None,
-            provider: None,
-            gate: None,
+        factory.claude = vertebrae_harness::ClaudeSettings {
+            plugin_roots: self
+                .plugin_resolution
+                .plugin_root
+                .clone()
+                .into_iter()
+                .collect(),
+            permission_prompt_tool: Some("mcp__vtb-gate__permission_prompt".into()),
+            mcp_config: Some(serde_json::json!({
+                "mcpServers": { "vtb-gate": { "command": gate } }
+            })),
+            root_locator_resolver: Some(Arc::new(move |session_id: &SessionId| {
+                Ok(Some(ProviderThreadRef::new(
+                    root_locator_dir
+                        .join(format!("{}.jsonl", session_id.as_str()))
+                        .to_string_lossy()
+                        .into_owned(),
+                )))
+            })),
+            ..factory.claude
         };
 
-        assert_eq!(input.backend_session_id, "backend-1");
-        assert_eq!(input.working_dir, Some("/tmp/project".to_string()));
-        assert_eq!(input.initial_prompt, Some("start".to_string()));
-        assert_eq!(
-            input.provider_resume_id,
-            Some("claude-conversation-1".to_string())
-        );
-        assert_eq!(input.model_id, Some("opus".to_string()));
-        assert_eq!(input.permission_mode, Some(PermissionMode::Plan));
-        assert_eq!(input.personality, Some("Explanatory".to_string()));
+        Ok(factory)
     }
+}
+
+fn current_project_path<R: tauri::Runtime>(app_handle: &tauri::AppHandle<R>) -> Option<String> {
+    let state = app_handle.try_state::<AppState>()?;
+    let slug = state.project_config.get_current_project()?;
+
+    match vertebrae_sacrum_client::load_config_file() {
+        Ok(config) => config
+            .projects
+            .get(&slug)
+            .map(|project| project.path.clone()),
+        Err(error) => {
+            log::warn!(
+                "Failed to load config while resolving current project path: {}",
+                error
+            );
+            None
+        }
+    }
+}
+
+fn resolve_working_dir<R: tauri::Runtime>(
+    working_dir: Option<String>,
+    app_handle: &tauri::AppHandle<R>,
+) -> Option<String> {
+    working_dir
+        .filter(|dir| !dir.trim().is_empty())
+        .or_else(|| current_project_path(app_handle))
+        .filter(|dir| !dir.trim().is_empty())
+}
+
+fn claude_project_directory(working_dir: &Path) -> PathBuf {
+    let encoded = working_dir
+        .to_string_lossy()
+        .chars()
+        .map(|ch| if ch.is_ascii_alphanumeric() { ch } else { '-' })
+        .collect::<String>();
+    dirs::home_dir()
+        .unwrap_or_default()
+        .join(".claude")
+        .join("projects")
+        .join(encoded)
+}
+
+impl ClaudeLocalChatHarness {
+    async fn preferences(
+        &self,
+        input: &Input,
+        runtime: &Runtime,
+        dir: &Path,
+    ) -> (Option<String>, Option<String>) {
+        let plugin = &self.startup_capabilities.plugin_resolution;
+        let dir = dir.to_owned();
+        let root = plugin.plugin_root.clone();
+        let styles = tokio::task::spawn_blocking(move || {
+            discover_claude_output_styles(&dir, root.as_deref())
+        })
+        .await
+        .unwrap_or_else(|_| builtin_claude_output_styles());
+
+        let resume = input.provider_resume_id.is_some();
+        let (style, warning) =
+            resolve_requested_claude_output_style(input.personality.as_deref(), &styles, resume);
+
+        let (model, model_warning) =
+            super::resolve_model(input.provider.as_ref(), input.model_id.as_deref(), || {
+                let resolved = resolve_requested_claude_model(input.model_id.clone(), resume);
+                (resolved.model_id, resolved.warning)
+            });
+
+        for w in [model_warning, warning, plugin.warning.clone()]
+            .into_iter()
+            .flatten()
+        {
+            warn(runtime, input, self.kind(), w)
+        }
+        (model, style)
+    }
+}
+
+#[test]
+fn config_preserves_startup_resolution() {
+    let mut caps = ClaudeStartupCapabilities::without_compatibility_probe();
+    caps.binary = Some("/test/claude".into());
+
+    let config = caps.base_config().unwrap();
+
+    assert!(matches!(
+        config.claude.executable,
+        vertebrae_harness::ExecutableState::Resolved(path) if path == Path::new("/test/claude")
+    ));
+    assert_eq!(config.environment, caps.shell_environment.variables);
 }
