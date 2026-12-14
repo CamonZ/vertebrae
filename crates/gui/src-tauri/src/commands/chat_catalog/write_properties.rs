@@ -2,15 +2,15 @@
 //! batched delivery crash recovery, and on-demand reconciliation diagnostics.
 
 use super::{
-    apply_entry, apply_history_merge, apply_local_projection, deliver, enqueue,
-    expected_diagnostic, key, load, projection, tests::payload, write_expected_diagnostic,
-    DurableCatalog, EntityKey, Entry, Mutation, SaveTrigger, SyncRequest,
+    apply_entry, apply_local_projection, deliver, enqueue, expected_diagnostic, key, load,
+    project_session, tests::payload, write_expected_diagnostic, DurableCatalog, EntityKey, Entry,
+    HistoryQuery, Mutation, SaveTrigger, SyncRequest,
 };
 use crate::commands::local_chat::{LocalChatActivityStatus, LocalChatSessionIndexEntry};
 use hegel::{generators as gs, TestCase};
 use serde_json::{json, Value};
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::BTreeMap,
     fs,
     path::Path,
     sync::{Arc, Mutex},
@@ -21,30 +21,34 @@ use wiremock::{matchers, Mock, MockServer, ResponseTemplate};
 fn make_session(project_path: &str, id: &str, label: &str) -> LocalChatSessionIndexEntry {
     LocalChatSessionIndexEntry {
         id: id.into(),
-        label: label.into(),
-        title: Some(format!("Title {label}")),
-        title_status: None,
-        title_confidence: None,
-        title_user_message_count: 1,
-        harness: crate::local_chat::LocalChatHarnessKind::Claude,
-        provider_id: None,
-        model: Some("claude-sonnet".into()),
-        selected_model_id: None,
-        selected_reasoning_effort: None,
-        selected_speed_tier: None,
-        selected_personality: None,
-        created_at: "2026-01-01T00:00:00Z".into(),
-        updated_at: "2026-01-01T00:00:00Z".into(),
         project_path: Some(project_path.into()),
-        provider_resume_id: None,
-        provider_parent_resume_id: None,
-        thread_total_tokens: None,
-        message_count: 1,
-        has_user_message: Some(true),
-        lifecycle: "idle".into(),
-        status: "open".into(),
+        metadata: crate::local_chat::session_index::CatalogMetadata {
+            permission_mode: None,
+            label: label.into(),
+            title: Some(format!("Title {label}")),
+            title_status: None,
+            title_confidence: None,
+            title_user_message_count: 1,
+            harness: crate::local_chat::LocalChatHarnessKind::Claude,
+            provider_id: None,
+            model: Some("claude-sonnet".into()),
+            selected_model_id: None,
+            selected_reasoning_effort: None,
+            selected_speed_tier: None,
+            selected_personality: None,
+            created_at: "2026-01-01T00:00:00Z".into(),
+            updated_at: "2026-01-01T00:00:00Z".into(),
+
+            provider_resume_id: None,
+            provider_parent_resume_id: None,
+            thread_total_tokens: None,
+            message_count: 1,
+            has_user_message: Some(true),
+            lifecycle: "idle".into(),
+            status: "open".into(),
+        },
         activity_status: LocalChatActivityStatus::Idle,
-        permission_mode: None,
+
         association: None,
         gate: None,
         parent_chat_id: None,
@@ -164,7 +168,7 @@ fn write_reduction_model_preserves_state_and_elides_noop_saves(tc: TestCase) {
             0 => {
                 let label = format!("v{}", tc.draw(gs::integers::<u8>().max_value(4)));
                 let session = make_session(&project_path, &chat, &label);
-                let proj = projection(&session);
+                let proj = project_session(&session, None);
                 let is_tombstoned = oracle_remote
                     .get(&(project.into(), chat.clone()))
                     .is_some_and(|(_, p)| p["deleted"] == true)
@@ -221,38 +225,19 @@ fn write_reduction_model_preserves_state_and_elides_noop_saves(tc: TestCase) {
                         );
                     }
                 }
-                let known: BTreeSet<_> = store
-                    .catalog()
-                    .records(project)
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                let _ = apply_history_merge(
-                    &mut store,
-                    project,
-                    &project_path,
-                    include_completed,
-                    snapshot.clone(),
-                    &known,
-                )
-                .unwrap();
-                let _ = store.take_saves();
-
-                // Second identical history merge MUST cause zero saves.
-                let known: BTreeSet<_> = store
-                    .catalog()
-                    .records(project)
-                    .map(|(id, _)| id.clone())
-                    .collect();
-                let _ = apply_history_merge(
-                    &mut store,
-                    project,
-                    &project_path,
-                    include_completed,
-                    snapshot,
-                    &known,
-                )
-                .unwrap();
-                assert!(store.take_saves().is_empty());
+                for pass in 0..2 {
+                    let query = HistoryQuery::begin(
+                        store.catalog(),
+                        project,
+                        &project_path,
+                        include_completed,
+                    );
+                    query.merge(&mut store, snapshot.clone()).unwrap();
+                    let saves = store.take_saves();
+                    if pass == 1 {
+                        assert!(saves.is_empty());
+                    }
+                }
             }
             // 2: Newer remote CDC event + duplicate/stale replay.
             2 => {
@@ -610,15 +595,17 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
             for c in 0..chats_per_project {
                 let chat_id = format!("p{p}-chat-{c:03}");
                 let session = make_session(&project_path, &chat_id, &format!("Session {p}-{c}"));
-                let proj = projection(&session);
+                let proj = project_session(&session, None);
                 let record = catalog.upsert(&project_id, &EntityKey::chat(&chat_id));
                 record.remote.revision = 1;
                 record.remote.payload = proj.clone();
-                let _ = catalog.set_sidecar(
+                let _ = super::update(
+                    &mut catalog.sidecars,
                     key(&project_id, &chat_id),
                     super::migration::Sidecar::from_session(&session),
                 );
-                let _ = catalog.set_annotation(
+                let _ = super::update(
+                    &mut catalog.annotations,
                     key(&project_id, &chat_id),
                     super::migration::AnnotationInventory::default(),
                 );
@@ -656,21 +643,10 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
             .len();
 
     // 1. 5x unchanged history merges for project-0.
-    let known: BTreeSet<_> = store
-        .catalog()
-        .records("project-0")
-        .map(|(id, _)| id.clone())
-        .collect();
     for _ in 0..5 {
-        let _ = apply_history_merge(
-            &mut store,
-            "project-0",
-            "/work/project-0",
-            false,
-            initial_snapshot.clone(),
-            &known,
-        )
-        .unwrap();
+        HistoryQuery::begin(store.catalog(), "project-0", "/work/project-0", false)
+            .merge(&mut store, initial_snapshot.clone())
+            .unwrap();
     }
 
     // 2. 5x repeated unchanged local projections across all 5 projects.
@@ -701,7 +677,7 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
 
     // 4. 1 real local edit in project-0 + delivery ack.
     let mut edited = all_sessions[0].1.clone();
-    edited.label = "Updated title".into();
+    edited.metadata.label = "Updated title".into();
     let edited_refs = [&edited];
     let single_edit = SyncRequest::Edit {
         deleted_ids: &[],
@@ -726,7 +702,7 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
     let mut batch_ids = Vec::new();
     for i in 1..=10 {
         let mut s = all_sessions[i].1.clone();
-        s.label = format!("Offline edit {i}");
+        s.metadata.label = format!("Offline edit {i}");
         batch_ids.push(s.id.clone());
         batch_sessions.push(s);
     }

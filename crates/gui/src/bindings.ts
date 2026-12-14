@@ -1048,15 +1048,9 @@ async classifyChatTurnAttention(input: TurnAttentionInput) : Promise<Result<Turn
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Open a validated local-chat file reference with the operating system's
- * external file handler. The frontend supplies the captured project root and
- * the raw reference path; canonicalization here closes symlink and traversal
- * gaps before invoking the opener plugin.
- */
-async openLocalFile(projectRoot: string, path: string, line: number | null, column: number | null, editor: string | null) : Promise<Result<null, CommandError>> {
+async openLocalFile(input: OpenLocalFileInput) : Promise<Result<null, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("open_local_file", { projectRoot, path, line, column, editor }) };
+    return { status: "ok", data: await TAURI_INVOKE("open_local_file", { input }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3341,24 +3335,24 @@ export type LocalChatReasoningEffortOption = { id: string; label: string }
 export type LocalChatSessionEndEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id: string; thread_id?: string | null; is_root: boolean; duration_ms: number; cost_usd: number; num_turns: number; result: string; is_error: boolean; context_tokens: number; context_window: number; item_id?: string | null; completion_status?: string | null }
 export type LocalChatSessionError = { SessionExists: string } | { SessionNotFound: string } | { SendFailed: string } | { CompactionFailed: string } | { SpawnFailed: string } | { StartFailed: string } | { UnavailableHarness: { harness: LocalChatHarnessKind; reason: string | null } } | { UnsupportedHarness: LocalChatHarnessKind } | { InvalidChatSessionId: string } | { InvalidRecordingWorktree: string } | { RunFailed: string } | { RunStopped: Record<string, never> }
 export type LocalChatSessionErrorEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; error: string; item_id?: string | null }
-export type LocalChatSessionIndexEntry = { activityStatus?: LocalChatActivityStatus; 
-/**
- * Optional association metadata; no raw tool payloads.
- */
-association?: JsonValue | null; id: string; discussionBinding?: LocalChatDiscussionBinding | null; label: string; title: string | null; titleStatus: string | null; titleConfidence: number | null; titleUserMessageCount: number; harness: LocalChatHarnessKind; 
+export type LocalChatSessionIndexEntry = ({ label: string; title: string | null; titleStatus: string | null; titleConfidence: number | null; titleUserMessageCount: number; harness: LocalChatHarnessKind;
 /**
  * Provider the session was started with; absent means the harness's
  * built-in provider.
  */
-providerId?: string | null; model: string | null; selectedModelId: string | null; selectedReasoningEffort: string | null; selectedSpeedTier?: string | null; selectedPersonality: string | null; permissionMode: PermissionMode | null; createdAt: string; updatedAt: string; projectPath: string | null; providerResumeId: string | null; 
-/**
- * Local steering attribution for provider transcripts without turn boundaries.
- */
-steeringTurnIds?: Partial<{ [key in string]: string }> | null; queuedMessages?: string[] | null; 
+providerId?: string | null; model: string | null; selectedModelId: string | null; selectedReasoningEffort: string | null; selectedSpeedTier?: string | null; selectedPersonality: string | null; permissionMode: PermissionMode | null; createdAt: string; updatedAt: string; providerResumeId: string | null;
 /**
  * Provider lineage used to group history without opening conversations.
  */
-providerParentResumeId?: string | null; parentChatId?: string | null; threadTotalTokens: number | null; messageCount: number; hasUserMessage?: boolean | null; lifecycle: string; status: string; 
+providerParentResumeId?: string | null; threadTotalTokens: number | null; messageCount: number; hasUserMessage?: boolean | null; lifecycle: string; status: string }) & { activityStatus?: LocalChatActivityStatus;
+/**
+ * Optional association metadata; no raw tool payloads.
+ */
+association?: JsonValue | null; id: string; discussionBinding?: LocalChatDiscussionBinding | null; projectPath: string | null;
+/**
+ * Local steering attribution for provider transcripts without turn boundaries.
+ */
+steeringTurnIds?: Partial<{ [key in string]: string }> | null; queuedMessages?: string[] | null; parentChatId?: string | null;
 /**
  * Waiting `human_input` gate the chat resolves; Resolve reopens the chat
  * bound to the same run and step.
@@ -3469,6 +3463,7 @@ export type ObservabilitySettings = { enabled: boolean; endpoint: string; protoc
  * One use of a renamed name, on both sides.
  */
 export type Occurrence = { old_line: number; new_line: number }
+export type OpenLocalFileInput = { projectRoot: string; path: string; line: number | null; column: number | null; editor: string | null }
 export type Operation = { source: string; activities: string[]; relationships: string[]; targets?: string[] | null; literalCommand?: LiteralCommand | null; unresolved?: string | null; decisionEligible?: boolean | null; inferredActivities?: string[] | null }
 /**
  * Output-detail setting supported by the OpenAI Responses API and Codex.

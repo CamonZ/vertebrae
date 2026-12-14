@@ -1344,8 +1344,9 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
     assert_eq!(observed, expected_writes);
 
     let project = "project";
-    let known = catalog.records(project).map(|(id, _)| id.clone()).collect();
     for include_completed in [false, true] {
+        let query =
+            super::super::HistoryQuery::begin(store.catalog(), project, "/work", include_completed);
         let snapshot = super::super::entity::fetch_pages(
             &client,
             project,
@@ -1355,7 +1356,7 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
         )
         .await
         .unwrap();
-        let history = super::super::merge_history(&mut catalog, project, "/work", snapshot, &known);
+        let history = query.merge(&mut store, snapshot).unwrap();
         assert_eq!(
             history.excluded_ids.iter().any(|id| id == "retry-update"),
             !include_completed

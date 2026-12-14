@@ -36,13 +36,13 @@ describe("LocalFileReferenceLink", () => {
 
     await user.click(screen.getByTestId("local-file-reference-link"));
 
-    expect(commands.openLocalFile).toHaveBeenCalledWith(
-      "/repo",
-      "src/main.ts",
-      12,
-      4,
-      "app:/Applications/Visual Studio Code.app"
-    );
+    expect(commands.openLocalFile).toHaveBeenCalledWith({
+      projectRoot: "/repo",
+      path: "src/main.ts",
+      line: 12,
+      column: 4,
+      editor: "app:/Applications/Visual Studio Code.app",
+    });
   });
 
   it("uses the operating system handler when no editor is configured", async () => {
@@ -59,13 +59,13 @@ describe("LocalFileReferenceLink", () => {
 
     await user.click(screen.getByTestId("local-file-reference-link"));
 
-    expect(commands.openLocalFile).toHaveBeenCalledWith(
-      "/repo",
-      "src/main.ts",
-      null,
-      null,
-      null
-    );
+    expect(commands.openLocalFile).toHaveBeenCalledWith({
+      projectRoot: "/repo",
+      path: "src/main.ts",
+      line: null,
+      column: null,
+      editor: null,
+    });
   });
 
   it("shares the inline code colors from Appearance settings", () => {

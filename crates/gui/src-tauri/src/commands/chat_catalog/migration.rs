@@ -194,16 +194,11 @@ pub(super) fn can_retire(catalog: &Catalog, session: &LocalChatSessionIndexEntry
         })
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(super) async fn finish(
     client: &GraphqlClient,
     project: &str,
     machine: &str,
     store: &mut DurableCatalog,
-    root: &Path,
     recovered: Option<&BTreeMap<EntityKey, Entry>>,
 ) -> Result<(), CommandError> {
     let prefix = format!("{project}/");
@@ -219,13 +214,7 @@ pub(super) async fn finish(
             Some(snapshot) => snapshot,
             None => {
                 fetched = fetch_snapshot(client, project, machine, EntityKind::Chat).await?;
-                let _ = store.apply(|catalog| {
-                    let mut changed = Mutation::Unchanged;
-                    for entry in fetched.values() {
-                        changed = changed.or(merge(catalog, project, entry.clone()));
-                    }
-                    changed
-                });
+                let _ = store.observe(project, fetched.values().cloned());
                 &fetched
             }
         };
@@ -235,60 +224,27 @@ pub(super) async fn finish(
     }
 
     // Also retry cleanup after a crash between checkpointing and file removal.
-    cleanup_index(root, store.catalog())
+    store.cleanup_index()
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(super) fn cleanup_index(root: &Path, catalog: &Catalog) -> Result<(), CommandError> {
     let path = root.join("local-chat-session-index.json");
-    let bytes = match fs::read(&path) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
-        Err(_) => return Err(error()),
-    };
-    let mut document: Value = serde_json::from_slice(&bytes).map_err(|_| error())?;
-    if document.as_object().is_some_and(|fields| {
-        fields
-            .keys()
-            .any(|key| key != "version" && key != "sessions")
-    }) {
-        return Err(error());
-    }
-    let rows = if document.is_array() {
-        document.as_array_mut()
-    } else if document["version"] == 1 {
-        document.get_mut("sessions").and_then(Value::as_array_mut)
-    } else {
-        return Err(error());
-    }
-    .ok_or_else(error)?;
-
-    let original_count = rows.len();
-    rows.retain(|raw| {
-        let Ok(session) = serde_json::from_value::<LocalChatSessionIndexEntry>(raw.clone()) else {
-            return true;
-        };
-        let known = serde_json::to_value(&session).expect("session serialization");
-        // A newer writer may have stored fields this client cannot preserve.
-        let unknown_fields = raw
-            .as_object()
-            .is_none_or(|fields| fields.keys().any(|key| known.get(key).is_none()));
-        unknown_fields || !can_retire(catalog, &session)
+    use crate::local_chat::session_index::{remove_index, IndexFile};
+    let mut document = IndexFile::read(&path)?;
+    let rows = document.rows()?;
+    let before = rows.len();
+    rows.retain(|row| {
+        !LocalChatSessionIndexEntry::deserialize(row)
+            .is_ok_and(|session| can_retire(catalog, &session))
     });
 
-    if rows.len() == original_count {
+    if rows.len() == before {
         return Ok(());
     }
     if rows.is_empty() {
-        fs::remove_file(&path).map_err(|_| error())?;
-        fs::File::open(root)
-            .and_then(|directory| directory.sync_all())
-            .map_err(|_| error())
+        remove_index(&path)
     } else {
-        durable_write(&path, &serde_json::to_vec(&document).map_err(|_| error())?)
+        document.write(&path)
     }
 }
 

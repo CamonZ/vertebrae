@@ -35,13 +35,13 @@ export function useOpenLocalFile(
     setError(null);
 
     try {
-      const result = await commands.openLocalFile(
-        root,
+      const result = await commands.openLocalFile({
+        projectRoot: root,
         path,
         line,
         column,
-        editor.trim() || null
-      );
+        editor: editor.trim() || null,
+      });
 
       if (scope.current === current && result.status === "error")
         setError(result.error.message);
