@@ -7,5 +7,9 @@ export default {
   rules: {
     "vertebrae/no-color-literals": true,
     "vertebrae/no-font-size-literals": true,
+    "declaration-property-value-disallowed-list": [
+      { "text-transform": ["uppercase"] },
+      { message: "uppercase label; write sentence case in the source" },
+    ],
   },
 };

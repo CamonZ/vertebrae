@@ -43,7 +43,7 @@ export function ContentArea({ children }: ContentAreaProps) {
 
   return (
     <main
-      className="app-sheet flex min-h-0 flex-1 flex-col overflow-hidden bg-bg"
+      className="app-sheet flex min-h-0 flex-1 flex-col overflow-hidden"
       role="main"
       aria-label="Main content"
       data-beside-panel={reach > 0 || undefined}

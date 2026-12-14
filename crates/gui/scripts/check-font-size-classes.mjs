@@ -1,8 +1,9 @@
 #!/usr/bin/env node
-// Rejects font sizes in TypeScript sources that bypass the type scale:
+// Rejects type classes in TypeScript sources that bypass the type system:
 // arbitrary text-[Npx] classes, Tailwind size utilities the scale no longer
-// defines (they would emit no CSS), and literal inline font sizes. SVG text
-// laid out in user units is exempt in the files listed below.
+// defines (they would emit no CSS), literal inline font sizes, and uppercase
+// label utilities. SVG text laid out in user units is exempt in the files
+// listed below.
 import { readdirSync, readFileSync } from "node:fs";
 import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -34,6 +35,11 @@ export const CHECKS = [
     pattern: /["']--diffs-font-size["']\s*:\s*["'`]\d/g,
     message: "literal diff font size; use var(--text-code)",
   },
+  {
+    pattern: /(?<![\w:-])(?:[\w-]+:)*uppercase(?![\w-])/g,
+    message: "uppercase label; write sentence case in the source",
+    allow: (text) => text.includes("first-letter:"),
+  },
 ];
 
 /** SVG text sized in diagram user units (documented in DESIGN.md). */
@@ -43,9 +49,10 @@ export const SVG_USER_UNIT_FILES = new Set([
 
 export function findFontSizeViolations(source, path) {
   const violations = [];
-  for (const { pattern, message, svgUserUnits } of CHECKS) {
+  for (const { pattern, message, svgUserUnits, allow } of CHECKS) {
     if (svgUserUnits && SVG_USER_UNIT_FILES.has(path)) continue;
     for (const match of source.matchAll(pattern)) {
+      if (allow?.(match[0])) continue;
       const line = source.slice(0, match.index).split("\n").length;
       violations.push({ path, line, text: match[0], message });
     }

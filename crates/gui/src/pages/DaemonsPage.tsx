@@ -267,7 +267,7 @@ export function DaemonsPage() {
 
   return (
     <div
-      className="daemons-page flex min-h-0 flex-1 bg-[var(--color-bg)]"
+      className="daemons-page flex min-h-0 flex-1 bg-[var(--surface-content)]"
       data-testid="daemons-page"
     >
       <main className="flex min-w-0 flex-1 flex-col" aria-label="Daemon fleet">
@@ -472,7 +472,6 @@ export function DaemonsPage() {
                                 }
                               }}
                             >
-                              <span className="daemon-row-dot" aria-hidden />
                               <span className="daemon-row-body">
                                 <span className="daemon-row-name">{label}</span>
                                 <span className="daemon-row-meta">

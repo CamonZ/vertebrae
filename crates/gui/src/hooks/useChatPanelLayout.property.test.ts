@@ -85,6 +85,33 @@ test("side panels beside the expanded chat move only its right edge", () => {
   });
 });
 
+test("the expanded chat and a side panel stay separate sheets one frame inset apart", () => {
+  hegel.test((tc) => {
+    const maximizedWidth = tc.draw(
+      gs.integers({
+        minValue: MIN_PANEL_WIDTH + DEFAULT_PANEL_RIGHT_INSET + 1,
+        maxValue: 4000,
+      })
+    );
+    const sidePanelWidth = tc.draw(
+      gs.integers({
+        minValue: 1,
+        maxValue: maximizedWidth - MIN_PANEL_WIDTH - DEFAULT_PANEL_RIGHT_INSET,
+      })
+    );
+    const viewportWidth =
+      maximizedWidth + DEFAULT_PANEL_LEFT_INSET + DEFAULT_PANEL_RIGHT_INSET;
+    const sidePanelLeft =
+      viewportWidth - DEFAULT_PANEL_RIGHT_INSET - sidePanelWidth;
+    const panelsReach = DEFAULT_PANEL_RIGHT_INSET + sidePanelWidth;
+
+    const reach = expandedChatReach(maximizedWidth, panelsReach);
+    const edges = paintedEdges(expandedPanelInsets(reach), viewportWidth);
+
+    expect(sidePanelLeft - edges.right).toBe(DEFAULT_PANEL_RIGHT_INSET);
+  });
+});
+
 test("the compact chat keeps the window's right edge at its chosen width", () => {
   hegel.test((tc) => {
     const panelWidth = tc.draw(

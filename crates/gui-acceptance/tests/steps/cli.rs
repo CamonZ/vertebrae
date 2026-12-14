@@ -109,12 +109,10 @@ async fn create_task_artifact_via_cli(world: &mut GuiWorld, filename: String, ki
             &format!("task {task_id} attachment list loaded"),
             r#"const panel = document.querySelector('[data-testid="task-detail-panel"]');
             const id = panel?.querySelector('[data-testid="task-detail-id"]');
-            const section = panel?.querySelector('[data-testid="attachments-section"]');
+            const shell = panel?.querySelector('[data-attachments]');
             return !!panel && panel.getClientRects().length > 0 &&
-                id?.getAttribute('data-full-id') === arguments[0] && !!section &&
-                !section.querySelector('[role="alert"]') &&
-                (section.textContent.includes('No attachments') ||
-                    !!section.querySelector('[data-testid^="task-artifact-"]'));"#,
+                id?.getAttribute('data-full-id') === arguments[0] &&
+                shell?.getAttribute('data-attachments') === 'loaded';"#,
             vec![task_id.clone().into()],
             std::time::Duration::from_secs(10),
         )

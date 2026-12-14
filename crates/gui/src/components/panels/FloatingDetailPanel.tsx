@@ -111,9 +111,6 @@ export function FloatingDetailPanel({
     chatLayout.isPresent &&
     !chatLayout.isMaximized &&
     availableAdjacentWidth >= minWidth;
-  const chatOffset = isChatAdjacent
-    ? `calc(${chatLayout.renderedWidth}px + var(--frame-inset))`
-    : "0px";
   const chatOffsetPx = isChatAdjacent
     ? chatLayout.renderedWidth + SIDE_PANEL_GAP_PX
     : 0;
@@ -122,9 +119,6 @@ export function FloatingDetailPanel({
     position === "left-of-task" &&
     taskDetailLayout.isPresent &&
     viewportWidth - chatOffsetPx - taskInset - SIDE_PANEL_INSET_PX * 2 >= minWidth;
-  const taskOffset = isTaskAdjacent
-    ? `calc(${chatOffset} + ${taskDetailLayout.renderedWidth}px + var(--frame-inset))`
-    : chatOffset;
   const taskOffsetPx = chatOffsetPx + (isTaskAdjacent ? taskInset : 0);
   const renderedWidth = Math.min(
     panelWidth,
@@ -211,7 +205,6 @@ export function FloatingDetailPanel({
       style={
         {
           width: `${panelWidth}px`,
-          "--detail-panel-chat-offset": taskOffset,
           "--detail-panel-right-offset": `${taskOffsetPx}px`,
         } as CSSProperties
       }

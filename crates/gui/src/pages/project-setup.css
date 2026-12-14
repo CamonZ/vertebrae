@@ -93,10 +93,8 @@
 
 .fr-eyebrow,
 .fr-step-count {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
   color: var(--fg-faint);
   white-space: nowrap;
 }
@@ -212,10 +210,8 @@
 
 .fr-pkind {
   display: block;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: 0.16em;
-  text-transform: uppercase;
   color: var(--fg-faint);
 }
 
@@ -252,10 +248,8 @@
 }
 
 .fr-c-head .key {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: 0.18em;
-  text-transform: uppercase;
   color: var(--accent);
 }
 
@@ -297,10 +291,8 @@
 }
 
 .fr-field > label {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
   color: var(--fg-faint);
 }
 
@@ -374,10 +366,8 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--s-3);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
   color: var(--fg-faint);
 }
 
@@ -446,10 +436,8 @@
 }
 
 .fr-lock {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
   color: var(--fg-faint);
 }
 
@@ -506,8 +494,6 @@
   border: 1px solid var(--line);
   border-radius: var(--r-full);
   font-size: var(--text-meta);
-  letter-spacing: 0.1em;
-  text-transform: uppercase;
 }
 
 .fr-tr .fstate.work {
@@ -547,10 +533,8 @@
 
 .fr-sum .l {
   margin-top: var(--s-1);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: 0.12em;
-  text-transform: uppercase;
   color: var(--fg-faint);
 }
 

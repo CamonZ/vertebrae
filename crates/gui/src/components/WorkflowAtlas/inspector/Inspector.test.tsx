@@ -612,7 +612,7 @@ describe("WorkflowInspector", () => {
         onClose={vi.fn()}
       />
     );
-    expect(screen.queryByText("default")).not.toBeInTheDocument();
+    expect(screen.queryByText("Default")).not.toBeInTheDocument();
 
     const defaultModel = buildAtlasModel({
       workflows: [
@@ -631,7 +631,7 @@ describe("WorkflowInspector", () => {
         onClose={vi.fn()}
       />
     );
-    expect(screen.getByText("default")).toBeInTheDocument();
+    expect(screen.getByText("Default")).toBeInTheDocument();
   });
 });
 

@@ -288,7 +288,7 @@
   padding: 2px;
   border: 1px solid var(--ctl-line);
   border-radius: var(--r-md);
-  background-color: color-mix(in oklch, var(--color-canvas) 60%, transparent);
+  background-color: color-mix(in oklch, var(--surface-chrome) 60%, transparent);
   box-shadow: inset 0 1px 2px var(--hearth-black-25);
 }
 .light .tasks-v2 .scope-primary,

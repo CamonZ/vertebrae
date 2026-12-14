@@ -737,8 +737,8 @@ describe("WorkflowAtlas", () => {
     expect(await screen.findByText(/Workflow details/)).toBeInTheDocument();
     const inspector = screen.getByTestId("global-entity-panel");
     expect(inspector).toHaveAttribute("data-chat-adjacent", "true");
-    expect(inspector.style.getPropertyValue("--detail-panel-chat-offset")).toBe(
-      "calc(432px + var(--frame-inset))"
+    expect(inspector.style.getPropertyValue("--detail-panel-right-offset")).toBe(
+      "438px"
     );
 
     fireEvent.click(

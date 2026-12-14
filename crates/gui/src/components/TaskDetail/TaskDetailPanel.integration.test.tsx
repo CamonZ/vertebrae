@@ -389,26 +389,25 @@ describe("TaskDetailPanel - Inline Editing Integration", () => {
   });
 
   describe("Panel layout preserves existing functionality", () => {
-    it("all sections are rendered in the correct order: spec, test criteria, children, deps, code, details", () => {
+    it("renders the populated sections in order and hides the empty ones", () => {
       render(<TaskDetailPanel taskId="task-123" onClose={vi.fn()} />);
 
       const allText = document.body.textContent ?? "";
       const specPos = allText.indexOf("Spec");
-      const criteriaPos = allText.indexOf("Test Criteria");
-      const childrenPos = allText.indexOf("Children");
-      const depsPos = allText.indexOf("Dependencies");
-      const codePos = allText.indexOf("Code");
+      const criteriaPos = allText.indexOf("Test criteria");
       const detailsPos = allText.lastIndexOf("Details");
 
       expect(specPos).toBeGreaterThanOrEqual(0);
       expect(specPos).toBeLessThan(criteriaPos);
-      expect(criteriaPos).toBeLessThan(childrenPos);
-      expect(childrenPos).toBeLessThan(depsPos);
-      expect(depsPos).toBeLessThan(codePos);
-      expect(codePos).toBeLessThan(detailsPos);
+      expect(criteriaPos).toBeLessThan(detailsPos);
+      expect(screen.queryByTestId("children-section")).not.toBeInTheDocument();
+      expect(
+        screen.queryByTestId("dependencies-section")
+      ).not.toBeInTheDocument();
+      expect(screen.queryByTestId("code-section")).not.toBeInTheDocument();
     });
 
-    it("sections include Children between Spec and Dependencies when task has children", () => {
+    it("sections include Children between Test criteria and Details when task has children", () => {
       seedTaskList([
         createMockTask({
           id: "child-integ-1",
@@ -422,12 +421,12 @@ describe("TaskDetailPanel - Inline Editing Integration", () => {
       render(<TaskDetailPanel taskId="task-123" onClose={vi.fn()} />);
 
       const allText = document.body.textContent ?? "";
-      const specPos = allText.indexOf("Spec");
+      const criteriaPos = allText.indexOf("Test criteria");
       const childrenPos = allText.indexOf("Children");
-      const depsPos = allText.indexOf("Dependencies");
+      const detailsPos = allText.lastIndexOf("Details");
 
-      expect(specPos).toBeLessThan(childrenPos);
-      expect(childrenPos).toBeLessThan(depsPos);
+      expect(criteriaPos).toBeLessThan(childrenPos);
+      expect(childrenPos).toBeLessThan(detailsPos);
     });
 
     it("title is editable via click", async () => {

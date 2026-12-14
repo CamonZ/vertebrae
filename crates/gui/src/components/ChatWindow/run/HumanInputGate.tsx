@@ -239,7 +239,7 @@ export function HumanInputGate({
       )}
       <dl className="mt-3 grid grid-cols-1 gap-2 text-meta sm:grid-cols-2">
         <div>
-          <dt className="font-mono uppercase tracking-wider text-[var(--color-fg-mute)]">
+          <dt className="text-[var(--color-fg-mute)]">
             Run
           </dt>
           <dd>
@@ -252,7 +252,7 @@ export function HumanInputGate({
           </dd>
         </div>
         <div>
-          <dt className="font-mono uppercase tracking-wider text-[var(--color-fg-mute)]">
+          <dt className="text-[var(--color-fg-mute)]">
             Execution
           </dt>
           <dd>

@@ -1,21 +1,6 @@
-import type { ReactNode } from "react";
 import type { Level } from "../../bindings";
 
-type TaskLevelLabelCase = "title" | "lower";
-
-interface TaskLevelLabelProps {
-  level: Level | null;
-  labelCase?: TaskLevelLabelCase;
-  className?: string;
-}
-
-function formatTaskLevel(
-  level: Level | null,
-  labelCase: TaskLevelLabelCase
-): string {
-  if (level == null) return "—";
-  if (labelCase === "lower") return level;
-
+export function taskLevelName(level: Level | null): string {
   switch (level) {
     case "epic":
       return "Epic";
@@ -23,8 +8,8 @@ function formatTaskLevel(
       return "Ticket";
     case "task":
       return "Task";
-    default:
-      return level ?? "—";
+    case null:
+      return "—";
   }
 }
 
@@ -39,19 +24,4 @@ export function levelTextColor(level: Level | null): string {
     default:
       return "text-fg-mute";
   }
-}
-
-export function TaskLevelLabel({
-  level,
-  labelCase = "title",
-  className,
-}: TaskLevelLabelProps): ReactNode {
-  const label = formatTaskLevel(level, labelCase);
-  const classes = [
-    "font-mono text-meta uppercase tracking-wider",
-    levelTextColor(level),
-    className,
-  ];
-
-  return <span className={classes.filter(Boolean).join(" ")}>{label}</span>;
 }

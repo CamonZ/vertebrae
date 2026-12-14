@@ -629,7 +629,7 @@ function StepInspectorContent({
 
   return (
     <div className={"wfd kindspine " + kindCls} data-no-pan>
-      <div className="wfd-hd">
+      <div className="wfd-hd pane-head">
         <div className="wfd-hd-top">
           <span className="wfd-eyebrow">
             <span className="dot" />

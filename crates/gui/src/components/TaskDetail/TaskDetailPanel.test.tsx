@@ -1,6 +1,15 @@
 import { testProjectScope } from "../../test/test-utils";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
-import { act, screen, fireEvent, waitFor, within } from "@testing-library/react";
+import {
+  act,
+  cleanup,
+  screen,
+  fireEvent,
+  waitFor,
+  within,
+} from "@testing-library/react";
+import * as hegel from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
 import {
   render,
   createMockTask,
@@ -242,6 +251,10 @@ function seedTaskLocation(task: Task) {
   ]);
 }
 
+function times<T>(count: number, make: (index: number) => T): T[] {
+  return Array.from({ length: count }, (_, index) => make(index));
+}
+
 function seedTaskList(tasks: Task[]) {
   queryClient.setQueryData(
     queryKeys.tasks.list(getSelectedProjectScope(), null),
@@ -422,7 +435,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
       );
 
       expect(screen.getByTestId("task-detail-level")).toHaveTextContent(
-        "ticket"
+        "Ticket"
       );
       const parentLink = screen.getByTestId("task-detail-parent-link");
       expect(parentLink).toHaveTextContent("Vertebrae Web App");
@@ -439,6 +452,23 @@ describe("TaskDetailPanel - Restructured Layout", () => {
         screen.queryByTestId("task-detail-parent-link")
       ).not.toBeInTheDocument();
     });
+
+    it.each([
+      ["critical", "↑ Critical"],
+      ["high", "↑ High"],
+      ["medium", null],
+      ["low", null],
+    ] as const)(
+      "marks %s priority in the crumb the way the task list does",
+      (priority, mark) => {
+        renderWithTaskOverrides({ priority });
+
+        const crumbMark = screen.queryByTestId("task-detail-priority");
+
+        if (mark) expect(crumbMark).toHaveTextContent(mark);
+        else expect(crumbMark).not.toBeInTheDocument();
+      }
+    );
   });
 
   describe("Close button", () => {
@@ -521,6 +551,48 @@ describe("TaskDetailPanel - Restructured Layout", () => {
   });
 
   describe("Attachments", () => {
+    it("reports a loaded empty attachment list while the section stays hidden", async () => {
+      let resolve: (value: unknown) => void = () => {};
+      mockTaskOverrides.listTaskArtifacts.mockReturnValue(
+        new Promise((done) => {
+          resolve = done;
+        })
+      );
+      const { container } = render(
+        <TaskDetailPanel taskId={mockTaskData.id} onClose={vi.fn()} />
+      );
+      const shell = () => container.ownerDocument.querySelector("[data-attachments]");
+
+      await waitFor(() =>
+        expect(shell()).toHaveAttribute("data-attachments", "loading")
+      );
+
+      act(() => {
+        resolve({ status: "ok", data: [] });
+      });
+
+      await waitFor(() =>
+        expect(shell()).toHaveAttribute("data-attachments", "loaded")
+      );
+      expect(screen.queryByTestId("attachments-section")).not.toBeInTheDocument();
+    });
+
+    it("reports an attachment load failure", async () => {
+      mockTaskOverrides.listTaskArtifacts.mockResolvedValue({
+        status: "error",
+        error: { message: "attachments unavailable" },
+      });
+      const { container } = render(
+        <TaskDetailPanel taskId={mockTaskData.id} onClose={vi.fn()} />
+      );
+
+      await waitFor(() =>
+        expect(
+          container.ownerDocument.querySelector("[data-attachments]")
+        ).toHaveAttribute("data-attachments", "error")
+      );
+    });
+
     it("keeps a ticket above chat while its attachment inspector has focus", async () => {
       const attachment = taskArtifact(1);
       mockTaskOverrides.listTaskArtifacts.mockResolvedValue({
@@ -615,7 +687,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
     it("is the first section after the title badges", () => {
       render(<TaskDetailPanel taskId={mockTaskData.id} onClose={vi.fn()} />);
 
-      expect(screen.getByText("Test Criteria")).toBeInTheDocument();
+      expect(screen.getByText("Test criteria")).toBeInTheDocument();
       const criteriaSection = screen.getByTestId("acceptance-criteria");
       expect(criteriaSection).toBeInTheDocument();
     });
@@ -652,23 +724,68 @@ describe("TaskDetailPanel - Restructured Layout", () => {
   });
 
   describe("Collapsible sections", () => {
-    it("orders sections: spec, criteria, children, dependencies, code, attachments, details", () => {
-      render(<TaskDetailPanel taskId={mockTaskData.id} onClose={vi.fn()} />);
+    it("renders exactly the populated sections, in canonical order, without zero counts", () => {
+      hegel.test((tc) => {
+        const criteriaCount = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
+        const childCount = tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
+        const dependencyCount = tc.draw(
+          gs.integers({ minValue: 0, maxValue: 2 })
+        );
+        const refCount = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
 
-      const order = [
-        "spec-section-wrapper",
-        "criteria-section",
-        "children-section",
-        "dependencies-section",
-        "code-section",
-        "attachments-section",
-        "details-section",
-      ].map((id) => screen.getByTestId(id));
-      order.slice(1).forEach((section, index) => {
-        expect(
-          order[index].compareDocumentPosition(section) &
-            Node.DOCUMENT_POSITION_FOLLOWING
-        ).toBeTruthy();
+        seedTaskList(
+          times(childCount, (index) =>
+            createMockTask({
+              id: `child-${String(index)}`,
+              parent_id: mockTaskData.id,
+            })
+          )
+        );
+        const { container } = renderWithTaskOverrides({
+          parent_id: null,
+          sections: times(criteriaCount, (index) => ({
+            type: "testing_criterion" as const,
+            content: `Criterion ${String(index)}`,
+            order: index,
+            done: null,
+            done_at: null,
+          })),
+          dependency_ids: times(dependencyCount, (index) => `dep-${String(index)}`),
+          refs: times(refCount, (index) => ({
+            path: `src/file-${String(index)}.ts`,
+            line_start: null,
+            line_end: null,
+            name: null,
+            description: null,
+          })),
+        });
+
+        const expected = [
+          ["spec-section-wrapper", true],
+          ["criteria-section", criteriaCount > 0],
+          ["children-section", childCount > 0],
+          ["dependencies-section", dependencyCount > 0],
+          ["code-section", refCount > 0],
+          ["details-section", true],
+        ]
+          .filter(([, populated]) => populated)
+          .map(([id]) => id);
+        const sections = Array.from(
+          container.querySelectorAll<HTMLElement>(
+            "section[data-testid$='-section'], section[data-testid='spec-section-wrapper']"
+          )
+        );
+        const headers = sections.map(
+          (section) => section.querySelector("button")?.textContent ?? ""
+        );
+
+        expect(sections.map((section) => section.dataset.testid)).toEqual(
+          expected
+        );
+        headers.forEach((header) => {
+          expect(header).not.toMatch(/0$/);
+        });
+        cleanup();
       });
     });
 
@@ -682,7 +799,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
     });
 
     it("renders Dependencies collapsible section", () => {
-      render(<TaskDetailPanel taskId={mockTaskData.id} onClose={vi.fn()} />);
+      renderWithTaskOverrides({ dependency_ids: ["dep-1"] });
 
       const depsToggle = screen.getByRole("button", {
         name: /toggle dependencies section/i,
@@ -1248,9 +1365,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
 
       renderWithTaskOverrides({ children: [childTask1] });
 
-      const childrenSection = screen.getByTestId("children-section");
-      expect(childrenSection).toHaveTextContent("0");
-      expect(childrenSection).toHaveTextContent("No child tasks");
+      expect(screen.queryByTestId("children-section")).not.toBeInTheDocument();
     });
 
     it("drops a dependent unlinked after the detail read listed it", () => {
@@ -1259,20 +1374,17 @@ describe("TaskDetailPanel - Restructured Layout", () => {
 
       renderWithTaskOverrides({ dependents: [formerDependent] });
 
-      const dependenciesSection = screen.getByTestId("dependencies-section");
-      expect(dependenciesSection).toHaveTextContent("No dependencies");
+      expect(
+        screen.queryByTestId("dependencies-section")
+      ).not.toBeInTheDocument();
     });
 
-    it("renders Children section with a 0 count badge when task has no children", () => {
+    it("hides the Children section when the task has no children", () => {
       seedTaskList([]);
 
       render(<TaskDetailPanel taskId={mockTaskData.id} onClose={vi.fn()} />);
 
-      const childrenSection = screen.getByTestId("children-section");
-      expect(childrenSection).toBeInTheDocument();
-      expect(childrenSection).toHaveTextContent("Children");
-      expect(childrenSection).toHaveTextContent("0");
-      expect(childrenSection).toHaveTextContent("No child tasks");
+      expect(screen.queryByTestId("children-section")).not.toBeInTheDocument();
     });
 
     it("renders Children toggle button for accessibility", () => {

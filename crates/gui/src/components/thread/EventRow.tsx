@@ -20,6 +20,7 @@ import { ToolActivityGroup } from "./toolActivity/ToolActivityGroup";
 import { useId, useState, type ReactNode } from "react";
 
 import { ClipboardIconButton } from "../shared/ClipboardIconButton";
+import { KIND_LABELS } from "../WorkflowAtlas/stepKinds";
 import { IdChip, RunChip } from "../shared/HearthPrimitives";
 import { Card } from "../molecules/Card";
 import { MarkdownContent, PlainTextContent } from "../shared/MarkdownContent";
@@ -386,7 +387,7 @@ export function StepDivider({
         <span className="evstep-tick" />
         <span className="evstep-arrow">→</span>
         <span className="evstep-name">{to}</span>
-        <span className="evstep-kind">{kind}</span>
+        <span className="evstep-kind">{KIND_LABELS[kind]}</span>
         {runtime ? <span className="evstep-rt">{runtime}</span> : null}
       </div>
     </div>
@@ -735,7 +736,7 @@ function ResultRow(
       <EventWhen at={props.at} rel={props.rel} id={props.id} />
       <div className="evbody">
         <div className="evresult">
-          <div className="evresult-hd">{props.label || "output"}</div>
+          <div className="evresult-hd">{props.label || "Output"}</div>
           {/* MarkdownContent renders markdown AND pretty-prints bare JSON, so
               the output is formatted whether it's prose or structured. */}
           <div className="evresult-bd">

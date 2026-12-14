@@ -204,10 +204,8 @@
   letter-spacing: 0.01em;
 }
 .evstep-kind {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: var(--tracking-eyebrow);
-  text-transform: uppercase;
   color: var(--step-llm-fg);
   margin-left: var(--s-1);
   padding: 1px var(--s-1h);
@@ -989,10 +987,8 @@
 }
 .evresult-hd {
   padding: var(--s-1h) var(--s-2h);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: var(--tracking-eyebrow);
-  text-transform: uppercase;
   color: var(--accent);
   border-bottom: 1px solid color-mix(in oklch, var(--accent) 18%, transparent);
 }
@@ -1073,10 +1069,8 @@
   color: var(--fg);
 }
 .th-kind {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: var(--tracking-eyebrow);
-  text-transform: uppercase;
   color: var(--kf, var(--step-llm-fg));
   margin-left: var(--s-1);
   padding: 1px var(--s-1h);
@@ -1150,10 +1144,8 @@
   display: flex;
   align-items: center;
   gap: var(--s-2);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: var(--tracking-eyebrow);
-  text-transform: uppercase;
   color: var(--fg-faint);
 }
 .turn-sep .lab::after {
@@ -1211,8 +1203,6 @@
 }
 .sth-kind {
   color: var(--kf, var(--step-llm-fg));
-  letter-spacing: var(--tracking-eyebrow);
-  text-transform: uppercase;
   font-size: var(--text-meta);
   flex-shrink: 0;
 }

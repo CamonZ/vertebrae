@@ -362,7 +362,7 @@ export function KindChip({
       data-kind={hearthKindValue}
       aria-label={`Step kind: ${display}`}
       className={classNames(
-        "c-kind-chip inline-flex h-6 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-line-strong)] bg-[var(--color-bg-2)] px-2 font-mono text-meta font-medium uppercase tracking-[0.12em]",
+        "c-kind-chip inline-flex h-6 items-center gap-1.5 rounded-[var(--radius-sm)] border border-[var(--color-line-strong)] bg-[var(--color-bg-2)] px-2 text-meta font-medium",
         `kind-${hearthKindValue}`,
         className
       )}
@@ -605,7 +605,7 @@ export function HeroStatus({
           />
         )}
         {label && typeof label !== "string" && (
-          <span className="state font-mono text-meta uppercase tracking-[0.12em] text-[var(--color-fg-soft)]">
+          <span className="state text-meta text-[var(--color-fg-soft)]">
             {label}
           </span>
         )}

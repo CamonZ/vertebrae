@@ -99,9 +99,9 @@ export function Header() {
       data-tauri-drag-region
       className={[
         "titlebar relative flex h-[38px] shrink-0 items-center gap-4",
-        "bg-[var(--color-canvas)] pr-4",
+        "bg-[var(--surface-chrome)] pr-4",
         IS_MACOS ? "pl-[78px]" : "pl-4",
-        "font-mono text-meta tracking-[0.04em] text-[var(--color-fg-mute)]",
+        "font-sans text-meta text-[var(--color-fg-mute)]",
       ].join(" ")}
     >
       <BrandMark />

@@ -2,7 +2,7 @@
    REACT FLOW OVERRIDES — Hearth theme
    ============================================================================= */
 .react-flow {
-  background-color: var(--color-bg) !important;
+  background-color: var(--surface-content) !important;
 }
 
 .react-flow__renderer,
@@ -12,7 +12,7 @@
 }
 
 .react-flow__background {
-  background-color: var(--color-bg) !important;
+  background-color: var(--surface-content) !important;
 }
 
 .react-flow__background pattern circle,

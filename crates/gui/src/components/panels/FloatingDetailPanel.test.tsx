@@ -30,7 +30,7 @@ describe("FloatingDetailPanel chat coordination", () => {
     usePanelLayoutStore.getState().reset();
   });
 
-  it("reserves the live normal chat width plus the shared panel gap", () => {
+  it("sits one frame gap beside the live normal chat width", () => {
     usePanelLayoutStore.getState().setChatLayout({
       isPresent: true,
       renderedWidth: 432,
@@ -41,8 +41,8 @@ describe("FloatingDetailPanel chat coordination", () => {
 
     const panel = screen.getByTestId("detail-panel");
     expect(panel).toHaveAttribute("data-chat-adjacent", "true");
-    expect(panel.style.getPropertyValue("--detail-panel-chat-offset")).toBe(
-      "calc(432px + var(--frame-inset))"
+    expect(panel.style.getPropertyValue("--detail-panel-right-offset")).toBe(
+      "438px"
     );
   });
 
@@ -57,7 +57,7 @@ describe("FloatingDetailPanel chat coordination", () => {
 
     const panel = screen.getByTestId("detail-panel");
     expect(panel).not.toHaveAttribute("data-chat-adjacent");
-    expect(panel.style.getPropertyValue("--detail-panel-chat-offset")).toBe(
+    expect(panel.style.getPropertyValue("--detail-panel-right-offset")).toBe(
       "0px"
     );
   });
@@ -74,7 +74,7 @@ describe("FloatingDetailPanel chat coordination", () => {
 
     const panel = screen.getByTestId("detail-panel");
     expect(panel).not.toHaveAttribute("data-chat-adjacent");
-    expect(panel.style.getPropertyValue("--detail-panel-chat-offset")).toBe(
+    expect(panel.style.getPropertyValue("--detail-panel-right-offset")).toBe(
       "0px"
     );
   });
@@ -94,7 +94,7 @@ describe("FloatingDetailPanel chat coordination", () => {
     fireEvent(window, new Event("resize"));
 
     expect(panel).not.toHaveAttribute("data-chat-adjacent");
-    expect(panel.style.getPropertyValue("--detail-panel-chat-offset")).toBe(
+    expect(panel.style.getPropertyValue("--detail-panel-right-offset")).toBe(
       "0px"
     );
   });

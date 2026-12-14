@@ -5,7 +5,7 @@ import type { useExpandedNodes } from "../../hooks/useExpandedNodes";
 import type { useSummaryExpanded } from "../../hooks/useSummaryExpanded";
 import { computeVisibleChildren } from "../../utils/computeVisibleChildren";
 import { formatRelative } from "../../utils/formatRelative";
-import { getPriorityIndicator } from "../../utils/taskPriority";
+import { attentionPriorityMark } from "../../utils/taskPriority";
 import { formatStepName } from "../../utils/formatStepName";
 import {
   deriveHearthStateBreakdown,
@@ -15,6 +15,7 @@ import {
 import { Glyph, IdChip, RunChip } from "../shared/HearthPrimitives";
 
 import { activeRunsFromTasks } from "../../hooks/useTaskRuns";
+import { useTaskLocation } from "../../hooks/useTaskLocation";
 
 interface TaskTreeNodeProps {
   node: TaskTreeNodeType;
@@ -32,15 +33,17 @@ interface TaskTreeNodeProps {
 /**
  * The row's status, one slot for every state the scope chips count: an active
  * run shows its Hearth run chip; otherwise a dependency-blocked task shows
- * "Blocked" and a completed task a quiet "Done". Idle, never-run tasks show
- * nothing. Terminal run history (stopped/failed) is not list state.
+ * "Blocked", a completed task a quiet "Done", and an idle task the workflow
+ * step it waits in. Terminal run history (stopped/failed) is not list state.
  */
 function RowStatus({
   task,
   runChip,
+  idleStep,
 }: {
   task: Task;
   runChip: ReturnType<typeof deriveRunStateChip>;
+  idleStep: string | null;
 }) {
   if (runChip) {
     return (
@@ -82,6 +85,13 @@ function RowStatus({
       </span>
     );
   }
+  if (idleStep) {
+    return (
+      <span className="t-status idle" data-testid="task-tree-node-idle-step">
+        {idleStep}
+      </span>
+    );
+  }
   return null;
 }
 
@@ -102,10 +112,7 @@ function ChildProgress({
   const { done, running, waiting } = breakdown;
   const pct = (value: number) => `${(value / total) * 100}%`;
   return (
-    <span
-      className="t-progress"
-      data-testid="task-tree-node-child-summary"
-    >
+    <span className="t-progress" data-testid="task-tree-node-child-summary">
       <span className="t-progress-bar" aria-hidden>
         <span className="seg done" style={{ width: pct(done) }} />
         <span className="seg running" style={{ width: pct(running) }} />
@@ -116,12 +123,14 @@ function ChildProgress({
       </span>
       {running > 0 && (
         <span className="t-progress-live running tabular-nums">
-          {" "}· {running} running
+          {" "}
+          · {running} running
         </span>
       )}
       {waiting > 0 && (
         <span className="t-progress-live waiting tabular-nums">
-          {" "}· {waiting} waiting
+          {" "}
+          · {waiting} waiting
         </span>
       )}
     </span>
@@ -173,7 +182,7 @@ export function SummaryRow({
         </svg>
       </span>
       <span className="sum-label">{count} completed</span>
-      <span className="sum-hint">{open ? "hide" : "show"}</span>
+      <span className="sum-hint">{open ? "Hide" : "Show"}</span>
     </div>
   );
 }
@@ -264,15 +273,7 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
     expandedNodes?.toggleNode(task.id);
   }, [expandedNodes, task.id]);
 
-  // Only priorities that ask for attention get a mark; medium/low stay quiet.
-  const urgent =
-    task.priority === "critical" || task.priority === "high";
-  const priority = urgent
-    ? {
-        ...getPriorityIndicator(task.priority)!,
-        short: task.priority === "critical" ? "Critical" : "High",
-      }
-    : null;
+  const priority = attentionPriorityMark(task.priority);
   // List tasks already carry run state. An unrelated task's run must not
   // invalidate this row through a newly allocated, list-wide map.
   const localRuns = useMemo(
@@ -294,6 +295,12 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
     runChip?.isActive && task.step_name
       ? formatStepName(task.step_name, "")
       : null;
+  const location = useTaskLocation(task);
+  const idleStep =
+    location.status === "assigned"
+      ? formatStepName(location.stepName, "")
+      : null;
+
   const breakdown = useMemo(
     () =>
       deriveHearthStateBreakdown(
@@ -342,69 +349,61 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
           {depth >= 2 ? <span className="g l2" /> : null}
         </div>
         <div className="t-body">
-          <div className="t-top">
-            <button
-              type="button"
-              onClick={(event) => {
-                event.stopPropagation();
-                handleToggleExpand();
-              }}
-              aria-label={isExpanded ? "Collapse" : "Expand"}
-              className="t-chev"
-              tabIndex={-1}
-            >
-              {chevron}
-            </button>
-            <span
-              className="t-glyph"
-              data-testid="task-tree-node-level-glyph"
-              data-level={task.level}
-              data-accent={
-                isSelected || isActiveRunStatus(activeRunStatus) || undefined
-              }
-            >
-              <Glyph
-                level={task.level}
-                accent={isSelected || isActiveRunStatus(activeRunStatus)}
-              />
-            </span>
-            <span
-              className={["t-title", task.completed_at ? "done" : ""]
-                .filter(Boolean)
-                .join(" ")}
-            >
-              {task.title}
-            </span>
-          </div>
-          <div className="t-meta">
-            <IdChip
-              id={task.id}
-              kind="task"
+          <button
+            type="button"
+            onClick={(event) => {
+              event.stopPropagation();
+              handleToggleExpand();
+            }}
+            aria-label={isExpanded ? "Collapse" : "Expand"}
+            className="t-chev"
+            tabIndex={-1}
+          >
+            {chevron}
+          </button>
+          <span
+            className="t-glyph"
+            data-testid="task-tree-node-level-glyph"
+            data-level={task.level}
+            data-accent={
+              isSelected || isActiveRunStatus(activeRunStatus) || undefined
+            }
+          >
+            <Glyph
               level={task.level}
-              className="t-id"
-              testId="task-tree-node-id"
+              accent={isSelected || isActiveRunStatus(activeRunStatus)}
             />
-            {showProgress && (
-              <ChildProgress
-                breakdown={breakdown}
-                total={node.children.length}
-                noun={childNoun(node)}
-              />
-            )}
-            {stepLabel && (
-              <span className="t-step" data-testid="task-tree-node-step">
-                {stepLabel}
-              </span>
-            )}
-          </div>
+          </span>
+          <IdChip
+            id={task.id}
+            kind="task"
+            level={task.level}
+            className="t-id"
+            testId="task-tree-node-id"
+          />
+          <span
+            className={["t-title", task.completed_at ? "done" : ""]
+              .filter(Boolean)
+              .join(" ")}
+          >
+            {task.title}
+          </span>
+          {showProgress && (
+            <ChildProgress
+              breakdown={breakdown}
+              total={node.children.length}
+              noun={childNoun(node)}
+            />
+          )}
+          {stepLabel && (
+            <span className="t-step" data-testid="task-tree-node-step">
+              {stepLabel}
+            </span>
+          )}
         </div>
         <span className="t-tags">
           {tags.slice(0, MAX_TAGS).map((tag) => (
-            <span
-              key={tag}
-              data-testid="task-tree-node-tag"
-              className="tag"
-            >
+            <span key={tag} data-testid="task-tree-node-tag" className="tag">
               {tag}
             </span>
           ))}
@@ -415,7 +414,7 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
           )}
         </span>
         <span className="t-status-col">
-          <RowStatus task={task} runChip={runChip} />
+          <RowStatus task={task} runChip={runChip} idleStep={idleStep} />
         </span>
         <span className="t-pri-col">
           {priority && (
@@ -426,7 +425,7 @@ export const TaskTreeNode = memo(function TaskTreeNodeRow({
               data-testid="task-tree-node-priority"
               data-priority={task.priority}
             >
-              {priority.glyph} {priority.short}
+              {priority.glyph} {priority.name}
             </span>
           )}
         </span>

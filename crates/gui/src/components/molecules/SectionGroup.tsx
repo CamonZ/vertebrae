@@ -5,7 +5,7 @@ interface SectionGroupProps {
   label: ReactNode;
   /** Optional leading icon rendered before the label. */
   icon?: ReactNode;
-  /** Item count shown as a badge in the header. Accepts a ratio like "5/13". */
+  /** Item count shown as a badge in the header when non-zero. Accepts a ratio like "5/13". */
   count?: number | string;
   /** Custom trailing badge (rendered instead of `count`). */
   badge?: ReactNode;
@@ -41,6 +41,7 @@ export function SectionGroup({
   const isControlled = controlled !== undefined;
   const [internal, setInternal] = useState(defaultOpen);
   const open = isControlled ? (controlled as boolean) : internal;
+  const showCount = count !== undefined && count !== 0 && count !== "";
 
   function toggle() {
     const next = !open;
@@ -79,9 +80,7 @@ export function SectionGroup({
         <span className="flex-1 truncate">{label}</span>
         {badge !== undefined
           ? badge
-          : count !== undefined && (
-              <Badge count={count} intent="neutral" bordered />
-            )}
+          : showCount && <Badge count={count} intent="neutral" bordered />}
       </button>
       <div
         className={[

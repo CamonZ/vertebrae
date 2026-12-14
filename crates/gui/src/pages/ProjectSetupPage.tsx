@@ -584,7 +584,7 @@ export function ProjectSetupPage() {
             <div className="text-content font-medium text-fg">
               {localProgress.message}
             </div>
-            <div className="mt-2 grid grid-cols-4 gap-1 text-meta uppercase tracking-[0.12em] text-fg-mute">
+            <div className="mt-2 grid grid-cols-4 gap-1 text-meta text-fg-mute">
               {(["pulling", "migrating", "health", "seeding"] as const).map(
                 (stage) => (
                   <span
@@ -593,7 +593,7 @@ export function ProjectSetupPage() {
                       stage === localProgress.stage ? "text-accent" : ""
                     }
                   >
-                    {stage}
+                    {stage.charAt(0).toUpperCase() + stage.slice(1)}
                   </span>
                 )
               )}

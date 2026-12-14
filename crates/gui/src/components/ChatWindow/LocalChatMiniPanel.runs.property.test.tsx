@@ -12,6 +12,7 @@ import {
 } from "../../query";
 import type { TaskRunHistoryData } from "../../query";
 import { getSelectedProjectScope } from "../../stores/projectSelection";
+import { runStatusLabel } from "../../utils/runState";
 import {
   createMockTask,
   createMockTaskRun,
@@ -200,7 +201,9 @@ test("generated lifecycle sequences keep the latest active run of every open ent
                 name: `${entity.task.title} conversations`,
               });
               expect(group).toContainElement(row!);
-              expect(within(row!).getByText(active.status)).toBeVisible();
+              expect(
+                within(row!).getByText(runStatusLabel(active.status))
+              ).toBeVisible();
               selections.push({
                 button: within(row!).getByRole("button", { name: /Load run/ }),
                 id: active.id,

@@ -78,3 +78,26 @@ test("allows scale utilities, colors, and SVG user units where documented", () =
     []
   );
 });
+
+test("rejects uppercase labels in CSS and class names", async () => {
+  const warnings = await stylelint.lint({
+    code: ".a { text-transform: uppercase; } .b { text-transform: none; }",
+    config: {
+      rules: {
+        "declaration-property-value-disallowed-list": [
+          { "text-transform": ["uppercase"] },
+        ],
+      },
+    },
+  });
+  assert.equal(warnings.results[0].warnings.length, 1);
+
+  const source = [
+    '<p className="font-mono uppercase tracking-wider" />',
+    '<p className="sm:uppercase" />',
+    '<p className="first-letter:uppercase" />',
+    '<p className="text-meta" />',
+  ].join("\n");
+  const lines = findFontSizeViolations(source, "src/x.tsx").map((v) => v.line);
+  assert.deepEqual(lines, [1, 2]);
+});
