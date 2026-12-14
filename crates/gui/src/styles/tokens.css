@@ -19,8 +19,6 @@
 
   /* Surfaces — neutral charcoal, five steps from near-black to raised. */
   --color-bg: #0a0a0a;
-  /* Canvas: the shell (titlebar + rail) the content sheet rests on. */
-  --color-canvas: #050505;
   --color-bg-1: #111111;
   --color-bg-2: #161616;
   --color-bg-3: #1f1f1f;
@@ -30,15 +28,12 @@
   --color-bg-hover: rgba(244, 241, 236, 0.04);
   /* Stronger hover for RAISED surfaces (cards, chips, composer controls,
      header icon buttons, tabs): ~8% fg tint. --color-bg-hover stays for list
-     rows on recessed/page surfaces. */
+     rows on chrome and content surfaces. */
   --color-bg-hover-raised: color-mix(in oklch, var(--color-fg) 8%, transparent);
 
-  /* Chat workspace pane hierarchy (sidebar < well < page): recessed = Projects
-     sidebar, well = Changes code panel, page = the chat column, one step up.
-     Gutters between them show the canvas. */
-  --surface-recessed: var(--color-bg);
-  --surface-well: var(--color-bg);
-  --surface-page: var(--color-bg-2);
+  --surface-chrome: var(--color-bg);
+  --surface-content: var(--color-bg-1);
+  --surface-raised: var(--color-bg-2);
   /* Lit 1px top edge on raised/floating surfaces (== .hc-launch edge). */
   --edge-lit: color-mix(in oklch, var(--color-fg) 16%, transparent);
   /* --shadow-1 as a drop-shadow() filter, for SVG shapes box-shadow can't lift. */
@@ -255,8 +250,6 @@
 @layer hearth.tokens {
   /* Fixed colors used by surface, shadow, and provider-mark rules. */
   :root {
-    --hearth-sheet-dark-backdrop: #0c0c0c;
-    --hearth-sheet-light-backdrop: #fbf8f1;
     --hearth-claude-mark: #dd7354;
     --hearth-codex-cloud: #4f73ff;
     --hearth-codex-cloud-shadow: #8aa7ff;
@@ -432,8 +425,9 @@
      LIGHT THEME — applied to <html> via the .light class (see hooks/useTheme.ts)
      ============================================================================= */
   .light {
-    --color-bg: #faf6ec; /* warm cream paper */
-    --color-canvas: #ebe4d2;
+    --color-bg: #fbf8f1; /* warm cream paper */
+    --surface-chrome: #ebe4d2;
+    --surface-content: var(--color-bg);
     --color-bg-1: #f2ede0;
     --color-bg-2: #e9e3d3;
     --color-bg-3: #dcd4c1;
@@ -526,11 +520,7 @@
     --color-bg-hover: rgba(26, 26, 32, 0.04);
     --color-bg-hover-raised: color-mix(in oklch, var(--color-fg) 9%, transparent);
 
-    /* Paper hierarchy: page is whiter than the cream canvas; sidebar and the
-       Changes well are recessed one step (bg-1). */
-    --surface-recessed: var(--color-bg-1);
-    --surface-well: var(--color-bg-1);
-    --surface-page: #fffdf8;
+    --surface-raised: #fffdf8;
     --edge-lit: rgba(255, 255, 255, 0.82);
     --drop-1: drop-shadow(
       0 1px 2px color-mix(in oklch, var(--shadow-ink) 22%, transparent)

@@ -1,22 +1,6 @@
-/* ── Split layouts (nav column + content) ───────────────────────────────────
-   Settings-style pages: the nav column is recessed into the sheet (darker,
-   with an inner shadow along its edge) and the selected item is a raised
-   tab, so the content pane reads as the surface in front. */
 .split-nav {
   position: relative;
-  background-color: color-mix(
-    in oklch,
-    var(--color-canvas) 80%,
-    var(--color-bg)
-  );
-  box-shadow:
-    inset -1px 0 0 color-mix(in oklch, var(--fg) 7%, transparent),
-    inset -26px 0 30px -24px var(--hearth-black-75);
-}
-.light .split-nav {
-  box-shadow:
-    inset -1px 0 0 color-mix(in oklch, var(--fg) 9%, transparent),
-    inset -26px 0 30px -24px var(--hearth-warm-ink-28);
+  border-right: 1px solid var(--line);
 }
 .split-nav nav {
   display: flex;
@@ -51,7 +35,7 @@
   color: var(--fg);
 }
 .split-nav-item[aria-current="page"] {
-  background-color: var(--color-bg);
+  background-color: var(--surface-raised);
   color: var(--fg);
   box-shadow:
     0 1px 0 color-mix(in oklch, var(--fg) 7%, transparent) inset,

@@ -116,6 +116,7 @@
 }
 
 .hc-panel {
+  --hc-tabs-height: 34px;
   position: fixed;
   top: var(--titlebar-height);
   bottom: var(--frame-inset);
@@ -126,7 +127,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: var(--surface-page);
+  background: var(--surface-content);
   border-radius: var(--r-lg);
   /* Drill open through the fixed right edge. */
   animation: panel-drill-right var(--t-slow) var(--ease);
@@ -204,7 +205,7 @@
   align-items: center;
   gap: var(--s-1);
   flex-shrink: 0;
-  height: 34px;
+  height: var(--hc-tabs-height);
   padding: 0 var(--s-2);
   background: color-mix(in oklch, var(--bg-1) 40%, transparent);
   font-family: var(--font-sans);
@@ -1050,7 +1051,7 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: color-mix(in oklch, var(--bg-2) 34%, transparent);
+  border-right: 1px solid var(--line);
 }
 /* Both history panes own a bounded scroll region; search stays above sessions. */
 .hc-panel .hc-mini-history-projects,
@@ -1558,10 +1559,8 @@
   outline-offset: 1px;
 }
 .hc-panel .hc-mini-history-run-status {
-  font-family: var(--font-mono);
+  font-family: var(--font-sans);
   font-size: var(--text-meta);
-  text-transform: uppercase;
-  letter-spacing: 0.04em;
   color: var(--fg-faint);
 }
 .hc-panel .hc-mini-history-run-status[data-status="executing"],
@@ -1672,10 +1671,8 @@
 }
 .hc-panel .hc-shortcuts-eyebrow {
   margin: 0 0 3px;
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  letter-spacing: var(--tracking-eyebrow);
-  text-transform: uppercase;
   color: var(--accent);
 }
 .hc-panel .hc-shortcuts h2 {
@@ -1697,11 +1694,9 @@
 }
 .hc-panel .hc-shortcuts-section h3 {
   margin: 0 0 var(--s-2);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
   font-weight: 600;
-  letter-spacing: var(--tracking-wider);
-  text-transform: uppercase;
   color: var(--fg-faint);
 }
 .hc-panel .hc-shortcuts-section dl {
@@ -1750,22 +1745,33 @@
   color: var(--fg-mute);
 }
 
-/* Maximized chat workspace: three tonal panes on the canvas, separated by 8px
-   gutters instead of hairlines. Projects sidebar = recessed (no shadow, no
-   border); chat column = the page, raised one step (shadow-1 + lit edge);
-   Changes = a rounded code well inside it. */
-.hc-panel[data-maximized],
-.light .hc-panel[data-maximized] {
-  background: var(--color-canvas);
+.hc-panel[data-maximized] {
+  border: 0;
+  border-radius: 0;
+  background: var(--surface-chrome);
 }
-.hc-panel[data-maximized] .hc-panel-main {
-  gap: var(--s-2);
-  padding: var(--s-2);
+.hc-panel[data-maximized] .hc-workspace {
+  overflow: hidden;
+  border: 1px solid var(--line);
+  border-radius: var(--r-lg);
+  background: var(--surface-content);
+}
+.hc-panel[data-maximized] .hc-head {
+  min-height: calc(var(--pane-head-height) - var(--hc-tabs-height));
+}
+.hc-panel[data-maximized] .hc-mini-history,
+.hc-panel[data-maximized] .hc-mini-history-projects,
+.hc-panel[data-maximized] .hc-mini-history-head,
+.hc-panel[data-maximized] .hc-mini-history-completed-toggle {
+  border-color: transparent;
+}
+.hc-panel[data-maximized] .hc-mini-history-projects .hc-mini-history-head {
+  min-height: var(--hc-tabs-height);
+  justify-content: center;
+  padding-block: 0;
 }
 .hc-panel[data-maximized] .hc-mini-history {
-  --history-hidden: calc(-1 * (var(--panel-width) * 1px + var(--s-2)));
-  border-radius: var(--r-lg);
-  background: var(--surface-recessed);
+  --history-hidden: calc(-1 * var(--panel-width) * 1px);
 }
 .hc-panel[data-maximized] .hc-mini-history[data-motion] {
   transition:
@@ -1785,37 +1791,6 @@
 }
 .hc-panel .hc-mini-history[data-motion] ~ .hc-history-resize-handle {
   visibility: hidden;
-}
-/* The resize handle keeps its hit area, now centred in the 8px gutter. */
-.hc-panel[data-maximized] .hc-history-resize-handle {
-  transform: translateX(calc(var(--s-2) + 4px));
-}
-.hc-panel[data-maximized] .hc-workspace {
-  overflow: hidden;
-  border-radius: var(--r-lg);
-  background: var(--surface-page);
-  box-shadow:
-    var(--shadow-1),
-    inset 0 1px 0 var(--edge-lit);
-}
-.hc-panel[data-maximized] .chat-with-changes {
-  --side-handle-width: var(--s-2);
-}
-.hc-panel[data-maximized] .changes-side-panel {
-  --side-panel-gutter: var(--s-2);
-  margin-bottom: var(--s-2);
-  border-radius: var(--r-lg);
-  background: var(--surface-well);
-}
-.hc-panel[data-maximized] .changes-resize-handle {
-  flex-basis: var(--s-2);
-  background: none;
-}
-.hc-panel[data-maximized] .changes-resize-handle:hover,
-.hc-panel[data-maximized] .changes-resize-handle:active,
-.hc-panel[data-maximized] .changes-resize-handle:focus-visible {
-  background: linear-gradient(var(--changes-divider), var(--changes-divider))
-    center / 2px 32px no-repeat;
 }
 .light .hc-launch {
   background: color-mix(in oklch, var(--bg-2) 34%, transparent);

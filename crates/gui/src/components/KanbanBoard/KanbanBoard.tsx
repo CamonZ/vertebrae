@@ -200,7 +200,7 @@ export function KanbanBoard({ factoryName }: KanbanBoardProps) {
     <div className="flex min-h-0 flex-1" data-testid="kanban-board">
       <div className="flex min-w-0 flex-1 flex-col">
         {/* Filters bar. The factory scope comes from the Atlas header. */}
-        <div className="relative flex h-12 items-center gap-4 border-b border-border bg-bg px-6">
+        <div className="relative flex h-12 items-center gap-4 border-b border-border bg-[var(--surface-content)] px-6">
           <div className="relative flex flex-1 items-center gap-3">
             {/* Finding a task goes through the ⌘K palette. */}
             <PaletteSearchButton
@@ -261,7 +261,7 @@ export function KanbanBoard({ factoryName }: KanbanBoardProps) {
         </div>
 
         {/* Board content */}
-        <div className="flex-1 overflow-x-auto overflow-y-hidden bg-bg p-4">
+        <div className="flex-1 overflow-x-auto overflow-y-hidden bg-[var(--surface-content)] p-4">
           {isLoading ? (
             <div className="flex h-full items-center justify-center">
               <div className="text-center">

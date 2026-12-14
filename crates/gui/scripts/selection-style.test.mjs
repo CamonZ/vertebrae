@@ -12,6 +12,7 @@ const chrome = readStylesheet("components/floating-panel-chrome.css");
 const panels = readStylesheet("components/entity-panels.css");
 const tasks = readStylesheet("pages/tasks.css");
 const workflowStylesheet = readStylesheet("components/WorkflowAtlas/WorkflowAtlas.css");
+const shell = readStylesheet("components/app-shell.css");
 
 function ruleFor(stylesheet, selector) {
   const escapedSelector = selector.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
@@ -43,24 +44,24 @@ test("light selection uses the accent text-selection tint with readable foregrou
   assert.match(lightSelection, /color:\s*var\(--color-fg\);/);
 });
 
-test("side panels sit on an opaque page surface without frosting", () => {
+test("side panels sit on the opaque content surface without frosting", () => {
   for (const [stylesheet, selector] of [
     [chat, ".hc-panel"],
     [panels, ".detail.detail-float"],
   ]) {
     const rule = ruleFor(stylesheet, selector);
 
-    assert.match(rule, /background:\s*var\(--surface-page\);/);
+    assert.match(rule, /background:\s*var\(--surface-content\);/);
     assert.doesNotMatch(rule, /backdrop-filter/);
   }
 
   assert.doesNotMatch(chat, /\.light \.hc-panel\s*\{[^}]*backdrop-filter/);
 });
 
-test("chat and entity side panels share the neutral gray shell border", () => {
+test("chat and entity side panels meet the page at a content line", () => {
   assert.match(
     chrome,
-    /\.hc-panel,\s*\.detail\.detail-float\s*\{[^}]*--panel-border-opacity: 12%;[^}]*border: 1px solid var\(--panel-border\);/
+    /\.hc-panel,\s*\.detail\.detail-float\s*\{[^}]*--panel-border-opacity: 12%;[^}]*border: 1px solid var\(--line\);/
   );
   assert.match(
     chrome,
@@ -73,10 +74,7 @@ test("entity detail chrome uses the neutral panel border", () => {
     panels,
     /\.detail\.detail-float \.detail-resize-handle:hover::after,[\s\S]*?background:\s*var\(--fg-mute\);/
   );
-  assert.match(
-    tasks,
-    /\.tasks-v2-detail-shell \.t-detail-head::after\s*\{[\s\S]*?background:\s*linear-gradient\(90deg, var\(--panel-border\),/
-  );
+  assert.doesNotMatch(tasks, /\.t-detail-head::after/);
   for (const selector of [
     "\\.wfd-badge",
     "\\.wfd-status\\.live",
@@ -101,4 +99,27 @@ test("task row focus does not add an accent border", () => {
     tasks,
     /\.tasks-v2 \.t-row:focus-visible\s*\{[\s\S]*?box-shadow:\s*[^;}]*var\(--accent\)/
   );
+});
+
+test("expanded chat and side-panel heads share one header height", () => {
+  assert.match(ruleFor(shell, ".pane-head"), /min-height:\s*var\(--pane-head-height\);/);
+  assert.match(
+    ruleFor(chat, ".hc-panel[data-maximized] .hc-head"),
+    /min-height:\s*calc\(var\(--pane-head-height\) - var\(--hc-tabs-height\)\);/
+  );
+  assert.match(ruleFor(workflowStylesheet, ".wfd-hd"), /border-bottom:\s*1px solid var\(--line\);/);
+});
+
+test("expanded chat is a content sheet beside a chrome conversation list", () => {
+  assert.match(
+    ruleFor(chat, ".hc-panel[data-maximized]"),
+    /border:\s*0;[\s\S]*background:\s*var\(--surface-chrome\);/
+  );
+  assert.match(
+    ruleFor(chat, ".hc-panel[data-maximized] .hc-workspace"),
+    /border:\s*1px solid var\(--line\);[\s\S]*border-radius:\s*var\(--r-lg\);[\s\S]*background:\s*var\(--surface-content\);/
+  );
+  assert.doesNotMatch(chat, /data-beside-panel/);
+  assert.doesNotMatch(chrome, /data-beside-pane/);
+  assert.match(ruleFor(panels, ".detail.detail-float"), /border-radius:\s*var\(--r-lg\);/);
 });

@@ -2,6 +2,7 @@ import { create } from "zustand";
 
 /** Mirrors `--frame-inset`, the window frame inset shared by the page and side panels. */
 export const SIDE_PANEL_INSET_PX = 6;
+/** Mirrors `--frame-inset`; the chrome strip that separates adjacent sheets. */
 export const SIDE_PANEL_GAP_PX = 6;
 export const CHAT_PANEL_ID = "chat";
 

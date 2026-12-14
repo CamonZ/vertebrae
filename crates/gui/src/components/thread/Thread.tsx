@@ -26,6 +26,7 @@ import { groupToolMessages } from "./toolActivity/grouping";
 import { Fragment, useState, type ReactNode } from "react";
 
 import { IdChip } from "../shared/HearthPrimitives";
+import { KIND_LABELS } from "../WorkflowAtlas/stepKinds";
 
 import { EventRow, ToolChanges } from "./EventRow";
 import type {
@@ -125,7 +126,7 @@ function Turn(props: TurnProps): ReactNode {
       {showSep ? (
         <div className={"turn-sep " + mode}>
           {mode === "timed" ? <div /> : null}
-          <div className="lab">turn {tindex + 1}</div>
+          <div className="lab">Turn {tindex + 1}</div>
         </div>
       ) : null}
       {groups.map((m, i: number) => {
@@ -272,7 +273,7 @@ export function Thread(props: ThreadProps): ReactNode {
           >
             <span className="sth-spawn">⤷</span>
             <StatusMark status={sum.status} />
-            <span className="sth-kind">{thread.spawnLabel || "subagent"}</span>
+            <span className="sth-kind">{thread.spawnLabel || "Subagent"}</span>
             <span className="sth-name">{thread.label}</span>
             <span className="sth-meta">
               {sum.turns != null ? sum.turns + " turns" : null}
@@ -322,7 +323,7 @@ export function Thread(props: ThreadProps): ReactNode {
             <span className="th-tick" />
             <span className="th-arrow">→</span>
             <span className="th-name">{stepName}</span>
-            <span className="th-kind">{kind}</span>
+            <span className="th-kind">{KIND_LABELS[kind]}</span>
             {sum.turns != null ? (
               <span className="th-sum">
                 {sum.turns} turns · {sum.tools} tools

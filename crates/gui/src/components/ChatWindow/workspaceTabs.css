@@ -508,8 +508,6 @@ button:has(> .selection-chip-label) {
   margin: 0 0 6px;
   color: var(--color-fg-mute);
   font: 600 var(--text-meta)/1.4 var(--font-sans);
-  letter-spacing: 0.04em;
-  text-transform: uppercase;
 }
 .side-discussion .selection-mini-thread {
   margin: 0;

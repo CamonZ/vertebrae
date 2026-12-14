@@ -131,8 +131,13 @@ token on every surface.
   numeric sizes because the diagram's zoom scales it: the statechart viewer
   (`Artifacts/StatechartViewer.tsx`) and machine-diagram parts
   (`MachineDiagram/SvgText.tsx`, `MIN_TEXT_SIZE`).
-- **Mono is for data, not labels.** Speaker labels, section headings and menu
-  items are sans; do not set them in caps-mono.
+- **Mono is for data, not labels.** Speaker labels, section headings, table
+  headers, breadcrumbs, step types, workflow state and menu items are
+  sentence-case sans. Mono is reserved for IDs, timestamps, counts and paths.
+- **No uppercase labels.** Write labels in sentence case in the source. Stylelint
+  rejects `text-transform: uppercase` and `check-font-size-classes.mjs` rejects
+  `uppercase` classes; `first-letter:uppercase` stays allowed for sentence-casing
+  dynamic values.
 - **Serif is never chrome.** Pane titles, panel/modal titles and breadcrumbs
   are sans.
 
@@ -155,24 +160,25 @@ Hierarchy is composed from:
   lift use `--drop-1`, the same shadow as a `drop-shadow()` filter.
 - The selected-row accent bar (see Selection below).
 
-### Surface roles
+### Surface tiers
 
-Panes in the maximized chat workspace use role tokens rather than raw
-backgrounds, so each theme can order them on its own:
+The window has two depth levels plus overlays. Use the tier tokens rather than
+raw backgrounds:
 
-| Role | Use | Dark | Light |
+| Tier | Use | Dark | Light |
 | --- | --- | --- | --- |
-| `--surface-recessed` | Projects/history sidebar | `bg` | `bg-1` |
-| `--surface-well` | Changes code panel | `bg` | `bg-1` |
-| `--surface-page` | The chat column, one step up | `bg-2` | paper white |
+| `--surface-chrome` | Title bar, icon rail and sidebar | `bg` | warm sand |
+| `--surface-content` | The content sheet and every pane inside it (lists, detail, chat, Atlas) | `bg-1` | `bg` (paper) |
+| `--surface-raised` | Cards, selected nav items, menus, popovers and the composer | `bg-2` | paper white |
 
-The panes sit on `--color-canvas`, separated by 8px gutters instead of
-hairlines. The sidebar has no border or shadow; the chat column is raised one
-step (`--shadow-1` plus `--edge-lit`); Changes is a rounded well inside it.
+The content sheet is lifted above the chrome by tone and a 1px `--line` edge.
+Panes inside it share `--surface-content` and are split by 1px lines, never by
+a different tint, a gap or a shadow. `bg-2`/`bg-3` are for raised elements
+only.
 
 ### Hover and selection
 
-- `--color-bg-hover` is the hover for list rows on recessed or page surfaces.
+- `--color-bg-hover` is the hover for list rows on chrome or content surfaces.
   It is a plain `rgba`, because `color-mix` hover backgrounds flash in
   WKWebView.
 - `--color-bg-hover-raised` is the stronger hover (about 8% fg) for raised

@@ -206,7 +206,7 @@ describe("LocalChatMiniPanel run rows", () => {
 
     expect(screen.queryByTestId("local-chat-history-empty")).toBeNull();
     const region = screen.getByTestId("local-chat-history-scroll-region");
-    expect(within(region).getByText("waiting")).toBeInTheDocument();
+    expect(within(region).getByText("Waiting")).toBeInTheDocument();
   });
 
   it("requests the displayed project’s runs only when a run handler is present", () => {

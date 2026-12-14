@@ -42,7 +42,7 @@ import {
   isActiveRunStatus,
 } from "../../utils/runState";
 import { formatStepName } from "../../utils/formatStepName";
-import { getPriorityIndicator } from "../../utils/taskPriority";
+import { attentionPriorityMark } from "../../utils/taskPriority";
 import { resolveHumanInputGate } from "../../utils/humanInputGate";
 import { HumanInputGate } from "../ChatWindow/run/HumanInputGate";
 import { IdentityBadge } from "../shared/EntityId";
@@ -66,10 +66,8 @@ import {
 } from "../../utils/taskLocation";
 import { upsertTaskRunInQueryCache } from "../../query";
 import { NumberInput } from "../atoms/NumberInput";
+import { taskLevelName } from "../shared/TaskLevelLabel";
 
-/** Canonical uppercase mono eyebrow used for every collapsible section header.
- * Muted (not accent), matching the reference `.acc-hd .name` (var(--fg-mute)) —
- * the same tone as the in-section subtitles' parent step. */
 function SectionLabel({ children }: { children: string }) {
   return (
     <Text variant="eyebrow" color="tertiary">
@@ -206,6 +204,11 @@ export function TaskDetailPanel({
     isLoading: artifactsLoading,
     error: artifactsError,
   } = useTaskArtifacts(taskId, target);
+  const attachmentsState = artifactsError
+    ? "error"
+    : artifactsLoading
+      ? "loading"
+      : "loaded";
   const hasOpenAttachment =
     !closing &&
     !artifactsError &&
@@ -367,6 +370,11 @@ export function TaskDetailPanel({
       (taskData?.sections ?? []).filter((s) => s.type === "testing_criterion"),
     [taskData?.sections]
   );
+  const codeRefs = taskData?.refs ?? [];
+  const dependencyCount =
+    (taskData?.dependency_ids?.length ?? 0) +
+    dependentIds.length +
+    (taskData?.parent_id ? 1 : 0);
 
   const humanInputGate = useMemo(() => {
     if (!activeRun) return null;
@@ -595,9 +603,7 @@ export function TaskDetailPanel({
     return null;
   }
 
-  const priorityIndicator = taskData
-    ? getPriorityIndicator(taskData.priority)
-    : null;
+  const priorityMark = attentionPriorityMark(taskData?.priority);
   const runControlsState = deriveRunControlsState(
     taskData?.run_controls ?? null,
     { hasWorkflow: Boolean(taskLocation.workflowId), activeRun }
@@ -771,32 +777,29 @@ export function TaskDetailPanel({
         level={taskData.level}
         testId="task-detail-id"
       />
-      {/* Crumb line, per docs/design tasks-v2 detail header (`.dh-crumb`):
-          "<id> · <level> · under <parent>". The run/step status lives in the
-          hero below, so it isn't repeated here. */}
       <span
         aria-hidden
-        className="font-mono text-meta text-[var(--color-fg-faint)]"
+        className="text-meta text-[var(--color-fg-faint)]"
       >
         ·
       </span>
       <span
         data-testid="task-detail-level"
-        className="font-mono text-meta text-[var(--color-fg-faint)]"
+        className="text-meta text-[var(--color-fg-faint)]"
       >
-        {taskData.level}
+        {taskLevelName(taskData.level)}
       </span>
       {crossProjectLabel && (
         <>
           <span
             aria-hidden
-            className="font-mono text-meta text-[var(--color-fg-faint)]"
+            className="text-meta text-[var(--color-fg-faint)]"
           >
             ·
           </span>
           <span
             data-testid="cross-project-indicator"
-            className="font-mono text-meta text-[var(--color-accent)]"
+            className="text-meta text-[var(--color-accent)]"
           >
             {crossProjectLabel}
           </span>
@@ -806,11 +809,11 @@ export function TaskDetailPanel({
         <>
           <span
             aria-hidden
-            className="font-mono text-meta text-[var(--color-fg-faint)]"
+            className="text-meta text-[var(--color-fg-faint)]"
           >
             ·
           </span>
-          <span className="font-mono text-meta text-[var(--color-fg-faint)]">
+          <span className="text-meta text-[var(--color-fg-faint)]">
             under{" "}
             <button
               type="button"
@@ -818,32 +821,41 @@ export function TaskDetailPanel({
               onClick={() =>
                 taskData.parent_id && onTaskSelect?.(taskData.parent_id)
               }
-              className="cursor-pointer font-serif text-secondary italic text-[var(--color-fg-mute)] transition-colors hover:text-[var(--color-fg)]"
+              className="cursor-pointer text-meta text-[var(--color-fg-mute)] transition-colors hover:text-[var(--color-fg)]"
             >
               {parentTitle}
             </button>
           </span>
         </>
       )}
-      {priorityIndicator && (
-        <span
-          className={`font-mono text-secondary font-bold ${priorityIndicator.color}`}
-          aria-label={priorityIndicator.label}
-        >
-          {priorityIndicator.glyph}
-        </span>
+      {priorityMark && (
+        <>
+          <span
+            aria-hidden
+            className="text-meta text-[var(--color-fg-faint)]"
+          >
+            ·
+          </span>
+          <span
+            data-testid="task-detail-priority"
+            className={`text-meta ${priorityMark.color}`}
+            aria-label={priorityMark.label}
+          >
+            {priorityMark.glyph} {priorityMark.name}
+          </span>
+        </>
       )}
       {taskLocation.status !== "unassigned" && (
         <>
           <span
             aria-hidden
-            className="font-mono text-meta text-[var(--color-fg-faint)]"
+            className="text-meta text-[var(--color-fg-faint)]"
           >
             ·
           </span>
           <span
             data-testid="task-detail-location"
-            className="font-mono text-meta text-[var(--color-fg-mute)]"
+            className="text-meta text-[var(--color-fg-mute)]"
           >
             {(() => {
               const workflow = taskLocationWorkflowLabel(taskLocation);
@@ -851,7 +863,6 @@ export function TaskDetailPanel({
                 taskLocationStepLabel(taskLocation),
                 "Unavailable"
               );
-              // "Backlog › Backlog" reads as a glitch: show a repeat once.
               return locationCrumb(workflow, step);
             })()}
           </span>
@@ -869,18 +880,13 @@ export function TaskDetailPanel({
   ) : null;
 
   const content = (
-    <div className="tasks-v2-detail-shell">
-      {/* Header block: title + crumb + hero status read as one accent-tinted
-          band with a gradient accent line at the bottom, per docs/design
-          tasks-v2.html `.t-detail-head` (the hero lives inside the head). */}
-      <div className="t-detail-head">
-        <PanelHeader
-          title={headerTitle}
-          metadata={headerMetadata}
-          controls={headerControls}
-          className="t-detail-head-bar"
-        />
-      </div>
+    <div className="tasks-v2-detail-shell" data-attachments={attachmentsState}>
+      <PanelHeader
+        title={headerTitle}
+        metadata={headerMetadata}
+        controls={headerControls}
+        className="t-detail-head"
+      />
 
       {deleteConfirmation}
 
@@ -969,39 +975,37 @@ export function TaskDetailPanel({
             />
           </SectionGroup>
 
-          <SectionGroup
-            className="accordion"
-            label={<SectionLabel>Test Criteria</SectionLabel>}
-            defaultOpen={acceptanceCriteria.length > 0}
-            testId="criteria-section"
-            ariaLabel="Toggle Test Criteria section"
-            count={acceptanceCriteria.length}
-          >
-            <AcceptanceCriteria
-              scope={owner}
-              criteria={acceptanceCriteria}
-              taskId={taskData.id}
-            />
-          </SectionGroup>
+          {acceptanceCriteria.length > 0 && (
+            <SectionGroup
+              className="accordion"
+              label={<SectionLabel>Test criteria</SectionLabel>}
+              defaultOpen
+              testId="criteria-section"
+              ariaLabel="Toggle Test Criteria section"
+              count={acceptanceCriteria.length}
+            >
+              <AcceptanceCriteria
+                scope={owner}
+                criteria={acceptanceCriteria}
+                taskId={taskData.id}
+              />
+            </SectionGroup>
+          )}
 
-          <SectionGroup
-            className="accordion"
-            label={<SectionLabel>Children</SectionLabel>}
-            defaultOpen={children.length > 0}
-            testId="children-section"
-            ariaLabel="Toggle Children section"
-            count={children.length}
-          >
-            {hasChildBreakdown && (
-              <div className="pt-2" data-testid="task-detail-child-breakdown">
-                <StateBreakdown {...childBreakdown} />
-              </div>
-            )}
-            {children.length === 0 ? (
-              <p className="py-2 text-secondary italic text-[var(--color-fg-mute)]">
-                No child tasks
-              </p>
-            ) : (
+          {children.length > 0 && (
+            <SectionGroup
+              className="accordion"
+              label={<SectionLabel>Children</SectionLabel>}
+              defaultOpen
+              testId="children-section"
+              ariaLabel="Toggle Children section"
+              count={children.length}
+            >
+              {hasChildBreakdown && (
+                <div className="pt-2" data-testid="task-detail-child-breakdown">
+                  <StateBreakdown {...childBreakdown} />
+                </div>
+              )}
               <div className="space-y-1 py-2">
                 {children.map((child) => (
                   <button
@@ -1027,83 +1031,80 @@ export function TaskDetailPanel({
                   </button>
                 ))}
               </div>
-            )}
-          </SectionGroup>
+            </SectionGroup>
+          )}
 
-          <SectionGroup
-            className="accordion"
-            label={<SectionLabel>Dependencies</SectionLabel>}
-            testId="dependencies-section"
-            ariaLabel="Toggle Dependencies section"
-            count={
-              (taskData.dependency_ids?.length ?? 0) +
-              dependentIds.length +
-              (taskData.parent_id ? 1 : 0)
-            }
-          >
-            <DependenciesSummary
-              parentId={taskData.parent_id ?? null}
-              dependsOnIds={taskData.dependency_ids ?? []}
-              dependentIds={dependentIds}
-              onTaskSelect={onTaskSelect}
-              getTaskLevel={getTaskLevel}
-            />
-          </SectionGroup>
+          {dependencyCount > 0 && (
+            <SectionGroup
+              className="accordion"
+              label={<SectionLabel>Dependencies</SectionLabel>}
+              testId="dependencies-section"
+              ariaLabel="Toggle Dependencies section"
+              count={dependencyCount}
+            >
+              <DependenciesSummary
+                parentId={taskData.parent_id ?? null}
+                dependsOnIds={taskData.dependency_ids ?? []}
+                dependentIds={dependentIds}
+                onTaskSelect={onTaskSelect}
+                getTaskLevel={getTaskLevel}
+              />
+            </SectionGroup>
+          )}
 
-          <SectionGroup
-            className="accordion"
-            label={<SectionLabel>Code</SectionLabel>}
-            testId="code-section"
-            ariaLabel="Toggle Code section"
-            count={taskData.refs?.length ?? 0}
-          >
-            <CodeRefsSummary
-              codeRefs={taskData.refs ?? []}
-              projectRoot={taskData.worktree ?? null}
-            />
-          </SectionGroup>
+          {codeRefs.length > 0 && (
+            <SectionGroup
+              className="accordion"
+              label={<SectionLabel>Code</SectionLabel>}
+              testId="code-section"
+              ariaLabel="Toggle Code section"
+              count={codeRefs.length}
+            >
+              <CodeRefsSummary
+                codeRefs={codeRefs}
+                projectRoot={taskData.worktree ?? null}
+              />
+            </SectionGroup>
+          )}
 
-          <SectionGroup
-            className="accordion"
-            label={<SectionLabel>Attachments</SectionLabel>}
-            defaultOpen={artifacts.length > 0}
-            testId="attachments-section"
-            ariaLabel="Toggle Attachments section"
-            count={artifacts.length}
-          >
-            {artifactsLoading ? (
-              <p className="py-2 text-secondary text-[var(--color-fg-mute)]">
-                Loading attachments…
-              </p>
-            ) : artifactsError ? (
-              <p role="alert" className="py-2 text-secondary text-[var(--color-err)]">
-                {artifactsError}
-              </p>
-            ) : artifacts.length === 0 ? (
-              <p className="py-2 text-secondary italic text-[var(--color-fg-mute)]">
-                No attachments
-              </p>
-            ) : (
-              <div className="space-y-1 py-2">
-                {artifacts.map((artifact) => (
-                  <button
-                    key={artifact.id}
-                    type="button"
-                    data-testid={`task-artifact-${artifact.id}`}
-                    onClick={() => openArtifact(artifact.id, target)}
-                    className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 text-left hover:bg-[var(--color-bg-2)]"
-                  >
-                    <span className="min-w-0 flex-1 truncate text-content text-[var(--color-fg-soft)]">
-                      {artifact.logical_name ?? artifact.filename}
-                    </span>
-                    <span className="font-mono text-meta uppercase text-[var(--color-fg-mute)]">
-                      {artifact.metadata?.content_kind ?? "raw"}
-                    </span>
-                  </button>
-                ))}
-              </div>
-            )}
-          </SectionGroup>
+          {(artifacts.length > 0 || artifactsError) && (
+            <SectionGroup
+              className="accordion"
+              label={<SectionLabel>Attachments</SectionLabel>}
+              defaultOpen
+              testId="attachments-section"
+              ariaLabel="Toggle Attachments section"
+              count={artifacts.length}
+            >
+              {artifactsError ? (
+                <p
+                  role="alert"
+                  className="py-2 text-secondary text-[var(--color-err)]"
+                >
+                  {artifactsError}
+                </p>
+              ) : (
+                <div className="space-y-1 py-2">
+                  {artifacts.map((artifact) => (
+                    <button
+                      key={artifact.id}
+                      type="button"
+                      data-testid={`task-artifact-${artifact.id}`}
+                      onClick={() => openArtifact(artifact.id, target)}
+                      className="flex w-full items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 text-left hover:bg-[var(--color-bg-2)]"
+                    >
+                      <span className="min-w-0 flex-1 truncate text-content text-[var(--color-fg-soft)]">
+                        {artifact.logical_name ?? artifact.filename}
+                      </span>
+                      <span className="text-meta text-[var(--color-fg-mute)]">
+                        {artifact.metadata?.content_kind ?? "raw"}
+                      </span>
+                    </button>
+                  ))}
+                </div>
+              )}
+            </SectionGroup>
+          )}
 
           <SectionGroup
             className="accordion"

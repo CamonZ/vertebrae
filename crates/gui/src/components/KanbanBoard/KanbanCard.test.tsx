@@ -156,7 +156,7 @@ describe("KanbanCard", () => {
       expect(card.className).not.toContain("before:bg-[var(--color-accent)]");
       // Resting cards are raised (page tone + shadow-1) and hover with the shared
       // raised tint layered over their fill.
-      expect(card.className).toContain("bg-[var(--surface-page)]");
+      expect(card.className).toContain("bg-[var(--surface-raised)]");
       expect(card.className).toContain("shadow-[var(--shadow-1)]");
       expect(card.className).toContain("var(--color-bg-hover-raised)");
     });

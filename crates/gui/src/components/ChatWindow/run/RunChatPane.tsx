@@ -26,7 +26,7 @@ import { computeExecutionRollups, formatTokenCount } from "../../../utils";
 import { formatDurationMs } from "../../../utils/formatDuration";
 import { resolveHumanInputGate } from "../../../utils/humanInputGate";
 import type { HumanInputGateContext } from "../../../utils/humanInputGate";
-import { isActiveRunStatus } from "../../../utils/runState";
+import { isActiveRunStatus, runStatusLabel } from "../../../utils/runState";
 import { IdentityBadge } from "../../shared/EntityId";
 import { EventLog, Thread, runToThreads } from "../../thread";
 import type { Thread as ThreadModel } from "../../thread/types";
@@ -309,8 +309,8 @@ export const RunPaneWindow = memo(function RunPaneWindow({
             className="flex flex-wrap items-center gap-x-2 gap-y-1 px-1 pt-1 font-mono text-meta text-[var(--color-fg-mute)]"
             data-testid="run-pane-meta"
           >
-            <span className="uppercase tracking-wider">
-              {run?.status ?? "run"}
+            <span className="font-sans">
+              {run ? runStatusLabel(run.status) : "Run"}
             </span>
             <IdentityBadge
               id={runId}

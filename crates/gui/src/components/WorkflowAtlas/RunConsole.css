@@ -21,7 +21,7 @@
   flex-direction: column;
   /* Float role: one flat surface, --shadow-3 and a lit top edge, like the mini
      chat panel. No gradient, no glass. */
-  background: var(--surface-page);
+  background: var(--surface-raised);
   border-radius: var(--r-lg);
   box-shadow:
     var(--shadow-3),
@@ -75,11 +75,9 @@
   gap: var(--s-2);
 }
 .rc-eyebrow {
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
   font-weight: 500;
-  letter-spacing: 0.14em;
-  text-transform: uppercase;
   color: var(--fg-mute);
   white-space: nowrap;
   display: flex;
@@ -416,7 +414,7 @@
   height: 38px;
   padding: 0 var(--s-3) 0 var(--s-2h);
   /* Raised chip, not glass: page-tone fill, hairline, --shadow-1. */
-  background: var(--surface-page);
+  background: var(--surface-raised);
   border: 1px solid var(--line-strong);
   border-radius: var(--r-full);
   box-shadow: var(--shadow-1);

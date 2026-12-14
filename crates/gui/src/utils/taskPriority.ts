@@ -38,3 +38,24 @@ export function getPriorityIndicator(
       return null;
   }
 }
+
+export interface PriorityMark extends PriorityIndicator {
+  name: string;
+}
+
+const ATTENTION_PRIORITY_NAMES = {
+  critical: "Critical",
+  high: "High",
+} as const;
+
+export function attentionPriorityMark(
+  priority: Priority | null | undefined
+): PriorityMark | null {
+  if (priority !== "critical" && priority !== "high") return null;
+
+  const indicator = getPriorityIndicator(priority);
+
+  return (
+    indicator && { ...indicator, name: ATTENTION_PRIORITY_NAMES[priority] }
+  );
+}

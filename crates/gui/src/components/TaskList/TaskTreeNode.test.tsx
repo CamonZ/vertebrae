@@ -1,6 +1,14 @@
 import { describe, it, expect, vi } from "vitest";
-import { fireEvent, render, screen } from "@testing-library/react";
+import {
+  createMockStep,
+  createMockWorkflow,
+  fireEvent,
+  render,
+  screen,
+} from "../../test/test-utils";
 import type { Task, TaskRunStatus } from "../../bindings";
+import { queryClient, queryKeys } from "../../query";
+import { getSelectedProjectScope } from "../../stores/projectSelection";
 import type { TaskTreeNode as TaskTreeNodeType } from "../../types/ui";
 import { TaskTreeView } from "./TaskTreeView";
 import { useExpandedNodes } from "../../hooks/useExpandedNodes";
@@ -290,12 +298,23 @@ describe("TaskTreeNode", () => {
     expect(chip).toHaveTextContent("Running");
   });
 
-  it("renders neither a run chip nor a workflow/step label for idle tasks", () => {
+  it("shows the resolved workflow step for an idle task, not its embedded label", () => {
+    const scope = getSelectedProjectScope();
+    queryClient.setQueryData(
+      queryKeys.steps.byId(scope, "step-todo"),
+      createMockStep({ id: "step-todo", workflow_id: "wf-1", name: "todo" })
+    );
+    queryClient.setQueryData(queryKeys.workflows.list(scope), [
+      createMockWorkflow({ id: "wf-1", name: "Implementation" }),
+    ]);
+
     renderTree([
       node(
         createTask({
-          workflow_name: "Implementation",
-          step_name: "todo",
+          workflow_id: "wf-1",
+          current_step_id: "step-todo",
+          workflow_name: "Renamed",
+          step_name: "stale_step",
           run_controls: null,
         })
       ),
@@ -304,8 +323,18 @@ describe("TaskTreeNode", () => {
     expect(
       screen.queryByTestId("task-tree-node-run-chip")
     ).not.toBeInTheDocument();
-    expect(screen.queryByText("Implementation")).not.toBeInTheDocument();
-    expect(screen.queryByText("Todo")).not.toBeInTheDocument();
+    expect(screen.getByTestId("task-tree-node-idle-step")).toHaveTextContent(
+      "Todo"
+    );
+    expect(screen.queryByText("Stale step")).not.toBeInTheDocument();
+  });
+
+  it("shows no idle step for a task outside any workflow", () => {
+    renderTree([node(createTask({ step_name: "todo", run_controls: null }))]);
+
+    expect(
+      screen.queryByTestId("task-tree-node-idle-step")
+    ).not.toBeInTheDocument();
   });
 
   it("shows a completion ✓ (not a run chip) for a task with completed_at, even after a completed run", () => {
@@ -626,14 +655,14 @@ describe("hide-done + done summary controls", () => {
 
     const summary = screen.getByTestId("task-tree-summary-row");
     expect(screen.queryByText("Done one")).not.toBeInTheDocument();
-    expect(summary).toHaveTextContent("show");
+    expect(summary).toHaveTextContent("Show");
 
     fireEvent.click(summary);
 
     expect(screen.getByText("Done one")).toBeInTheDocument();
     expect(screen.getByText("Done three")).toBeInTheDocument();
     expect(screen.getByTestId("task-tree-summary-row")).toHaveTextContent(
-      "hide"
+      "Hide"
     );
 
     fireEvent.click(screen.getByTestId("task-tree-summary-row"));

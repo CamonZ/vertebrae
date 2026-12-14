@@ -720,7 +720,7 @@ function HarnessDefaultsSection({
             {info.label}
           </h2>
           <span
-            className={`rounded-full px-2 py-0.5 font-mono text-meta uppercase tracking-[0.08em] ${
+            className={`rounded-full px-2 py-0.5 text-meta ${
               info.available
                 ? "bg-[var(--color-ok-wash)] text-[var(--color-ok)]"
                 : "bg-[var(--color-warn-wash)] text-[var(--color-warn)]"

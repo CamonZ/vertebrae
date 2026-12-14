@@ -36,6 +36,7 @@ import { splitRef } from "../layout/geometry";
 import type { AtlasModel, AtlasWorkflow } from "../layout/types";
 import type { AtlasSelection } from "./selection";
 import { kindClass } from "./selection";
+import { KIND_LABELS } from "../stepKinds";
 import { StructuredInferenceQuestions } from "./StructuredInferenceQuestions";
 import {
   EMPTY_STRUCTURED_INPUT,
@@ -260,13 +261,13 @@ export function WorkflowInspector({
 
   return (
     <div className="wfd kindspine" data-no-pan>
-      <div className="wfd-hd">
+      <div className="wfd-hd pane-head">
         <div className="wfd-hd-top">
           <span className="wfd-eyebrow">
             <span className="dot" />
             Workflow details · {wf.phase}
           </span>
-          {wf.isDefault ? <span className="wfd-badge">default</span> : null}
+          {wf.isDefault ? <span className="wfd-badge">Default</span> : null}
           <span className={"wfd-status" + (wf.running > 0 ? " live" : "")}>
             {wf.running > 0 ? <span className="pulse" /> : null}
             {wf.running > 0 ? `${wf.running} running` : "idle"}
@@ -363,27 +364,27 @@ export function WorkflowInspector({
         <section className="wfd-sec">
           <div className="wfd-stats">
             <div className="wfd-stat">
-              <div className="k">phase</div>
+              <div className="k">Phase</div>
               <div className="v sm">{wf.phase}</div>
             </div>
             <div className="wfd-stat">
-              <div className="k">steps</div>
+              <div className="k">Steps</div>
               <div className="v">{wf.stepIds.length}</div>
             </div>
             <div className="wfd-stat">
-              <div className="k">tasks · running</div>
+              <div className="k">Tasks · running</div>
               <div className="v sm">
                 {wf.total} · {wf.running}
               </div>
             </div>
             <div className="wfd-stat">
-              <div className="k">out · in</div>
+              <div className="k">Out · in</div>
               <div className="v sm">
                 {out.length} · {inb.length}
               </div>
             </div>
             <div className="wfd-stat">
-              <div className="k">loop-backs</div>
+              <div className="k">Loop-backs</div>
               <div className="v">{loops.length}</div>
             </div>
           </div>
@@ -507,7 +508,7 @@ export function WorkflowInspector({
               >
                 <span className="num">{i + 1}</span>
                 <span className="nm">{s.name}</span>
-                <span className="kd">{s.kind}</span>
+                <span className="kd">{KIND_LABELS[s.kind]}</span>
                 <span className="arr">›</span>
               </button>
             ))}

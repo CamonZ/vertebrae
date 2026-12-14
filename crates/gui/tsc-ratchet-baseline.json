@@ -938,7 +938,7 @@
       "tsc": 1
     },
     "src/components/TaskDetail/TaskDetailPanel.test.tsx": {
-      "tsc": 2
+      "tsc": 1
     },
     "src/components/TaskDetail/TaskDetailPanel.tsx": {
       "tsc": 3

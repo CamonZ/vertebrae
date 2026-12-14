@@ -1,5 +1,7 @@
-import { render, screen } from "@testing-library/react";
+import { cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
+import * as hegel from "@hegeldev/hegel";
+import * as gs from "@hegeldev/hegel/generators";
 import { describe, expect, it, vi } from "vitest";
 import { SectionGroup } from "./SectionGroup";
 
@@ -36,5 +38,24 @@ describe("SectionGroup", () => {
       </SectionGroup>,
     );
     expect(screen.getByText("5")).toBeInTheDocument();
+  });
+
+  it("shows the count badge only for non-zero counts", () => {
+    hegel.test((tc) => {
+      const count: number | string = tc.draw(gs.booleans())
+        ? tc.draw(gs.integers({ minValue: 0, maxValue: 500 }))
+        : tc.draw(gs.sampledFrom(["", "0/3", "5/13"]));
+
+      render(
+        <SectionGroup label="Spec" count={count}>
+          <p>x</p>
+        </SectionGroup>
+      );
+      const header = screen.getByRole("button", { name: /spec/i });
+      const badgeText = header.textContent.replace(/^▸Spec/, "");
+
+      expect(badgeText).toBe(count === 0 || count === "" ? "" : String(count));
+      cleanup();
+    });
   });
 });

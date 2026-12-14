@@ -13,7 +13,7 @@ interface AppShellProps {
 
 export function AppShell({ children }: AppShellProps) {
   return (
-    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--color-canvas)]">
+    <div className="flex h-screen w-screen flex-col overflow-hidden bg-[var(--surface-chrome)]">
       <Header />
       <div className="flex min-h-0 flex-1 overflow-hidden">
         <Sidebar />

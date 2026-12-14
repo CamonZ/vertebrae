@@ -678,7 +678,7 @@ export function Sidebar() {
         // Uniform 4px gap (`gap-1`) mirrors the design rail's `.app-rail { gap: 4px }`.
         "relative flex w-12 shrink-0 flex-col items-center gap-1 py-1.5",
         switcherOpen ? "z-(--layer-project-switcher)" : "",
-        "bg-[var(--color-canvas)]",
+        "bg-[var(--surface-chrome)]",
       ].join(" ")}
     >
       <div className="relative flex h-7 items-center justify-center">

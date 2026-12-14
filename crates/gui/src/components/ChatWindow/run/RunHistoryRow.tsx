@@ -2,7 +2,7 @@ import { useMemo, useState } from "react";
 import { useRunTrace } from "../../../hooks";
 import type { LocalChatRunRow } from "../../../utils/localChatSessionGroups";
 import { formatRelative } from "../../../utils/formatRelative";
-import { isActiveRunStatus } from "../../../utils/runState";
+import { isActiveRunStatus, runStatusLabel } from "../../../utils/runState";
 
 interface RunHistoryRowProps {
   row: LocalChatRunRow;
@@ -56,7 +56,7 @@ export function RunHistoryRow({
                 data-status={run.status}
                 title={`Run ${run.status}`}
               >
-                {run.status}
+                {runStatusLabel(run.status)}
               </span>
               <span className="meta" title={run.id}>
                 {shortId}

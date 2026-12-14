@@ -337,7 +337,7 @@ export function RunConsole({ summary, factoryName = null }: RunConsoleProps) {
             <div className="rc-hd-top">
               <span className="rc-eyebrow">
                 <span className="ember" />
-                Run Console
+                Run console
               </span>
               <IconButton
                 onClick={() => setOpen(false)}

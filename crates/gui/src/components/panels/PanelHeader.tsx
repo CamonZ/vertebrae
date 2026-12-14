@@ -24,14 +24,17 @@ export function PanelHeader({
   return (
     <header
       className={[
-        "flex flex-col gap-1 border-b border-[var(--color-line)] px-4 py-3",
+        "pane-head flex flex-col justify-center gap-1 border-b border-[var(--color-line)] px-4 py-3",
         className,
       ]
         .filter(Boolean)
         .join(" ")}
     >
       <div className="flex items-start gap-3">
-        <div data-panel-title className="min-w-0 flex-1 font-sans text-content font-semibold leading-snug text-[var(--color-fg)]">
+        <div
+          data-panel-title
+          className="min-w-0 flex-1 font-sans text-content font-semibold leading-snug text-[var(--color-fg)]"
+        >
           {title}
         </div>
         {controls && (

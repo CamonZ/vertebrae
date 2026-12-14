@@ -1,6 +1,12 @@
-import { createMockAgentConfig, testProjectScope } from "../../test/test-utils";
+import {
+  act,
+  createMockAgentConfig,
+  render,
+  screen,
+  testProjectScope,
+  waitFor,
+} from "../../test/test-utils";
 import { describe, it, expect, vi, beforeEach } from "vitest";
-import { act, render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { FilteredTasksPanel } from "./FilteredTasksPanel";
 import type { Task, Step } from "../../bindings";
