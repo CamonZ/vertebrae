@@ -117,13 +117,11 @@
 
 .hc-panel {
   position: fixed;
-  right: var(--frame-inset);
   top: var(--titlebar-height);
   bottom: var(--frame-inset);
   /* Chat sits above unfocused detail panels. Paired inspectors have their
      own layer when they overlap an expanded chat. */
   z-index: 70;
-  width: 384px;
   height: auto;
   display: flex;
   flex-direction: column;
@@ -133,8 +131,9 @@
   /* Drill open through the fixed right edge. */
   animation: panel-drill-right var(--t-slow) var(--ease);
   transition:
-    width var(--t-slow) var(--ease),
-    margin-right var(--t-slow) var(--ease);
+    left var(--t-slow) var(--ease),
+    right var(--t-slow) var(--ease),
+    box-shadow var(--t-base) var(--ease);
 }
 .hc-panel[data-resizing],
 .hc-panel.is-closing {
@@ -1749,12 +1748,6 @@
   font-size: var(--text-meta);
   line-height: 1.2;
   color: var(--fg-mute);
-}
-
-.hc-panel {
-  transition-property: width, box-shadow;
-  transition-duration: var(--t-slow), var(--t-base, 180ms);
-  transition-timing-function: var(--ease);
 }
 
 /* Maximized chat workspace: three tonal panes on the canvas, separated by 8px
