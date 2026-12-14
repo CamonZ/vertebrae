@@ -1,6 +1,7 @@
 import { useShellStore } from "../stores/shellStore";
 import { useCurrentProject } from "../hooks/useCurrentProject";
 import { NotificationsTrigger } from "./Notifications";
+import { useChatPageShown } from "../utils/chatVisibility";
 import appIcon from "../assets/app-icon.png";
 
 /**
@@ -90,6 +91,7 @@ export function Header() {
   const project = useCurrentProject();
   const pageTitle = useShellStore((s) => s.pageTitle);
   const headerActions = useShellStore((s) => s.headerActions);
+  const chatShown = useChatPageShown();
 
   return (
     <header
@@ -106,13 +108,13 @@ export function Header() {
       <Breadcrumb
         project={project.name}
         projectPath={project.path}
-        page={pageTitle || "Vertebrae"}
+        page={chatShown ? "Chat" : pageTitle || "Vertebrae"}
       />
       <div
         data-testid="topbar-activity"
         className="titlebar-button ml-auto flex items-center gap-3"
       >
-        {headerActions}
+        {!chatShown && headerActions}
         <NotificationsTrigger />
       </div>
     </header>

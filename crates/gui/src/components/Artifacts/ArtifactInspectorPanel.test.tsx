@@ -32,8 +32,7 @@ describe("ArtifactInspectorPanel", () => {
     );
 
     expect(screen.getByTestId("artifact-inspector-panel")).toHaveClass(
-      "detail-float",
-      "detail-opaque"
+      "detail-float"
     );
     expect(screen.getByTestId("artifact-inspector-content")).not.toHaveClass(
       "bg-bg"

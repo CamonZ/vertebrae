@@ -1,6 +1,10 @@
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
-import { useChatPanelLayout } from "./useChatPanelLayout";
+import {
+  DEFAULT_PANEL_LEFT_INSET,
+  DEFAULT_PANEL_RIGHT_INSET,
+  useChatPanelLayout,
+} from "./useChatPanelLayout";
 import { useShellStore } from "../stores/shellStore";
 import { useChatStore } from "../stores/chatStore";
 import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
@@ -9,6 +13,20 @@ const WIDTH_STORAGE_KEY = "chat-window-manager-width";
 
 function renderPanelHook() {
   return renderHook(() => useChatPanelLayout());
+}
+
+function attachPanel(
+  result: { current: ReturnType<typeof useChatPanelLayout> },
+  style: Partial<CSSStyleDeclaration>
+) {
+  const panel = document.createElement("div");
+  Object.assign(panel.style, style);
+  document.body.append(panel);
+
+  Object.defineProperty(result.current.panelRef, "current", {
+    configurable: true,
+    value: panel,
+  });
 }
 
 /** A workspace with two open chats; collapsing must leave it intact. */
@@ -179,12 +197,7 @@ describe("useChatPanelLayout", () => {
 
     it("widens leftward from the fixed right edge", () => {
       const { result } = renderPanelHook();
-      Object.defineProperty(result.current.panelRef, "current", {
-        configurable: true,
-        value: {
-          getBoundingClientRect: () => ({ right: 1000 }),
-        },
-      });
+      attachPanel(result, { right: `${String(window.innerWidth - 1000)}px` });
 
       act(() => result.current.startResizeDrag());
       act(() =>
@@ -219,22 +232,21 @@ describe("useChatPanelLayout", () => {
   describe("maximize width clamping", () => {
     it("computeMaximizedWidth respects the MIN_PANEL_WIDTH floor", () => {
       const { result } = renderPanelHook();
-      // JSDOM has no painted rect, so the right edge falls back to the 12px
-      // application inset. Wide chat preserves 60px at the left edge.
-      const expected = Math.max(320, window.innerWidth - 12 - 60);
+      const expected = Math.max(
+        320,
+        window.innerWidth - DEFAULT_PANEL_RIGHT_INSET - DEFAULT_PANEL_LEFT_INSET
+      );
+
       expect(result.current.computeMaximizedWidth()).toBe(expected);
     });
 
-    it("uses the painted right edge when available", () => {
+    it("measures from the panel's right inset", () => {
       const { result } = renderPanelHook();
-      Object.defineProperty(result.current.panelRef, "current", {
-        configurable: true,
-        value: {
-          getBoundingClientRect: () => ({ right: 1100 }),
-        },
-      });
+      attachPanel(result, { right: `${String(window.innerWidth - 1100)}px` });
 
-      expect(result.current.computeMaximizedWidth()).toBe(1040);
+      expect(result.current.computeMaximizedWidth()).toBe(
+        1100 - DEFAULT_PANEL_LEFT_INSET
+      );
     });
   });
 

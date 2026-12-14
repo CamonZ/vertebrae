@@ -42,7 +42,7 @@ describe("FloatingDetailPanel chat coordination", () => {
     const panel = screen.getByTestId("detail-panel");
     expect(panel).toHaveAttribute("data-chat-adjacent", "true");
     expect(panel.style.getPropertyValue("--detail-panel-chat-offset")).toBe(
-      "calc(432px + var(--s-3))"
+      "calc(432px + var(--frame-inset))"
     );
   });
 
@@ -113,11 +113,11 @@ describe("FloatingDetailPanel chat coordination", () => {
 
     renderPanel("left-of-task");
     const panel = screen.getByTestId("detail-panel");
-    expect(panel.style.getPropertyValue("--detail-panel-right-offset")).toBe("936px");
+    expect(panel.style.getPropertyValue("--detail-panel-right-offset")).toBe("924px");
 
     window.innerWidth = 1100;
     fireEvent(window, new Event("resize"));
-    expect(panel.style.getPropertyValue("--detail-panel-right-offset")).toBe("444px");
+    expect(panel.style.getPropertyValue("--detail-panel-right-offset")).toBe("438px");
 
     window.innerWidth = 680;
     fireEvent(window, new Event("resize"));
@@ -125,3 +125,29 @@ describe("FloatingDetailPanel chat coordination", () => {
   });
 
 });
+
+describe("FloatingDetailPanel page reach", () => {
+  beforeEach(() => {
+    usePanelLayoutStore.getState().reset();
+  });
+
+  it("reserves its width beside the page until it starts closing", () => {
+    const { rerender } = renderPanel();
+    expect(usePanelLayoutStore.getState().panelReach["test-detail"]).toBeGreaterThan(0);
+
+    rerender(
+      <FloatingDetailPanel
+        panelId="test-detail"
+        widthStorageKey="test-detail-width"
+        closing
+        onClose={vi.fn()}
+        testId="detail-panel"
+      >
+        detail
+      </FloatingDetailPanel>
+    );
+
+    expect(usePanelLayoutStore.getState().panelReach["test-detail"]).toBe(0);
+  });
+});
+

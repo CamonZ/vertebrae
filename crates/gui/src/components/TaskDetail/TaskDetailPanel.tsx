@@ -1309,7 +1309,7 @@ export function TaskDetailPanel({
       onClose={onClose}
       isOpen={taskId != null && !closing}
       shouldHandleEscape={() => editingField === null && onClose != null}
-      className="tasks-v2 detail-opaque"
+      className="tasks-v2"
       testId="task-detail-panel"
       aboveChat={hasOpenAttachment}
     >

@@ -43,7 +43,7 @@ export function ArtifactInspectorPanel({
       closing={closing}
       onExitAnimationEnd={onExitAnimationEnd}
       onClose={onClose}
-      className="tasks-v2 detail-opaque"
+      className="tasks-v2"
       testId="artifact-inspector-panel"
       position={position}
       aboveChat={position === "left-of-task" && !closing}

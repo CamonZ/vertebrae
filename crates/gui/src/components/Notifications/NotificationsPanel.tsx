@@ -86,6 +86,7 @@ export function NotificationsPanel() {
       onClose={() => setPanelOpen(false)}
       isOpen={isPanelOpen}
       className="notifications-panel"
+      position="overlay"
       testId="notifications-panel"
     >
       <div

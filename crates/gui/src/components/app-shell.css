@@ -23,16 +23,45 @@
    resting on it — inset from the window edge, rounded, with a lit top edge
    and a soft shadow. Floating side panels then read as a third, nearer layer.
    Inside the sheet `--bg` is the sheet tone, so page backgrounds follow. */
+:root {
+  --titlebar-height: 38px;
+  --frame-inset: 6px;
+}
+
 .app-sheet {
   --color-bg: var(--hearth-sheet-dark-backdrop);
   --bg: var(--color-bg);
-  margin: 0 6px 6px 0;
+  margin: 0 var(--frame-inset) var(--frame-inset) 0;
   border: 1px solid color-mix(in oklch, var(--fg) 7%, transparent);
   border-radius: var(--r-lg);
   box-shadow:
     0 1px 0 color-mix(in oklch, var(--fg) 5%, transparent) inset,
     0 0 0 1px var(--hearth-black-40),
     0 18px 40px -24px var(--hearth-black-90);
+}
+.app-sheet[data-beside-panel] {
+  --page-min-width: 360px;
+  margin-right: max(
+    var(--frame-inset),
+    min(
+      calc(var(--side-panel-reach) + var(--frame-inset)),
+      calc(100% - var(--page-min-width))
+    )
+  );
+}
+
+.app-sheet[data-panel-motion="arriving"] {
+  transition: margin-right var(--t-slow) var(--ease);
+}
+
+.app-sheet[data-panel-motion="leaving"] {
+  transition: margin-right var(--t-base) var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .app-sheet[data-panel-motion] {
+    transition: none;
+  }
 }
 .light .app-sheet {
   --color-bg: var(--hearth-sheet-light-backdrop);

@@ -1593,6 +1593,8 @@ async fn press_key(world: &mut GuiWorld, key_name: String) {
         "j" => "j",
         "k" => "k",
         "Meta+1" => "\u{E03D}1",
+        "Meta+5" => "\u{E03D}5",
+        "Meta+Comma" => "\u{E03D},",
         other => panic!("unsupported key name '{}'", other),
     };
 

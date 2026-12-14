@@ -85,7 +85,7 @@ export function StatusEntityPanel({
     <FloatingDetailPanel
       panelId={GLOBAL_ENTITY_PANEL_ID}
       widthStorageKey="global-entity-panel-width"
-      className="workflow-atlas detail-opaque"
+      className="workflow-atlas"
       closing={closing}
       onExitAnimationEnd={onExitAnimationEnd}
       onClose={onClose}
@@ -217,7 +217,7 @@ export function AtlasEntityPanel({
     <FloatingDetailPanel
       panelId={GLOBAL_ENTITY_PANEL_ID}
       widthStorageKey="global-entity-panel-width"
-      className="workflow-atlas detail-opaque"
+      className="workflow-atlas"
       closing={closing}
       onExitAnimationEnd={onExitAnimationEnd}
       onClose={close}

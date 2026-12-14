@@ -35,7 +35,11 @@ import { WorkspaceChromeContext } from "./WorkspaceChromeContext";
 import { useChildChatSessions } from "../../hooks/useChildChatSessions";
 import { useLocalChatHistory } from "../../hooks/useLocalChatHistory";
 import { useChatPaneManagement } from "../../hooks/useChatPaneManagement";
-import { usePanelLayoutStore } from "../../stores/panelLayoutStore";
+import {
+  CHAT_PANEL_ID,
+  SIDE_PANEL_INSET_PX,
+  usePanelLayoutStore,
+} from "../../stores/panelLayoutStore";
 import {
   selectedLocalChatProject,
   type LocalChatSessionGroup,
@@ -53,6 +57,8 @@ import { scrollToSpawn } from "./sessionListUtils";
 import { useHistorySidebarModel } from "./useHistorySidebarModel";
 import type { SpawnOutlineItem } from "./sessionListUtils";
 import { useUIStore } from "../../stores/uiStore";
+import { useShellStore } from "../../stores/shellStore";
+import { settledChatView } from "../../utils/chatVisibility";
 import { useNotificationStore } from "../../stores/notificationStore";
 
 /** Exit-animation duration (ms). Must match `.hc-panel.is-closing` (--t-base). */
@@ -186,6 +192,7 @@ export function ChatWindowManager({
     isResizing,
     isWindowResizing,
     renderedPanelWidth,
+    besideReach,
     toggleMaximized,
     toggleFromShortcut,
     dismissMaximized,
@@ -340,6 +347,8 @@ export function ChatWindowManager({
   // session loaded yet.
   const open = panelOpen;
   const setChatLayout = usePanelLayoutStore((s) => s.setChatLayout);
+  const setPanelReach = usePanelLayoutStore((s) => s.setPanelReach);
+  const clearPanelReach = usePanelLayoutStore((s) => s.clearPanelReach);
   const clearChatLayout = usePanelLayoutStore((s) => s.clearChatLayout);
 
   useEffect(() => {
@@ -759,10 +768,20 @@ export function ChatWindowManager({
 
   // Defer unmount so the panel can drill back out to the edge on close. Sessions
   // persist in the store through the close, so content stays put while it exits.
-  const { mounted, closing, onAnimationEnd } = usePanelExitTransition(
-    open,
-    EXIT_MS
+  const exit = usePanelExitTransition(open, EXIT_MS);
+  const presentation = useShellStore((state) => state.chatPanelPresentation);
+  const setPresentation = useShellStore(
+    (state) => state.setChatPanelPresentation
   );
+  const mounted = exit.mounted && presentation !== "suspended";
+  const { closing, onAnimationEnd } = exit;
+
+  useLayoutEffect(() => {
+    const settled = settledChatView({ panelOpen: open, presentation });
+    if (settled.presentation !== presentation) {
+      setPresentation(settled.presentation);
+    }
+  }, [open, presentation, setPresentation]);
   const history = usePanelExitTransition(historyVisible, PANEL_SLIDE_MS);
 
   // Publish before paint so every page-local FloatingDetailPanel follows the
@@ -777,6 +796,20 @@ export function ChatWindowManager({
   }, [isMaximized, mounted, renderedPanelWidth, setChatLayout]);
 
   useEffect(() => () => clearChatLayout(), [clearChatLayout]);
+
+  const besidePage = mounted && !closing && !isMaximized;
+  const pageReach = besidePage ? SIDE_PANEL_INSET_PX + renderedPanelWidth : 0;
+
+  useLayoutEffect(() => {
+    setPanelReach(CHAT_PANEL_ID, pageReach);
+  }, [pageReach, setPanelReach]);
+
+  useLayoutEffect(
+    () => () => {
+      clearPanelReach(CHAT_PANEL_ID);
+    },
+    [clearPanelReach]
+  );
 
   // Wide state is restored only after the exit surface disappears. Collapsing
   // earlier would shrink the chat and move an adjacent panel during drill-out.
@@ -797,7 +830,10 @@ export function ChatWindowManager({
     <div
       ref={panelRef}
       className={`hc-panel${closing ? " is-closing" : ""}`}
-      style={{ width: `${renderedPanelWidth}px` }}
+      style={{
+        width: `${renderedPanelWidth}px`,
+        marginRight: besideReach ? `${String(besideReach)}px` : undefined,
+      }}
       data-testid="chat-window-manager"
       data-focused={isFocused || undefined}
       data-closing={closing || undefined}
@@ -855,7 +891,11 @@ export function ChatWindowManager({
                 void selectAgentThreadForActivePane(sessionId, agent);
               }}
               onSelectRun={(row) => {
-                openRunPane({ taskId: row.taskId, runId: row.id, scope: row.scope });
+                openRunPane({
+                  taskId: row.taskId,
+                  runId: row.id,
+                  scope: row.scope,
+                });
               }}
               onSelectRunStep={(row, executionId) => {
                 openRunPane(

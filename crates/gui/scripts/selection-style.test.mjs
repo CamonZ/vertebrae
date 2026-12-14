@@ -43,13 +43,18 @@ test("light selection uses the accent text-selection tint with readable foregrou
   assert.match(lightSelection, /color:\s*var\(--color-fg\);/);
 });
 
-test("light chat panels retain a frosted surface treatment", () => {
-  const lightPanel = ruleFor(chat, ".light .hc-panel");
+test("side panels sit on an opaque page surface without frosting", () => {
+  for (const [stylesheet, selector] of [
+    [chat, ".hc-panel"],
+    [panels, ".detail.detail-float"],
+  ]) {
+    const rule = ruleFor(stylesheet, selector);
 
-  assert.match(lightPanel, /background:\s*linear-gradient/);
-  assert.match(lightPanel, /,\s*transparent\)/);
-  assert.match(lightPanel, /var\(--surface-page\) 78%/);
-  assert.match(lightPanel, /backdrop-filter:\s*blur\(30px\)/);
+    assert.match(rule, /background:\s*var\(--surface-page\);/);
+    assert.doesNotMatch(rule, /backdrop-filter/);
+  }
+
+  assert.doesNotMatch(chat, /\.light \.hc-panel\s*\{[^}]*backdrop-filter/);
 });
 
 test("chat and entity side panels share the neutral gray shell border", () => {

@@ -46,6 +46,18 @@ export function settledPanelPhase(phase: PanelPhase): PanelPhase {
   return phase;
 }
 
+interface Presence {
+  phase: PanelPhase;
+  open: boolean;
+  reducedMotion: boolean;
+}
+
+function settledPresence(presence: Presence): Presence {
+  const phase = settledPanelPhase(presence.phase);
+
+  return phase === presence.phase ? presence : { ...presence, phase };
+}
+
 /**
  * Keeps a panel mounted while it animates in or out. React removes a
  * conditionally rendered node synchronously, which would cut off its exit, so
@@ -60,19 +72,30 @@ export function usePanelExitTransition(
   durationMs: number
 ): PanelPresence {
   const reducedMotion = useReducedMotion();
-  const [phase, setPhase] = useState<PanelPhase>(open ? "open" : "closed");
-  const [seen, setSeen] = useState({ open, reducedMotion });
+  const [presence, setPresence] = useState<Presence>(() => ({
+    phase: open ? "open" : "closed",
+    open,
+    reducedMotion,
+  }));
 
-  if (seen.open !== open || seen.reducedMotion !== reducedMotion) {
-    setSeen({ open, reducedMotion });
-    setPhase(nextPanelPhase(phase, open, reducedMotion));
+  let current = presence;
+
+  if (presence.open !== open || presence.reducedMotion !== reducedMotion) {
+    current = {
+      phase: nextPanelPhase(presence.phase, open, reducedMotion),
+      open,
+      reducedMotion,
+    };
+    setPresence(current);
   }
+
+  const { phase } = current;
 
   useEffect(() => {
     if (phase !== "entering" && phase !== "closing") return;
 
     const timer = window.setTimeout(() => {
-      setPhase(settledPanelPhase);
+      setPresence(settledPresence);
     }, durationMs + 80);
 
     return () => {
@@ -81,7 +104,7 @@ export function usePanelExitTransition(
   }, [phase, durationMs]);
 
   const onMotionEnd = useCallback((event: MotionEndEvent) => {
-    if (event.target === event.currentTarget) setPhase(settledPanelPhase);
+    if (event.target === event.currentTarget) setPresence(settledPresence);
   }, []);
 
   const motionProps = useMemo<PanelMotionProps>(

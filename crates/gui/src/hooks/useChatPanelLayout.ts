@@ -5,7 +5,12 @@ import {
   useRef,
   useState,
 } from "react";
-import { SIDE_PANEL_INSET_PX } from "../stores/panelLayoutStore";
+import {
+  CHAT_PANEL_ID,
+  reachBeside,
+  SIDE_PANEL_INSET_PX,
+  usePanelLayoutStore,
+} from "../stores/panelLayoutStore";
 import { useShellStore } from "../stores/shellStore";
 
 /** Floating chat-panel width: persistence key and clamp bounds (px). Mirrors
@@ -14,12 +19,25 @@ export const WIDTH_STORAGE_KEY = "chat-window-manager-width";
 export const MIN_PANEL_WIDTH = 320;
 export const MAX_PANEL_WIDTH = 760;
 export const DEFAULT_PANEL_WIDTH = 384;
-export const DEFAULT_PANEL_LEFT_INSET = 60;
+export const DEFAULT_PANEL_LEFT_INSET = 48;
 export const DEFAULT_PANEL_RIGHT_INSET = SIDE_PANEL_INSET_PX;
 /** Keyboard resize step (px) for the drag handle. */
 export const RESIZE_STEP = 16;
 /** Quiet period after the last window resize before width easing resumes. */
 const WINDOW_RESIZE_SETTLE_MS = 150;
+
+function panelRightEdge(panel: HTMLElement | null) {
+  const inset = panel ? parseFloat(getComputedStyle(panel).right) : Number.NaN;
+
+  return (
+    window.innerWidth -
+    (Number.isFinite(inset) ? inset : DEFAULT_PANEL_RIGHT_INSET)
+  );
+}
+
+export function expandedChatReach(fullWidth: number, panelsReach: number) {
+  return Math.min(panelsReach, Math.max(0, fullWidth - MIN_PANEL_WIDTH));
+}
 
 interface UseChatPanelLayoutResult {
   panelRef: React.RefObject<HTMLDivElement | null>;
@@ -31,6 +49,7 @@ interface UseChatPanelLayoutResult {
   /** The window is mid-resize; width changes apply without easing. */
   isWindowResizing: boolean;
   renderedPanelWidth: number;
+  besideReach: number;
   setPanelWidth: React.Dispatch<React.SetStateAction<number>>;
   setIsResizing: React.Dispatch<React.SetStateAction<boolean>>;
   computeMaximizedWidth: () => number;
@@ -45,8 +64,8 @@ interface UseChatPanelLayoutResult {
 /**
  * Panel width / maximize / resize-drag state machine for the floating chat
  * panel. The panel is right-anchored, so a drag on its left edge widens it as
- * the cursor moves left. We measure the panel's fixed right edge from the DOM
- * rather than assuming the inset value.
+ * the cursor moves left. The right edge comes from the panel's computed inset,
+ * which an entering or exiting transform does not move.
  */
 export function useChatPanelLayout(): UseChatPanelLayoutResult {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -68,6 +87,10 @@ export function useChatPanelLayout(): UseChatPanelLayoutResult {
   const [maximizedWidth, setMaximizedWidth] = useState(DEFAULT_PANEL_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
   const [isWindowResizing, setIsWindowResizing] = useState(false);
+  const panelsReach = usePanelLayoutStore(reachBeside(CHAT_PANEL_ID));
+  const besideReach = isMaximized
+    ? expandedChatReach(maximizedWidth, panelsReach)
+    : 0;
 
   useEffect(() => {
     if (typeof window !== "undefined" && !isMaximized) {
@@ -77,12 +100,11 @@ export function useChatPanelLayout(): UseChatPanelLayoutResult {
 
   const computeMaximizedWidth = useCallback(() => {
     if (typeof window === "undefined") return MAX_PANEL_WIDTH;
-    const measuredRightEdge = panelRef.current?.getBoundingClientRect().right;
-    const rightEdge =
-      measuredRightEdge && measuredRightEdge > 0
-        ? measuredRightEdge
-        : window.innerWidth - DEFAULT_PANEL_RIGHT_INSET;
-    return Math.max(MIN_PANEL_WIDTH, rightEdge - DEFAULT_PANEL_LEFT_INSET);
+
+    return Math.max(
+      MIN_PANEL_WIDTH,
+      panelRightEdge(panelRef.current) - DEFAULT_PANEL_LEFT_INSET
+    );
   }, []);
 
   // The sticky rail affordance resumes expanded chat from outside this hook.
@@ -139,12 +161,7 @@ export function useChatPanelLayout(): UseChatPanelLayoutResult {
   useEffect(() => {
     if (!isResizing) return;
     const onMove = (event: MouseEvent) => {
-      const measuredRightEdge = panelRef.current?.getBoundingClientRect().right;
-      const rightEdge =
-        measuredRightEdge && measuredRightEdge > 0
-          ? measuredRightEdge
-          : window.innerWidth - DEFAULT_PANEL_RIGHT_INSET;
-      resizePanel(rightEdge - event.clientX);
+      resizePanel(panelRightEdge(panelRef.current) - event.clientX);
     };
     const onUp = () => setIsResizing(false);
     document.addEventListener("mousemove", onMove);
@@ -184,7 +201,7 @@ export function useChatPanelLayout(): UseChatPanelLayoutResult {
 
   /** Restore the compact width after dismissal; open chats survive. */
   const collapseMaximized = useCallback(() => {
-    if (chatPanelPresentation !== "compact") {
+    if (chatPanelPresentation === "expanded") {
       setPanelWidth(restoredPanelWidth);
       setChatPanelPresentation("compact");
     }
@@ -200,7 +217,8 @@ export function useChatPanelLayout(): UseChatPanelLayoutResult {
     isMaximized,
     isResizing,
     isWindowResizing,
-    renderedPanelWidth: isMaximized ? maximizedWidth : panelWidth,
+    renderedPanelWidth: isMaximized ? maximizedWidth - besideReach : panelWidth,
+    besideReach,
     setPanelWidth,
     setIsResizing,
     computeMaximizedWidth,
