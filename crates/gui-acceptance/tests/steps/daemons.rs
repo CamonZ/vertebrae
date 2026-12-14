@@ -158,17 +158,18 @@ async fn rename_registered_daemon(world: &mut GuiWorld) {
         .expect("WebDriver session not initialized")
         .clone();
     let client = wd.lock().await;
-    let editor = client
+    client
         .wait()
         .at_most(Duration::from_secs(10))
         .for_element(Locator::Css("[data-testid='daemon-inspector-name-editor']"))
         .await
         .expect("daemon name editor was not rendered");
-    gui_acceptance::wait_actionable(&editor).await;
-    editor
-        .click()
-        .await
-        .expect("failed to open the daemon name editor");
+    gui_acceptance::click_when_ready(
+        &client,
+        Locator::Css("[data-testid='daemon-inspector-name-editor']"),
+        "daemon name editor",
+    )
+    .await;
 
     let input = client
         .wait()

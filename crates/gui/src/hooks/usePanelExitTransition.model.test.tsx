@@ -4,6 +4,8 @@ import {
   renderHook,
   type RenderHookResult,
 } from "@testing-library/react";
+import { startTransition } from "react";
+import { flushSync } from "react-dom";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
@@ -38,6 +40,20 @@ const machine: hegel.stateful.StateMachine<Machine> = {
       m.sinceChange = 0;
       act(() => {
         m.hook.rerender({ open: m.open });
+      });
+    },
+    togglesWhileMotionEndPending: (_tc, m) => {
+      const end = m.hook.result.current.onAnimationEnd;
+      m.open = !m.open;
+      m.settled = m.reduced;
+      m.sinceChange = 0;
+      act(() => {
+        startTransition(() => {
+          end(own());
+        });
+        flushSync(() => {
+          m.hook.rerender({ open: m.open });
+        });
       });
     },
     endsOwnMotion: (tc, m) => {
@@ -90,7 +106,7 @@ afterEach(() => {
   preferReducedMotion(false);
 });
 
-test("a panel stays mounted until its own motion or the fallback ends, reverses mid-motion, and skips motion when reduced", () => {
+test("a panel stays mounted until its own motion or the fallback ends, reverses mid-motion even with a motion end still pending, and skips motion when reduced", () => {
   hegel.test(
     (tc) => {
       const open = tc.draw(gs.booleans());

@@ -1,5 +1,6 @@
 import {
   useEffect,
+  useLayoutEffect,
   useRef,
   useState,
   type AnimationEventHandler,
@@ -42,7 +43,7 @@ interface FloatingDetailPanelProps {
   className?: string;
   /** Test id for the float root. */
   testId?: string;
-  position?: "right" | "left-of-task";
+  position?: "right" | "left-of-task" | "overlay";
   /** Keep a paired inspector visible above chat while its sibling has focus. */
   aboveChat?: boolean;
   children: ReactNode;
@@ -95,6 +96,8 @@ export function FloatingDetailPanel({
   const chatLayout = usePanelLayoutStore((s) => s.chat);
   const taskDetailLayout = usePanelLayoutStore((s) => s.taskDetail);
   const setTaskDetailLayout = usePanelLayoutStore((s) => s.setTaskDetailLayout);
+  const setPanelReach = usePanelLayoutStore((s) => s.setPanelReach);
+  const clearPanelReach = usePanelLayoutStore((s) => s.clearPanelReach);
   const clearTaskDetailLayout = usePanelLayoutStore(
     (s) => s.clearTaskDetailLayout
   );
@@ -104,11 +107,12 @@ export function FloatingDetailPanel({
     SIDE_PANEL_GAP_PX -
     SIDE_PANEL_INSET_PX * 2;
   const isChatAdjacent =
+    position !== "overlay" &&
     chatLayout.isPresent &&
     !chatLayout.isMaximized &&
     availableAdjacentWidth >= minWidth;
   const chatOffset = isChatAdjacent
-    ? `calc(${chatLayout.renderedWidth}px + var(--s-3))`
+    ? `calc(${chatLayout.renderedWidth}px + var(--frame-inset))`
     : "0px";
   const chatOffsetPx = isChatAdjacent
     ? chatLayout.renderedWidth + SIDE_PANEL_GAP_PX
@@ -119,9 +123,29 @@ export function FloatingDetailPanel({
     taskDetailLayout.isPresent &&
     viewportWidth - chatOffsetPx - taskInset - SIDE_PANEL_INSET_PX * 2 >= minWidth;
   const taskOffset = isTaskAdjacent
-    ? `calc(${chatOffset} + ${taskDetailLayout.renderedWidth}px + var(--s-3))`
+    ? `calc(${chatOffset} + ${taskDetailLayout.renderedWidth}px + var(--frame-inset))`
     : chatOffset;
   const taskOffsetPx = chatOffsetPx + (isTaskAdjacent ? taskInset : 0);
+  const renderedWidth = Math.min(
+    panelWidth,
+    viewportWidth * 0.92,
+    viewportWidth - SIDE_PANEL_INSET_PX * 2 - taskOffsetPx
+  );
+  const reach =
+    position === "overlay" || closing
+      ? 0
+      : SIDE_PANEL_INSET_PX + taskOffsetPx + Math.max(0, renderedWidth);
+
+  useLayoutEffect(() => {
+    setPanelReach(panelId, reach);
+  }, [panelId, reach, setPanelReach]);
+
+  useLayoutEffect(
+    () => () => {
+      clearPanelReach(panelId);
+    },
+    [clearPanelReach, panelId]
+  );
 
   useEffect(() => {
     if (panelId !== TASK_DETAIL_PANEL_ID) return;
@@ -183,8 +207,7 @@ export function FloatingDetailPanel({
   return (
     <div
       ref={panelRef}
-      // Every detail surface is opaque; only the chat panel is translucent glass.
-      className={`${className} detail detail-float detail-opaque${closing ? " is-closing" : ""}`.trim()}
+      className={`${className} detail detail-float${closing ? " is-closing" : ""}`.trim()}
       style={
         {
           width: `${panelWidth}px`,

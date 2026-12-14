@@ -17,6 +17,14 @@ import {
 import { ACCENTS, TYPE_PAIRINGS, useUIStore } from "../../stores/uiStore";
 import { ChatsTreeList } from "./ChatsTree";
 import {
+  openDestination,
+  RAIL_DESTINATIONS,
+  SETTINGS_DESTINATION,
+  shortcutLabel,
+  type AppDestinationId,
+} from "../../utils/appDestinations";
+import { applyChatIntent } from "../../utils/chatVisibility";
+import {
   CHATS_TREE_ID,
   openChatFromPalette,
   useChatsTree,
@@ -65,6 +73,15 @@ function rankByLabel(items: PaletteItem[], query: string): PaletteItem[] {
   }
   return [...strong, ...weak];
 }
+
+const NAV_KEYWORDS: Record<AppDestinationId, string> = {
+  tasks: "tickets epics",
+  artifacts: "files documents",
+  daemons: "fleet workers",
+  design: "workflow atlas design workflows",
+  chat: "conversations chats",
+  settings: "preferences providers",
+};
 
 /** Per-scope cap so a long task list never buries navigation and actions. */
 const MAX_PER_SCOPE = 8;
@@ -246,40 +263,18 @@ function PaletteDialog({
   }, []);
 
   const items = useMemo<PaletteItem[]>(() => {
-    const nav: PaletteItem[] = [
-      {
-        id: "nav-tasks",
+    const nav: PaletteItem[] = [...RAIL_DESTINATIONS, SETTINGS_DESTINATION].map(
+      (destination) => ({
+        id: `nav-${destination.id}`,
         scope: "navigate",
-        label: "Tasks",
-        run: () => navigate("/tasks"),
-      },
-      {
-        id: "nav-atlas",
-        scope: "navigate",
-        label: "Workflow atlas",
-        keywords: "design workflows",
-        run: () => navigate("/design"),
-      },
-      {
-        id: "nav-artifacts",
-        scope: "navigate",
-        label: "Artifacts",
-        run: () => navigate("/artifacts"),
-      },
-      {
-        id: "nav-daemons",
-        scope: "navigate",
-        label: "Daemons",
-        run: () => navigate("/daemons"),
-      },
-      {
-        id: "nav-settings",
-        scope: "navigate",
-        label: "Settings",
-        keywords: "preferences providers",
-        run: () => navigate("/settings"),
-      },
-    ];
+        label: destination.label,
+        keywords: NAV_KEYWORDS[destination.id],
+        detail: shortcutLabel(destination),
+        run: () => {
+          openDestination(destination, navigate);
+        },
+      })
+    );
     const actions: PaletteItem[] = [
       {
         id: "action-new-chat",
@@ -297,21 +292,8 @@ function PaletteDialog({
         scope: "actions",
         label: "Toggle chat panel",
         detail: "⌥ ⌥",
-        run: async () => {
-          const chat = useChatStore.getState();
-          if (chat.panelOpen) {
-            chat.togglePanel();
-            return;
-          }
-          // Like the launcher pill: opening with no active chat starts one,
-          // so the panel never opens empty.
-          chat.setPanelOpen(true);
-          const active = chat.activeSessionId
-            ? chat.sessions[chat.activeSessionId]
-            : undefined;
-          if (!active) {
-            await startFreshProjectChat();
-          }
+        run: () => {
+          applyChatIntent("toggle-side-chat");
         },
       },
       {

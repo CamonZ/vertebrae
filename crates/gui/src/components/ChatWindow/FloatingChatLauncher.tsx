@@ -2,26 +2,15 @@ import {
   useAnyChatRunning,
   useChatsNeedingYou,
 } from "../../hooks/useChatAttention";
-import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
-import { getProjectScopeGeneration } from "../../stores/projectSelection";
-import { useCallback, useEffect, useRef } from "react";
-import { commands } from "../../bindings";
+import { useEffect } from "react";
 import { useChatStore } from "../../stores/chatStore";
-import {
-  hasDurableLocalChatContent,
-  projectPathMatches,
-} from "../../utils/localChatPersistence";
+import { applyChatIntent } from "../../utils/chatVisibility";
 
 /** Max gap (ms) between the two Alt taps that toggle the chat. */
 const DOUBLE_TAP_MS = 400;
 
-async function loadCurrentProjectPath(): Promise<string | null> {
-  try {
-    const result = await commands.getCurrentProjectPath();
-    return result.status === "ok" && result.data ? result.data : null;
-  } catch {
-    return null;
-  }
+function toggleChat() {
+  applyChatIntent("toggle-side-chat");
 }
 
 /**
@@ -38,56 +27,9 @@ async function loadCurrentProjectPath(): Promise<string | null> {
  * shortcut a true open/close toggle.
  */
 export function FloatingChatLauncher() {
-  const togglePanel = useChatStore((s) => s.togglePanel);
-  const setPanelOpen = useChatStore((s) => s.setPanelOpen);
-  const startFreshSession = useChatStore((s) => s.startFreshSession);
   const panelOpen = useChatStore((s) => s.panelOpen);
   const needYou = useChatsNeedingYou().length;
   const running = useAnyChatRunning();
-  const toggleRequestRef = useRef(0);
-
-  // Open the panel when closed; close when already open. Reads panelOpen from
-  // the store at call time so it works from the key handler too. The panel is
-  // opened before the project lookup, then resumes a durable active chat or
-  // receives a fresh ephemeral chat.
-  const toggleChat = useCallback(async () => {
-    if (useChatStore.getState().panelOpen) {
-      toggleRequestRef.current += 1;
-      togglePanel();
-      return;
-    }
-
-    const requestId = ++toggleRequestRef.current;
-    const generation = getProjectScopeGeneration();
-    setPanelOpen(true);
-    const projectPath = await loadCurrentProjectPath();
-    if (
-      toggleRequestRef.current !== requestId ||
-      !useChatStore.getState().panelOpen
-    ) {
-      return;
-    }
-
-    const state = useChatStore.getState();
-    const activeSession = state.activeSessionId
-      ? state.sessions[state.activeSessionId]
-      : null;
-    if (
-      activeSession &&
-      projectPathMatches(activeSession.projectPath, projectPath) &&
-      hasDurableLocalChatContent(activeSession)
-    ) {
-      return;
-    }
-
-    const mainWorktree = await loadMainChatWorktree(projectPath);
-    if (
-      toggleRequestRef.current !== requestId ||
-      generation !== getProjectScopeGeneration() ||
-      !useChatStore.getState().panelOpen
-    ) return;
-    startFreshSession("New Chat", projectPath, mainWorktree);
-  }, [setPanelOpen, startFreshSession, togglePanel]);
 
   // Double-tap Alt to toggle. Ignore auto-repeat from a held key; use the
   // event's monotonic timeStamp to measure the gap between discrete presses.
@@ -97,14 +39,14 @@ export function FloatingChatLauncher() {
       if (event.key !== "Alt" || event.repeat) return;
       if (lastAlt !== null && event.timeStamp - lastAlt < DOUBLE_TAP_MS) {
         lastAlt = null;
-        void toggleChat();
+        toggleChat();
       } else {
         lastAlt = event.timeStamp;
       }
     };
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [toggleChat]);
+  }, []);
 
   // While the panel is open it owns the bottom-right anchor; hide the pill.
   if (panelOpen) return null;
@@ -115,7 +57,7 @@ export function FloatingChatLauncher() {
       className="hc-launch"
       data-testid="local-chat-launcher"
       data-running={running || undefined}
-      onClick={() => void toggleChat()}
+      onClick={toggleChat}
       title={
         needYou > 0
           ? `${needYou} need you · Open project chat (⌥ ⌥)`

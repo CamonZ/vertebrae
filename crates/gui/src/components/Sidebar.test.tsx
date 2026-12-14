@@ -1,8 +1,10 @@
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, render, screen, waitFor, within } from "@testing-library/react";
+import { act, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter, Routes, Route, useLocation } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { Sidebar } from "./Sidebar";
+import { useChatStore } from "../stores/chatStore";
+import { useShellStore } from "../stores/shellStore";
 import {
   resetGuiUpdateState,
   useGuiUpdateStore,
@@ -19,6 +21,7 @@ vi.mock("../bindings", () => ({
     getProjects: (...args: unknown[]) => mockGetProjects(...args),
     setCurrentProject: (...args: unknown[]) => mockSetCurrentProject(...args),
     initializeProject: (...args: unknown[]) => mockInitializeProject(...args),
+    getCurrentProjectPath: () => Promise.resolve({ status: "ok", data: null }),
   },
 }));
 
@@ -59,13 +62,17 @@ describe("Sidebar Traces nav", () => {
     );
 
     const nav = screen.getByRole("navigation", { name: "Main navigation" });
-    const links = within(nav).getAllByRole("link");
-    expect(links.map((link) => link.getAttribute("href"))).toEqual([
+    const shortcuts = Array.from(nav.querySelectorAll("[aria-keyshortcuts]"));
+    expect(
+      shortcuts.map((item) => item.getAttribute("aria-keyshortcuts"))
+    ).toEqual(["Meta+1", "Meta+2", "Meta+3", "Meta+4", "Meta+5"]);
+    expect(within(nav).getAllByRole("link").map((link) => link.getAttribute("href"))).toEqual([
       "/tasks",
       "/artifacts",
       "/daemons",
       "/design",
     ]);
+    expect(within(nav).getByRole("button", { name: "Chat" })).toBeVisible();
     expect(within(nav).getByRole("link", { name: "Tasks" })).toHaveAttribute(
       "aria-current",
       "page"
@@ -426,3 +433,93 @@ describe("Sidebar rail chrome", () => {
     expect(screen.queryByTestId("rail-connection-dot")).not.toBeInTheDocument();
   });
 });
+
+describe("Sidebar rail destinations", () => {
+  function renderAt(path: string) {
+    return render(
+      <MemoryRouter initialEntries={[path]}>
+        <Sidebar />
+        <LocationDisplay />
+      </MemoryRouter>
+    );
+  }
+
+  function openExpandedChat() {
+    act(() => {
+      useChatStore.setState({ panelOpen: true });
+      useShellStore.setState({ chatPanelPresentation: "expanded" });
+    });
+  }
+
+  const chatView = () => ({
+    panelOpen: useChatStore.getState().panelOpen,
+    presentation: useShellStore.getState().chatPanelPresentation,
+  });
+
+  beforeEach(() => {
+    mockGetCurrentProject.mockResolvedValue({ status: "ok", data: null });
+    mockGetProjects.mockResolvedValue({ status: "ok", data: [] });
+    useChatStore.setState({ panelOpen: false });
+    useShellStore.setState({ chatPanelPresentation: "compact" });
+  });
+
+  it.each([
+    ["1", "/tasks"],
+    ["2", "/artifacts"],
+    ["3", "/daemons"],
+    ["4", "/design"],
+  ])("⌘%s hides the expanded chat and shows %s full width", async (key, route) => {
+    const user = userEvent.setup();
+    renderAt("/settings");
+    openExpandedChat();
+
+    await user.keyboard(`{Meta>}${key}{/Meta}`);
+
+    expect(screen.getByTestId("loc")).toHaveTextContent(route);
+    expect(chatView()).toEqual({ panelOpen: false, presentation: "suspended" });
+  });
+
+  it("⌘5 brings the suspended chat back expanded and marks Chat as current", async () => {
+    const user = userEvent.setup();
+    renderAt("/tasks");
+    openExpandedChat();
+
+    await user.keyboard("{Meta>}1{/Meta}");
+    await user.keyboard("{Meta>}5{/Meta}");
+
+    expect(chatView()).toEqual({ panelOpen: true, presentation: "expanded" });
+    expect(screen.getByTestId("sidebar-nav-chat")).toHaveAttribute("aria-current", "page");
+    expect(screen.getByTestId("sidebar-nav-tasks")).toHaveAttribute("aria-current", "false");
+  });
+
+  it("⌘, opens Settings and hides the chat", () => {
+    renderAt("/tasks");
+    openExpandedChat();
+
+    fireEvent.keyDown(window, { key: ",", code: "Comma", metaKey: true });
+
+    expect(screen.getByTestId("loc")).toHaveTextContent("/settings");
+    expect(chatView().panelOpen).toBe(false);
+  });
+
+  it("clicking the current page from the expanded chat hides the chat", async () => {
+    const user = userEvent.setup();
+    renderAt("/tasks");
+    openExpandedChat();
+
+    await user.click(screen.getByTestId("sidebar-nav-tasks"));
+
+    expect(chatView()).toEqual({ panelOpen: false, presentation: "suspended" });
+  });
+
+  it("ignores rail shortcuts while a dialog is open", async () => {
+    const user = userEvent.setup();
+    renderAt("/tasks");
+    render(<div role="dialog" aria-modal="true" />);
+
+    await user.keyboard("{Meta>}2{/Meta}");
+
+    expect(screen.getByTestId("loc")).toHaveTextContent("/tasks");
+  });
+});
+

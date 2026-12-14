@@ -3,6 +3,7 @@ import { act } from "@testing-library/react";
 import { render, screen } from "../test/test-utils";
 import { Header } from "./Header";
 import { useShellStore } from "../stores/shellStore";
+import { useChatStore } from "../stores/chatStore";
 
 type ShellState = ReturnType<typeof useShellStore.getState>;
 
@@ -20,7 +21,14 @@ afterEach(() => {
   // useShellHeader normally clears these on unmount; reset by hand since we
   // poke the store directly here. Wrapped in act so any still-mounted Header
   // re-render is flushed without a warning.
-  setShell({ pageTitle: "", headerActions: null });
+  setShell({
+    pageTitle: "",
+    headerActions: null,
+    chatPanelPresentation: "compact",
+  });
+  act(() => {
+    useChatStore.setState({ panelOpen: false });
+  });
 });
 
 describe("Header (Hearth v2 AppTopBar)", () => {
@@ -43,6 +51,23 @@ describe("Header (Hearth v2 AppTopBar)", () => {
     );
     const page = screen.getByTestId("topbar-breadcrumb-page");
     expect(page.textContent).toBe("Tasks");
+  });
+
+  it("names the chat, not the page beneath it, while the full-window chat is shown", () => {
+    setShell({
+      pageTitle: "Tasks",
+      chatPanelPresentation: "expanded",
+      headerActions: <span data-testid="page-action">3 running</span>,
+    });
+    act(() => {
+      useChatStore.setState({ panelOpen: true });
+    });
+    render(<Header />);
+
+    expect(screen.getByTestId("topbar-breadcrumb-page").textContent).toBe(
+      "Chat"
+    );
+    expect(screen.queryByTestId("page-action")).not.toBeInTheDocument();
   });
 
   it("falls back to the Vertebrae page name when no page title is set", () => {

@@ -1,8 +1,8 @@
-/* ── Floating project chat: launcher pill + glass side panel ──
+/* ── Floating project chat: launcher pill + side panel ──
    Adapted from docs/design/lib/lib-chat.jsx (.hc-launch / .hc-panel).
-   The pill floats bottom-right; clicking it opens the local project chat in a
-   fixed floating-glass panel anchored at the same edge. Kept minimal — no drag,
-   no snap-dock. */
+   The pill floats bottom-right; clicking it opens the local project chat in an
+   opaque side panel anchored at the same edge. The page sheet reserves the
+   panel's reach, so the chat sits beside the page. */
 .hc-launch {
   position: fixed;
   right: var(--s-3);
@@ -117,12 +117,9 @@
 
 .hc-panel {
   position: fixed;
-  right: var(--s-3);
-  /* Match the task-detail float's vertical insets so the two side panels are
-     exactly the same height (38px clears the shell titlebar; see
-     `.detail-float`). */
-  top: calc(38px + var(--s-3));
-  bottom: var(--s-3);
+  right: var(--frame-inset);
+  top: var(--titlebar-height);
+  bottom: var(--frame-inset);
   /* Chat sits above unfocused detail panels. Paired inspectors have their
      own layer when they overlap an expanded chat. */
   z-index: 70;
@@ -131,17 +128,13 @@
   display: flex;
   flex-direction: column;
   overflow: hidden;
-  background: linear-gradient(
-    155deg,
-    color-mix(in oklch, var(--bg-3) 34%, transparent),
-    color-mix(in oklch, var(--bg-2) 28%, transparent)
-  );
-  -webkit-backdrop-filter: blur(30px) brightness(1.5) saturate(1);
-  backdrop-filter: blur(30px) brightness(1.5) saturate(1);
+  background: var(--surface-page);
   border-radius: var(--r-lg);
   /* Drill open through the fixed right edge. */
   animation: panel-drill-right var(--t-slow) var(--ease);
-  transition: width var(--t-slow) var(--ease);
+  transition:
+    width var(--t-slow) var(--ease),
+    margin-right var(--t-slow) var(--ease);
 }
 .hc-panel[data-resizing],
 .hc-panel.is-closing {
@@ -1762,16 +1755,6 @@
   transition-property: width, box-shadow;
   transition-duration: var(--t-slow), var(--t-base, 180ms);
   transition-timing-function: var(--ease);
-}
-
-.light .hc-panel {
-  background: linear-gradient(
-    155deg,
-    color-mix(in oklch, var(--surface-page) 78%, transparent),
-    color-mix(in oklch, var(--color-bg) 66%, transparent)
-  );
-  -webkit-backdrop-filter: blur(30px) saturate(1.35) brightness(1.03);
-  backdrop-filter: blur(30px) saturate(1.35) brightness(1.03);
 }
 
 /* Maximized chat workspace: three tonal panes on the canvas, separated by 8px
