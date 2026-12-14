@@ -192,7 +192,7 @@ export function ChatWindowManager({
     isResizing,
     isWindowResizing,
     renderedPanelWidth,
-    besideReach,
+    panelInsets,
     toggleMaximized,
     toggleFromShortcut,
     dismissMaximized,
@@ -830,10 +830,7 @@ export function ChatWindowManager({
     <div
       ref={panelRef}
       className={`hc-panel${closing ? " is-closing" : ""}`}
-      style={{
-        width: `${renderedPanelWidth}px`,
-        marginRight: besideReach ? `${String(besideReach)}px` : undefined,
-      }}
+      style={panelInsets}
       data-testid="chat-window-manager"
       data-focused={isFocused || undefined}
       data-closing={closing || undefined}

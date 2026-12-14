@@ -26,17 +26,31 @@ export const RESIZE_STEP = 16;
 /** Quiet period after the last window resize before width easing resumes. */
 const WINDOW_RESIZE_SETTLE_MS = 150;
 
-function panelRightEdge(panel: HTMLElement | null) {
-  const inset = panel ? parseFloat(getComputedStyle(panel).right) : Number.NaN;
+export interface ChatPanelInsets {
+  left: string;
+  right: string;
+}
 
-  return (
-    window.innerWidth -
-    (Number.isFinite(inset) ? inset : DEFAULT_PANEL_RIGHT_INSET)
-  );
+function panelRightEdge() {
+  return window.innerWidth - DEFAULT_PANEL_RIGHT_INSET;
 }
 
 export function expandedChatReach(fullWidth: number, panelsReach: number) {
   return Math.min(panelsReach, Math.max(0, fullWidth - MIN_PANEL_WIDTH));
+}
+
+export function compactPanelInsets(panelWidth: number): ChatPanelInsets {
+  return {
+    left: `calc(100% - var(--frame-inset) - ${String(panelWidth)}px)`,
+    right: "var(--frame-inset)",
+  };
+}
+
+export function expandedPanelInsets(besideReach: number): ChatPanelInsets {
+  return {
+    left: `${String(DEFAULT_PANEL_LEFT_INSET)}px`,
+    right: `calc(var(--frame-inset) + ${String(besideReach)}px)`,
+  };
 }
 
 interface UseChatPanelLayoutResult {
@@ -49,7 +63,7 @@ interface UseChatPanelLayoutResult {
   /** The window is mid-resize; width changes apply without easing. */
   isWindowResizing: boolean;
   renderedPanelWidth: number;
-  besideReach: number;
+  panelInsets: ChatPanelInsets;
   setPanelWidth: React.Dispatch<React.SetStateAction<number>>;
   setIsResizing: React.Dispatch<React.SetStateAction<boolean>>;
   computeMaximizedWidth: () => number;
@@ -63,9 +77,10 @@ interface UseChatPanelLayoutResult {
 
 /**
  * Panel width / maximize / resize-drag state machine for the floating chat
- * panel. The panel is right-anchored, so a drag on its left edge widens it as
- * the cursor moves left. The right edge comes from the panel's computed inset,
- * which an entering or exiting transform does not move.
+ * panel. The panel is placed by its left and right insets. Compact chat keeps
+ * the window's right edge, so a drag on its left edge widens it as the cursor
+ * moves left. Expanded chat keeps its left edge, so side panels beside it
+ * move only its right edge.
  */
 export function useChatPanelLayout(): UseChatPanelLayoutResult {
   const panelRef = useRef<HTMLDivElement>(null);
@@ -103,7 +118,7 @@ export function useChatPanelLayout(): UseChatPanelLayoutResult {
 
     return Math.max(
       MIN_PANEL_WIDTH,
-      panelRightEdge(panelRef.current) - DEFAULT_PANEL_LEFT_INSET
+      panelRightEdge() - DEFAULT_PANEL_LEFT_INSET
     );
   }, []);
 
@@ -161,7 +176,7 @@ export function useChatPanelLayout(): UseChatPanelLayoutResult {
   useEffect(() => {
     if (!isResizing) return;
     const onMove = (event: MouseEvent) => {
-      resizePanel(panelRightEdge(panelRef.current) - event.clientX);
+      resizePanel(panelRightEdge() - event.clientX);
     };
     const onUp = () => setIsResizing(false);
     document.addEventListener("mousemove", onMove);
@@ -218,7 +233,9 @@ export function useChatPanelLayout(): UseChatPanelLayoutResult {
     isResizing,
     isWindowResizing,
     renderedPanelWidth: isMaximized ? maximizedWidth - besideReach : panelWidth,
-    besideReach,
+    panelInsets: isMaximized
+      ? expandedPanelInsets(besideReach)
+      : compactPanelInsets(panelWidth),
     setPanelWidth,
     setIsResizing,
     computeMaximizedWidth,

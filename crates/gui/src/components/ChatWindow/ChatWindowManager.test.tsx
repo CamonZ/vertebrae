@@ -236,6 +236,13 @@ function createPersistedHistorySession(
   return session;
 }
 
+function expectChatWidth(width: number) {
+  expect(screen.getByTestId("chat-resize-handle")).toHaveAttribute(
+    "aria-valuenow",
+    String(width)
+  );
+}
+
 /** The compact panel keeps its workspace controls in the header's ⋯ menu. */
 function expandWorkspaceButton(): HTMLElement {
   fireEvent.click(screen.getByTestId("pane-overflow-menu"));
@@ -635,11 +642,11 @@ describe("ChatWindowManager", () => {
     render(<ChatWindowManager />);
 
     const panel = screen.getByTestId("chat-window-manager");
-    expect(panel).toHaveStyle({ width: "384px" });
+    expectChatWidth(384);
 
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
     expect(panel).toHaveAttribute("data-maximized", "true");
-    expect(panel).toHaveStyle({ width: "1146px" });
+    expectChatWidth(1146);
     expect(usePanelLayoutStore.getState().chat).toEqual({
       isPresent: true,
       renderedWidth: 1146,
@@ -649,7 +656,7 @@ describe("ChatWindowManager", () => {
 
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
     expect(panel).not.toHaveAttribute("data-maximized");
-    expect(panel).toHaveStyle({ width: "384px" });
+    expectChatWidth(384);
   });
 
   it("opens a closed panel straight into the maximized view", () => {
@@ -1181,14 +1188,45 @@ describe("ChatWindowManager", () => {
 
     render(<ChatWindowManager />);
 
-    const panel = screen.getByTestId("chat-window-manager");
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
-    expect(panel).toHaveStyle({ width: "1146px" });
+    expectChatWidth(1146);
 
     vi.stubGlobal("innerWidth", 900);
     fireEvent.resize(window);
 
-    expect(panel).toHaveStyle({ width: "846px" });
+    expectChatWidth(846);
+  });
+
+  it("keeps the expanded chat's left edge while a side panel opens and closes beside it", () => {
+    vi.stubGlobal("innerWidth", 1200);
+    const s1 = createSession({ id: "s1", label: "Task A" });
+    seedChats({
+      sessions: { s1 },
+      activeSessionId: "s1",
+      panelOpen: true,
+    });
+
+    render(<ChatWindowManager />);
+
+    const panel = screen.getByTestId("chat-window-manager");
+    fireEvent.keyDown(window, { key: "\\", metaKey: true });
+    const restingLeft = panel.style.left;
+
+    act(() => {
+      usePanelLayoutStore.getState().setPanelReach("task-detail", 466);
+    });
+
+    expect(panel.style.left).toBe(restingLeft);
+    expect(panel.style.right).toBe("calc(var(--frame-inset) + 466px)");
+    expectChatWidth(680);
+
+    act(() => {
+      usePanelLayoutStore.getState().clearPanelReach("task-detail");
+    });
+
+    expect(panel.style.left).toBe(restingLeft);
+    expect(panel.style.right).toBe("calc(var(--frame-inset) + 0px)");
+    expectChatWidth(1146);
   });
 
   it("keeps the history sidebar width when a new chat opens as a tab", async () => {
@@ -1268,7 +1306,7 @@ describe("ChatWindowManager", () => {
     fireEvent.keyDown(textarea, { key: "\\", metaKey: true });
 
     expect(panel).toHaveAttribute("data-maximized", "true");
-    expect(panel).toHaveStyle({ width: "1146px" });
+    expectChatWidth(1146);
   });
 
   it("manual keyboard resize exits maximized mode and stores the restored width", () => {
@@ -1291,7 +1329,7 @@ describe("ChatWindowManager", () => {
     });
 
     expect(panel).not.toHaveAttribute("data-maximized");
-    expect(panel).toHaveStyle({ width: "760px" });
+    expectChatWidth(760);
     expect(localStorage.getItem("chat-window-manager-width")).toBe("760");
   });
 
@@ -1738,7 +1776,7 @@ describe("ChatWindowManager", () => {
         "Load local chat Overflow active into active pane",
       ])
     );
-    expect(panel).toHaveStyle({ width: "1146px" });
+    expectChatWidth(1146);
 
     await user.click(
       miniPanel.getByRole("button", { name: "Subagents for Overflow active" })
@@ -1821,7 +1859,6 @@ describe("ChatWindowManager", () => {
     render(<ChatWindowManager />);
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
 
-    const panel = screen.getByTestId("chat-window-manager");
     const history = screen.getByTestId("local-chat-mini-panel");
     expect(history).toHaveAttribute("data-sidebar-width", "400");
     expect(history).toHaveClass("hc-mini-history");
@@ -1850,7 +1887,7 @@ describe("ChatWindowManager", () => {
 
     vi.stubGlobal("innerWidth", 900);
     fireEvent.resize(window);
-    expect(panel).toHaveStyle({ width: "846px" });
+    expectChatWidth(846);
     // The chat keeps its 360px minimum beside the sidebar.
     expect(screen.getAllByTestId("chat-pane")).toHaveLength(1);
     expect(useChatStore.getState().paneLayout.order).toHaveLength(2);
@@ -4375,7 +4412,7 @@ describe("ChatWindowManager", () => {
     act(() => useChatStore.setState({ panelOpen: false }));
 
     expect(panel).toHaveAttribute("data-maximized", "true");
-    expect(panel).toHaveStyle({ width: "1146px" });
+    expectChatWidth(1146);
     expect(usePanelLayoutStore.getState().chat).toEqual({
       isPresent: true,
       renderedWidth: 1146,

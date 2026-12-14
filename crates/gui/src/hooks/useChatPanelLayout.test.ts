@@ -15,20 +15,6 @@ function renderPanelHook() {
   return renderHook(() => useChatPanelLayout());
 }
 
-function attachPanel(
-  result: { current: ReturnType<typeof useChatPanelLayout> },
-  style: Partial<CSSStyleDeclaration>
-) {
-  const panel = document.createElement("div");
-  Object.assign(panel.style, style);
-  document.body.append(panel);
-
-  Object.defineProperty(result.current.panelRef, "current", {
-    configurable: true,
-    value: panel,
-  });
-}
-
 /** A workspace with two open chats; collapsing must leave it intact. */
 function seedWorkspace() {
   const layout = {
@@ -52,6 +38,7 @@ describe("useChatPanelLayout", () => {
 
   afterEach(() => {
     vi.useRealTimers();
+    vi.unstubAllGlobals();
   });
 
   describe("initial width", () => {
@@ -196,8 +183,8 @@ describe("useChatPanelLayout", () => {
     });
 
     it("widens leftward from the fixed right edge", () => {
+      vi.stubGlobal("innerWidth", 1000 + DEFAULT_PANEL_RIGHT_INSET);
       const { result } = renderPanelHook();
-      attachPanel(result, { right: `${String(window.innerWidth - 1000)}px` });
 
       act(() => result.current.startResizeDrag());
       act(() =>
@@ -238,15 +225,6 @@ describe("useChatPanelLayout", () => {
       );
 
       expect(result.current.computeMaximizedWidth()).toBe(expected);
-    });
-
-    it("measures from the panel's right inset", () => {
-      const { result } = renderPanelHook();
-      attachPanel(result, { right: `${String(window.innerWidth - 1100)}px` });
-
-      expect(result.current.computeMaximizedWidth()).toBe(
-        1100 - DEFAULT_PANEL_LEFT_INSET
-      );
     });
   });
 

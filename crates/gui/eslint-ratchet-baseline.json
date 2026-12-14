@@ -268,7 +268,7 @@
     "src/components/ChatWindow/ChatWindowManager.tsx": {
       "complexity": 2,
       "@typescript-eslint/no-unnecessary-condition": 8,
-      "@typescript-eslint/restrict-template-expressions": 5,
+      "@typescript-eslint/restrict-template-expressions": 4,
       "max-lines": 1,
       "@typescript-eslint/no-confusing-void-expression": 5,
       "@typescript-eslint/no-non-null-assertion": 2,
