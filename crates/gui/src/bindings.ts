@@ -3905,6 +3905,12 @@ format?: string | null;
  */
 logical_key?: string | null; 
 /**
+ * When Sacrum accepted the first event of this log's logical item.
+ * Clients order items by it; rows stored before Sacrum recorded it
+ * omit it and fall back to `created_at`.
+ */
+item_started_at?: string | null; 
+/**
  * When created
  */
 created_at: string }

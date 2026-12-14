@@ -518,6 +518,12 @@ pub struct SessionLog {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub logical_key: Option<String>,
 
+    /// When Sacrum accepted the first event of this log's logical item.
+    /// Clients order items by it; rows stored before Sacrum recorded it
+    /// omit it and fall back to `created_at`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item_started_at: Option<DateTime<Utc>>,
+
     /// When created
     #[serde(alias = "inserted_at")]
     pub created_at: DateTime<Utc>,
@@ -532,6 +538,7 @@ impl SessionLog {
             content: content.into(),
             format: None,
             logical_key: None,
+            item_started_at: None,
             created_at: Utc::now(),
         }
     }

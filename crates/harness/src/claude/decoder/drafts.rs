@@ -1,3 +1,5 @@
+use std::collections::{HashMap, HashSet};
+
 use chrono::Utc;
 use serde_json::{Map, Value};
 use vertebrae_core::session::{
@@ -5,13 +7,146 @@ use vertebrae_core::session::{
     ProviderThreadRef, StreamId, ThreadId, ToolCallId, UpdateSemantics,
 };
 
-use super::ClaudeStreamDecoder;
+use super::{ClaudeStreamDecoder, SnapshotBlockState, StreamMessageState};
 
 impl ClaudeStreamDecoder {
-    pub(super) fn content_block_item_id(&self, block_index: u64) -> Option<ItemId> {
-        self.current_item_id
-            .as_ref()
-            .map(|message_id| ItemId::new(format!("{}:block:{block_index}", message_id.as_str())))
+    pub(super) fn stream_message_mut(&mut self, stream_id: &StreamId) -> &mut StreamMessageState {
+        self.stream_messages.entry(stream_id.clone()).or_default()
+    }
+
+    /// Borrow an assistant record's message identity for the duration of
+    /// `decode_message`, returning the stream's active streamed identity to
+    /// restore afterwards.
+    pub(super) fn borrow_assistant_item_id(
+        &mut self,
+        stream_id: &StreamId,
+        object: &Map<String, Value>,
+    ) -> Option<ItemId> {
+        let state = self.stream_message_mut(stream_id);
+        let streamed_item_id = state.current_item_id.clone();
+        let provider_id = object
+            .get("message")
+            .and_then(Value::as_object)
+            .and_then(|message| string(message, "id"))
+            .map(ItemId::new);
+        state.current_item_id = provider_id
+            .or_else(|| state.current_item_id.clone())
+            .or_else(|| {
+                string(object, "uuid")
+                    .or_else(|| string(object, "id"))
+                    .map(ItemId::new)
+            });
+        streamed_item_id
+    }
+
+    /// Stable identity of one content block, shared by its deltas and its
+    /// completed snapshot. A message without a provider id gets one generated
+    /// from the record that opened it, kept until the message stops.
+    pub(super) fn content_block_item_id(
+        &mut self,
+        stream_id: &StreamId,
+        block_index: u64,
+    ) -> ItemId {
+        let sequence = self.provider_sequence;
+        let message_id = self
+            .stream_message_mut(stream_id)
+            .current_item_id
+            .get_or_insert_with(|| ItemId::new(format!("claude-message:{sequence}")));
+        ItemId::new(format!("{}:block:{block_index}", message_id.as_str()))
+    }
+
+    /// Index of a completed snapshot's first block within its message, along
+    /// with the streamed block indices already consumed by earlier single-block
+    /// snapshots of the same message. A multi-block record is the whole message
+    /// and resets both offset and consumed indices so repeated whole-message
+    /// snapshots map back to the original block IDs.
+    pub(super) fn begin_assistant_snapshot(
+        &mut self,
+        stream_id: &StreamId,
+        blocks: u64,
+    ) -> (u64, HashSet<u64>) {
+        let state = self.stream_message_mut(stream_id);
+        let Some(message_id) = state.current_item_id.clone() else {
+            state.snapshot_state = None;
+            return (0, HashSet::new());
+        };
+        match state.snapshot_state.take() {
+            Some(snapshot) if snapshot.message_id == message_id && blocks == 1 => {
+                let offset = snapshot.seen_blocks;
+                state.snapshot_state = Some(SnapshotBlockState {
+                    message_id,
+                    seen_blocks: offset + 1,
+                    matched_streamed_blocks: HashSet::new(),
+                });
+                (offset, snapshot.matched_streamed_blocks)
+            }
+            _ => {
+                state.snapshot_state = Some(SnapshotBlockState {
+                    message_id,
+                    seen_blocks: blocks,
+                    matched_streamed_blocks: HashSet::new(),
+                });
+                (0, HashSet::new())
+            }
+        }
+    }
+
+    pub(super) fn finish_assistant_snapshot(
+        &mut self,
+        stream_id: &StreamId,
+        matched: HashSet<u64>,
+    ) {
+        if let Some(snapshot) = self
+            .stream_messages
+            .get_mut(stream_id)
+            .and_then(|state| state.snapshot_state.as_mut())
+        {
+            snapshot.matched_streamed_blocks = matched;
+        }
+    }
+
+    pub(super) fn streamed_blocks(
+        &self,
+        stream_id: &StreamId,
+        reasoning: bool,
+    ) -> Option<&HashMap<u64, String>> {
+        self.stream_messages.get(stream_id).map(|state| {
+            if reasoning {
+                &state.streamed_reasoning_blocks
+            } else {
+                &state.streamed_text_blocks
+            }
+        })
+    }
+
+    /// Streamed block a completed snapshot block continues. Claude's
+    /// snapshot can omit blocks that streamed before it (e.g. thinking), so
+    /// its content index may differ from the streamed block index; reuse the
+    /// first unmatched streamed block with the same text, and advance
+    /// positional fallback past any already-consumed index.
+    pub(super) fn snapshot_block_index(
+        streamed: Option<&HashMap<u64, String>>,
+        matched: &mut HashSet<u64>,
+        text: &str,
+        content_index: u64,
+    ) -> u64 {
+        let block_index = streamed
+            .into_iter()
+            .flat_map(HashMap::iter)
+            .filter(|(block_index, streamed_text)| {
+                streamed_text.as_str() == text && !matched.contains(*block_index)
+            })
+            .map(|(block_index, _)| *block_index)
+            .min()
+            .unwrap_or_else(|| {
+                let mut candidate = content_index;
+                while matched.contains(&candidate) {
+                    candidate += 1;
+                }
+                candidate
+            });
+        matched.insert(block_index);
+        block_index
     }
 
     #[expect(

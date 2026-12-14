@@ -491,3 +491,36 @@ fn steering_replay_keeps_distinct_same_text_inputs_in_their_provider_turn() {
         }
     }
 }
+
+#[test]
+fn updatable_items_without_provider_ids_get_stable_line_ids() {
+    let line = |payload: Value| {
+        json!({"timestamp":"2026-01-01T00:00:00Z", "type":"response_item", "payload":payload})
+            .to_string()
+            + "\n"
+    };
+    let body = [
+        line(json!({"type":"reasoning","summary":[{"type":"summary_text","text":"think"}]})),
+        line(json!({"type":"message","role":"assistant","content":[{"type":"output_text","text":"answer"}]})),
+        line(json!({"type":"message","id":"msg-1","role":"assistant","content":[{"type":"output_text","text":"named"}]})),
+    ]
+    .concat();
+    let ids = |drafts: Vec<HarnessEventDraftV1>| {
+        drafts
+            .into_iter()
+            .filter(|draft| {
+                matches!(
+                    draft.payload,
+                    HarnessEventPayloadV1::Text(_) | HarnessEventPayloadV1::Reasoning(_)
+                )
+            })
+            .map(|draft| draft.correlation.item_id.map(|id| id.as_str().to_owned()))
+            .collect::<Vec<_>>()
+    };
+    let first = ids(parse(&body));
+    assert_eq!(first.len(), 3);
+    assert!(first.iter().all(Option::is_some), "{first:?}");
+    assert_eq!(first[2].as_deref(), Some("msg-1"));
+    assert_ne!(first[0], first[1]);
+    assert_eq!(ids(parse(&body)), first, "replay reproduces generated ids");
+}

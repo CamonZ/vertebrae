@@ -54,7 +54,11 @@ impl ClaudeStreamDecoder {
                 "message content is not an array".into(),
             ));
         };
-        let mut matched_streamed_text_blocks = HashSet::new();
+        let (offset, mut matched_streamed_blocks) = if assistant {
+            self.begin_assistant_snapshot(stream_id, content.len() as u64)
+        } else {
+            (0, HashSet::new())
+        };
         for (index, item) in content.iter().enumerate() {
             let item = item.as_object().ok_or_else(|| {
                 ClaudeDecodeError::Malformed(format!(
@@ -67,21 +71,12 @@ impl ClaudeStreamDecoder {
                 "text" => {
                     let text = required_string(item, "text", "text content block")?;
                     if assistant {
-                        // Claude's completed snapshot can omit blocks that
-                        // streamed before this text (e.g. thinking), so its
-                        // content index may differ from the streamed block
-                        // index; reuse the streamed block's index by text.
-                        let block_index = self
-                            .streamed_text_blocks
-                            .iter()
-                            .filter(|(block_index, streamed_text)| {
-                                streamed_text.as_str() == text
-                                    && !matched_streamed_text_blocks.contains(*block_index)
-                            })
-                            .map(|(block_index, _)| *block_index)
-                            .min()
-                            .unwrap_or(index as u64);
-                        matched_streamed_text_blocks.insert(block_index);
+                        let block_index = Self::snapshot_block_index(
+                            self.streamed_blocks(stream_id, false),
+                            &mut matched_streamed_blocks,
+                            text,
+                            offset + index as u64,
+                        );
                         let mut draft = self.draft(
                             stream_id.clone(),
                             thread_id,
@@ -92,15 +87,25 @@ impl ClaudeStreamDecoder {
                                 completion_status: Some(CompletionStatus::Completed),
                             }),
                         );
-                        draft.correlation.item_id = self.content_block_item_id(block_index);
-                        draft.correlation.message_id = self.current_item_id.clone();
+                        draft.correlation.item_id =
+                            Some(self.content_block_item_id(stream_id, block_index));
+                        draft.correlation.message_id = self
+                            .stream_messages
+                            .get(stream_id)
+                            .and_then(|state| state.current_item_id.clone());
                         drafts.push(draft);
                     }
                 }
                 "thinking" => {
                     let text = required_string(item, "thinking", "thinking content block")?;
                     if assistant {
-                        drafts.push(self.draft(
+                        let block_index = Self::snapshot_block_index(
+                            self.streamed_blocks(stream_id, true),
+                            &mut matched_streamed_blocks,
+                            text,
+                            offset + index as u64,
+                        );
+                        let mut draft = self.draft(
                             stream_id.clone(),
                             thread_id,
                             parent.clone(),
@@ -108,7 +113,14 @@ impl ClaudeStreamDecoder {
                             HarnessEventPayloadV1::Reasoning(
                                 vertebrae_core::session::ReasoningEvent { text: text.into() },
                             ),
-                        ));
+                        );
+                        draft.correlation.item_id =
+                            Some(self.content_block_item_id(stream_id, block_index));
+                        draft.correlation.message_id = self
+                            .stream_messages
+                            .get(stream_id)
+                            .and_then(|state| state.current_item_id.clone());
+                        drafts.push(draft);
                     }
                 }
                 "tool_use" | "server_tool_use" => {
@@ -227,6 +239,9 @@ impl ClaudeStreamDecoder {
                 )),
             }
         }
+        if assistant {
+            self.finish_assistant_snapshot(stream_id, matched_streamed_blocks);
+        }
         Ok(())
     }
 
@@ -325,13 +340,18 @@ impl ClaudeStreamDecoder {
                         .map(str::to_owned),
                 });
             }
-            drafts.push(self.draft(
+            // Each TodoWrite call replaces the plan; its tool id identifies
+            // that snapshot live and in transcript replay alike.
+            let mut draft = self.draft(
                 stream_id.clone(),
                 thread_id,
                 parent,
                 UpdateSemantics::Snapshot,
                 HarnessEventPayloadV1::Plan(PlanEvent { entries }),
-            ));
+            );
+            draft.correlation.item_id =
+                Some(vertebrae_core::session::ItemId::new(format!("plan:{id}")));
+            drafts.push(draft);
         }
         Ok(())
     }

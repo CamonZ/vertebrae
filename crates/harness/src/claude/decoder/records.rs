@@ -32,25 +32,6 @@ impl ClaudeStreamDecoder {
         self.provider_sequence = provider_sequence;
         let object = value.as_object().expect("validated Claude record object");
         let record_type = string(object, "type").expect("validated Claude record type");
-        // Nested `message_start`/`message_stop` own current_item_id's
-        // lifecycle. Do not null it here on other top-level record types
-        // (system, tool_progress, rate_limit_event, ...): those can
-        // legitimately interleave mid-block with an in-progress text stream,
-        // and nulling would strip item_id from later deltas in that same
-        // block, orphaning the GUI's streaming overlay for it. Claude emits a
-        // single-block `assistant` snapshot after each content block, before
-        // `message_stop`, so an `assistant` record borrows its own id only
-        // while it decodes and then restores the streamed message's id.
-        let streamed_item_id = (record_type == "assistant").then(|| self.current_item_id.clone());
-        if record_type == "assistant" {
-            self.current_item_id = object
-                .get("message")
-                .and_then(Value::as_object)
-                .and_then(|message| string(message, "id"))
-                .or_else(|| string(object, "uuid"))
-                .or_else(|| string(object, "id"))
-                .map(ItemId::new);
-        }
         let parent_tool_call = string(object, "parent_tool_use_id").map(ToolCallId::new);
         let agent_id = string(object, "agent_id")
             .or_else(|| string(object, "agentId"))
@@ -196,14 +177,17 @@ impl ClaudeStreamDecoder {
             }
             "assistant" => {
                 self.decode_fast_mode_state(object, &thread_id, &stream_id, &mut drafts);
-                self.decode_message(
+                let streamed_item_id = self.borrow_assistant_item_id(&stream_id, object);
+                let result = self.decode_message(
                     object,
                     true,
                     &thread_id,
                     &stream_id,
                     parent_tool_call,
                     &mut drafts,
-                )?;
+                );
+                self.stream_message_mut(&stream_id).current_item_id = streamed_item_id;
+                result?;
             }
             "user" => self.decode_message(
                 object,
@@ -215,6 +199,7 @@ impl ClaudeStreamDecoder {
             )?,
             "result" => {
                 self.decode_fast_mode_state(object, &thread_id, &stream_id, &mut drafts);
+                self.stream_messages.remove(&stream_id);
                 self.decode_result(
                     object,
                     &thread_id,
@@ -391,9 +376,6 @@ impl ClaudeStreamDecoder {
                     code: Some("claude_unknown_record".into()),
                 }),
             )),
-        }
-        if let Some(streamed_item_id) = streamed_item_id {
-            self.current_item_id = streamed_item_id;
         }
         Ok(drafts)
     }
@@ -625,14 +607,17 @@ impl ClaudeStreamDecoder {
                 }
             }
             Some("message_start") => {
-                self.current_item_id = event
+                let state = self.stream_message_mut(stream_id);
+                state.current_item_id = event
                     .get("message")
                     .and_then(Value::as_object)
                     .and_then(|message| string(message, "id"))
                     .map(ItemId::new);
-                self.streamed_text_blocks.clear();
+                state.streamed_text_blocks.clear();
+                state.streamed_reasoning_blocks.clear();
+                state.snapshot_state = None;
             }
-            Some("message_stop") => self.current_item_id = None,
+            Some("message_stop") => self.stream_message_mut(stream_id).current_item_id = None,
             Some("content_block_start" | "content_block_stop" | "ping") => {}
             Some("error") => {
                 let message = event
@@ -695,6 +680,11 @@ impl ClaudeStreamDecoder {
                 let text = string(delta, "thinking").ok_or_else(|| {
                     ClaudeDecodeError::Malformed("thinking_delta has no thinking text".into())
                 })?;
+                self.stream_message_mut(stream_id)
+                    .streamed_reasoning_blocks
+                    .entry(block_index)
+                    .or_default()
+                    .push_str(text);
                 HarnessEventPayloadV1::Reasoning(vertebrae_core::session::ReasoningEvent {
                     text: text.into(),
                 })
@@ -702,7 +692,8 @@ impl ClaudeStreamDecoder {
             Some("text_delta") => {
                 let text = string(delta, "text")
                     .ok_or_else(|| ClaudeDecodeError::Malformed("text_delta has no text".into()))?;
-                self.streamed_text_blocks
+                self.stream_message_mut(stream_id)
+                    .streamed_text_blocks
                     .entry(block_index)
                     .or_default()
                     .push_str(text);
@@ -741,7 +732,7 @@ impl ClaudeStreamDecoder {
             UpdateSemantics::Delta,
             payload,
         );
-        draft.correlation.item_id = self.content_block_item_id(block_index);
+        draft.correlation.item_id = Some(self.content_block_item_id(stream_id, block_index));
         drafts.push(draft);
         Ok(())
     }

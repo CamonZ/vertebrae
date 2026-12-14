@@ -179,9 +179,15 @@ the pending status onto a second line that disappears on completion.
 The fixture uses the Bash input and output from the
 [captured Codex child session](../../harness/tests/codex/fixtures/child-sessions/child.jsonl)
 with synthetic event IDs, progress, a second call and surrounding text.
+The calls interleave: A starts, B starts, usage, background work and an
+uncorrelated note arrive, A's arguments are replaced, B finishes, then A.
+Events are accepted a microsecond apart and carry their item's
+`item_started_at`; the persisted history omits A's first event.
 It mocks Tauri commands and events and mounts the production run pane.
-A pass requires the same disclosure to stay expanded and visible within one
-CSS pixel of its original offset during progress, completion, reconnect and
-replacement with persisted history. It also prepends an earlier text snapshot
+A pass requires A to stay above B with its updated arguments, the note to
+stay below B, and the same
+disclosure to stay expanded and visible within one CSS pixel of its original
+offset during progress, completion, reconnect and replacement with persisted
+history. It also prepends an earlier text snapshot
 while the result is open. It measures a mounted pane across data
 refreshes. It does not test restoring a pane after application restart.

@@ -29,16 +29,23 @@ const execution = {
   started_at,
 };
 
+// Sacrum accepts each event a microsecond apart and stamps it with the
+// acceptance time of its item's first event.
+const accepted = (sequence: number) =>
+  started_at.replace("Z", String(sequence).padStart(3, "0") + "Z");
+
 function log(
   sequence: number,
   type: string,
-  data: Record<string, unknown>
+  data: Record<string, unknown>,
+  itemSequence = sequence
 ): SessionLog {
   const id = String(sequence);
   return {
     id,
     format: "harness",
-    created_at: started_at,
+    created_at: accepted(sequence),
+    item_started_at: accepted(itemSequence),
     step_execution_id: execution.id,
     logical_key: "harness:" + id,
     content: JSON.stringify({
@@ -55,10 +62,11 @@ function log(
 }
 
 const tool_call_id = "exec-da5af6af-b2f4-4d0a-a158-eb7efab7d140";
+const command = "/bin/zsh -lc 'echo from-subagent'";
 const call = log(3, "tool_call", {
   tool_call_id,
   name: "Bash",
-  input: { command: "/bin/zsh -lc 'echo from-subagent'", cwd: "/fixture" },
+  input: { command, cwd: "/fixture" },
   status: "started",
 });
 const other = log(4, "tool_call", {
@@ -67,19 +75,48 @@ const other = log(4, "tool_call", {
   input: { query: "fixture" },
   status: "running",
 });
-const progress = log(5, "tool_output", {
-  tool_call_id,
-  output: "working",
+// Between B starting and A's update: usage, background work and an
+// uncorrelated event. None of them may split the turn or move A below B.
+const usage = log(5, "usage", { turn_delta: { output_tokens: 3 } });
+const work = log(6, "background_work", {
+  work_id: "fixture-work",
+  kind: "shell",
   status: "running",
+  description: "Fixture background work",
 });
-const result = log(7, "tool_output", {
-  tool_call_id,
-  output: "from-subagent\n",
-  status: "completed",
-  content_semantics: "snapshot",
-});
+const note = "Uncorrelated note.";
+const uncorrelated = log(7, "text", { text: note });
+// Interleaved: A's arguments are replaced after B starts, B finishes first.
+const updatedCall = log(
+  8,
+  "tool_call",
+  {
+    tool_call_id,
+    name: "Bash",
+    input: { command, cwd: "/fixture/updated" },
+    status: "running",
+  },
+  3
+);
+const progress = log(
+  9,
+  "tool_output",
+  { tool_call_id, output: "working", status: "running" },
+  3
+);
+const result = log(
+  11,
+  "tool_output",
+  {
+    tool_call_id,
+    output: "from-subagent\n",
+    status: "completed",
+    content_semantics: "snapshot",
+  },
+  3
+);
 const before = log(2, "text", { text: "Earlier transcript.\n\n".repeat(48) });
-const after = log(8, "text", { text: "Later transcript.\n\n".repeat(48) });
+const after = log(12, "text", { text: "Later transcript.\n\n".repeat(48) });
 let history = [before, call, other, after];
 
 initializeProjectScope(scope);
@@ -161,7 +198,26 @@ async function verify() {
           ?.textContent === expected
     );
     positions[stage] = offset();
+    const [first, second] = document.querySelectorAll(".tool-activity-call");
+    const noteNode = document.evaluate(
+      `//*[contains(text(), "${note}")]`,
+      scroll,
+      null,
+      XPathResult.FIRST_ORDERED_NODE_TYPE,
+      null
+    ).singleNodeValue;
     if (
+      !noteNode ||
+      !second ||
+      !(
+        second.compareDocumentPosition(noteNode) &
+        Node.DOCUMENT_POSITION_FOLLOWING
+      ) ||
+      !first?.contains(anchor) ||
+      !second ||
+      !first
+        .querySelector('[aria-label="Raw arguments"]')
+        ?.textContent?.includes("/fixture/updated") ||
       !anchor.isConnected ||
       anchor.ariaExpanded !== "true" ||
       offset() < 0 ||
@@ -177,17 +233,33 @@ async function verify() {
       step_execution_id: execution.id,
       session_log: row,
     });
+  await emit(usage);
+  await emit(work);
+  await emit(uncorrelated);
+  await emit(updatedCall);
   await emit(progress);
   await check("progress", "working");
-  const otherResult = log(6, "tool_output", {
-    tool_call_id: "other",
-    output: "done",
-    status: "completed",
-  });
+  const otherResult = log(
+    10,
+    "tool_output",
+    { tool_call_id: "other", output: "done", status: "completed" },
+    4
+  );
   await emit(otherResult);
   await emit(result);
   await check("completed", "from-subagent\n");
-  history = [before, call, other, otherResult, result, after];
+  // Compacted history has lost A's first event.
+  history = [
+    before,
+    other,
+    usage,
+    work,
+    uncorrelated,
+    updatedCall,
+    otherResult,
+    result,
+    after,
+  ];
   await fetchExecutionLogs(scope, execution.id, () => true);
   await check("reconnect", "from-subagent\n");
   useSessionLogStore.getState().setLogs(execution.id, history);

@@ -9,6 +9,11 @@
 import type { SessionLog } from "../bindings";
 import { isHiddenTurn } from "../utils/gateChat";
 import {
+  displayRanks,
+  sequenceHarnessRows,
+  type OrderRow,
+} from "./harnessOrder";
+import {
   backgroundWorkKind,
   backgroundWorkStatus,
   type BackgroundRosterUpdate,
@@ -950,13 +955,19 @@ export interface ConversationParseOptions {
 interface HarnessEntry {
   toolKey?: string;
   raw: HarnessRawEvent;
+  execution: string;
   stream: string;
   timestamp: string;
+  /** Display position; events sort by it after sequence-ordered reduction. */
+  rank: number;
 }
 
-function orderedHarnessEntries(logs: SessionLog[]) {
-  const entries: HarnessEntry[] = [];
-  const slots = new Map<string, HarnessEntry[]>();
+/**
+ * Deduplicated harness entries in stream sequence order, each with its
+ * first-seen display rank.
+ */
+function orderedHarnessEntries(logs: SessionLog[]): HarnessEntry[] {
+  const rows: (OrderRow & { entry: HarnessEntry })[] = [];
   const seen = new Set<string>();
 
   for (const log of logs) {
@@ -975,24 +986,22 @@ function orderedHarnessEntries(logs: SessionLog[]) {
     seen.add(id);
 
     const stream = JSON.stringify([log.step_execution_id, raw.stream_id]);
-    const entry = { raw, stream, timestamp: log.created_at };
-    entries.push(entry);
-
-    if (typeof raw.sequence === "number") {
-      const group = slots.get(stream) ?? [];
-      group.push(entry);
-      slots.set(stream, group);
-    }
+    const execution = log.step_execution_id;
+    rows.push({
+      raw,
+      execution,
+      stream,
+      createdAt: log.created_at,
+      itemStartedAt: log.item_started_at ?? null,
+      entry: { raw, execution, stream, timestamp: log.created_at, rank: 0 },
+    });
   }
 
-  for (const group of slots.values()) {
-    group.sort((a, b) => (b.raw.sequence ?? 0) - (a.raw.sequence ?? 0));
-  }
-  return entries.map((entry) =>
-    typeof entry.raw.sequence === "number"
-      ? (slots.get(entry.stream)?.pop() ?? entry)
-      : entry
-  );
+  const ranks = displayRanks(rows);
+  return sequenceHarnessRows(rows).map((row, index) => {
+    row.entry.rank = ranks.get(row) ?? index;
+    return row.entry;
+  });
 }
 
 function mergeToolInput(previous: unknown, update: unknown): unknown {
@@ -1112,9 +1121,11 @@ export function parseSessionLogs(
   options: ConversationParseOptions = {}
 ): ConversationEvent[] {
   const events: ConversationEvent[] = [];
+  // Display rank of each event, parallel to `events`.
+  const ranks: number[] = [];
   const stateByStream = new Map<string, HarnessParseState>();
 
-  for (const { raw, stream, timestamp, toolKey } of projectToolUpdates(
+  for (const { raw, stream, timestamp, toolKey, rank } of projectToolUpdates(
     orderedHarnessEntries(logs)
   )) {
     let state = stateByStream.get(stream);
@@ -1153,6 +1164,7 @@ export function parseSessionLogs(
         state.todoListByItemId.set(ev.itemId, events.length);
       }
       events.push(ev);
+      ranks.push(rank);
     }
 
     const turnKey = harnessTurnKey(raw);
@@ -1185,7 +1197,11 @@ export function parseSessionLogs(
     }
   }
 
-  return events;
+  // Reduction ran in stream sequence; show each item where it first appeared.
+  return events
+    .map((event, index) => ({ event, rank: ranks[index] ?? index, index }))
+    .sort((a, b) => a.rank - b.rank || a.index - b.index)
+    .map(({ event }) => event);
 }
 
 /**

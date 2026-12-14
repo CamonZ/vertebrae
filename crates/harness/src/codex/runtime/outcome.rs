@@ -1,9 +1,15 @@
 use serde_json::Value;
 use vertebrae_core::session::{
-    CompletionStatus, OutcomeMetrics, SessionUsage, TokenUsage, TurnOutcome, TurnUsage,
+    CompletionStatus, ItemId, OutcomeMetrics, SessionUsage, TokenUsage, TurnOutcome, TurnUsage,
 };
 
 use crate::codex::{number, optional_string};
+
+#[derive(Debug, Clone)]
+pub(super) struct OpenAgentMessage {
+    canonical_id: ItemId,
+    provider_id: Option<String>,
+}
 
 #[derive(Default)]
 pub(crate) struct TurnAccumulator {
@@ -13,6 +19,103 @@ pub(crate) struct TurnAccumulator {
     pub(super) last_usage: Option<TurnUsage>,
     pub(super) context_tokens: Option<u64>,
     pub(super) context_window: Option<u64>,
+    /// Active agent messages per stream, tracking the canonical identity chosen
+    /// on the first notification alongside any provider item id for matching
+    /// until completion.
+    pub(super) open_messages: std::collections::HashMap<String, Vec<OpenAgentMessage>>,
+    pub(super) generated_messages: u64,
+}
+
+impl TurnAccumulator {
+    /// Identity of an agent message notification. Keeps the canonical identity
+    /// chosen on the first notification (generated or provider-backed) across
+    /// deltas and completion even when provider-ID availability changes mid-
+    /// message, isolates distinct explicit provider IDs and streams, and clears
+    /// the open entry on completion.
+    pub(super) fn message_id(
+        &mut self,
+        provider_id: Option<String>,
+        stream: &str,
+        turn: &str,
+        completes: bool,
+    ) -> ItemId {
+        let id = match provider_id {
+            Some(pid) => self.resolve_provider_message_id(pid, stream, completes),
+            None => self.resolve_unidentified_message_id(stream, turn, completes),
+        };
+        if self
+            .open_messages
+            .get(stream)
+            .is_some_and(std::vec::Vec::is_empty)
+        {
+            self.open_messages.remove(stream);
+        }
+        id
+    }
+
+    fn resolve_provider_message_id(
+        &mut self,
+        pid: String,
+        stream: &str,
+        completes: bool,
+    ) -> ItemId {
+        let entries = self.open_messages.entry(stream.to_owned()).or_default();
+        if let Some(index) = entries
+            .iter()
+            .position(|entry| entry.provider_id.as_deref() == Some(pid.as_str()))
+        {
+            return if completes {
+                entries.remove(index).canonical_id
+            } else {
+                entries[index].canonical_id.clone()
+            };
+        }
+        if let Some(index) = entries.iter().position(|entry| entry.provider_id.is_none()) {
+            return if completes {
+                entries.remove(index).canonical_id
+            } else {
+                entries[index].provider_id = Some(pid);
+                entries[index].canonical_id.clone()
+            };
+        }
+        let canonical_id = ItemId::new(pid.clone());
+        if !completes {
+            entries.push(OpenAgentMessage {
+                canonical_id: canonical_id.clone(),
+                provider_id: Some(pid),
+            });
+        }
+        canonical_id
+    }
+
+    fn resolve_unidentified_message_id(
+        &mut self,
+        stream: &str,
+        turn: &str,
+        completes: bool,
+    ) -> ItemId {
+        let entries = self.open_messages.entry(stream.to_owned()).or_default();
+        let matched_index = entries
+            .iter()
+            .rposition(|entry| entry.provider_id.is_none())
+            .or_else(|| (!entries.is_empty()).then(|| entries.len() - 1));
+        if let Some(index) = matched_index {
+            return if completes {
+                entries.remove(index).canonical_id
+            } else {
+                entries[index].canonical_id.clone()
+            };
+        }
+        self.generated_messages += 1;
+        let canonical_id = ItemId::new(format!("codex-message:{turn}:{}", self.generated_messages));
+        if !completes {
+            entries.push(OpenAgentMessage {
+                canonical_id: canonical_id.clone(),
+                provider_id: None,
+            });
+        }
+        canonical_id
+    }
 }
 
 pub(crate) fn validate_structured_output(
@@ -222,5 +325,65 @@ mod tests {
         assert_eq!(snapshot.tokens.output_tokens, 9792);
         assert_eq!(snapshot.context_tokens, Some(98480));
         assert_eq!(snapshot.context_window, Some(258400));
+    }
+
+    #[test]
+    fn reconciles_mixed_provider_and_generated_message_ids_without_leaking_open_state() {
+        // ID-less delta -> P1 completion -> ID-less delta -> P2 completion
+        let mut acc = TurnAccumulator::default();
+        let g1_delta = acc.message_id(None, "root", "t1", false);
+        let g1_done = acc.message_id(Some("p1".into()), "root", "t1", true);
+        assert_eq!(g1_delta, g1_done);
+        assert!(acc.open_messages.is_empty());
+
+        let g2_delta = acc.message_id(None, "root", "t1", false);
+        let g2_done = acc.message_id(Some("p2".into()), "root", "t1", true);
+        assert_eq!(g2_delta, g2_done);
+        assert_ne!(g1_delta, g2_delta);
+        assert!(acc.open_messages.is_empty());
+
+        // P1 delta -> ID-less completion
+        let p1_delta = acc.message_id(Some("p1".into()), "root", "t1", false);
+        let p1_done = acc.message_id(None, "root", "t1", true);
+        assert_eq!(p1_delta.as_str(), "p1");
+        assert_eq!(p1_done, p1_delta);
+        assert!(acc.open_messages.is_empty());
+
+        // ID-less delta -> P1 delta -> P1 completion
+        let canon = acc.message_id(None, "root", "t1", false);
+        let mid = acc.message_id(Some("p1".into()), "root", "t1", false);
+        let done = acc.message_id(Some("p1".into()), "root", "t1", true);
+        assert_eq!(mid, canon);
+        assert_eq!(done, canon);
+        assert!(acc.open_messages.is_empty());
+
+        // P1 delta -> P1 completion -> P2 delta -> P2 completion
+        let a1 = acc.message_id(Some("p1".into()), "root", "t1", false);
+        let a2 = acc.message_id(Some("p1".into()), "root", "t1", true);
+        let b1 = acc.message_id(Some("p2".into()), "root", "t1", false);
+        let b2 = acc.message_id(Some("p2".into()), "root", "t1", true);
+        assert_eq!((a1.as_str(), a2.as_str()), ("p1", "p1"));
+        assert_eq!((b1.as_str(), b2.as_str()), ("p2", "p2"));
+        assert!(acc.open_messages.is_empty());
+
+        // Interleaved streams, distinct explicit IDs, and standalone completion
+        let s1_p1 = acc.message_id(Some("p1".into()), "stream-a", "t1", false);
+        let s2_gen = acc.message_id(None, "stream-b", "t1", false);
+        let s1_p2 = acc.message_id(Some("p2".into()), "stream-a", "t1", false);
+        let standalone = acc.message_id(Some("p9".into()), "stream-a", "t1", true);
+        assert_eq!(standalone.as_str(), "p9");
+        assert_eq!(
+            acc.message_id(Some("p2".into()), "stream-a", "t1", true),
+            s1_p2
+        );
+        assert_eq!(
+            acc.message_id(Some("p1".into()), "stream-a", "t1", true),
+            s1_p1
+        );
+        assert_eq!(
+            acc.message_id(Some("p3".into()), "stream-b", "t1", true),
+            s2_gen
+        );
+        assert!(acc.open_messages.is_empty());
     }
 }
