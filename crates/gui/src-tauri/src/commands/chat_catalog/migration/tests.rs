@@ -25,7 +25,7 @@ fn session(id: &str) -> LocalChatSessionIndexEntry {
 
 fn queue_session(catalog: &mut Catalog, session: &LocalChatSessionIndexEntry) -> Value {
     let id = key("project", &session.id);
-    let mut payload = projection(session);
+    let mut payload = project_session(session, None);
     payload["classifications"] = json!([{
         "tool_id": "a".repeat(64),
         "input_hash": "b".repeat(64),
@@ -117,26 +117,17 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
         .await
         .unwrap();
     remote.lock().unwrap().offline = true;
-    assert!(
-        finish(&client, "project", "machine", &mut store, root.path(), None)
-            .await
-            .is_err()
-    );
+    assert!(finish(&client, "project", "machine", &mut store, None)
+        .await
+        .is_err());
     assert_eq!(fs::read_to_string(&index).unwrap(), source);
     assert!(store.catalog().migration.verified.is_empty());
 
     let mut restarted = DurableCatalog::load(path.clone()).unwrap();
     remote.lock().unwrap().offline = false;
-    finish(
-        &client,
-        "project",
-        "machine",
-        &mut restarted,
-        root.path(),
-        None,
-    )
-    .await
-    .unwrap();
+    finish(&client, "project", "machine", &mut restarted, None)
+        .await
+        .unwrap();
 
     let remaining: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
     assert_eq!(remaining, json!({"version": 1, "sessions": [unsupported]}));
@@ -163,9 +154,9 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
         &mut recovered,
     );
     assert_eq!(recovered.len(), 1);
-    assert_eq!(recovered[0].label, "Legacy conversation");
+    assert_eq!(recovered[0].metadata.label, "Legacy conversation");
     assert_eq!(
-        recovered[0].provider_resume_id.as_deref(),
+        recovered[0].metadata.provider_resume_id.as_deref(),
         Some("provider-resume")
     );
     assert_eq!(
@@ -199,16 +190,9 @@ async fn interrupted_readback_retains_sources_then_restart_verifies_and_retires_
     // Crash after checkpointing but before cleanup: retry without a network connection.
     fs::write(&index, &source).unwrap();
     remote.lock().unwrap().offline = true;
-    finish(
-        &client,
-        "project",
-        "machine",
-        &mut restarted,
-        root.path(),
-        None,
-    )
-    .await
-    .unwrap();
+    finish(&client, "project", "machine", &mut restarted, None)
+        .await
+        .unwrap();
     let remaining: Value = serde_json::from_slice(&fs::read(&index).unwrap()).unwrap();
     assert_eq!(remaining, json!({"version": 1, "sessions": [unsupported]}));
 }
@@ -276,8 +260,10 @@ fn cleanup_preserves_foreign_unmapped_unknown_and_malformed_sources() {
     });
     let foreign = session("foreign");
     let unmapped = session("unmapped");
+    let mut nullable = serde_json::to_value(&chat).unwrap();
+    nullable["queuedMessages"] = Value::Null;
     let rows = vec![
-        serde_json::to_value(&chat).unwrap(),
+        nullable,
         serde_json::to_value(&foreign).unwrap(),
         serde_json::to_value(&unmapped).unwrap(),
         unknown,
@@ -371,11 +357,9 @@ async fn a_failed_later_page_cannot_verify_a_matching_earlier_page() {
         project_id: "project".into(),
     });
 
-    assert!(
-        finish(&client, "project", "machine", &mut store, root.path(), None)
-            .await
-            .is_err()
-    );
+    assert!(finish(&client, "project", "machine", &mut store, None)
+        .await
+        .is_err());
     assert!(load(&path).unwrap().migration.verified.is_empty());
     assert_eq!(fs::read_to_string(index).unwrap(), source);
 }
@@ -406,7 +390,12 @@ fn terminal_deletion_wins_during_import_without_retaining_a_conflict() {
     assert!(can_retire(&catalog, &chat));
     assert!(catalog.chat("project", "chat").unwrap().desired().is_none());
     assert!(!catalog.chat("project", "chat").unwrap().is_conflicted());
-    let _ = enqueue(&mut catalog, "project", "chat", projection(&chat));
+    let _ = enqueue(
+        &mut catalog,
+        "project",
+        "chat",
+        project_session(&chat, None),
+    );
     assert!(catalog.chat("project", "chat").unwrap().desired().is_none());
 }
 

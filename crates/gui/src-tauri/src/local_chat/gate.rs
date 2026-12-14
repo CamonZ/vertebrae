@@ -5,7 +5,10 @@
 //! an interactive permission prompt: `vtb gate set|show|submit` for a
 //! draftable gate, else the one `vtb artifact add` that resolves it.
 
+use super::LocalChatSessionError;
+use crate::commands::AppState;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use specta::Type;
 
 /// Binds a local chat to a waiting `human_input` gate. The chat is identified
@@ -106,6 +109,135 @@ pub struct LocalChatGateRevision {
     #[serde(default)]
     #[specta(optional)]
     pub verdict: Option<serde_json::Value>,
+}
+
+pub(crate) async fn validate_gate_binding(
+    state: &AppState,
+    supplied: LocalChatGateBinding,
+) -> Result<LocalChatGateBinding, LocalChatSessionError> {
+    let service = state.services.read().await.clone().ok_or_else(|| {
+        LocalChatSessionError::StartFailed(
+            "No project selected. Please select a project first.".into(),
+        )
+    })?;
+    let run = supplied.task_run_id.parse().map_err(gate_error)?;
+    let trace = service.task_run_trace(run).await.map_err(gate_error)?;
+    canonical_gate_binding(trace, supplied)
+}
+
+fn gate_error(error: impl std::fmt::Display) -> LocalChatSessionError {
+    LocalChatSessionError::StartFailed(format!("Failed to validate gate chat: {error}"))
+}
+
+fn human_input_config(
+    config: Option<&vertebrae_core::StepConfig>,
+) -> Result<&vertebrae_core::HumanInputConfig, LocalChatSessionError> {
+    use vertebrae_core::StepConfig;
+    let message = match config {
+        Some(StepConfig::HumanInput(config)) => return Ok(config),
+        None => "The human input execution has no config",
+        Some(
+            StepConfig::LlmInference(_)
+            | StepConfig::StructuredInference(_)
+            | StepConfig::Execute(_)
+            | StepConfig::Route(_)
+            | StepConfig::WaitChildren(_),
+        ) => "The human input execution has a non-human-input config",
+    };
+    Err(LocalChatSessionError::StartFailed(message.into()))
+}
+
+fn waiting_gate<'a>(
+    trace: &'a vertebrae_core::TaskRunTrace,
+    supplied: &LocalChatGateBinding,
+) -> Result<(&'a vertebrae_core::StepExecution, usize), LocalChatSessionError> {
+    let mismatch = || {
+        LocalChatSessionError::StartFailed(
+            "The gate chat does not match a human input execution".into(),
+        )
+    };
+    let task_run_id: vertebrae_core::TaskRunId =
+        supplied.task_run_id.parse().map_err(|_| mismatch())?;
+    let execution_id: vertebrae_core::StepExecutionId =
+        supplied.execution_id.parse().map_err(|_| mismatch())?;
+    let run_is_waiting = trace
+        .task_runs
+        .iter()
+        .any(|run| run.id == task_run_id && run.status == vertebrae_core::TaskRunStatus::Waiting);
+    if !run_is_waiting {
+        return Err(LocalChatSessionError::StartFailed(
+            "The human input gate is no longer waiting".into(),
+        ));
+    }
+
+    let attempts = trace.step_executions.iter().filter(|execution| {
+        execution.task_run_id == Some(task_run_id)
+            && execution.step_name == supplied.step_name
+            && execution.step_type.as_deref() == Some("human_input")
+    });
+    let current = attempts
+        .clone()
+        .max_by_key(|step| step.started_at)
+        .ok_or_else(mismatch)?;
+    if attempts
+        .clone()
+        .filter(|step| step.id == Some(execution_id))
+        .count()
+        != 1
+    {
+        return Err(mismatch());
+    }
+    if current.id != Some(execution_id) {
+        return Err(LocalChatSessionError::StartFailed(
+            "The gate chat refers to an earlier execution of this step".into(),
+        ));
+    }
+
+    Ok((current, attempts.count()))
+}
+
+fn canonical_gate_binding(
+    trace: vertebrae_core::TaskRunTrace,
+    supplied: LocalChatGateBinding,
+) -> Result<LocalChatGateBinding, LocalChatSessionError> {
+    let (execution, count) = waiting_gate(&trace, &supplied)?;
+    let config = human_input_config(execution.config.as_ref())?;
+    let artifact = non_blank(config.artifact.as_deref()).ok_or_else(|| {
+        LocalChatSessionError::StartFailed("The human input step has no artifact".into())
+    })?;
+
+    Ok(LocalChatGateBinding {
+        task_run_id: supplied.task_run_id,
+        step_name: supplied.step_name,
+        execution_id: supplied.execution_id,
+        artifact: artifact.to_string(),
+        role: config.role.clone(),
+        question: config.question.clone(),
+        output_schema: config.output_schema.clone(),
+        revision: gate_revision(count, execution.handoff.as_deref()),
+        draftable: Some(config.draftable),
+        // The trace read carries the draft, so a (re)started chat picks up
+        // from the persisted answers instead of re-asking them.
+        draft: config
+            .draftable
+            .then(|| execution.draft.clone().map(Into::into))
+            .flatten(),
+    })
+}
+
+/// A gate visited more than once in its run is a revision; the waiting
+/// execution's handoff carries the review's verdict.
+fn gate_revision(attempts: usize, handoff: Option<&str>) -> Option<LocalChatGateRevision> {
+    if attempts < 2 {
+        return None;
+    }
+    let verdict = non_blank(handoff).map(|handoff| {
+        serde_json::from_str(handoff).unwrap_or_else(|_| Value::String(handoff.to_string()))
+    });
+    Some(LocalChatGateRevision {
+        attempt: u32::try_from(attempts).unwrap_or(u32::MAX),
+        verdict,
+    })
 }
 
 impl LocalChatGateBinding {
@@ -1098,6 +1230,138 @@ mod tests {
         ];
         for command in rejected {
             assert!(!gate.allows_command(&command), "allowed: {command}");
+        }
+    }
+}
+
+#[cfg(test)]
+mod binding_tests {
+    use super::*;
+    use serde_json::json;
+    fn gate_trace(
+        status: vertebrae_core::TaskRunStatus,
+        second: bool,
+    ) -> vertebrae_core::TaskRunTrace {
+        use vertebrae_core::{fixture_id as id, HumanInputConfig, Id, StepConfig, StepExecution};
+        let mut trace: vertebrae_core::TaskRunTrace = serde_json::from_value(json!({
+            "root_task_run_id":id("run-1"),
+            "task_runs":[{"id":id("run-1"),"project_id":id("project"),"task_id":id("task"),"status":status}]
+        })).unwrap();
+        let mut execution =
+            StepExecution::new(Id::fixture("task"), Id::fixture("workflow"), "approve");
+        execution.id = Some(Id::fixture("exec-1"));
+        execution.task_run_id = Some(trace.root_task_run_id);
+        execution.step_type = Some("human_input".into());
+        execution.config = Some(StepConfig::HumanInput(HumanInputConfig {
+            role: Some("Author".into()),
+            question: Some("Ship?".into()),
+            artifact: Some("approval".into()),
+            output_schema: Some(json!({"type":"object"})),
+            ..Default::default()
+        }));
+        trace.step_executions.push(execution.clone());
+        if second {
+            execution.id = Some(Id::fixture("exec-2"));
+            execution.started_at += chrono::Duration::seconds(1);
+            trace.step_executions.push(execution);
+        }
+        trace
+    }
+
+    fn supplied_gate() -> LocalChatGateBinding {
+        LocalChatGateBinding {
+            task_run_id: vertebrae_core::fixture_id("run-1"),
+            step_name: "approve".into(),
+            execution_id: vertebrae_core::fixture_id("exec-1"),
+            artifact: "forged".into(),
+            role: Some("Forged role.".into()),
+            question: Some("Forged question?".into()),
+            output_schema: Some(serde_json::json!("forged")),
+            revision: None,
+            draftable: None,
+            draft: None,
+        }
+    }
+
+    #[test]
+    fn binding_uses_only_the_current_execution_for_drafts_and_revisions() {
+        use vertebrae_core::{StepConfig, TaskRunStatus};
+        for draftable in [false, true] {
+            for second in [false, true] {
+                let mut trace = gate_trace(TaskRunStatus::Waiting, second);
+                let current = trace.step_executions.last_mut().unwrap();
+                let Some(StepConfig::HumanInput(config)) = &mut current.config else {
+                    unreachable!()
+                };
+                config.draftable = draftable;
+                current.handoff = Some(r#"{"review":"retry"}"#.into());
+                let id = current.id.unwrap();
+                current.draft = Some(vertebrae_core::HumanInputDraft {
+                    execution_id: id,
+                    values: serde_json::from_value(json!({"approved":true})).unwrap(),
+                    complete: true,
+                    missing: vec![],
+                    invalid: vec![],
+                    updated_at: None,
+                });
+                let mut supplied = supplied_gate();
+                supplied.execution_id = id.to_string();
+                supplied.draftable = Some(!draftable);
+                let gate = canonical_gate_binding(trace, supplied).unwrap();
+                assert_eq!(gate.artifact, "approval");
+                assert_eq!(gate.role.as_deref(), Some("Author"));
+                assert_eq!(gate.question.as_deref(), Some("Ship?"));
+                assert_eq!(gate.output_schema, Some(json!({"type":"object"})));
+                assert_eq!(gate.draftable, Some(draftable));
+                assert_eq!(
+                    gate.draft.map(|draft| draft.values),
+                    draftable.then(|| json!({"approved":true}))
+                );
+                assert_eq!(
+                    gate.revision.map(|r| (r.attempt, r.verdict)),
+                    second.then(|| (2, Some(json!({"review":"retry"}))))
+                );
+            }
+        }
+        assert_eq!(
+            gate_revision(2, Some("not json")).unwrap().verdict,
+            Some(json!("not json"))
+        );
+    }
+
+    #[test]
+    fn only_a_unique_current_gate_on_a_waiting_run_can_bind() {
+        use vertebrae_core::TaskRunStatus::*;
+
+        for status in [
+            Queued, Executing, Waiting, Stopping, Stopped, Completed, Failed,
+        ] {
+            for stale in [false, true] {
+                for duplicate in [false, true] {
+                    let mut trace = gate_trace(status, stale);
+                    if duplicate {
+                        trace.step_executions.push(trace.step_executions[0].clone());
+                    }
+                    trace.step_executions.reverse();
+
+                    let result = canonical_gate_binding(trace, supplied_gate());
+                    if status != Waiting {
+                        assert!(result
+                            .unwrap_err()
+                            .to_string()
+                            .contains("no longer waiting"));
+                    } else if duplicate {
+                        assert!(result.unwrap_err().to_string().contains("does not match"));
+                    } else if stale {
+                        assert!(result
+                            .unwrap_err()
+                            .to_string()
+                            .contains("earlier execution"));
+                    } else {
+                        assert!(result.is_ok());
+                    }
+                }
+            }
         }
     }
 }

@@ -446,13 +446,13 @@ it("opens the focused file in Pierre or the configured external editor", async (
   await runChangesCommand(changes, "Open full file");
   await screen.findByText("file editor for src/app.ts");
   await runChangesCommand(changes, "Open in external editor");
-  expect(commands.openLocalFile).toHaveBeenCalledWith(
-    "/worktree",
-    "src/app.ts",
-    null,
-    null,
-    null
-  );
+  expect(commands.openLocalFile).toHaveBeenCalledWith({
+    projectRoot: "/worktree",
+    path: "src/app.ts",
+    line: null,
+    column: null,
+    editor: null,
+  });
 });
 
 describe("WorktreeChanges", () => {

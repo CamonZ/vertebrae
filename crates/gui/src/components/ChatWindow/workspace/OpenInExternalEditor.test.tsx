@@ -35,13 +35,13 @@ it("forwards effective worktree and location through the app's current editor se
 
   await userEvent.click(screen.getByRole("button"));
 
-  expect(commands.openLocalFile).toHaveBeenCalledExactlyOnceWith(
-    "/main",
-    "src/a.ts",
-    12,
-    3,
-    "command:code"
-  );
+  expect(commands.openLocalFile).toHaveBeenCalledExactlyOnceWith({
+    projectRoot: "/main",
+    path: "src/a.ts",
+    line: 12,
+    column: 3,
+    editor: "command:code",
+  });
 
   useUIStore.setState({ externalEditor: "command:zed" });
 
@@ -50,13 +50,13 @@ it("forwards effective worktree and location through the app's current editor se
   );
   await userEvent.click(screen.getByRole("button"));
 
-  expect(commands.openLocalFile).toHaveBeenLastCalledWith(
-    "/feature",
-    "src/a.ts",
-    7,
-    null,
-    "command:zed"
-  );
+  expect(commands.openLocalFile).toHaveBeenLastCalledWith({
+    projectRoot: "/feature",
+    path: "src/a.ts",
+    line: 7,
+    column: null,
+    editor: "command:zed",
+  });
 });
 
 it("uses existing default behavior without an editor setting and reports launch failure", async () => {
@@ -69,13 +69,13 @@ it("uses existing default behavior without an editor setting and reports launch 
   render(<OpenInExternalEditor root="/main" path="src/a.ts" available />);
   await userEvent.click(screen.getByRole("button"));
 
-  expect(commands.openLocalFile).toHaveBeenCalledExactlyOnceWith(
-    "/main",
-    "src/a.ts",
-    null,
-    null,
-    null
-  );
+  expect(commands.openLocalFile).toHaveBeenCalledExactlyOnceWith({
+    projectRoot: "/main",
+    path: "src/a.ts",
+    line: null,
+    column: null,
+    editor: null,
+  });
   expect(screen.getByRole("alert")).toHaveTextContent("Editor launch failed");
 });
 

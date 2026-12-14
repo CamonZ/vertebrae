@@ -1,0 +1,313 @@
+use super::*;
+use crate::local_chat::session_index::{CatalogMetadata, LocalChatDiscussionBinding};
+
+#[derive(Serialize, Deserialize)]
+struct CatalogPayload {
+    #[serde(default)]
+    status: LocalChatActivityStatus,
+    metadata: Summary,
+    task_id: Option<String>,
+    parent_chat_id: Option<String>,
+    review_thread_id: Option<Uuid>,
+    gate_execution_id: Option<String>,
+    gate_task_run_id: Option<String>,
+    #[serde(default, skip_deserializing)]
+    classifications: Value,
+    #[serde(default)]
+    deleted: bool,
+}
+
+#[derive(Serialize, Deserialize)]
+struct Summary {
+    #[serde(flatten)]
+    session: CatalogMetadata,
+    #[serde(rename = "entityLevel", skip_serializing_if = "Option::is_none")]
+    level: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    kind: Option<String>,
+    #[serde(flatten)]
+    pr: Option<PullRequest>,
+}
+
+#[derive(Serialize, Deserialize)]
+pub(super) struct PullRequest {
+    pr_host: String,
+    pr_owner: String,
+    pr_repo: String,
+    pr_number: u64,
+}
+
+#[derive(Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ChatAssociation {
+    ticket_id: Option<String>,
+    ticket_title: Option<String>,
+    entity_level: Option<String>,
+    #[serde(flatten)]
+    local: serde_json::Map<String, Value>,
+}
+
+/// A chat's linked PR as the GUI saves it on the association
+/// (`stores/prLinks.ts`). Sacrum keeps its `host`, `owner`, `repo` and
+/// `number` as `pr_<field>`.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LinkedPrRecord {
+    host: String,
+    owner: String,
+    repo: String,
+    number: u64,
+    title: String,
+    state: Option<String>,
+    url: String,
+}
+
+/// The association's `pullRequest`: pinned to a worktree branch, or to none
+/// for a chat synced from another machine. `pr: None` is an unlink.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct PrLinkRecord {
+    worktree_path: Option<String>,
+    branch: Option<String>,
+    pr: Option<LinkedPrRecord>,
+    changed_at: Option<String>,
+}
+
+impl ChatAssociation {
+    fn path(&self) -> Option<&str> {
+        self.local.get("worktreePath")?.as_str()
+    }
+
+    fn branch(&self) -> Option<&str> {
+        self.local
+            .get("prBranch")
+            .and_then(Value::as_str)
+            .or_else(|| self.local.get("branch")?.as_str())
+    }
+
+    fn linked_pr(&self) -> Option<LinkedPrRecord> {
+        let link = PrLinkRecord::deserialize(self.local.get("pullRequest")?).ok()?;
+        let current =
+            link.worktree_path.as_deref() == self.path() && link.branch.as_deref() == self.branch();
+        link.pr.filter(|pr| current && pr.number > 0)
+    }
+
+    fn sync_pr(&mut self, remote: Option<PullRequest>) {
+        let local = self.linked_pr();
+        let Some(remote) = remote.filter(PullRequest::valid) else {
+            if local.is_some() {
+                self.local.remove("pullRequest");
+            }
+            return;
+        };
+        if local.is_some_and(|pr| remote.matches(&pr)) {
+            return;
+        }
+
+        let PullRequest {
+            pr_host: host,
+            pr_owner: owner,
+            pr_repo: repo,
+            pr_number: number,
+        } = remote;
+        let link = PrLinkRecord {
+            worktree_path: self.path().map(str::to_owned),
+            branch: self.branch().map(str::to_owned),
+            pr: Some(LinkedPrRecord {
+                url: format!("https://{host}/{owner}/{repo}/pull/{number}"),
+                host,
+                owner,
+                repo,
+                number,
+                title: String::new(),
+                state: None,
+            }),
+            changed_at: None,
+        };
+        self.local.insert("pullRequest".into(), json!(link));
+    }
+}
+
+impl PullRequest {
+    fn valid(&self) -> bool {
+        self.pr_number > 0
+            && !self.pr_host.is_empty()
+            && !self.pr_owner.is_empty()
+            && !self.pr_repo.is_empty()
+    }
+
+    fn matches(&self, local: &LinkedPrRecord) -> bool {
+        self.pr_host == local.host
+            && self.pr_number == local.number
+            && self.pr_owner.eq_ignore_ascii_case(&local.owner)
+            && self.pr_repo.eq_ignore_ascii_case(&local.repo)
+    }
+}
+
+pub(super) fn project_session(
+    session: &LocalChatSessionIndexEntry,
+    current: Option<&Record>,
+) -> Value {
+    let discussion = session.discussion_binding.as_ref();
+    let local = session
+        .association
+        .as_ref()
+        .filter(|_| discussion.is_none());
+    let association = local
+        .and_then(|value| ChatAssociation::deserialize(value).ok())
+        .unwrap_or_default();
+    let pr = association.linked_pr().map(|link| PullRequest {
+        pr_host: link.host,
+        pr_owner: link.owner,
+        pr_repo: link.repo,
+        pr_number: link.number,
+    });
+    let metadata = Summary {
+        session: session.metadata.clone(),
+        level: association.entity_level,
+        kind: discussion.map(|_| "discussion".into()),
+        pr,
+    };
+
+    json!(CatalogPayload {
+        status: session.activity_status,
+        metadata,
+        task_id: association.ticket_id,
+        parent_chat_id: discussion
+            .map(|binding| &binding.parent_chat_id)
+            .or(session.parent_chat_id.as_ref())
+            .cloned(),
+        review_thread_id: discussion.map(|binding| binding.review_thread_id),
+        gate_execution_id: session.gate.as_ref().map(|g| g.execution_id.clone()),
+        gate_task_run_id: session.gate.as_ref().map(|g| g.task_run_id.clone()),
+        classifications: current
+            .map_or_else(|| json!([]), |r| r.visible()["classifications"].clone()),
+        deleted: false,
+    })
+}
+
+pub(super) fn hydrate_snapshot(
+    catalog: &Catalog,
+    project_id: &str,
+    project_path: &str,
+    sessions: &mut Vec<LocalChatSessionIndexEntry>,
+) {
+    for (id, record) in catalog.records(project_id) {
+        let EntityKey::Chat(chat) = id else {
+            continue;
+        };
+        let previous = sessions.iter().find(|s| s.id == chat.0);
+        let sidecar = catalog.sidecars.get(&key(project_id, &chat.0));
+        let hydrated = hydrate_record(&chat.0, record, project_path, previous, sidecar);
+        if matches!(hydrated, Hydrated::Invalid) {
+            continue;
+        }
+
+        sessions.retain(|s| s.id != chat.0);
+        if let Hydrated::Session(session) = hydrated {
+            sessions.push(*session);
+        }
+    }
+}
+
+pub(super) enum Hydrated {
+    Deleted,
+    Session(Box<LocalChatSessionIndexEntry>),
+    Invalid,
+}
+
+/// Visible summary of one catalog record. Local-only association and gate
+/// details come from the previous visible session or the durable sidecar.
+pub(super) fn hydrate_record(
+    chat_id: &str,
+    record: &Record,
+    project_path: &str,
+    previous: Option<&LocalChatSessionIndexEntry>,
+    sidecar: Option<&migration::Sidecar>,
+) -> Hydrated {
+    let raw = record.visible();
+    if raw["deleted"] == true {
+        return Hydrated::Deleted;
+    }
+    let Ok(payload) = CatalogPayload::deserialize(raw) else {
+        return Hydrated::Invalid;
+    };
+    let discussion = payload.metadata.kind.as_deref() == Some("discussion");
+    let (discussion_binding, association, gate) = if discussion {
+        let (Some(parent_chat_id), Some(review_thread_id)) =
+            (payload.parent_chat_id.clone(), payload.review_thread_id)
+        else {
+            return Hydrated::Invalid;
+        };
+        let worktree_path = previous
+            .and_then(|s| s.discussion_binding.as_ref())
+            .or_else(|| sidecar.and_then(|s| s.discussion.as_ref()))
+            .and_then(|binding| binding.worktree_path.clone());
+        (
+            Some(LocalChatDiscussionBinding {
+                worktree_path,
+                parent_chat_id,
+                review_thread_id,
+            }),
+            None,
+            None,
+        )
+    } else {
+        let local = previous
+            .and_then(|s| s.association.as_ref())
+            .filter(|v| v.is_object())
+            .or_else(|| sidecar.and_then(|s| s.association.as_ref()));
+        let gate = previous
+            .and_then(|s| s.gate.as_ref())
+            .or_else(|| sidecar.and_then(|s| s.gate.as_ref()));
+        let association = hydrate_association(
+            local,
+            payload.task_id,
+            payload.metadata.level,
+            payload.metadata.pr,
+        );
+        (None, Some(association), gate.cloned())
+    };
+
+    Hydrated::Session(Box::new(LocalChatSessionIndexEntry {
+        id: chat_id.into(),
+        metadata: payload.metadata.session,
+        activity_status: payload.status,
+        project_path: Some(project_path.into()),
+        parent_chat_id: payload.parent_chat_id,
+        steering_turn_ids: previous
+            .and_then(|s| s.steering_turn_ids.as_ref())
+            .or_else(|| sidecar.and_then(|s| s.steering_turn_ids.as_ref()))
+            .cloned(),
+        queued_messages: None,
+        discussion_binding,
+        association,
+        gate,
+    }))
+}
+
+pub(super) fn hydrate_association(
+    local: Option<&Value>,
+    ticket_id: Option<String>,
+    level: Option<String>,
+    pr: Option<PullRequest>,
+) -> Value {
+    let mut association = local
+        .and_then(|value| ChatAssociation::deserialize(value).ok())
+        .unwrap_or_else(|| ChatAssociation {
+            local: serde_json::Map::from_iter([
+                ("worktreePath".into(), Value::Null),
+                ("branch".into(), Value::Null),
+                ("lastProcessedAt".into(), Value::Null),
+                ("processedAtCount".into(), json!(0)),
+                ("awaitingWorktree".into(), Value::Null),
+                ("recentWorktrees".into(), json!([])),
+            ]),
+            ..ChatAssociation::default()
+        });
+    association.ticket_id = ticket_id;
+    association.ticket_title = None;
+    association.entity_level = Some(level.unwrap_or_else(|| "ticket".into()));
+    association.sync_pr(pr);
+    json!(association)
+}

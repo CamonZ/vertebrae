@@ -435,26 +435,11 @@ async fn classify_scoped(
     let (Some(project_path), Some(session_id)) = (project_path, session_id) else {
         return classify_cached(config, commands).await;
     };
-    let expected_connection = state
-        .sacrum_client
-        .read()
-        .await
-        .as_ref()
-        .map(|client| client.connection_identity().to_string())
-        .ok_or_else(|| invalid("No catalog connection."))?;
-    let persisted =
+    let (target, persisted) =
         super::chat_catalog::load_classifications(state, &project_path, &session_id).await?;
     let (output, additions) = classify_durable(config, commands, persisted).await?;
     if !additions.is_empty() {
-        super::chat_catalog::store_classifications(
-            state,
-            app,
-            &project_path,
-            &session_id,
-            additions,
-            &expected_connection,
-        )
-        .await?;
+        target.store(state, app, additions).await?;
     }
     Ok(output)
 }

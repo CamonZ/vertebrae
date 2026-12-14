@@ -312,10 +312,6 @@ fn invalid(message: &str) -> CommandError {
 /// with a diagnostic under the `chat_attention` log target.
 #[tauri::command]
 #[specta::specta]
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub async fn classify_chat_turn_attention(
     app: tauri::AppHandle,
     state: tauri::State<'_, AppState>,
@@ -339,12 +335,6 @@ pub async fn classify_chat_turn_attention(
     let fingerprint = fingerprint(&config)?;
 
     // The durable record is optional: without a catalog the answer still counts.
-    let expected_connection = state
-        .sacrum_client
-        .read()
-        .await
-        .as_ref()
-        .map(|client| client.connection_identity().to_string());
     let persisted = match &input.project_path {
         Some(project_path) => {
             super::chat_catalog::load_classifications(&state, project_path, &input.session_id)
@@ -366,28 +356,15 @@ pub async fn classify_chat_turn_attention(
         &fingerprint,
         &input.turn_key,
         &input.message,
-        persisted.as_deref().unwrap_or_default(),
+        persisted
+            .as_ref()
+            .map_or(&[], |(_, entries)| entries.as_slice()),
         input.allow_inference,
     )
     .await;
 
-    if let (Some(record), Some(project_path), Some(connection), Some(_)) = (
-        judgement.store,
-        &input.project_path,
-        &expected_connection,
-        &persisted,
-    ) {
-        if super::chat_catalog::store_classifications(
-            &state,
-            &app,
-            project_path,
-            &input.session_id,
-            vec![record],
-            connection,
-        )
-        .await
-        .is_err()
-        {
+    if let (Some(record), Some((target, _))) = (judgement.store, persisted) {
+        if target.store(&state, &app, vec![record]).await.is_err() {
             // Capacity (`chat_classification_capacity`) or catalog failures keep
             // the answer for this session; the next restart asks no model either.
             tracing::warn!(target: LOG_TARGET, event = "store_failed", chat_id = %input.session_id);

@@ -161,6 +161,8 @@ mod external_editor;
 mod fonts;
 mod github;
 mod local_chat;
+mod worktree;
+pub use worktree::*;
 mod notification;
 mod project;
 mod runs;

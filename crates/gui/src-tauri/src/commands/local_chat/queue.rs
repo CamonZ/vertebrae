@@ -38,7 +38,7 @@ fn write_queue(
         return crate::private_file::remove(&file).map_err(|_| queue_error());
     };
     if session.id != id
-        || session.harness != LocalChatHarnessKind::Acp
+        || session.metadata.harness != LocalChatHarnessKind::Acp
         || session.queued_messages.as_ref().is_none_or(Vec::is_empty)
     {
         return Err(queue_error());
@@ -72,7 +72,7 @@ fn read_queues(directory: &Path) -> Result<Vec<LocalChatSessionIndexEntry>, Comm
             }
             let bytes = fs::read(entry.path()).ok()?;
             let session: LocalChatSessionIndexEntry = serde_json::from_slice(&bytes).ok()?;
-            (session.harness == LocalChatHarnessKind::Acp
+            (session.metadata.harness == LocalChatHarnessKind::Acp
                 && session
                     .queued_messages
                     .as_ref()
@@ -103,7 +103,7 @@ mod tests {
         let snapshots = read_queues(&directory).unwrap();
         assert_eq!(snapshots.len(), 1);
         assert_eq!(
-            snapshots[0].provider_resume_id.as_deref(),
+            snapshots[0].metadata.provider_resume_id.as_deref(),
             Some("provider-id")
         );
         assert_eq!(

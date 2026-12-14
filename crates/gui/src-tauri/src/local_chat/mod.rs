@@ -8,6 +8,8 @@ pub(crate) mod harness;
 pub(crate) mod harnesses;
 pub(crate) mod manager;
 pub(crate) mod permissions;
+pub(crate) mod replay;
+pub(crate) mod session_index;
 pub(crate) mod standby;
 pub(crate) mod title_inference;
 pub(crate) mod worktree_delta;
@@ -86,7 +88,9 @@ pub(crate) use events::{
     LocalChatTextEvent, LocalChatToolCallEvent, LocalChatToolResultEvent,
     LocalChatTurnStartedEvent,
 };
-pub use gate::{LocalChatGateBinding, LocalChatGateRevision};
+pub use gate::LocalChatGateBinding;
+#[cfg(test)]
+pub use gate::LocalChatGateRevision;
 pub(crate) use harness::{
     CreateLocalChatSessionInput, HarnessCreateSessionInput, LocalChatHarness,
     LocalChatHarnessCatalog, LocalChatHarnessInfo, LocalChatHarnessKind, LocalChatModelOption,
