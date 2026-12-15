@@ -13,6 +13,7 @@ import { chatNumberHint } from "../ChatWindow/chatTabs";
 import { contextScope, usePaletteScope } from "./paletteScopes";
 import { useChatStore } from "../../stores/chatStore";
 import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
+import { useProjectSwitcherStore } from "../../stores/projectSwitcherStore";
 import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { useFactoryFilterStore } from "../../stores/factoryFilterStore";
 import { useUIStore } from "../../stores/uiStore";
@@ -132,6 +133,25 @@ describe("CommandPalette", () => {
 
     openPalette();
     expect(screen.queryByRole("tab", { name: "Changes" })).toBeNull();
+  });
+
+  it("lists Switch project with its ⌘O key and hands over to the project switcher", () => {
+    useProjectSwitcherStore.setState({ open: false });
+    renderPalette("/tasks");
+    openPalette();
+
+    type("switch project");
+
+    expect(
+      screen.getByRole("option", { name: /Switch project/ })
+    ).toHaveTextContent("⌘O");
+    fireEvent.keyDown(screen.getByTestId("command-palette-input"), {
+      key: "Enter",
+    });
+    expect(
+      screen.queryByRole("dialog", { name: "Command palette" })
+    ).toBeNull();
+    expect(useProjectSwitcherStore.getState().open).toBe(true);
   });
 
   it("opens on '/' scoped to tasks on task pages, but not while typing", () => {
@@ -293,9 +313,7 @@ describe("CommandPalette", () => {
     renderPalette();
     openPalette();
     type("font size larger");
-    fireEvent.click(
-      screen.getByRole("option", { name: /Text size: Larger/ })
-    );
+    fireEvent.click(screen.getByRole("option", { name: /Text size: Larger/ }));
     expect(useUIStore.getState().textSize).toBe("larger");
   });
 
@@ -303,9 +321,7 @@ describe("CommandPalette", () => {
     renderPalette();
     openPalette();
     type("font size 112%");
-    fireEvent.click(
-      screen.getByRole("option", { name: "Text size: 112%" })
-    );
+    fireEvent.click(screen.getByRole("option", { name: "Text size: 112%" }));
     expect(useUIStore.getState().textSize).toBe(112);
   });
 

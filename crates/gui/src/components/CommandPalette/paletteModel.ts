@@ -42,15 +42,30 @@ export interface PaletteItem {
   run: () => void | Promise<void>;
 }
 
-/** Every whitespace-separated query token must appear in the haystack. */
+/** Every whitespace-separated query token must appear in the text. */
+export function textMatchesQuery(text: string, query: string): boolean {
+  const haystack = text.toLowerCase();
+  return query
+    .toLowerCase()
+    .split(/\s+/)
+    .filter(Boolean)
+    .every((token) => haystack.includes(token));
+}
+
 export function matchesQuery(item: PaletteItem, query: string): boolean {
-  const tokens = query.toLowerCase().split(/\s+/).filter(Boolean);
-  if (tokens.length === 0) return true;
   const key =
     item.access && item.access !== "palette-only" ? item.access.key : "";
-  const haystack =
-    `${item.label} ${item.hint ?? ""} ${item.detail ?? ""} ${key} ${item.keywords ?? ""}`.toLowerCase();
-  return tokens.every((token) => haystack.includes(token));
+
+  return textMatchesQuery(
+    `${item.label} ${item.hint ?? ""} ${item.detail ?? ""} ${key} ${item.keywords ?? ""}`,
+    query
+  );
+}
+
+/** The index one step from `index` in a list of `length`, wrapping at both ends. */
+export function wrapIndex(index: number, step: number, length: number): number {
+  if (length === 0) return 0;
+  return (((index + step) % length) + length) % length;
 }
 
 export function isPaletteShortcut(

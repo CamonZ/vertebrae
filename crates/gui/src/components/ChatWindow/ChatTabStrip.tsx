@@ -229,7 +229,6 @@ interface ChatTabProps {
   selected: boolean;
   /** "⌘⌥N" hint for the tooltip, when the tab has a number. */
   hint: string | null;
-  showProject: boolean;
   closable: boolean;
   /** The only open chat: its title already heads the pane, so it is not a tab stop. */
   single: boolean;
@@ -248,7 +247,6 @@ function ChatTab({
   tab,
   selected,
   hint,
-  showProject,
   closable,
   single,
   dropMarker,
@@ -293,9 +291,6 @@ function ChatTab({
           <TabDot tab={tab} />
           {tab.isRun && <span className="hc-tab-kind">run</span>}
           <span className="hc-tab-title">{tab.title}</span>
-          {showProject && tab.project && (
-            <span className="hc-tab-project">{tab.project}</span>
-          )}
         </button>
       </Tooltip>
       {closable && (
@@ -324,12 +319,10 @@ function ChatTab({
 function OverflowTabs({
   overflow,
   needingYouIds,
-  showProject,
   onEnterChat,
 }: {
   overflow: readonly ChatTabModel[];
   needingYouIds: ReadonlySet<string>;
-  showProject: boolean;
   onEnterChat: (id: string) => void;
 }) {
   if (overflow.length === 0) return null;
@@ -358,10 +351,7 @@ function OverflowTabs({
       }
       items={overflow.map((tab) => ({
         key: tab.id,
-        label:
-          showProject && tab.project
-            ? `${tab.title} · ${tab.project}`
-            : tab.title,
+        label: tab.title,
         ariaLabel: chatTabLabel(tab),
         icon: <TabDot tab={tab} />,
         onSelect: () => onEnterChat(tab.id),
@@ -535,8 +525,6 @@ function ExpandedTabs({
   onMoveBefore,
   onFreshChat,
 }: ChatTabStripProps) {
-  const showProject =
-    new Set(tabs.flatMap((tab) => (tab.project ? [tab.project] : []))).size > 1;
   const { tabAreaRef, capacity } = useTabCapacity(tabs.length);
   const shown = inlineTabs(tabs, activeId, capacity);
   const shownIds = new Set(shown.map((tab) => tab.id));
@@ -575,7 +563,6 @@ function ExpandedTabs({
             tab={tab}
             selected={tab.id === activeId}
             hint={chatNumberHint(tabs.indexOf(tab), tabs.length)}
-            showProject={showProject}
             closable={tabs.length > 1}
             single={tabs.length === 1}
             dropMarker={drag.dropMarker(tab.id)}
@@ -592,7 +579,6 @@ function ExpandedTabs({
       <OverflowTabs
         overflow={overflow}
         needingYouIds={new Set(needingYou)}
-        showProject={showProject}
         onEnterChat={onEnterChat}
       />
       <StripButton

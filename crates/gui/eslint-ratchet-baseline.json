@@ -2520,17 +2520,9 @@
     "src/components/ResizablePanel/ResizablePanel.tsx": {
       "@typescript-eslint/restrict-template-expressions": 1
     },
-    "src/components/Sidebar.test.tsx": {
-      "@typescript-eslint/no-unsafe-return": 6,
-      "@typescript-eslint/no-misused-spread": 3,
-      "@typescript-eslint/require-await": 1,
-      "max-lines": 1
-    },
     "src/components/Sidebar.tsx": {
-      "@typescript-eslint/no-misused-promises": 3,
       "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/no-floating-promises": 1
+      "@typescript-eslint/no-confusing-void-expression": 2
     },
     "src/components/StepDetail/SchemaTree.tsx": {
       "complexity": 1,

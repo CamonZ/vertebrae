@@ -16,6 +16,9 @@ import {
 } from "../../utils/readingAppearance";
 import { ACCENTS, TYPE_PAIRINGS, useUIStore } from "../../stores/uiStore";
 import { ChatsTreeList } from "./ChatsTree";
+import { PaletteSearch } from "./PaletteSearch";
+import { useProjectSwitcherStore } from "../../stores/projectSwitcherStore";
+import { PROJECT_SWITCHER_SHORTCUT } from "../ProjectSwitcher/projectSwitcherModel";
 import {
   openDestination,
   RAIL_DESTINATIONS,
@@ -39,6 +42,7 @@ import {
   paletteChatEntries,
   type PaletteItem,
   type PaletteScope,
+  wrapIndex,
 } from "./paletteModel";
 import {
   focusedPaletteScopes,
@@ -288,6 +292,14 @@ function PaletteDialog({
         },
       },
       {
+        id: "action-switch-project",
+        scope: "actions",
+        label: "Switch project",
+        detail: PROJECT_SWITCHER_SHORTCUT.label,
+        keywords: "open change project folder",
+        run: () => useProjectSwitcherStore.getState().openSwitcher(),
+      },
+      {
         id: "action-toggle-chat",
         scope: "actions",
         label: "Toggle chat panel",
@@ -500,12 +512,10 @@ function PaletteDialog({
       close();
     } else if (event.key === "ArrowDown") {
       event.preventDefault();
-      setActiveIndex((index) => (flat.length ? (index + 1) % flat.length : 0));
+      setActiveIndex((index) => wrapIndex(index, 1, flat.length));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex((index) =>
-        flat.length ? (index - 1 + flat.length) % flat.length : 0
-      );
+      setActiveIndex((index) => wrapIndex(index, -1, flat.length));
     } else if (event.key === "Enter") {
       event.preventDefault();
       runItem(flat[activeIndex]);
@@ -546,38 +556,17 @@ function PaletteDialog({
         aria-label="Command palette"
         onKeyDown={onKeyDown}
       >
-        <div className="cmdk-search">
-          <svg
-            aria-hidden="true"
-            className="h-4 w-4"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth={1.8}
-            viewBox="0 0 24 24"
-          >
-            <circle cx="11" cy="11" r="6.5" />
-            <path d="m16 16 4 4" />
-          </svg>
-          <input
-            ref={inputRef}
-            className="cmdk-input"
-            placeholder={placeholder}
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-            role="combobox"
-            aria-expanded="true"
-            aria-haspopup={inTree ? "tree" : "listbox"}
-            aria-controls={inTree ? CHATS_TREE_ID : "command-palette-list"}
-            aria-activedescendant={activeId}
-            aria-label="Search commands"
-            autoComplete="off"
-            autoCorrect="off"
-            autoCapitalize="off"
-            spellCheck={false}
-            data-testid="command-palette-input"
-          />
-          <kbd className="cmdk-kbd">esc</kbd>
-        </div>
+        <PaletteSearch
+          ref={inputRef}
+          placeholder={placeholder}
+          value={query}
+          onQueryChange={setQuery}
+          aria-haspopup={inTree ? "tree" : "listbox"}
+          aria-controls={inTree ? CHATS_TREE_ID : "command-palette-list"}
+          aria-activedescendant={activeId}
+          aria-label="Search commands"
+          data-testid="command-palette-input"
+        />
         <div className="cmdk-scopes" role="tablist" aria-label="Palette scope">
           {scopes.map((entry) => (
             <button

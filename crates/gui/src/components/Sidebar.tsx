@@ -1,5 +1,4 @@
 import {
-  useCallback,
   useEffect,
   useRef,
   useState,
@@ -7,14 +6,6 @@ import {
   type ReactNode,
 } from "react";
 import { NavLink, useLocation, useNavigate } from "react-router-dom";
-import { commands } from "../bindings";
-import {
-  cacheCurrentProject,
-  useCurrentProject,
-  projectAvatarBucket,
-} from "../hooks/useCurrentProject";
-import { selectProjectScope } from "../stores";
-import { open } from "@tauri-apps/plugin-dialog";
 import { Tooltip } from "./atoms/Tooltip";
 import { Icon } from "./atoms/Icon";
 import { useGuiUpdateStore } from "../stores/guiUpdateStore";
@@ -218,273 +209,6 @@ function RailDestination({
   );
 }
 
-/**
- * Hashed-color project avatar with name monogram. Eight palette buckets
- * derived from the project name — no user setup required.
- */
-function ProjectAvatar({
-  name,
-  path,
-  onClick,
-  buttonRef,
-}: {
-  name: string;
-  path: string;
-  onClick: () => void;
-  buttonRef?: React.Ref<HTMLButtonElement>;
-}) {
-  const bucket = projectAvatarBucket(name);
-  const palette = [
-    "bg-[oklch(0.62_0.15_55)]", // accent deep
-    "bg-[oklch(0.55_0.15_145)]", // green
-    "bg-[oklch(0.55_0.15_75)]", // amber
-    "bg-[oklch(0.55_0.13_220)]", // blue
-    "bg-[oklch(0.50_0.18_25)]", // red
-    "bg-[oklch(0.48_0.18_285)]", // violet
-    "bg-[oklch(0.50_0.15_145)]", // green deep
-    "bg-[oklch(0.42_0.04_250)]", // slate
-  ];
-  return (
-    <Tooltip label={path} placement="right" delay={400}>
-      <button
-        ref={buttonRef}
-        type="button"
-        onClick={onClick}
-        aria-label={`Switch project · ${name}`}
-        data-testid="sidebar-project-avatar"
-        className={[
-          "flex h-7 w-7 items-center justify-center rounded-[var(--radius-md)]",
-          // Project monogram is part of the Hearth wordmark family — serif
-          // italic (Newsreader), not the mono UI numerals. `leading-none`
-          // collapses the line box so the glyph centers vertically (matching
-          // the design's `.app-rail .logo`); the 0.5px right→left translate is
-          // an optical nudge to counter the italic slant pushing the glyph
-          // visually right.
-          "font-serif text-lg italic leading-none text-white",
-          "[transform:translateX(-0.5px)]",
-          "ring-0 transition-shadow duration-[var(--t-fast)] hover:ring-2 hover:ring-[var(--color-accent-wash)]",
-          palette[bucket],
-        ].join(" ")}
-      >
-        {name.charAt(0).toUpperCase()}
-      </button>
-    </Tooltip>
-  );
-}
-
-interface ProjectListEntry {
-  slug: string;
-  path: string;
-}
-
-type AddProjectState =
-  | { status: "idle" }
-  | { status: "adding"; path: string }
-  | { status: "error"; path: string | null; message: string };
-
-/**
- * Popover anchored to the project avatar. Lists known projects — clicking an
- * entry switches the active project — and offers a "+" affordance to add a new
- * project via the directory picker.
- */
-function ProjectPopover({
-  current,
-  anchorRef,
-  onClose,
-  onSwitched,
-  onAddProject,
-  onAddProjectFailed,
-  addProjectState,
-  onRetryAddProject,
-}: {
-  current: string | null;
-  /** Anchor (the project avatar) — clicks on it are ignored so it can toggle. */
-  anchorRef: React.RefObject<HTMLElement | null>;
-  onClose: () => void;
-  /** Called after the active project changed, so the host can refresh + close. */
-  onSwitched: () => void;
-  /** Called with the picked directory so the host can run initialization. */
-  onAddProject: (path: string) => Promise<void>;
-  /** Called when the directory picker itself fails. */
-  onAddProjectFailed: (message: string) => void;
-  addProjectState: AddProjectState;
-  onRetryAddProject: () => void;
-}) {
-  const ref = useRef<HTMLDivElement | null>(null);
-  const pickerBusy = useRef(false);
-  const [projects, setProjects] = useState<ProjectListEntry[]>([]);
-
-  useEffect(() => {
-    function onDocClick(e: MouseEvent) {
-      const target = e.target as Node;
-      // Ignore clicks inside the popover or on the anchor (the anchor toggles).
-      if (ref.current && ref.current.contains(target)) return;
-      if (anchorRef.current && anchorRef.current.contains(target)) return;
-      onClose();
-    }
-    function onKey(e: KeyboardEvent) {
-      if (e.key === "Escape") onClose();
-    }
-    document.addEventListener("mousedown", onDocClick);
-    document.addEventListener("keydown", onKey);
-    return () => {
-      document.removeEventListener("mousedown", onDocClick);
-      document.removeEventListener("keydown", onKey);
-    };
-  }, [onClose, anchorRef]);
-
-  const loadProjects = useCallback(async () => {
-    try {
-      const result = await commands.getProjects();
-      if (result.status === "ok") {
-        setProjects(result.data.map((p) => ({ slug: p.slug, path: p.path })));
-      }
-    } catch {
-      setProjects([]);
-    }
-  }, []);
-
-  useEffect(() => {
-    void loadProjects();
-  }, [loadProjects]);
-
-  const [switchError, setSwitchError] = useState<string | null>(null);
-  const handleSelect = useCallback(
-    async (entry: ProjectListEntry) => {
-      // Selecting the active project is a no-op — just close.
-      if (entry.slug === current) {
-        onClose();
-        return;
-      }
-      try {
-        setSwitchError(null);
-        const result = await commands.setCurrentProject(entry.slug);
-        if (result.status === "ok") {
-          selectProjectScope(result.data);
-          if (result.data.scope) cacheCurrentProject(result.data.scope, entry);
-          onSwitched();
-        } else setSwitchError(result.error.message);
-      } catch (error) {
-        setSwitchError(String(error));
-      }
-    },
-    [current, onClose, onSwitched]
-  );
-
-  const handleAddProject = useCallback(async () => {
-    if (pickerBusy.current) return;
-
-    pickerBusy.current = true;
-    try {
-      const selected = await open({
-        directory: true,
-        multiple: false,
-        title: "Select Project Directory",
-      });
-      if (selected && typeof selected === "string") {
-        await onAddProject(selected);
-      }
-    } catch (error) {
-      onAddProjectFailed(
-        error instanceof Error ? error.message : "Failed to add project"
-      );
-    } finally {
-      pickerBusy.current = false;
-    }
-  }, [onAddProject, onAddProjectFailed]);
-
-  return (
-    <div
-      ref={ref}
-      role="dialog"
-      aria-label="Switch project"
-      data-testid="sidebar-project-switcher"
-      className={[
-        "absolute left-12 top-14 z-50 w-[220px]",
-        "rounded-[var(--radius-lg)] border border-[var(--color-line-strong)]",
-        "bg-[var(--color-bg-3)] shadow-[var(--shadow-2)] py-1",
-      ].join(" ")}
-    >
-      {switchError && (
-        <p role="alert" className="px-3 py-2">
-          {switchError}
-        </p>
-      )}
-      {projects.length === 0 ? (
-        <div className="px-3 py-2 text-secondary text-[var(--color-fg-mute)]">
-          No recent projects
-        </div>
-      ) : (
-        projects.map((p) => {
-          const isActive = p.slug === current;
-          return (
-            <button
-              key={p.path}
-              type="button"
-              onClick={() => handleSelect(p)}
-              aria-current={isActive ? "true" : undefined}
-              data-testid={`sidebar-project-entry-${p.slug}`}
-              className={[
-                "flex w-full items-center justify-between gap-2 px-3 py-2",
-                "text-left text-content text-[var(--color-fg)]",
-                isActive ? "cursor-default" : "hover:bg-[var(--color-bg-2)]",
-              ].join(" ")}
-            >
-              <span className="min-w-0 truncate font-sans">{p.slug}</span>
-              {isActive && (
-                <span
-                  aria-label="Active project"
-                  className="text-[var(--color-accent)]"
-                >
-                  ✓
-                </span>
-              )}
-            </button>
-          );
-        })
-      )}
-      <div className="my-1 h-px bg-[var(--color-line)]" />
-      {addProjectState.status === "error" && (
-        <div
-          role="alert"
-          data-testid="sidebar-add-project-error"
-          className="space-y-2 px-3 py-2 text-secondary text-[var(--color-err)]"
-        >
-          <p>{addProjectState.message}</p>
-          {addProjectState.path && (
-            <button
-              type="button"
-              onClick={onRetryAddProject}
-              data-testid="sidebar-add-project-retry"
-              className="font-medium text-[var(--color-accent)] hover:underline"
-            >
-              Retry
-            </button>
-          )}
-        </div>
-      )}
-      <button
-        type="button"
-        onClick={handleAddProject}
-        disabled={addProjectState.status === "adding"}
-        aria-label="Add a project"
-        data-testid="sidebar-add-project"
-        className="flex w-full items-center gap-2 px-3 py-2 text-left text-content text-[var(--color-fg)] hover:bg-[var(--color-bg-2)] disabled:cursor-wait disabled:opacity-60"
-      >
-        <span
-          aria-hidden
-          className="flex h-5 w-5 shrink-0 items-center justify-center rounded-[var(--radius-sm)] border border-[var(--color-line-strong)] text-[var(--color-fg-mute)]"
-        >
-          +
-        </span>
-        {addProjectState.status === "adding"
-          ? "Adding project…"
-          : "Add project…"}
-      </button>
-    </div>
-  );
-}
-
 const RAIL_ICONS: Record<AppDestinationId, ReactNode> = {
   tasks: (
     <Icon size="sm" strokeWidth={2}>
@@ -544,25 +268,18 @@ const THINKING_LINES_GALLERY_NAV_ITEM = {
 } as const;
 
 /**
- * Application sidebar. 48px fixed width, icon-only nav, project avatar at top,
- * project chat and Settings pinned to the bottom.
+ * Application sidebar. 48px fixed width, icon-only nav, with Settings pinned
+ * to the bottom.
  */
 export function Sidebar() {
   const location = useLocation();
-  const project = useCurrentProject();
   const navigate = useNavigate();
   const hasAvailableGuiUpdate = useGuiUpdateStore(
     (state) => state.available !== null || state.localBackend.update !== null
   );
   const chatExpanded = useChatPageShown();
   const previousPathname = useRef(location.pathname);
-  const [switcherOpen, setSwitcherOpen] = useState(false);
   const [galleriesVisible, setGalleriesVisible] = useState(false);
-  const [addProjectState, setAddProjectState] = useState<AddProjectState>({
-    status: "idle",
-  });
-  const avatarRef = useRef<HTMLButtonElement | null>(null);
-  const addProjectInFlight = useRef(false);
 
   useEffect(() => {
     if (previousPathname.current === location.pathname) return;
@@ -612,122 +329,15 @@ export function Sidebar() {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [navigate]);
 
-  function handleSwitched() {
-    setSwitcherOpen(false);
-    navigate("/");
-  }
-
-  async function addProject(path: string) {
-    if (addProjectInFlight.current) return;
-
-    addProjectInFlight.current = true;
-    setAddProjectState({ status: "adding", path });
-    try {
-      const initializeResult = await commands.initializeProject(path, null);
-      if (initializeResult.status === "error") {
-        setAddProjectState({
-          status: "error",
-          path,
-          message: initializeResult.error.message,
-        });
-        return;
-      }
-
-      const selectResult = await commands.setCurrentProject(
-        initializeResult.data.slug
-      );
-      if (selectResult.status === "error") {
-        setAddProjectState({
-          status: "error",
-          path,
-          message: selectResult.error.message,
-        });
-        return;
-      }
-
-      selectProjectScope(selectResult.data);
-      if (selectResult.data.scope)
-        cacheCurrentProject(selectResult.data.scope, {
-          slug: initializeResult.data.slug,
-          path,
-        });
-      setAddProjectState({ status: "idle" });
-      handleSwitched();
-    } catch (error) {
-      setAddProjectState({
-        status: "error",
-        path,
-        message:
-          error instanceof Error ? error.message : "Failed to add project",
-      });
-    } finally {
-      addProjectInFlight.current = false;
-    }
-  }
-
-  function retryAddProject() {
-    if (addProjectState.status === "error" && addProjectState.path) {
-      void addProject(addProjectState.path);
-    }
-  }
-
   return (
     <aside
       aria-label="Sidebar navigation"
       className={[
         // Uniform 4px gap (`gap-1`) mirrors the design rail's `.app-rail { gap: 4px }`.
         "relative flex w-12 shrink-0 flex-col items-center gap-1 py-1.5",
-        switcherOpen ? "z-(--layer-project-switcher)" : "",
         "bg-[var(--surface-chrome)]",
       ].join(" ")}
     >
-      <div className="relative flex h-7 items-center justify-center">
-        {project.name ? (
-          <ProjectAvatar
-            name={project.name}
-            path={project.path ?? project.name}
-            onClick={() => {
-              if (addProjectState.status !== "adding") {
-                setSwitcherOpen((value) => !value);
-              }
-            }}
-            buttonRef={avatarRef}
-          />
-        ) : (
-          <button
-            type="button"
-            onClick={() => navigate("/setup")}
-            aria-label="Open a project"
-            className="flex h-7 w-7 items-center justify-center rounded-[var(--radius-md)] border border-dashed border-[var(--color-line-strong)] text-[var(--color-fg-mute)] hover:text-[var(--color-accent)]"
-          >
-            +
-          </button>
-        )}
-        {switcherOpen && (
-          <ProjectPopover
-            current={project.name}
-            anchorRef={avatarRef}
-            onClose={() => {
-              if (addProjectState.status !== "adding") {
-                setSwitcherOpen(false);
-              }
-            }}
-            onSwitched={handleSwitched}
-            onAddProject={addProject}
-            onAddProjectFailed={(message) => {
-              setAddProjectState({ status: "error", path: null, message });
-            }}
-            addProjectState={addProjectState}
-            onRetryAddProject={retryAddProject}
-          />
-        )}
-      </div>
-      {/* Thin 20px rule between the project monogram and the nav icons —
-          the design rail's `.app-rail hr` (1px, --color-line, 20px wide). */}
-      <div
-        aria-hidden
-        className="my-0.5 h-px w-5 shrink-0 bg-[var(--color-line)]"
-      />
       <nav aria-label="Main navigation" className="flex-1">
         <ul role="list" className="flex flex-col items-center gap-1">
           {RAIL_DESTINATIONS.map((destination) => (

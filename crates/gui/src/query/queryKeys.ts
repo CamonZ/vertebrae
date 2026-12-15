@@ -13,12 +13,16 @@ export const queryKeys = {
   projectRoot: () => ["project"] as const,
   connection: (id: string | null) => [...queryKeys.projectRoot(), id] as const,
   project: (scope: ProjectScope | null) =>
-    [...queryKeys.connection(scope?.connection_id ?? null), scope?.project_id ?? null] as const,
+    [
+      ...queryKeys.connection(scope?.connection_id ?? null),
+      scope?.project_id ?? null,
+    ] as const,
   savedProjects: (connectionId: string | null) =>
     ["sacrum", connectionId, "savedProjects"] as const,
   currentProject: (scope: ProjectScope | null) =>
     [...queryKeys.project(scope), "currentProject"] as const,
   sacrumConnection: () => ["sacrumConnection"] as const,
+  homeDirectory: () => ["homeDirectory"] as const,
   daemons: {
     unresolved: "unresolved",
     all: (connectionId: string) => ["sacrum", connectionId, "daemons"] as const,
