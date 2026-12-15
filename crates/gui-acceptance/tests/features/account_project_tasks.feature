@@ -6,13 +6,13 @@ Feature: Account task events stay with their owning project
     When I create a task "Primary task before switch" via the CLI
     Then the GUI should show "Primary task before switch" within 10 seconds
     When I mark the current webview
-    And I click on the element with test id "sidebar-project-avatar"
+    And I click on the element with test id "topbar-breadcrumb-project"
     And I switch to the second project
     And I update the task title to "Renamed in the background" via the CLI
     And I create a task "Visible second project task" in the second project
     Then the GUI should show "Visible second project task" within 10 seconds
     And the GUI should not show "Renamed in the background" within 5 seconds
-    When I click on the element with test id "sidebar-project-avatar"
+    When I click on the element with test id "topbar-breadcrumb-project"
     And I return to the primary project
     Then the GUI should show "Renamed in the background" within 10 seconds
     And the GUI should not show "Visible second project task" within 5 seconds
@@ -36,7 +36,7 @@ Feature: Account task events stay with their owning project
     And I click on the element with test id "human-input-gate-resolve"
     Then the GUI should show "Beginning primary review" within 10 seconds
     When I click on the element with test id "chat-tabs-expand"
-    And I click on the element with test id "sidebar-project-avatar"
+    And I click on the element with test id "topbar-breadcrumb-project"
     And I switch to the second project
     And I release the gate chat reply
     Then the local conversation should show "Beginning primary review and finishing it" exactly once within 30 seconds
@@ -49,7 +49,7 @@ Feature: Account task events stay with their owning project
     Then the GUI should show an element with title "Run status: completed" within 10 seconds
     When I click on the element with test id "chat-tabs-switcher"
     And I click on the element containing text "Resolve approve"
-    When I click on the element with test id "sidebar-project-avatar"
+    When I click on the element with test id "topbar-breadcrumb-project"
     And I return to the primary project
     Then the local conversation should show "Beginning primary review and finishing it" exactly once within 10 seconds
 
@@ -58,7 +58,7 @@ Feature: Account task events stay with their owning project
     And the following entity conversations exist:
       | entity        | level  | parent | chat           | completed |
       | Original name | ticket | -      | Primary review | no        |
-    When I click on the element with test id "sidebar-project-avatar"
+    When I click on the element with test id "topbar-breadcrumb-project"
     And I switch to the second project
     And I update the task title to "Title at startup" via the CLI
     And I restart the GUI application

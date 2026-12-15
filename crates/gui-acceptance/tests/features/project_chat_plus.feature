@@ -11,7 +11,7 @@ Feature: Project chat plus actions
     And I press the "Enter" key
     Then the GUI should show "local-chat-acceptance reply" within 10 seconds
     When I click on the element with title "Close chat panel"
-    And I click on the element with test id "sidebar-project-avatar"
+    And I click on the element with test id "topbar-breadcrumb-project"
     And I switch to the second project
     And I click on the element with test id "local-chat-launcher"
     Then the GUI should show "New Chat" within 5 seconds

@@ -1,0 +1,114 @@
+/* ── ⌘O project switcher: the ⌘K palette's surface, anchored under the title-bar trigger ── */
+.project-switcher-trigger {
+  display: inline-flex;
+  min-width: 0;
+  max-width: 16rem;
+  align-items: center;
+  gap: var(--s-1);
+  height: 24px;
+  margin-left: calc(var(--s-2) * -1);
+  padding: 0 var(--s-1) 0 var(--s-2);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg-soft);
+  font: inherit;
+  font-size: var(--text-secondary);
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    background-color var(--t-fast) ease,
+    color var(--t-fast) ease;
+}
+.project-switcher-trigger:hover,
+.project-switcher-trigger[aria-expanded="true"] {
+  background: var(--color-bg-hover-raised);
+  color: var(--fg);
+}
+.project-switcher-trigger[aria-expanded="true"] + [role="tooltip"] {
+  display: none;
+}
+.project-switcher-trigger svg {
+  flex-shrink: 0;
+  color: var(--fg-mute);
+}
+
+.project-switcher-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: 200;
+}
+.project-switcher {
+  position: fixed;
+  width: min(30rem, calc(100vw - 2rem));
+  max-height: min(28rem, 70vh);
+}
+.project-switcher .cmdk-list {
+  border-top: 1px solid color-mix(in oklch, var(--fg) 8%, transparent);
+}
+
+.project-switcher-row {
+  gap: var(--s-2);
+}
+.project-switcher-mark {
+  display: inline-flex;
+  width: 14px;
+  flex-shrink: 0;
+  align-items: center;
+  justify-content: center;
+  color: var(--accent);
+}
+.project-switcher-location {
+  flex-shrink: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.project-switcher-error {
+  display: flex;
+  align-items: baseline;
+  gap: var(--s-3);
+  margin: 0;
+  padding: var(--s-2) var(--s-4);
+  color: var(--err);
+  font-size: var(--text-secondary);
+}
+.project-switcher-retry {
+  border: 0;
+  background: transparent;
+  color: var(--accent);
+  font: inherit;
+  font-weight: 500;
+  cursor: pointer;
+}
+.project-switcher-retry:hover {
+  text-decoration: underline;
+}
+
+.project-switcher-foot .cmdk-foot {
+  align-items: center;
+}
+.project-switcher-add {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-1);
+  margin: calc(var(--s-1) * -1) auto calc(var(--s-1) * -1) calc(var(--s-2) * -1);
+  padding: var(--s-1) var(--s-2);
+  border: 0;
+  border-radius: var(--r-md);
+  background: transparent;
+  color: var(--fg-soft);
+  font: inherit;
+  font-size: var(--text-secondary);
+  cursor: pointer;
+}
+.project-switcher-add:hover:not(:disabled) {
+  background: var(--color-bg-hover-raised);
+  color: var(--fg);
+}
+.project-switcher-add:disabled {
+  cursor: wait;
+  opacity: 0.6;
+}

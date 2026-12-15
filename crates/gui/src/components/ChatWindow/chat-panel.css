@@ -326,20 +326,10 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.hc-panel .hc-tab-kind,
-.hc-panel .hc-tab-project {
+.hc-panel .hc-tab-kind {
   flex-shrink: 0;
   font-size: var(--text-meta);
   color: var(--fg-mute);
-}
-.hc-panel .hc-tab-project {
-  flex-shrink: 1;
-  min-width: 0;
-  max-width: 40%;
-  margin-left: auto;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .hc-panel .hc-tab-close {
   display: flex;
@@ -625,14 +615,15 @@
   flex: 0 1 auto;
   min-width: 0;
   max-width: min(14rem, 32%);
+  padding: 2px 5px;
   overflow: hidden;
-  /* A project name is a label, not data: sans, muted (DESIGN.md typography). */
-  color: var(--fg-mute);
-  font-family: var(--sans);
-  font-size: var(--text-secondary);
+  border-radius: var(--r-xs);
+  color: var(--fg-faint);
+  font-family: var(--mono);
+  font-size: var(--text-meta);
   font-weight: 400;
   letter-spacing: 0;
-  line-height: 1.2;
+  line-height: 1;
   text-overflow: ellipsis;
   white-space: nowrap;
 }

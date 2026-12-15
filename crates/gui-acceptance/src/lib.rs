@@ -317,10 +317,10 @@ pub async fn wait_for_page(client: &Client, path: &str, project: Option<&str>) {
         r#"const [path, selector, project] = arguments;
         const expected = new URL(path, location.origin);
         const element = document.querySelector(selector);
-        const avatar = document.querySelector('[data-testid="sidebar-project-avatar"]');
+        const trigger = document.querySelector('[data-testid="topbar-breadcrumb-project"]');
         return location.pathname === expected.pathname && location.search === expected.search &&
             !!element && element.getClientRects().length > 0 &&
-            (!project || avatar?.getAttribute('aria-label') === 'Switch project · ' + project);"#,
+            (!project || trigger?.getAttribute('aria-label') === 'Switch project, current: ' + project);"#,
         vec![path.into(), selector.into(), project.into()],
         std::time::Duration::from_secs(30),
     )

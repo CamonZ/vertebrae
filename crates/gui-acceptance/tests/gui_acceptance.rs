@@ -38,7 +38,7 @@ pub struct GuiWorld {
 
     /// Slug of a second project provisioned for `@multi_project` scenarios.
     /// Registered in config.toml but NOT selected — the test switches to it
-    /// via the sidebar popover. `None` for single-project scenarios.
+    /// via the title-bar project switcher. `None` for single-project scenarios.
     second_project_slug: Option<String>,
 
     /// Temp directory backing the second project's config.toml entry.

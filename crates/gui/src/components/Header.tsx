@@ -1,6 +1,7 @@
 import { useShellStore } from "../stores/shellStore";
 import { useCurrentProject } from "../hooks/useCurrentProject";
 import { NotificationsTrigger } from "./Notifications";
+import { ProjectSwitcher } from "./ProjectSwitcher/ProjectSwitcher";
 import { useChatPageShown } from "../utils/chatVisibility";
 import appIcon from "../assets/app-icon.png";
 
@@ -39,24 +40,13 @@ function Breadcrumb({
   return (
     <span
       data-testid="topbar-breadcrumb"
-      className="pointer-events-none flex min-w-0 items-baseline text-[var(--color-fg-faint)]"
+      className="pointer-events-none flex min-w-0 items-center text-[var(--color-fg-faint)]"
     >
+      <ProjectSwitcher name={project} path={projectPath} />
       {project && (
-        <>
-          <span
-            data-testid="topbar-breadcrumb-project"
-            className="font-sans"
-            title={projectPath ?? undefined}
-          >
-            {project}
-          </span>
-          <span
-            aria-hidden
-            className="mx-1.5 text-[var(--color-fg-ghost)]"
-          >
-            ›
-          </span>
-        </>
+        <span aria-hidden className="mx-1.5 text-[var(--color-fg-ghost)]">
+          ›
+        </span>
       )}
       <span
         data-testid="topbar-breadcrumb-page"

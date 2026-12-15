@@ -88,7 +88,7 @@ async fn gui_created_project_should_be_active(world: &mut GuiWorld, timeout: u64
     gui_acceptance::wait_for_js(
         &client,
         "GUI-created project selected",
-        "return document.querySelector('[data-testid=\"sidebar-project-avatar\"]')?.getAttribute('aria-label') === 'Switch project · ' + arguments[0];",
+        "return document.querySelector('[data-testid=\"topbar-breadcrumb-project\"]')?.getAttribute('aria-label') === 'Switch project, current: ' + arguments[0];",
         vec![slug.clone().into()],
         std::time::Duration::from_secs(timeout),
     )
@@ -120,10 +120,10 @@ fn active_project_slug(world: &GuiWorld) -> String {
     )
 }
 
-/// Click the popover entry for the given project slug, mirroring
+/// Click the switcher entry for the given project slug, mirroring
 /// navigation.rs's wait/scroll/click pattern.
 async fn click_project_entry(world: &mut GuiWorld, slug: &str) {
-    let test_id = format!("sidebar-project-entry-{slug}");
+    let test_id = format!("project-switcher-entry-{slug}");
     let wd = world
         .webdriver
         .as_ref()
@@ -158,7 +158,7 @@ async fn click_project_entry(world: &mut GuiWorld, slug: &str) {
         .unwrap_or_else(|err| panic!("failed to click element with test id '{}': {err}", test_id));
 
     gui_acceptance::wait_for_js(&client, "selected project and closed switcher",
-        "return document.querySelector('[data-testid=\"sidebar-project-avatar\"]')?.getAttribute('aria-label') === 'Switch project · ' + arguments[0] && !document.querySelector('[data-testid=\"sidebar-project-switcher\"]');",
+        "return document.querySelector('[data-testid=\"topbar-breadcrumb-project\"]')?.getAttribute('aria-label') === 'Switch project, current: ' + arguments[0] && !document.querySelector('[data-testid=\"project-switcher\"]');",
         vec![slug.into()], std::time::Duration::from_secs(10)).await;
     world
         .screenshot(&client, &format!("after-click-testid-{test_id}"))
@@ -175,7 +175,7 @@ async fn switch_to_second_project(world: &mut GuiWorld) {
 async fn second_project_selected(world: &mut GuiWorld) {
     let client = world.webdriver.as_ref().unwrap().lock().await;
     gui_acceptance::wait_for_js(&client, "restored second project",
-        "return document.querySelector('[data-testid=sidebar-project-avatar]')?.getAttribute('aria-label') === 'Switch project · ' + arguments[0];",
+        "return document.querySelector('[data-testid=topbar-breadcrumb-project]')?.getAttribute('aria-label') === 'Switch project, current: ' + arguments[0];",
         vec![second_project_slug(world).into()], std::time::Duration::from_secs(10)).await;
 }
 
@@ -423,19 +423,19 @@ async fn second_project_is_active_within(world: &mut GuiWorld, timeout: u64) {
         .clone();
     let client = wd.lock().await;
 
-    // Re-open the popover by clicking the project avatar so the entries (and
+    // Re-open the switcher by clicking the title-bar project name so the entries (and
     // their aria-current marker) render again.
-    let avatar = client
+    let trigger = client
         .wait()
         .at_most(std::time::Duration::from_secs(5))
-        .for_element(Locator::Css("[data-testid=\"sidebar-project-avatar\"]"))
+        .for_element(Locator::Css("[data-testid=\"topbar-breadcrumb-project\"]"))
         .await
-        .expect("project avatar not found within 5 seconds");
-    gui_acceptance::wait_actionable(&avatar).await;
-    avatar
+        .expect("title-bar project switcher not found within 5 seconds");
+    gui_acceptance::wait_actionable(&trigger).await;
+    trigger
         .click()
         .await
-        .expect("failed to click project avatar to re-open the switcher");
+        .expect("failed to click the title-bar project name to re-open the switcher");
 
     world
         .screenshot(&client, "before-assert-second-project-active")
@@ -444,7 +444,7 @@ async fn second_project_is_active_within(world: &mut GuiWorld, timeout: u64) {
     // The active entry carries aria-current='true'. Asserting both the slug and
     // aria-current proves the ✓ moved to the second project.
     let locator = Locator::Css(&format!(
-        "[data-testid=\"sidebar-project-entry-{slug}\"][aria-current=\"true\"]"
+        "[data-testid=\"project-switcher-entry-{slug}\"][aria-current=\"true\"]"
     ));
     let element = client
         .wait()

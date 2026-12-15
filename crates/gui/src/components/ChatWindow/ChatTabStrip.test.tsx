@@ -115,6 +115,37 @@ describe("ChatTabStrip tablist", () => {
     expect(tabs()[1]).not.toHaveAttribute("aria-controls");
   });
 
+  it("leaves the project to the chat title even when open chats span projects", () => {
+    render(
+      <ChatTabStrip
+        tabs={[
+          {
+            id: "e-a",
+            title: "Chat a",
+            attention: { state: "idle", reason: null, since: null },
+            isRun: false,
+            project: "alpha",
+          },
+          {
+            id: "e-b",
+            title: "Chat b",
+            attention: { state: "idle", reason: null, since: null },
+            isRun: false,
+            project: "zeta",
+          },
+        ]}
+        activeId="e-a"
+        expanded
+        needingYou={[]}
+        historyVisible
+        onSelect={vi.fn()}
+        {...handlers()}
+      />
+    );
+
+    expect(screen.getByRole("tablist")).not.toHaveTextContent(/alpha|zeta/);
+  });
+
   it("moves selection and focus with arrows, Home and End, wrapping", () => {
     render(<Strip initial={seed(["a", "b", "c"])} />);
     act(() => tabs()[0].focus());

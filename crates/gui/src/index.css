@@ -19,6 +19,7 @@
 @import "./components/floating-panel-chrome.css" layer(hearth.surfaces);
 @import "./components/WorkflowAtlas/graph.css" layer(hearth.surfaces);
 @import "./components/CommandPalette/command-palette.css" layer(hearth.surfaces);
+@import "./components/ProjectSwitcher/project-switcher.css" layer(hearth.surfaces);
 @import "./pages/artifacts.css" layer(hearth.surfaces);
 @import "./pages/daemons.css" layer(hearth.surfaces);
 @import "./pages/settings.css" layer(hearth.surfaces);

@@ -5,7 +5,7 @@ import { useSelectedProjectScope } from "../stores/projectSelection";
 import { commands, type ProjectScope } from "../bindings";
 
 interface CurrentProject {
-  /** Last segment of the project path — used for breadcrumb + avatar monogram. */
+  /** Last segment of the project path, shown in the title bar. */
   name: string | null;
   /** Full filesystem path. */
   path: string | null;
@@ -54,19 +54,4 @@ export function useCurrentProject(): CurrentProject {
     queryClient
   );
   return project.data ?? EMPTY;
-}
-
-/**
- * Deterministic project-avatar bucket [0,7] derived from the project name.
- * Used to map a project to one of eight palette swatches without any user
- * setup. Pure FNV-1a 32-bit hash, modulo 8.
- */
-export function projectAvatarBucket(name: string | null | undefined): number {
-  if (!name) return 0;
-  let hash = 0x811c9dc5;
-  for (let i = 0; i < name.length; i += 1) {
-    hash ^= name.charCodeAt(i);
-    hash = Math.imul(hash, 0x01000193);
-  }
-  return Math.abs(hash) % 8;
 }

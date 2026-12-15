@@ -54,4 +54,4 @@ export {
 } from "./usePipelineSummary";
 export { useWebSocketStatus } from "./useWebSocketStatus";
 export { useShellHeader } from "./useShellHeader";
-export { useCurrentProject, projectAvatarBucket } from "./useCurrentProject";
+export { useCurrentProject } from "./useCurrentProject";
