@@ -4,8 +4,10 @@
 // declaration wins for a described element. It covers what the cascade tests
 // need — class, attribute, tag and id selectors, descendant/child combinators,
 // `:not`/`:is`/`:where` — and matches any other pseudo-class or pseudo-element
-// only when the described element lists it in `pseudos`. Rules inside conditional at-rules (@media, @supports,
-// @container) are skipped. `!important` is not modeled.
+// only when the described element lists it in `pseudos`. Tailwind's `@theme` block is read as the `:root`
+// rule it compiles to, in the `theme` layer. Rules inside conditional at-rules (@media, @supports,
+// @container) record their conditions and apply only when `resolveStyles` is told those conditions
+// hold. `!important` is not modeled.
 import { readFileSync } from "node:fs";
 import { dirname, resolve } from "node:path";
 import { selectorSpecificity } from "@csstools/selector-specificity";
@@ -36,7 +38,7 @@ export function loadCascade(entry, { readFile = (path) => readFileSync(path, "ut
   };
   const joinLayer = (parent, name) => (parent ? `${parent}.${name}` : name);
 
-  const walk = (container, file, layer, conditional) => {
+  const walk = (container, file, layer, conditions) => {
     container.each((node) => {
       if (node.type === "atrule") {
         const name = node.name.toLowerCase();
@@ -46,7 +48,7 @@ export function loadCascade(entry, { readFile = (path) => readFileSync(path, "ut
           const child = resolve(dirname(file), match[1]);
           const childLayer = match[2] ? joinLayer(layer, match[2].trim()) : layer;
           if (match[2]) registerLayer(childLayer);
-          walk(postcss.parse(readFile(child), { from: child }), child, childLayer, conditional);
+          walk(postcss.parse(readFile(child), { from: child }), child, childLayer, conditions);
           return;
         }
         if (name === "layer") {
@@ -57,38 +59,46 @@ export function loadCascade(entry, { readFile = (path) => readFileSync(path, "ut
           }
           const blockLayer = joinLayer(layer, names[0] ?? `anonymous-${rules.length}`);
           registerLayer(blockLayer);
-          walk(node, file, blockLayer, conditional);
+          walk(node, file, blockLayer, conditions);
           return;
         }
-        if (node.nodes) walk(node, file, layer, true);
+        if (name === "theme") {
+          registerLayer("theme");
+          addRule(":root", node, file, "theme", conditions);
+          return;
+        }
+        if (node.nodes) walk(node, file, layer, [...conditions, `@${name} ${node.params}`]);
         return;
       }
-      if (node.type !== "rule") return;
-      const declarations = [];
-      node.each((child) => {
-        if (child.type !== "decl") return;
-        const prop = child.prop.toLowerCase();
-        for (const longhand of SHORTHANDS[prop] ?? [prop]) {
-          declarations.push({ prop: longhand, value: child.value, important: child.important });
-        }
-      });
-      for (const selector of splitSelectors(node.selector)) {
-        rules.push({
-          selector,
-          ast: selectorParser().astSync(selector).first,
-          specificity: specificityOf(selector),
-          declarations,
-          layer,
-          conditional,
-          file,
-          line: node.source?.start?.line ?? 0,
-          order: rules.length,
-        });
-      }
+      if (node.type === "rule") addRule(node.selector, node, file, layer, conditions);
     });
   };
 
-  walk(postcss.parse(readFile(entry), { from: entry }), entry, null, false);
+  const addRule = (selectorList, node, file, layer, conditions) => {
+    const declarations = [];
+    node.each((child) => {
+      if (child.type !== "decl") return;
+      const prop = child.prop.toLowerCase();
+      for (const longhand of SHORTHANDS[prop] ?? [prop]) {
+        declarations.push({ prop: longhand, value: child.value, important: child.important });
+      }
+    });
+    for (const selector of splitSelectors(selectorList)) {
+      rules.push({
+        selector,
+        ast: selectorParser().astSync(selector).first,
+        specificity: specificityOf(selector),
+        declarations,
+        layer,
+        conditions,
+        file,
+        line: node.source?.start?.line ?? 0,
+        order: rules.length,
+      });
+    }
+  };
+
+  walk(postcss.parse(readFile(entry), { from: entry }), entry, null, []);
 
   const layerRank = (layer) => {
     if (layer === null) return [Number.POSITIVE_INFINITY];
@@ -207,11 +217,15 @@ function matchesCompound(nodes, el) {
   });
 }
 
-/** Resolves the winning declaration for each of `props` on `el`. */
-export function resolveStyles(cascade, el, props) {
+/**
+ * Resolves the winning declaration for each of `props` on `el`. `conditions` lists the at-rule
+ * conditions that hold, written as the loader records them (`"@media (dynamic-range: high)"`).
+ */
+export function resolveStyles(cascade, el, props, { conditions = [] } = {}) {
   const winners = {};
   for (const rule of cascade.rules) {
-    if (rule.conditional || !matchesSelector(rule.ast, el)) continue;
+    if (!rule.conditions.every((condition) => conditions.includes(condition))) continue;
+    if (!matchesSelector(rule.ast, el)) continue;
     for (const declaration of rule.declarations) {
       if (!props.includes(declaration.prop)) continue;
       const previous = winners[declaration.prop];

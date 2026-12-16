@@ -3,17 +3,17 @@ version: beta
 name: Hearth (Vertebrae GUI)
 description: Vertebrae's desktop GUI design system. Charcoal surfaces with a rose-quartz accent (mulberry on cream in light), Geist for interface text, JetBrains Mono for data, and Newsreader reserved for brand and display moments. Glow is reserved as a semantic signal for live execution state.
 colors:
-  bg: "#0a0a0a"
-  bg-1: "#111111"
-  bg-2: "#161616"
-  bg-3: "#1f1f1f"
-  bg-4: "#2a2a2a"
+  bg: "#0b0b0b"
+  bg-1: "#171717"
+  bg-2: "#232323"
+  bg-3: "#2f2f2f"
+  bg-4: "#3c3c3c"
   fg: "#f4f1ec"
-  fg-soft: "#b8b5af"
-  fg-mute: "#6f6c66"
-  fg-faint: "#4a4742"
-  line: "#1f1f1f"
-  line-strong: "#2a2a2a"
+  fg-soft: "#cccac6"
+  fg-mute: "#b3b1ad"
+  fg-faint: "#a3a19d"
+  line: "#2f2f2f"
+  line-strong: "#3c3c3c"
   accent: "#dda7c7"
   accent-deep: "#eac1d9"
   accent-wash: "#2d2029"
@@ -21,7 +21,7 @@ colors:
   bg-light: "#faf6ec"
   bg-1-light: "#f2ede0"
   fg-light: "#1a1a20"
-  fg-mute-light: "#66665e"
+  fg-mute-light: "#54534b"
   line-light: "#dcd4c1"
   accent-light: "#854568"
 typography:
@@ -64,17 +64,51 @@ animated edge for a transition currently flowing.
 
 | Token | Value | Role |
 | --- | --- | --- |
-| `--color-bg` | `#0a0a0a` | App background |
-| `--color-bg-1` | `#111111` | Panels, panes |
-| `--color-bg-2` | `#161616` | Raised surfaces, popovers, composer |
-| `--color-bg-3` / `bg-4` | `#1f1f1f` / `#2a2a2a` | Hover, selected rows, chips |
-| `--color-line` / `line-strong` | `#1f1f1f` / `#2a2a2a` | Hairlines, emphasized dividers |
+| `--color-bg` | `#0b0b0b` | App background |
+| `--color-bg-1` | `#171717` | Panels, panes |
+| `--color-bg-2` | `#232323` | Raised surfaces, popovers, composer |
+| `--color-bg-3` / `bg-4` | `#2f2f2f` / `#3c3c3c` | Hover, selected rows, chips |
+| `--color-line` / `line-strong` | `bg-3` / `bg-4` | Hairlines, emphasized dividers |
 | `--color-fg` | `#f4f1ec` | Body, headings |
-| `--color-fg-soft` | `#b8b5af` | Secondary copy, controls at rest |
-| `--color-fg-mute` | `#6f6c66` | Labels, timestamps, icons at rest |
-| `--color-fg-faint` | `#4a4742` | Decorative marks, completed-activity dots |
+| `--color-fg-soft` | `#cccac6` | Secondary copy, controls at rest |
+| `--color-fg-mute` | `#b3b1ad` | Labels, timestamps, icons at rest |
+| `--color-fg-faint` | `#a3a19d` | Hints, help text, completed-activity dots |
+| `--color-fg-ghost` | `#2a2a2a` | Decorative separators and arrows only, never words |
+
+Every text token (`fg` through `fg-faint`) keeps WCAG AA 4.5:1 on chrome,
+content, raised, selection and both hover washes, in both themes and on both
+display ramps; `scripts/display-ramp.test.mjs` checks every pairing and that
+the tiers stay ordered. Text tokens do not change between display ramps. In
+light, `fg-mute` is `#54534b` and `fg-faint` `#626159`.
 | `--color-accent` | `#dda7c7` | Primary action, selection indicator, focus |
 | `--color-accent-wash` | `#2d2029` | Selected nav item, accent badges |
+
+Surface values are the Standard display ramp (see below).
+
+### Display variants: Standard and HDR
+
+The neutral ramp has two variants. There is no setting: CSS picks the variant
+from the screen the window is on, with `@media (dynamic-range: high)` in
+`tokens.css`.
+
+| Variant | When | Dark ramp `bg` → `bg-4` (OKLCH L) | Row hover / raised hover |
+| --- | --- | --- | --- |
+| Standard | Screens without HDR headroom (the base values) | 0.150 · 0.205 · 0.255 · 0.305 · 0.355 | 6% / 10% fg |
+| HDR | Screens matching `(dynamic-range: high)` | `#0a0a0a` · `#111111` · `#161616` · `#1f1f1f` · `#2a2a2a` | 4% / 8% fg |
+
+Standard keeps every adjacent tier (chrome → content → raised → selection,
+row and raised hovers, content → `--color-line`) at least 0.05 OKLCH L apart so
+the sheet, cards and selected rows read on an SDR monitor;
+`scripts/display-ramp.test.mjs` enforces that floor. HDR keeps the finer steps
+that read on an XDR panel. The variant switches live when the window moves to
+a screen with a different dynamic range. A variant overrides only `bg`…`bg-4` and
+the two hover washes; selection, lines, disabled and user-message fills derive
+from the ramp, and accents, status hues and the `color-gamut: p3` chroma lift
+are shared by both. The light theme uses one ramp for both variants until its
+redesign adds its own.
+
+`dynamic-range: high` means the screen has EDR headroom: macOS reports
+external monitors running in HDR mode as high, so they get the HDR ramp.
 
 ### Light theme
 
@@ -163,7 +197,8 @@ Hierarchy is composed from:
 ### Surface tiers
 
 The window has two depth levels plus overlays. Use the tier tokens rather than
-raw backgrounds:
+raw backgrounds; they resolve through the Standard or HDR ramp (see Colors), so
+components never branch on the display variant:
 
 | Tier | Use | Dark | Light |
 | --- | --- | --- | --- |
@@ -181,7 +216,7 @@ only.
 - `--color-bg-hover` is the hover for list rows on chrome or content surfaces.
   It is a plain `rgba`, because `color-mix` hover backgrounds flash in
   WKWebView.
-- `--color-bg-hover-raised` is the stronger hover (about 8% fg) for raised
+- `--color-bg-hover-raised` is the stronger hover (10% fg on Standard, 8% on HDR) for raised
   controls: cards, chips, composer controls, header icon buttons and tabs.
 - A selected row uses the shared treatment: `--color-selection` background
   plus `box-shadow: inset 3px 0 0 var(--color-accent)` on the leading edge.

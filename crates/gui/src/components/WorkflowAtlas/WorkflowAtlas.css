@@ -681,7 +681,7 @@
   resize: vertical;
 }
 .wfd-editor .wfd-help {
-  color: var(--fg-ghost);
+  color: var(--fg-faint);
   font-size: var(--text-meta);
   letter-spacing: normal;
   text-transform: none;
@@ -945,7 +945,7 @@
   margin-top: 1px;
   font-family: var(--mono);
   font-size: var(--text-meta);
-  color: var(--fg-ghost);
+  color: var(--fg-faint);
 }
 
 /* ── Prompt block (liquid highlighting comes from <LiquidHighlight/>) ── */
