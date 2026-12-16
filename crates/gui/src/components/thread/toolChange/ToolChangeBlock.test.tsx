@@ -1,3 +1,5 @@
+import type { JsonValue } from "../../../bindings";
+import { createLocalSession } from "../../../stores/openChat";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatStore } from "../../../stores/chatStore";
@@ -27,15 +29,18 @@ vi.mock("@pierre/diffs/react", async () => {
   };
 });
 
-function seed(payload: unknown) {
+function seed(payload: JsonValue) {
   useChatStore.setState({
     sessions: {
       s1: {
+        ...createLocalSession("Annotation"),
+        id: "s1",
         toolAnnotations: {
           t1: {
             worktree_delta: {
               session_id: "s1",
               tool_id: "t1",
+              recorded_at: "2024-01-01T12:00:00Z",
               kind: "worktree_delta",
               payload,
             },
@@ -43,7 +48,7 @@ function seed(payload: unknown) {
         },
       },
     },
-  } as never);
+  });
 }
 
 function renderBlock(sessionId: string | null = "s1", toolId = "t1") {
@@ -57,7 +62,9 @@ function renderBlock(sessionId: string | null = "s1", toolId = "t1") {
 const PATCH = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n";
 
 describe("ToolRow with a recorded worktree delta", () => {
-  beforeEach(() => useChatStore.setState({ sessions: {} } as never));
+  beforeEach(() => {
+    useChatStore.setState({ sessions: {} });
+  });
 
   it("renders the diff in place of the tool call", async () => {
     seed({ patch: PATCH, files: [{ path: "a", status: "modified" }] });

@@ -1,0 +1,323 @@
+import { normalizeProjectPath } from "../utils/localChatCatalog";
+export * from "../utils/localChatPersistence";
+import {
+  readIndex,
+  sessionCatalog,
+  setSaveFailed,
+  catalogSession,
+  hasCatalog,
+  type Sessions,
+  readSessions,
+  replaceSessions,
+  resetCatalog,
+} from "./localChatCatalog";
+export {
+  latestPersisted,
+  listPersistedLocalChatSessions,
+  readSessions as allPersistedLocalChatSessions,
+} from "./localChatCatalog";
+import {
+  persistAcpTranscript,
+  resetAcpTranscriptRetries,
+  writeAcpTranscript,
+} from "../utils/acpTranscriptPersistence";
+import { writeLocalChatQueue } from "../utils/localChatQueueStorage";
+import { unwrapCommand } from "./commandResult";
+import { commands, type LocalChatSessionIndexEntry } from "../bindings";
+import type { ChatSession } from "../stores/chatStore";
+import {
+  serializeSession,
+  toIndexEntry,
+  normalizeLocalChatSession,
+  isDisposableClosedLocalChatSession,
+  compareLocalChatSessionRecency,
+  discussedChatIds,
+  isDefaultEmptyLocalChatSession,
+} from "../utils/localChatIndex";
+const MODEL_STORAGE_KEY = "local-chat-model:last-used:v1";
+const CLEARED_KEY_PREFIX = "local-chat-session-cleared:v1:";
+const optionalCommands = (): Partial<typeof commands> => commands;
+const pendingDeletedIds = new Set<string>();
+
+const pendingChangedIds = new Map<string, ChatSession>();
+let indexSavePromise: Promise<boolean> | null = null;
+let indexSaveQueued = false;
+
+function sameIndexEntry(a: ChatSession, b: ChatSession): boolean {
+  return JSON.stringify(toIndexEntry(a)) === JSON.stringify(toIndexEntry(b));
+}
+
+/**
+ * Apply one durably merged catalog entry. Returns the visible session, `null`
+ * for a remote deletion, or `undefined` when the entry must not be applied:
+ * the cache is not hydrated yet (recovery will read it) or a local edit or
+ * deletion of the same chat is still pending (the local intent wins).
+ */
+export function applyRemoteLocalChatSession(
+  sessionId: string,
+  raw: LocalChatSessionIndexEntry | null,
+  batch?: Record<string, ChatSession>
+): ChatSession | null | undefined {
+  const sessions = batch ?? readSessions();
+  const result = mergeCatalogEntry(sessions, sessionId, raw);
+  if (!batch && result !== undefined) replaceSessions(sessions, true);
+  return result;
+}
+
+function mergeCatalogEntry(
+  sessions: Record<string, ChatSession>,
+  sessionId: string,
+  raw: LocalChatSessionIndexEntry | null
+): ChatSession | null | undefined {
+  if (
+    !hasCatalog() ||
+    pendingChangedIds.has(sessionId) ||
+    pendingDeletedIds.has(sessionId) ||
+    isLocalChatSessionCleared(sessionId)
+  )
+    return undefined;
+
+  const local = Object.prototype.hasOwnProperty.call(sessions, sessionId) ? sessions[sessionId] : undefined;
+  if (raw === null) {
+    if (!local) return undefined;
+    clearSessionFiles(local);
+    Reflect.deleteProperty(sessions, sessionId);
+    return null;
+  }
+
+  const session = normalizeLocalChatSession(raw);
+  if (session?.id !== sessionId) return undefined;
+  restoreLocalContent(session, local);
+  sessions[sessionId] = session;
+  return session;
+}
+
+function restoreLocalContent(session: ChatSession, local?: ChatSession) {
+  if (session.harness === "acp" && local?.harness === "acp") session.messages = local.messages;
+  if (local?.queuedMessages?.length) {
+    session.queuedMessages = local.queuedMessages;
+    session.queuePaused = true;
+  }
+}
+
+function clearSessionFiles(session: ChatSession) {
+  if (session.queuedMessages?.length) void writeQueue(session.id, null);
+  if (session.harness === "acp") void writeAcpTranscript(session.id, []);
+}
+
+function writeSessions(sessions: Record<string, ChatSession>): Promise<boolean> {
+  replaceSessions(sessions);
+  return scheduleIndexSave();
+}
+
+function deduplicateDefaultEmptyLocalChatSessions(sessions: Record<string, ChatSession>): {
+  sessions: Record<string, ChatSession>;
+  changed: boolean;
+} {
+  const discussed = discussedChatIds(Object.values(sessions));
+  const projects = new Set<string | null>();
+  let changed = false;
+  for (const session of Object.values(sessions).sort(compareLocalChatSessionRecency)) {
+    if (session.status !== "open" || !isDefaultEmptyLocalChatSession(session, discussed)) continue;
+    const project = normalizeProjectPath(session.projectPath);
+    if (projects.has(project)) {
+      Reflect.deleteProperty(sessions, session.id);
+      pendingDeletedIds.add(session.id);
+      pendingChangedIds.delete(session.id);
+      changed = true;
+    }
+    projects.add(project);
+  }
+  return { sessions, changed };
+}
+
+function scheduleIndexSave(): Promise<boolean> {
+  indexSaveQueued = true;
+  return (indexSavePromise ??= flushCatalog());
+}
+
+export const retryCatalogSave = scheduleIndexSave;
+
+function acknowledge(changes: Map<string, ChatSession>) {
+  for (const [id, value] of changes) if (pendingChangedIds.get(id) === value) pendingChangedIds.delete(id);
+}
+
+async function flushCatalog() {
+  await Promise.resolve();
+  try {
+    const save = optionalCommands().saveLocalChatSessionIndex;
+    if (!save) return true;
+    if (!(await hydrateSessionIndexCache())) throw new Error("Chat catalog unavailable");
+    while (indexSaveQueued) {
+      indexSaveQueued = false;
+      const changes = new Map(pendingChangedIds);
+      const deletedIds = [...pendingDeletedIds];
+      await unwrapCommand(
+        save({
+          sessions: Object.values(readSessions()).map(toIndexEntry),
+          deletedIds,
+          changedIds: [...changes.keys()],
+        })
+      );
+      acknowledge(changes);
+      for (const id of deletedIds) pendingDeletedIds.delete(id);
+      setSaveFailed([...changes.keys(), ...deletedIds], false);
+    }
+    return true;
+  } catch {
+    setSaveFailed([...pendingChangedIds.keys(), ...pendingDeletedIds], true);
+    return false;
+  } finally {
+    indexSaveQueued = false;
+    indexSavePromise = null;
+  }
+}
+
+function writeQueue(id: string, session: ChatSession | null) {
+  return writeLocalChatQueue(
+    id,
+    session && {
+      ...toIndexEntry(session),
+      queuedMessages: session.queuedMessages ?? [],
+    }
+  );
+}
+
+export const { catalogOptions, hydrateSessionIndexCache } = sessionCatalog(loadCatalog);
+
+export async function loadCatalog(signal: AbortSignal) {
+  const { sessions: loaded, hydrated } = await readIndex("loadLocalChatSessionIndex");
+  signal.throwIfAborted();
+  const data = visibleSessions({ ...loaded, ...readSessions() });
+  const { sessions, changed } = deduplicateDefaultEmptyLocalChatSessions(data);
+  if (changed && hydrated) void scheduleIndexSave();
+  return { sessions, hydrated };
+}
+
+function visibleSessions(sessions: Record<string, ChatSession>) {
+  return Object.fromEntries(
+    Object.entries(sessions).filter(([id]) => !pendingDeletedIds.has(id) && !isLocalChatSessionCleared(id))
+  );
+}
+
+export async function hydrateLocalChatSessionIndex() {
+  await hydrateSessionIndexCache();
+  return { sessions: readSessions() };
+}
+
+export async function refreshLocalChatSessionIndex(isCurrent: () => boolean) {
+  await hydrateSessionIndexCache();
+  await indexSavePromise;
+  if (!isCurrent()) return null;
+
+  const before = readSessions();
+  const { sessions: merged, hydrated } = await readIndex("recoverLocalChatSessionIndex");
+  if (!isCurrent() || !hydrated) return null;
+
+  const current: Partial<Record<string, ChatSession>> = readSessions();
+  for (const id of new Set([...Object.keys(before), ...Object.keys(current)])) {
+    const session = current[id];
+    if (session === before[id] && !pendingChangedIds.has(id)) continue;
+    if (session) merged[id] = session;
+    else Reflect.deleteProperty(merged, id);
+  }
+
+  const sessions = visibleSessions(merged);
+  replaceSessions(sessions, true);
+  return sessions;
+}
+
+export function loadPersistedLocalChatSession(sessionId: string): ChatSession | null {
+  const session = catalogSession(sessionId);
+  if (!session || session.discussion || isDisposableClosedLocalChatSession(session)) {
+    return null;
+  }
+  return session;
+}
+
+export function persistLocalChatSession(session: ChatSession): Promise<boolean> {
+  const sessions = readSessions();
+  const previous = catalogSession(session.id);
+  if (isDisposableClosedLocalChatSession(session)) {
+    return removeSession(session.id, previous);
+  }
+
+  const next = serializeSession(session, previous);
+  const transcript =
+    next.harness === "acp" ? persistAcpTranscript(next.id, previous?.messages, next.messages) : true;
+  const queue =
+    previous?.queuedMessages === next.queuedMessages
+      ? true
+      : writeQueue(next.id, next.queuedMessages?.length ? next : null);
+  sessions[next.id] = next;
+  const index = saveSession(sessions, next, previous);
+  return Promise.all([index, queue, transcript]).then((results) => results.every(Boolean));
+}
+
+function saveSession(sessions: Sessions, next: ChatSession, previous?: ChatSession) {
+  if (previous && sameIndexEntry(previous, next)) {
+    replaceSessions(sessions);
+    return indexSavePromise ?? true;
+  }
+  pendingDeletedIds.delete(next.id);
+  pendingChangedIds.set(next.id, next);
+  clearLocalChatSessionCleared(next.id);
+  return writeSessions(deduplicateDefaultEmptyLocalChatSessions(sessions).sessions);
+}
+
+function removeSession(id: string, previous?: ChatSession) {
+  const sessions = readSessions();
+  Reflect.deleteProperty(sessions, id);
+  pendingChangedIds.delete(id);
+  pendingDeletedIds.add(id);
+  return Promise.all([
+    writeSessions(sessions),
+    previous?.queuedMessages?.length ? writeQueue(id, null) : true,
+    previous?.harness === "acp" ? writeAcpTranscript(id, []) : true,
+  ]).then((results) => results.every(Boolean));
+}
+
+export function removePersistedLocalChatSession(id: string) {
+  void removeSession(id, catalogSession(id));
+}
+
+export function clearPersistedLocalChatSessions(): void {
+  resetAcpTranscriptRetries();
+  pendingChangedIds.clear();
+  for (const session of Object.values(readSessions())) {
+    pendingDeletedIds.add(session.id);
+    if (session.harness === "acp") void writeAcpTranscript(session.id, []);
+  }
+  resetCatalog();
+  void scheduleIndexSave();
+}
+
+function stored(key: string, value?: string | null) {
+  try {
+    if (value === null) localStorage.removeItem(key);
+    else if (value !== undefined) localStorage.setItem(key, value);
+    return localStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+export const loadLastUsedLocalChatModelId = () => stored(MODEL_STORAGE_KEY)?.trim() || null;
+export function persistLastUsedLocalChatModelId(model: string) {
+  if (model.trim()) stored(MODEL_STORAGE_KEY, model.trim());
+}
+export function clearLastUsedLocalChatModelId() {
+  stored(MODEL_STORAGE_KEY, null);
+}
+
+export function markLocalChatSessionCleared(id: string) {
+  removePersistedLocalChatSession(id);
+  stored(CLEARED_KEY_PREFIX + id, "1");
+}
+export function isLocalChatSessionCleared(id: string) {
+  return stored(CLEARED_KEY_PREFIX + id) !== null;
+}
+export function clearLocalChatSessionCleared(id: string) {
+  stored(CLEARED_KEY_PREFIX + id, null);
+}
+export const LOCAL_CHAT_MODEL_STORAGE_KEY = MODEL_STORAGE_KEY;

@@ -1460,7 +1460,7 @@
       "tsc": 9
     },
     "src/stores/backgroundWork.property.test.ts": {
-      "tsc": 9
+      "tsc": 4
     },
     "src/stores/chatSideColumnStore.ts": {
       "tsc": 2
@@ -1468,20 +1468,8 @@
     "src/stores/chatStore.replay.model.test.ts": {
       "tsc": 8
     },
-    "src/stores/chatStore.runPanes.test.ts": {
-      "tsc": 2
-    },
-    "src/stores/chatStore.test.ts": {
-      "tsc": 226
-    },
-    "src/stores/chatStore.ts": {
-      "tsc": 35
-    },
     "src/stores/chatWorkspace.ts": {
       "tsc": 3
-    },
-    "src/stores/liveAssistantMessages.ts": {
-      "tsc": 1
     },
     "src/stores/notificationStore.test.ts": {
       "tsc": 2

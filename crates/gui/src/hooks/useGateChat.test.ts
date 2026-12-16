@@ -1,4 +1,4 @@
-import {listPersistedLocalChatSessions} from "../utils/localChatPersistence";
+import {listPersistedLocalChatSessions} from "../query/localChatPersistence";
 import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepExecution, TaskRun } from "../bindings";
@@ -9,7 +9,7 @@ import {
   GATE_CHAT_RECOVERY_KICKOFF,
 } from "../utils/gateChat";
 import type { HumanInputGateContext } from "../utils/humanInputGate";
-import { clearPersistedLocalChatSessions } from "../utils/localChatPersistence";
+import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
 import { resetProjectScopedStores } from "../stores/projectScopedStores";
 import { refreshGateChat, resolveGateInChat } from "./useGateChat";
 import {

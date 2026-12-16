@@ -13,7 +13,7 @@ import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
 import {
   allPersistedLocalChatSessions,
   clearPersistedLocalChatSessions,
-} from "../../utils/localChatPersistence";
+} from "../../query/localChatPersistence";
 import { ROWS, snapshot } from "./discussionFixture";
 import {
   MainChatCommentsContext,

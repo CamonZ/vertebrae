@@ -24,7 +24,7 @@ import {
   persistLastUsedLocalChatModelId,
   loadLastUsedLocalChatModelId,
   clearLastUsedLocalChatModelId,
-} from "./localChatPersistence";
+} from "../query/localChatPersistence";
 
 const ok = <T>(data: T) => ({ status: "ok" as const, data });
 function chat(id: string, patch: Partial<ChatSession> = {}): ChatSession {

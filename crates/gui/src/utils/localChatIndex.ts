@@ -238,12 +238,12 @@ export function toIndexEntry(session: ChatSession): LocalChatSessionIndexEntry {
   };
 }
 
-function titleMetadata(session: ChatSession) {
-  const titled = !!session.title?.trim();
+export function titleMetadata(session: ChatSession) {
+  const title = session.title?.trim() ? session.title : null;
   return {
-    title: session.title ?? null,
-    titleStatus: session.titleStatus ?? titleStatusOf(null, session.title?.trim() || null),
-    titleConfidence: session.titleConfidence ?? (titled ? 1 : null),
+    title,
+    titleStatus: session.titleStatus ?? titleStatusOf(null, title),
+    titleConfidence: session.titleConfidence === undefined && title ? 1 : (session.titleConfidence ?? null),
     titleUserMessageCount: session.titleUserMessageCount ?? 0,
   };
 }

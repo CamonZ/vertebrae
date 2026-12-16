@@ -140,16 +140,16 @@ export function remoteFilter(entry: WorktreePrEntry): QueryFilters {
   };
 }
 
-export function branchChats(path: string, branch: string) {
+export function branchChats(path: string, branch: string, sessions = useChatStore.getState().sessions) {
   if (!path || !branch) return [];
-  return Object.values(useChatStore.getState().sessions).filter((session) => {
+  return Object.values(sessions).filter((session) => {
     const at = chatBranchOf(session);
     return at?.worktreePath === path && at.branch === branch;
   });
 }
 
-export function branchLink(path: string, branch: string) {
-  return branchChats(path, branch).reduce<BranchLink>(
+export function branchLink(path: string, branch: string, sessions = useChatStore.getState().sessions) {
+  return branchChats(path, branch, sessions).reduce<BranchLink>(
     (link, s) => newerLink(link, chatPrLinkOf(s)),
     undefined
   );
@@ -203,7 +203,7 @@ export function checkKey(path: string, branch: string, link: BranchLink) {
 }
 
 function useRemoteResults(path: string, branch: string) {
-  const link = useChatStore(useShallow(() => branchLink(path, branch)));
+  const link = useChatStore(useShallow((state) => branchLink(path, branch, state.sessions)));
   const repo = useCheckout(path, branch);
   const resolved = repo.data ?? null;
   const pr = link?.pr;

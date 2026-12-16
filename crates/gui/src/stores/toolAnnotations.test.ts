@@ -6,7 +6,7 @@ import { routeLocalChatAnnotationEvent } from "../hooks/useLocalChatEventRouter"
 import {
   clearPersistedLocalChatSessions,
   persistLocalChatSession,
-} from "../utils/localChatPersistence";
+} from "../query/localChatPersistence";
 import { resetProjectScopedStores } from "./projectScopedStores";
 import { useChatStore } from "./chatStore";
 import { mergeToolAnnotations, toolAnnotationEntries } from "./toolAnnotations";

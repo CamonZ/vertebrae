@@ -3,7 +3,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { act } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { useChatStore } from "../../stores/chatStore";
-import { allPersistedLocalChatSessions } from "../../utils/localChatPersistence";
+import { allPersistedLocalChatSessions } from "../../query/localChatPersistence";
 import {
   anchorAt,
   ask,

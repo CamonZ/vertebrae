@@ -1,3 +1,4 @@
+import { createLocalSession } from "../../stores/openChat";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { chatMessagesToThread } from "./chatMessagesToThread";
@@ -39,16 +40,22 @@ function renderChat(messages: ChatMessage[]) {
   );
 }
 
+function chat() {
+  return { ...createLocalSession("Annotation"), id: "chat-1" };
+}
+
 describe("tool change block in the chat transcript", () => {
   beforeEach(() => {
     useChatStore.setState({
       sessions: {
         "chat-1": {
+          ...chat(),
           toolAnnotations: {
             t1: {
               worktree_delta: {
                 session_id: "chat-1",
                 tool_id: "t1",
+                recorded_at: TS,
                 kind: "worktree_delta",
                 payload: {
                   patch: PATCH,
@@ -59,7 +66,7 @@ describe("tool change block in the chat transcript", () => {
           },
         },
       },
-    } as never);
+    });
   });
 
   it.each(["Bash", "Read"])(
@@ -96,10 +103,11 @@ describe("tool change block in the chat transcript", () => {
   );
 
   it("shows after a live annotation event is routed", () => {
-    useChatStore.setState({ sessions: { "chat-1": {} } } as never);
+    useChatStore.setState({ sessions: { "chat-1": chat() } });
     const annotation = {
       session_id: "chat-1",
       tool_id: "t1",
+      recorded_at: TS,
       kind: "worktree_delta",
       payload: { patch: PATCH, files: [{ path: "a", status: "modified" }] },
     };
@@ -107,7 +115,7 @@ describe("tool change block in the chat transcript", () => {
       routeLocalChatAnnotationEvent({
         session_id: "chat-1",
         annotation,
-      } as never)
+      })
     ).toBe(true);
     renderChat([
       { kind: "assistant", text: "go", timestamp: TS, isPartial: false },

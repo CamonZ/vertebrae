@@ -9,7 +9,7 @@ import {
   paneSessionIds,
   providerThreadSessionId,
 } from "../stores/chatStore";
-import { isLocalChatSessionCleared } from "../utils/localChatPersistence";
+import { isLocalChatSessionCleared } from "../query/localChatPersistence";
 import type { SpawnOutlineItem } from "../components/ChatWindow/sessionListUtils";
 
 // Tauri invokes cannot be aborted. Serialize command ownership across close/open

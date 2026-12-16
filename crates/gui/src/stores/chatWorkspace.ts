@@ -52,14 +52,9 @@ export interface ChatWorkspaceLayout {
   activeId: string | null;
 }
 
-export const EMPTY_WORKSPACE: ChatWorkspaceLayout = {
-  order: [],
-  activeId: null,
-};
+export const EMPTY_WORKSPACE: ChatWorkspaceLayout = { order: [], activeId: null };
 
-export function isRunPane(
-  pane: ChatPane | null | undefined
-): pane is RunChatPane {
+export function isRunPane(pane: ChatPane | null | undefined): pane is RunChatPane {
   return pane?.kind === "run";
 }
 
@@ -69,10 +64,7 @@ export function paneSessionIds(panes: readonly ChatPane[]): string[] {
 }
 
 /** Same run and the same (optional) focused subagent thread. */
-function sameRunTarget(
-  pane: ChatPane,
-  target: Pick<RunPaneTarget, "runId" | "focusThreadId">
-): boolean {
+function sameRunTarget(pane: ChatPane, target: Pick<RunPaneTarget, "runId" | "focusThreadId">): boolean {
   return (
     isRunPane(pane) &&
     pane.runId === target.runId &&
@@ -90,7 +82,7 @@ export function paneTarget(pane: ChatPane): ChatPaneTarget {
   return isRunPane(pane)
     ? {
         kind: "run",
-        ...(pane.scope ? {scope: pane.scope} : {}),
+        ...(pane.scope ? { scope: pane.scope } : {}),
         taskId: pane.taskId,
         runId: pane.runId,
         focusThreadId: pane.focusThreadId ?? null,
@@ -107,10 +99,7 @@ export function activeEntry(layout: ChatWorkspaceLayout): ChatPane | undefined {
   return layout.order.find((pane) => pane.id === layout.activeId);
 }
 
-export function findEntry(
-  layout: ChatWorkspaceLayout,
-  target: ChatPaneTarget
-): ChatPane | undefined {
+export function findEntry(layout: ChatWorkspaceLayout, target: ChatPaneTarget): ChatPane | undefined {
   return layout.order.find((pane) => sameTarget(pane, target));
 }
 
@@ -141,19 +130,13 @@ export function normalizeWorkspace(
 }
 
 /** Make `id` the active chat. */
-export function activateEntry(
-  layout: ChatWorkspaceLayout,
-  id: string
-): ChatWorkspaceLayout {
+export function activateEntry(layout: ChatWorkspaceLayout, id: string): ChatWorkspaceLayout {
   if (!has(layout, id) || layout.activeId === id) return layout;
   return { ...layout, activeId: id };
 }
 
 /** Activate the chat `offset` places away in strip order, wrapping. */
-export function activateByOffset(
-  layout: ChatWorkspaceLayout,
-  offset: number
-): ChatWorkspaceLayout {
+export function activateByOffset(layout: ChatWorkspaceLayout, offset: number): ChatWorkspaceLayout {
   const count = layout.order.length;
   if (count <= 1) return layout;
   const at = Math.max(0, indexOf(layout, layout.activeId));
@@ -171,11 +154,7 @@ export function insertEntryAfterActive(
   const order =
     at < 0
       ? [...layout.order, entry]
-      : [
-          ...layout.order.slice(0, at + 1),
-          entry,
-          ...layout.order.slice(at + 1),
-        ];
+      : [...layout.order.slice(0, at + 1), entry, ...layout.order.slice(at + 1)];
   return { order, activeId: entry.id };
 }
 
@@ -188,10 +167,7 @@ export function retargetEntry(
   const entry = layout.order.find((pane) => pane.id === id);
   if (!entry) return layout;
   const retargeted = retargetPane(entry, target);
-  return {
-    order: layout.order.map((pane) => (pane.id === id ? retargeted : pane)),
-    activeId: id,
-  };
+  return { order: layout.order.map((pane) => (pane.id === id ? retargeted : pane)), activeId: id };
 }
 
 /**
@@ -218,37 +194,23 @@ export function showTarget(
  * activates the chat to its right, else to its left. The last open chat
  * cannot be closed.
  */
-export function closeEntry(
-  layout: ChatWorkspaceLayout,
-  id: string
-): ChatWorkspaceLayout {
+export function closeEntry(layout: ChatWorkspaceLayout, id: string): ChatWorkspaceLayout {
   const at = indexOf(layout, id);
   if (at < 0 || layout.order.length <= 1) return layout;
   const order = layout.order.filter((pane) => pane.id !== id);
   const neighbour = (order[at] ?? order[at - 1]).id;
-  return {
-    order,
-    activeId: layout.activeId === id ? neighbour : layout.activeId,
-  };
+  return { order, activeId: layout.activeId === id ? neighbour : layout.activeId };
 }
 
 /** Move entry `id` by `offset` places in strip order (no wrap). */
-export function moveEntry(
-  layout: ChatWorkspaceLayout,
-  id: string,
-  offset: number
-): ChatWorkspaceLayout {
+export function moveEntry(layout: ChatWorkspaceLayout, id: string, offset: number): ChatWorkspaceLayout {
   const at = indexOf(layout, id);
   if (at < 0) return layout;
   return moveEntryTo(layout, id, at + offset);
 }
 
 /** Move entry `id` to strip position `index` (clamped). */
-function moveEntryTo(
-  layout: ChatWorkspaceLayout,
-  id: string,
-  index: number
-): ChatWorkspaceLayout {
+function moveEntryTo(layout: ChatWorkspaceLayout, id: string, index: number): ChatWorkspaceLayout {
   const at = indexOf(layout, id);
   const to = Math.max(0, Math.min(layout.order.length - 1, index));
   if (at < 0 || at === to) return layout;

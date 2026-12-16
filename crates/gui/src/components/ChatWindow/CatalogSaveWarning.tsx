@@ -1,6 +1,6 @@
 import {useState} from "react";
 import {useSaveFailure} from "../../query/localChatSessionQueries";
-import {retryCatalogSave} from "../../utils/localChatPersistence";
+import {retryCatalogSave} from "../../query/localChatPersistence";
 
 export function CatalogSaveWarning({
   sessionId,

@@ -2,7 +2,7 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { afterEach, expect, it } from "vitest";
 import type { ChatSession } from "../stores/chatStore";
-import { applyRemoteLocalChatSession, toIndexEntry } from "../utils/localChatPersistence";
+import { applyRemoteLocalChatSession, toIndexEntry } from "../query/localChatPersistence";
 import { queryClient } from "./queryClient";
 import { readSessions, resetCatalog } from "./localChatSessionQueries";
 

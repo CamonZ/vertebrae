@@ -1,5 +1,5 @@
 import * as catalog from "../../query/localChatSessionQueries";
-import {listPersistedLocalChatSessions} from "../../utils/localChatPersistence";
+import {listPersistedLocalChatSessions} from "../../query/localChatPersistence";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
 import { useUIStore } from "../../stores/uiStore";
 import { useProviderSettingsStore } from "../../stores/providerSettingsStore";
