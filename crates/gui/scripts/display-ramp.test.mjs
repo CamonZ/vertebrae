@@ -1,0 +1,238 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { fileURLToPath } from "node:url";
+import { element, loadCascade, resolveStyles } from "./css-cascade.mjs";
+
+const cascade = loadCascade(fileURLToPath(new URL("../src/index.css", import.meta.url)));
+
+const HDR_SCREEN = "@media (dynamic-range: high)";
+const MIN_STANDARD_STEP = 0.05;
+const MIN_TEXT_CONTRAST = 4.5;
+const ROUNDING = 1e-6;
+
+const RAMP = [
+  "--color-bg",
+  "--color-bg-1",
+  "--color-bg-2",
+  "--color-bg-3",
+  "--color-bg-4",
+  "--color-bg-hover",
+  "--color-bg-hover-raised",
+];
+
+const ROLES = [
+  "--surface-chrome",
+  "--surface-content",
+  "--surface-raised",
+  "--color-selection",
+  "--color-line",
+  "--color-line-soft",
+  "--color-line-strong",
+  "--color-disabled-bg",
+  "--color-disabled-border",
+  "--color-user-message-bg",
+  "--color-user-message-border",
+];
+
+const HDR_RAMP = {
+  "--color-bg": "#0a0a0a",
+  "--color-bg-1": "#111111",
+  "--color-bg-2": "#161616",
+  "--color-bg-3": "#1f1f1f",
+  "--color-bg-4": "#2a2a2a",
+  "--color-bg-hover": "rgba(244, 241, 236, 0.04)",
+  "--color-bg-hover-raised": "color-mix(in oklch, #f4f1ec 8%, transparent)",
+  "--surface-chrome": "#0a0a0a",
+  "--surface-content": "#111111",
+  "--surface-raised": "#161616",
+  "--color-selection": "#1f1f1f",
+  "--color-line": "#1f1f1f",
+  "--color-line-soft": "#161616",
+  "--color-line-strong": "#2a2a2a",
+  "--color-disabled-bg": "#1f1f1f",
+  "--color-disabled-border": "#2a2a2a",
+  "--color-user-message-bg": "#1f1f1f",
+  "--color-user-message-border": "#1f1f1f",
+};
+
+const TEXT = ["--color-fg", "--color-fg-soft", "--color-fg-mute", "--color-fg-faint"];
+
+const TEXT_BACKDROPS = [
+  ["chrome", "--surface-chrome"],
+  ["content", "--surface-content"],
+  ["raised", "--surface-raised"],
+  ["selection", "--color-selection"],
+  ["row hover on chrome", "--surface-chrome", "--color-bg-hover"],
+  ["row hover on content", "--surface-content", "--color-bg-hover"],
+  ["raised hover", "--surface-raised", "--color-bg-hover-raised"],
+];
+
+const SCREENS = [
+  ["standard", []],
+  ["HDR", [HDR_SCREEN]],
+];
+
+const html = (theme = "dark") => element({ tag: "html", classes: [theme], pseudos: [":root"] });
+
+function token(el, name, conditions = []) {
+  const value = resolveStyles(cascade, el, [name], { conditions })[name]?.value;
+  assert.ok(value, `${name} is not declared for this element`);
+
+  return value.replace(/var\((--[\w-]+)\)/g, (_, inner) => token(el, inner, conditions));
+}
+
+const tokens = (el, names, conditions) =>
+  Object.fromEntries(names.map((name) => [name, token(el, name, conditions)]));
+
+const toLinear = (channel) =>
+  channel <= 0.04045 ? channel / 12.92 : ((channel + 0.055) / 1.055) ** 2.4;
+
+const toGamma = (channel) =>
+  channel <= 0.0031308 ? 12.92 * channel : 1.055 * channel ** (1 / 2.4) - 0.055;
+
+function oklabLightness([red, green, blue]) {
+  const [r, g, b] = [red, green, blue].map(toLinear);
+  const l = Math.cbrt(0.4122214708 * r + 0.5363325363 * g + 0.0514459929 * b);
+  const m = Math.cbrt(0.2119034982 * r + 0.6806995451 * g + 0.1073969566 * b);
+  const s = Math.cbrt(0.0883024619 * r + 0.2817188376 * g + 0.6299787005 * b);
+
+  return 0.2104542553 * l + 0.793617785 * m - 0.0040720468 * s;
+}
+
+function oklchToSrgb(lightness, chroma, hue) {
+  const a = chroma * Math.cos((hue * Math.PI) / 180);
+  const b = chroma * Math.sin((hue * Math.PI) / 180);
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map(toGamma);
+}
+
+function parseColor(value) {
+  const hex = value.match(/^#([0-9a-f]{6})$/i);
+  if (hex) {
+    const rgb = [0, 2, 4].map((offset) => parseInt(hex[1].slice(offset, offset + 2), 16) / 255);
+    return { rgb, alpha: 1 };
+  }
+
+  const oklch = value.match(/^oklch\(([\d.]+) ([\d.]+) ([\d.]+)\)$/);
+  if (oklch) return { rgb: oklchToSrgb(...oklch.slice(1).map(Number)), alpha: 1 };
+
+  const rgba = value.match(/^rgba\((\d+), (\d+), (\d+), ([\d.]+)\)$/);
+  if (rgba) {
+    const [red, green, blue, alpha] = rgba.slice(1).map(Number);
+    return { rgb: [red, green, blue].map((channel) => channel / 255), alpha };
+  }
+
+  const veil = value.match(/^color-mix\(in oklch, (.+) ([\d.]+)%, transparent\)$/);
+  if (veil) return { rgb: parseColor(veil[1]).rgb, alpha: Number(veil[2]) / 100 };
+
+  throw new Error(`Unsupported colour ${value}`);
+}
+
+function over(surface, value) {
+  const base = parseColor(surface).rgb;
+  const { rgb, alpha } = parseColor(value);
+
+  return rgb.map((channel, index) => channel * alpha + base[index] * (1 - alpha));
+}
+
+const lightnessOver = (surface, value) => oklabLightness(over(surface, value));
+
+function relativeLuminance(rgb) {
+  const [r, g, b] = rgb.map(toLinear);
+
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+}
+
+function contrast(foreground, background) {
+  const [light, dark] = [relativeLuminance(foreground), relativeLuminance(background)].sort(
+    (left, right) => right - left
+  );
+
+  return (light + 0.05) / (dark + 0.05);
+}
+
+const STANDARD_STEPS = [
+  ["chrome → content", "--surface-chrome", "--surface-content"],
+  ["content → raised", "--surface-content", "--surface-raised"],
+  ["raised → selection", "--surface-raised", "--color-selection"],
+  ["content → line", "--surface-content", "--color-line"],
+  ["chrome → row hover", "--surface-chrome", "--color-bg-hover"],
+  ["content → row hover", "--surface-content", "--color-bg-hover"],
+  ["raised → raised hover", "--surface-raised", "--color-bg-hover-raised"],
+];
+
+test("every adjacent dark surface tier reads on a standard-range screen", () => {
+  const dark = html();
+
+  for (const [step, lower, upper] of STANDARD_STEPS) {
+    const surface = token(dark, lower);
+    const delta = lightnessOver(surface, token(dark, upper)) - lightnessOver(surface, surface);
+
+    assert.ok(
+      delta + ROUNDING >= MIN_STANDARD_STEP,
+      `${step} steps ${delta.toFixed(3)} OKLCH L, below ${MIN_STANDARD_STEP}`
+    );
+  }
+});
+
+test("an HDR screen keeps today's dark ramp", () => {
+  assert.deepEqual(tokens(html(), Object.keys(HDR_RAMP), [HDR_SCREEN]), HDR_RAMP);
+});
+
+test("the light theme is the same on standard and HDR screens", () => {
+  const names = [...RAMP, ...ROLES, ...TEXT];
+
+  assert.deepEqual(tokens(html("light"), names, [HDR_SCREEN]), tokens(html("light"), names));
+});
+
+test("the HDR screen query overrides only the neutral ramp", () => {
+  const hdrRules = cascade.rules.filter((rule) => rule.conditions.includes(HDR_SCREEN));
+  assert.ok(hdrRules.length > 0);
+
+  for (const rule of hdrRules) {
+    for (const { prop } of rule.declarations) {
+      assert.ok(RAMP.includes(prop), `${rule.selector} overrides ${prop}, outside the neutral ramp`);
+    }
+  }
+});
+
+test("text keeps AA contrast on every surface it sits on", () => {
+  for (const theme of ["dark", "light"]) {
+    for (const [screen, conditions] of SCREENS) {
+      const root = html(theme);
+      const read = (name) => token(root, name, conditions);
+
+      for (const [backdrop, surface, veil] of TEXT_BACKDROPS) {
+        const background = over(read(surface), read(veil ?? surface));
+
+        for (const text of TEXT) {
+          const ratio = contrast(parseColor(read(text)).rgb, background);
+
+          assert.ok(
+            ratio + ROUNDING >= MIN_TEXT_CONTRAST,
+            `${theme} ${text} on ${backdrop} (${screen} screen) is ${ratio.toFixed(2)}:1`
+          );
+        }
+      }
+    }
+  }
+});
+
+test("text tiers stay ordered from strongest to faintest", () => {
+  for (const theme of ["dark", "light"]) {
+    const root = html(theme);
+    const surface = parseColor(token(root, "--surface-content")).rgb;
+    const ratios = TEXT.map((text) => contrast(parseColor(token(root, text)).rgb, surface));
+
+    for (let index = 1; index < ratios.length; index += 1) {
+      assert.ok(ratios[index] < ratios[index - 1], `${theme} ${TEXT[index]} is not fainter than ${TEXT[index - 1]}`);
+    }
+  }
+});

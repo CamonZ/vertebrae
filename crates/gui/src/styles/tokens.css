@@ -15,19 +15,22 @@
      HEARTH PRIMITIVES — neutral dark by default. .light overrides below.
      --------------------------------------------------------------------------- */
 
-  /* Surfaces — neutral charcoal, five steps from near-black to raised. */
-  --color-bg: #0a0a0a;
-  --color-bg-1: #111111;
-  --color-bg-2: #161616;
-  --color-bg-3: #1f1f1f;
-  --color-bg-4: #2a2a2a;
+  /* Surfaces — neutral charcoal, five steps from near-black to raised. These
+     are the Standard display values, sized so each step reads on an SDR
+     monitor; the (dynamic-range: high) block below restores the finer HDR
+     ramp on screens with HDR headroom. */
+  --color-bg: oklch(0.15 0 0);
+  --color-bg-1: oklch(0.205 0 0);
+  --color-bg-2: oklch(0.255 0 0);
+  --color-bg-3: oklch(0.305 0 0);
+  --color-bg-4: oklch(0.355 0 0);
   /* Hover wash — a faint off-white veil over a surface. Real themed token (see
      the .light override below), not an alias. */
-  --color-bg-hover: rgba(244, 241, 236, 0.04);
+  --color-bg-hover: rgba(244, 241, 236, 0.06);
   /* Stronger hover for RAISED surfaces (cards, chips, composer controls,
-     header icon buttons, tabs): ~8% fg tint. --color-bg-hover stays for list
+     header icon buttons, tabs): ~10% fg tint. --color-bg-hover stays for list
      rows on chrome and content surfaces. */
-  --color-bg-hover-raised: color-mix(in oklch, var(--color-fg) 8%, transparent);
+  --color-bg-hover-raised: color-mix(in oklch, var(--color-fg) 10%, transparent);
 
   --surface-chrome: var(--color-bg);
   --surface-content: var(--color-bg-1);
@@ -39,22 +42,24 @@
 
 
   /* Persistent selection uses a raised neutral surface and an accent indicator. */
-  --color-selection: #1f1f1f;
+  --color-selection: var(--color-bg-3);
   /* Text selection is an accent tint: the neutral row-selection surface is
      nearly invisible behind text on the charcoal/cream panels. */
   --color-text-selection: oklch(0.78 0.11 345 / 0.3);
 
-  /* Text — off-white neutrals, five steps to ghost. */
+  /* Text — off-white neutrals. fg through fg-faint are text and keep 4.5:1 on
+     every surface and hover in both display ramps; fg-ghost is decorative
+     (separators, arrows) and never carries words. */
   --color-fg: #f4f1ec;
-  --color-fg-soft: #b8b5af;
-  --color-fg-mute: #6f6c66;
-  --color-fg-faint: #4a4742;
+  --color-fg-soft: #cccac6;
+  --color-fg-mute: #b3b1ad;
+  --color-fg-faint: #a3a19d;
   --color-fg-ghost: #2a2a2a;
 
   /* Lines — neutral steps shared with the surface ramp. */
-  --color-line: #1f1f1f;
-  --color-line-soft: #161616;
-  --color-line-strong: #2a2a2a;
+  --color-line: var(--color-bg-3);
+  --color-line-soft: var(--color-bg-2);
+  --color-line-strong: var(--color-bg-4);
   /* Semantic aliases for the `border-border` / `border-border-focus` (and
      `ring-border-focus`) utilities. Resolve through the line tokens so they
      follow the .light override automatically; without them Tailwind v4 falls
@@ -80,15 +85,15 @@
   --color-primary-hover: var(--color-accent-deep);
   --color-primary-pressed: oklch(0.69 0.099 345);
   --color-on-primary: #0a0a0a;
-  --color-disabled-bg: #1f1f1f;
+  --color-disabled-bg: var(--color-bg-3);
   --color-disabled-fg: #b8b5af;
-  --color-disabled-border: #2a2a2a;
+  --color-disabled-border: var(--color-bg-4);
 
   /* User turns have their own reading surface, distinct from neutral replies
      and primary action fills. Shared by main and inline conversations. */
-  --color-user-message-bg: #1f1f1f;
+  --color-user-message-bg: var(--color-bg-3);
   --color-user-message-fg: #f4f1ec;
-  --color-user-message-border: #1f1f1f;
+  --color-user-message-border: var(--color-bg-3);
   --color-user-message-label: #6f6c66;
 
   /* Status — four semantic states, each with a wash background variant */
@@ -437,8 +442,8 @@
     --color-fg-soft: #3a3a44;
     /* Light reviewer avatars, so --color-fg initials keep AA contrast. */
     --color-avatar: oklch(0.84 0.06 0);
-    --color-fg-mute: #66665e;
-    --color-fg-faint: #8e8e83;
+    --color-fg-mute: #54534b;
+    --color-fg-faint: #626159;
     --color-fg-ghost: #b6b5aa;
 
     --color-line: #dcd4c1;
@@ -524,6 +529,18 @@
       0 1px 2px color-mix(in oklch, var(--shadow-ink) 22%, transparent)
     );
 
+  }
+
+  @media (dynamic-range: high) {
+    :root:not(.light) {
+      --color-bg: #0a0a0a;
+      --color-bg-1: #111111;
+      --color-bg-2: #161616;
+      --color-bg-3: #1f1f1f;
+      --color-bg-4: #2a2a2a;
+      --color-bg-hover: rgba(244, 241, 236, 0.04);
+      --color-bg-hover-raised: color-mix(in oklch, var(--color-fg) 8%, transparent);
+    }
   }
 
   :root {

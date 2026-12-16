@@ -2635,8 +2635,7 @@ export function SettingsPage({
                   Accent
                 </p>
                 <p className="mb-3 mt-1 text-content text-[var(--color-fg-mute)]">
-                  Marks selection, focus and primary actions. Each accent is
-                  tuned to look the same on standard and HDR displays.
+                  Marks selection, focus and primary actions.
                 </p>
                 <div
                   className="accent-swatches"

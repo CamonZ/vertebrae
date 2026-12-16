@@ -4006,9 +4006,6 @@
       "@typescript-eslint/require-await": 7,
       "max-lines": 1
     },
-    "src/hooks/useTheme.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 2
-    },
     "src/hooks/useToolAnnotation.ts": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
