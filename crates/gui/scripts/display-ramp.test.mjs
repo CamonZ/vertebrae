@@ -6,7 +6,7 @@ import { element, loadCascade, resolveStyles } from "./css-cascade.mjs";
 const cascade = loadCascade(fileURLToPath(new URL("../src/index.css", import.meta.url)));
 
 const HDR_SCREEN = "@media (dynamic-range: high)";
-const MIN_STANDARD_STEP = 0.05;
+const WIDE_GAMUT = "@media (color-gamut: p3)";
 const MIN_TEXT_CONTRAST = 4.5;
 const ROUNDING = 1e-6;
 
@@ -25,6 +25,7 @@ const ROLES = [
   "--surface-content",
   "--surface-raised",
   "--color-selection",
+  "--color-selection-raised",
   "--color-line",
   "--color-line-soft",
   "--color-line-strong",
@@ -46,6 +47,7 @@ const HDR_RAMP = {
   "--surface-content": "#111111",
   "--surface-raised": "#161616",
   "--color-selection": "#1f1f1f",
+  "--color-selection-raised": "#2a2a2a",
   "--color-line": "#1f1f1f",
   "--color-line-soft": "#161616",
   "--color-line-strong": "#2a2a2a",
@@ -62,9 +64,11 @@ const TEXT_BACKDROPS = [
   ["content", "--surface-content"],
   ["raised", "--surface-raised"],
   ["selection", "--color-selection"],
+  ["selection on raised", "--color-selection-raised"],
   ["row hover on chrome", "--surface-chrome", "--color-bg-hover"],
   ["row hover on content", "--surface-content", "--color-bg-hover"],
   ["raised hover", "--surface-raised", "--color-bg-hover-raised"],
+  ["band", "--color-bg-1"],
 ];
 
 const SCREENS = [
@@ -72,7 +76,27 @@ const SCREENS = [
   ["HDR", [HDR_SCREEN]],
 ];
 
-const html = (theme = "dark") => element({ tag: "html", classes: [theme], pseudos: [":root"] });
+const ACCENTS = ["orchid", "ember", "jade", "lagoon", "cobalt", "iris"];
+
+const COLOURED_TEXT = [
+  "--color-accent",
+  "--color-accent-deep",
+  "--color-ok",
+  "--color-warn",
+  "--color-warn-fg",
+  "--color-err",
+  "--color-info",
+  "--color-step-llm-fg",
+  "--color-step-structured-fg",
+  "--color-step-route-fg",
+  "--color-step-human-fg",
+  "--color-step-wait-fg",
+  "--color-step-stop-fg",
+  "--color-step-finish-fg",
+];
+
+const html = (theme = "dark", attrs = {}) =>
+  element({ tag: "html", classes: [theme], attrs, pseudos: [":root"] });
 
 function token(el, name, conditions = []) {
   const value = resolveStyles(cascade, el, [name], { conditions })[name]?.value;
@@ -158,27 +182,50 @@ function contrast(foreground, background) {
   return (light + 0.05) / (dark + 0.05);
 }
 
-const STANDARD_STEPS = [
+const SURFACE_STEPS = [
   ["chrome → content", "--surface-chrome", "--surface-content"],
   ["content → raised", "--surface-content", "--surface-raised"],
   ["raised → selection", "--surface-raised", "--color-selection"],
+  ["raised → raised selection", "--surface-raised", "--color-selection-raised"],
   ["content → line", "--surface-content", "--color-line"],
   ["chrome → row hover", "--surface-chrome", "--color-bg-hover"],
   ["content → row hover", "--surface-content", "--color-bg-hover"],
   ["raised → raised hover", "--surface-raised", "--color-bg-hover-raised"],
 ];
 
-test("every adjacent dark surface tier reads on a standard-range screen", () => {
-  const dark = html();
+const PANE_STEPS = [
+  ["content → band", "--surface-content", "--color-bg-1"],
+  ["content → selection", "--surface-content", "--color-selection"],
+];
 
-  for (const [step, lower, upper] of STANDARD_STEPS) {
-    const surface = token(dark, lower);
-    const delta = lightnessOver(surface, token(dark, upper)) - lightnessOver(surface, surface);
+const STEPS = { dark: SURFACE_STEPS, light: [...SURFACE_STEPS, ...PANE_STEPS] };
 
-    assert.ok(
-      delta + ROUNDING >= MIN_STANDARD_STEP,
-      `${step} steps ${delta.toFixed(3)} OKLCH L, below ${MIN_STANDARD_STEP}`
-    );
+const MIN_STEPS = [
+  ["dark", "standard", [], 0.05],
+  ["light", "standard", [], 0.03],
+  ["light", "HDR", [HDR_SCREEN], 0.02],
+];
+
+function stepSizes(theme, conditions) {
+  const root = html(theme);
+  const read = (name) => token(root, name, conditions);
+
+  return STEPS[theme].map(([step, lower, upper]) => {
+    const surface = read(lower);
+    const delta = Math.abs(lightnessOver(surface, read(upper)) - lightnessOver(surface, surface));
+
+    return [step, delta];
+  });
+}
+
+test("every adjacent surface tier keeps its theme's minimum tonal step", () => {
+  for (const [theme, screen, conditions, minimum] of MIN_STEPS) {
+    for (const [step, delta] of stepSizes(theme, conditions)) {
+      assert.ok(
+        delta + ROUNDING >= minimum,
+        `${theme} ${step} on a ${screen} screen steps ${delta.toFixed(3)} OKLCH L, below ${minimum}`
+      );
+    }
   }
 });
 
@@ -186,10 +233,15 @@ test("an HDR screen keeps today's dark ramp", () => {
   assert.deepEqual(tokens(html(), Object.keys(HDR_RAMP), [HDR_SCREEN]), HDR_RAMP);
 });
 
-test("the light theme is the same on standard and HDR screens", () => {
-  const names = [...RAMP, ...ROLES, ...TEXT];
+test("an HDR screen narrows every light step without inverting it", () => {
+  const standard = stepSizes("light", []);
+  const hdr = stepSizes("light", [HDR_SCREEN]);
 
-  assert.deepEqual(tokens(html("light"), names, [HDR_SCREEN]), tokens(html("light"), names));
+  standard.forEach(([step, wide], index) => {
+    const narrow = hdr[index][1];
+
+    assert.ok(narrow > 0 && narrow <= wide + ROUNDING, `light ${step}: HDR ${narrow.toFixed(3)} vs standard ${wide.toFixed(3)}`);
+  });
 });
 
 test("the HDR screen query overrides only the neutral ramp", () => {
@@ -233,6 +285,51 @@ test("text tiers stay ordered from strongest to faintest", () => {
 
     for (let index = 1; index < ratios.length; index += 1) {
       assert.ok(ratios[index] < ratios[index - 1], `${theme} ${TEXT[index]} is not fainter than ${TEXT[index - 1]}`);
+    }
+  }
+});
+
+test("accent and status text keeps AA contrast on content and raised surfaces", () => {
+  const gamuts = [[], [WIDE_GAMUT]];
+
+  for (const theme of ["dark", "light"]) {
+    for (const [screen, screenConditions] of SCREENS) {
+      for (const gamut of gamuts) {
+        for (const accent of ACCENTS) {
+          const root = html(theme, { "data-accent": accent });
+          const read = (name) => token(root, name, [...screenConditions, ...gamut]);
+
+          for (const surface of ["--surface-content", "--surface-raised"]) {
+            const background = parseColor(read(surface)).rgb;
+
+            for (const text of COLOURED_TEXT) {
+              const ratio = contrast(parseColor(read(text)).rgb, background);
+
+              assert.ok(
+                ratio + ROUNDING >= MIN_TEXT_CONTRAST,
+                `${theme} ${accent} ${text} on ${surface} (${screen}${gamut.length ? ", p3" : ""}) is ${ratio.toFixed(2)}:1`
+              );
+            }
+          }
+        }
+      }
+    }
+  }
+});
+
+test("primary actions keep AA contrast at rest and on hover", () => {
+  for (const theme of ["dark", "light"]) {
+    for (const accent of ACCENTS) {
+      for (const gamut of [[], [WIDE_GAMUT]]) {
+        const root = html(theme, { "data-accent": accent });
+        const read = (name) => parseColor(token(root, name, gamut)).rgb;
+
+        for (const fill of ["--color-primary", "--color-primary-hover"]) {
+          const ratio = contrast(read("--color-on-primary"), read(fill));
+
+          assert.ok(ratio + ROUNDING >= MIN_TEXT_CONTRAST, `${theme} ${accent} on-primary on ${fill} is ${ratio.toFixed(2)}:1`);
+        }
+      }
     }
   }
 });
