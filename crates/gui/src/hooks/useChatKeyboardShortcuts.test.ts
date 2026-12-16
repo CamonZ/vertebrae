@@ -24,8 +24,7 @@ function makeDispatch(
     historyNavigationEnabled: true,
     focusHistorySearch: vi.fn(() => true),
     openPaneFind: vi.fn(() => true),
-    selectHistoryProjectByOffset: vi.fn(() => true),
-    selectHistorySessionByOffset: vi.fn(async () => true),
+    selectHistorySessionByOffset: vi.fn(() => true),
     closeActivePane: vi.fn(() => true),
     openFreshChat: vi.fn(async () => true),
     startFreshActiveSession: vi.fn(async () => true),
@@ -227,36 +226,23 @@ describe("useChatKeyboardShortcuts", () => {
     expect(dispatch.focusAreaByOffset).toHaveBeenCalledWith(-1);
   });
 
-  it("selects the previous and next projects with cmd+alt brackets", () => {
-    const dispatch = makeDispatch();
-    renderShortcutHook(dispatch);
-
-    fireKey({ key: "[", code: "BracketLeft", metaKey: true, altKey: true });
-    fireKey({ key: "]", code: "BracketRight", metaKey: true, altKey: true });
-
-    expect(dispatch.selectHistoryProjectByOffset).toHaveBeenNthCalledWith(
-      1,
-      -1
-    );
-    expect(dispatch.selectHistoryProjectByOffset).toHaveBeenNthCalledWith(2, 1);
-  });
-
   it("leaves bracket keys alone outside maximized history navigation", () => {
     const dispatch = makeDispatch({ historyNavigationEnabled: false });
     renderShortcutHook(dispatch);
 
     const event = fireKey({
-      key: "]",
+      key: "}",
       code: "BracketRight",
       metaKey: true,
       altKey: true,
+      shiftKey: true,
     });
 
     expect(event.defaultPrevented).toBe(false);
-    expect(dispatch.selectHistoryProjectByOffset).not.toHaveBeenCalled();
+    expect(dispatch.selectHistorySessionByOffset).not.toHaveBeenCalled();
   });
 
-  it("routes shifted transformed brackets only to sessions while an input is focused", () => {
+  it("routes shifted transformed brackets to sessions while an input is focused", () => {
     const dispatch = makeDispatch();
 
     renderShortcutHook(dispatch);
@@ -287,8 +273,6 @@ describe("useChatKeyboardShortcuts", () => {
         offset
       );
     }
-
-    expect(dispatch.selectHistoryProjectByOffset).not.toHaveBeenCalled();
 
     input.remove();
   });

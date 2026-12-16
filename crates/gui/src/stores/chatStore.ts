@@ -16,7 +16,7 @@ import { forgetChatView } from "./chatViewMemory";
 import { createSessionHistory } from "../query/sessionHistory";
 import { type LocalChatLifecycle, type ChatSession } from "./chatSession";
 import { type ChatStoreState, type ChatStore } from "./chatStoreTypes";
-import { chatNavigation, focusSessionInPaneLayout, removeSessionsFromRuntime } from "./chatLayout";
+import { chatNavigation, showSessionInTab, removeSessionsFromRuntime } from "./chatLayout";
 import { createProviderThreadSession, hydrateLocalSession, threadEvent, openChat } from "./openChat";
 import { sessionCommands, shouldPersist } from "./sessionCommands";
 
@@ -223,7 +223,7 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
       hydrateProviderMessagesInPlace(runtimeSessionId, selected);
 
       set((state) => ({
-        ...focusSessionInPaneLayout(state, runtimeSessionId, input.preferredPaneId),
+        ...showSessionInTab(state, runtimeSessionId, input.preferredPaneId),
         panelOpen: true,
         composerFocusRevision: state.composerFocusRevision + 1,
       }));

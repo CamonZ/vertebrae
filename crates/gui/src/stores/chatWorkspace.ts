@@ -110,6 +110,24 @@ const indexOf = (layout: ChatWorkspaceLayout, id: string | null) =>
   layout.order.findIndex((pane) => pane.id === id);
 
 /**
+ * The kept chat nearest the active one, preferring its left side, so removing
+ * the active chat lands on its neighbour rather than the first tab.
+ */
+function nearestKept(
+  layout: ChatWorkspaceLayout,
+  kept: ChatPane[]
+): string | null {
+  const at = indexOf(layout, layout.activeId);
+  if (at < 0) return kept[0]?.id ?? null;
+
+  const isKept = (pane: ChatPane) => kept.includes(pane);
+  const left = layout.order.slice(0, at).reverse().find(isKept);
+  const right = layout.order.slice(at + 1).find(isKept);
+
+  return (left ?? right)?.id ?? null;
+}
+
+/**
  * Drop entries `keep` rejects (closed or unloaded sessions), then repair the
  * active id against what is left. Returns the same object when nothing
  * changed.
@@ -119,10 +137,10 @@ export function normalizeWorkspace(
   keep: (pane: ChatPane) => boolean
 ): ChatWorkspaceLayout {
   const order = layout.order.filter(keep);
-  const activeId =
-    layout.activeId && order.some((pane) => pane.id === layout.activeId)
-      ? layout.activeId
-      : (order[0]?.id ?? null);
+  const activeId = has({ ...layout, order }, layout.activeId)
+    ? layout.activeId
+    : nearestKept(layout, order);
+
   if (order.length === layout.order.length && activeId === layout.activeId) {
     return layout;
   }
@@ -168,25 +186,6 @@ export function retargetEntry(
   if (!entry) return layout;
   const retargeted = retargetPane(entry, target);
   return { order: layout.order.map((pane) => (pane.id === id ? retargeted : pane)), activeId: id };
-}
-
-/**
- * Show `target`: activate the chat already showing it, else retarget the
- * preferred entry (default: the active tab), else open the first entry with
- * `newId`. Opening a session from history therefore replaces the active tab.
- */
-export function showTarget(
-  layout: ChatWorkspaceLayout,
-  target: ChatPaneTarget,
-  newId: string,
-  preferredId?: string
-): ChatWorkspaceLayout {
-  const existing = findEntry(layout, target);
-  if (existing) return activateEntry(layout, existing.id);
-  const into = preferredId ?? layout.activeId ?? layout.order[0]?.id;
-  if (into && has(layout, into)) return retargetEntry(layout, into, target);
-  if (preferredId) return layout;
-  return insertEntryAfterActive(layout, { id: newId, ...target } as ChatPane);
 }
 
 /**

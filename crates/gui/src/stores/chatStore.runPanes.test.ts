@@ -20,9 +20,9 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks());
 
 it.each([0, 1, 20])("adds one run to %i open tabs without creating a local session", (count) => {
-  for (let i = 0; i < count; i++) actions.openRunPane({ ...run, runId: `r-${String(i)}` }, { beside: true });
+  for (let i = 0; i < count; i++) actions.openRunPane({ ...run, runId: `r-${String(i)}` });
   const before = layout().order;
-  const id = actions.openRunPane(run, { beside: true });
+  const id = actions.openRunPane(run);
   const pane = { ...run, id, scope: testProjectScope, kind: "run", focusThreadId: null, scrollRequest: null };
   expect(layout()).toEqual({ order: [...before, pane], activeId: id });
   expect(current()).toMatchObject({ sessions: {}, panelOpen: true });
@@ -39,7 +39,7 @@ it("renews scroll requests for the same thread and opens a separate pane for a s
   expect(request?.threadId).toBe("exec-2");
   expect(request?.nonce).not.toBe(nonce);
 
-  actions.openRunPane({ ...run, focusThreadId: "sub-1" }, { beside: true });
+  actions.openRunPane({ ...run, focusThreadId: "sub-1" });
   expect(
     layout()
       .order.filter(isRunPane)
@@ -47,26 +47,20 @@ it("renews scroll requests for the same thread and opens a separate pane for a s
   ).toEqual([null, "sub-1"]);
 });
 
-it.each(["replace", "beside", "compact"])("preserves the local session through %s and run focus", (mode) => {
+it.each(["beside", "compact"])("preserves the local session through %s and run focus", (mode) => {
   const sessionId = actions.openSession("Chat", "/repo");
-  const original = layout().activeId;
   if (mode === "compact") useChatStore.setState({ paneLayout: EMPTY_WORKSPACE });
-  const id = actions.openRunPane(run, { beside: mode !== "replace" });
+  const id = actions.openRunPane(run);
   expect(current().activeSessionId).toBe(sessionId);
-  if (mode === "replace") {
-    expect(id).toBe(original);
-    expect(layout().order).toMatchObject([{ id, kind: "run" }]);
-  } else expect(layout().order).toMatchObject([{ sessionId }, { id, kind: "run" }]);
+  expect(layout().order).toMatchObject([{ sessionId }, { id, kind: "run" }]);
 
   const anchor = layout().order.find(isRunPane);
   if (!anchor) throw new Error("Missing run pane");
-  if (mode === "replace") actions.focusSession(sessionId);
   actions.showSessionBesideRunPane(sessionId, anchor);
   const order = layout().order;
   expect(order).toHaveLength(2);
   expect(order.find((p) => p.id === layout().activeId)?.sessionId).toBe(sessionId);
   expect(order.find(isRunPane)).toEqual(anchor);
-  if (mode === "replace") expect(order.at(0)).toEqual(anchor);
 
   actions.focusPane(id);
   expect(layout().activeId).toBe(id);

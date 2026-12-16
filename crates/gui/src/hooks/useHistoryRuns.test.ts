@@ -196,21 +196,6 @@ describe("useHistoryRuns", () => {
     vi.useRealTimers();
   });
 
-  it("cold-loads titles from the displayed chat project when the selected project reuses a task ID", async () => {
-    queryClient.setQueryData(queryKeys.sacrumConnection(), "old-account");
-    mocks.tasks = [createMockTask({ id: "shared", title: "Selected project" })];
-    mocks.listTasks.mockResolvedValueOnce({
-      status: "ok", data: [createMockTask({ id: "shared", title: "Chat project" })],
-    });
-    const { result } = renderHook(() => useHistoryRuns({
-      enabled: false, backgroundProjectId: "chat-project", searchQuery: "", showCompleted: false,
-    }));
-    expect(result.current.tasksById.get("shared")).toBeUndefined();
-    await waitFor(() => expect(result.current.tasksById.get("shared")?.title).toBe("Chat project"));
-    expect(mocks.listTasks).toHaveBeenCalledWith(null, { connection_id: "test-connection", project_id: "chat-project" });
-    expect(historyCalls()).toHaveLength(0);
-  });
-
   it("loads one page however many workflow tasks the project has", async () => {
     for (let index = 0; index < 120; index += 1) {
       const task = serverTask({ id: `bulk-${index}`, title: `Bulk ${index}` });

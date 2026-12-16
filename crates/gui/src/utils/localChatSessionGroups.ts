@@ -550,26 +550,3 @@ export function flattenLocalChatTicketGroups(
     ...flattenLocalChatTicketGroups(group.children ?? []),
   ]);
 }
-
-export function selectedLocalChatProject(
-  groups: LocalChatSessionGroup[],
-  selectedId: string | null,
-  activeSessionId: string | null,
-  activeProjectPath?: string | null
-): LocalChatSessionGroup | undefined {
-  return (
-    groups.find((group) => group.id === selectedId) ??
-    groups.find((group) =>
-      (group.allSessions ?? group.sessions).some(
-        (session) => session.id === activeSessionId
-      )
-    ) ??
-    groups.find(
-      (group) =>
-        activeProjectPath &&
-        group.projectPath === normalizeProjectPath(activeProjectPath)
-    ) ??
-    groups.find((group) => group.isCurrentProject) ??
-    groups[0]
-  );
-}

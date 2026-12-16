@@ -1,4 +1,4 @@
-import {readSessions} from "../../query/localChatSessionQueries";
+import { readSessions } from "../../query/localChatSessionQueries";
 import { StrictMode } from "react";
 import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
@@ -54,6 +54,7 @@ import { commands, events, type LocalChatProjectHistory } from "../../bindings";
 import { queryClient } from "../../query";
 import { useNotificationStore } from "../../stores/notificationStore";
 import { useShellStore } from "../../stores/shellStore";
+import { selectProjectScope } from "../../stores/projectScopedStores";
 
 const DEFAULT_TURN_SETTINGS = {
   speed_tier: null,
@@ -247,6 +248,20 @@ function expectChatWidth(width: number) {
   );
 }
 
+function switchTopProject(path: string, projectId: string) {
+  vi.mocked(commands.getCurrentProjectPath).mockResolvedValue({
+    status: "ok",
+    data: path,
+  });
+
+  act(() => {
+    selectProjectScope({
+      same_connection: true,
+      scope: { connection_id: "test-connection", project_id: projectId },
+    });
+  });
+}
+
 /** The compact panel keeps its workspace controls in the header's ⋯ menu. */
 function expandWorkspaceButton(): HTMLElement {
   fireEvent.click(screen.getByTestId("pane-overflow-menu"));
@@ -379,11 +394,11 @@ describe("ChatWindowManager", () => {
     fireEvent.click(expandWorkspaceButton());
     let sidebar = within(screen.getByTestId("local-chat-mini-panel"));
     expect(
-      await sidebar.findByRole("button", { name: /Load local chat Cached A/ })
+      await sidebar.findByRole("button", { name: /Open local chat Cached A/ })
     ).toBeVisible();
     await waitFor(() =>
       expect(
-        sidebar.queryByRole("button", { name: /Load local chat Completed A/ })
+        sidebar.queryByRole("button", { name: /Open local chat Completed A/ })
       ).toBeNull()
     );
     await waitFor(() =>
@@ -429,14 +444,14 @@ describe("ChatWindowManager", () => {
       })
     );
     expect(
-      sidebar.queryByRole("button", { name: /Load local chat Completed A/ })
+      sidebar.queryByRole("button", { name: /Open local chat Completed A/ })
     ).toBeNull();
     expect(
-      sidebar.getByRole("button", { name: /Load local chat Cached A/ })
+      sidebar.getByRole("button", { name: /Open local chat Cached A/ })
     ).toBeVisible();
 
     expect(
-      sidebar.queryByRole("button", { name: /Load local chat Catalog child A/ })
+      sidebar.queryByRole("button", { name: /Open local chat Catalog child A/ })
     ).toBeNull();
     fireEvent.click(
       await sidebar.findByRole("button", { name: "Subagents for Cached A" })
@@ -457,7 +472,7 @@ describe("ChatWindowManager", () => {
     );
     await act(async () => pending.shift()!({ excludedIds: [], sessions: [] }));
     const completedRow = await sidebar.findByRole("button", {
-      name: /Load local chat Completed A/,
+      name: /Open local chat Completed A/,
     });
     expect(
       within(
@@ -477,9 +492,9 @@ describe("ChatWindowManager", () => {
     await waitFor(() =>
       expect(load.mock.calls).toEqual([["project-test", false]])
     );
-    fireEvent.click(sidebar.getByRole("button", { name: "old-project" }));
+    switchTopProject("/old/project", "project-old");
     expect(
-      await sidebar.findByRole("button", { name: /Load local chat Cached B/ })
+      await sidebar.findByRole("button", { name: /Open local chat Cached B/ })
     ).toBeVisible();
     await waitFor(() =>
       expect(load.mock.calls).toEqual([
@@ -493,7 +508,7 @@ describe("ChatWindowManager", () => {
       finishLateA({ excludedIds: ["cached-b"], sessions: [] })
     );
     expect(
-      sidebar.getByRole("button", { name: /Load local chat Cached B/ })
+      sidebar.getByRole("button", { name: /Open local chat Cached B/ })
     ).toBeVisible();
   });
 
@@ -537,7 +552,11 @@ describe("ChatWindowManager", () => {
     await act(async () => pending.shift()!({ excludedIds: [], sessions: [] }));
 
     const completed = (taskId: string) => ({
-      payload: { scope: { connection_id: "test-connection", project_id: "project-test" }, task_id: taskId, task: { completed_at: timestamp } },
+      payload: {
+        scope: { connection_id: "test-connection", project_id: "project-test" },
+        task_id: taskId,
+        task: { completed_at: timestamp },
+      },
     });
     act(() => taskListeners.forEach((listen) => listen(completed("task-a"))));
     await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
@@ -554,7 +573,7 @@ describe("ChatWindowManager", () => {
     const sidebar = within(screen.getByTestId("local-chat-mini-panel"));
     await waitFor(() =>
       expect(
-        sidebar.queryByRole("button", { name: /Load local chat Linked B/ })
+        sidebar.queryByRole("button", { name: /Open local chat Linked B/ })
       ).toBeNull()
     );
   });
@@ -859,17 +878,17 @@ describe("ChatWindowManager", () => {
     const miniPanel = within(screen.getByTestId("local-chat-mini-panel"));
     const thinkingRow = miniPanel
       .getByRole("button", {
-        name: "Load local chat Thinking Chat into active pane",
+        name: "Open local chat Thinking Chat",
       })
       .closest(".hc-mini-history-row");
     const compactingRow = miniPanel
       .getByRole("button", {
-        name: "Load local chat Compacting Chat into active pane",
+        name: "Open local chat Compacting Chat",
       })
       .closest(".hc-mini-history-row");
     const idleRow = miniPanel
       .getByRole("button", {
-        name: "Load local chat Idle Chat into active pane",
+        name: "Open local chat Idle Chat",
       })
       .closest(".hc-mini-history-row");
 
@@ -891,6 +910,7 @@ describe("ChatWindowManager", () => {
       label: "History parent",
       harness: "codex",
       providerResumeId: "history-root",
+      projectPath: "/test/project",
       status: "open",
       lifecycle: "idle",
     });
@@ -900,6 +920,7 @@ describe("ChatWindowManager", () => {
       harness: "codex",
       providerResumeId: "history-worker",
       providerParentResumeId: "history-root",
+      projectPath: "/test/project",
       status: "open",
       lifecycle: "idle",
     });
@@ -917,11 +938,6 @@ describe("ChatWindowManager", () => {
     vi.mocked(commands.loadLocalChatSessionReplay).mockClear();
     render(<ChatWindowManager />);
     await user.click(expandWorkspaceButton());
-    await user.click(
-      await screen.findByRole("button", {
-        name: "Unknown project",
-      })
-    );
 
     await user.click(
       await screen.findByRole("button", {
@@ -936,7 +952,7 @@ describe("ChatWindowManager", () => {
     ).toBeInTheDocument();
     expect(
       screen.queryByRole("button", {
-        name: "Load local chat History worker into active pane",
+        name: "Open local chat History worker",
       })
     ).not.toBeInTheDocument();
     expect(commands.loadLocalChatSessionReplay).not.toHaveBeenCalled();
@@ -1091,7 +1107,7 @@ describe("ChatWindowManager", () => {
     const miniPanel = within(screen.getByTestId("local-chat-mini-panel"));
     expect(
       miniPanel.queryByRole("button", {
-        name: "Load local chat Pasteur into active pane",
+        name: "Open local chat Pasteur",
       })
     ).not.toBeInTheDocument();
     await user.click(
@@ -1170,7 +1186,7 @@ describe("ChatWindowManager", () => {
     const miniPanel = within(screen.getByTestId("local-chat-mini-panel"));
     expect(
       miniPanel.getByRole("button", {
-        name: "Load local chat Project Pending Items Summary into active pane",
+        name: "Open local chat Project Pending Items Summary",
       })
     ).toBeInTheDocument();
     expect(
@@ -1463,9 +1479,7 @@ describe("ChatWindowManager", () => {
     expect(miniPanel.getByText("Task Two")).toBeInTheDocument();
     expect(miniPanel.getAllByLabelText("Claude harness")).toHaveLength(2);
 
-    await user.click(
-      screen.getByLabelText("Load local chat Task Two into active pane")
-    );
+    await user.click(screen.getByLabelText("Open local chat Task Two"));
     expect(useChatStore.getState().activeSessionId).toBe(second);
     expect(useChatStore.getState().sessions[second].providerResumeId).toBe(
       "conv-two"
@@ -1542,85 +1556,13 @@ describe("ChatWindowManager", () => {
     }
   });
 
-  it("starts a new project chat from each visible project group and focuses it", async () => {
+  it("lists only the top project's chats and follows project switches while the panel is open", async () => {
     vi.mocked(commands.getCurrentProjectPath).mockResolvedValue({
       status: "ok",
       data: "/new/project",
     });
     const user = userEvent.setup();
-    const oldProject = useChatStore
-      .getState()
-      .openSession("Old Project Chat", "/old/project");
-    useChatStore.getState().addMessage(oldProject, {
-      kind: "user",
-      text: "Keep old project chat",
-      timestamp: "2026-01-01T00:00:00Z",
-    });
-    const newProject = useChatStore
-      .getState()
-      .openSession("New Project Chat", "/new/project");
-    useChatStore.getState().addMessage(newProject, {
-      kind: "user",
-      text: "Keep new project chat",
-      timestamp: "2026-01-02T00:00:00Z",
-    });
 
-    render(<ChatWindowManager />);
-    await user.click(expandWorkspaceButton());
-
-    const miniPanel = within(screen.getByTestId("local-chat-mini-panel"));
-    await waitFor(() => {
-      expect(
-        miniPanel.getByRole("button", {
-          name: "Start new chat in old-project",
-        })
-      ).toBeEnabled();
-    });
-
-    await user.click(
-      miniPanel.getByRole("button", {
-        name: "Start new chat in old-project",
-      })
-    );
-    await waitFor(() => {
-      const active = useChatStore.getState().activeSessionId;
-      expect(active).not.toBe(oldProject);
-      expect(useChatStore.getState().sessions[active!]).toMatchObject({
-        label: "New Chat",
-        projectPath: "/old/project",
-        messages: [],
-      });
-    });
-
-    await user.click(
-      miniPanel.getByRole("button", {
-        name: "Start new chat in new-project",
-      })
-    );
-    await waitFor(() => {
-      const active = useChatStore.getState().activeSessionId;
-      expect(useChatStore.getState().sessions[active!]).toMatchObject({
-        label: "New Chat",
-        projectPath: "/new/project",
-        messages: [],
-      });
-    });
-
-    expect(useChatStore.getState().sessions[oldProject].messages).toHaveLength(
-      1
-    );
-    expect(useChatStore.getState().sessions[newProject].messages).toHaveLength(
-      1
-    );
-    expect(useChatStore.getState().panelOpen).toBe(true);
-  });
-
-  it("groups local chat history by project with the current project first and fallback last", async () => {
-    vi.mocked(commands.getCurrentProjectPath).mockResolvedValue({
-      status: "ok",
-      data: "/new/project",
-    });
-    const user = userEvent.setup();
     const stale = useChatStore
       .getState()
       .openSession("Old Project Chat", "/old/project");
@@ -1628,11 +1570,6 @@ describe("ChatWindowManager", () => {
       kind: "user",
       text: "old project question",
       timestamp: "2026-01-01T23:59:59Z",
-    });
-    useChatStore.getState().addMessage(stale, {
-      kind: "assistant",
-      text: "old project answer",
-      timestamp: "2026-01-01T00:00:00Z",
     });
     const current = useChatStore
       .getState()
@@ -1661,43 +1598,55 @@ describe("ChatWindowManager", () => {
     useChatStore.getState().focusSession(stale);
 
     render(<ChatWindowManager />);
+    await user.click(expandWorkspaceButton());
+
+    const miniPanel = within(screen.getByTestId("local-chat-mini-panel"));
+    const listedChats = () =>
+      miniPanel
+        .queryAllByRole("button", { name: /^Open local chat/ })
+        .map((button) => button.getAttribute("aria-label"));
+
     await waitFor(() => {
-      expect(commands.getCurrentProjectPath).toHaveBeenCalled();
+      expect(listedChats()).toEqual([
+        "Open local chat Current Project Chat",
+        "Open local chat Older Current Project Chat",
+      ]);
+    });
+    expect(
+      miniPanel.getByRole("region", { name: "new-project chats" })
+    ).toBeInTheDocument();
+    expect(
+      miniPanel.queryByRole("region", { name: "Chat projects" })
+    ).not.toBeInTheDocument();
+    expect(
+      miniPanel.queryByRole("button", { name: "Projects" })
+    ).not.toBeInTheDocument();
+
+    switchTopProject("/old/project", "project-old");
+
+    await waitFor(() => {
+      expect(listedChats()).toEqual(["Open local chat Old Project Chat"]);
     });
 
-    await user.click(expandWorkspaceButton());
-    const miniPanel = within(screen.getByTestId("local-chat-mini-panel"));
+    switchTopProject("/new/project", "project-new");
+
+    await waitFor(() => {
+      expect(listedChats()).toEqual([
+        "Open local chat Current Project Chat",
+        "Open local chat Older Current Project Chat",
+      ]);
+    });
+
+    switchTopProject("/test/project", "project-test");
+
     await waitFor(() => {
       expect(
-        miniPanel.getByRole("button", { name: "old-project" })
-      ).toHaveAttribute("aria-pressed", "true");
+        miniPanel.getByTestId("local-chat-history-empty")
+      ).toHaveTextContent("No local chats yet.");
     });
-
-    const projects = within(
-      screen.getByTestId("local-chat-project-scroll-region")
-    );
-
-    expect(miniPanel.getByText("Old Project Chat")).toBeInTheDocument();
+    expect(listedChats()).toEqual([]);
     expect(miniPanel.queryByText("No Project Chat")).not.toBeInTheDocument();
-
-    fireEvent.click(projects.getByRole("button", { name: "new-project" }));
-
-    const currentGroup = within(
-      miniPanel.getByRole("region", { name: "new-project chats" })
-    );
-    expect(
-      currentGroup
-        .getAllByRole("button", { name: /^Load local chat/ })
-        .map((button) => button.getAttribute("aria-label"))
-    ).toEqual([
-      "Load local chat Current Project Chat into active pane",
-      "Load local chat Older Current Project Chat into active pane",
-    ]);
     expect(useChatStore.getState().activeSessionId).toBe(stale);
-
-    fireEvent.click(projects.getByRole("button", { name: "Unknown project" }));
-
-    expect(miniPanel.getByText("No Project Chat")).toBeInTheDocument();
   });
 
   it("keeps long multi-project history scrollable through full-list, search, focus, agent, and deletion flows", async () => {
@@ -1768,14 +1717,12 @@ describe("ChatWindowManager", () => {
     const panel = screen.getByTestId("chat-window-manager");
     const miniPanel = within(screen.getByTestId("local-chat-mini-panel"));
 
-    await screen.findByRole("button", { name: "old-project" });
-
     const currentGroup = within(
-      miniPanel.getByRole("region", { name: "test-project chats" })
+      await miniPanel.findByRole("region", { name: "test-project chats" })
     );
     const scrollRegion = screen.getByTestId("local-chat-history-scroll-region");
     expect(
-      currentGroup.getAllByRole("button", { name: /^Load local chat/ })
+      currentGroup.getAllByRole("button", { name: /^Open local chat/ })
     ).toHaveLength(16);
     expect(panel).toHaveClass("hc-panel");
     expect(screen.getByTestId("local-chat-history-drawer")).toHaveClass(
@@ -1787,20 +1734,20 @@ describe("ChatWindowManager", () => {
     await waitFor(() => {
       expect(
         currentGroup.getByRole("button", {
-          name: "Load local chat Current session 1 into active pane",
+          name: "Open local chat Current session 1",
         })
       ).toBeInTheDocument();
     });
     const expandedRows = currentGroup.getAllByRole("button", {
-      name: /^Load local chat/,
+      name: /^Open local chat/,
     });
     expect(
       expandedRows.map((button) => button.getAttribute("aria-label"))
     ).toEqual(
       expect.arrayContaining([
-        "Load local chat Current session 1 into active pane",
-        "Load local chat Current session 15 into active pane",
-        "Load local chat Overflow active into active pane",
+        "Open local chat Current session 1",
+        "Open local chat Current session 15",
+        "Open local chat Overflow active",
       ])
     );
     expectChatWidth(1146);
@@ -1821,33 +1768,40 @@ describe("ChatWindowManager", () => {
       name: "Search local chats",
     });
 
-    await user.click(miniPanel.getByRole("button", { name: "old-project" }));
+    switchTopProject("/old/project", "project-old");
     await user.type(search, "needle");
     await waitFor(() => {
       expect(
         miniPanel.getByRole("button", {
-          name: "Load local chat Older needle session into active pane",
+          name: "Open local chat Older needle session",
         })
       ).toBeInTheDocument();
     });
     expect(
       miniPanel.queryByRole("button", {
-        name: "Load local chat Current session 1 into active pane",
+        name: "Open local chat Current session 1",
       })
     ).not.toBeInTheDocument();
     await user.click(screen.getByRole("button", { name: "Clear search" }));
     expect(
       currentGroup.queryByRole("button", {
-        name: "Load local chat Current session 1 into active pane",
+        name: "Open local chat Current session 1",
       })
     ).not.toBeInTheDocument();
 
-    await user.click(miniPanel.getByRole("button", { name: "test-project" }));
+    switchTopProject("/test/project", "project-test");
+    await waitFor(() => {
+      expect(
+        currentGroup.getByRole("button", {
+          name: "Open local chat Current session 1",
+        })
+      ).toBeInTheDocument();
+    });
     fireEvent.keyDown(screen.getByTestId("local-chat-mini-panel"), {
       key: "Home",
     });
     const rows = currentGroup.getAllByRole("button", {
-      name: /^Load local chat/,
+      name: /^Open local chat/,
     });
     expect(rows.length).toBeGreaterThan(0);
     const homeFocused = document.activeElement as HTMLElement | null;
@@ -1864,7 +1818,7 @@ describe("ChatWindowManager", () => {
     await waitFor(() => {
       expect(
         currentGroup.queryByRole("button", {
-          name: "Load local chat Current session 9 into active pane",
+          name: "Open local chat Current session 9",
         })
       ).not.toBeInTheDocument();
     });
@@ -2008,17 +1962,15 @@ describe("ChatWindowManager", () => {
     await user.click(expandWorkspaceButton());
     const miniPanel = within(screen.getByTestId("local-chat-mini-panel"));
 
-    await screen.findByRole("button", { name: "old-project" });
-
     const currentGroup = within(
-      miniPanel.getByRole("region", { name: "test-project chats" })
+      await miniPanel.findByRole("region", { name: "test-project chats" })
     );
     expect(
-      currentGroup.getAllByRole("button", { name: /^Load local chat/ })
+      currentGroup.getAllByRole("button", { name: /^Open local chat/ })
     ).toHaveLength(8);
     expect(
       currentGroup.queryByRole("button", {
-        name: "Load local chat Nested hidden thread into active pane",
+        name: "Open local chat Nested hidden thread",
       })
     ).not.toBeInTheDocument();
     const search = miniPanel.getByRole("searchbox", {
@@ -2028,17 +1980,17 @@ describe("ChatWindowManager", () => {
     await waitFor(() => {
       expect(
         currentGroup.getByRole("button", {
-          name: "Load local chat Older needle session into active pane",
+          name: "Open local chat Older needle session",
         })
       ).toBeInTheDocument();
     });
     expect(
-      currentGroup.getAllByRole("button", { name: /^Load local chat/ })
+      currentGroup.getAllByRole("button", { name: /^Open local chat/ })
     ).toHaveLength(1);
 
     await user.click(
       currentGroup.getByRole("button", {
-        name: "Load local chat Older needle session into active pane",
+        name: "Open local chat Older needle session",
       })
     );
     await waitFor(() => {
@@ -2063,17 +2015,12 @@ describe("ChatWindowManager", () => {
     await waitFor(() => {
       expect(
         restoredCurrentGroup().getAllByRole("button", {
-          name: /^Load local chat/,
+          name: /^Open local chat/,
         })
       ).toHaveLength(7);
       expect(
         restoredCurrentGroup().queryByRole("button", {
-          name: "test-project",
-        })
-      ).not.toBeInTheDocument();
-      expect(
-        restoredCurrentGroup().queryByRole("button", {
-          name: "Load local chat Older needle session into active pane",
+          name: "Open local chat Older needle session",
         })
       ).not.toBeInTheDocument();
     });
@@ -2179,16 +2126,14 @@ describe("ChatWindowManager", () => {
 
     expect(screen.getByTestId("local-chat-mini-panel")).toBeInTheDocument();
     expect(
-      screen.getByLabelText("Load local chat Task One into active pane")
+      await screen.findByLabelText("Open local chat Task One")
     ).toBeInTheDocument();
     await waitFor(() => {
       expect(screen.getByText("first saved question")).toBeInTheDocument();
     });
     expect(screen.getByText("Task Two")).toBeInTheDocument();
 
-    fireEvent.click(
-      screen.getByLabelText("Load local chat Task Two into active pane")
-    );
+    fireEvent.click(screen.getByLabelText("Open local chat Task Two"));
 
     await waitFor(() => {
       expect(useChatStore.getState().activeSessionId).toBe(second.id);
@@ -2627,7 +2572,7 @@ describe("ChatWindowManager", () => {
     );
   });
 
-  it("routes mini selector choices to the selected pane without duplicating visible sessions", async () => {
+  it("opens mini selector choices in a new tab after the selected pane without duplicating visible sessions", async () => {
     vi.stubGlobal("innerWidth", 1200);
     const user = userEvent.setup();
     const first = useChatStore
@@ -2671,26 +2616,22 @@ describe("ChatWindowManager", () => {
     const firstPane = screen.getAllByTestId("chat-pane")[0];
     await user.click(firstPane);
     await user.click(
-      await screen.findByLabelText(
-        "Load local chat Task Three into active pane"
-      )
+      await screen.findByLabelText("Open local chat Task Three")
     );
 
     let paneSessionIds = useChatStore
       .getState()
       .paneLayout.order.map((pane) => pane.sessionId);
-    expect(paneSessionIds).toEqual([third, second]);
+    expect(paneSessionIds).toEqual([first, third, second]);
     expect(useChatStore.getState().activeSessionId).toBe(third);
 
     await user.click(screen.getAllByTestId("chat-pane")[0]);
-    await user.click(
-      screen.getByLabelText("Load local chat Task Two into active pane")
-    );
+    await user.click(screen.getByLabelText("Open local chat Task Two"));
 
     paneSessionIds = useChatStore
       .getState()
       .paneLayout.order.map((pane) => pane.sessionId);
-    expect(paneSessionIds).toEqual([third, second]);
+    expect(paneSessionIds).toEqual([first, third, second]);
     expect(useChatStore.getState().activeSessionId).toBe(second);
     expect(useChatStore.getState().paneLayout.order[0].sessionId).not.toBe(
       second
@@ -2698,7 +2639,7 @@ describe("ChatWindowManager", () => {
     expect(useChatStore.getState().sessions[first]).toBeDefined();
   });
 
-  it("loads mini selector choices into the pane selected by keyboard shortcut", async () => {
+  it("opens mini selector choices in a new tab after the pane selected by keyboard shortcut", async () => {
     vi.stubGlobal("innerWidth", 1200);
     const first = useChatStore
       .getState()
@@ -2732,20 +2673,15 @@ describe("ChatWindowManager", () => {
 
     await userEvent
       .setup()
-      .click(
-        await screen.findByLabelText(
-          "Load local chat Task Three into active pane"
-        )
-      );
+      .click(await screen.findByLabelText("Open local chat Task Three"));
 
     expect(
       useChatStore.getState().paneLayout.order.map((pane) => pane.sessionId)
-    ).toEqual([first, third]);
+    ).toEqual([first, second, third]);
     expect(useChatStore.getState().activeSessionId).toBe(third);
-    expect(useChatStore.getState().sessions[second]).toBeDefined();
   });
 
-  it("loads mini selector choices into the active pane with arrow keys and Enter", async () => {
+  it("opens mini selector choices in a new tab after the active pane with arrow keys and Enter", async () => {
     vi.stubGlobal("innerWidth", 1200);
     const first = useChatStore
       .getState()
@@ -2793,12 +2729,11 @@ describe("ChatWindowManager", () => {
     });
 
     const historyButtons = screen.getAllByRole("button", {
-      name: /^Load local chat/,
+      name: /^Open local chat/,
     });
     const targetIndex = historyButtons.findIndex(
       (button) =>
-        button.getAttribute("aria-label") ===
-        "Load local chat Task Three into active pane"
+        button.getAttribute("aria-label") === "Open local chat Task Three"
     );
     expect(targetIndex).toBeGreaterThanOrEqual(0);
 
@@ -2815,9 +2750,8 @@ describe("ChatWindowManager", () => {
 
     expect(
       useChatStore.getState().paneLayout.order.map((pane) => pane.sessionId)
-    ).toEqual([first, third]);
+    ).toEqual([first, second, third]);
     expect(useChatStore.getState().activeSessionId).toBe(third);
-    expect(useChatStore.getState().sessions[second]).toBeDefined();
   });
 
   it("removes persisted-only history rows immediately when deleted", async () => {
@@ -2852,7 +2786,7 @@ describe("ChatWindowManager", () => {
     });
     await waitFor(() => {
       expect(
-        screen.queryByLabelText("Load local chat History Only into active pane")
+        screen.queryByLabelText("Open local chat History Only")
       ).not.toBeInTheDocument();
     });
     expect(loadPersistedLocalChatSession("history-only")).toBeNull();
@@ -2889,9 +2823,13 @@ describe("ChatWindowManager", () => {
       "second-backend"
     );
     await waitFor(() =>
-      expect(useChatStore.getState().sessions[second].backendSessionId).toBeNull()
+      expect(
+        useChatStore.getState().sessions[second].backendSessionId
+      ).toBeNull()
     );
-    expect(useChatStore.getState().sessions[first].backendSessionId).toBe("first-backend");
+    expect(useChatStore.getState().sessions[first].backendSessionId).toBe(
+      "first-backend"
+    );
     expect(useChatStore.getState().sessions[second]).toMatchObject({
       providerResumeId: "second-conversation",
       messages: [
@@ -3340,167 +3278,36 @@ describe("ChatWindowManager", () => {
     });
   }
 
-  async function browseBeta() {
-    const user = userEvent.setup();
-    await user.click(expandWorkspaceButton());
-    await user.click(
-      await screen.findByRole("button", { name: "old-project" })
-    );
-    return user;
-  }
-
-  it.each([
-    [false, "history"],
-    [true, "history"],
-    [false, "empty-project"],
-    [true, "empty-project"],
-    [false, "reusable"],
-    [true, "reusable"],
-  ])(
-    "targets the browsed project (collapsed=%s, Beta=%s) and preserves split history",
-    async (collapsed, betaState) => {
-      vi.stubGlobal("innerWidth", 1200);
-      const alpha = useChatStore
-        .getState()
-        .openSession("Alpha", "/test/project");
-      const active = useChatStore
-        .getState()
-        .startFreshSessionInNewTab("Alpha second", "/test/project");
-      if (betaState !== "empty-project") {
-        createPersistedHistorySession(
-          "beta",
-          "Beta conversation",
-          "/old/project",
-          "2026-01-01T00:00:00Z",
-          betaState === "reusable" ? { messages: [], title: null } : {}
-        );
-      }
-      render(<ChatWindowManager />);
-      const user = await browseBeta();
-      if (collapsed)
-        await user.click(screen.getByRole("button", { name: "Projects" }));
-      const targetPane = useChatStore.getState().paneLayout.activeId;
-      freshChatShortcut();
-      await waitFor(() =>
-        expect(useChatStore.getState().activeSessionId).not.toBe(active)
-      );
-      const state = useChatStore.getState();
-      const fresh = state.activeSessionId!;
-      expect(state.sessions[fresh].projectPath).toBe("/old/project");
-      expect(state.paneLayout.order.map((pane) => pane.sessionId)).toEqual([
-        alpha,
-        fresh,
-      ]);
-      expect(state.paneLayout.activeId).toBe(targetPane);
-      expect(state.sessions[active]).toBeDefined();
-      expect(state.sessions[alpha]).toBeDefined();
-      expect(commands.getLocalFileRoots).toHaveBeenCalledWith("/old/project");
-      if (betaState === "reusable") expect(fresh).toBe("beta");
-    }
-  );
-
-  it.each(["error", "throw"])(
-    "refuses an unavailable selected directory (%s) without creating a chat elsewhere",
-    async (failure) => {
-      const alpha = useChatStore
-        .getState()
-        .openSession("Alpha", "/test/project");
-      render(<ChatWindowManager />);
-      await browseBeta();
-      const before = Object.keys(useChatStore.getState().sessions);
-      if (failure === "error")
-        vi.mocked(commands.getLocalFileRoots).mockResolvedValue({
-          status: "error",
-          error: { message: "Missing directory" },
-        });
-      if (failure === "throw")
-        vi.mocked(commands.getLocalFileRoots).mockRejectedValue(
-          new Error("Missing directory")
-        );
-      freshChatShortcut();
-      expect(await screen.findByRole("alert")).toHaveTextContent(
-        "Restore the directory or update the saved project path"
-      );
-      expect(Object.keys(useChatStore.getState().sessions)).toEqual(before);
-      expect(useChatStore.getState().activeSessionId).toBe(alpha);
-    }
-  );
-
-  it("reports a selected project with no known path instead of falling back", async () => {
-    const user = userEvent.setup();
-    const alpha = useChatStore.getState().openSession("Alpha", "/test/project");
-    createPersistedHistorySession(
-      "unknown",
-      "Unmapped chat",
-      null,
-      "2026-01-01T00:00:00Z"
-    );
-    render(<ChatWindowManager />);
-    await user.click(expandWorkspaceButton());
-    await user.click(
-      await screen.findByRole("button", { name: "Unknown project" })
-    );
-    const before = Object.keys(useChatStore.getState().sessions);
-    freshChatShortcut();
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "project directory unavailable"
-    );
-    expect(Object.keys(useChatStore.getState().sessions)).toEqual(before);
-    expect(useChatStore.getState().activeSessionId).toBe(alpha);
-  });
-
-  it("keeps the captured project when browsing changes during directory validation", async () => {
-    useChatStore.getState().openSession("Alpha", "/test/project");
-    render(<ChatWindowManager />);
-    const user = await browseBeta();
-    let resolve!: (
-      result: Awaited<ReturnType<typeof commands.getLocalFileRoots>>
-    ) => void;
-    vi.mocked(commands.getLocalFileRoots).mockImplementationOnce(
-      () =>
-        new Promise((done) => {
-          resolve = done;
-        })
-    );
-    freshChatShortcut();
-    await user.click(screen.getByRole("button", { name: "new-project" }));
-    await act(async () => {
-      resolve({ status: "ok", data: ["/old/project"] });
-    });
-    const state = useChatStore.getState();
-    expect(state.sessions[state.activeSessionId!].projectPath).toBe(
-      "/old/project"
-    );
-    expect(screen.getByRole("button", { name: "new-project" })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
-  });
-
-  it("does not create a chat or rebind a removed pane after directory validation", async () => {
+  it("does not create a chat or rebind a pane closed while the fresh chat target loads", async () => {
     vi.stubGlobal("innerWidth", 1200);
     const alpha = useChatStore.getState().openSession("Alpha", "/test/project");
     useChatStore
       .getState()
       .startFreshSessionInNewTab("Alpha second", "/test/project");
+
     render(<ChatWindowManager />);
-    await browseBeta();
+    await waitFor(() => {
+      expect(commands.getCurrentProjectPath).toHaveBeenCalled();
+    });
+
     const before = Object.keys(useChatStore.getState().sessions);
     const paneId = useChatStore.getState().paneLayout.activeId!;
     let resolve!: (
-      result: Awaited<ReturnType<typeof commands.getLocalFileRoots>>
+      result: Awaited<ReturnType<typeof commands.getCurrentProjectPath>>
     ) => void;
-    vi.mocked(commands.getLocalFileRoots).mockImplementationOnce(
+    vi.mocked(commands.getCurrentProjectPath).mockImplementationOnce(
       () =>
         new Promise((done) => {
           resolve = done;
         })
     );
+
     freshChatShortcut();
     act(() => useChatStore.getState().closePane(paneId));
     await act(async () => {
-      resolve({ status: "ok", data: ["/old/project"] });
+      resolve({ status: "ok", data: "/test/project" });
     });
+
     expect(Object.keys(useChatStore.getState().sessions)).toEqual(before);
     expect(
       useChatStore.getState().paneLayout.order.map((pane) => pane.sessionId)
@@ -3573,25 +3380,21 @@ describe("ChatWindowManager", () => {
     expect(fresh).not.toBeNull();
     expect(
       useChatStore.getState().paneLayout.order.map((pane) => pane.sessionId)
-    ).toEqual([first, fresh]);
-    expect(useChatStore.getState().sessions[second]).toBeDefined();
+    ).toEqual([first, second, fresh]);
   });
 
-  it("initializes project browsing from a fresh active chat without adding it to history", async () => {
+  it("keeps a fresh active chat out of the current project's history", async () => {
     const user = userEvent.setup();
     const active = useChatStore
       .getState()
-      .openSession("Fresh old project", "/old/project");
+      .openSession("Fresh current project", "/test/project");
 
     render(<ChatWindowManager />);
-
     await user.click(expandWorkspaceButton());
-    await waitFor(() =>
-      expect(
-        screen.getByRole("button", { name: "old-project" })
-      ).toHaveAttribute("aria-pressed", "true")
-    );
 
+    expect(
+      await screen.findByRole("region", { name: "test-project chats" })
+    ).toBeInTheDocument();
     expect(screen.getByTestId("local-chat-history-empty")).toBeInTheDocument();
     expect(useChatStore.getState().activeSessionId).toBe(active);
     expect(commands.sendLocalChatMessage).not.toHaveBeenCalled();
@@ -3658,13 +3461,13 @@ describe("ChatWindowManager", () => {
 
     expect(
       screen.getAllByRole("button", {
-        name: "Load local chat Corrected chat into active pane",
+        name: "Open local chat Corrected chat",
       })
     ).toHaveLength(1);
     expect(useChatStore.getState().activeSessionId).toBe(session.id);
   });
 
-  it("browses projects with unshifted brackets and wraps matching sessions without sending", async () => {
+  it("moves the history cursor over matching sessions with shifted brackets without opening or sending", async () => {
     const user = userEvent.setup();
     const first = createPersistedHistorySession(
       "project-first",
@@ -3675,14 +3478,14 @@ describe("ChatWindowManager", () => {
     const second = createPersistedHistorySession(
       "project-second",
       "Beta needle",
-      "/old/project",
+      "/test/project",
       "2026-01-02T00:00:00Z"
     );
 
     createPersistedHistorySession(
       "project-third",
       "Beta other",
-      "/old/project",
+      "/test/project",
       "2026-01-01T00:00:00Z"
     );
     seedChats({
@@ -3694,23 +3497,14 @@ describe("ChatWindowManager", () => {
     render(<ChatWindowManager />);
 
     await user.click(expandWorkspaceButton());
-    await screen.findByRole("button", { name: "old-project" });
+    await screen.findByRole("button", {
+      name: "Open local chat Beta needle",
+    });
 
     const search = screen.getByRole("searchbox");
 
     search.focus();
 
-    fireEvent.keyDown(search, {
-      code: "BracketRight",
-      key: "≠",
-      metaKey: true,
-      altKey: true,
-    });
-
-    expect(screen.getByRole("button", { name: "old-project" })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
     expect(useChatStore.getState().activeSessionId).toBe(first.id);
     expect(Object.keys(useChatStore.getState().sessions)).toEqual([first.id]);
     expect(Object.keys(readSessions()).sort()).toEqual(
@@ -3718,6 +3512,10 @@ describe("ChatWindowManager", () => {
     );
 
     await user.type(search, "needle");
+    const needleRow = screen.getByRole("button", {
+      name: "Open local chat Beta needle",
+    });
+
     fireEvent.keyDown(search, {
       code: "BracketRight",
       key: "}",
@@ -3725,19 +3523,18 @@ describe("ChatWindowManager", () => {
       altKey: true,
       shiftKey: true,
     });
-    await waitFor(() =>
-      expect(useChatStore.getState().activeSessionId).toBe(second.id)
-    );
-    fireEvent.keyDown(search, {
+    await waitFor(() => expect(needleRow).toHaveFocus());
+
+    fireEvent.keyDown(needleRow, {
       code: "BracketLeft",
       key: "{",
       metaKey: true,
       altKey: true,
       shiftKey: true,
     });
-    await waitFor(() =>
-      expect(useChatStore.getState().activeSessionId).toBe(second.id)
-    );
+    expect(needleRow).toHaveFocus();
+    expect(useChatStore.getState().activeSessionId).toBe(first.id);
+    expect(Object.keys(useChatStore.getState().sessions)).toEqual([first.id]);
     await user.clear(search);
     // One eligible filtered session wraps safely; no-match session navigation is inert.
     await user.type(search, "missing");
@@ -3749,19 +3546,7 @@ describe("ChatWindowManager", () => {
       shiftKey: true,
     });
 
-    expect(useChatStore.getState().activeSessionId).toBe(second.id);
-
-    fireEvent.keyDown(search, {
-      code: "BracketLeft",
-      key: "[",
-      metaKey: true,
-      altKey: true,
-    });
-
-    expect(
-      screen.getByRole("button", { name: "test-project" })
-    ).toHaveAttribute("aria-pressed", "true");
-    expect(useChatStore.getState().activeSessionId).toBe(second.id);
+    expect(useChatStore.getState().activeSessionId).toBe(first.id);
     expect(commands.sendLocalChatMessage).not.toHaveBeenCalled();
   });
 
@@ -3814,7 +3599,7 @@ describe("ChatWindowManager", () => {
 
     expect(
       screen.queryByRole("button", {
-        name: /Load local chat Older ticket chat/,
+        name: /Open local chat Older ticket chat/,
       })
     ).not.toBeInTheDocument();
 
@@ -3827,29 +3612,24 @@ describe("ChatWindowManager", () => {
         shiftKey: true,
       });
 
+    const row = (title: string) =>
+      screen.getByRole("button", { name: `Open local chat ${title}` });
+
     next();
 
-    await waitFor(() =>
-      expect(useChatStore.getState().activeSessionId).toBe(older.id)
-    );
-
+    await waitFor(() => expect(row(older.label)).toHaveFocus());
     expect(
       screen.getByRole("button", { name: "Grouped ticket" })
     ).toHaveAttribute("aria-expanded", "true");
-    expect(
-      screen.getByRole("button", { name: /Load local chat Older ticket chat/ })
-    ).toHaveAttribute("aria-current", "true");
 
     next();
 
-    await waitFor(() =>
-      expect(useChatStore.getState().activeSessionId).toBe(standalone.id)
-    );
+    await waitFor(() => expect(row(standalone.label)).toHaveFocus());
+
     next();
 
-    await waitFor(() =>
-      expect(useChatStore.getState().activeSessionId).toBe(first.id)
-    );
+    await waitFor(() => expect(row(first.label)).toHaveFocus());
+    expect(Object.keys(useChatStore.getState().sessions)).toEqual([first.id]);
 
     // Expanding again starts collapsed, even after a shortcut reveal.
     const toggleExpanded = () =>
@@ -3862,14 +3642,14 @@ describe("ChatWindowManager", () => {
     ).toHaveAttribute("aria-expanded", "false");
     expect(
       screen.queryByRole("button", {
-        name: /Load local chat First ticket chat/,
+        name: /Open local chat First ticket chat/,
       })
     ).not.toBeInTheDocument();
     expect(useChatStore.getState().activeSessionId).toBe(first.id);
     expect(commands.sendLocalChatMessage).not.toHaveBeenCalled();
   });
 
-  it("uses maximized history shortcuts to focus search and switch conversations", async () => {
+  it("uses maximized history shortcuts to focus search and move through conversations", async () => {
     const user = userEvent.setup();
     const first = createPersistedHistorySession(
       "history-first",
@@ -3926,7 +3706,7 @@ describe("ChatWindowManager", () => {
     await waitFor(() => {
       expect(
         screen.getByRole("button", {
-          name: "Load local chat Second chat into active pane",
+          name: "Open local chat Second chat",
         })
       ).toBeInTheDocument();
     });
@@ -3947,13 +3727,10 @@ describe("ChatWindowManager", () => {
       shiftKey: true,
     });
     await waitFor(() => {
-      expect(useChatStore.getState().activeSessionId).toBe(second.id);
+      expect(
+        screen.getByRole("button", { name: `Open local chat ${second.label}` })
+      ).toHaveFocus();
     });
-    expect(
-      screen.getByRole("button", {
-        name: "Load local chat Second chat into active pane",
-      })
-    ).toHaveAttribute("aria-current", "true");
 
     fireEvent.keyDown(window, {
       key: "[",
@@ -3963,11 +3740,14 @@ describe("ChatWindowManager", () => {
       shiftKey: true,
     });
     await waitFor(() => {
-      expect(useChatStore.getState().activeSessionId).toBe(first.id);
+      expect(
+        screen.getByRole("button", { name: `Open local chat ${first.label}` })
+      ).toHaveFocus();
     });
+    expect(useChatStore.getState().activeSessionId).toBe(first.id);
   });
 
-  it("activates the open chat when history shortcut navigation reaches it", async () => {
+  it("opens the chat under the history cursor on Enter, reusing its tab when already open", async () => {
     vi.stubGlobal("innerWidth", 1200);
     const first = createPersistedHistorySession(
       "history-first",
@@ -4022,38 +3802,38 @@ describe("ChatWindowManager", () => {
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
     await screen.findByTestId("local-chat-mini-panel");
 
-    fireEvent.keyDown(window, {
-      key: "]",
-      code: "BracketRight",
-      metaKey: true,
-      altKey: true,
-      shiftKey: true,
-    });
+    const next = () =>
+      fireEvent.keyDown(window, {
+        key: "]",
+        code: "BracketRight",
+        metaKey: true,
+        altKey: true,
+        shiftKey: true,
+      });
+    const row = (session: ChatSession) =>
+      screen.getByRole("button", { name: `Open local chat ${session.label}` });
+    const tabs = () =>
+      useChatStore.getState().paneLayout.order.map((pane) => pane.sessionId);
+
+    next();
+    await waitFor(() => expect(row(second)).toHaveFocus());
+    expect(tabs()).toEqual([third.id, first.id]);
+
+    fireEvent.keyDown(row(second), { key: "Enter" });
     await waitFor(() => {
       expect(useChatStore.getState().activeSessionId).toBe(second.id);
     });
-    expect(useChatStore.getState().paneLayout.activeId).toBe("pane-two");
+    expect(tabs()).toEqual([third.id, first.id, second.id]);
 
-    fireEvent.keyDown(window, {
-      key: "]",
-      code: "BracketRight",
-      metaKey: true,
-      altKey: true,
-      shiftKey: true,
-    });
+    next();
+    await waitFor(() => expect(row(third)).toHaveFocus());
+    expect(useChatStore.getState().activeSessionId).toBe(second.id);
+
+    fireEvent.keyDown(row(third), { key: "Enter" });
     await waitFor(() => {
-      expect(useChatStore.getState().activeSessionId).toBe(third.id);
+      expect(useChatStore.getState().paneLayout.activeId).toBe("pane-one");
     });
-    // Third is already open: its chat activates rather than a duplicate.
-    expect(useChatStore.getState().paneLayout.activeId).toBe("pane-one");
-    expect(
-      useChatStore.getState().paneLayout.order.map((pane) => pane.sessionId)
-    ).toEqual([third.id, second.id]);
-    expect(
-      screen
-        .getAllByTestId("chat-pane")
-        .map((pane) => pane.getAttribute("aria-label"))
-    ).toEqual(["Third chat"]);
+    expect(tabs()).toEqual([third.id, first.id, second.id]);
   });
 
   it("shows chat keyboard shortcut hints with Cmd+Shift+Slash", () => {
@@ -4093,80 +3873,6 @@ describe("ChatWindowManager", () => {
     expect(
       screen.queryByRole("dialog", { name: "Chat keyboard shortcuts" })
     ).not.toBeInTheDocument();
-  });
-
-  it("groups the maximized mini thread selector by project", async () => {
-    const user = userEvent.setup();
-    vi.mocked(commands.getCurrentProjectPath).mockResolvedValue({
-      status: "ok",
-      data: "/new/project",
-    });
-    vi.stubGlobal("innerWidth", 1200);
-
-    const oldProject = useChatStore
-      .getState()
-      .openSession("Old Project Chat", "/old/project");
-    useChatStore.getState().addMessage(oldProject, {
-      kind: "user",
-      text: "old project answer",
-      timestamp: "2026-01-03T00:00:00Z",
-    });
-    const currentOlder = useChatStore
-      .getState()
-      .openSession("Current Older Chat", "/new/project");
-    useChatStore.getState().addMessage(currentOlder, {
-      kind: "user",
-      text: "older current answer",
-      timestamp: "2026-01-01T00:00:00Z",
-    });
-    const currentNewer = useChatStore
-      .getState()
-      .startFreshSession("Current Newer Chat", "/new/project");
-    useChatStore.getState().addMessage(currentNewer, {
-      kind: "user",
-      text: "newer current answer",
-      timestamp: "2026-01-02T00:00:00Z",
-    });
-    const noProject = useChatStore
-      .getState()
-      .startFreshSession("No Project Chat", null);
-    useChatStore.getState().addMessage(noProject, {
-      kind: "user",
-      text: "no-project answer",
-      timestamp: "2026-01-04T00:00:00Z",
-    });
-    useChatStore.getState().focusSession(oldProject);
-
-    render(<ChatWindowManager />);
-    fireEvent.keyDown(window, { key: "\\", metaKey: true });
-
-    const miniPanel = within(screen.getByTestId("local-chat-mini-panel"));
-
-    await waitFor(() =>
-      expect(
-        miniPanel.getByRole("button", { name: "old-project" })
-      ).toHaveAttribute("aria-pressed", "true")
-    );
-
-    expect(miniPanel.getByText("Old Project Chat")).toBeInTheDocument();
-
-    await user.click(miniPanel.getByRole("button", { name: "new-project" }));
-
-    const rows = within(
-      await miniPanel.findByRole("region", { name: "new-project chats" })
-    ).getAllByRole("button", { name: /^Load local chat/ });
-
-    expect(rows.map((row) => row.getAttribute("aria-label"))).toEqual([
-      "Load local chat Current Newer Chat into active pane",
-      "Load local chat Current Older Chat into active pane",
-    ]);
-    expect(useChatStore.getState().activeSessionId).toBe(oldProject);
-
-    await user.click(
-      miniPanel.getByRole("button", { name: "Unknown project" })
-    );
-
-    expect(await miniPanel.findByText("No Project Chat")).toBeInTheDocument();
   });
 
   it("shows chat harness indicators in the maximized mini thread selector", async () => {

@@ -258,16 +258,16 @@
     "src/components/ChatWindow/ChatWindowManager.test.tsx": {
       "@typescript-eslint/restrict-template-expressions": 13,
       "@typescript-eslint/no-floating-promises": 21,
-      "@typescript-eslint/unbound-method": 47,
+      "@typescript-eslint/unbound-method": 42,
       "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 40,
-      "@typescript-eslint/require-await": 12,
-      "@typescript-eslint/no-non-null-assertion": 18,
+      "@typescript-eslint/no-confusing-void-expression": 34,
+      "@typescript-eslint/require-await": 11,
+      "@typescript-eslint/no-non-null-assertion": 14,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/ChatWindowManager.tsx": {
-      "complexity": 2,
-      "@typescript-eslint/no-unnecessary-condition": 7,
+      "complexity": 1,
+      "@typescript-eslint/no-unnecessary-condition": 6,
       "@typescript-eslint/restrict-template-expressions": 4,
       "max-lines": 1,
       "@typescript-eslint/no-confusing-void-expression": 5,
@@ -344,7 +344,6 @@
     },
     "src/components/ChatWindow/LocalChatMiniPanel.test.tsx": {
       "complexity": 2,
-      "@typescript-eslint/no-unnecessary-condition": 2,
       "@typescript-eslint/restrict-template-expressions": 11,
       "max-lines": 1,
       "@typescript-eslint/no-non-null-assertion": 3,
@@ -354,9 +353,9 @@
     },
     "src/components/ChatWindow/LocalChatMiniPanel.tsx": {
       "complexity": 4,
-      "@typescript-eslint/no-unnecessary-condition": 4,
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-confusing-void-expression": 10,
+      "@typescript-eslint/no-unnecessary-condition": 2,
+      "@typescript-eslint/restrict-template-expressions": 2,
+      "@typescript-eslint/no-confusing-void-expression": 7,
       "max-lines": 1,
       "@typescript-eslint/no-floating-promises": 1,
       "@typescript-eslint/no-non-null-assertion": 1
@@ -3647,7 +3646,7 @@
       "@typescript-eslint/restrict-template-expressions": 3
     },
     "src/hooks/useChatKeyboardShortcuts.test.ts": {
-      "@typescript-eslint/require-await": 3,
+      "@typescript-eslint/require-await": 2,
       "@typescript-eslint/no-confusing-void-expression": 2,
       "@typescript-eslint/no-unsafe-return": 1,
       "max-lines": 1
@@ -3785,7 +3784,7 @@
       "@typescript-eslint/no-non-null-assertion": 5,
       "@typescript-eslint/no-unnecessary-condition": 1,
       "@typescript-eslint/no-unsafe-return": 1,
-      "@typescript-eslint/no-confusing-void-expression": 31,
+      "@typescript-eslint/no-confusing-void-expression": 30,
       "@typescript-eslint/restrict-template-expressions": 4,
       "max-lines": 1,
       "@typescript-eslint/require-await": 1

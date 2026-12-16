@@ -609,7 +609,7 @@ describe("openProjectSession", () => {
     expect(empty).not.toBe(other);
     expect(session(other)).toBeDefined();
     expect(session(empty)).toMatchObject({ projectPath: "/target", messages: [], providerResumeId: null });
-    expect(current().paneLayout.order).toMatchObject([{ sessionId: empty }]);
+    expect(current().paneLayout.order).toMatchObject([{ sessionId: other }, { sessionId: empty }]);
 
     const durable = actions.startFreshSessionInNewTab("Durable", "/target");
     const row = { kind: "user", text: "keep", timestamp: "now" } as const;
@@ -619,19 +619,19 @@ describe("openProjectSession", () => {
     for (const path of ["/target", "/target/"]) {
       expect(actions.openProjectSession("New Chat", path)).toBe(empty);
       expect(current().activeSessionId).toBe(empty);
-      expect(current().paneLayout.order.map((p) => p.sessionId)).toEqual([empty, durable]);
+      expect(current().paneLayout.order.map((p) => p.sessionId)).toEqual([other, empty, durable]);
       expect(session(durable).messages).toEqual([row]);
     }
   });
 });
 
-it("replaces the active tab and restores a remaining chat when its replacement closes", () => {
+it("activates an existing tab and restores it when the other chats close", () => {
   const first = actions.openSession("First", "/first");
   const second = actions.startFreshSession("Second");
-  expect(current().paneLayout.order).toMatchObject([{ sessionId: second }]);
+  expect(current().paneLayout.order).toMatchObject([{ sessionId: first }, { sessionId: second }]);
   actions.focusSession(first);
   const { paneLayout } = current();
-  expect(paneLayout.order).toMatchObject([{ sessionId: first, id: paneLayout.activeId }]);
+  expect(paneLayout.order).toMatchObject([{ sessionId: first, id: paneLayout.activeId }, { sessionId: second }]);
   const third = actions.startFreshSession("Third");
   actions.closeSession("missing");
   actions.closeSession(second);

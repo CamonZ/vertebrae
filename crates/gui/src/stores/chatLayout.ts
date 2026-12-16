@@ -5,7 +5,6 @@ import {
   closeEntry,
   moveEntry,
   moveEntryBefore,
-  paneTarget,
   activateEntry,
   activeEntry,
   findEntry,
@@ -13,7 +12,6 @@ import {
   isRunPane,
   normalizeWorkspace,
   retargetEntry,
-  showTarget,
   type ChatPane,
   type ChatWorkspaceLayout,
   type RunPaneTarget,
@@ -58,23 +56,11 @@ function withLayout(state: LayoutState, paneLayout: ChatWorkspaceLayout) {
   } satisfies LayoutPatch;
 }
 
-/**
- * Show a session: activate its open chat, else replace the preferred entry
- * (default: the active tab), else open the first chat.
- */
-export function focusSessionInPaneLayout(state: LayoutState, sessionId: string, preferredPaneId?: string): LayoutPatch {
-  const paneLayout = normalizePaneLayout(state.paneLayout, state.sessions);
-  if (!isOpenLocalChatConversation(state.sessions[sessionId])) {
-    return { activeSessionId: state.activeSessionId, paneLayout };
-  }
-  return withLayout(state, showTarget(paneLayout, { sessionId }, generatePaneId(), preferredPaneId));
-}
-
-export function addSessionPane(state: LayoutState, sessionId: string): LayoutPatch {
+export function showSessionInTab(state: LayoutState, sessionId: string, anchorId?: string): LayoutPatch {
   const layout = normalizePaneLayout(state.paneLayout, state.sessions);
   if (!isOpenLocalChatConversation(state.sessions[sessionId]))
     return { activeSessionId: state.activeSessionId, paneLayout: layout };
-  return withLayout(state, showBeside(layout, sessionId));
+  return withLayout(state, showBeside(layout, sessionId, anchorId));
 }
 
 function showBeside(layout: ChatWorkspaceLayout, sessionId: string, anchorId?: string) {
@@ -148,11 +134,7 @@ function openRunPaneInLayout(
   // Keep the shown session's tab beside the run.
   const paneLayout = withActiveSessionTab(normalized, state.activeSessionId, state.sessions);
 
-  const into = options.beside ? null : (options.preferredPaneId ?? paneLayout.activeId);
-  const next =
-    into && paneLayout.order.some((pane) => pane.id === into)
-      ? retargetEntry(paneLayout, into, target)
-      : insertEntryAfterActive(paneLayout, { id: paneId, ...target });
+  const next = insertEntryAfterActive(paneLayout, { id: paneId, ...target }, options.anchorPaneId);
   return { paneId: next.activeId ?? paneId, paneLayout: next };
 }
 
@@ -169,7 +151,7 @@ export function chatNavigation({ set, get, lookup }: ChatServices) {
     },
 
     focusSession: (sessionId) => {
-      set((state) => focusSessionInPaneLayout(state, sessionId));
+      set((state) => showSessionInTab(state, sessionId));
     },
 
     focusPane: (paneId) => {
@@ -205,7 +187,7 @@ export function chatNavigation({ set, get, lookup }: ChatServices) {
         set({ paneLayout: layout });
         return false;
       }
-      set(withLayout(state, showTarget(layout, { sessionId }, paneId, paneId)));
+      set(withLayout(state, existing ? activateEntry(layout, existing.id) : retargetEntry(layout, paneId, { sessionId })));
       return true;
     },
 
@@ -239,20 +221,7 @@ export function chatNavigation({ set, get, lookup }: ChatServices) {
     },
 
     showSessionBesideRunPane: (sessionId, anchor) => {
-      set((state) => {
-        const paneLayout = normalizePaneLayout(state.paneLayout, state.sessions);
-        if (!isOpenLocalChatConversation(lookup(sessionId, state))) {
-          return { paneLayout };
-        }
-        const anchorPane = paneLayout.order.find((pane) => pane.id === anchor.id);
-        if (!anchorPane) return { paneLayout };
-        // A session focus may have replaced the run pane; restore it.
-        const restored =
-          !isRunPane(anchorPane) && anchorPane.sessionId === sessionId
-            ? retargetEntry(paneLayout, anchor.id, paneTarget(anchor))
-            : activateEntry(paneLayout, anchor.id);
-        return withLayout(state, showBeside(restored, sessionId, anchor.id));
-      });
+      set((state) => showSessionInTab(state, sessionId, anchor.id));
     },
 
     togglePanel: () => {

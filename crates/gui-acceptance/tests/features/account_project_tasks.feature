@@ -63,8 +63,9 @@ Feature: Account task events stay with their owning project
     And I update the task title to "Title at startup" via the CLI
     And I restart the GUI application
     Then the second project is selected
-    When I open the entity conversation browser
-    And I select the primary project in the conversation browser
+    When I click on the element with test id "topbar-breadcrumb-project"
+    And I return to the primary project
+    And I open the entity conversation browser
     Then the conversation browser should contain this hierarchy:
       | path          | chats          |
       | Title at startup | Primary review |

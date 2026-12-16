@@ -160,7 +160,7 @@ describe("useLocalChatHistory", () => {
   it("updates visible history after a catalog replacement", async () => {
     const { result } = renderHook(() => useLocalChatHistory());
     await waitFor(() => {
-      expect(result.current.projectsReady).toBe(true);
+      expect(result.current.currentProject).toBeDefined();
     });
     act(() => {
       seed([makeSummary()]);
@@ -176,16 +176,17 @@ describe("useLocalChatHistory", () => {
     });
   });
 
-  it("keeps empty saved projects browsable without adding session results", async () => {
+  it("exposes an empty current project without adding session results", async () => {
     const { result } = renderHook(() =>
       useLocalChatHistory()
     );
 
-    await waitFor(() => expect(result.current.projectsReady).toBe(true));
-
-    expect(result.current.allLocalSessionGroups).toMatchObject([
-      { id: "project:test-project", sessions: [] },
-    ]);
+    await waitFor(() =>
+      expect(result.current.currentProject).toMatchObject({
+        id: "project:test-project",
+        sessions: [],
+      })
+    );
     expect(result.current.localSessionGroups).toEqual([]);
   });
 
@@ -207,7 +208,7 @@ describe("useLocalChatHistory", () => {
     const { result } = renderHook(() =>
       useLocalChatHistory()
     );
-    await waitFor(() => expect(result.current.projectsReady).toBe(true));
+    await waitFor(() => expect(result.current.currentProject).toBeDefined());
 
     expect(result.current.sessionQuery).toBe("");
     expect(result.current.localSessionGroups).toHaveLength(1);
@@ -232,6 +233,9 @@ describe("useLocalChatHistory", () => {
       result.current.localSessionGroups.flatMap((g) =>
         g.sessions.map((row) => row.id)
       )
+    ).toEqual(["s1"]);
+    expect(
+      result.current.currentProject?.sessions.map((row) => row.id)
     ).toEqual(["s1"]);
   });
 });

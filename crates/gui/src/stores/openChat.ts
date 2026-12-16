@@ -14,7 +14,7 @@ import { sideColumnChatIds } from "./chatSideColumnStore";
 import { gateChatLabel, isSameGate } from "../utils/gateChat";
 import { type ChatSession } from "./chatSession";
 import { type ProviderThread, type ChatStore, type ChatServices } from "./chatStoreTypes";
-import { focusSessionInPaneLayout, addSessionPane, withActiveSessionTab } from "./chatLayout";
+import { showSessionInTab, withActiveSessionTab } from "./chatLayout";
 import type { SessionEvent } from "./sessionReducer";
 import { providerThreadSessionId } from "../query/deleteChatTree";
 import { sanitizeSessionMessages } from "./chatMessagePolicy";
@@ -130,12 +130,12 @@ function workedInChatIds(sessions: Record<string, ChatSession>): ReadonlySet<str
 }
 
 export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesInPlace }: ChatServices) {
-  function showSession(session: ChatSession, place = focusSessionInPaneLayout, paneId?: string) {
+  function showSession(session: ChatSession, paneId?: string) {
     set((state) => {
       const sessions = { ...state.sessions, [session.id]: session };
       return {
         sessions,
-        ...place({ ...state, sessions }, session.id, paneId),
+        ...showSessionInTab({ ...state, sessions }, session.id, paneId),
         panelOpen: true,
         composerFocusRevision: state.composerFocusRevision + 1,
       };
@@ -165,26 +165,25 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
   function fresh(
     label: string,
     path?: string | null,
-    worktree?: AssociationWorktree | null,
-    place = focusSessionInPaneLayout
+    worktree?: AssociationWorktree | null
   ) {
     const session = createLocalSession(label, path, worktree);
     void persistLocalChatSession(session);
-    showSession(session, place);
+    showSession(session);
     return session.id;
   }
 
-  function restore(source: ChatSession, place = focusSessionInPaneLayout, pane?: string) {
+  function restore(source: ChatSession, pane?: string) {
     const session = lookup(source.id) ?? hydrateLocalSession(source);
     if (session.permissionMode !== source.permissionMode) void persistLocalChatSession(session);
-    showSession(session, place, pane);
+    showSession(session, pane);
     hydrateProviderMessagesInPlace(session.id, session);
   }
 
-  function select(id: string, place = focusSessionInPaneLayout, pane?: string) {
+  function select(id: string, pane?: string) {
     const source = lookup(id) ?? loadPersistedLocalChatSession(id);
     if (!source || source.discussion || source.status !== "open") return false;
-    restore(source, place, pane);
+    restore(source, pane);
     return true;
   }
 
@@ -197,9 +196,8 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
       const worked = workedInChatIds(get().sessions);
       return open(label, path, worktree, (session) => isDefaultEmptyLocalChatSession(session, worked), true);
     },
-    startFreshSessionInNewTab: (label, path, worktree) => fresh(label, path, worktree, addSessionPane),
-    openSessionInNewTab: (id) => Promise.resolve(select(id, addSessionPane)),
-    selectPersistedSession: (id, pane) => Promise.resolve(select(id, focusSessionInPaneLayout, pane)),
+    startFreshSessionInNewTab: (label, path, worktree) => fresh(label, path, worktree),
+    selectPersistedSession: (id, pane) => Promise.resolve(select(id, pane)),
     openDiscussionSession: ({ harness, providerId, projectPath, discussionBinding }) => {
       const session: ChatSession = {
         ...createLocalSession("Selection discussion", projectPath),
@@ -219,7 +217,7 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
         const previous = runtime.gate;
         dispatch(runtime.id, { domain: "gate", kind: "attach", gate, refresh: true });
         const updated = lookup(runtime.id);
-        if (updated) showSession(updated, addSessionPane);
+        if (updated) showSession(updated);
         const keys = ["execution_id", "artifact", "role", "question", "output_schema"] as const;
         const gateChanged = keys.some((key) => previous?.[key] !== gate[key]);
         return { sessionId: runtime.id, created: false, gateChanged };
@@ -231,7 +229,7 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
         : createLocalSession(gateChatLabel(gate.step_name), projectPath);
       const session = { ...source, gate, projectPath: source.projectPath ?? projectPath ?? null };
       void persistLocalChatSession(session);
-      showSession(session, addSessionPane);
+      showSession(session);
       if (saved) hydrateProviderMessagesInPlace(session.id, session);
       return { sessionId: session.id, created: !saved, gateChanged: false };
     },

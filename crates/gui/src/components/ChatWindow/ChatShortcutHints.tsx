@@ -50,7 +50,6 @@ export const CHAT_SHORTCUT_SECTIONS = [
       { keys: ["⌥", "⌥"], label: "Toggle chat" },
       hint(WORKSPACE_SHORTCUTS.toggleExpanded),
       { keys: chatHelpKeys, label: CHAT_HELP_SHORTCUT.label },
-      { keys: ["⌘", "⌥", "[ / ]"], label: "Previous/next project" },
       { keys: ["⌘", "K"], label: "Commands for the focused area" },
       hint(CHAT_FIND_SHORTCUT),
       hint(CHAT_SEARCH_SHORTCUT),
@@ -104,11 +103,11 @@ export const CHAT_SHORTCUT_SECTIONS = [
     shortcuts: [
       {
         keys: ["⌘", "⌥", "⇧", "[ / ]"],
-        label: "Previous/next conversation in project",
+        label: "Move through project chats (Enter opens)",
       },
       {
         keys: ["⌘", "⇧", "⌥", "N"],
-        label: "Fresh chat in selected project (active pane)",
+        label: "Fresh chat in current project (active pane)",
       },
       { keys: ["⌘", "⇧", "⌥", "H"], label: "History for active pane" },
       { keys: ["Enter"], label: "Send or queue during an active turn" },

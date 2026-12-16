@@ -11,10 +11,7 @@ import type { StoreApi } from "zustand";
 import type { ChatSession } from "./chatSession";
 
 export interface OpenRunPaneOptions {
-  /** Open as a new chat after the active one instead of replacing it. */
-  beside?: boolean;
-  /** Entry to replace; defaults to the active chat. */
-  preferredPaneId?: string;
+  anchorPaneId?: string;
   /** Scroll the run pane to this thread once rendered. */
   scrollToThreadId?: string | null;
 }
@@ -83,8 +80,7 @@ interface ChatStoreActions {
   bindPaneToSession: (paneId: string, sessionId: string) => boolean;
   /** Create a fresh local chat as a new tab after the active one. */
   startFreshSessionInNewTab: ChatStoreActions["openSession"];
-  /** Open a known session as a new tab after the active one. */
-  openSessionInNewTab: (sessionId: string) => Promise<boolean>;
+
   /** Close an open chat; its session stays in history. */
   closePane: (paneId: string) => void;
   /** Move an open chat `offset` places in strip order. */
@@ -99,10 +95,6 @@ interface ChatStoreActions {
     target: Omit<RunPaneTarget, "kind" | "scrollRequest" | "sessionId">,
     options?: OpenRunPaneOptions
   ) => string;
-  /**
-   * Keep `anchorPaneId` showing its run and show `sessionId` beside it,
-   * undoing a replacement of the anchor by a session focus.
-   */
   showSessionBesideRunPane: (sessionId: string, anchor: RunChatPane) => void;
   /**
    * Focus the chat bound to `gate`'s run and step, rebinding it to the
