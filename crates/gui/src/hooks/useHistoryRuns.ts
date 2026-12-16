@@ -1,7 +1,6 @@
 import { partialMatchKey } from "@tanstack/react-query";
-import { taskListOptions } from "../query/taskListOptions";
 import { useEffect, useMemo, useState } from "react";
-import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
+import { useInfiniteQuery } from "@tanstack/react-query";
 import type { Task, TaskRun, TaskRunHistoryTask } from "../bindings";
 import {
   queryClient,
@@ -17,7 +16,6 @@ import { useSelectedProjectScope } from "../stores/projectSelection";
 import { normalizeLocalChatSessionQuery } from "../utils/localChatSessionGroups";
 import { isActiveRunStatus } from "../utils/runState";
 import type { LocalChatRunRow } from "../utils/localChatSessionGroups";
-import { sacrumConnectionQuery } from "./useSacrumConnection";
 import { useTasks } from "./useTasks";
 
 export { isCompletedRun };
@@ -46,7 +44,6 @@ export function runMatchesQuery(
 
 interface UseHistoryRunsOptions {
   enabled: boolean;
-  backgroundProjectId?: string | null;
   showCompleted: boolean;
   searchQuery: string;
 }
@@ -109,33 +106,11 @@ function taskFromHistory(task: TaskRunHistoryTask): Task {
  */
 export function useHistoryRuns({
   enabled,
-  backgroundProjectId,
   showCompleted,
   searchQuery,
 }: UseHistoryRunsOptions): HistoryRuns {
-  const selected = useSelectedProjectScope();
-  const selectedTasks = useTasks(undefined, {
-    enabled: enabled && !backgroundProjectId,
-  });
-  const { data: account } = useQuery(
-    { ...sacrumConnectionQuery, enabled: !!backgroundProjectId && !selected },
-    queryClient
-  );
-  const identity = selected?.connection_id ?? account;
-  const generation = useMemo(
-    () =>
-      backgroundProjectId
-        ? identity
-          ? { connection_id: identity, project_id: backgroundProjectId }
-          : null
-        : selected,
-    [backgroundProjectId, identity, selected]
-  );
-  const background = useQuery(
-    { ...taskListOptions(generation), enabled: !!backgroundProjectId && !!generation },
-    queryClient
-  );
-  const tasks = backgroundProjectId ? background.data : selectedTasks.tasks;
+  const generation = useSelectedProjectScope();
+  const { tasks } = useTasks(undefined, { enabled });
   const search = useDebouncedValue(
     normalizeLocalChatSessionQuery(searchQuery),
     HISTORY_SEARCH_DEBOUNCE_MS
@@ -168,7 +143,7 @@ export function useHistoryRuns({
   );
 
   const liveTasksById = useMemo(
-    () => new Map(tasks?.map((task) => [task.id, task])),
+    () => new Map(tasks.map((task) => [task.id, task])),
     [tasks]
   );
 

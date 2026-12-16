@@ -7,7 +7,6 @@ import {
   filterLocalChatSessionGroups,
   groupLocalChatSessionsByProject,
   groupLocalChatSessionsByTicket,
-  selectedLocalChatProject,
   localChatSessionDisplayTitle,
   localChatSessionProjectDisplayName,
   normalizeLocalChatSessionQuery,
@@ -470,7 +469,7 @@ describe("project selection and ticket grouping", () => {
     ).toEqual([["b"], ["a"]]);
   });
 
-  it("includes empty saved projects on request and deterministically recovers selection", () => {
+  it("includes empty saved projects on request, current project first", () => {
     const groups = groupLocalChatSessionsByProject(
       [row("active", null)],
       projects,
@@ -480,26 +479,6 @@ describe("project selection and ticket grouping", () => {
 
     expect(groups.map((g) => g.id)).toEqual(["project:beta", "project:alpha"]);
     expect(groups[0].sessions).toEqual([]);
-    expect(selectedLocalChatProject(groups, null, "active")?.id).toBe(
-      "project:alpha"
-    );
-    expect(selectedLocalChatProject(groups, "project:beta", "active")?.id).toBe(
-      "project:beta"
-    );
-    expect(selectedLocalChatProject(groups, "removed", "missing")?.id).toBe(
-      "project:beta"
-    );
-    expect(
-      selectedLocalChatProject(
-        groups.map((g) => ({ ...g, isCurrentProject: false })),
-        null,
-        null
-      )?.id
-    ).toBe("project:beta");
-    expect(
-      selectedLocalChatProject(groups, null, "fresh", "/work/alpha")?.id
-    ).toBe("project:alpha");
-    expect(selectedLocalChatProject([], "removed", "active")).toBeUndefined();
   });
 
   it("matches a nested child title before removing its duplicate top-level row", () => {

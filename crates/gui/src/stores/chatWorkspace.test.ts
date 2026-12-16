@@ -8,7 +8,6 @@ import {
   moveEntry,
   moveEntryBefore,
   normalizeWorkspace,
-  showTarget,
   type ChatPane,
   type ChatWorkspaceLayout,
 } from "./chatWorkspace";
@@ -73,29 +72,6 @@ describe("insertEntryAfterActive", () => {
       layout.order
     );
     expect(next.activeId).toBe("e99");
-  });
-});
-
-describe("showTarget", () => {
-  it("activates the chat already showing the session", () => {
-    const next = showTarget(workspace(3), { sessionId: "s3" }, "new");
-    expect(next.activeId).toBe("e3");
-    expect(next.order).toHaveLength(3);
-  });
-
-  it("replaces the active tab with a session that is not open", () => {
-    const next = showTarget(
-      workspace(2, { activeId: "e2" }),
-      { sessionId: "s9" },
-      "new"
-    );
-    expect(next.order[1]).toEqual({ id: "e2", sessionId: "s9" });
-  });
-
-  it("opens the first chat in an empty workspace", () => {
-    const next = showTarget(EMPTY_WORKSPACE, { sessionId: "s1" }, "new");
-    expect(next.order).toEqual([{ id: "new", sessionId: "s1" }]);
-    expect(next.activeId).toBe("new");
   });
 });
 
@@ -171,6 +147,12 @@ describe("normalizeWorkspace", () => {
     const next = normalizeWorkspace(layout, (pane) => pane.id !== "e2");
     expect(ids(next)).toEqual(["e1", "e3"]);
     expect(next.activeId).toBe("e1");
+  });
+
+  it("activates the chat left of a removed active chat, not the first one", () => {
+    const layout = workspace(4, { activeId: "e3" });
+    const next = normalizeWorkspace(layout, (pane) => pane.id !== "e3");
+    expect(next.activeId).toBe("e2");
   });
 
   it("returns the same layout when every entry is kept", () => {

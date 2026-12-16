@@ -44,7 +44,7 @@ export function RunHistoryRow({
             className="hc-mini-history-open"
             onClick={() => onSelect(row)}
             title={`Open run ${run.id}`}
-            aria-label={`Load run ${title} into active pane`}
+            aria-label={`Open run ${title}`}
             aria-current={isActive ? "true" : undefined}
           >
             <span className="label">{row.label}</span>

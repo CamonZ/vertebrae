@@ -146,10 +146,12 @@ export const RunPaneWindow = memo(function RunPaneWindow({
     (thread: ThreadModel) => {
       useChatStore
         .getState()
-        .openRunPane(
-          { taskId, runId, scope: pane.scope, focusThreadId: thread.id },
-          { beside: true }
-        );
+        .openRunPane({
+          taskId,
+          runId,
+          scope: pane.scope,
+          focusThreadId: thread.id,
+        });
     },
     [taskId, runId, pane.scope]
   );

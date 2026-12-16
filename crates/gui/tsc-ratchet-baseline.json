@@ -80,10 +80,10 @@
       "tsc": 10
     },
     "src/components/ChatWindow/ChatWindowManager.test.tsx": {
-      "tsc": 32
+      "tsc": 28
     },
     "src/components/ChatWindow/ChatWindowManager.tsx": {
-      "tsc": 6
+      "tsc": 5
     },
     "src/components/ChatWindow/CommentHighlightMarkers.tsx": {
       "tsc": 3
@@ -110,10 +110,10 @@
       "tsc": 2
     },
     "src/components/ChatWindow/LocalChatMiniPanel.test.tsx": {
-      "tsc": 11
+      "tsc": 9
     },
     "src/components/ChatWindow/LocalChatMiniPanel.tsx": {
-      "tsc": 9
+      "tsc": 8
     },
     "src/components/ChatWindow/PaneFindBar.tsx": {
       "tsc": 2
@@ -1472,7 +1472,7 @@
       "tsc": 2
     },
     "src/stores/chatStore.test.ts": {
-      "tsc": 226
+      "tsc": 225
     },
     "src/stores/chatStore.ts": {
       "tsc": 35

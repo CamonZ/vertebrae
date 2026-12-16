@@ -7,10 +7,7 @@ import {
   matchesExactChatShortcut,
   type ChatShortcutDefinition,
 } from "../components/ChatWindow/chatShortcuts";
-import {
-  SIDE_SECTIONS,
-  type SideSection,
-} from "../stores/chatSideColumnStore";
+import { SIDE_SECTIONS, type SideSection } from "../stores/chatSideColumnStore";
 
 export type ShortcutDispatchState = {
   shortcutsOpen: boolean;
@@ -35,8 +32,8 @@ export type ShortcutDispatchState = {
   focusHistorySearch: () => boolean;
   /** Open the focused pane's in-transcript find bar. */
   openPaneFind: () => boolean;
-  selectHistoryProjectByOffset: (offset: number) => boolean;
-  selectHistorySessionByOffset: (offset: number) => Promise<boolean>;
+  /** ⌘⌥⇧[ / ]: move the history cursor; Enter opens the chat under it. */
+  selectHistorySessionByOffset: (offset: number) => boolean;
   startFreshActiveSession: () => Promise<boolean>;
   toggleHistorySelector: () => boolean;
   toggleHistoryVisibility: () => void;
@@ -55,7 +52,10 @@ type WorkspaceHandler = (
  * Workspace and side column bindings in dispatch order. A handler returning
  * false leaves the event alone; void and promises always claim it.
  */
-const WORKSPACE_BINDINGS: readonly [ChatShortcutDefinition, WorkspaceHandler][] = [
+const WORKSPACE_BINDINGS: readonly [
+  ChatShortcutDefinition,
+  WorkspaceHandler,
+][] = [
   [WORKSPACE_SHORTCUTS.toggleExpanded, (d) => d.toggleExpanded()],
   [WORKSPACE_SHORTCUTS.nextChat, (d) => d.focusPaneByOffset(1)],
   [WORKSPACE_SHORTCUTS.previousChat, (d) => d.focusPaneByOffset(-1)],
@@ -194,15 +194,17 @@ export function useChatKeyboardShortcuts({
         return;
       }
 
-      if (event.altKey && !event.ctrlKey && !event.isComposing) {
+      if (
+        event.altKey &&
+        event.shiftKey &&
+        !event.ctrlKey &&
+        !event.isComposing
+      ) {
         const historyOffset = historyShortcutOffset(event);
 
         if (historyOffset !== null && current.historyNavigationEnabled) {
           event.preventDefault();
-
-          if (event.shiftKey)
-            void current.selectHistorySessionByOffset(historyOffset);
-          else current.selectHistoryProjectByOffset(historyOffset);
+          current.selectHistorySessionByOffset(historyOffset);
 
           return;
         }

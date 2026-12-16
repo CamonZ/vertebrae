@@ -22,17 +22,7 @@ const treeOptionId = (key: string) => `palette-tree-${encodeURIComponent(key)}`;
  * as a new tab after the active one (decision 49d12c2c §4.2).
  */
 export function openChatFromPalette(sessionId: string) {
-  const chat = useChatStore.getState();
-  const tab = chat.paneLayout.order.find(
-    (pane) => !isRunPane(pane) && pane.sessionId === sessionId
-  );
-  chat.setPanelOpen(true);
-  if (tab) {
-    chat.focusPane(tab.id);
-    chat.requestComposerFocus();
-  } else {
-    void chat.openSessionInNewTab(sessionId);
-  }
+  void useChatStore.getState().selectPersistedSession(sessionId);
 }
 
 /** Every chat worth reopening, placed on its tab or in history. */

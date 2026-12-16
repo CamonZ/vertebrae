@@ -16,7 +16,6 @@ import { createMockTask } from "../../test/test-utils";
 import type { Task } from "../../bindings";
 import type { LocalChatSessionSummary } from "../../utils/localChatPersistence";
 import {
-  selectedLocalChatProject,
   type LocalChatSessionGroup,
 } from "../../utils/localChatSessionGroups";
 import {
@@ -79,7 +78,7 @@ function makeGroup(
 interface ControlledPanelProps {
   initialQuery?: string;
   revealSession?: { sessionId: string; revision: number };
-  sessionGroups?: LocalChatSessionGroup[];
+  project?: LocalChatSessionGroup;
   activeSessionId?: string;
   activeProviderThreadId?: string | null;
   spawnOutlineBySessionId?: Map<string, SpawnOutlineItem[]>;
@@ -89,14 +88,13 @@ interface ControlledPanelProps {
   onQueryChange?: (query: string) => void;
   onSelect?: (sessionId: string) => void;
   onSelectAgent?: (parentSessionId: string, agent: SpawnOutlineItem) => void;
-  onStartProjectChat?: (group: LocalChatSessionGroup) => void | Promise<void>;
   onDelete?: (sessionId: string) => void;
 }
 
 function ControlledPanel({
   initialQuery = "",
   revealSession,
-  sessionGroups = [],
+  project,
   activeSessionId,
   activeProviderThreadId = null,
   spawnOutlineBySessionId = new Map(),
@@ -106,23 +104,15 @@ function ControlledPanel({
   onQueryChange,
   onSelect = vi.fn(),
   onSelectAgent = vi.fn(),
-  onStartProjectChat,
   onDelete = vi.fn(),
 }: ControlledPanelProps) {
   const [query, setQuery] = useState(initialQuery);
-
-  const [selectedId, setSelectedId] = useState<string | null>(null);
-  const selected = selectedLocalChatProject(
-    sessionGroups,
-    selectedId,
-    activeSessionId ?? sessionGroups[0]?.sessions[0]?.id ?? null
-  );
 
   return (
     <StatefulMiniPanel
       width={width}
       activeSessionId={
-        activeSessionId ?? sessionGroups[0]?.sessions[0]?.id ?? "active"
+        activeSessionId ?? project?.sessions[0]?.id ?? "active"
       }
       activeProviderThreadId={activeProviderThreadId}
       searchQuery={query}
@@ -130,18 +120,15 @@ function ControlledPanel({
         setQuery(nextQuery);
         onQueryChange?.(nextQuery);
       }}
-      selectedProjectId={selected?.id ?? null}
-      onSelectProject={setSelectedId}
+      project={project}
       revealSession={revealSession}
       deleteError={null}
       projectWarning={null}
-      sessionGroups={sessionGroups}
       spawnOutlineBySessionId={spawnOutlineBySessionId}
       activityBySessionId={activityBySessionId}
       thinkingIndicatorStyle={thinkingIndicatorStyle}
       onSelect={onSelect}
       onSelectAgent={onSelectAgent}
-      onStartProjectChat={onStartProjectChat}
       onDelete={onDelete}
     />
   );
@@ -154,9 +141,9 @@ function DeletingPanel() {
   });
 
   const [query, setQuery] = useState("matching");
-  const [sessionGroups, setSessionGroups] = useState([
-    makeGroup("current", "Current project", [session]),
-  ]);
+  const [project, setProject] = useState(
+    makeGroup("current", "Current project", [session])
+  );
 
   return (
     <StatefulMiniPanel
@@ -165,144 +152,24 @@ function DeletingPanel() {
       activeProviderThreadId={null}
       searchQuery={query}
       onSearchQueryChange={setQuery}
-      selectedProjectId="current"
-      onSelectProject={vi.fn()}
+      project={project}
       deleteError={null}
       projectWarning={null}
-      sessionGroups={sessionGroups}
       spawnOutlineBySessionId={new Map()}
       onSelect={vi.fn()}
       onDelete={(sessionId) => {
-        setSessionGroups((groups) =>
-          groups
-            .map((group) => ({
-              ...group,
-              sessions: group.sessions.filter(
-                (candidate) => candidate.id !== sessionId
-              ),
-            }))
-            .filter((group) => group.sessions.length > 0)
-        );
+        setProject((current) => ({
+          ...current,
+          sessions: current.sessions.filter(
+            (candidate) => candidate.id !== sessionId
+          ),
+        }));
       }}
     />
   );
 }
 
-describe("Projects disclosure", () => {
-  it("preserves selection, hides project controls from navigation, and toggles by pointer and keyboard", async () => {
-    const user = userEvent.setup();
-    render(
-      <ControlledPanel
-        sessionGroups={[
-          makeGroup("alpha", "Alpha", [makeSession("alpha-chat")]),
-          makeGroup("beta", "Beta", [makeSession("beta-chat")]),
-        ]}
-      />
-    );
-    await user.click(screen.getByRole("button", { name: "Beta" }));
-    const toggle = screen.getByRole("button", {
-      name: "Projects",
-    });
-
-    const list = screen.getByTestId("local-chat-project-scroll-region");
-
-    expect(toggle).toHaveAttribute("aria-controls", list.id);
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    await user.click(toggle);
-
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    expect(toggle).toHaveTextContent("Beta");
-    expect(toggle).toHaveAccessibleDescription("Beta");
-    expect(list).not.toBeVisible();
-    expect(screen.queryByRole("button", { name: "Alpha" })).toBeNull();
-    await user.tab();
-
-    expect(
-      screen.getByRole("searchbox", { name: "Search local chats" })
-    ).toHaveFocus();
-    await user.type(screen.getByRole("searchbox"), "beta");
-
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-    toggle.focus();
-    await user.keyboard("{Enter}");
-
-    expect(toggle).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByRole("button", { name: "Beta" })).toHaveAttribute(
-      "aria-pressed",
-      "true"
-    );
-    await user.keyboard(" ");
-
-    expect(toggle).toHaveAttribute("aria-expanded", "false");
-  });
-});
-
 describe("LocalChatMiniPanel search", () => {
-  it("renders one project-scoped plus action per group and dispatches group metadata", async () => {
-    const user = userEvent.setup();
-    const onStartProjectChat = vi.fn();
-    const alpha = makeGroup("alpha", "Alpha", [
-      makeSession("alpha-session", { projectPath: "/test/alpha" }),
-    ]);
-    const beta = makeGroup("beta", "Beta", [
-      makeSession("beta-session", { projectPath: "/test/beta" }),
-    ]);
-    const fallback = makeGroup("fallback", "Unknown project", [
-      makeSession("fallback-session", { projectPath: null }),
-    ]);
-
-    render(
-      <ControlledPanel
-        sessionGroups={[alpha, beta, fallback]}
-        onStartProjectChat={onStartProjectChat}
-      />
-    );
-
-    const panel = within(screen.getByTestId("local-chat-mini-panel"));
-    const alphaButton = panel.getByRole("button", {
-      name: "Start new chat in Alpha",
-    });
-
-    const betaButton = panel.getByRole("button", {
-      name: "Start new chat in Beta",
-    });
-
-    const fallbackButton = panel.getByRole("button", {
-      name: "Start new chat in Unknown project",
-    });
-
-    expect(panel.getAllByTestId(/^new-project-chat-/)).toHaveLength(3);
-    expect(alphaButton).toHaveAttribute("title", "Start a new chat in Alpha");
-    expect(fallbackButton).toBeDisabled();
-    expect(fallbackButton).toHaveAttribute(
-      "title",
-      "Cannot start a chat in Unknown project: project directory unavailable"
-    );
-
-    await user.click(fallbackButton);
-
-    expect(onStartProjectChat).not.toHaveBeenCalled();
-
-    await user.click(alphaButton);
-
-    expect(onStartProjectChat).toHaveBeenCalledTimes(1);
-    expect(onStartProjectChat.mock.calls[0][0]).toMatchObject({
-      id: alpha.id,
-      projectId: alpha.projectId,
-      projectPath: alpha.projectPath,
-    });
-
-    betaButton.focus();
-    await user.keyboard("{Enter}");
-
-    expect(onStartProjectChat).toHaveBeenCalledTimes(2);
-    expect(onStartProjectChat.mock.calls[1][0]).toMatchObject({
-      id: beta.id,
-      projectId: beta.projectId,
-      projectPath: beta.projectPath,
-    });
-  });
-
   it("keeps the history chrome outside the bounded scroll region", () => {
     const sessions = Array.from({ length: 24 }, (_, index) =>
       makeSession(`overflow-${index + 1}`, {
@@ -314,7 +181,7 @@ describe("LocalChatMiniPanel search", () => {
     render(
       <div className="hc-panel">
         <ControlledPanel
-          sessionGroups={[makeGroup("current", "Current project", sessions)]}
+          project={makeGroup("current", "Current project", sessions)}
         />
       </div>
     );
@@ -326,7 +193,7 @@ describe("LocalChatMiniPanel search", () => {
     const body = screen.getByTestId("local-chat-history-drawer");
     const scrollRegion = screen.getByTestId("local-chat-history-scroll-region");
 
-    expect(panel.firstElementChild).toHaveClass("hc-mini-history-projects");
+    expect(panel.firstElementChild).toHaveClass("hc-mini-history-sessions");
     expect(panel.querySelector(".hc-mini-history-sessions")).toContainElement(
       header
     );
@@ -337,13 +204,9 @@ describe("LocalChatMiniPanel search", () => {
     expect(scrollRegion).not.toContainElement(header);
     expect(
       within(scrollRegion).getAllByRole("button", {
-        name: /^Load local chat Overflow session/,
+        name: /^Open local chat Overflow session/,
       })
     ).toHaveLength(24);
-
-    expect(
-      within(panel).getByRole("button", { name: "Current project" })
-    ).toBeInTheDocument();
   });
 
   it("renders an accessible controlled search field and updates as it is typed", async () => {
@@ -351,7 +214,7 @@ describe("LocalChatMiniPanel search", () => {
     const onQueryChange = vi.fn();
     render(
       <ControlledPanel
-        sessionGroups={[makeGroup("current", "Current project", [])]}
+        project={makeGroup("current", "Current project", [])}
         onQueryChange={onQueryChange}
       />
     );
@@ -406,9 +269,7 @@ describe("LocalChatMiniPanel search", () => {
     render(
       <ControlledPanel
         initialQuery="missing"
-        sessionGroups={[
-          makeGroup("current", "Current project", [makeSession("existing")]),
-        ]}
+        project={makeGroup("current", "Current project", [makeSession("existing")])}
       />
     );
 
@@ -482,10 +343,7 @@ describe("LocalChatMiniPanel search", () => {
     render(
       <ControlledPanel
         initialQuery="inspect"
-        sessionGroups={[
-          makeGroup("empty", "Empty project", []),
-          makeGroup("current", "Current project", [parent]),
-        ]}
+        project={makeGroup("current", "Current project", [parent])}
         spawnOutlineBySessionId={new Map([[parent.id, [agent]]])}
         onSelect={onSelect}
         onSelectAgent={onSelectAgent}
@@ -509,7 +367,7 @@ describe("LocalChatMiniPanel search", () => {
 
     await user.click(
       panel.getByRole("button", {
-        name: "Load local chat Inspect repository into active pane",
+        name: "Open local chat Inspect repository",
       })
     );
 
@@ -559,9 +417,7 @@ describe("LocalChatMiniPanel search", () => {
         <ControlledPanel
           initialQuery="session"
           activeSessionId={activeSessionId}
-          sessionGroups={[
-            makeGroup("current", "Current project", [session, nextSession]),
-          ]}
+          project={makeGroup("current", "Current project", [session, nextSession])}
           onSelect={(sessionId) => {
             onSelect(sessionId);
             setActiveSessionId(sessionId);
@@ -585,7 +441,7 @@ describe("LocalChatMiniPanel search", () => {
     expect(
       screen
         .getByRole("button", {
-          name: "Load local chat Matching session into active pane",
+          name: "Open local chat Matching session",
         })
         .closest(".hc-mini-history-row")
     ).toHaveAttribute("data-active");
@@ -598,14 +454,14 @@ describe("LocalChatMiniPanel search", () => {
     });
     render(
       <ControlledPanel
-        sessionGroups={[makeGroup("current", "Current project", [session])]}
+        project={makeGroup("current", "Current project", [session])}
       />
     );
 
     expect(
       screen
         .getByRole("button", {
-          name: "Load local chat Matching session into active pane",
+          name: "Open local chat Matching session",
         })
         .closest(".hc-mini-history-row")
     ).not.toHaveAttribute("data-keyboard-active");
@@ -637,7 +493,7 @@ describe("LocalChatMiniPanel search", () => {
     try {
       render(
         <ControlledPanel
-          sessionGroups={[makeGroup("current", "Current project", sessions)]}
+          project={makeGroup("current", "Current project", sessions)}
           onSelect={onSelect}
         />
       );
@@ -646,7 +502,7 @@ describe("LocalChatMiniPanel search", () => {
 
       const panel = screen.getByTestId("local-chat-mini-panel");
       const buttons = screen.getAllByRole("button", {
-        name: /^Load local chat/,
+        name: /^Open local chat/,
       });
 
       fireEvent.keyDown(panel, { key: "Home" });
@@ -703,7 +559,7 @@ describe("LocalChatMiniPanel search", () => {
 
     const { rerender } = render(
       <ControlledPanel
-        sessionGroups={[makeGroup("current", "Current project", [session])]}
+        project={makeGroup("current", "Current project", [session])}
         onDelete={onDelete}
       />
     );
@@ -721,7 +577,7 @@ describe("LocalChatMiniPanel search", () => {
 
     expect(
       panel().getByRole("button", {
-        name: /Load local chat A session with a title/,
+        name: /Open local chat A session with a title/,
       })
     ).toBeInTheDocument();
 
@@ -740,7 +596,7 @@ describe("LocalChatMiniPanel search", () => {
     rerender(
       <ControlledPanel
         width={MAX_HISTORY_WIDTH}
-        sessionGroups={[makeGroup("current", "Current project", [session])]}
+        project={makeGroup("current", "Current project", [session])}
         onDelete={onDelete}
       />
     );
@@ -776,7 +632,7 @@ describe("LocalChatMiniPanel search", () => {
 
     const onSelectAgent = vi.fn();
     const props = {
-      sessionGroups: [makeGroup("current", "Current project", [parent])],
+      project: makeGroup("current", "Current project", [parent]),
       onSelectAgent,
     };
 
@@ -843,7 +699,7 @@ describe("LocalChatMiniPanel search", () => {
     ]);
     const { rerender } = render(
       <ControlledPanel
-        sessionGroups={[makeGroup("current", "Current project", sessions)]}
+        project={makeGroup("current", "Current project", sessions)}
         activityBySessionId={activityBySessionId}
         thinkingIndicatorStyle="uplink"
       />
@@ -851,7 +707,7 @@ describe("LocalChatMiniPanel search", () => {
 
     const panel = within(screen.getByTestId("local-chat-mini-panel"));
     const thinkingButton = panel.getByRole("button", {
-      name: "Load local chat Thinking session into active pane",
+      name: "Open local chat Thinking session",
     });
 
     expect(thinkingButton.querySelector(".hc-mini-history-harness")).toBeNull();
@@ -860,12 +716,12 @@ describe("LocalChatMiniPanel search", () => {
     ) as HTMLElement;
     const compactingRow = panel
       .getByRole("button", {
-        name: "Load local chat Compacting session into active pane",
+        name: "Open local chat Compacting session",
       })
       .closest(".hc-mini-history-row") as HTMLElement;
     const idleRow = panel
       .getByRole("button", {
-        name: "Load local chat Idle session into active pane",
+        name: "Open local chat Idle session",
       })
       .closest(".hc-mini-history-row") as HTMLElement;
 
@@ -890,7 +746,7 @@ describe("LocalChatMiniPanel search", () => {
 
     rerender(
       <ControlledPanel
-        sessionGroups={[makeGroup("current", "Current project", sessions)]}
+        project={makeGroup("current", "Current project", sessions)}
         thinkingIndicatorStyle="uplink"
       />
     );
@@ -899,7 +755,7 @@ describe("LocalChatMiniPanel search", () => {
       screen.getByTestId("local-chat-mini-panel")
     )
       .getByRole("button", {
-        name: "Load local chat Thinking session into active pane",
+        name: "Open local chat Thinking session",
       })
       .closest(".hc-mini-history-row") as HTMLElement;
 
@@ -931,13 +787,11 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
       const id = "32fcee8a-20cd-4301-9d8a-748ab49e95d9";
       render(
         <ControlledPanel
-          sessionGroups={[
-            makeGroup("current", "Current project", [
+          project={makeGroup("current", "Current project", [
               makeSession("bound-entity", {
                 association: { ...association(id), entityLevel: level },
               }),
-            ]),
-          ]}
+            ])}
         />
       );
       const heading = screen.getByRole("button", { name: "Shared title" });
@@ -958,8 +812,7 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
 
     render(
       <ControlledPanel
-        sessionGroups={[
-          makeGroup("current", "Current project", [
+        project={makeGroup("current", "Current project", [
             makeSession("grouped-one", {
               association: association(ticketId, ticketTitle),
             }),
@@ -967,8 +820,7 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
               association: association(ticketId, ticketTitle),
             }),
             makeSession("standalone"),
-          ]),
-        ]}
+          ])}
       />
     );
 
@@ -988,27 +840,25 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
 
     expect(nestedRows).toHaveClass("hc-mini-history-ticket-rows");
     expect(
-      within(nestedRows).getAllByRole("button", { name: /^Load local chat/ })
+      within(nestedRows).getAllByRole("button", { name: /^Open local chat/ })
     ).toHaveLength(2);
 
     expect(nestedRows).not.toContainElement(
-      screen.getByRole("button", { name: /Load local chat standalone/ })
+      screen.getByRole("button", { name: /Open local chat standalone/ })
     );
   });
 
   it("starts newly loaded ticket groups collapsed and keeps Other chats visible", () => {
-    const { rerender } = render(<ControlledPanel sessionGroups={[]} />);
+    const { rerender } = render(<ControlledPanel />);
 
     rerender(
       <ControlledPanel
-        sessionGroups={[
-          makeGroup("current", "Project", [
+        project={makeGroup("current", "Project", [
             makeSession("grouped", {
               association: association("ticket-a", "Loaded ticket"),
             }),
             makeSession("standalone"),
-          ]),
-        ]}
+          ])}
       />
     );
 
@@ -1017,50 +867,47 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
     ).toHaveAttribute("aria-expanded", "false");
 
     expect(
-      screen.queryByRole("button", { name: /Load local chat grouped/ })
+      screen.queryByRole("button", { name: /Open local chat grouped/ })
     ).not.toBeInTheDocument();
 
     expect(
-      screen.getByRole("button", { name: /Load local chat standalone/ })
+      screen.getByRole("button", { name: /Open local chat standalone/ })
     ).toBeInTheDocument();
   });
 
-  it("browses one project at a time without selecting a chat, including empty projects", async () => {
-    const user = userEvent.setup();
+  it("lists only the given project's chats as it changes, without a project selector or selecting a chat", () => {
     const onSelect = vi.fn();
-    render(
-      <ControlledPanel
-        onSelect={onSelect}
-        sessionGroups={[
-          makeGroup("alpha", "Alpha", [makeSession("alpha-chat")]),
-          makeGroup("beta", "Beta", [makeSession("beta-chat")]),
-          makeGroup("empty", "Empty", []),
-        ]}
-      />
+    const alpha = makeGroup("alpha", "Alpha", [makeSession("alpha-chat")]);
+    const beta = makeGroup("beta", "Beta", [makeSession("beta-chat")]);
+    const empty = makeGroup("empty", "Empty", []);
+    const listedChats = () =>
+      screen
+        .queryAllByRole("button", { name: /^Open local chat/ })
+        .map((row) => row.textContent);
+
+    const { rerender } = render(
+      <ControlledPanel onSelect={onSelect} project={alpha} />
     );
 
-    expect(screen.getByRole("button", { name: "Alpha" })).toHaveAttribute(
-      "aria-pressed",
-      "true"
+    expect(screen.queryByRole("region", { name: "Chat projects" })).toBeNull();
+    expect(screen.queryByRole("button", { name: "Projects" })).toBeNull();
+    expect(listedChats()).toEqual(["alpha-chat"]);
+
+    rerender(<ControlledPanel onSelect={onSelect} project={beta} />);
+
+    expect(listedChats()).toEqual(["beta-chat"]);
+    expect(screen.getByRole("region", { name: "Beta chats" })).toBeVisible();
+
+    rerender(<ControlledPanel onSelect={onSelect} project={alpha} />);
+
+    expect(listedChats()).toEqual(["alpha-chat"]);
+
+    rerender(<ControlledPanel onSelect={onSelect} project={empty} />);
+
+    expect(listedChats()).toEqual([]);
+    expect(screen.getByTestId("local-chat-history-empty")).toHaveTextContent(
+      "No local chats yet."
     );
-
-    expect(
-      screen.queryByRole("button", { name: /Load local chat beta-chat/ })
-    ).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Beta" }));
-
-    expect(
-      screen.getByRole("button", { name: /Load local chat beta-chat/ })
-    ).toBeInTheDocument();
-
-    expect(
-      screen.queryByRole("button", { name: /Load local chat alpha-chat/ })
-    ).not.toBeInTheDocument();
-
-    await user.click(screen.getByRole("button", { name: "Empty" }));
-
-    expect(screen.getByTestId("local-chat-history-empty")).toBeInTheDocument();
     expect(onSelect).not.toHaveBeenCalled();
   });
 
@@ -1075,13 +922,11 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
 
     render(
       <ControlledPanel
-        sessionGroups={[
-          makeGroup("alpha", "Alpha", [
+        project={makeGroup("alpha", "Alpha", [
             ...sessions,
             makeSession("distinct", { association: association("ticket-b") }),
             makeSession("standalone"),
-          ]),
-        ]}
+          ])}
       />
     );
 
@@ -1095,7 +940,7 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
     ).toHaveAttribute("hidden");
 
     expect(
-      screen.queryByRole("button", { name: /Load local chat Older needle/ })
+      screen.queryByRole("button", { name: /Open local chat Older needle/ })
     ).not.toBeInTheDocument();
     headings[0].focus();
     await user.keyboard("{Enter}");
@@ -1109,7 +954,7 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
     await user.type(screen.getByRole("searchbox"), "needle");
 
     expect(
-      screen.getByRole("button", { name: /Load local chat Older needle/ })
+      screen.getByRole("button", { name: /Open local chat Older needle/ })
     ).toBeInTheDocument();
 
     expect(
@@ -1120,7 +965,7 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
 
     expect(headings[0]).toHaveAttribute("aria-expanded", "false");
     expect(
-      screen.getByRole("button", { name: /Load local chat standalone/ })
+      screen.getByRole("button", { name: /Open local chat standalone/ })
     ).toBeInTheDocument();
   });
 
@@ -1143,21 +988,21 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
       });
 
       const group = makeGroup("alpha", "Alpha", [session]);
-      const { rerender } = render(<ControlledPanel sessionGroups={[group]} />);
+      const { rerender } = render(<ControlledPanel project={group} />);
 
       expect(
-        screen.queryByRole("button", { name: /Load local chat target/ })
+        screen.queryByRole("button", { name: /Open local chat target/ })
       ).not.toBeInTheDocument();
 
       rerender(
         <ControlledPanel
-          sessionGroups={[group]}
+          project={group}
           revealSession={{ sessionId: "target", revision: 1 }}
         />
       );
 
       expect(
-        await screen.findByRole("button", { name: /Load local chat target/ })
+        await screen.findByRole("button", { name: /Open local chat target/ })
       ).toBeInTheDocument();
 
       expect(screen.getByRole("button", { name: "Original" })).toHaveAttribute(
@@ -1166,7 +1011,7 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
       );
 
       const target = screen.getByRole("button", {
-        name: /Load local chat target/,
+        name: /Open local chat target/,
       });
 
       await waitFor(() => {
@@ -1187,8 +1032,7 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
 
       rerender(
         <ControlledPanel
-          sessionGroups={[
-            {
+          project={{
               ...group,
               sessions: [
                 {
@@ -1196,8 +1040,7 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
                   association: association("ticket-b", "Corrected"),
                 },
               ],
-            },
-          ]}
+            }}
         />
       );
 
@@ -1210,7 +1053,7 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
       ).toBeInTheDocument();
 
       expect(
-        screen.queryByRole("button", { name: /Load local chat target/ })
+        screen.queryByRole("button", { name: /Open local chat target/ })
       ).not.toBeInTheDocument();
 
       expect(screen.getByRole("button", { name: "Corrected" })).toHaveAttribute(
@@ -1219,7 +1062,7 @@ describe("LocalChatMiniPanel project and ticket browsing", () => {
       );
 
       rerender(
-        <ControlledPanel sessionGroups={[{ ...group, sessions: [] }]} />
+        <ControlledPanel project={{ ...group, sessions: [] }} />
       );
 
       expect(
@@ -1244,8 +1087,7 @@ it("keeps association keyboard actions separate from conversation selection", ()
   render(
     <ControlledPanel
       onSelect={onSelect}
-      sessionGroups={[
-        makeGroup("current", "Project", [
+      project={makeGroup("current", "Project", [
           makeSession("associated", {
             association: {
               ticketId: "4694275d-ab38-423a-9e3e-17d8316cd070",
@@ -1258,8 +1100,7 @@ it("keeps association keyboard actions separate from conversation selection", ()
               recentWorktrees: [],
             },
           }),
-        ]),
-      ]}
+        ])}
     />
   );
 
@@ -1290,11 +1131,9 @@ it("collapses twenty subagents, supports keyboard toggling, and reveals the acti
     isWorking: i === 0,
   }));
   const props = {
-    sessionGroups: [
-      makeGroup("current", "Project", [
+    project: makeGroup("current", "Project", [
         makeSession("parent", { title: "Parent" }),
       ]),
-    ],
     spawnOutlineBySessionId: new Map([["parent", agents]]),
     onSelect,
   };
@@ -1338,8 +1177,7 @@ it("collapses twenty subagents, supports keyboard toggling, and reveals the acti
 it("renders unassociated chats together after every ticket group", () => {
   render(
     <ControlledPanel
-      sessionGroups={[
-        makeGroup("current", "Project", [
+      project={makeGroup("current", "Project", [
           makeSession("first-loose"),
           makeSession("ticket-a", {
             association: { ticketId: "a", ticketTitle: "A" },
@@ -1348,8 +1186,7 @@ it("renders unassociated chats together after every ticket group", () => {
           makeSession("ticket-b", {
             association: { ticketId: "b", ticketTitle: "B" },
           }),
-        ]),
-      ]}
+        ])}
     />
   );
 
@@ -1358,7 +1195,7 @@ it("renders unassociated chats together after every ticket group", () => {
 
   expect(
     screen
-      .getAllByRole("button", { name: /^Load local chat/ })
+      .getAllByRole("button", { name: /^Open local chat/ })
       .map((e) => e.textContent)
   ).toEqual(["ticket-a", "ticket-b", "first-loose", "second-loose"]);
   const other = screen.getByRole("region", { name: "Other chats" });
@@ -1368,7 +1205,7 @@ it("renders unassociated chats together after every ticket group", () => {
   ).toBeInTheDocument();
 
   expect(
-    within(other).getAllByRole("button", { name: /^Load local chat/ })
+    within(other).getAllByRole("button", { name: /^Open local chat/ })
   ).toHaveLength(2);
 });
 
@@ -1416,7 +1253,7 @@ describe("entity hierarchy browsing", () => {
       const group = makeGroup("current", "Project", sessions);
 
       try {
-        render(<ControlledPanel sessionGroups={[group]} />);
+        render(<ControlledPanel project={group} />);
 
         const epicToggle = screen.getByRole("button", { name: "Epic" });
 
@@ -1439,7 +1276,7 @@ describe("entity hierarchy browsing", () => {
         fireEvent.click(taskToggle);
 
         const childChat = ticketQueries.getByRole("button", {
-          name: /Load local chat child/,
+          name: /Open local chat child/,
         });
 
         expect(childChat).toBeInTheDocument();
@@ -1467,25 +1304,24 @@ describe("entity hierarchy browsing", () => {
       row("task-chat", "task"),
     ];
     const group = makeGroup("current", "Project", sessions);
-    const groups = [group];
 
     try {
       const view = render(
-        <ControlledPanel sessionGroups={groups} onSelect={onSelect} />
+        <ControlledPanel project={group} onSelect={onSelect} />
       );
 
       view.rerender(
         <ControlledPanel
-          sessionGroups={groups}
+          project={group}
           onSelect={onSelect}
           revealSession={{ sessionId: "task-chat", revision: 1 }}
         />
       );
 
       const revealedChat = await screen.findByRole("button", {
-        name: /Load local chat task-chat/,
+        name: /Open local chat task-chat/,
       });
-      const rows = screen.getAllByRole("button", { name: /^Load local chat/ });
+      const rows = screen.getAllByRole("button", { name: /^Open local chat/ });
       const titles = rows.map((node) => node.textContent);
 
       expect(revealedChat).toBeInTheDocument();
@@ -1501,7 +1337,7 @@ describe("entity hierarchy browsing", () => {
       fireEvent.change(search, { target: { value: "task-chat" } });
 
       const matchingChat = screen.getByRole("button", {
-        name: /Load local chat task-chat/,
+        name: /Open local chat task-chat/,
       });
 
       expect(matchingChat).toBeInTheDocument();
@@ -1516,16 +1352,15 @@ it("keeps a revealed conversation visible as parent metadata arrives, while allo
     association: { ticketId: "task", ticketTitle: "Task" },
   });
   const group = makeGroup("current", "Project", [target]);
-  const groups = [group];
-  const view = render(<ControlledPanel sessionGroups={groups} />);
+  const view = render(<ControlledPanel project={group} />);
   const revealSession = { sessionId: "target", revision: 1 };
 
   view.rerender(
-    <ControlledPanel sessionGroups={groups} revealSession={revealSession} />
+    <ControlledPanel project={group} revealSession={revealSession} />
   );
 
   const initiallyRevealedChat = await screen.findByRole("button", {
-    name: /Load local chat target/,
+    name: /Open local chat target/,
   });
 
   expect(initiallyRevealedChat).toBeInTheDocument();
@@ -1548,11 +1383,11 @@ it("keeps a revealed conversation visible as parent metadata arrives, while allo
 
   try {
     view.rerender(
-      <ControlledPanel sessionGroups={groups} revealSession={revealSession} />
+      <ControlledPanel project={group} revealSession={revealSession} />
     );
 
     const revealedChat = await screen.findByRole("button", {
-      name: /Load local chat target/,
+      name: /Open local chat target/,
     });
     const parentToggle = screen.getByRole("button", { name: "Parent" });
 
@@ -1577,7 +1412,7 @@ it("scrolls once per shortcut after its row mounts, across history updates", asy
     configurable: true,
     value(this: HTMLElement) {
       const label = this.getAttribute("aria-label");
-      if (label?.startsWith("Load local chat ")) scrolledChats.push(label);
+      if (label?.startsWith("Open local chat ")) scrolledChats.push(label);
     },
   });
   vi.useFakeTimers();
@@ -1609,13 +1444,11 @@ it("scrolls once per shortcut after its row mounts, across history updates", asy
         scrolledChats.length = 0;
         const panel = () => (
           <ControlledPanel
-            sessionGroups={[
-              makeGroup(
+            project={makeGroup(
                 "alpha",
                 "Alpha",
                 present ? [unrelated, target] : [unrelated]
-              ),
-            ]}
+              )}
             revealSession={request}
           />
         );
@@ -1655,7 +1488,7 @@ it("scrolls once per shortcut after its row mounts, across history updates", asy
               case "frame":
                 if (present && pending) {
                   expectedScrolls.push(
-                    "Load local chat target into active pane"
+                    "Open local chat target"
                   );
                   pending = false;
                 }

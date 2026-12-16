@@ -44,11 +44,9 @@ const props = {
   activeSessionId: "associated",
   searchQuery: "",
   onSearchQueryChange: vi.fn(),
-  selectedProjectId: "foreign",
-  onSelectProject: vi.fn(),
+  project: group,
   deleteError: null,
   projectWarning: null,
-  sessionGroups: [group],
   spawnOutlineBySessionId: new Map(),
   activityBySessionId: new Map([["associated", "thinking" as const]]),
   onSelect,
@@ -59,10 +57,10 @@ it("renders associated and unlinked catalog summaries without reading tasks or w
   render(<StatefulMiniPanel {...props} />);
   fireEvent.click(screen.getByRole("button", { name: "Work" }));
   expect(
-    screen.getByRole("button", { name: /Load local chat associated/ })
+    screen.getByRole("button", { name: /Open local chat associated/ })
   ).toBeInTheDocument();
   expect(
-    screen.getByRole("button", { name: /Load local chat general/ })
+    screen.getByRole("button", { name: /Open local chat general/ })
   ).toBeInTheDocument();
   expect(commands.getTask).not.toHaveBeenCalled();
   expect(commands.listWorkflows).not.toHaveBeenCalled();

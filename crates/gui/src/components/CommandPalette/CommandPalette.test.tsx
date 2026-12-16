@@ -213,7 +213,6 @@ describe("CommandPalette", () => {
   });
 
   it("finds saved chats by their linked ticket and opens them as a new tab", () => {
-    const openSessionInNewTab = vi.fn().mockResolvedValue(true);
     replaceSessions(
       {
         "chat-1": {
@@ -232,17 +231,16 @@ describe("CommandPalette", () => {
       },
       true
     );
-    useChatStore.setState({
-      openSessionInNewTab,
-    });
     renderPalette();
     openPalette();
     type("clean-up");
     const option = screen.getByRole("option", { name: /Palette polish/ });
     expect(option).toHaveTextContent("GUI clean-up pass");
     fireEvent.click(option);
-    expect(openSessionInNewTab).toHaveBeenCalledWith("chat-1");
-    expect(useChatStore.getState().panelOpen).toBe(true);
+    const state = useChatStore.getState();
+    expect(state.paneLayout.order).toMatchObject([{ sessionId: "chat-1" }]);
+    expect(state.activeSessionId).toBe("chat-1");
+    expect(state.panelOpen).toBe(true);
   });
 
   it("opens with ⌘K, focuses search, and closes with Escape", () => {
@@ -421,10 +419,6 @@ describe("contextual scopes", () => {
 
 describe("Chats tree", () => {
   const TICKET = "df875b15-de5c-47b4-9d13-9e967b2487ea";
-  let openSessionInNewTab: ReturnType<
-    typeof vi.fn<(id: string) => Promise<boolean>>
-  >;
-  let focusPane: ReturnType<typeof vi.fn<(paneId: string) => void>>;
 
   beforeEach(() => {
     useCommandPaletteStore.setState({
@@ -432,10 +426,6 @@ describe("Chats tree", () => {
       scope: "all",
       contexts: [],
     });
-    openSessionInNewTab = vi
-      .fn<(id: string) => Promise<boolean>>()
-      .mockResolvedValue(true);
-    focusPane = vi.fn<(paneId: string) => void>();
     const summary = (
       id: string,
       title: string,
@@ -463,8 +453,6 @@ describe("Chats tree", () => {
       true
     );
     useChatStore.setState({
-      openSessionInNewTab,
-      focusPane,
       sessions: {},
       paneLayout: {
         order: [{ id: "pane-live", sessionId: "live" }],
@@ -509,10 +497,14 @@ describe("Chats tree", () => {
   });
 
   it("activates an open chat and opens a history chat as a new tab with ↵", () => {
+    const sessionIds = () =>
+      useChatStore
+        .getState()
+        .paneLayout.order.map((pane) => ("sessionId" in pane ? pane.sessionId : null));
     const input = openTree();
     fireEvent.keyDown(input, { key: "Enter" });
-    expect(focusPane).toHaveBeenCalledWith("pane-live");
-    expect(openSessionInNewTab).not.toHaveBeenCalled();
+    expect(sessionIds()).toEqual(["live"]);
+    expect(useChatStore.getState().paneLayout.activeId).toBe("pane-live");
 
     const reopened = openChatsScope();
     fireEvent.keyDown(reopened, { key: "ArrowDown" });
@@ -521,7 +513,8 @@ describe("Chats tree", () => {
       row(/Old polish/).id
     );
     fireEvent.keyDown(reopened, { key: "Enter" });
-    expect(openSessionInNewTab).toHaveBeenCalledWith("old");
+    expect(sessionIds()).toEqual(["live", "old"]);
+    expect(useChatStore.getState().activeSessionId).toBe("old");
   });
 
   it("walks branches with ←/→ only while the query is empty", () => {
