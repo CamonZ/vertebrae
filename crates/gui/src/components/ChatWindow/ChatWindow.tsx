@@ -87,7 +87,10 @@ import { GateChatStatusBar } from "./GateChatStatusBar";
 import { GateDraftProgress } from "./GateDraftProgress";
 import { GateSteering } from "./GateSteering";
 import { useHumanInputDraft } from "../../hooks/useHumanInputDraft";
-import { localChatSessionProjectDisplayName } from "../../utils/localChatSessionGroups";
+import {
+  localChatSessionProjectDisplayName,
+  localChatWorktreeSlug,
+} from "../../utils/localChatSessionGroups";
 import {
   usePendingComments,
   usePendingCommentsStore,
@@ -143,7 +146,6 @@ interface ChatWindowProps {
   composerFocusRevision?: number | null;
   /** Label resolved from this session's captured project association. */
   projectLabel?: string;
-  showProjectContext?: boolean;
 }
 
 /**
@@ -159,7 +161,6 @@ export function ChatWindow({
   isForegroundPane = true,
   composerFocusRevision = null,
   projectLabel,
-  showProjectContext = false,
   renderObserver,
 }: ChatWindowProps) {
   const panelResize = useSidebarResize({
@@ -776,6 +777,10 @@ export function ChatWindow({
   if (!chat.session) return null;
 
   const isEmpty = chat.session.messages.length === 0;
+  const worktreeSlug = localChatWorktreeSlug(
+    ownWorktreePath,
+    chat.session.projectPath
+  );
   const hasBackgroundWork = backgroundWorkRows(backgroundWork).length > 0;
   // The side column always sits beside the transcript (shown, it expands the
   // chat). Narrow, source evidence replaces the transcript as the chat's view.
@@ -802,7 +807,6 @@ export function ChatWindow({
       }
     >
       <ChatHeader
-        showProjectContext={showProjectContext}
         label={chat.session.title?.trim() || chat.session.label}
         attention={attention}
         isClosing={chat.lifecycle === "closing"}
@@ -835,6 +839,11 @@ export function ChatWindow({
                 id: association.record.ticketId,
                 level: association.record.entityLevel ?? "ticket",
               }
+            : null
+        }
+        worktree={
+          ownWorktreePath && worktreeSlug
+            ? { slug: worktreeSlug, path: ownWorktreePath }
             : null
         }
         linkedPr={linkedPr}

@@ -49,9 +49,9 @@ interface ChatHeaderProps {
   isTitleRegenerating?: boolean;
   titleError?: string | null;
   projectLabel?: string;
-  showProjectContext?: boolean;
   /** The Vertebrae entity this chat is associated with. */
   entity?: { id: string; level: Level } | null;
+  worktree?: { slug: string; path: string } | null;
   linkedPr?: LinkedPr | null;
   /** Check counts of the linked PR, from the same refresh as Changes. */
   linkedPrChecks?: PrCheckCounts | null;
@@ -233,8 +233,8 @@ export function ChatHeader({
   isTitleRegenerating = false,
   titleError,
   projectLabel = FALLBACK_CHAT_PROJECT_LABEL,
-  showProjectContext = false,
   entity = null,
+  worktree = null,
   linkedPr = null,
   linkedPrChecks = null,
   linkedPrOpenThreads = null,
@@ -636,17 +636,15 @@ export function ChatHeader({
               )}
             </>
           )}
-          {showProjectContext && (
-            <span
-              className="hc-project-context"
-              data-testid="local-chat-project-context"
-              role="note"
-              aria-label={`Project: ${projectLabel}`}
-              title={`Project: ${projectLabel}`}
-            >
-              {projectLabel}
-            </span>
-          )}
+          <span
+            className="hc-project-badge"
+            data-testid="local-chat-project-context"
+            role="note"
+            aria-label={`Project: ${projectLabel}`}
+            title={`Project: ${projectLabel}`}
+          >
+            {projectLabel}
+          </span>
           {entity && (
             <IdChip
               id={entity.id}
@@ -654,6 +652,17 @@ export function ChatHeader({
               className="hc-entity-id"
               testId="chat-header-entity-id"
             />
+          )}
+          {worktree && (
+            <span
+              className="hc-worktree-slug"
+              data-testid="local-chat-worktree-context"
+              role="note"
+              aria-label={`Worktree: ${worktree.slug}`}
+              title={`Worktree: ${worktree.path}`}
+            >
+              {worktree.slug}
+            </span>
           )}
           {linkedPr && (
             <ChatHeaderPrChip

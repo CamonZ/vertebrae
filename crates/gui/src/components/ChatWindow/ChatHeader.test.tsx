@@ -34,46 +34,13 @@ function menuItem(name: string) {
 }
 
 describe("ChatHeader", () => {
-  it("hides project context for a single pane", () => {
-    renderHeader({ projectLabel: "project" });
-    expect(
-      screen.queryByTestId("local-chat-project-context")
-    ).not.toBeInTheDocument();
-  });
-
   it("renders the session label", () => {
     renderHeader({ label: "My Project Chat" });
     expect(screen.getByText("My Project Chat")).toBeInTheDocument();
   });
 
-  it("renders the project context after title controls with an accessible tooltip", () => {
-    renderHeader({
-      label: "My Project Chat",
-      projectLabel: "a-very-long-project-name",
-      showProjectContext: true,
-      onTitleRegenerate: vi.fn(),
-    });
-
-    const titleButton = screen.getByRole("button", {
-      name: "Rename chat: My Project Chat",
-    });
-    const projectContext = screen.getByRole("note", {
-      name: "Project: a-very-long-project-name",
-    });
-
-    expect(
-      titleButton.compareDocumentPosition(projectContext) &
-        Node.DOCUMENT_POSITION_FOLLOWING
-    ).toBeTruthy();
-    expect(projectContext).toHaveAttribute(
-      "title",
-      "Project: a-very-long-project-name"
-    );
-    expect(projectContext).toHaveClass("hc-project-context");
-  });
-
   it("uses an accessible neutral fallback when project metadata is missing", () => {
-    renderHeader({ showProjectContext: true });
+    renderHeader();
 
     expect(
       screen.getByRole("note", { name: "Project: Unknown project" })

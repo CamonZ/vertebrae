@@ -611,7 +611,8 @@
 .hc-panel .hc-title-regenerate {
   flex-shrink: 0;
 }
-.hc-panel .hc-project-context {
+.hc-panel .hc-project-badge,
+.hc-panel .hc-worktree-slug {
   flex: 0 1 auto;
   min-width: 0;
   max-width: min(14rem, 32%);
@@ -627,8 +628,16 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.hc-panel .hc-project-badge {
+  flex-shrink: 0;
+  background: var(--bg-2);
+  color: var(--fg-mute);
+}
+.hc-panel .hc-worktree-slug {
+  min-width: 6ch;
+}
 @media (max-width: 520px) {
-  .hc-panel .hc-project-context {
+  .hc-panel .hc-worktree-slug {
     flex-basis: 27%;
   }
 }
