@@ -24,24 +24,12 @@ function ruleFor(stylesheet, selector) {
   return match[1];
 }
 
-test("dark selection uses the accent text-selection tint with readable text", () => {
-  const darkSelection = ruleFor(base, "::selection");
+test("text selection uses one accent tint with readable text in both themes", () => {
+  const selection = ruleFor(base, "::selection");
 
-  assert.match(
-    darkSelection,
-    /background-color:\s*var\(--color-text-selection\);/
-  );
-  assert.match(darkSelection, /color:\s*var\(--color-fg\);/);
-});
-
-test("light selection uses the accent text-selection tint with readable foreground text", () => {
-  const lightSelection = ruleFor(base, "html.light ::selection");
-
-  assert.match(
-    lightSelection,
-    /background-color:\s*var\(--color-text-selection\);/
-  );
-  assert.match(lightSelection, /color:\s*var\(--color-fg\);/);
+  assert.match(selection, /background-color:\s*var\(--color-text-selection\);/);
+  assert.match(selection, /color:\s*var\(--color-fg\);/);
+  assert.doesNotMatch(base, /\.light\s+::selection/);
 });
 
 test("side panels sit on the opaque content surface without frosting", () => {

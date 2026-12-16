@@ -20,22 +20,51 @@ const messages = thread.querySelector(".selection-mini-messages");
 const bounds = messages.getBoundingClientRect();
 const messageAreaRight = bounds.left + messages.clientWidth;
 
-const rgb = (color) => {
-  const components = color.match(/[\d.]+/g);
-  const channels = components.slice(0, 3);
+const components = (color) => {
+  const body = color.slice(color.indexOf("(") + 1, color.lastIndexOf(")"));
+  const opaque = body.split("/")[0].replaceAll(",", " ").trim();
+  const tokens = opaque.split(/\s+/).filter((token) => token !== "srgb");
 
-  return channels.map(Number);
+  return tokens.slice(0, 3).map((token) => Number.parseFloat(token) || 0);
+};
+
+const decodeSrgb = (value) =>
+  value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+
+const oklabToLinearSrgb = ([lightness, a, b]) => {
+  const l = (lightness + 0.3963377774 * a + 0.2158037573 * b) ** 3;
+  const m = (lightness - 0.1055613458 * a - 0.0638541728 * b) ** 3;
+  const s = (lightness - 0.0894841775 * a - 1.291485548 * b) ** 3;
+
+  return [
+    4.0767416621 * l - 3.3077115913 * m + 0.2309699292 * s,
+    -1.2684380046 * l + 2.6097574011 * m - 0.3413193965 * s,
+    -0.0041960863 * l - 0.7034186147 * m + 1.707614701 * s,
+  ].map((value) => Math.min(1, Math.max(0, value)));
+};
+
+const linearSrgb = (color) => {
+  const values = components(color);
+
+  if (color.startsWith("oklch")) {
+    const [lightness, chroma, hue] = values;
+    const radians = (hue * Math.PI) / 180;
+
+    return oklabToLinearSrgb([
+      lightness,
+      chroma * Math.cos(radians),
+      chroma * Math.sin(radians),
+    ]);
+  }
+
+  if (color.startsWith("oklab")) return oklabToLinearSrgb(values);
+  if (color.startsWith("color(")) return values.map(decodeSrgb);
+
+  return values.map((value) => decodeSrgb(value / 255));
 };
 
 const luminance = (color) => {
-  const channels = rgb(color);
-  const linearChannels = channels.map((value) => {
-    const normalized = value / 255;
-
-    return normalized <= 0.04045
-      ? normalized / 12.92
-      : ((normalized + 0.055) / 1.055) ** 2.4;
-  });
+  const linearChannels = linearSrgb(color);
 
   return linearChannels.reduce(
     (sum, value, index) => sum + value * [0.2126, 0.7152, 0.0722][index],

@@ -427,8 +427,8 @@
 /* Keep the composer surface neutral; the central focus halo (data-focus-halo
    "within") identifies the active input without tinting the conversation. */
 .chat-input-shell {
-  /* Composer card: bg-2 on the pane, borderless at rest (Hearth surfaces). */
-  background-color: var(--color-bg-2);
+  /* Composer card: raised on the pane, borderless at rest (Hearth surfaces). */
+  background-color: var(--surface-raised);
   border-color: transparent;
   transition:
     border-color var(--t-fast, 120ms) var(--ease, ease),
@@ -1086,7 +1086,7 @@
   display: none;
 }
 .hc-panel .hc-mini-history-group-title[data-selected] {
-  background: var(--bg-4);
+  background: var(--color-selection-raised);
   color: var(--fg);
 }
 .hc-panel .hc-mini-history-head {
@@ -1283,7 +1283,7 @@
 }
 .hc-panel .hc-mini-history-new:hover,
 .hc-panel .hc-mini-history-new:focus-visible {
-  background: var(--bg-4);
+  background: var(--color-selection-raised);
   color: var(--fg);
 }
 .hc-panel .hc-mini-history-new:disabled {
@@ -1300,7 +1300,7 @@
   cursor: pointer;
 }
 .hc-panel .hc-mini-history-group-title:has(.hc-mini-history-toggle):hover {
-  background: var(--bg-4);
+  background: var(--color-selection-raised);
   color: var(--fg);
 }
 .hc-panel .hc-mini-history-toggle:focus-visible {

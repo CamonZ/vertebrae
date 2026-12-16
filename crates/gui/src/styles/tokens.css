@@ -43,6 +43,7 @@
 
   /* Persistent selection uses a raised neutral surface and an accent indicator. */
   --color-selection: var(--color-bg-3);
+  --color-selection-raised: var(--color-bg-4);
   /* Text selection is an accent tint: the neutral row-selection surface is
      nearly invisible behind text on the charcoal/cream panels. */
   --color-text-selection: oklch(0.78 0.11 345 / 0.3);
@@ -53,7 +54,7 @@
   --color-fg: #f4f1ec;
   --color-fg-soft: #cccac6;
   --color-fg-mute: #b3b1ad;
-  --color-fg-faint: #a3a19d;
+  --color-fg-faint: #a8a6a2;
   --color-fg-ghost: #2a2a2a;
 
   /* Lines — neutral steps shared with the surface ramp. */
@@ -428,27 +429,32 @@
      LIGHT THEME — applied to <html> via the .light class (see hooks/useTheme.ts)
      ============================================================================= */
   .light {
-    --color-bg: #fbf8f1; /* warm cream paper */
-    --surface-chrome: #ebe4d2;
+    --color-bg: oklch(0.966 0.009 85);
+    --color-bg-1: oklch(0.935 0.011 85);
+    --color-bg-2: oklch(0.9 0.012 85);
+    --color-bg-3: oklch(0.865 0.013 85);
+    --color-bg-4: oklch(0.8 0.015 85);
+    --color-bg-hover: rgba(40, 32, 20, 0.05);
+    --color-bg-hover-raised: color-mix(in oklch, var(--color-fg) 8%, transparent);
+
+    --surface-chrome: var(--color-bg-1);
     --surface-content: var(--color-bg);
-    --color-bg-1: #f2ede0;
-    --color-bg-2: #e9e3d3;
-    --color-bg-3: #dcd4c1;
-    --color-bg-4: #cac0a8;
-    --color-selection: #e9e3d3;
+    --surface-raised: oklch(0.998 0.003 85);
+    --color-selection: var(--color-bg-2);
+    --color-selection-raised: var(--color-bg-2);
     --color-text-selection: oklch(0.48 0.11 345 / 0.2);
 
-    --color-fg: #1a1a20;
-    --color-fg-soft: #3a3a44;
+    --color-fg: oklch(0.22 0.012 75);
+    --color-fg-soft: oklch(0.34 0.012 75);
+    --color-fg-mute: oklch(0.425 0.012 75);
+    --color-fg-faint: oklch(0.47 0.012 75);
+    --color-fg-ghost: oklch(0.77 0.015 80);
     /* Light reviewer avatars, so --color-fg initials keep AA contrast. */
     --color-avatar: oklch(0.84 0.06 0);
-    --color-fg-mute: #54534b;
-    --color-fg-faint: #626159;
-    --color-fg-ghost: #b6b5aa;
 
-    --color-line: #dcd4c1;
-    --color-line-soft: #e9e3d3;
-    --color-line-strong: #b9b09c;
+    --color-line: var(--color-bg-3);
+    --color-line-soft: var(--color-bg-2);
+    --color-line-strong: var(--color-bg-4);
 
     /* Mulberry gives controls emphasis without tinting the paper surfaces. */
     --color-accent: oklch(0.48 0.11 345);
@@ -457,14 +463,14 @@
     --color-accent-wash: oklch(0.945 0.024 345);
     --color-accent-glow: oklch(0.48 0.11 345 / 0.08);
     --color-primary-pressed: oklch(0.35 0.099 345);
-    --color-on-primary: #faf6ec;
-    --color-disabled-bg: #e9e3d3;
-    --color-disabled-fg: #66665e;
-    --color-disabled-border: #b9b09c;
-    --color-user-message-bg: #e9e3d3;
-    --color-user-message-fg: #1a1a20;
-    --color-user-message-border: #e9e3d3;
-    --color-user-message-label: #66665e;
+    --color-on-primary: oklch(0.985 0.006 85);
+    --color-disabled-bg: var(--color-bg-2);
+    --color-disabled-fg: oklch(0.52 0.012 75);
+    --color-disabled-border: var(--color-bg-4);
+    --color-user-message-bg: var(--color-bg-2);
+    --color-user-message-fg: var(--color-fg);
+    --color-user-message-border: var(--color-bg-2);
+    --color-user-message-label: var(--color-fg-faint);
 
     --color-ok: oklch(0.5 0.15 145);
     --color-ok-wash: oklch(0.92 0.05 145);
@@ -519,11 +525,6 @@
       0 20px 48px -8px color-mix(in oklch, var(--shadow-ink) 18%, transparent),
       0 0 0 1px color-mix(in oklch, var(--shadow-ink) 9%, transparent);
 
-    /* Hover wash needs a darker ink-on-paper feel */
-    --color-bg-hover: rgba(26, 26, 32, 0.04);
-    --color-bg-hover-raised: color-mix(in oklch, var(--color-fg) 9%, transparent);
-
-    --surface-raised: #fffdf8;
     --edge-lit: rgba(255, 255, 255, 0.82);
     --drop-1: drop-shadow(
       0 1px 2px color-mix(in oklch, var(--shadow-ink) 22%, transparent)
@@ -540,6 +541,16 @@
       --color-bg-4: #2a2a2a;
       --color-bg-hover: rgba(244, 241, 236, 0.04);
       --color-bg-hover-raised: color-mix(in oklch, var(--color-fg) 8%, transparent);
+    }
+
+    :root.light {
+      --color-bg: oklch(0.978 0.008 85);
+      --color-bg-1: oklch(0.954 0.01 85);
+      --color-bg-2: oklch(0.928 0.011 85);
+      --color-bg-3: oklch(0.89 0.012 85);
+      --color-bg-4: oklch(0.83 0.014 85);
+      --color-bg-hover: rgba(40, 32, 20, 0.035);
+      --color-bg-hover-raised: color-mix(in oklch, var(--color-fg) 6%, transparent);
     }
   }
 

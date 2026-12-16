@@ -728,7 +728,7 @@ select.ctl.ctl-field {
 }
 .ovf-item:hover:not(:disabled),
 .ovf-item:focus-visible {
-  background: var(--bg-4);
+  background: var(--color-selection-raised);
   color: var(--fg);
 }
 .ovf-item:disabled {
@@ -810,7 +810,7 @@ select.ctl.ctl-field {
   list-style: none;
   outline: none;
   z-index: 80;
-  background-color: var(--bg-2);
+  background-color: var(--surface-raised);
   box-shadow:
     0 1px 0 color-mix(in oklch, var(--fg) 6%, transparent) inset,
     0 12px 32px -8px var(--hearth-black-55);
@@ -829,7 +829,7 @@ select.ctl.ctl-field {
   bottom: calc(100% + var(--s-1));
 }
 .dd-item[data-active] {
-  background: var(--bg-4);
+  background: var(--color-selection-raised);
   color: var(--fg);
 }
 .dd-item[aria-selected="true"] {

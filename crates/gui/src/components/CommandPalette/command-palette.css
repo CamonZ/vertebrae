@@ -17,7 +17,7 @@
   overflow: hidden;
   border: 1px solid color-mix(in oklch, var(--fg) 10%, transparent);
   border-radius: var(--radius-xl);
-  background: var(--bg-2);
+  background: var(--surface-raised);
   box-shadow: 0 16px 48px var(--hearth-black-35);
   color: var(--fg);
   font-family: var(--sans);
@@ -66,7 +66,7 @@
   color: var(--fg);
 }
 .cmdk-scope[aria-selected="true"] {
-  background: var(--bg-4);
+  background: var(--color-selection-raised);
   color: var(--fg);
 }
 .cmdk-list {
@@ -92,7 +92,7 @@
   cursor: pointer;
 }
 .cmdk-item[aria-selected="true"] {
-  background: var(--bg-4);
+  background: var(--color-selection-raised);
   color: var(--fg);
 }
 .cmdk-label {

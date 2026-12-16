@@ -11,7 +11,7 @@ colors:
   fg: "#f4f1ec"
   fg-soft: "#cccac6"
   fg-mute: "#b3b1ad"
-  fg-faint: "#a3a19d"
+  fg-faint: "#a8a6a2"
   line: "#2f2f2f"
   line-strong: "#3c3c3c"
   accent: "#dda7c7"
@@ -72,16 +72,19 @@ animated edge for a transition currently flowing.
 | `--color-fg` | `#f4f1ec` | Body, headings |
 | `--color-fg-soft` | `#cccac6` | Secondary copy, controls at rest |
 | `--color-fg-mute` | `#b3b1ad` | Labels, timestamps, icons at rest |
-| `--color-fg-faint` | `#a3a19d` | Hints, help text, completed-activity dots |
+| `--color-fg-faint` | `#a8a6a2` | Hints, help text, completed-activity dots |
 | `--color-fg-ghost` | `#2a2a2a` | Decorative separators and arrows only, never words |
-
-Every text token (`fg` through `fg-faint`) keeps WCAG AA 4.5:1 on chrome,
-content, raised, selection and both hover washes, in both themes and on both
-display ramps; `scripts/display-ramp.test.mjs` checks every pairing and that
-the tiers stay ordered. Text tokens do not change between display ramps. In
-light, `fg-mute` is `#54534b` and `fg-faint` `#626159`.
 | `--color-accent` | `#dda7c7` | Primary action, selection indicator, focus |
 | `--color-accent-wash` | `#2d2029` | Selected nav item, accent badges |
+
+Every text token (`fg` through `fg-faint`) keeps WCAG AA 4.5:1 on chrome,
+content, raised, selection, raised selection, the band and both hover washes,
+in both themes and on both display ramps; `scripts/display-ramp.test.mjs`
+checks every pairing and that the tiers stay ordered. Accent, status and
+step `-fg` text keeps 4.5:1 on content and raised for every accent, on both
+ramps and with the P3 chroma lift, and `--color-on-primary` keeps 4.5:1 on the
+primary action at rest and on hover. Text tokens do not change between display
+ramps.
 
 Surface values are the Standard display ramp (see below).
 
@@ -96,25 +99,57 @@ from the screen the window is on, with `@media (dynamic-range: high)` in
 | Standard | Screens without HDR headroom (the base values) | 0.150 · 0.205 · 0.255 · 0.305 · 0.355 | 6% / 10% fg |
 | HDR | Screens matching `(dynamic-range: high)` | `#0a0a0a` · `#111111` · `#161616` · `#1f1f1f` · `#2a2a2a` | 4% / 8% fg |
 
-Standard keeps every adjacent tier (chrome → content → raised → selection,
-row and raised hovers, content → `--color-line`) at least 0.05 OKLCH L apart so
-the sheet, cards and selected rows read on an SDR monitor;
-`scripts/display-ramp.test.mjs` enforces that floor. HDR keeps the finer steps
-that read on an XDR panel. The variant switches live when the window moves to
+| Variant | When | Light ramp `bg` → `bg-4` (OKLCH L) | Row hover / raised hover |
+| --- | --- | --- | --- |
+| Standard | The base values | 0.966 · 0.935 · 0.900 · 0.865 · 0.800 | 5% ink / 8% fg |
+| HDR | Screens matching `(dynamic-range: high)` | 0.978 · 0.954 · 0.928 · 0.890 · 0.830 | 3.5% ink / 6% fg |
+
+Every adjacent tier (chrome → content → raised → selection, raised → raised
+selection, row and raised hovers, content → `--color-line`, and in light
+content → band and content → selection) keeps a minimum OKLCH L step so the
+sheet, cards, bands and selected rows read; `scripts/display-ramp.test.mjs`
+enforces it. The minimums are dark Standard 0.05, light Standard 0.03 and
+light HDR 0.02. Light steps are smaller because the eye resolves lightness
+differences near paper white more finely than near black; the HDR light ramp
+narrows every step without inverting any. Dark HDR keeps its finer steps
+unchecked, because they are tuned for an XDR panel. The variant switches live when the window moves to
 a screen with a different dynamic range. A variant overrides only `bg`…`bg-4` and
 the two hover washes; selection, lines, disabled and user-message fills derive
 from the ramp, and accents, status hues and the `color-gamut: p3` chroma lift
-are shared by both. The light theme uses one ramp for both variants until its
-redesign adds its own.
+are shared by both.
 
 `dynamic-range: high` means the screen has EDR headroom: macOS reports
 external monitors running in HDR mode as high, so they get the HDR ramp.
 
 ### Light theme
 
-`.light` on `<html>` swaps to warm cream paper (`--color-bg #faf6ec`,
-`--color-fg #1a1a20`, `--color-line #dcd4c1`) and a mulberry accent
-(`#854568`). Status colors are re-tuned per theme for contrast.
+`.light` on `<html>` swaps to warm paper: a low-chroma neutral ramp at hue 85
+with warm-brown ink, a near-white raised surface for floats, and a mulberry
+accent. Values are the Standard ramp; HDR overrides only the ramp and hovers
+(see Display variants).
+
+| Token | Standard | HDR | Role |
+| --- | --- | --- | --- |
+| `--color-bg` | `oklch(0.966 0.009 85)` `#f6f3ed` | `oklch(0.978 0.008 85)` `#faf7f2` | Content sheet (paper) |
+| `--color-bg-1` | `oklch(0.935 0.011 85)` `#ede9e1` | `oklch(0.954 0.01 85)` `#f3efe8` | Chrome, bands (review bar, checks drawer, file panels) |
+| `--color-bg-2` | `oklch(0.9 0.012 85)` `#e2ded5` | `oklch(0.928 0.011 85)` `#eae7df` | Selection, raised selection, user message, disabled fill, `line-soft` |
+| `--color-bg-3` | `oklch(0.865 0.013 85)` `#d6d2c9` | `oklch(0.89 0.012 85)` `#dedad2` | `--color-line` |
+| `--color-bg-4` | `oklch(0.8 0.015 85)` `#c2bdb3` | `oklch(0.83 0.014 85)` `#cbc7bd` | `line-strong`, disabled border |
+| `--color-bg-hover` | `rgba(40, 32, 20, 0.05)` | `rgba(40, 32, 20, 0.035)` | Row hover |
+| `--color-bg-hover-raised` | 8% fg | 6% fg | Raised-control hover |
+| `--surface-raised` | `oklch(0.998 0.003 85)` `#fffefc` | same | Menus, popovers, palette, composer, comment cards |
+| `--color-fg` | `oklch(0.22 0.012 75)` `#1e1a14` | same | Body, headings |
+| `--color-fg-soft` | `oklch(0.34 0.012 75)` `#3c3731` | same | Secondary copy |
+| `--color-fg-mute` | `oklch(0.425 0.012 75)` `#524e47` | same | Labels, timestamps |
+| `--color-fg-faint` | `oklch(0.47 0.012 75)` `#5f5a54` | same | Hints, help text |
+| `--color-fg-ghost` | `oklch(0.77 0.015 80)` `#b9b3aa` | same | Decorative only, never words |
+| `--color-accent` | `oklch(0.48 0.11 345)` | same | Mulberry; per-accent values in `tokens.css` |
+| `--color-on-primary` | `oklch(0.985 0.006 85)` | same | Text on the primary action |
+| `--color-ok` / `warn` / `err` / `info` | `oklch(0.5 0.15 145)` / `oklch(0.55 0.119 70)` / `oklch(0.5 0.18 25)` / `oklch(0.48 0.087 220)` | same | Status; `-fg` variants for text |
+
+Floats use `--shadow-1..3` in a warm brown `--shadow-ink` with a white
+`--edge-lit` top edge. Status and step colours are re-tuned per theme for
+contrast, and the P3 block lifts their chroma.
 
 ### Status and step kinds
 
@@ -202,9 +237,9 @@ components never branch on the display variant:
 
 | Tier | Use | Dark | Light |
 | --- | --- | --- | --- |
-| `--surface-chrome` | Title bar, icon rail and sidebar | `bg` | warm sand |
+| `--surface-chrome` | Title bar, icon rail and sidebar | `bg` | `bg-1` |
 | `--surface-content` | The content sheet and every pane inside it (lists, detail, chat, Atlas) | `bg-1` | `bg` (paper) |
-| `--surface-raised` | Cards, selected nav items, menus, popovers and the composer | `bg-2` | paper white |
+| `--surface-raised` | Cards, selected nav items, menus, popovers and the composer | `bg-2` | near-white `oklch(0.998 0.003 85)` |
 
 The content sheet is lifted above the chrome by tone and a 1px `--line` edge.
 Panes inside it share `--surface-content` and are split by 1px lines, never by
@@ -222,6 +257,8 @@ only.
   plus `box-shadow: inset 3px 0 0 var(--color-accent)` on the leading edge.
   Keep the hover state identical to the selected state so selection does not
   flicker under the pointer.
+- An active item inside a raised surface (menu, palette, composer history)
+  uses `--color-selection-raised`: `bg-4` in dark, `bg-2` in light.
 
 ### Focus
 

@@ -139,11 +139,6 @@
     color: var(--color-fg);
   }
 
-  html.light ::selection {
-    background-color: var(--color-text-selection);
-    color: var(--color-fg);
-  }
-
   /* Scrollbar styling — thin, subtle */
   ::-webkit-scrollbar {
     width: 8px;
@@ -161,14 +156,6 @@
 
   ::-webkit-scrollbar-thumb:hover {
     background: var(--color-fg-mute);
-  }
-
-  .light ::-webkit-scrollbar-thumb {
-    background: var(--color-line);
-  }
-
-  .light ::-webkit-scrollbar-thumb:hover {
-    background: var(--color-fg-soft);
   }
 
   /* =============================================================================
