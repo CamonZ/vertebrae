@@ -36,7 +36,8 @@ interface UseLocalChatHistoryResult {
   /** Persist a freshly-resolved project path + scope generation. */
   commitCurrentProjectPath: (projectPath: string | null) => void;
   allLocalSessionGroups: LocalChatSessionGroup[];
-  projectsReady: boolean;
+  /** Chats of the project selected in the top project switcher. */
+  currentProject: LocalChatSessionGroup | undefined;
   localSessionGroups: LocalChatSessionGroup[];
   sessionQuery: string;
   setSessionQuery: (query: string) => void;
@@ -148,6 +149,16 @@ export function useLocalChatHistory(visible = true): UseLocalChatHistoryResult {
       ),
     [summaries, savedProjects, currentProjectPath]
   );
+
+  const currentProject = useMemo(
+    () =>
+      allLocalSessionGroups.find((group) => group.isCurrentProject) ??
+      (projectsLoadFailed
+        ? allLocalSessionGroups.find((group) => group.isFallback)
+        : undefined),
+    [allLocalSessionGroups, projectsLoadFailed]
+  );
+
   const localSessionGroups = useMemo(
     () =>
       filterLocalChatSessionGroups(allLocalSessionGroups, sessionQuery).filter(
@@ -164,9 +175,7 @@ export function useLocalChatHistory(visible = true): UseLocalChatHistoryResult {
     loadCurrentProjectPath,
     commitCurrentProjectPath,
     allLocalSessionGroups,
-    projectsReady:
-      projectGroupingState.generation === projectScopeGeneration &&
-      projectGroupingState.projectsStatus !== "idle",
+    currentProject,
     localSessionGroups,
     sessionQuery,
     setSessionQuery,

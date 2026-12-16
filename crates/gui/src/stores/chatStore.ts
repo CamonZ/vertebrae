@@ -43,8 +43,6 @@ import {
   moveEntryBefore,
   normalizeWorkspace,
   retargetEntry,
-  paneTarget,
-  showTarget,
   type ChatPane,
   type ChatWorkspaceLayout,
   type RunChatPane,
@@ -593,10 +591,8 @@ export type {
 export { isRunPane, paneSessionIds } from "./chatWorkspace";
 
 export interface OpenRunPaneOptions {
-  /** Open as a new chat after the active one instead of replacing it. */
-  beside?: boolean;
-  /** Entry to replace; defaults to the active chat. */
-  preferredPaneId?: string;
+  /** Entry to open the run after; defaults to the active chat. */
+  anchorPaneId?: string;
   /** Scroll the run pane to this thread once rendered. */
   scrollToThreadId?: string | null;
 }
@@ -660,8 +656,6 @@ interface ChatStoreActions {
     projectPath?: string | null,
     mainWorktree?: AssociationWorktree | null
   ) => string;
-  /** Open a known session as a new tab after the active one. */
-  openSessionInNewTab: (sessionId: string) => Promise<boolean>;
   /** Close an open chat; its session stays in history. */
   closePane: (paneId: string) => void;
   /** Move an open chat `offset` places in strip order. */
@@ -677,8 +671,7 @@ interface ChatStoreActions {
     options?: OpenRunPaneOptions
   ) => string;
   /**
-   * Keep `anchorPaneId` showing its run and show `sessionId` beside it,
-   * undoing a replacement of the anchor by a session focus.
+   * Show `sessionId` in a tab beside the run pane `anchor`.
    */
   showSessionBesideRunPane: (sessionId: string, anchor: RunChatPane) => void;
   /**
@@ -704,7 +697,7 @@ interface ChatStoreActions {
     sessionId: string,
     patch: Partial<GateSteeringState>
   ) => void;
-  /** Hydrate and focus a persisted local chat session */
+  /** Hydrate a local chat session and show it in its own tab */
   selectPersistedSession: (
     sessionId: string,
     preferredPaneId?: string
@@ -1284,36 +1277,28 @@ function withLayout(state: LayoutState, paneLayout: ChatWorkspaceLayout) {
 }
 
 /**
- * Show a session: activate its open chat, else replace the preferred entry
- * (default: the active tab), else open the first chat.
+ * Show a session in its own tab: activate its open chat, else open it as a
+ * new chat after `anchorPaneId` (default: the active chat). Showing a chat
+ * never replaces another tab.
  */
-function focusSessionInPaneLayout(
+function showSessionInTab(
   state: LayoutState,
   sessionId: string,
-  preferredPaneId?: string
+  anchorPaneId?: string
 ): LayoutPatch {
   const paneLayout = normalizePaneLayout(state.paneLayout, state.sessions);
   if (!isOpenLocalChatConversation(state.sessions[sessionId])) {
     return { activeSessionId: state.activeSessionId, paneLayout };
   }
-  return withLayout(
-    state,
-    showTarget(paneLayout, { sessionId }, generatePaneId(), preferredPaneId)
-  );
-}
 
-/** Show a session as a new chat after the active one (or activate it). */
-function addSessionPane(state: LayoutState, sessionId: string): LayoutPatch {
-  const paneLayout = normalizePaneLayout(state.paneLayout, state.sessions);
-  if (!isOpenLocalChatConversation(state.sessions[sessionId])) {
-    return { activeSessionId: state.activeSessionId, paneLayout };
-  }
   const existing = findEntry(paneLayout, { sessionId });
+  const pane = { id: generatePaneId(), sessionId };
+
   return withLayout(
     state,
     existing
       ? activateEntry(paneLayout, existing.id)
-      : insertEntryAfterActive(paneLayout, { id: generatePaneId(), sessionId })
+      : insertEntryAfterActive(paneLayout, pane, anchorPaneId)
   );
 }
 
@@ -1397,13 +1382,12 @@ function openRunPaneInLayout(
     state.sessions
   );
 
-  const into = options.beside
-    ? null
-    : (options.preferredPaneId ?? paneLayout.activeId);
-  const next =
-    into && paneLayout.order.some((pane) => pane.id === into)
-      ? retargetEntry(paneLayout, into, target)
-      : insertEntryAfterActive(paneLayout, { id: paneId, ...target });
+  const next = insertEntryAfterActive(
+    paneLayout,
+    { id: paneId, ...target },
+    options.anchorPaneId
+  );
+
   return { paneId: next.activeId ?? paneId, paneLayout: next };
 }
 
@@ -2054,7 +2038,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       const existing = findMatchingSession(get().sessions, projectPath);
       if (existing) {
         set((state) => ({
-          ...focusSessionInPaneLayout(state, existing),
+          ...showSessionInTab(state, existing),
           panelOpen: true,
           composerFocusRevision: state.composerFocusRevision + 1,
         }));
@@ -2074,7 +2058,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
           const nextSessions = { ...state.sessions, [hydrated.id]: hydrated };
           return {
             sessions: nextSessions,
-            ...focusSessionInPaneLayout(
+            ...showSessionInTab(
               {
                 ...state,
                 sessions: nextSessions,
@@ -2098,7 +2082,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [id]: session };
         return {
           sessions: nextSessions,
-          ...focusSessionInPaneLayout({ ...state, sessions: nextSessions }, id),
+          ...showSessionInTab({ ...state, sessions: nextSessions }, id),
           panelOpen: true,
           composerFocusRevision: state.composerFocusRevision + 1,
         };
@@ -2134,7 +2118,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       );
       if (existing) {
         set((state) => ({
-          ...focusSessionInPaneLayout(state, existing),
+          ...showSessionInTab(state, existing),
           panelOpen: true,
           composerFocusRevision: state.composerFocusRevision + 1,
         }));
@@ -2153,7 +2137,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
           const nextSessions = { ...state.sessions, [hydrated.id]: hydrated };
           return {
             sessions: nextSessions,
-            ...focusSessionInPaneLayout(
+            ...showSessionInTab(
               { ...state, sessions: nextSessions },
               hydrated.id
             ),
@@ -2170,7 +2154,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [session.id]: session };
         return {
           sessions: nextSessions,
-          ...focusSessionInPaneLayout(
+          ...showSessionInTab(
             { ...state, sessions: nextSessions },
             session.id
           ),
@@ -2190,7 +2174,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     },
 
     focusSession: (sessionId) => {
-      set((state) => focusSessionInPaneLayout(state, sessionId));
+      set((state) => showSessionInTab(state, sessionId));
     },
 
     focusPane: (paneId) => {
@@ -2256,36 +2240,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [session.id]: session };
         return {
           sessions: nextSessions,
-          ...addSessionPane({ ...state, sessions: nextSessions }, session.id),
+          ...showSessionInTab({ ...state, sessions: nextSessions }, session.id),
           panelOpen: true,
           composerFocusRevision: state.composerFocusRevision + 1,
         };
       });
       return session.id;
-    },
-
-    openSessionInNewTab: async (sessionId) => {
-      let session: ChatSession | undefined = get().sessions[sessionId];
-      if (!session) {
-        const persisted = loadPersistedLocalChatSession(sessionId);
-        if (!persisted || persisted.status !== "open") return false;
-        session = hydrateLocalSession(persisted);
-      }
-      if (session.discussion) return false;
-      const shown = session;
-      set((state) => {
-        const nextSessions = state.sessions[shown.id]
-          ? state.sessions
-          : { ...state.sessions, [shown.id]: shown };
-        return {
-          sessions: nextSessions,
-          ...addSessionPane({ ...state, sessions: nextSessions }, shown.id),
-          panelOpen: true,
-          composerFocusRevision: state.composerFocusRevision + 1,
-        };
-      });
-      void hydrateProviderMessagesInPlace(shown.id, shown);
-      return true;
     },
 
     closePane: (paneId) => {
@@ -2338,35 +2298,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
     },
 
     showSessionBesideRunPane: (sessionId, anchor) => {
-      set((state) => {
-        const paneLayout = normalizePaneLayout(
-          state.paneLayout,
-          state.sessions
-        );
-        if (!isOpenLocalChatConversation(state.sessions[sessionId])) {
-          return { paneLayout };
-        }
-        const anchorPane = paneLayout.order.find(
-          (pane) => pane.id === anchor.id
-        );
-        if (!anchorPane) return { paneLayout };
-        // A session focus may have replaced the run pane; restore it.
-        const restored =
-          !isRunPane(anchorPane) && anchorPane.sessionId === sessionId
-            ? retargetEntry(paneLayout, anchor.id, paneTarget(anchor))
-            : activateEntry(paneLayout, anchor.id);
-        const existing = findEntry(restored, { sessionId });
-        return withLayout(
-          state,
-          existing
-            ? activateEntry(restored, existing.id)
-            : insertEntryAfterActive(
-                restored,
-                { id: generatePaneId(), sessionId },
-                anchor.id
-              )
-        );
-      });
+      set((state) => showSessionInTab(state, sessionId, anchor.id));
     },
 
     selectPersistedSession: async (sessionId, preferredPaneId) => {
@@ -2379,7 +2311,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
           if (!current) return state;
           return {
             sessions: state.sessions,
-            ...focusSessionInPaneLayout(state, sessionId, preferredPaneId),
+            ...showSessionInTab(state, sessionId, preferredPaneId),
             panelOpen: true,
             composerFocusRevision: state.composerFocusRevision + 1,
           };
@@ -2401,7 +2333,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [hydrated.id]: hydrated };
         return {
           sessions: nextSessions,
-          ...focusSessionInPaneLayout(
+          ...showSessionInTab(
             {
               ...state,
               sessions: nextSessions,
@@ -2427,7 +2359,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         void updateSession(runtime.id, (session) => ({ ...session, gate }));
 
         set((state) => ({
-          ...addSessionPane(state, runtime.id),
+          ...showSessionInTab(state, runtime.id),
           panelOpen: true,
           composerFocusRevision: state.composerFocusRevision + 1,
         }));
@@ -2460,7 +2392,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
           const nextSessions = { ...state.sessions, [hydrated.id]: hydrated };
           return {
             sessions: nextSessions,
-            ...addSessionPane(
+            ...showSessionInTab(
               { ...state, sessions: nextSessions },
               hydrated.id
             ),
@@ -2485,7 +2417,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [session.id]: session };
         return {
           sessions: nextSessions,
-          ...addSessionPane({ ...state, sessions: nextSessions }, session.id),
+          ...showSessionInTab({ ...state, sessions: nextSessions }, session.id),
           panelOpen: true,
           composerFocusRevision: state.composerFocusRevision + 1,
         };
@@ -2906,7 +2838,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       hydrateProviderMessagesInPlace(runtimeSessionId, selected);
 
       set((state) => ({
-        ...focusSessionInPaneLayout(
+        ...showSessionInTab(
           state,
           runtimeSessionId,
           input.preferredPaneId
@@ -2928,7 +2860,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         );
         if (runtime) {
           set((state) => ({
-            ...focusSessionInPaneLayout(state, runtime.id),
+            ...showSessionInTab(state, runtime.id),
             panelOpen: true,
             composerFocusRevision: state.composerFocusRevision + 1,
           }));
@@ -2947,7 +2879,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
             const nextSessions = { ...state.sessions, [hydrated.id]: hydrated };
             return {
               sessions: nextSessions,
-              ...focusSessionInPaneLayout(
+              ...showSessionInTab(
                 { ...state, sessions: nextSessions },
                 hydrated.id
               ),
@@ -2966,7 +2898,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [session.id]: session };
         return {
           sessions: nextSessions,
-          ...focusSessionInPaneLayout(
+          ...showSessionInTab(
             {
               ...state,
               sessions: nextSessions,

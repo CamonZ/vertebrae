@@ -7,7 +7,6 @@ import {
   type CSSProperties,
   useCallback,
   useEffect,
-  useId,
   useMemo,
   useRef,
   useState,
@@ -50,12 +49,11 @@ interface LocalChatMiniPanelProps {
   activeProviderThreadId?: string | null;
   searchQuery: string;
   onSearchQueryChange: (query: string) => void;
-  selectedProjectId: string | null;
-  onSelectProject: (projectId: string) => void;
+  /** The top project switcher's project, whose chats this panel lists. */
+  project: LocalChatSessionGroup | undefined;
   revealSession?: { sessionId: string; revision: number } | null;
   deleteError: string | null;
   projectWarning: string | null;
-  sessionGroups: LocalChatSessionGroup[];
   excludedProviderThreadIds?: ReadonlySet<string>;
   nestedSessionIds?: ReadonlySet<string>;
   /** Shown rows linked to completed tasks. */
@@ -65,7 +63,7 @@ interface LocalChatMiniPanelProps {
   /** Whether completed chats and runs are shown. */
   showCompleted: boolean;
   onShowCompletedChange: (show: boolean) => void;
-  /** Selected project's chat history read. */
+  /** Current project's chat history read. */
   historyLoad?: HistoryLoadState;
   spawnOutlineBySessionId: Map<string, SpawnOutlineItem[]>;
   /** Runtime-only activity keyed by session; absent rows show their harness. */
@@ -73,13 +71,10 @@ interface LocalChatMiniPanelProps {
   /** Current user-selected waiting indicator style. */
   thinkingIndicatorStyle?: ThinkingIndicatorStyle;
   onSelect: (sessionId: string) => void | Promise<void>;
-  /** ⌘-click or ⌥↵: open the session as a new tab after the active one. */
-  onOpenInNewTab?: (sessionId: string) => void | Promise<void>;
   onSelectAgent?: (
     parentSessionId: string,
     agent: SpawnOutlineItem
   ) => void | Promise<void>;
-  onStartProjectChat?: (group: LocalChatSessionGroup) => void | Promise<void>;
   onDelete: (sessionId: string) => void | Promise<void>;
   /** Open a TaskRun row in the active pane; enables run rows. */
   onSelectRun?: (run: LocalChatRunRow) => void;
@@ -100,12 +95,10 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   activeProviderThreadId,
   searchQuery,
   onSearchQueryChange,
-  selectedProjectId,
-  onSelectProject,
+  project,
   revealSession,
   deleteError,
   projectWarning,
-  sessionGroups,
   excludedProviderThreadIds,
   nestedSessionIds,
   completedSessionIds,
@@ -117,25 +110,12 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   activityBySessionId,
   thinkingIndicatorStyle = "shimmer",
   onSelect,
-  onOpenInNewTab,
   onSelectAgent,
-  onStartProjectChat,
   onDelete,
   onSelectRun,
   onSelectRunStep,
 }: LocalChatMiniPanelProps) {
-  const [projectsExpanded, setProjectsExpanded] = useState(true);
-  const projectListId = useId();
-  const selectedProjectButtonRef = useRef<HTMLButtonElement>(null);
-
-  useEffect(() => {
-    selectedProjectButtonRef.current?.scrollIntoView?.({ block: "nearest" });
-  }, [selectedProjectId, projectsExpanded]);
-
   const searchInputRef = useRef<HTMLInputElement>(null);
-  const selectedProject = sessionGroups.find(
-    (group) => group.id === selectedProjectId
-  );
 
   // An explicit reveal opts back into completed history.
   const revealPreference = useRef(revealSession);
@@ -148,12 +128,12 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   const matchingGroups = useMemo(
     () =>
       filterLocalChatSessionGroups(
-        selectedProject ? [selectedProject] : [],
+        project ? [project] : [],
         searchQuery,
         excludedProviderThreadIds,
         nestedSessionIds
       ),
-    [selectedProject, searchQuery, excludedProviderThreadIds, nestedSessionIds]
+    [project, searchQuery, excludedProviderThreadIds, nestedSessionIds]
   );
 
   const sessionItems = useMemo(
@@ -163,8 +143,7 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   );
 
   const historyRuns = useHistoryRuns({
-    enabled: !!onSelectRun && !!(selectedProject?.isCurrentProject || selectedProject?.projectId),
-    backgroundProjectId: selectedProject?.isCurrentProject ? null : selectedProject?.projectId,
+    enabled: !!onSelectRun && !!project,
     showCompleted,
     searchQuery,
   });
@@ -194,8 +173,8 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   );
 
   const ticketKey = useCallback(
-    (id: string) => `${selectedProjectId}:${id}`,
-    [selectedProjectId]
+    (id: string) => `${project?.id ?? ""}:${id}`,
+    [project?.id]
   );
 
   const toggleTicket = useCallback(
@@ -218,9 +197,6 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
     activeSessionId
   );
   const hasSearchQuery = normalizeLocalChatSessionQuery(searchQuery) !== "";
-  const [startingProjectId, setStartingProjectId] = useState<string | null>(
-    null
-  );
 
   // A previous reveal must not reopen a group when the sidebar mounts again.
   const handledReveal = useRef(revealSession);
@@ -296,7 +272,7 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
   }, [activeRunId, ticketGroups, ticketKey]);
 
   // Group data can change while a shortcut waits for its row to mount.
-  // Once scrolled, subsequent history updates leave the viewport alone.
+  // Once focused, subsequent history updates leave the cursor alone.
   const scrolledReveal = useRef(revealSession);
   useEffect(() => {
     if (!revealSession || scrolledReveal.current === revealSession) return;
@@ -306,6 +282,7 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
       if (!button) return;
 
       scrolledReveal.current = revealSession;
+      button.focus();
       button.scrollIntoView?.({ block: "nearest", inline: "nearest" });
     });
 
@@ -351,7 +328,7 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
 
       if (
         target.closest(
-          "[data-mini-projects-toggle], [data-mini-delete], [data-mini-history-toggle], [data-mini-project-chat], [data-mini-project-select], .hc-mini-history-agent, .conversation-associations"
+          "[data-mini-delete], [data-mini-history-toggle], .hc-mini-history-agent, .conversation-associations"
         )
       ) {
         return;
@@ -425,18 +402,12 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
         keyboardSessionId ??
         sessionItems.find((session) => session.id === activeSessionId)?.id ??
         sessionItems[0].id;
-
-      if (event.key === "Enter" && event.altKey && onOpenInNewTab) {
-        void onOpenInNewTab(selectedSessionId);
-        return;
-      }
       onSelect(selectedSessionId);
     },
     [
       activeSessionId,
       focusHistorySession,
       keyboardSessionId,
-      onOpenInNewTab,
       onSelect,
       ticketGroups,
       hasSearchQuery,
@@ -457,114 +428,8 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
       onKeyDown={handleHistoryKeyDown}
     >
       <section
-        className="hc-mini-history-projects"
-        data-collapsed={!projectsExpanded || undefined}
-        aria-label="Chat projects"
-      >
-        <h2 className="hc-mini-history-head">
-          <button
-            type="button"
-            className="hc-mini-history-projects-toggle"
-            data-mini-projects-toggle
-            aria-label="Projects"
-            aria-expanded={projectsExpanded}
-            aria-controls={projectListId}
-            aria-describedby={
-              !projectsExpanded && selectedProject
-                ? `${projectListId}-selection`
-                : undefined
-            }
-            onClick={() => setProjectsExpanded((expanded) => !expanded)}
-          >
-            <span aria-hidden="true">{projectsExpanded ? "▾" : "▸"}</span>
-            <span>Projects</span>
-            {!projectsExpanded && selectedProject && (
-              <span
-                id={`${projectListId}-selection`}
-                className="hc-mini-history-project-label"
-                title={selectedProject.label}
-              >
-                {selectedProject.label}
-              </span>
-            )}
-          </button>
-        </h2>
-
-        <div
-          className="hc-mini-history-list"
-          id={projectListId}
-          hidden={!projectsExpanded}
-          data-testid="local-chat-project-scroll-region"
-        >
-          {sessionGroups.map((group) => {
-            const canStart =
-              !!onStartProjectChat && !!group.projectId && !!group.projectPath;
-
-            return (
-              <div
-                key={group.id}
-                className="hc-mini-history-group-title"
-                data-selected={group.id === selectedProjectId || undefined}
-              >
-                <button
-                  type="button"
-                  data-mini-project-select
-                  className="hc-mini-history-project-title hc-mini-history-toggle"
-                  aria-pressed={group.id === selectedProjectId}
-                  title={group.label}
-                  onClick={() => onSelectProject(group.id)}
-                  ref={
-                    group.id === selectedProjectId
-                      ? selectedProjectButtonRef
-                      : undefined
-                  }
-                >
-                  <span className="hc-mini-history-project-label">
-                    {group.label}
-                  </span>
-                </button>
-
-                <button
-                  type="button"
-                  className="hc-mini-history-new"
-                  data-mini-project-chat
-                  data-testid={`new-project-chat-${group.id}`}
-                  aria-label={`Start new chat in ${group.label}`}
-                  aria-busy={
-                    (!!startingProjectId &&
-                      startingProjectId === group.projectId) ||
-                    undefined
-                  }
-                  disabled={!canStart || startingProjectId !== null}
-                  title={
-                    canStart
-                      ? `Start a new chat in ${group.label}`
-                      : `Cannot start a chat in ${group.label}: project directory unavailable`
-                  }
-                  onClick={() => {
-                    if (!canStart || !onStartProjectChat) return;
-
-                    setStartingProjectId(group.projectId);
-
-                    void Promise.resolve()
-                      .then(() => onStartProjectChat(group))
-                      .catch(() => undefined)
-                      .finally(() => setStartingProjectId(null));
-                  }}
-                >
-                  <span aria-hidden="true">+</span>
-                </button>
-              </div>
-            );
-          })}
-        </div>
-      </section>
-
-      <section
         className="hc-mini-history-sessions"
-        aria-label={
-          selectedProject ? `${selectedProject.label} chats` : "Project chats"
-        }
+        aria-label={project ? `${project.label} chats` : "Project chats"}
       >
         <div className="hc-mini-history-head">
           <label className="sr-only" htmlFor="local-chat-session-search">
@@ -660,7 +525,7 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
             <div
               className="hc-mini-history-empty"
               data-testid={
-                hasSearchQuery && (selectedProject?.sessions.length ?? 0) > 0
+                hasSearchQuery && (project?.sessions.length ?? 0) > 0
                   ? "local-chat-history-no-results"
                   : "local-chat-history-empty"
               }
@@ -678,8 +543,7 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
                     Show completed
                   </button>
                 </>
-              ) : hasSearchQuery &&
-                (selectedProject?.sessions.length ?? 0) > 0 ? (
+              ) : hasSearchQuery && (project?.sessions.length ?? 0) > 0 ? (
                 `No local chats match “${searchQuery.trim()}”.`
               ) : (
                 "No local chats yet."
@@ -720,7 +584,7 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
                       count + child.sessions.length + (child.runs?.length ?? 0),
                     0
                   );
-                  const rowsId = `local-chat-ticket-${encodeURIComponent(selectedProjectId ?? "")}-${encodeURIComponent(group.id)}`;
+                  const rowsId = `local-chat-ticket-${encodeURIComponent(project?.id ?? "")}-${encodeURIComponent(group.id)}`;
 
                   return (
                     <section
@@ -825,15 +689,9 @@ export const LocalChatMiniPanel = memo(function LocalChatMiniPanel({
                               }
                             }}
                             onFocus={() => setKeyboardSessionId(session.id)}
-                            onClick={(event) => {
-                              if (event.metaKey && onOpenInNewTab) {
-                                void onOpenInNewTab(session.id);
-                                return;
-                              }
-                              void onSelect(session.id);
-                            }}
-                            title={`Open local chat ${title} (⌘-click: new tab)`}
-                            aria-label={`Load local chat ${title} into active pane`}
+                            onClick={() => void onSelect(session.id)}
+                            title={`Open local chat ${title}`}
+                            aria-label={`Open local chat ${title}`}
                             aria-current={isActive ? "true" : undefined}
                           >
                             <span className="label">{title}</span>
@@ -1089,8 +947,24 @@ function HarnessBadge({ harness }: { harness: LocalChatHarnessKind }) {
     >
       {harness === "acp" ? (
         <svg aria-hidden="true" viewBox="0 0 24 24" focusable="false">
-          <rect x="3" y="5" width="18" height="14" rx="3" fill="none" stroke="currentColor" strokeWidth="1.5" />
-          <path d="m7 9 3 3-3 3m6 0h4" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
+          <rect
+            x="3"
+            y="5"
+            width="18"
+            height="14"
+            rx="3"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+          />
+          <path
+            d="m7 9 3 3-3 3m6 0h4"
+            fill="none"
+            stroke="currentColor"
+            strokeWidth="1.5"
+            strokeLinecap="round"
+            strokeLinejoin="round"
+          />
         </svg>
       ) : (
         <svg

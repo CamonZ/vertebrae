@@ -53,15 +53,15 @@ describe("chatStore run panes", () => {
     ]);
   });
 
-  it("replaces the active local pane but keeps the last local session active", () => {
+  it("opens a run in a new tab after the active local pane and keeps the last local session active", () => {
     const sessionId = useChatStore.getState().openSession("Chat", "/repo");
     const paneId = layout().activeId;
 
     const runPaneId = useChatStore.getState().openRunPane(run);
 
-    expect(runPaneId).toBe(paneId);
-    expect(layout().order).toHaveLength(1);
-    expect(isRunPane(layout().order[0])).toBe(true);
+    expect(runPaneId).not.toBe(paneId);
+    expect(layout().order.map((pane) => pane.id)).toEqual([paneId, runPaneId]);
+    expect(layout().activeId).toBe(runPaneId);
     expect(useChatStore.getState().activeSessionId).toBe(sessionId);
   });
 
@@ -71,7 +71,7 @@ describe("chatStore run panes", () => {
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
     });
 
-    useChatStore.getState().openRunPane(run, { beside: true });
+    useChatStore.getState().openRunPane(run);
 
     expect(
       layout().order.map((pane) =>
@@ -83,7 +83,7 @@ describe("chatStore run panes", () => {
   it("focuses an already visible run pane and renews its scroll request", () => {
     const first = useChatStore.getState().openRunPane(run);
     useChatStore.getState().openSession("Chat", "/repo");
-    useChatStore.getState().openRunPane(run, { beside: true });
+    useChatStore.getState().openRunPane(run);
 
     const again = useChatStore
       .getState()
@@ -103,7 +103,7 @@ describe("chatStore run panes", () => {
     useChatStore.getState().openRunPane(run);
     useChatStore
       .getState()
-      .openRunPane({ ...run, focusThreadId: "sub-1" }, { beside: true });
+      .openRunPane({ ...run, focusThreadId: "sub-1" });
 
     expect(
       layout()
@@ -116,10 +116,10 @@ describe("chatStore run panes", () => {
     for (let i = 0; i < 20; i++)
       useChatStore
         .getState()
-        .openRunPane({ taskId: "t", runId: `r-${i}` }, { beside: true });
+        .openRunPane({ taskId: "t", runId: `r-${i}` });
     const before = layout().order;
 
-    useChatStore.getState().openRunPane(run, { beside: true });
+    useChatStore.getState().openRunPane(run);
 
     expect(layout().order).toHaveLength(21);
     expect(layout().order.filter((pane) => before.includes(pane))).toEqual(
@@ -132,7 +132,7 @@ describe("chatStore run panes", () => {
 
   it("keeps run panes when the last local session closes", () => {
     const sessionId = useChatStore.getState().openSession("Chat", "/repo");
-    useChatStore.getState().openRunPane(run, { beside: true });
+    useChatStore.getState().openRunPane(run);
 
     useChatStore.getState().closeSession(sessionId);
 
@@ -142,26 +142,35 @@ describe("chatStore run panes", () => {
     expect(isRunPane(state.paneLayout.order[0])).toBe(true);
   });
 
-  it("restores a run pane replaced by a session focus and shows the session beside it", () => {
-    useChatStore.getState().openRunPane(run);
-    const anchor = layout().order.find(isRunPane)!;
-    // Gate chats open through the session focus path, which replaces the
-    // active pane.
+  it("shows a session in a new tab after the run pane it opens beside", () => {
     const sessionId = useChatStore.getState().openSession("Gate", "/repo");
-    expect(isRunPane(layout().order[0])).toBe(false);
+    const anchorId = useChatStore.getState().openRunPane(run);
+    const otherId = useChatStore
+      .getState()
+      .openRunPane({ taskId: "task-2", runId: "run-2" });
+    const runPanes = layout().order.filter(isRunPane);
+    useChatStore.setState({
+      paneLayout: { ...layout(), order: runPanes, activeId: otherId },
+    });
+    const anchor = runPanes.find((pane) => pane.id === anchorId);
+    if (!anchor) throw new Error("expected the anchor run pane");
 
     useChatStore.getState().showSessionBesideRunPane(sessionId, anchor);
 
-    expect(layout().order).toEqual([
-      anchor,
-      expect.objectContaining({ sessionId }),
+    const shown = layout().order.find((pane) => !isRunPane(pane));
+    expect(layout().order.map((pane) => pane.id)).toEqual([
+      anchorId,
+      shown?.id,
+      otherId,
     ]);
+    expect(shown).toMatchObject({ sessionId });
+    expect(layout().activeId).toBe(shown?.id);
     expect(useChatStore.getState().activeSessionId).toBe(sessionId);
   });
 
   it("does not duplicate a session already beside the run pane", () => {
     const sessionId = useChatStore.getState().openSession("Gate", "/repo");
-    useChatStore.getState().openRunPane(run, { beside: true });
+    useChatStore.getState().openRunPane(run);
     const anchor = layout().order.find(isRunPane)!;
 
     useChatStore.getState().showSessionBesideRunPane(sessionId, anchor);
@@ -174,7 +183,7 @@ describe("chatStore run panes", () => {
     const sessionId = useChatStore.getState().openSession("Chat", "/repo");
     const runPaneId = useChatStore
       .getState()
-      .openRunPane(run, { beside: true });
+      .openRunPane(run);
     useChatStore.getState().focusPane(layout().order[0].id);
 
     useChatStore.getState().focusPane(runPaneId);

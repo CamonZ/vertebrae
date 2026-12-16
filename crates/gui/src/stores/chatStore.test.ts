@@ -2144,7 +2144,7 @@ describe("chatStore", () => {
       }
     );
 
-    it("creates and focuses a project-scoped session in the active pane", () => {
+    it("creates and focuses a project-scoped session beside another project's chat", () => {
       const existing = useChatStore
         .getState()
         .openSession("Existing", "/other/project");
@@ -2161,9 +2161,9 @@ describe("chatStore", () => {
         providerResumeId: null,
       });
       expect(useChatStore.getState().activeSessionId).toBe(opened);
-      expect(useChatStore.getState().paneLayout.order).toEqual([
-        expect.objectContaining({ sessionId: opened }),
-      ]);
+      expect(
+        useChatStore.getState().paneLayout.order.map((pane) => pane.sessionId)
+      ).toEqual([existing, opened]);
       expect(useChatStore.getState().sessions[existing]).toBeDefined();
     });
 
@@ -2228,7 +2228,7 @@ describe("chatStore", () => {
       expect(useChatStore.getState().sessions[persisted]).toBeUndefined();
     });
 
-    it("replaces only the active pane and reuses the new empty session on repeat clicks", () => {
+    it("keeps another project's active chat open and reuses the new empty session on repeat clicks", () => {
       const preserved = useChatStore
         .getState()
         .openSession("Preserved", "/preserved/project");
@@ -2254,6 +2254,7 @@ describe("chatStore", () => {
       const state = useChatStore.getState();
       expect(repeated).toBe(opened);
       expect(state.paneLayout.order.map((pane) => pane.sessionId)).toEqual([
+        preserved,
         opened,
         durableTarget,
       ]);
@@ -2352,12 +2353,13 @@ describe("chatStore", () => {
   });
 
   describe("pane layout", () => {
-    it("keeps single-pane behavior as the default", () => {
+    it("opens each session in its own tab and activates an open one on focus", () => {
       const first = useChatStore.getState().openSession("First");
       const second = useChatStore.getState().startFreshSession("Second");
 
       expect(useChatStore.getState().activeSessionId).toBe(second);
       expect(useChatStore.getState().paneLayout.order).toMatchObject([
+        { sessionId: first },
         { sessionId: second },
       ]);
 
@@ -2365,8 +2367,10 @@ describe("chatStore", () => {
 
       const state = useChatStore.getState();
       expect(state.activeSessionId).toBe(first);
-      expect(state.paneLayout.order).toHaveLength(1);
-      expect(state.paneLayout.order[0].sessionId).toBe(first);
+      expect(state.paneLayout.order).toMatchObject([
+        { sessionId: first },
+        { sessionId: second },
+      ]);
       expect(state.paneLayout.activeId).toBe(state.paneLayout.order[0].id);
     });
 
@@ -2827,7 +2831,7 @@ describe("chatStore", () => {
       expect(useChatStore.getState().sessions).toEqual({});
     });
 
-    it("activates the newest remaining local session when deleting the active one", async () => {
+    it("activates the newest remaining local session when deleting the only open chat", async () => {
       const older = useChatStore.getState().openSession("Older", "/repo");
       useChatStore.getState().addMessage(older, {
         kind: "user",
@@ -2843,10 +2847,16 @@ describe("chatStore", () => {
       const active = useChatStore
         .getState()
         .startFreshSession("Active", "/repo");
+      for (const pane of useChatStore.getState().paneLayout.order) {
+        if (pane.sessionId !== active) useChatStore.getState().closePane(pane.id);
+      }
 
       await useChatStore.getState().deleteLocalSession(active);
 
       expect(useChatStore.getState().activeSessionId).toBe(newer);
+      expect(useChatStore.getState().paneLayout.order).toMatchObject([
+        { sessionId: newer },
+      ]);
     });
 
     it("starts a fresh local chat even when a matching project session already exists", () => {

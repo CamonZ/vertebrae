@@ -1,7 +1,6 @@
 import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
 import { moveChatArea } from "./chatAreas";
 import { getProjectScopeGeneration } from "../../stores/projectSelection";
-import { commands } from "../../bindings";
 import {
   useCallback,
   useEffect,
@@ -40,10 +39,6 @@ import {
   SIDE_PANEL_INSET_PX,
   usePanelLayoutStore,
 } from "../../stores/panelLayoutStore";
-import {
-  selectedLocalChatProject,
-  type LocalChatSessionGroup,
-} from "../../utils/localChatSessionGroups";
 import { normalizeProjectPath } from "../../utils/localChatPersistence";
 import { ChatPaneList, type SideColumnControls } from "./ChatPaneList";
 import { ChatTabStrip } from "./ChatTabStrip";
@@ -97,9 +92,6 @@ export function ChatWindowManager({
   renderObserver?: (paneId: string, part: "transcript" | "composer") => void;
 }) {
   const activeSessionId = useChatStore((s) => s.activeSessionId);
-  const activeProjectPath = useChatStore((s) =>
-    s.activeSessionId ? s.sessions[s.activeSessionId]?.projectPath : null
-  );
   const activeProviderThreadId = useChatStore((s) =>
     s.activeSessionId
       ? (s.sessions[s.activeSessionId]?.providerResumeId ?? null)
@@ -119,11 +111,9 @@ export function ChatWindowManager({
   const deleteLocalSession = useChatStore((s) => s.deleteLocalSession);
   const startFreshSession = useChatStore((s) => s.startFreshSession);
   const bindPaneToSession = useChatStore((s) => s.bindPaneToSession);
-  const openProjectSession = useChatStore((s) => s.openProjectSession);
   const startFreshSessionInNewTab = useChatStore(
     (s) => s.startFreshSessionInNewTab
   );
-  const openSessionInNewTab = useChatStore((s) => s.openSessionInNewTab);
   const focusPane = useChatStore((s) => s.focusPane);
   const openRunPane = useChatStore((s) => s.openRunPane);
   const moveChatBefore = useChatStore((s) => s.moveChatBefore);
@@ -197,7 +187,7 @@ export function ChatWindowManager({
     loadCurrentProjectPath,
     commitCurrentProjectPath,
     allLocalSessionGroups,
-    projectsReady,
+    currentProject,
     sessionQuery,
     setSessionQuery,
     projectGroupingWarning,
@@ -219,62 +209,11 @@ export function ChatWindowManager({
     return labels;
   }, [allLocalSessionGroups, sessionList, projectLabelsByPath]);
 
-  const historyProjectGroups = allLocalSessionGroups;
-  // Browsing belongs to the manager's mounted lifetime, independent of pane routing.
-  const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
-    null
-  );
-  const [hasBrowsedProject, setHasBrowsedProject] = useState(false);
-  const selectHistoryProject = useCallback((projectId: string) => {
-    setHasBrowsedProject(true);
-    setSelectedProjectId(projectId);
-  }, []);
-  const selectedProject = selectedLocalChatProject(
-    historyProjectGroups,
-    selectedProjectId,
-    activeSessionId,
-    activeProjectPath
-  );
-
-  useEffect(() => {
-    if (
-      projectsReady &&
-      isMaximized &&
-      panelOpen &&
-      selectedProject &&
-      selectedProject.id !== selectedProjectId
-    ) {
-      setSelectedProjectId(selectedProject.id);
-    }
-  }, [
-    projectsReady,
-    isMaximized,
-    panelOpen,
-    selectedProject,
-    selectedProjectId,
-  ]);
-
   const [revealSession, setRevealSession] = useState<{
     sessionId: string;
     revision: number;
+    fromSessionId: string | null;
   } | null>(null);
-
-  const selectHistoryProjectByOffset = useCallback(
-    (offset: number) => {
-      if (!isMaximized || !historyProjectGroups.length) return false;
-
-      const index = historyProjectGroups.findIndex(
-        (group) => group.id === selectedProject?.id
-      );
-      const next =
-        (Math.max(0, index) + offset + historyProjectGroups.length) %
-        historyProjectGroups.length;
-      selectHistoryProject(historyProjectGroups[next].id);
-
-      return true;
-    },
-    [historyProjectGroups, isMaximized, selectedProject, selectHistoryProject]
-  );
 
   const workspaceOrder = useChatStore((s) => s.paneLayout.order);
   const tabs = useChatTabs(workspaceOrder, projectLabelBySessionId);
@@ -291,7 +230,7 @@ export function ChatWindowManager({
   } = useChatPaneManagement({ needingYou });
   const shownPaneId = shownPane?.id ?? null;
   const {
-    visibleHistoryGroups,
+    visibleHistoryProject,
     spawnOutlineBySessionId,
     childProviderThreadIds,
     nestedHistoryIds,
@@ -303,8 +242,7 @@ export function ChatWindowManager({
     historyLoad,
   } = useHistorySidebarModel({
     visible: panelOpen && isMaximized && historyVisible && !!shownPane,
-    selectedProject,
-    historyProjectGroups,
+    project: currentProject,
     sessionList,
     spawnOutlineToken,
     discoveredChildOutlines,
@@ -378,35 +316,6 @@ export function ChatWindowManager({
     return true;
   }, [loadFreshChatTarget, startFreshSessionInNewTab]);
 
-  const startProjectChat = useCallback(
-    async (group: LocalChatSessionGroup) => {
-      if (!group.projectId || !group.projectPath) {
-        setDeleteError(
-          `Cannot start a chat in ${group.label}: project directory unavailable`
-        );
-        return;
-      }
-      try {
-        const loaded = await loadFreshChatWorktree(group.projectPath);
-        if (!loaded) return;
-        openProjectSession(
-          "New Chat",
-          group.projectPath,
-          loaded.mainWorktree,
-          true
-        );
-        setDeleteError(null);
-      } catch (error) {
-        setDeleteError(
-          error instanceof Error
-            ? error.message
-            : `Could not start a chat in ${group.label}`
-        );
-      }
-    },
-    [openProjectSession]
-  );
-
   const toggleHistorySelector = useCallback(() => {
     setHistoryVisible(true);
 
@@ -451,7 +360,6 @@ export function ChatWindowManager({
 
       const selected = await selectPersistedSession(sessionId, preferredPaneId);
 
-
       return selected;
     },
     [selectPersistedSession]
@@ -477,15 +385,19 @@ export function ChatWindowManager({
   }, [historyVisible, isMaximized]);
 
   const selectHistorySessionByOffset = useCallback(
-    async (offset: number) => {
+    (offset: number) => {
       if (!isMaximized) return false;
 
       const sessionItems = matchingHistorySessions;
 
       if (sessionItems.length === 0) return false;
 
+      const cursor =
+        revealSession?.fromSessionId === activeSessionId
+          ? revealSession.sessionId
+          : activeSessionId;
       const currentIndex = sessionItems.findIndex(
-        (session) => session.id === activeSessionId
+        (session) => session.id === cursor
       );
       const nextIndex =
         currentIndex < 0
@@ -493,25 +405,17 @@ export function ChatWindowManager({
             ? sessionItems.length - 1
             : 0
           : (currentIndex + offset + sessionItems.length) % sessionItems.length;
-      const sessionId = sessionItems[nextIndex].id;
 
+      setHistoryVisible(true);
       setRevealSession((current) => ({
-        sessionId,
+        sessionId: sessionItems[nextIndex].id,
         revision: (current?.revision ?? 0) + 1,
+        fromSessionId: activeSessionId,
       }));
 
-      return selectHistorySessionForActivePane(
-        sessionId,
-        shownPaneId ?? undefined
-      );
+      return true;
     },
-    [
-      activeSessionId,
-      shownPaneId,
-      isMaximized,
-      selectHistorySessionForActivePane,
-      matchingHistorySessions,
-    ]
+    [activeSessionId, isMaximized, matchingHistorySessions, revealSession]
   );
 
   const selectAgentThreadForActivePane = useCallback(
@@ -587,8 +491,7 @@ export function ChatWindowManager({
           }
         );
         if (!closed) throw new Error("Provider session close failed");
-      })
-        .catch(reportCloseFailure);
+      }).catch(reportCloseFailure);
     },
     [
       deleteLocalSession,
@@ -599,49 +502,10 @@ export function ChatWindowManager({
     ]
   );
 
-  const startFreshActiveSessionForKeyboard = useCallback(async () => {
-    const paneId = shownPaneId;
-    if (!paneId) return false;
-
-    // Capture the browsed project and pane before validating its directory.
-    const project =
-      isMaximized && hasBrowsedProject && selectedProjectId
-        ? historyProjectGroups.find((group) => group.id === selectedProjectId)
-        : null;
-    if (!project) return startFreshActiveSession(paneId);
-
-    const unavailable = `Cannot start a chat in ${project.label}: project directory unavailable. Restore the directory or update the saved project path.`;
-    const generation = getProjectScopeGeneration();
-    try {
-      const projectPath = normalizeProjectPath(project.projectPath);
-      if (!projectPath) throw new Error(unavailable);
-      const roots = await commands.getLocalFileRoots(projectPath);
-      if (generation !== getProjectScopeGeneration()) return false;
-      if (roots.status !== "ok") throw new Error(unavailable);
-      const loaded = await loadFreshChatWorktree(projectPath, generation);
-      if (!loaded || !isOpenEntry(paneId)) return false;
-      const sessionId = openProjectSession(
-        "New Chat",
-        projectPath,
-        loaded.mainWorktree,
-        true
-      );
-      setDeleteError(null);
-      return bindPaneToSession(paneId, sessionId);
-    } catch {
-      if (isOpenEntry(paneId)) setDeleteError(unavailable);
-      return false;
-    }
-  }, [
-    shownPaneId,
-    isMaximized,
-    selectedProjectId,
-    hasBrowsedProject,
-    historyProjectGroups,
-    startFreshActiveSession,
-    openProjectSession,
-    bindPaneToSession,
-  ]);
+  const startFreshShownPaneSession = useCallback(
+    async () => (shownPaneId ? startFreshActiveSession(shownPaneId) : false),
+    [shownPaneId, startFreshActiveSession]
+  );
 
   const sideColumns = useRef(new Map<string, SideColumnControls>());
   const registerSideColumn = useCallback(
@@ -683,8 +547,7 @@ export function ChatWindowManager({
       return openFind ? openFind() : false;
     },
     selectHistorySessionByOffset,
-    selectHistoryProjectByOffset,
-    startFreshActiveSession: startFreshActiveSessionForKeyboard,
+    startFreshActiveSession: startFreshShownPaneSession,
     toggleHistorySelector,
     toggleHistoryVisibility,
     toggleSideColumn: () => shownSideColumn()?.toggle() ?? false,
@@ -835,10 +698,8 @@ export function ChatWindowManager({
               activeProviderThreadId={activeProviderThreadId}
               searchQuery={sessionQuery}
               onSearchQueryChange={setSessionQuery}
-              selectedProjectId={selectedProject?.id ?? null}
-              onSelectProject={selectHistoryProject}
+              project={visibleHistoryProject}
               revealSession={revealSession}
-              sessionGroups={visibleHistoryGroups}
               excludedProviderThreadIds={childProviderThreadIds}
               nestedSessionIds={nestedHistoryIds}
               completedSessionIds={completedHistoryIds}
@@ -852,10 +713,6 @@ export function ChatWindowManager({
               projectWarning={projectGroupingWarning}
               onSelect={(sessionId) => {
                 selectHistorySessionForActivePane(sessionId);
-              }}
-              onOpenInNewTab={(sessionId) => {
-                setDeleteError(null);
-                void openSessionInNewTab(sessionId);
               }}
               onSelectAgent={(sessionId, agent) => {
                 void selectAgentThreadForActivePane(sessionId, agent);
@@ -873,7 +730,6 @@ export function ChatWindowManager({
                   { scrollToThreadId: executionId }
                 );
               }}
-              onStartProjectChat={startProjectChat}
               deleteError={deleteError}
               onDelete={(sessionId) => void handleDeleteSession(sessionId)}
             />

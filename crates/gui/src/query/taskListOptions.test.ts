@@ -1,4 +1,3 @@
-import { useHistoryRuns } from "../hooks/useHistoryRuns";
 import { useTasks } from "../hooks/useTasks";
 import { beforeEach, expect, it, vi } from "vitest";
 import {
@@ -10,6 +9,7 @@ import {
 import { createMockTask } from "../test/test-utils";
 import { queryClient } from "./queryClient";
 import { act, renderHook, waitFor } from "@testing-library/react";
+import { useQuery } from "@tanstack/react-query";
 import { taskListOptions } from "./taskListOptions";
 import { useTaskChangeListener } from "../hooks/useTaskChangeListener";
 import { recoverAccountConnection } from "../hooks/useAccountReconnect";
@@ -59,22 +59,17 @@ beforeEach(() => {
   renderHook(() => useTaskChangeListener());
 });
 
-it("shares an unfiltered read between the task list and chat titles", async () => {
+it("shares an unfiltered read between the task list and a scoped task list", async () => {
   const read = vi
     .spyOn(commands, "listTasks")
     .mockResolvedValue({ status: "ok", data: [task("Shared title")] });
   const { result } = renderHook(() => ({
     list: useTasks().tasks,
-    titles: useHistoryRuns({
-      enabled: false,
-      backgroundProjectId: a.project_id,
-      showCompleted: false,
-      searchQuery: "",
-    }).tasksById,
+    scoped: useQuery(taskListOptions(a), queryClient).data,
   }));
   await waitFor(() => {
     expect(result.current.list[0]?.title).toBe("Shared title");
-    expect(result.current.titles.get("shared")?.title).toBe("Shared title");
+    expect(result.current.scoped?.[0]?.title).toBe("Shared title");
   });
   expect(read).toHaveBeenCalledExactlyOnceWith(null, a);
 });
@@ -106,21 +101,17 @@ it("applies a background rename and deletion racing initial reads only to the ow
   );
 });
 
-it("updates background chat titles from events and ignores older updates without rereading", async () => {
+it("updates another project's cached task list from events and ignores older updates without rereading", async () => {
   const newest = { ...task("current"), updated_at: "2026-01-02T00:00:00Z" };
   const read = vi.spyOn(commands, "listTasks").mockResolvedValue({
     status: "ok",
     data: [newest],
   });
   const { result } = renderHook(() =>
-    useHistoryRuns({
-      enabled: false,
-      backgroundProjectId: b.project_id,
-      showCompleted: false,
-      searchQuery: "",
-    })
+    useQuery(taskListOptions(b), queryClient)
   );
-  const title = () => result.current.tasksById.get("shared")?.title;
+  const title = () =>
+    result.current.data?.find((candidate) => candidate.id === "shared")?.title;
   await waitFor(() => expect(title()).toBe("current"));
   act(() => {
     listen.mock.calls[0][0]({

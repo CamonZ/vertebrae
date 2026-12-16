@@ -94,11 +94,9 @@ function renderPanel(
     activeSessionId: "",
     searchQuery: "",
     onSearchQueryChange: vi.fn(),
-    selectedProjectId: "current",
-    onSelectProject: vi.fn(),
+    project,
     deleteError: null,
     projectWarning: null,
-    sessionGroups: [project],
     spawnOutlineBySessionId: new Map(),
     onSelect: vi.fn(),
     onDelete: vi.fn(),
@@ -150,7 +148,7 @@ describe("LocalChatMiniPanel run rows", () => {
     );
 
     const open = screen.getByRole("button", {
-      name: "Load run Delivery run run-1234 into active pane",
+      name: "Open run Delivery run run-1234",
     });
     expect(open).toHaveAttribute("aria-current", "true");
     fireEvent.click(open);
@@ -209,12 +207,12 @@ describe("LocalChatMiniPanel run rows", () => {
     expect(within(region).getByText("Waiting")).toBeInTheDocument();
   });
 
-  it("requests the displayed project’s runs only when a run handler is present", () => {
-    renderPanel({
-      sessionGroups: [{ ...project, isCurrentProject: false }],
-    });
+  it("requests the current project’s runs only when a run handler is present", () => {
+    renderPanel();
     expect(mocks.enabled.at(-1)).toBe(true);
     renderPanel({ onSelectRun: undefined });
+    expect(mocks.enabled.at(-1)).toBe(false);
+    renderPanel({ project: undefined });
     expect(mocks.enabled.at(-1)).toBe(false);
   });
 
@@ -249,7 +247,7 @@ describe("LocalChatMiniPanel run rows", () => {
     ).toBeDisabled();
     expect(
       screen.getByRole("button", {
-        name: "Load run Delivery run run-1234 into active pane",
+        name: "Open run Delivery run run-1234",
       })
     ).toBeInTheDocument();
   });

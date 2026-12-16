@@ -150,21 +150,17 @@ test("generated lifecycle sequences keep the latest active run of every open ent
         activeSessionId: "",
         searchQuery: "entity",
         onSearchQueryChange: vi.fn(),
-        selectedProjectId: "project",
-        onSelectProject: vi.fn(),
+        project: {
+          id: "project",
+          label: "Project",
+          projectId: "project",
+          projectPath: "/repo",
+          isCurrentProject: true,
+          isFallback: false,
+          sessions: [],
+        },
         deleteError: null,
         projectWarning: null,
-        sessionGroups: [
-          {
-            id: "project",
-            label: "Project",
-            projectId: "project",
-            projectPath: "/repo",
-            isCurrentProject: true,
-            isFallback: false,
-            sessions: [],
-          },
-        ],
         spawnOutlineBySessionId: new Map(),
         onSelect: vi.fn(),
         onDelete: vi.fn(),
@@ -205,7 +201,7 @@ test("generated lifecycle sequences keep the latest active run of every open ent
                 within(row!).getByText(runStatusLabel(active.status))
               ).toBeVisible();
               selections.push({
-                button: within(row!).getByRole("button", { name: /Load run/ }),
+                button: within(row!).getByRole("button", { name: /Open run/ }),
                 id: active.id,
                 taskId: entity.task.id,
               });
