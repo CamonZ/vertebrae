@@ -1,9 +1,6 @@
-import { useState, useSyncExternalStore } from "react";
-import {
-  hasFailedCatalogSave,
-  retryCatalogSave,
-  subscribeToCatalogSaves,
-} from "../../utils/localChatPersistence";
+import {useState} from "react";
+import {useSaveFailure} from "../../query/localChatSessionQueries";
+import {retryCatalogSave} from "../../utils/localChatPersistence";
 
 export function CatalogSaveWarning({
   sessionId,
@@ -12,9 +9,7 @@ export function CatalogSaveWarning({
   sessionId: string;
   announce?: boolean;
 }) {
-  const failed = useSyncExternalStore(subscribeToCatalogSaves, () =>
-    hasFailedCatalogSave(sessionId)
-  );
+  const failed = useSaveFailure(sessionId);
   const [retrying, setRetrying] = useState(false);
 
   return (
@@ -34,7 +29,7 @@ export function CatalogSaveWarning({
           onClick={async () => {
             setRetrying(true);
             try {
-              await retryCatalogSave(sessionId);
+              await retryCatalogSave();
             } finally {
               setRetrying(false);
             }

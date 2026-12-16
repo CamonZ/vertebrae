@@ -1,3 +1,4 @@
+import {readSessions} from "../../query/localChatSessionQueries";
 import { StrictMode } from "react";
 import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
@@ -310,7 +311,6 @@ describe("ChatWindowManager", () => {
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
     });
     usePanelFocusStore.getState().reset();
     usePanelLayoutStore.getState().reset();
@@ -436,7 +436,7 @@ describe("ChatWindowManager", () => {
       sidebar.queryByRole("button", { name: /Load local chat Catalog child A/ })
     ).toBeNull();
     fireEvent.click(
-      sidebar.getByRole("button", { name: "Subagents for Cached A" })
+      await sidebar.findByRole("button", { name: "Subagents for Cached A" })
     );
     expect(
       sidebar.getByRole("button", {
@@ -3685,7 +3685,8 @@ describe("ChatWindowManager", () => {
       "true"
     );
     expect(useChatStore.getState().activeSessionId).toBe(first.id);
-    expect(Object.keys(useChatStore.getState().sessions).sort()).toEqual(
+    expect(Object.keys(useChatStore.getState().sessions)).toEqual([first.id]);
+    expect(Object.keys(readSessions()).sort()).toEqual(
       [first.id, second.id, "project-third"].sort()
     );
 

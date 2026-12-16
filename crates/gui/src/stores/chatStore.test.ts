@@ -1,3 +1,8 @@
+import {
+  applyCatalogEntries,
+  recoverCatalog,
+} from "../query/localChatSessionQueries";
+import { listPersistedLocalChatSessions } from "../utils/localChatPersistence";
 import { EMPTY_WORKSPACE } from "./chatWorkspace";
 import { materializeLiveAssistantMessages } from "./liveAssistantMessages";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -8,7 +13,9 @@ import { useChatSideColumnStore } from "./chatSideColumnStore";
 import { useChatStore, type ChatMessage } from "./chatStore";
 import {
   clearPersistedLocalChatSessions,
-  findPersistedDefaultEmptyLocalChatSession,
+  latestPersisted,
+  isDefaultEmptyLocalChatSession,
+  discussedChatIds,
   isLocalChatSessionCleared,
   loadPersistedLocalChatSession,
   persistLocalChatSession,
@@ -38,7 +45,6 @@ describe("chatStore", () => {
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
       spawnOutlineRevisions: {},
       spawnOutlineSignatures: {},
     });
@@ -271,13 +277,13 @@ describe("chatStore", () => {
     };
     refresh.mockResolvedValue({ [id]: { ...existing, gate: persistedGate } });
 
-    await useChatStore.getState().refreshLocalSessionIndex(() => true);
+    await recoverCatalog(() => true);
 
     expect(useChatStore.getState().sessions[id].gate).toBe(gate);
 
     const replacement = { ...persistedGate, execution_id: "new-execution" };
     refresh.mockResolvedValue({ [id]: { ...existing, gate: replacement } });
-    await useChatStore.getState().refreshLocalSessionIndex(() => true);
+    await recoverCatalog(() => true);
 
     expect(useChatStore.getState().sessions[id].gate).toBe(replacement);
   });
@@ -302,27 +308,22 @@ describe("chatStore", () => {
       hasUserMessage: true,
     });
 
-    useChatStore.getState().applyCatalogEntry(id, { id });
+    applyCatalogEntries([{ id, session: null }]);
 
     const session = useChatStore.getState().sessions[id];
     expect(session.title).toBe("Remote title");
     expect(session.messages).toBe(live.messages);
     expect(session.backendSessionId).toBe("runtime");
     expect(session.lifecycle).toBe("streaming");
-    expect(useChatStore.getState().localSessionSummaries[id]?.title).toBe(
-      "Remote title"
-    );
-
     // A remote tombstone never removes a chat with a live runtime.
     apply.mockReturnValue(null);
-    useChatStore.getState().applyCatalogEntry(id, null);
+    applyCatalogEntries([{ id, session: null }]);
     expect(useChatStore.getState().sessions[id]).toBeDefined();
-    expect(useChatStore.getState().localSessionSummaries[id]).toBeUndefined();
 
     // Skipped entries (pending local intent) leave state untouched.
     apply.mockReturnValue(undefined);
     const before = useChatStore.getState();
-    useChatStore.getState().applyCatalogEntry(id, { id });
+    applyCatalogEntries([{ id, session: null }]);
     expect(useChatStore.getState().sessions).toBe(before.sessions);
   });
 
@@ -2047,7 +2048,7 @@ describe("chatStore", () => {
       void persistLocalChatSession(useChatStore.getState().sessions[id]);
 
       expect(loadPersistedLocalChatSession(id)).toBeNull();
-      expect(useChatStore.getState().listLocalSessions("/repo")).toEqual([]);
+      expect(listPersistedLocalChatSessions("/repo")).toEqual([]);
 
       // Opening a chat for the same project never picks the discussion.
       expect(useChatStore.getState().openSession("Chat", "/repo")).not.toBe(id);
@@ -2073,7 +2074,7 @@ describe("chatStore", () => {
         entityLevel: "task",
       });
       expect(useChatStore.getState().sessions[id].association).toBe(before);
-      expect(useChatStore.getState().listLocalSessions("/repo")).toEqual([]);
+      expect(listPersistedLocalChatSessions("/repo")).toEqual([]);
     });
 
     it("never becomes the active chat and is discarded by closeSession", () => {
@@ -2478,14 +2479,9 @@ describe("chatStore", () => {
       });
 
       expect(
-        useChatStore
-          .getState()
-          .listLocalSessions("/repo-b")
-          .map((session) => session.id)
+        listPersistedLocalChatSessions("/repo-b").map((session) => session.id)
       ).toEqual([idB]);
-      expect(
-        useChatStore.getState().listLocalSessions("/repo-b")[0]
-      ).toMatchObject({
+      expect(listPersistedLocalChatSessions("/repo-b")[0]).toMatchObject({
         label: "Repo B",
         projectPath: "/repo-b",
       });
@@ -2494,7 +2490,7 @@ describe("chatStore", () => {
     it("hides an untouched session until a user message is added", () => {
       const id = useChatStore.getState().openSession("New Chat", "/repo");
 
-      expect(useChatStore.getState().listLocalSessions("/repo")).toEqual([]);
+      expect(listPersistedLocalChatSessions("/repo")).toEqual([]);
 
       useChatStore.getState().addMessage(id, {
         kind: "user",
@@ -2503,10 +2499,7 @@ describe("chatStore", () => {
       });
 
       expect(
-        useChatStore
-          .getState()
-          .listLocalSessions("/repo")
-          .map((session) => session.id)
+        listPersistedLocalChatSessions("/repo").map((session) => session.id)
       ).toEqual([id]);
       expect(useChatStore.getState().sessions[id].hasUserMessage).toBe(true);
     });
@@ -2674,7 +2667,7 @@ describe("chatStore", () => {
         expect(commands.deleteLocalChatAnnotations).toHaveBeenCalledWith(id);
         expect(isLocalChatSessionCleared(id)).toBe(true);
       }
-      await useChatStore.getState().hydrateLocalSessionIndex();
+      await persistence.hydrateLocalChatSessionIndex();
       expect(Object.keys(useChatStore.getState().sessions)).toEqual([keep]);
       await useChatStore.getState().deleteLocalSession(root, close);
       expect(close).toHaveBeenCalledTimes(3);
@@ -2830,7 +2823,7 @@ describe("chatStore", () => {
       expect(annotations).toEqual(new Set(["unrelated"]));
       expect(useChatStore.getState().sessions).toEqual({});
       expect(isLocalChatSessionCleared("local-chat-claude-deeper")).toBe(true);
-      await useChatStore.getState().hydrateLocalSessionIndex();
+      await persistence.hydrateLocalChatSessionIndex();
       expect(useChatStore.getState().sessions).toEqual({});
     });
 
@@ -2935,16 +2928,22 @@ describe("chatStore", () => {
         .startFreshSession("New Chat", "/repo");
 
       expect(second).not.toBe(first);
-      expect(findPersistedDefaultEmptyLocalChatSession("/repo")?.id).not.toBe(
-        first
-      );
+      expect(
+        latestPersisted("/repo", (s) =>
+          isDefaultEmptyLocalChatSession(
+            s,
+            discussedChatIds(
+              Object.values(persistence.allPersistedLocalChatSessions())
+            )
+          )
+        )?.id
+      ).not.toBe(first);
 
       useChatStore.setState({
         sessions: {},
         activeSessionId: null,
         paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
         panelOpen: false,
-        localSessionSummaries: {},
       });
 
       expect(
@@ -2973,7 +2972,6 @@ describe("chatStore", () => {
         activeSessionId: null,
         paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
         panelOpen: false,
-        localSessionSummaries: {},
       });
 
       expect(
@@ -2990,7 +2988,6 @@ describe("chatStore", () => {
         activeSessionId: null,
         paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
         panelOpen: false,
-        localSessionSummaries: {},
       });
 
       const second = useChatStore
@@ -4245,7 +4242,7 @@ describe("chatStore", () => {
       expect(useChatStore.getState().activeSessionId).toBeNull();
       expect(useChatStore.getState().panelOpen).toBe(false);
       expect(loadPersistedLocalChatSession(id)).toBeNull();
-      expect(useChatStore.getState().listLocalSessions("/repo")).toEqual([]);
+      expect(listPersistedLocalChatSessions("/repo")).toEqual([]);
     });
 
     it("preserves durable resume state when a backend session closes", () => {
@@ -4497,7 +4494,6 @@ describe("chatStore", () => {
         sessions: {},
         activeSessionId: null,
         paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
-        localSessionSummaries: {},
       });
 
       await expect(
@@ -4507,36 +4503,6 @@ describe("chatStore", () => {
       expect(useChatStore.getState().sessions[id]).toMatchObject({
         title: "Keep This Title",
         titleStatus: "manual",
-      });
-    });
-
-    it("freezes the mini-panel summary after a generated title is set", () => {
-      const id = useChatStore.getState().openSession("New Chat");
-      useChatStore.getState().setSessionTitleCandidate(id, {
-        title: "Fix Local Chat Titles",
-        confidence: 0.86,
-        sufficientSignal: true,
-        userMessageCount: 2,
-      });
-      const frozenSummary = useChatStore.getState().localSessionSummaries[id];
-
-      useChatStore.getState().addMessage(id, {
-        kind: "user",
-        text: "follow-up",
-        timestamp: "2026-01-02T00:00:00Z",
-      });
-
-      expect(useChatStore.getState().localSessionSummaries[id]).toBe(
-        frozenSummary
-      );
-      expect(useChatStore.getState().localSessionSummaries[id]).toMatchObject({
-        title: "Fix Local Chat Titles",
-        updatedAt: frozenSummary.updatedAt,
-        messageCount: frozenSummary.messageCount,
-      });
-      expect(loadPersistedLocalChatSession(id)).toMatchObject({
-        updatedAt: "2026-01-02T00:00:00Z",
-        messageCount: 1,
       });
     });
 

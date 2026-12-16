@@ -52,7 +52,7 @@ async function boot() {
   const { flushNextQueuedMessage } =
     await import("../hooks/localChatTurnDelivery");
   const router = await import("../hooks/useLocalChatEventRouter");
-  await useChatStore.getState().hydrateLocalSessionIndex();
+  useChatStore.setState(await storage.hydrateLocalChatSessionIndex());
   return { storage, useChatStore, flushNextQueuedMessage, router };
 }
 

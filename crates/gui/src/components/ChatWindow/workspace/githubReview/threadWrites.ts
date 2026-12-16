@@ -24,7 +24,7 @@ import type {
   GithubThreadWritten,
   ReviewThreadSide,
 } from "../../../../bindings";
-import type { GithubOutcome } from "../../../../stores/worktreePrStore";
+import type { GithubOutcome } from "../../../../query/githubPrView";
 
 /** The published lines a new thread goes on. */
 export interface NewThreadPlace {

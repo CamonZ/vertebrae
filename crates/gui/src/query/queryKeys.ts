@@ -10,6 +10,22 @@ export function normalizeTaskFilter(
 }
 
 export const queryKeys = {
+  github: {
+    root: ["github"] as const,
+    worktree: (path: string, branch: string) =>
+      ["github", "worktree", path, branch] as const,
+    head: (path: string, branch: string) =>
+      ["github", "head", path, branch] as const,
+    remotes: ["github", "remote"] as const,
+    remote: (key: string, branches: string[], numbers: number[]) =>
+      ["github", "remote", key, branches, numbers] as const,
+    checks: (path: string, branch: string, repo: string, number: number) =>
+      ["github", "checks", path, branch, repo, number] as const,
+    threads: (path: string, branch: string, repo: string, number: number) =>
+      ["github", "threads", path, branch, repo, number] as const,
+  },
+  chatSaveFailures: ["local-chat-save-failures"] as const,
+  localChatSessions: ["local-chat-sessions"] as const,
   projectRoot: () => ["project"] as const,
   connection: (id: string | null) => [...queryKeys.projectRoot(), id] as const,
   project: (scope: ProjectScope | null) =>

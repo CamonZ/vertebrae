@@ -96,7 +96,7 @@ import { useWorktreePr } from "../../hooks/useWorktreePr";
 import {
   linkedPullRequest,
   publishedPrRead,
-} from "../../stores/worktreePrStore";
+} from "../../query/githubPrView";
 import type { ChangesViewMemory } from "../../stores/chatSideColumnStore";
 import { ReviewRail } from "./workspace/githubReview/ReviewRail";
 import {

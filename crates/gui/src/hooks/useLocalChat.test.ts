@@ -2648,7 +2648,6 @@ describe("doSendMessage", () => {
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
     });
     const sessionId = useChatStore.getState().openSession("T1");
     useChatStore.getState().setBackendSessionId(sessionId, CLAUDE_SESSION_ID);
@@ -2735,7 +2734,6 @@ describe("doSendMessage", () => {
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
     });
     const sessionId = useChatStore.getState().openSession("T1", "/repo/root");
     useChatStore.getState().setBackendSessionId(sessionId, CLAUDE_SESSION_ID);

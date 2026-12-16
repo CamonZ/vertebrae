@@ -420,7 +420,6 @@ describe("store ownership and isolation", () => {
       activeSessionId: "a",
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
     });
   });
 

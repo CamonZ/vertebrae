@@ -1,3 +1,4 @@
+import {listPersistedLocalChatSessions} from "../utils/localChatPersistence";
 import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepExecution, TaskRun } from "../bindings";
@@ -63,7 +64,6 @@ describe("resolveGateInChat", () => {
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
     });
   });
 
@@ -82,7 +82,7 @@ describe("resolveGateInChat", () => {
     finish({ status: "ok", data: null });
     expect(await resolving).toBeNull();
     expect(useChatStore.getState().sessions).toEqual({});
-    expect(useChatStore.getState().localSessionSummaries).toEqual({});
+    expect(listPersistedLocalChatSessions()).toEqual([]);
     expect(mockedCommands.createLocalChatSession).not.toHaveBeenCalled();
   });
 
@@ -291,7 +291,6 @@ describe("refreshGateChat", () => {
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
     });
   });
 
@@ -410,7 +409,6 @@ describe("starting a gate chat", () => {
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
     });
   });
 

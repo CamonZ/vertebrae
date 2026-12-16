@@ -1,9 +1,9 @@
-import { act, fireEvent, render, screen, within } from "@testing-library/react";
+import { waitFor, act, fireEvent, render, screen, within } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { commands, type GithubPrCheck } from "../../../bindings";
 import { useWorktreePr } from "../../../hooks/useWorktreePr";
-import { linkedPullRequest } from "../../../stores/worktreePrStore";
+import { linkedPullRequest } from "../../../query/githubPrView";
 import {
   REPO,
   addPr,
@@ -240,6 +240,9 @@ describe("PR checks in the review bar, drawer and chip", () => {
         name: "Re-run test (ubuntu) on GitHub Actions",
       })
     );
+    await waitFor(() => {
+      expect(rerun).toHaveBeenCalledTimes(1);
+    });
     expect(rerun).toHaveBeenCalledExactlyOnceWith(
       WORKTREE,
       BRANCH,
@@ -270,7 +273,7 @@ describe("PR checks in the review bar, drawer and chip", () => {
       screen.getByTestId("pr-checks-drawer"),
       "test (ubuntu)"
     );
-    expect(row).toHaveClass("is-queued");
+    await waitFor(() => expect(row).toHaveClass("is-queued"));
     expect(row).toHaveTextContent("re-run queued");
     expect(screen.getByTestId("pr-checks-toggle")).toHaveAccessibleName(
       "Checks: 2 failed, 1 running, 2 queued, 1 passed. Hide details"
@@ -391,7 +394,9 @@ describe("PR checks in the review bar, drawer and chip", () => {
     expect(build.contains(document.activeElement)).toBe(true);
     // Every job of the run reads as cancelling until GitHub reports it.
     const after = screen.getByTestId("pr-checks-drawer");
-    expect(rowNamed(after, "build")).toHaveTextContent("cancelling");
+    await waitFor(() =>
+      expect(rowNamed(after, "build")).toHaveTextContent("cancelling")
+    );
     expect(rowNamed(after, "build (macos)")).toHaveTextContent("cancelling");
 
     expect(

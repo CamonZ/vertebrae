@@ -1,3 +1,4 @@
+import {listPersistedLocalChatSessions} from "../../utils/localChatPersistence";
 import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import {
@@ -133,7 +134,6 @@ describe("FloatingChatLauncher", () => {
       sessions: {},
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
-      localSessionSummaries: {},
       panelOpen: false,
     });
 
@@ -147,15 +147,11 @@ describe("FloatingChatLauncher", () => {
     });
     const freshId = useChatStore.getState().activeSessionId!;
     expect(
-      useChatStore
-        .getState()
-        .listLocalSessions("/test/project")
+      listPersistedLocalChatSessions("/test/project")
         .some((session) => session.id === id)
     ).toBe(true);
     expect(
-      useChatStore
-        .getState()
-        .listLocalSessions("/test/project")
+      listPersistedLocalChatSessions("/test/project")
         .some((session) => session.id === freshId)
     ).toBe(false);
 
@@ -165,9 +161,7 @@ describe("FloatingChatLauncher", () => {
       timestamp: "2026-01-02T00:00:00Z",
     });
     expect(
-      useChatStore
-        .getState()
-        .listLocalSessions("/test/project")
+      listPersistedLocalChatSessions("/test/project")
         .some((session) => session.id === freshId)
     ).toBe(true);
   });

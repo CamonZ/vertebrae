@@ -1,3 +1,4 @@
+import {replaceSessions} from "../../query/localChatSessionQueries";
 import { useRef } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -85,6 +86,7 @@ function type(value: string) {
 
 describe("CommandPalette", () => {
   beforeEach(() => {
+    replaceSessions({}, true);
     useEntityPanelStore.getState().reset();
     useCommandPaletteStore.setState({
       open: false,
@@ -93,7 +95,6 @@ describe("CommandPalette", () => {
     });
     useChatStore.setState({
       sessions: {},
-      localSessionSummaries: {},
       paneLayout: { order: [], activeId: null },
     });
   });
@@ -213,18 +214,26 @@ describe("CommandPalette", () => {
 
   it("finds saved chats by their linked ticket and opens them as a new tab", () => {
     const openSessionInNewTab = vi.fn().mockResolvedValue(true);
-    useChatStore.setState({
-      openSessionInNewTab,
-      localSessionSummaries: {
+    replaceSessions(
+      {
         "chat-1": {
           id: "chat-1",
+          messages: [],
+          status: "open",
+          harness: "claude",
+          backendSessionId: null,
+          providerResumeId: null,
           label: "Chat",
           title: "Palette polish",
           association: { ticketId: "df875b15-de5c-47b4-9d13-9e967b2487ea" },
           hasUserMessage: true,
           updatedAt: "2026-11-15T10:00:00Z",
         },
-      } as never,
+      },
+      true
+    );
+    useChatStore.setState({
+      openSessionInNewTab,
     });
     renderPalette();
     openPalette();
@@ -433,6 +442,11 @@ describe("Chats tree", () => {
       ticketId: string | null,
       updatedAt: string
     ) => ({
+      messages: [],
+      status: "open" as const,
+      harness: "claude" as const,
+      backendSessionId: null,
+      providerResumeId: null,
       id,
       label: "Chat",
       title,
@@ -440,15 +454,18 @@ describe("Chats tree", () => {
       hasUserMessage: true,
       updatedAt,
     });
+    replaceSessions(
+      {
+        live: summary("live", "Live polish", TICKET, "2026-11-20T10:00:00Z"),
+        old: summary("old", "Old polish", TICKET, "2026-11-10T10:00:00Z"),
+        loose: summary("loose", "Loose notes", null, "2026-11-12T10:00:00Z"),
+      },
+      true
+    );
     useChatStore.setState({
       openSessionInNewTab,
       focusPane,
       sessions: {},
-      localSessionSummaries: {
-        live: summary("live", "Live polish", TICKET, "2026-11-20T10:00:00Z"),
-        old: summary("old", "Old polish", TICKET, "2026-11-10T10:00:00Z"),
-        loose: summary("loose", "Loose notes", null, "2026-11-12T10:00:00Z"),
-      } as never,
       paneLayout: {
         order: [{ id: "pane-live", sessionId: "live" }],
         activeId: "pane-live",

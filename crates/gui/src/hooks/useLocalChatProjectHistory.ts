@@ -1,4 +1,8 @@
 import {
+  applyCatalogEntries,
+  readSessions,
+} from "../query/localChatSessionQueries";
+import {
   getSelectedProjectScope,
   isCurrentProjectScopeGeneration,
   useProjectScopeGeneration,
@@ -10,10 +14,9 @@ import { listen } from "@tauri-apps/api/event";
 import { commands, events } from "../bindings";
 import { queryClient } from "../query";
 import { queryKeys } from "../query/queryKeys";
-import { useChatStore } from "../stores/chatStore";
 import {
   hydrateLocalChatSessionIndex,
-  normalizeProjectPath,
+  summarizeLocalChatSession,
 } from "../utils/localChatPersistence";
 import { localChatSessionTaskId } from "../utils/localChatSessionGroups";
 
@@ -63,7 +66,7 @@ export function useLocalChatProjectHistory({
       gcTime: 5 * 60 * 1000,
       queryFn: async () => {
         const result = await commands.loadCachedLocalChatProjectExclusions(
-          projectId!
+          projectId ?? ""
         );
         return result.status === "ok" ? new Set(result.data) : EMPTY_IDS;
       },
@@ -80,7 +83,8 @@ export function useLocalChatProjectHistory({
     staleTime: 0,
     // Reopening the sidebar keeps the last read while the next one runs.
     gcTime: 5 * 60 * 1000,
-    queryFn: () => readProjectHistory(viewGeneration, projectId!, completed),
+    queryFn: () =>
+      readProjectHistory(viewGeneration, projectId ?? "", completed),
   });
   // The active-only read also marks completed rows while they are shown.
   const active = useQuery({ ...historyQuery(false), enabled }, queryClient);
@@ -118,6 +122,7 @@ export function useLocalChatProjectHistory({
     );
 
     let disposed = false;
+    const current = () => !disposed;
     let running = false;
     let dirty = false;
     // Coalesce bursts into at most one queued read. A read already in flight
@@ -134,7 +139,7 @@ export function useLocalChatProjectHistory({
             { queryKey: reads },
             { cancelRefetch: false }
           );
-          if (stale && !disposed)
+          if (stale && current())
             await queryClient.invalidateQueries(
               { queryKey: reads },
               { cancelRefetch: false }
@@ -150,18 +155,21 @@ export function useLocalChatProjectHistory({
         if (payload === "connected") void refresh();
       }),
       events.taskChangedEvent.listen(({ payload }) => {
-        if (payload.scope?.project_id !== projectId || payload.scope?.connection_id !== getSelectedProjectScope()?.connection_id) return;
+        if (
+          payload.scope.project_id !== projectId ||
+          payload.scope.connection_id !==
+            getSelectedProjectScope()?.connection_id
+        )
+          return;
         const task = payload.task;
         if (!task || disposed) return;
         const hidden =
           queryClient.getQueryData<ReadonlySet<string>>(activeKey) ??
           queryClient.getQueryData<ReadonlySet<string>>(cachedKey);
-        const stale = Object.values(
-          useChatStore.getState().localSessionSummaries
-        ).some(
+        const stale = Object.values(readSessions(projectPath)).some(
           (session) =>
-            normalizeProjectPath(session.projectPath) === projectPath &&
-            localChatSessionTaskId(session) === payload.task_id &&
+            localChatSessionTaskId(summarizeLocalChatSession(session)) ===
+              payload.task_id &&
             (hidden?.has(session.id) ?? false) !== (task.completed_at != null)
         );
         if (stale) void refresh();
@@ -176,7 +184,9 @@ export function useLocalChatProjectHistory({
     return () => {
       disposed = true;
       for (const subscription of subscriptions)
-        void subscription.then((unlisten) => unlisten());
+        void subscription.then((unlisten) => {
+          unlisten();
+        });
     };
   }, [owner, projectId, projectPath, visible]);
 
@@ -195,7 +205,7 @@ async function readProjectHistory(
   includeCompleted: boolean
 ): Promise<ReadonlySet<string>> {
   await hydrateLocalChatSessionIndex();
-  const before = useChatStore.getState().localSessionSummaries;
+  const before = readSessions();
   const result = await commands.loadLocalChatProjectHistory(
     projectId,
     includeCompleted
@@ -203,14 +213,11 @@ async function readProjectHistory(
   if (result.status !== "ok")
     throw new Error("Could not load project chat history");
   if (isCurrentProjectScopeGeneration(viewGeneration)) {
-    const store = useChatStore.getState();
     // A newer incremental update or local edit wins over this read.
-    store.applyCatalogEntries(
+    const current = readSessions();
+    applyCatalogEntries(
       result.data.sessions
-        .filter(
-          (session) =>
-            store.localSessionSummaries[session.id] === before[session.id]
-        )
+        .filter((session) => current[session.id] === before[session.id])
         .map((session) => ({ id: session.id, session }))
     );
   }

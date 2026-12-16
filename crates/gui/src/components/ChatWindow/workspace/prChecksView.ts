@@ -9,7 +9,7 @@ import {
   type PrChecksState,
   type PrWriteState,
   type WorktreePrEntry,
-} from "../../../stores/worktreePrStore";
+} from "../../../query/githubPrView";
 import { formatDurationMs } from "../../../utils/formatDuration";
 
 /**

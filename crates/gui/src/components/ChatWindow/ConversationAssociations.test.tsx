@@ -19,7 +19,13 @@ const session = {
   id: "row",
   association,
 } as unknown as LocalChatSessionSummary;
-afterEach(() => useChatStore.setState({ localSessionSummaries: {} }));
+const live = {
+  ...session,
+  messages: [],
+  status: "open" as const,
+  backendSessionId: null,
+};
+afterEach(() => useChatStore.setState({ sessions: {} }));
 
 describe("conversation association row", () => {
   it.each([
@@ -72,7 +78,7 @@ describe("conversation association row", () => {
 
   it("uses live corrections and clears rather than stale history, and switches rows", () => {
     useChatStore.setState({
-      localSessionSummaries: { row: { ...session, association: null } },
+      sessions: { row: { ...live, association: null } },
     });
 
     const { rerender } = render(<ConversationAssociations session={session} />);
@@ -81,9 +87,9 @@ describe("conversation association row", () => {
       screen.queryByRole("img", { name: /^Ticket:/ })
     ).not.toBeInTheDocument();
     useChatStore.setState({
-      localSessionSummaries: {
+      sessions: {
         row: {
-          ...session,
+          ...live,
           association: {
             ...association,
             ticketTitle: "Corrected ticket",

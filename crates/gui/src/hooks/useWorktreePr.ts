@@ -1,122 +1,195 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useEffect, useState } from "react";
+import { type MutationState, useMutation, useMutationState, useQuery } from "@tanstack/react-query";
+import { commands, type GithubPullRequest } from "../bindings";
+import { checksFreshness, countChecks, viewChecks } from "../components/ChatWindow/workspace/prChecksView";
+import { github, githubFailureOf } from "../query/githubCommand";
+import { remoteFilter, checkKey, branchLink, setLink, useBranchPr } from "../query/githubPrQueries";
+import { githubReviewThreadsQuery, useReview } from "../query/githubReview";
+import { queryClient } from "../query/queryClient";
+import { queryKeys } from "../query/queryKeys";
 import {
-  checksFreshness,
-  countChecks,
-  viewChecks,
-} from "../components/ChatWindow/workspace/prChecksView";
-import {
-  acceptNewerWorktreePr,
-  acquireWorktreePr,
-  branchLinkOf,
-  cancelWorktreePrCheck,
-  dismissNewerWorktreePr,
-  linkWorktreePr,
-  listWorktreeOpenPrs,
-  refreshWorktreePr,
-  rerunWorktreePrCheck,
-  unlinkWorktreePr,
-} from "../stores/prSync";
-import {
-  IDLE_PR_ENTRY,
   associationView,
-  isPrBusy,
   openThreadCount,
-  useWorktreePrStore,
-  worktreePrKey,
+  WRITE_PENDING_MAX_MS,
   type WorktreePrEntry,
-} from "../stores/worktreePrStore";
+  type PrWriteState,
+} from "../query/githubPrView";
+import { sameLink } from "../stores/prLinks";
 
-/** Wall clock for relative times; re-renders every `intervalMs` while set. */
+const keys = queryKeys.github;
+
+function useCheckWrites(path: string, branch: string, entry: WorktreePrEntry) {
+  const pr = entry.link?.pr;
+  const repo = pr ? pr.owner + "/" + pr.repo : "";
+  const number = pr?.number ?? 0;
+  const mutationKey = checkKey(path, branch, entry.link);
+  const write = useMutation(
+    {
+      mutationKey,
+      gcTime: WRITE_PENDING_MAX_MS,
+      mutationFn: ({ cancel, id }: { cancel: boolean; id: string }) =>
+        github(() =>
+          cancel
+            ? commands.cancelGithubPrCheck(path, branch, repo, number, id)
+            : commands.rerunGithubPrCheck(path, branch, repo, number, id)
+        ),
+      onSettled: () => {
+        void queryClient.invalidateQueries(remoteFilter(entry));
+      },
+    },
+    queryClient
+  );
+  const states = useMutationState({ filters: { mutationKey } }, queryClient);
+  projectWrites(entry, states);
+  const send = async (id: string, cancel: boolean) => {
+    if (!write.isPending) await write.mutateAsync({ id, cancel }).catch(() => undefined);
+  };
+  return { rerun: (id: string) => send(id, false), cancel: (id: string) => send(id, true) };
+}
+
+function isWrite(value: unknown): value is { id: unknown; cancel: unknown } {
+  return !!value && typeof value === "object" && "id" in value && "cancel" in value;
+}
+
+function writeState(status: string, error: unknown, at: number): PrWriteState {
+  if (status === "pending") return { status: "requesting" };
+  if (error) return { status: "failed", message: githubFailureOf(error).message };
+  return { status: "requested", at };
+}
+
+function projectWrites(entry: WorktreePrEntry, states: MutationState[]) {
+  const reruns: Record<string, PrWriteState> = {};
+  const cancels: Record<string, PrWriteState> = {};
+  for (const { variables, status, error, submittedAt } of states) {
+    if (!isWrite(variables)) continue;
+    const check = entry.snapshot?.checks.find((c) => c.id === variables.id);
+    const key = variables.cancel ? check?.actionsRun : check?.id;
+    if (!key || Date.now() - submittedAt >= WRITE_PENDING_MAX_MS) continue;
+    const target = variables.cancel ? cancels : reruns;
+    target[key] = writeState(status, error, submittedAt);
+  }
+  entry.reruns = reruns;
+  entry.cancels = cancels;
+}
+
+type PublishedHead = { sha: string | null; changed: boolean };
+
+function usePublishedHead(path: string, branch: string, entry: WorktreePrEntry) {
+  const key = keys.head(path, branch);
+  return useQuery(
+    {
+      queryKey: key,
+      enabled: !!path && !!branch,
+      refetchInterval: 10_000,
+      select: (head: PublishedHead) => (head.changed ? head.sha : null),
+      queryFn: async ({ signal }) => {
+        const previous = queryClient.getQueryData<PublishedHead>(key);
+        if (previous !== undefined)
+          await queryClient.invalidateQueries({ queryKey: keys.worktree(path, branch) });
+        const next = await github(() => commands.getWorktreePublishedHead(path, branch));
+        signal.throwIfAborted();
+        const changed = previous !== undefined && next !== previous.sha;
+        if (changed && next) void queryClient.invalidateQueries(remoteFilter(entry));
+        return { sha: next, changed: changed || previous?.changed === true };
+      },
+    },
+    queryClient
+  );
+}
+
+function useActions(path: string, branch: string, entry: WorktreePrEntry) {
+  const [dismissed, dismiss] = useState<number>();
+  const pr = entry.link?.pr;
+  const mutation = useMutation(
+    {
+      mutationFn: async (value: GithubPullRequest | null | { id: number; repo: string | null }) => {
+        const next =
+          value && "id" in value
+            ? await github(() => commands.getGithubPr(path, branch, value.repo, value.id))
+            : value;
+        if (!sameLink(entry.link, branchLink(path, branch))) return false;
+        setLink(path, branch, entry.github, next);
+        return true;
+      },
+    },
+    queryClient
+  );
+  const refresh = useMutation(
+    {
+      mutationFn: async () => {
+        mutation.reset();
+        await queryClient.invalidateQueries({ queryKey: keys.worktree(path, branch) });
+        await queryClient.cancelQueries(remoteFilter(entry));
+        const reads = [queryClient.invalidateQueries(remoteFilter(entry))];
+        if (pr) {
+          const options = githubReviewThreadsQuery(path, branch, pr, true);
+          await queryClient.cancelQueries(options);
+          reads.push(queryClient.fetchQuery(options).then(() => undefined));
+        }
+        await Promise.all(reads);
+        return true;
+      },
+    },
+    queryClient
+  );
+  const busy = mutation.isPending || refresh.isPending;
+  entry.linking = mutation.isPending;
+  entry.error = mutation.error ? githubFailureOf(mutation.error) : null;
+  if (refresh.isPending) entry.read = { status: "refreshing" };
+  if (entry.newer?.number === dismissed) entry.newer = null;
+  const apply = (value: Parameters<typeof mutation.mutateAsync>[0]) =>
+    busy ? Promise.resolve(false) : mutation.mutateAsync(value).catch(() => false);
+  return {
+    busy,
+    refresh: () => refresh.mutateAsync().catch(() => false),
+    linkPr: (id: number, repo: string | null) => apply({ id, repo }),
+    unlinkPr: () => apply(null),
+    acceptNewer: () => apply(entry.newer),
+    dismissNewer: () => {
+      dismiss(entry.newer?.number);
+    },
+    listOpenPrs: () => github(() => commands.listGithubOpenPrs(path, branch, null)),
+  };
+}
+
+export function useWorktreePr(worktreePath?: string | null, ref?: string | null) {
+  const path = worktreePath ?? "";
+  const branch = ref ?? "";
+  const entry = useBranchPr(path, branch);
+  const head = usePublishedHead(path, branch, entry).data;
+  const pr = entry.link?.pr ?? null;
+  entry.reviewThreads = useReview(path, branch, pr, entry.fetchedAt, entry.snapshot?.headSha);
+  const actions = useActions(path, branch, entry);
+  const writes = useCheckWrites(path, branch, entry);
+  const checks = viewChecks(entry);
+
+  if (head && entry.snapshot && head !== entry.snapshot.headSha) entry.awaitingHead = head;
+
+  return {
+    entry,
+    association: associationView(entry),
+    checks,
+    counts: countChecks(checks),
+    reviewThreads: entry.reviewThreads,
+    openThreads: openThreadCount(entry.reviewThreads),
+    ...actions,
+    ...writes,
+  };
+}
+
 export function useNow(intervalMs: number | null): number {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
     setNow(Date.now());
     if (intervalMs === null) return;
-    const timer = setInterval(() => setNow(Date.now()), intervalMs);
-    return () => clearInterval(timer);
+    const timer = setInterval(() => {
+      setNow(Date.now());
+    }, intervalMs);
+    return () => {
+      clearInterval(timer);
+    };
   }, [intervalMs]);
   return now;
-}
-
-/**
- * A chat worktree branch's PR: what the bar shows, the linked PR's checks,
- * and what the user can do. Every consumer of a branch reads its one store
- * entry, so counts agree across surfaces. Shown while mounted.
- */
-export function useWorktreePr(
-  worktreePath: string | null | undefined,
-  branch: string | null | undefined
-) {
-  const key =
-    worktreePath && branch ? worktreePrKey(worktreePath, branch) : null;
-  // Until the sync writes the entry, the chats' saved link shows at once.
-  const initial = useMemo<WorktreePrEntry>(
-    () =>
-      worktreePath && branch
-        ? { ...IDLE_PR_ENTRY, link: branchLinkOf(worktreePath, branch) }
-        : IDLE_PR_ENTRY,
-    [worktreePath, branch]
-  );
-  const entry =
-    useWorktreePrStore((state) => (key ? state.entries[key] : undefined)) ??
-    initial;
-
-  useEffect(
-    () =>
-      worktreePath && branch
-        ? acquireWorktreePr(worktreePath, branch)
-        : undefined,
-    [worktreePath, branch]
-  );
-
-  const association = useMemo(
-    () => (key ? associationView(entry) : null),
-    [key, entry]
-  );
-  const checks = useMemo(() => viewChecks(entry), [entry]);
-  const counts = useMemo(() => countChecks(checks), [checks]);
-
-  const at = useCallback(
-    <T>(run: (path: string, name: string) => T, otherwise: T) =>
-      worktreePath && branch ? run(worktreePath, branch) : otherwise,
-    [worktreePath, branch]
-  );
-  const actions = useMemo(
-    () => ({
-      refresh: () => at(refreshWorktreePr, Promise.resolve(false)),
-      linkPr: (prNumber: number, repo: string | null) =>
-        at(
-          (path, name) => linkWorktreePr(path, name, prNumber, repo),
-          Promise.resolve(false)
-        ),
-      unlinkPr: () => at(unlinkWorktreePr, Promise.resolve(false)),
-      acceptNewer: () => at(acceptNewerWorktreePr, Promise.resolve(false)),
-      dismissNewer: () => at(dismissNewerWorktreePr, undefined),
-      listOpenPrs: () => at(listWorktreeOpenPrs, Promise.resolve([])),
-      rerun: (checkId: string) =>
-        at(
-          (path, name) => rerunWorktreePrCheck(path, name, checkId),
-          Promise.resolve()
-        ),
-      cancel: (checkId: string) =>
-        at(
-          (path, name) => cancelWorktreePrCheck(path, name, checkId),
-          Promise.resolve()
-        ),
-    }),
-    [at]
-  );
-
-  return {
-    entry,
-    association,
-    checks,
-    counts,
-    reviewThreads: entry.reviewThreads,
-    openThreads: openThreadCount(entry.reviewThreads),
-    busy: isPrBusy(entry),
-    ...actions,
-  };
 }
 
 export type WorktreePr = ReturnType<typeof useWorktreePr>;
@@ -126,10 +199,7 @@ export type WorktreePr = ReturnType<typeof useWorktreePr>;
  * not at all while nothing on screen is relative to now.
  */
 export function useChecksFreshness(entry: WorktreePrEntry) {
-  const counting =
-    entry.read.status === "failed" && entry.read.retryAt !== null;
-  const now = useNow(
-    counting ? 1_000 : entry.fetchedAt === null ? null : 15_000
-  );
+  const counting = entry.read.status === "failed" && entry.read.retryAt !== null;
+  const now = useNow(counting ? 1_000 : entry.fetchedAt === null ? null : 15_000);
   return { now, freshness: checksFreshness(entry, now) };
 }

@@ -22,13 +22,9 @@ vi.mock("@tauri-apps/api/event", () => ({
   },
 }));
 
-vi.mock("../stores/chatStore", () => ({
-  useChatStore: {
-    getState: () => ({
-      refreshLocalSessionIndex: mocks.refresh,
-      applyCatalogEntry: mocks.apply,
-    }),
-  },
+vi.mock("../query/localChatSessionQueries", () => ({
+  recoverCatalog: mocks.refresh,
+  applyCatalogEntries: mocks.apply,
 }));
 
 vi.mock("../stores/projectSelection", () => ({
@@ -153,8 +149,10 @@ describe("chat catalog recovery", () => {
     });
 
     expect(mocks.apply).toHaveBeenCalledTimes(51);
-    expect(mocks.apply).toHaveBeenCalledWith("chat", session);
-    expect(mocks.apply).toHaveBeenLastCalledWith("gone", null);
+    expect(mocks.apply).toHaveBeenCalledWith([{ id: "chat", session }]);
+    expect(mocks.apply).toHaveBeenLastCalledWith([
+      { id: "gone", session: null },
+    ]);
     expect(mocks.refresh).not.toHaveBeenCalled();
   });
 

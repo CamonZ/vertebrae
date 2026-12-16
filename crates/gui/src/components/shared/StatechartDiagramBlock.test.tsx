@@ -203,7 +203,13 @@ it("retires a pending save when the project switches", async () => {
   act(() => resetProjectScopedStores());
   await act(async () => resolve({ status: "ok", data: artifact }));
   expect(screen.queryByText("Saved artifact")).not.toBeInTheDocument();
-  expect(queryClient.getQueryCache().getAll()).toHaveLength(0);
+  expect(
+    queryClient.getQueryCache().getAll().map((query) => query.queryKey)
+  ).toEqual([queryKeys.localChatSessions]);
+  expect(queryClient.getQueryData(queryKeys.localChatSessions)).toHaveProperty([
+    "sessions",
+    sessionId,
+  ]);
 });
 
 it.each(["~~~", "````"])(
