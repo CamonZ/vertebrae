@@ -17,14 +17,26 @@ export const LOCAL_CHAT_SESSION_ROW_LIMIT = 7;
 export function localChatSessionProjectDisplayName(
   projectPath: string | null | undefined
 ): string {
-  const normalizedPath = normalizeProjectPath(projectPath);
-  if (!normalizedPath || !isAbsoluteProjectPath(normalizedPath)) {
-    return FALLBACK_CHAT_PROJECT_LABEL;
-  }
+  return pathLeaf(projectPath) ?? FALLBACK_CHAT_PROJECT_LABEL;
+}
+
+export function localChatWorktreeSlug(
+  worktreePath: string | null | undefined,
+  projectPath: string | null | undefined
+): string | null {
+  const worktree = normalizeProjectPath(worktreePath);
+  if (!worktree || worktree === normalizeProjectPath(projectPath)) return null;
+
+  return pathLeaf(worktree);
+}
+
+function pathLeaf(path: string | null | undefined): string | null {
+  const normalizedPath = normalizeProjectPath(path);
+  if (!normalizedPath || !isAbsoluteProjectPath(normalizedPath)) return null;
 
   const segments = normalizedPath.split(/[\\/]/).filter(Boolean);
   const name = segments[segments.length - 1];
-  return name && !/^[A-Za-z]:$/.test(name) ? name : FALLBACK_CHAT_PROJECT_LABEL;
+  return name && !/^[A-Za-z]:$/.test(name) ? name : null;
 }
 
 function isAbsoluteProjectPath(path: string): boolean {

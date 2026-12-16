@@ -36,6 +36,7 @@ const { savedProjects } = vi.hoisted(() => {
 
 import { ChatWindowManager } from "./ChatWindowManager";
 import { useChatStore } from "../../stores/chatStore";
+import { useProjectScopeStore } from "../../stores/projectSelection";
 import {
   applyBackgroundUpdate,
   EMPTY_BACKGROUND_WORK,
@@ -1494,12 +1495,6 @@ describe("ChatWindowManager", () => {
       expect(commands.getCurrentProjectPath).toHaveBeenCalled();
     });
 
-    await waitFor(() => {
-      expect(
-        screen.queryByTestId("local-chat-project-context")
-      ).not.toBeInTheDocument();
-    });
-
     await user.click(expandWorkspaceButton());
     await clickPaneControl(user, "Start fresh local chat");
 
@@ -1513,6 +1508,36 @@ describe("ChatWindowManager", () => {
       projectPath: "/new/project",
       providerResumeId: null,
     });
+  });
+
+  it("names the chat's own project in its header while the top selection switches away and back", async () => {
+    const projectLookup = vi.spyOn(commands, "getCurrentProjectPath");
+    projectLookup.mockResolvedValue({ status: "ok", data: "/work/beta" });
+    const chat = useChatStore
+      .getState()
+      .openSession("Alpha chat", "/work/alpha");
+    useChatStore.getState().focusSession(chat);
+
+    render(<ChatWindowManager />);
+
+    const badge = await screen.findByRole("note", { name: "Project: alpha" });
+    expect(useChatStore.getState().sessions).toMatchObject({
+      [chat]: { messages: [] },
+    });
+
+    for (const selected of ["/work/alpha", "/work/beta"]) {
+      const lookups = projectLookup.mock.calls.length;
+      projectLookup.mockResolvedValue({ status: "ok", data: selected });
+
+      act(() => {
+        useProjectScopeStore.getState().bumpGeneration(true);
+      });
+
+      await waitFor(() => {
+        expect(projectLookup.mock.calls.length).toBeGreaterThan(lookups);
+      });
+      expect(screen.getByRole("note", { name: "Project: alpha" })).toBe(badge);
+    }
   });
 
   it("starts a new project chat from each visible project group and focuses it", async () => {

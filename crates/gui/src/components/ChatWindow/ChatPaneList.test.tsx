@@ -10,18 +10,15 @@ const windowRenders = vi.hoisted(() => ({ count: 0 }));
 vi.mock("./ChatWindow", () => ({
   ChatWindow: ({
     sessionId,
-    showProjectContext,
+    projectLabel,
   }: {
     sessionId: string;
-    showProjectContext?: boolean;
+    projectLabel?: string;
   }) => {
     windowRenders.count++;
 
     return (
-      <div
-        data-testid="mock-chat-window"
-        data-project-visible={showProjectContext}
-      >
+      <div data-testid="mock-chat-window" data-project-label={projectLabel}>
         <textarea
           data-testid="local-chat-composer"
           aria-label={`${sessionId} input`}
@@ -50,7 +47,10 @@ beforeEach(() => {
   useChatStore.setState({ paneLayout: EMPTY_WORKSPACE });
 });
 
-function renderPaneList(count = 1, showProjectContext = false) {
+function renderPaneList(
+  count = 1,
+  projectLabelBySessionId?: ReadonlyMap<string, string>
+) {
   const panes: LocalChatPane[] = Array.from({ length: count }, (_, index) => ({
     id: `pane-${index + 1}`,
     sessionId: `session-${index + 1}`,
@@ -71,7 +71,7 @@ function renderPaneList(count = 1, showProjectContext = false) {
     focusPane,
     closeChatPanel: vi.fn(),
     startFreshActiveSession: vi.fn(),
-    showProjectContext,
+    projectLabelBySessionId,
   };
 
   const view = render(<ChatPaneList {...props} />);
@@ -119,16 +119,14 @@ describe("ChatPaneList", () => {
     expect(pane).toHaveAttribute("aria-label", "Renamed");
   });
 
-  it.each([false, true])(
-    "passes the project-context flag to the chat (%s)",
-    (showProjectContext) => {
-      renderPaneList(1, showProjectContext);
-      expect(screen.getByTestId("mock-chat-window")).toHaveAttribute(
-        "data-project-visible",
-        String(showProjectContext)
-      );
-    }
-  );
+  it("passes the shown chat its own project label", () => {
+    renderPaneList(1, new Map([["session-1", "alpha"]]));
+
+    expect(screen.getByTestId("mock-chat-window")).toHaveAttribute(
+      "data-project-label",
+      "alpha"
+    );
+  });
 
   it("renders only the shown chat, as the active tab's panel", () => {
     const { props, panes, rerender } = renderPaneList(2);

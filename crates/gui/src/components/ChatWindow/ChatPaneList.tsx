@@ -48,8 +48,6 @@ interface ChatPaneListProps {
   focusPane: (paneId: string) => void;
   closeChatPanel: () => void;
   startFreshActiveSession: (paneId: string) => Promise<boolean>;
-  /** Visible chats span projects: name each pane's project in its header. */
-  showProjectContext: boolean;
   projectLabelBySessionId?: ReadonlyMap<string, string>;
   renderObserver?: (paneId: string, part: "transcript" | "composer") => void;
 }
@@ -66,7 +64,6 @@ export const ChatPaneList = memo(function ChatPaneList({
   focusPane,
   closeChatPanel,
   startFreshActiveSession,
-  showProjectContext,
   projectLabelBySessionId,
   renderObserver,
 }: ChatPaneListProps) {
@@ -95,7 +92,6 @@ export const ChatPaneList = memo(function ChatPaneList({
               focusPane={focusPane}
               closeChatPanel={closeChatPanel}
               startFreshActiveSession={startFreshActiveSession}
-              showProjectContext={showProjectContext}
               projectLabelBySessionId={projectLabelBySessionId}
               renderObserver={renderObserver}
               registerSideColumn={registerSideColumn}
@@ -135,7 +131,6 @@ interface ChatPaneWindowProps {
   sessionId: string;
   closeChatPanel: () => void;
   startFreshActiveSession: (paneId: string) => Promise<boolean>;
-  showProjectContext: boolean;
   projectLabelBySessionId?: ReadonlyMap<string, string>;
   focusPane: (paneId: string) => void;
   renderObserver?: (paneId: string, part: "transcript" | "composer") => void;
@@ -148,7 +143,6 @@ const ChatPaneWindow = memo(function ChatPaneWindow({
   sessionId,
   closeChatPanel,
   startFreshActiveSession,
-  showProjectContext,
   projectLabelBySessionId,
   focusPane,
   renderObserver,
@@ -222,7 +216,6 @@ const ChatPaneWindow = memo(function ChatPaneWindow({
         onClosePanel={closeChatPanel}
         onStartFresh={onStartFresh}
         composerFocusRevision={composerFocusRevision}
-        showProjectContext={showProjectContext}
         projectLabel={projectLabelBySessionId?.get(sessionId)}
         renderObserver={(part) => renderObserver?.(pane.id, part)}
       />

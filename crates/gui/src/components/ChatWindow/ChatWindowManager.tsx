@@ -311,10 +311,6 @@ export function ChatWindowManager({
     sessionQuery,
   });
 
-  // Name the chat's project in its header once the open chats span more
-  // than one project.
-  const openChatsSpanProjects =
-    new Set(tabs.flatMap((tab) => (tab.project ? [tab.project] : []))).size > 1;
   const activeRunPane = isRunPane(shownPane) ? shownPane : null;
   const historyMaxWidth = maxHistoryWidthForLayout(renderedPanelWidth);
   const effectiveHistoryWidth = clampHistoryWidthForLayout(
@@ -915,7 +911,6 @@ export function ChatWindowManager({
                   focusPane={focusPane}
                   closeChatPanel={closeChatPanel}
                   startFreshActiveSession={startFreshActiveSession}
-                  showProjectContext={openChatsSpanProjects}
                   projectLabelBySessionId={projectLabelBySessionId}
                   renderObserver={renderObserver}
                 />
