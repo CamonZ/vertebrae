@@ -1,3 +1,4 @@
+import {useSessionSummaries} from "../../query/localChatSessionQueries";
 import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
 import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -229,9 +230,7 @@ function PaletteDialog({
   const setFactoryName = useFactoryFilterStore((state) => state.setFactoryName);
   const openWorkflow = useEntityPanelStore((state) => state.openWorkflow);
   const sessions = useChatStore((state) => state.sessions);
-  const localSessionSummaries = useChatStore(
-    (state) => state.localSessionSummaries
-  );
+  const localSessionSummaries = useSessionSummaries();
   const openTask = useEntityPanelStore((state) => state.openTask);
   const setTheme = useUIStore((state) => state.setTheme);
   const setTypePairing = useUIStore((state) => state.setTypePairing);

@@ -6,8 +6,8 @@ import {
   type GithubPrReviewThreads,
   type GithubThreadPosition,
 } from "../../../../bindings";
-import type { PrReviewThreadsState } from "../../../../stores/worktreePrStore";
-import { settleGithubCommand } from "../../../../stores/worktreePrStore";
+import type { PrReviewThreadsState } from "../../../../query/githubPrView";
+import { settleGithubCommand } from "../../../../query/githubPrView";
 import {
   buildReviewModel,
   mappingRequest,

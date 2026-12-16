@@ -13,7 +13,7 @@ import {
   IDLE_PR_ENTRY,
   type PrWriteState,
   type WorktreePrEntry,
-} from "../../../stores/worktreePrStore";
+} from "../../../query/githubPrView";
 import type { LinkedPr } from "../../../stores/prLinks";
 import { ChatHeaderPrChip } from "../GithubPr";
 import {

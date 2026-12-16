@@ -68,14 +68,10 @@ import {
   compareLocalChatSessionRecency,
   DEFAULT_LOCAL_CHAT_HARNESS,
   discussedChatIds,
-  findPersistedDefaultEmptyLocalChatSession,
-  findPersistedGateChatSession,
-  findPersistedLocalChatSession,
-  hasLocalChatUserMessageSummary,
+  latestPersisted,
   isDefaultEmptyLocalChatSession,
   isDisposableClosedLocalChatSession,
   isAutomaticLocalChatLabel,
-  listPersistedLocalChatSessions,
   loadPersistedLocalChatSession,
   markLocalChatSessionCleared,
   isLocalChatSessionCleared,
@@ -85,15 +81,11 @@ import {
   persistLocalChatSession,
   projectPathMatches,
   hydrateLocalChatSessionIndex,
-  refreshLocalChatSessionIndex,
-  applyRemoteLocalChatSession,
-  summarizeLocalChatSession,
 } from "../utils/localChatPersistence";
 import {
   type FileUpdateChange,
   type AssistantMessageLifecycle,
 } from "../types/conversation";
-import type { LocalChatSessionSummary } from "../utils/localChatPersistence";
 import { harnessPermissionMode } from "../utils/permissionMode";
 import type {
   JsonValue,
@@ -625,8 +617,6 @@ interface ChatStoreState {
   composerFocusRevision: number;
   /** The last revision a composer took focus for. */
   composerFocusHandledRevision: number;
-  /** Persisted metadata index used by history surfaces. */
-  localSessionSummaries: Record<string, LocalChatSessionSummary>;
   /** Revisions for changes visible in shared activity/spawn projections. */
   activityRevisions: Record<string, number>;
   spawnOutlineRevisions: Record<string, number>;
@@ -644,7 +634,8 @@ interface ChatStoreActions {
   openProjectSession: (
     label: string,
     projectPath: string,
-    mainWorktree?: AssociationWorktree | null
+    mainWorktree?: AssociationWorktree | null,
+    reuseHistory?: boolean
   ) => string;
   /** Add a hidden discussion session. */
   openDiscussionSession: (input: {
@@ -713,17 +704,6 @@ interface ChatStoreActions {
     sessionId: string,
     patch: Partial<GateSteeringState>
   ) => void;
-  /** List persisted local chat sessions, newest first */
-  listLocalSessions: (projectPath?: string | null) => LocalChatSessionSummary[];
-  /** Hydrate local chat metadata from the app-managed index file. */
-  hydrateLocalSessionIndex: (options?: {
-    isCurrent?: () => boolean;
-    include?: (session: ChatSession) => boolean;
-  }) => Promise<void>;
-  refreshLocalSessionIndex: (isCurrent: () => boolean) => Promise<void>;
-  /** Apply one durably merged catalog CDC entry without a full recovery. */
-  applyCatalogEntry: (sessionId: string, session: unknown | null) => void;
-  applyCatalogEntries: (entries: ReadonlyArray<{ id: string; session: unknown }>) => void;
   /** Hydrate and focus a persisted local chat session */
   selectPersistedSession: (
     sessionId: string,
@@ -975,7 +955,6 @@ const emptyState: ChatStoreState = {
   panelOpen: false,
   composerFocusRevision: 0,
   composerFocusHandledRevision: 0,
-  localSessionSummaries: {},
   activityRevisions: {},
   spawnOutlineRevisions: {},
   spawnOutlineSignatures: {},
@@ -1154,85 +1133,6 @@ function hydrateLocalSession(session: ChatSession): ChatSession {
   };
 }
 
-function localSessionSummaryFor(
-  session: ChatSession
-): LocalChatSessionSummary | null {
-  if (
-    !isOpenLocalChatConversation(session) ||
-    isDisposableClosedLocalChatSession(session)
-  ) {
-    return null;
-  }
-  return summarizeLocalChatSession(session);
-}
-
-/** Refresh catalog metadata without replacing live runtime or transcript state. */
-function mergeRemoteSession(
-  existing: ChatSession | undefined,
-  remote: ChatSession
-): ChatSession {
-  if (!existing) return remote;
-  return {
-    ...existing,
-    ...remote,
-    messages: existing.messages,
-    backendSessionId: existing.backendSessionId,
-    lifecycle: existing.lifecycle,
-    lifecycleError: existing.lifecycleError,
-    streamingAssistant: existing.streamingAssistant,
-    // Catalog bindings omit runtime draft and steering details.
-    // Keep them only while this is still the same execution.
-    gate:
-      existing.gate && existing.gate.execution_id === remote.gate?.execution_id
-        ? existing.gate
-        : remote.gate,
-  };
-}
-
-function localSessionSummariesFromSessions(
-  sessions: Record<string, ChatSession>
-): Record<string, LocalChatSessionSummary> {
-  return Object.fromEntries(
-    Object.values(sessions)
-      .map((session) => [session.id, localSessionSummaryFor(session)] as const)
-      .filter(
-        (entry): entry is [string, LocalChatSessionSummary] => entry[1] !== null
-      )
-  );
-}
-
-function hasStableLocalChatTitle(
-  session: Pick<LocalChatSessionSummary, "title" | "titleStatus">
-): boolean {
-  return (
-    !!session.title?.trim() &&
-    (session.titleStatus === "generated" || session.titleStatus === "manual")
-  );
-}
-
-function upsertLocalSessionSummary(
-  summaries: Record<string, LocalChatSessionSummary>,
-  session: ChatSession
-): Record<string, LocalChatSessionSummary> {
-  const summary = localSessionSummaryFor(session);
-  if (!summary) {
-    return omitLocalSessionSummary(summaries, session.id);
-  }
-  const existing = summaries[session.id];
-  if (
-    existing &&
-    hasStableLocalChatTitle(existing) &&
-    existing.title === summary.title &&
-    existing.association === summary.association
-  ) {
-    return summaries;
-  }
-  return {
-    ...summaries,
-    [session.id]: summary,
-  };
-}
-
 function workedInChatIds(
   sessions: Record<string, ChatSession>
 ): ReadonlySet<string> {
@@ -1259,15 +1159,6 @@ function findReusableDefaultEmptySession(
       )
       .sort(compareLocalChatSessionRecency)[0] ?? null
   );
-}
-
-function omitLocalSessionSummary(
-  summaries: Record<string, LocalChatSessionSummary>,
-  sessionId: string
-): Record<string, LocalChatSessionSummary> {
-  const next = { ...summaries };
-  delete next[sessionId];
-  return next;
 }
 
 export function getLocalChatLifecycle(
@@ -1523,7 +1414,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
     // Resolve ownership before removing any records, including unloaded history.
     const candidates = {
       ...allPersistedLocalChatSessions(),
-      ...get().localSessionSummaries,
       ...get().sessions,
     };
     const ids = new Set([sessionId]);
@@ -1571,7 +1461,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
         );
       return {
         ...next,
-        localSessionSummaries: keep(state.localSessionSummaries),
         activityRevisions: keep(state.activityRevisions),
         spawnOutlineRevisions: keep(state.spawnOutlineRevisions),
         spawnOutlineSignatures: keep(state.spawnOutlineSignatures),
@@ -2149,19 +2038,10 @@ export const useChatStore = create<ChatStore>((set, get) => {
     const updatedSession = updated as ChatSession | null;
     if (
       updatedSession &&
-      (options.persist !== false || activityNeedsPersistence)
+      (options.persist !== false ||
+        (activityNeedsPersistence && loadPersistedLocalChatSession(sessionId)))
     ) {
-      const persistence = persistLocalChatSession(updatedSession);
-
-      if (options.persist !== false) {
-        set((state) => ({
-          localSessionSummaries: upsertLocalSessionSummary(
-            state.localSessionSummaries,
-            updatedSession
-          ),
-        }));
-      }
-      return persistence;
+      return persistLocalChatSession(updatedSession);
     }
     return Promise.resolve(true);
   };
@@ -2181,7 +2061,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
         return existing;
       }
 
-      const persisted = findPersistedLocalChatSession(projectPath);
+      const persisted = latestPersisted(projectPath);
       if (persisted) {
         const hydrated: ChatSession = hydrateLocalSession({
           ...persisted,
@@ -2218,10 +2098,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [id]: session };
         return {
           sessions: nextSessions,
-          localSessionSummaries: upsertLocalSessionSummary(
-            state.localSessionSummaries,
-            session
-          ),
           ...focusSessionInPaneLayout({ ...state, sessions: nextSessions }, id),
           panelOpen: true,
           composerFocusRevision: state.composerFocusRevision + 1,
@@ -2250,7 +2126,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       return session.id;
     },
 
-    openProjectSession: (label, projectPath, mainWorktree) => {
+    openProjectSession: (label, projectPath, mainWorktree, reuseHistory = false) => {
       const targetPath = normalizeProjectPath(projectPath) ?? projectPath;
       const existing = findEligibleEmptyProjectSession(
         get().sessions,
@@ -2265,12 +2141,9 @@ export const useChatStore = create<ChatStore>((set, get) => {
         return existing;
       }
 
-      const persisted = listPersistedLocalChatSessions(targetPath)
-        .map((summary) => loadPersistedLocalChatSession(summary.id))
-        .find(
-          (session): session is ChatSession =>
-            !!session && isEligibleEmptyProjectSession(session)
-        );
+      const catalog = reuseHistory ? allPersistedLocalChatSessions() : {};
+      const reusable = findEligibleEmptyProjectSession(catalog, targetPath);
+      const persisted = reusable ? catalog[reusable] : null;
       if (persisted && !get().sessions[persisted.id]) {
         const hydrated = hydrateLocalSession({
           ...persisted,
@@ -2297,10 +2170,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [session.id]: session };
         return {
           sessions: nextSessions,
-          localSessionSummaries: upsertLocalSessionSummary(
-            state.localSessionSummaries,
-            session
-          ),
           ...focusSessionInPaneLayout(
             { ...state, sessions: nextSessions },
             session.id
@@ -2387,10 +2256,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [session.id]: session };
         return {
           sessions: nextSessions,
-          localSessionSummaries: upsertLocalSessionSummary(
-            state.localSessionSummaries,
-            session
-          ),
           ...addSessionPane({ ...state, sessions: nextSessions }, session.id),
           panelOpen: true,
           composerFocusRevision: state.composerFocusRevision + 1,
@@ -2504,128 +2369,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
       });
     },
 
-    listLocalSessions: (projectPath) =>
-      [
-        ...listPersistedLocalChatSessions(projectPath),
-        ...Object.values(get().localSessionSummaries),
-      ]
-        .filter(
-          (session, index, sessions) =>
-            sessions.findIndex((candidate) => candidate.id === session.id) ===
-            index
-        )
-        .filter((session) =>
-          projectPathMatches(session.projectPath, projectPath)
-        )
-        .filter(hasLocalChatUserMessageSummary)
-        .sort(compareLocalChatSessionRecency),
-
-    hydrateLocalSessionIndex: async ({ isCurrent, include } = {}) => {
-      const { sessions } = await hydrateLocalChatSessionIndex();
-      if (isCurrent && !isCurrent()) return;
-      set((state) => {
-        const restored = include
-          ? Object.fromEntries(
-              Object.entries(sessions).filter(([, session]) => include(session))
-            )
-          : sessions;
-        const nextSessions = {
-          ...restored,
-          ...state.sessions,
-        };
-        const spawnOutlineSignatures = {
-          ...state.spawnOutlineSignatures,
-        };
-        for (const session of Object.values(nextSessions)) {
-          spawnOutlineSignatures[session.id] = spawnOutlineSignature(
-            session.messages,
-            session.providerResumeId
-          );
-        }
-        return {
-          localSessionSummaries: localSessionSummariesFromSessions(sessions),
-          sessions: nextSessions,
-          spawnOutlineSignatures,
-        };
-      });
-    },
-
-    refreshLocalSessionIndex: async (isCurrent) => {
-      const before = { ...get().sessions };
-      const persistedBefore = allPersistedLocalChatSessions();
-      const loaded = await refreshLocalChatSessionIndex(isCurrent);
-      if (!isCurrent() || loaded === null) {
-        return;
-      }
-
-      set((state) => {
-        const sessions = { ...state.sessions };
-
-        // Remove acknowledged remote deletions unless the local session changed.
-        for (const id of Object.keys(persistedBefore)) {
-          if (
-            !loaded[id] &&
-            sessions[id] === before[id] &&
-            !sessions[id]?.backendSessionId
-          ) {
-            delete sessions[id];
-          }
-        }
-
-        // Refresh metadata without replacing live runtime or transcript state.
-        for (const [id, remote] of Object.entries(loaded)) {
-          const existing = sessions[id];
-          if (existing && existing !== before[id]) {
-            continue;
-          }
-
-          sessions[id] = mergeRemoteSession(existing, remote);
-        }
-
-        return {
-          sessions,
-          localSessionSummaries: localSessionSummariesFromSessions(loaded),
-        };
-      });
-    },
-
-    applyCatalogEntry: (sessionId, session) => {
-      get().applyCatalogEntries([{ id: sessionId, session }]);
-    },
-
-    applyCatalogEntries: (entries) => {
-      const updates = entries.flatMap(({ id, session }) => {
-        const remote = applyRemoteLocalChatSession(id, session);
-        return remote === undefined ? [] : [{ id, remote }];
-      });
-      if (!updates.length) return;
-
-      set((state) => {
-        // Copy `sessions` only when a session changes so summary-only
-        // updates do not re-render every session subscriber.
-        let sessions: Record<string, ChatSession> | null = null;
-        const localSessionSummaries = { ...state.localSessionSummaries };
-
-        for (const { id, remote } of updates) {
-          const existing = (sessions ?? state.sessions)[id];
-          const summary = remote ? localSessionSummaryFor(remote) : null;
-          if (summary) localSessionSummaries[id] = summary;
-          else delete localSessionSummaries[id];
-
-          if (remote) {
-            sessions ??= { ...state.sessions };
-            sessions[id] = mergeRemoteSession(existing, remote);
-          } else if (existing && !existing.backendSessionId && !existing.discussion) {
-            sessions ??= { ...state.sessions };
-            delete sessions[id];
-          }
-        }
-        return sessions
-          ? { sessions, localSessionSummaries }
-          : { localSessionSummaries };
-      });
-    },
-
     selectPersistedSession: async (sessionId, preferredPaneId) => {
       const existing = get().sessions[sessionId];
       if (existing) {
@@ -2700,7 +2443,12 @@ export const useChatStore = create<ChatStore>((set, get) => {
         };
       }
 
-      const persisted = findPersistedGateChatSession(gate);
+      const persisted = latestPersisted(
+        undefined,
+        (s) =>
+          s.gate?.task_run_id === gate.task_run_id &&
+          s.gate.step_name === gate.step_name
+      );
       if (persisted) {
         const hydrated = hydrateLocalSession({
           ...persisted,
@@ -2737,10 +2485,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [session.id]: session };
         return {
           sessions: nextSessions,
-          localSessionSummaries: upsertLocalSessionSummary(
-            state.localSessionSummaries,
-            session
-          ),
           ...addSessionPane({ ...state, sessions: nextSessions }, session.id),
           panelOpen: true,
           composerFocusRevision: state.composerFocusRevision + 1,
@@ -3191,9 +2935,8 @@ export const useChatStore = create<ChatStore>((set, get) => {
           return runtime.id;
         }
 
-        const persisted = findPersistedDefaultEmptyLocalChatSession(
-          projectPath,
-          workedIn
+        const persisted = latestPersisted(projectPath, (s) =>
+          isDefaultEmptyLocalChatSession(s, workedIn)
         );
         if (persisted) {
           const hydrated = hydrateLocalSession({
@@ -3204,10 +2947,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
             const nextSessions = { ...state.sessions, [hydrated.id]: hydrated };
             return {
               sessions: nextSessions,
-              localSessionSummaries: upsertLocalSessionSummary(
-                state.localSessionSummaries,
-                hydrated
-              ),
               ...focusSessionInPaneLayout(
                 { ...state, sessions: nextSessions },
                 hydrated.id
@@ -3227,10 +2966,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const nextSessions = { ...state.sessions, [session.id]: session };
         return {
           sessions: nextSessions,
-          localSessionSummaries: upsertLocalSessionSummary(
-            state.localSessionSummaries,
-            session
-          ),
           ...focusSessionInPaneLayout(
             {
               ...state,
@@ -3263,10 +2998,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const sessions = { ...state.sessions, [fresh.id]: fresh };
         return {
           sessions,
-          localSessionSummaries: upsertLocalSessionSummary(
-            state.localSessionSummaries,
-            fresh
-          ),
           activeSessionId: fresh.id,
           paneLayout: withActiveSessionTab(
             {
@@ -3289,7 +3020,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
       const known = new Map(
         Object.entries({
           ...allPersistedLocalChatSessions(),
-          ...get().localSessionSummaries,
           ...get().sessions,
         })
       );
@@ -4295,12 +4025,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
         const restored = get().sessions[sessionId];
         if (restored) {
           persistLocalChatSession(restored);
-          set((state) => ({
-            localSessionSummaries: upsertLocalSessionSummary(
-              state.localSessionSummaries,
-              restored
-            ),
-          }));
         }
       }
       return false;
@@ -4555,15 +4279,7 @@ export const useChatStore = create<ChatStore>((set, get) => {
       if (isDisposableClosedLocalChatSession(closedSession)) {
         persistLocalChatSession(closedSession);
         set((state) => {
-          const localSessionSummaries = omitLocalSessionSummary(
-            state.localSessionSummaries,
-            sessionId
-          );
-          if (!state.sessions[sessionId]) return { localSessionSummaries };
-          return {
-            ...removeSessionFromRuntimeState(state, sessionId),
-            localSessionSummaries,
-          };
+          return removeSessionFromRuntimeState(state, sessionId);
         });
         return;
       }
@@ -4609,12 +4325,6 @@ export const useChatStore = create<ChatStore>((set, get) => {
         }),
         { persist: false }
       );
-      set((state) => ({
-        localSessionSummaries: omitLocalSessionSummary(
-          state.localSessionSummaries,
-          sessionId
-        ),
-      }));
     },
 
     togglePanel: () => {

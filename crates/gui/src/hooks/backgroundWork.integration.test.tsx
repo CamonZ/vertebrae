@@ -81,7 +81,6 @@ function reset(harness: "claude" | "codex") {
     activeSessionId: "session",
     paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
     panelOpen: false,
-    localSessionSummaries: {},
   });
 }
 

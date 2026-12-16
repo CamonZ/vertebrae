@@ -1,3 +1,4 @@
+import {useSessionSummaries} from "../../query/localChatSessionQueries";
 import { useMemo, useState, type KeyboardEvent } from "react";
 import type { Task } from "../../bindings";
 import { isRunPane, useChatStore } from "../../stores/chatStore";
@@ -37,7 +38,7 @@ export function openChatFromPalette(sessionId: string) {
 /** Every chat worth reopening, placed on its tab or in history. */
 function useTreeChats(tasks: readonly Task[] | undefined): readonly TreeChat[] {
   const sessions = useChatStore((state) => state.sessions);
-  const summaries = useChatStore((state) => state.localSessionSummaries);
+  const summaries = useSessionSummaries();
   const order = useChatStore((state) => state.paneLayout.order);
   return useMemo(() => {
     const taskTitles = new Map(

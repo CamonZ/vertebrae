@@ -35,7 +35,7 @@ import {
   EMPTY_BACKGROUND_WORK,
 } from "../../stores/backgroundWork";
 import { commands } from "../../bindings";
-import { resetPrSync } from "../../stores/prSync";
+import { resetPrSync } from "../../test/fakeGithub";
 import {
   addPr,
   fakeGithub,
@@ -4809,7 +4809,6 @@ describe("ChatWindow composer focus", () => {
     },
     summaries: () =>
       useChatStore.setState((state) => ({
-        localSessionSummaries: { ...state.localSessionSummaries },
         activityRevisions: { ...state.activityRevisions, [OTHER]: Date.now() },
       })),
   };

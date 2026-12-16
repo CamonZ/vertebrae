@@ -16,7 +16,7 @@ import {
 import {
   needsUserFix,
   type WorktreePrAssociation,
-} from "../../../stores/worktreePrStore";
+} from "../../../query/githubPrView";
 import {
   isAbsoluteHttpUrl,
   openExternalUrl,

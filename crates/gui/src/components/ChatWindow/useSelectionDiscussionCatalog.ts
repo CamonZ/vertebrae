@@ -1,3 +1,4 @@
+import {restoreDiscussions} from "../../query/localChatSessionQueries";
 import { useCallback, useEffect, useRef } from "react";
 import {
   commands,
@@ -474,14 +475,14 @@ export function useSelectionDiscussionCatalog({
       }
       if (!current()) return;
       // Hydration can emit recovery. The initial listing below includes it.
-      await useChatStore.getState().hydrateLocalSessionIndex({
-        isCurrent: current,
-        include: (session) =>
+      await restoreDiscussions(
+        current,
+        (session) =>
           matchesDiscussion(session, {
             ...binding,
             worktreePath: session.discussion?.worktreePath ?? worktreePath,
-          }) && !rows.isDeleted(session.discussion.reviewThreadId),
-      });
+          }) && !rows.isDeleted(session.discussion.reviewThreadId)
+      );
       indexLoaded = true;
       if (current()) await refresh();
     })().catch(reportCurrent);

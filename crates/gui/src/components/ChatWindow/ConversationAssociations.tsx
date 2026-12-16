@@ -16,7 +16,7 @@ export function ConversationAssociations({
   completed?: boolean;
 }) {
   const liveSession = useChatStore(
-    (state) => state.localSessionSummaries[session.id]
+    (state) => state.sessions[session.id]
   );
 
   const record = readRecord((liveSession ?? session).association);

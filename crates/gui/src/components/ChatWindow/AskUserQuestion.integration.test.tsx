@@ -41,7 +41,6 @@ describe("AskUserQuestion frontend integration", () => {
       activeSessionId: "session",
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: true,
-      localSessionSummaries: {},
     });
   });
 

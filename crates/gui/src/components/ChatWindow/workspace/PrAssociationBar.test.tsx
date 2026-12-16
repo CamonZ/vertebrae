@@ -14,8 +14,8 @@ import {
   type GithubPullRequest,
 } from "../../../bindings";
 import { useWorktreePr } from "../../../hooks/useWorktreePr";
-import { pollWatchedPrsNow } from "../../../stores/prSync";
-import { linkedPullRequest } from "../../../stores/worktreePrStore";
+import { pollWatchedPrsNow } from "../../../test/fakeGithub";
+import { linkedPullRequest } from "../../../query/githubPrView";
 import {
   REPO,
   addPr,
@@ -438,7 +438,7 @@ describe("PrAssociationBar", () => {
     world.failPoll = failure("other", "Network offline");
     await tick();
     // Only the checks line reports it; the PR stays as last read.
-    expect(screen.getByRole("alert")).toHaveTextContent(
+    expect(await screen.findByRole("alert")).toHaveTextContent(
       "Couldn’t refresh: Network offline"
     );
     expect(await openButton(482)).toBeInTheDocument();
@@ -603,8 +603,10 @@ describe("PrAssociationBar", () => {
   it("renders unavailable with Check again and hides not-applicable worktrees", async () => {
     world.failRemote.set(REPO, failure("other", "GitHub API timed out"));
     const view = renderBar("/wt/unavailable");
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Couldn’t check GitHub PR: GitHub API timed out"
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Couldn’t check GitHub PR: GitHub API timed out"
+      )
     );
     world.failRemote.clear();
     addPr(world, PR_482);
@@ -728,8 +730,10 @@ describe("PrAssociationBar", () => {
   it("shows a failed first lookup with Check again instead of a spinner", async () => {
     world.worktrees.set("/wt/first-fail", failure("rate_limited", "raw", 30));
     renderBar("/wt/first-fail");
-    expect(await screen.findByRole("status")).toHaveTextContent(
-      "Couldn’t check GitHub PR: GitHub rate limit reached · try again in 30s"
+    await waitFor(() =>
+      expect(screen.getByRole("status")).toHaveTextContent(
+        "Couldn’t check GitHub PR: GitHub rate limit reached · try again in 30s"
+      )
     );
     expect(
       screen.queryByText("Looking for a GitHub pull request…")

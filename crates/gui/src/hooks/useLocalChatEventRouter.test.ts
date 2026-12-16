@@ -116,7 +116,6 @@ function resetChatStore(sessions: Record<string, ChatSession>) {
     activeSessionId: Object.keys(sessions)[0] ?? null,
     paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
     panelOpen: false,
-    localSessionSummaries: {},
   });
 }
 

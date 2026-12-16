@@ -12,7 +12,7 @@ import {
   publishedPrRead,
   type PrReviewThreadsState,
   type PublishedPrRead,
-} from "../../../stores/worktreePrStore";
+} from "../../../query/githubPrView";
 import type { ChangesSource } from "../../../stores/chatSideColumnStore";
 import { localWorkText, scoreTargetFor, shownComparison } from "./changesQuery";
 

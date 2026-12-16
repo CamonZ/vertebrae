@@ -15,7 +15,9 @@ import type {
 } from "../bindings";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
 import type { ChatPrLink, LinkedPr } from "../stores/prLinks";
-import { resetPrSync } from "../stores/prSync";
+import { queryKeys } from "../query/queryKeys";
+import { queryClient } from "../query/queryClient";
+import { resetReviewThreadNotices } from "../stores/reviewThreadNotices";
 import { applyThreadWrite } from "../components/ChatWindow/workspace/githubReview/fixture";
 
 /**
@@ -447,4 +449,24 @@ export async function settle() {
 export function resetFakeGithub() {
   resetPrSync();
   useChatStore.setState({ sessions: {} });
+}
+
+export function pollWatchedPrsNow() {
+  void queryClient.refetchQueries(
+    {
+      queryKey: queryKeys.github.remotes,
+      type: "active",
+      predicate: (q) =>
+        q.meta?.watching === true &&
+        !q.state.fetchFailureCount &&
+        !q.state.error,
+    },
+    { cancelRefetch: false }
+  );
+  return Promise.resolve();
+}
+
+export function resetPrSync() {
+  queryClient.removeQueries({ queryKey: queryKeys.github.root });
+  resetReviewThreadNotices();
 }

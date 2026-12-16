@@ -1472,10 +1472,10 @@
       "tsc": 2
     },
     "src/stores/chatStore.test.ts": {
-      "tsc": 228
+      "tsc": 226
     },
     "src/stores/chatStore.ts": {
-      "tsc": 37
+      "tsc": 35
     },
     "src/stores/chatWorkspace.ts": {
       "tsc": 3
@@ -1487,21 +1487,6 @@
       "tsc": 2
     },
     "src/stores/notificationStore.ts": {
-      "tsc": 1
-    },
-    "src/stores/prLinks.ts": {
-      "tsc": 2
-    },
-    "src/stores/prPoller.model.test.ts": {
-      "tsc": 5
-    },
-    "src/stores/prPoller.test.ts": {
-      "tsc": 1
-    },
-    "src/stores/prSync.reviewThreads.test.ts": {
-      "tsc": 11
-    },
-    "src/stores/prSync.test.ts": {
       "tsc": 1
     },
     "src/stores/prepareProviderReplay.ts": {
@@ -1516,9 +1501,6 @@
     "src/stores/providerReplayWorker.test.ts": {
       "tsc": 18
     },
-    "src/stores/reviewThreadNotices.ts": {
-      "tsc": 1
-    },
     "src/stores/sessionLogStore.test.ts": {
       "tsc": 35
     },
@@ -1530,9 +1512,6 @@
     },
     "src/stores/uiStore.test.ts": {
       "tsc": 1
-    },
-    "src/stores/worktreePrStore.ts": {
-      "tsc": 2
     },
     "src/test/prBar.tsx": {
       "tsc": 1
@@ -1569,12 +1548,6 @@
     },
     "src/utils/localChatDefaults.ts": {
       "tsc": 1
-    },
-    "src/utils/localChatPersistence.test.ts": {
-      "tsc": 10
-    },
-    "src/utils/localChatPersistence.ts": {
-      "tsc": 6
     },
     "src/utils/localChatQueue.property.test.ts": {
       "tsc": 1

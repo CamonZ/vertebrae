@@ -1,7 +1,11 @@
 import { useEffect, useRef } from "react";
 import { listen } from "@tauri-apps/api/event";
 import { commands, events } from "../bindings";
-import { useChatStore } from "../stores/chatStore";
+import {
+  applyCatalogEntries,
+  recoverCatalog,
+} from "../query/localChatSessionQueries";
+import type { LocalChatSessionIndexEntry } from "../bindings";
 import {
   isCurrentProjectScopeGeneration,
   useProjectScopeGeneration,
@@ -9,7 +13,7 @@ import {
 
 interface CatalogEntryChanged {
   sessionId: string;
-  session: unknown | null;
+  session: LocalChatSessionIndexEntry | null;
 }
 
 /**
@@ -44,7 +48,7 @@ export function useChatCatalogSync() {
       try {
         do {
           requested = false;
-          await useChatStore.getState().refreshLocalSessionIndex(isCurrent);
+          await recoverCatalog(isCurrent);
         } while (requested && isCurrent());
       } catch {
         // Provider data and backend error bodies must never enter diagnostics.
@@ -81,9 +85,9 @@ export function useChatCatalogSync() {
       }),
       listen<CatalogEntryChanged>("chat-catalog-entry-changed", (event) => {
         if (isCurrent()) {
-          useChatStore
-            .getState()
-            .applyCatalogEntry(event.payload.sessionId, event.payload.session);
+          applyCatalogEntries([
+            { id: event.payload.sessionId, session: event.payload.session },
+          ]);
         }
       }),
       // Emitted only when a genuine entry could not be merged locally.

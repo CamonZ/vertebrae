@@ -1,3 +1,5 @@
+import * as catalog from "../../query/localChatSessionQueries";
+import {listPersistedLocalChatSessions} from "../../utils/localChatPersistence";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
 import { useUIStore } from "../../stores/uiStore";
 import { useProviderSettingsStore } from "../../stores/providerSettingsStore";
@@ -1336,7 +1338,7 @@ it("generated provider journeys observe command dispatch and retire responses ac
             }))
           );
           // Discussions stay out of the main chat history.
-          expect(useChatStore.getState().listLocalSessions("/project")).toEqual(
+          expect(listPersistedLocalChatSessions("/project")).toEqual(
             []
           );
         }
@@ -3282,7 +3284,7 @@ it("does not hydrate again in response to a catalog recovery event", async () =>
   findFixtureProject();
   const sessions = defer<void>();
   const hydrate = vi
-    .spyOn(useChatStore.getState(), "hydrateLocalSessionIndex")
+    .spyOn(catalog, "restoreDiscussions")
     .mockReturnValueOnce(sessions.promise);
   try {
     vi.mocked(commands.listReviewThreads).mockResolvedValueOnce({

@@ -125,7 +125,6 @@ describe("syncGateChatsForRun", () => {
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
     });
   });
 
@@ -212,7 +211,6 @@ describe("useGateChatSync", () => {
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
     });
     mockedCommands.getTaskRunTrace.mockResolvedValue({
       status: "ok",

@@ -21,7 +21,7 @@ export function noticeNewThreads(
     message: newThreadsMessage(threads.repo, threads.prNumber, fresh),
     type: "info",
     entity: "application",
-    entityId: `${threads.repo}#${threads.prNumber}`,
+    entityId: `${threads.repo}#${String(threads.prNumber)}`,
   });
 }
 
@@ -37,12 +37,12 @@ function newThreadsMessage(
     ),
   ];
   const from = authors.length > 0 ? ` from ${authors.join(", ")}` : "";
-  if (fresh.length === 1) {
+  if (fresh.length === 1 && fresh[0]) {
     const { path, line } = fresh[0].anchor;
-    const at = line ? `${path}:${line}` : path;
-    return `New GitHub review thread on ${repo}#${prNumber}${from} at ${at}.`;
+    const at = line ? `${path}:${String(line)}` : path;
+    return `New GitHub review thread on ${repo}#${String(prNumber)}${from} at ${at}.`;
   }
-  return `${fresh.length} new GitHub review threads on ${repo}#${prNumber}${from}.`;
+  return `${String(fresh.length)} new GitHub review threads on ${repo}#${String(prNumber)}${from}.`;
 }
 
 /** Forget what was seen (tests). */

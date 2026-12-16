@@ -1,7 +1,7 @@
+import { useSessionHistory } from "../query/localChatSessionQueries";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { commands } from "../bindings";
 import type { SavedProject } from "../bindings";
-import { useChatStore } from "../stores/chatStore";
 import { savedProjectsOptions } from "../query/savedProjects";
 import { queryClient } from "../query/queryClient";
 import {
@@ -44,32 +44,10 @@ interface UseLocalChatHistoryResult {
   projectGroupingWarning: string | null;
   /** Saved-project labels keyed by their normalized path. */
   projectLabelsByPath: ReadonlyMap<string, string>;
-  /** Bump to force the grouping memo to re-read the local chat index after deletes. */
-  bumpHistoryRevision: () => void;
 }
 
-interface UseLocalChatHistoryOptions {
-  /**
-   * Token that changes whenever the in-memory session map changes. Used as a
-   * dep of the grouping memo so updates reflect immediately.
-   */
-  sessionChangeToken: string;
-}
-
-/**
- * Async project loading + session-history grouping for local chats. Tracks the
- * project-scope generation so a stale load (e.g. mid-switch) is discarded, and
- * keeps a manual revision counter so persisted-only deletes invalidate.
- */
-export function useLocalChatHistory({
-  sessionChangeToken,
-}: UseLocalChatHistoryOptions): UseLocalChatHistoryResult {
-  const listLocalSessions = useChatStore((s) => s.listLocalSessions);
-  const hydrateLocalSessionIndex = useChatStore(
-    (s) => s.hydrateLocalSessionIndex
-  );
+export function useLocalChatHistory(visible = true): UseLocalChatHistoryResult {
   const projectScopeGeneration = useProjectScopeGeneration();
-  const [historyRevision, setHistoryRevision] = useState(0);
   const [sessionQuery, setSessionQuery] = useState("");
   const [projectGroupingState, setProjectGroupingState] =
     useState<ProjectGroupingState>({
@@ -101,10 +79,6 @@ export function useLocalChatHistory({
     }
     return { projects: [], status: "error" as const };
   }, []);
-
-  useEffect(() => {
-    void hydrateLocalSessionIndex();
-  }, [hydrateLocalSessionIndex]);
 
   useEffect(() => {
     let cancelled = false;
@@ -160,28 +134,20 @@ export function useLocalChatHistory({
     return labels;
   }, [savedProjects]);
 
-  const allLocalSessionGroups = useMemo(() => {
-    // Persisted-only deletes need a React-side invalidation even when the
-    // in-memory session map is unchanged.
-    void historyRevision;
-    void sessionChangeToken;
-    const summaries = listLocalSessions(
-      projectsLoadFailed ? currentProjectPath : undefined
-    );
-    return groupLocalChatSessionsByProject(
-      summaries,
-      savedProjects,
-      currentProjectPath,
-      true
-    );
-  }, [
-    currentProjectPath,
-    historyRevision,
-    listLocalSessions,
-    projectsLoadFailed,
-    savedProjects,
-    sessionChangeToken,
-  ]);
+  const summaries = useSessionHistory(
+    projectsLoadFailed ? currentProjectPath : undefined,
+    visible
+  );
+  const allLocalSessionGroups = useMemo(
+    () =>
+      groupLocalChatSessionsByProject(
+        summaries ?? [],
+        savedProjects,
+        currentProjectPath,
+        true
+      ),
+    [summaries, savedProjects, currentProjectPath]
+  );
   const localSessionGroups = useMemo(
     () =>
       filterLocalChatSessionGroups(allLocalSessionGroups, sessionQuery).filter(
@@ -193,11 +159,6 @@ export function useLocalChatHistory({
   const projectGroupingWarning = projectsLoadFailed
     ? PROJECT_LOAD_WARNING
     : null;
-
-  const bumpHistoryRevision = useCallback(
-    () => setHistoryRevision((revision) => revision + 1),
-    []
-  );
 
   return {
     loadCurrentProjectPath,
@@ -211,6 +172,5 @@ export function useLocalChatHistory({
     setSessionQuery,
     projectGroupingWarning,
     projectLabelsByPath,
-    bumpHistoryRevision,
   };
 }

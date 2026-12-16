@@ -63,7 +63,7 @@ import { useChatAssociation } from "../../hooks/useChatAssociation";
 import { WorktreeChanges } from "./WorktreeChanges";
 import { useWorktreePr } from "../../hooks/useWorktreePr";
 import { chatBranchOf, savedPrOf } from "../../stores/prLinks";
-import { linkedPullRequest } from "../../stores/worktreePrStore";
+import { linkedPullRequest } from "../../query/githubPrView";
 import {
   activate,
   discardDraft,

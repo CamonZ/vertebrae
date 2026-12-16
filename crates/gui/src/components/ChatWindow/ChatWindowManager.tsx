@@ -131,7 +131,6 @@ export function ChatWindowManager({
   const setSessionLifecycle = useChatStore((s) => s.setSessionLifecycle);
   const setBackendSessionId = useChatStore((s) => s.setBackendSessionId);
   const clearQueuedMessages = useChatStore((s) => s.clearQueuedMessages);
-  const localSessionSummaries = useChatStore((s) => s.localSessionSummaries);
   const thinkingIndicatorStyle = useUIStore(
     (state) => state.thinkingIndicatorStyle
   );
@@ -165,14 +164,6 @@ export function ChatWindowManager({
     // Keep the map stable so the history panel does not re-render per delta.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [sessionActivityToken]);
-  const sessionChangeToken = Object.values(localSessionSummaries)
-    .map(
-      (session) =>
-        `${session.id}:${session.projectPath ?? ""}:${session.updatedAt ?? ""}:${
-          session.title ?? ""
-        }:${session.providerResumeId ?? ""}:${session.lifecycle}`
-    )
-    .join("\0");
   const spawnOutlineToken = sessionList
     .map((sessionId) => `${sessionId}:${spawnOutlineRevisions[sessionId] ?? 0}`)
     .join("\0");
@@ -211,8 +202,7 @@ export function ChatWindowManager({
     setSessionQuery,
     projectGroupingWarning,
     projectLabelsByPath,
-    bumpHistoryRevision,
-  } = useLocalChatHistory({ sessionChangeToken });
+  } = useLocalChatHistory(isMaximized);
   const projectLabelBySessionId = useMemo(() => {
     const labels = new Map<string, string>();
     for (const group of allLocalSessionGroups) {
@@ -220,27 +210,16 @@ export function ChatWindowManager({
         labels.set(session.id, group.label);
       }
     }
-    for (const session of Object.values(localSessionSummaries)) {
+    for (const session of Object.values(useChatStore.getState().sessions)) {
       if (labels.has(session.id)) continue;
       const path = normalizeProjectPath(session.projectPath);
       const label = path ? projectLabelsByPath.get(path) : undefined;
       if (label) labels.set(session.id, label);
     }
     return labels;
-  }, [allLocalSessionGroups, localSessionSummaries, projectLabelsByPath]);
+  }, [allLocalSessionGroups, sessionList, projectLabelsByPath]);
 
-  const historyProjectGroups = useMemo(
-    () =>
-      allLocalSessionGroups.map((group) => ({
-        ...group,
-        // Search retains child titles until ancestor matching has run.
-        // Association corrections regroup immediately even if the index lags.
-        sessions: group.sessions.map(
-          (session) => localSessionSummaries[session.id] ?? session
-        ),
-      })),
-    [allLocalSessionGroups, localSessionSummaries]
-  );
+  const historyProjectGroups = allLocalSessionGroups;
   // Browsing belongs to the manager's mounted lifetime, independent of pane routing.
   const [selectedProjectId, setSelectedProjectId] = useState<string | null>(
     null
@@ -414,7 +393,12 @@ export function ChatWindowManager({
       try {
         const loaded = await loadFreshChatWorktree(group.projectPath);
         if (!loaded) return;
-        openProjectSession("New Chat", group.projectPath, loaded.mainWorktree);
+        openProjectSession(
+          "New Chat",
+          group.projectPath,
+          loaded.mainWorktree,
+          true
+        );
         setDeleteError(null);
       } catch (error) {
         setDeleteError(
@@ -471,13 +455,10 @@ export function ChatWindowManager({
 
       const selected = await selectPersistedSession(sessionId, preferredPaneId);
 
-      if (!selected) {
-        bumpHistoryRevision();
-      }
 
       return selected;
     },
-    [bumpHistoryRevision, selectPersistedSession]
+    [selectPersistedSession]
   );
 
   const focusHistorySearch = useCallback(() => {
@@ -611,12 +592,9 @@ export function ChatWindowManager({
         );
         if (!closed) throw new Error("Provider session close failed");
       })
-        .catch(reportCloseFailure)
-        .finally(bumpHistoryRevision);
-      bumpHistoryRevision();
+        .catch(reportCloseFailure);
     },
     [
-      bumpHistoryRevision,
       deleteLocalSession,
       markSessionClosed,
       setBackendSessionId,
@@ -649,7 +627,8 @@ export function ChatWindowManager({
       const sessionId = openProjectSession(
         "New Chat",
         projectPath,
-        loaded.mainWorktree
+        loaded.mainWorktree,
+        true
       );
       setDeleteError(null);
       return bindPaneToSession(paneId, sessionId);
@@ -880,9 +859,7 @@ export function ChatWindowManager({
               }}
               onOpenInNewTab={(sessionId) => {
                 setDeleteError(null);
-                void openSessionInNewTab(sessionId).then((opened) => {
-                  if (!opened) bumpHistoryRevision();
-                });
+                void openSessionInNewTab(sessionId);
               }}
               onSelectAgent={(sessionId, agent) => {
                 void selectAgentThreadForActivePane(sessionId, agent);

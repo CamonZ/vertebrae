@@ -9,12 +9,10 @@ import {
   useNotificationStore,
 } from "./notificationStore";
 import { switchLogPartition, useSessionLogStore } from "./sessionLogStore";
-import { useWorktreePrStore } from "./worktreePrStore";
 import { queryClient } from "../query/queryClient";
 import { queryKeys } from "../query/queryKeys";
 
 import { useProjectScopeStore } from "./projectSelection";
-
 
 export function selectProjectScope(selection: ProjectSelection) {
   const previous = useProjectScopeStore.getState().scope;
@@ -45,5 +43,5 @@ export function resetProjectScopedStores(
   }
   useEntityPanelStore.getState().reset();
   useFactoryFilterStore.getState().reset();
-  useWorktreePrStore.getState().reset();
+  queryClient.removeQueries({ queryKey: queryKeys.github.root });
 }

@@ -1,3 +1,4 @@
+import {listPersistedLocalChatSessions} from "../utils/localChatPersistence";
 import { testProjectScope } from "../test/test-utils";
 import { EMPTY_WORKSPACE } from "./chatWorkspace";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -24,7 +25,6 @@ describe("chatStore run panes", () => {
       activeSessionId: null,
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
-      localSessionSummaries: {},
       spawnOutlineRevisions: {},
       spawnOutlineSignatures: {},
     });
@@ -37,7 +37,7 @@ describe("chatStore run panes", () => {
 
     const state = useChatStore.getState();
     expect(state.sessions).toEqual({});
-    expect(state.localSessionSummaries).toEqual({});
+    expect(listPersistedLocalChatSessions()).toEqual([]);
     expect(state.panelOpen).toBe(true);
     expect(state.paneLayout.activeId).toBe(paneId);
     expect(state.paneLayout.order).toEqual([

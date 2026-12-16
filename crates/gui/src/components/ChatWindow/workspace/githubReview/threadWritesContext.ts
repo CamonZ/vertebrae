@@ -6,11 +6,7 @@ import {
   useSyncExternalStore,
 } from "react";
 import type { GithubPrReviewThreads } from "../../../../bindings";
-import {
-  rereadWorktreeReviewThreads,
-  writeWorktreeReviewThread,
-} from "../../../../stores/prSync";
-import { prEntryOf, worktreePrKey } from "../../../../stores/worktreePrStore";
+import {reviewPort} from "../../../../query/githubReview";
 import type { LinkedPr } from "../../../../stores/prLinks";
 import {
   EMPTY_SLOT,
@@ -88,7 +84,7 @@ export function useGithubWritesValue(
     if (!worktreePath || !branch || !pr || threads?.prNumber !== pr.number)
       return null;
     const number = pr.number;
-    const key = worktreePrKey(worktreePath, branch);
+
     const scope = `${threads.repo}#${number}`;
     return {
       store,
@@ -99,15 +95,7 @@ export function useGithubWritesValue(
       threads,
       port: (posted) => ({
         scope,
-        shown: () => {
-          const data = prEntryOf(key).reviewThreads.data;
-          return data && `${data.repo}#${data.prNumber}` === scope
-            ? data
-            : null;
-        },
-        send: (write) =>
-          writeWorktreeReviewThread(worktreePath, branch, number, write),
-        reread: () => rereadWorktreeReviewThreads(worktreePath, branch, number),
+        ...reviewPort(worktreePath, branch, pr),
         posted,
       }),
     };

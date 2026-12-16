@@ -7,7 +7,7 @@ import {
   type KeyboardEvent,
 } from "react";
 import type { GithubFailure, GithubPullRequest } from "../../../bindings";
-import { githubFailureOf } from "../../../stores/worktreePrStore";
+import { githubFailureOf } from "../../../query/githubPrView";
 import { Button } from "../../atoms/Button";
 import { LinkGlyph, RefreshGlyph } from "../githubActionGlyphs";
 import { Input } from "../../atoms/Input";
