@@ -2,20 +2,13 @@ import type {
   ChatSession,
   ChatMessage,
   LocalChatLifecycle,
-  ChatCompactionSummary,
   ChatTitleCandidate,
   TitleCandidateOptions,
-  GateSteeringState,
+  GateSteeringState
 } from "./chatSession";
 import type { withPrCheckout, ChatPrLink } from "./prLinks";
-import type {
-  JsonValue,
-  LocalChatAnnotation,
-  LocalChatGateBinding,
-  LocalChatHarnessKind,
-  PermissionMode,
-} from "../bindings";
-import type { BackgroundRosterUpdate, BackgroundWorkUpdate } from "./backgroundWork";
+import type { JsonValue, LocalChatAnnotation, LocalChatGateBinding, LocalChatHarnessKind, PermissionMode } from "../bindings";
+import type { BackgroundWorkUpdate } from "./backgroundWork";
 import type { GateChatStatus } from "../utils/gateChat";
 import { assistantLifecycle } from "./liveAssistantMessages";
 import { type SessionEvent } from "./sessionReducer";
@@ -23,7 +16,7 @@ import { flushPendingLocalChatText } from "../utils/localChatTextBatch";
 import {
   loadPersistedLocalChatSession,
   clearLastUsedLocalChatModelId,
-  persistLastUsedLocalChatModelId,
+  persistLastUsedLocalChatModelId
 } from "../query/localChatPersistence";
 import { type ChatServices } from "./chatStoreTypes";
 
@@ -75,21 +68,11 @@ export function sessionCommands({ dispatch, lookup, updateSession, settleFamily 
       dispatch(id, { domain: "request", kind: "user_question", status: "unavailable" });
     },
 
-    updateLastAssistantMessage: (
-      id: string,
-      text: string,
-      itemId: string | null = null,
-      turnId: string | null = null
-    ) => {
+    updateLastAssistantMessage: (id: string, text: string, itemId: string | null = null, turnId: string | null = null) => {
       dispatch(id, { domain: "transcript", kind: "text", text, itemId, turnId, timestamp: now() });
     },
 
-    completeAssistantMessage: (
-      id: string,
-      turnId: string | null = null,
-      itemId: string | null = null,
-      text: string | null = null
-    ) => {
+    completeAssistantMessage: (id: string, turnId: string | null = null, itemId: string | null = null, text: string | null = null) => {
       flushPendingLocalChatText();
       dispatch(id, { domain: "assistant", kind: "complete", turnId, itemId, text, timestamp: now() });
     },
@@ -103,10 +86,7 @@ export function sessionCommands({ dispatch, lookup, updateSession, settleFamily 
           ? { lifecycle, lifecycleError: errorMessage ?? "Chat session failed" }
           : { lifecycle, lifecycleError: null };
       const event: SessionEvent = { domain: "activity", kind: "phase", phase };
-      if (
-        lookup(sessionId)?.harness === "claude" &&
-        (lifecycle === "closed" || lifecycle === "closing" || lifecycle === "error")
-      )
+      if (lookup(sessionId)?.harness === "claude" && (lifecycle === "closed" || lifecycle === "closing" || lifecycle === "error"))
         settleFamily(sessionId, event);
       else dispatch(sessionId, event);
     },
@@ -128,12 +108,8 @@ export function sessionCommands({ dispatch, lookup, updateSession, settleFamily 
     setSessionCompaction: (id: string, active: boolean) => {
       dispatch(id, { domain: "activity", kind: "compaction", active });
     },
-    setCompactionSummary: (id: string, summary: ChatCompactionSummary | null) => {
-      dispatch(id, { domain: "activity", kind: "summary", summary });
-    },
     restoreActiveTurn: (id: string, localId: string) => dispatch(id, { domain: "turn", kind: "restore", localId }),
-    settleActiveTurn: (id: string, turnId: string | null = null) =>
-      dispatch(id, { domain: "turn", kind: "settle", turnId }),
+    settleActiveTurn: (id: string, turnId: string | null = null) => dispatch(id, { domain: "turn", kind: "settle", turnId }),
     markStreamingIfSending: (id: string) => {
       dispatch(id, { domain: "activity", kind: "stream" });
     },
@@ -149,24 +125,11 @@ export function sessionCommands({ dispatch, lookup, updateSession, settleFamily 
     enqueueQueuedMessage: (id: string, content: string) => {
       dispatch(id, { domain: "runtime", kind: "enqueue", content });
     },
-    shiftQueuedMessage: (id: string) => {
-      const head = lookup(id)?.queuedMessages?.[0];
-      if (!head) return null;
-      dispatch(id, { domain: "runtime", kind: "shift" });
-      return head;
-    },
     clearQueuedMessages: (id: string) => {
       dispatch(id, { domain: "runtime", kind: "discard" });
     },
-    setQueuePaused: (id: string, paused: boolean) => {
-      dispatch(id, { domain: "runtime", kind: "pause", paused });
-    },
-
     applyBackgroundWork: (id: string, update: BackgroundWorkUpdate) => {
       dispatch(id, { domain: "work", kind: "background", update });
-    },
-    applyBackgroundRoster: (id: string, roster: BackgroundRosterUpdate) => {
-      dispatch(id, { domain: "work", kind: "roster", roster });
     },
 
     setBackendSessionId: (sessionId: string, id: string | null) => {
@@ -174,15 +137,6 @@ export function sessionCommands({ dispatch, lookup, updateSession, settleFamily 
     },
     setProviderResumeId: (sessionId: string, id: string | null) => {
       dispatch(sessionId, { domain: "runtime", kind: "resumeId", id });
-    },
-
-    setSessionTitle: (id: string, title: string | null) => {
-      dispatch(id, {
-        domain: "metadata",
-        kind: "title",
-        title: title?.replace(/\s+/g, " ").trim() ?? "",
-        manual: false,
-      });
     },
 
     setSessionManualTitle: async (id: string, input: string) => {
@@ -198,12 +152,7 @@ export function sessionCommands({ dispatch, lookup, updateSession, settleFamily 
     setSessionAssociation: (id: string, association: JsonValue) => {
       dispatch(id, { domain: "metadata", kind: "association", association });
     },
-    setSessionPrCheckout: (
-      id: string,
-      worktreePath: string,
-      branch: string,
-      github: Parameters<typeof withPrCheckout>[3]
-    ) => {
+    setSessionPrCheckout: (id: string, worktreePath: string, branch: string, github: Parameters<typeof withPrCheckout>[3]) => {
       dispatch(id, { domain: "metadata", kind: "checkout", worktreePath, branch, github });
     },
     setSessionPrLink: (id: string, link: ChatPrLink) => {
@@ -240,7 +189,7 @@ export function sessionCommands({ dispatch, lookup, updateSession, settleFamily 
     },
     setSessionUsage: (id: string, model: string, usage: { used: number; max: number }, total?: number) => {
       dispatch(id, { domain: "runtime", kind: "usage", model, usage, total });
-    },
+    }
   };
 }
 
@@ -258,19 +207,12 @@ const runtimePersistence = {
   close: true,
   enqueue: "queue",
   shift: "queue",
-  discard: "queue",
+  discard: "queue"
 } satisfies Record<Extract<SessionEvent, { domain: "runtime" }>["kind"], boolean | "queue">;
 
-function persistMetadata(
-  event: Extract<SessionEvent, { domain: "metadata" }>,
-  session: ChatSession,
-  next: ChatSession
-) {
+function persistMetadata(event: Extract<SessionEvent, { domain: "metadata" }>, session: ChatSession, next: ChatSession) {
   if (event.kind === "thread")
-    return (
-      session.providerParentResumeId !== next.providerParentResumeId &&
-      Boolean(loadPersistedLocalChatSession(session.id))
-    );
+    return session.providerParentResumeId !== next.providerParentResumeId && Boolean(loadPersistedLocalChatSession(session.id));
   const durable = {
     child: false,
     stopChildren: false,
@@ -280,12 +222,20 @@ function persistMetadata(
     history: true,
     association: true,
     link: true,
-    checkout: true,
+    checkout: true
   };
   return durable[event.kind];
 }
 
+function persistSessionEvent(event: Extract<SessionEvent, { domain: "session" }>, previous: ChatSession, next: ChatSession) {
+  if (previous.messages !== next.messages) return true;
+  return (
+    ["initialized", "sessionClosed", "sessionErrored", "turnEnded"].includes(event.kind) ||
+    (previous.harness === "acp" && previous.queuedMessages !== next.queuedMessages)
+  );
+}
 export function shouldPersist(event: SessionEvent, session: ChatSession, next: ChatSession): boolean {
+  if (event.domain === "session") return persistSessionEvent(event, session, next);
   if (event.domain === "metadata") return persistMetadata(event, session, next);
   if (event.domain === "runtime") {
     const policy = runtimePersistence[event.kind];
@@ -299,7 +249,7 @@ export function shouldPersist(event: SessionEvent, session: ChatSession, next: C
   return persistTransition(event);
 }
 
-function persistTransition(event: Exclude<SessionEvent, { domain: "metadata" | "runtime" | "transcript" }>): boolean {
+function persistTransition(event: Exclude<SessionEvent, { domain: "session" | "metadata" | "runtime" | "transcript" }>): boolean {
   switch (event.domain) {
     case "assistant":
       return event.kind === "clear" ? event.commit : true;

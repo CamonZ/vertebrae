@@ -10,7 +10,7 @@ import {
   loadPersistedLocalChatSession,
   markLocalChatSessionCleared,
   isLocalChatSessionCleared,
-  persistLocalChatSession,
+  persistLocalChatSession
 } from "../query/localChatPersistence";
 import { forgetChatView } from "./chatViewMemory";
 import { createSessionHistory } from "../query/sessionHistory";
@@ -38,14 +38,12 @@ const emptyState: ChatStoreState = {
   composerFocusHandledRevision: 0,
   activityRevisions: {},
   spawnOutlineRevisions: {},
-  spawnOutlineSignatures: {},
+  spawnOutlineSignatures: {}
 };
 
 function spawnOutlineSignature({ messages, providerResumeId }: ChatSession) {
   const calls = messages.flatMap((row) =>
-    row.kind === "tool_call" && !row.parentToolUseId && /^(agent|task)$/i.test(row.toolName)
-      ? [row.toolId + ":" + row.input]
-      : []
+    row.kind === "tool_call" && !row.parentToolUseId && /^(agent|task)$/i.test(row.toolName) ? [row.toolId + ":" + row.input] : []
   );
   return [providerResumeId ?? "", ...calls].join("\0");
 }
@@ -57,7 +55,7 @@ function spawnOutlineMetadataPatch(state: ChatStoreState, id: string, previous: 
   const revision = (state.spawnOutlineRevisions[id] ?? 0) + 1;
   return {
     spawnOutlineSignatures: { ...state.spawnOutlineSignatures, [id]: signature },
-    spawnOutlineRevisions: { ...state.spawnOutlineRevisions, [id]: revision },
+    spawnOutlineRevisions: { ...state.spawnOutlineRevisions, [id]: revision }
   };
 }
 
@@ -101,26 +99,27 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
     const next = reduceSession(session, event);
     if (next === session) return Promise.resolve(true);
 
-    const outlineChanged = next.messages !== session.messages || next.providerResumeId !== session.providerResumeId;
-    const activityChanged =
-      next.activeTurn !== session.activeTurn || next.compactionActive !== session.compactionActive;
-
-    set((state) => ({
-      sessions: { ...state.sessions, [sessionId]: next },
-      ...(activityChanged && {
-        activityRevisions: { ...state.activityRevisions, [sessionId]: (state.activityRevisions[sessionId] ?? 0) + 1 },
-      }),
-      ...(outlineChanged && spawnOutlineMetadataPatch(state, sessionId, session, next)),
-    }));
-
-    if (
-      event.domain === "replay"
-        ? next.selectedSpeedTier !== session.selectedSpeedTier
-        : shouldPersist(event, session, next) || needsActivitySave(session, next)
-    )
-      return persistLocalChatSession(next);
-    return Promise.resolve(true);
+    set((state) => ({ sessions: { ...state.sessions, [sessionId]: next }, ...revisions(state, session, next) }));
+    return needsSave(event, session, next) ? persistLocalChatSession(next) : Promise.resolve(true);
   };
+
+  function needsSave(event: SessionEvent | undefined, previous: ChatSession, next: ChatSession) {
+    if (event?.domain === "replay") return next.selectedSpeedTier !== previous.selectedSpeedTier;
+    return (!!event && shouldPersist(event, previous, next)) || needsActivitySave(previous, next);
+  }
+
+  function revisions(state: ChatStoreState, session: ChatSession, next: ChatSession) {
+    const sessionId = session.id;
+    const outlineChanged = next.messages !== session.messages || next.providerResumeId !== session.providerResumeId;
+    const activityChanged = next.activeTurn !== session.activeTurn || next.compactionActive !== session.compactionActive;
+
+    return {
+      ...(activityChanged && {
+        activityRevisions: { ...state.activityRevisions, [sessionId]: (state.activityRevisions[sessionId] ?? 0) + 1 }
+      }),
+      ...(outlineChanged && spawnOutlineMetadataPatch(state, sessionId, session, next))
+    };
+  }
 
   function needsActivitySave(previous: ChatSession, next: ChatSession) {
     const activity = previous.activityStatus ?? localChatActivityStatus(previous);
@@ -128,20 +127,25 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
     return changed && Boolean(loadPersistedLocalChatSession(previous.id));
   }
 
-  function settleFamily(id: string, event?: SessionEvent) {
+  function endsFamily(e: Extract<SessionEvent, { domain: "session" }>) {
+    return (
+      e.kind === "sessionErrored" || e.kind === "closing" || e.kind === "sessionClosed" || (e.kind === "turnEnded" && e.cancelChildren)
+    );
+  }
+  function settleFamily(id: string, event?: SessionEvent, completed?: ChatSession) {
     const changes: Record<string, ChatSession> = {};
     const saves: ChatSession[] = [];
     function collect(previous: ChatSession, next: ChatSession, save: boolean) {
       if (previous === next) return;
       changes[next.id] = next;
-      if (save) saves.push(next);
+      if (save && !isLocalChatSessionCleared(next.id)) saves.push(next);
     }
 
     const owner = lookup(id);
     if (owner) {
-      const stopped = reduceSession(owner, { domain: "metadata", kind: "stopChildren" });
-      const next = event ? reduceSession(stopped, event) : stopped;
-      collect(owner, next, needsActivitySave(owner, next));
+      const stopped = reduceSession(completed ?? owner, { domain: "metadata", kind: "stopChildren" });
+      const next = event && !completed ? reduceSession(stopped, event) : stopped;
+      collect(owner, next, needsSave(event, owner, next));
     }
 
     for (const child of Object.values(get().sessions)) {
@@ -150,15 +154,41 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
       collect(child, next, next.messages !== child.messages);
     }
 
-    if (Object.keys(changes).length) set((state) => ({ sessions: { ...state.sessions, ...changes } }));
+    if (Object.keys(changes).length)
+      set((state) => ({ sessions: { ...state.sessions, ...changes }, ...(owner && completed && revisions(state, owner, completed)) }));
     for (const session of saves) void persistLocalChatSession(session);
   }
 
+  function dispatchChild(owner: ChatSession, thread: string, event: SessionEvent) {
+    if (owner.providerChildrenStopped) return false;
+    const id = providerThreadSessionId(owner.harness, thread);
+    if (isLocalChatSessionCleared(id) || isLocalChatSessionCleared(owner.id)) return false;
+    const input = {
+      harness: owner.harness,
+      providerResumeId: thread,
+      ownerSessionId: owner.id,
+      projectPath: owner.projectPath ?? null,
+      providerId: owner.providerId ?? null
+    };
+    const existing = lookup(id);
+    const child = existing ?? hydrateLocalSession(createProviderThreadSession(input));
+    const linked = reduceSession(child, threadEvent(input, owner, existing));
+    const next = reduceSession(linked, event);
+    if (next === existing) return false;
+    set((state) => ({ sessions: { ...state.sessions, [id]: next }, ...revisions(state, child, next) }));
+    if (shouldPersist(event, child, next)) void persistLocalChatSession(next);
+    return true;
+  }
   function dispatch(id: string, event: SessionEvent): boolean {
     const previous = lookup(id);
     if (!previous) return false;
 
-    void updateSession(id, event);
+    if (event.domain === "session" && event.childThread) return dispatchChild(previous, event.childThread, event);
+    if (event.domain === "session" && previous.harness === "claude" && endsFamily(event)) {
+      const next = reduceSession(previous, event);
+      if (next === previous) return false;
+      settleFamily(id, event, next);
+    } else void updateSession(id, event);
     return previous !== lookup(id);
   }
 
@@ -225,7 +255,7 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
       set((state) => ({
         ...showSessionInTab(state, runtimeSessionId, input.preferredPaneId),
         panelOpen: true,
-        composerFocusRevision: state.composerFocusRevision + 1,
+        composerFocusRevision: state.composerFocusRevision + 1
       }));
 
       return Promise.resolve(runtimeSessionId);
@@ -235,11 +265,17 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
 
     markSessionClosed: (sessionId) => {
       flushPendingLocalChatText();
-      get().interruptStreamingAssistant(sessionId);
 
       const session = lookup(sessionId);
       if (!session) return;
-      const closedSession = reduceSession(session, { domain: "runtime", kind: "close" });
+      const event = {
+        domain: "session",
+        kind: "sessionClosed",
+        closed: true,
+        interrupt: true,
+        timestamp: new Date().toISOString()
+      } as const;
+      const closedSession = reduceSession(session, event);
       if (isDisposableClosedLocalChatSession(closedSession)) {
         void persistLocalChatSession(closedSession);
         set((state) => {
@@ -247,7 +283,7 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
         });
         return;
       }
-      dispatch(sessionId, { domain: "runtime", kind: "close" });
+      dispatch(sessionId, event);
     },
 
     clearMessages: (sessionId) => {
@@ -265,6 +301,11 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
       forgetChatView();
 
       set(emptyState);
-    },
+    }
   };
 });
+
+export function lookupChat(id: string): ChatSession | undefined {
+  const sessions = useChatStore.getState().sessions;
+  return Object.prototype.hasOwnProperty.call(sessions, id) ? sessions[id] : undefined;
+}

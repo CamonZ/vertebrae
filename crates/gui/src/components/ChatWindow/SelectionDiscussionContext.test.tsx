@@ -33,7 +33,6 @@ import { commands, events, type ReviewThread } from "../../bindings";
 import { useChatStore } from "../../stores/chatStore";
 import { flushPendingLocalChatText } from "../../utils/localChatTextBatch";
 import {
-  resetLocalChatTurnRoutingForTests,
   useLocalChatEventRouter,
 } from "../../hooks/useLocalChatEventRouter";
 import { SelectionDiscussionProvider } from "./SelectionDiscussionContext";
@@ -313,7 +312,6 @@ beforeEach(() => {
   byScope = new Map();
   vi.clearAllMocks();
   useChatStore.getState().reset();
-  resetLocalChatTurnRoutingForTests();
   vi.mocked(commands.checkReviewAnchorWorktree)
     .mockReset()
     .mockResolvedValue({ status: "ok", data: null });

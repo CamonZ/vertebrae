@@ -7,7 +7,7 @@ import {
   loadPersistedLocalChatSession,
   allPersistedLocalChatSessions,
   normalizeProjectPath,
-  persistLocalChatSession,
+  persistLocalChatSession
 } from "../query/localChatPersistence";
 import { type AssociationWorktree } from "../bindings";
 import { sideColumnChatIds } from "./chatSideColumnStore";
@@ -53,17 +53,18 @@ export function createLocalSession(
         ...emptyChatAssociation,
         worktreePath: mainWorktree.path,
         branch: mainWorktree.branch,
-        defaultWorktree: true,
-      },
+        defaultWorktree: true
+      }
     }),
     permissionMode: "default",
+    phase: { kind: "idle", backend: null, turn: null, compacting: false, summary: null },
     lifecycle: "idle",
     lifecycleError: null,
     activeTurn: null,
     streamingAssistant: null,
     createdAt: now,
     updatedAt: now,
-    messageCount: 0,
+    messageCount: 0
   };
 }
 
@@ -79,7 +80,7 @@ export function createProviderThreadSession(input: ProviderThread): ChatSession 
     harness: input.harness,
     providerId: input.providerId ?? null,
     providerResumeId: input.providerResumeId,
-    model: input.model?.trim() || undefined,
+    model: input.model?.trim() || undefined
   };
 }
 
@@ -95,20 +96,17 @@ export function hydrateLocalSession(session: ChatSession): ChatSession {
     harness,
     permissionMode,
     backendSessionId: null,
-    lifecycle: session.lifecycle ?? "idle",
+    phase: { kind: session.lifecycle === "closed" ? "closed" : "idle", backend: null, turn: null, compacting: false, summary: null },
+    lifecycle: session.lifecycle === "closed" ? "closed" : "idle",
     lifecycleError: null,
     activeTurn: null,
     streamingAssistant: null,
     liveAssistantMessages: undefined,
-    messageCount: session.messageCount ?? messages.length,
+    messageCount: session.messageCount ?? messages.length
   };
 }
 
-export function threadEvent(
-  input: ProviderThread,
-  owner: ChatSession | undefined,
-  existing: ChatSession | undefined
-): SessionEvent {
+export function threadEvent(input: ProviderThread, owner: ChatSession | undefined, existing: ChatSession | undefined): SessionEvent {
   const { ownerSessionId, label = null, title = null } = input;
   const parent = input.providerParentResumeId ?? existing?.providerParentResumeId ?? owner?.providerResumeId ?? null;
   const child = childState(ownerSessionId, owner);
@@ -137,7 +135,7 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
         sessions,
         ...showSessionInTab({ ...state, sessions }, session.id, paneId),
         panelOpen: true,
-        composerFocusRevision: state.composerFocusRevision + 1,
+        composerFocusRevision: state.composerFocusRevision + 1
       };
     });
   }
@@ -162,11 +160,7 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
     return fresh(label, path, worktree);
   }
 
-  function fresh(
-    label: string,
-    path?: string | null,
-    worktree?: AssociationWorktree | null
-  ) {
+  function fresh(label: string, path?: string | null, worktree?: AssociationWorktree | null) {
     const session = createLocalSession(label, path, worktree);
     void persistLocalChatSession(session);
     showSession(session);
@@ -203,7 +197,7 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
         ...createLocalSession("Selection discussion", projectPath),
         harness,
         providerId: providerId ?? null,
-        discussion: discussionBinding,
+        discussion: discussionBinding
       };
 
       set((state) => ({ sessions: { ...state.sessions, [session.id]: session } }));
@@ -224,9 +218,7 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
       }
 
       const saved = latestPersisted(undefined, match);
-      const source = saved
-        ? hydrateLocalSession(saved)
-        : createLocalSession(gateChatLabel(gate.step_name), projectPath);
+      const source = saved ? hydrateLocalSession(saved) : createLocalSession(gateChatLabel(gate.step_name), projectPath);
       const session = { ...source, gate, projectPath: source.projectPath ?? projectPath ?? null };
       void persistLocalChatSession(session);
       showSession(session);
@@ -243,11 +235,11 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
         ...(source.providerId !== undefined && { providerId: source.providerId }),
         ...(source.selectedModelId !== undefined && { selectedModelId: source.selectedModelId }),
         ...(source.selectedReasoningEffort !== undefined && {
-          selectedReasoningEffort: source.selectedReasoningEffort,
+          selectedReasoningEffort: source.selectedReasoningEffort
         }),
         ...(source.selectedSpeedTier !== undefined && { selectedSpeedTier: source.selectedSpeedTier }),
         ...(source.selectedPersonality !== undefined && { selectedPersonality: source.selectedPersonality }),
-        ...(source.permissionMode !== undefined && { permissionMode: source.permissionMode }),
+        ...(source.permissionMode !== undefined && { permissionMode: source.permissionMode })
       };
       void persistLocalChatSession(fresh);
       set((state) => {
@@ -258,16 +250,14 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
           paneLayout: withActiveSessionTab(
             {
               ...state.paneLayout,
-              order: state.paneLayout.order.map((pane) =>
-                pane.sessionId === sessionId ? { ...pane, sessionId: fresh.id } : pane
-              ),
+              order: state.paneLayout.order.map((pane) => (pane.sessionId === sessionId ? { ...pane, sessionId: fresh.id } : pane))
             },
             fresh.id,
             sessions
-          ),
+          )
         };
       });
       return fresh.id;
-    },
+    }
   } satisfies Partial<ChatStore>;
 }

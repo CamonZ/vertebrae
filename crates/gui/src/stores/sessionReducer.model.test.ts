@@ -14,7 +14,7 @@ const empty: ChatSession = {
   messages: [],
   harness: "claude",
   providerResumeId: null,
-  backendSessionId: null,
+  backendSessionId: null
 };
 const message = (row: ChatMessage): SessionEvent => ({ domain: "transcript", kind: "message", message: row });
 
@@ -28,7 +28,7 @@ test("only the current root can settle, and stopping survives acknowledgments", 
       { kind: "restore", localId: "one" },
       { kind: "stop" },
       { kind: "settle", turnId: "a" },
-      { kind: "settle", turnId: null },
+      { kind: "settle", turnId: null }
     ] as const;
     const schedule = tc.draw(gs.arrays(gs.sampledFrom(turns), { minSize: 1, maxSize: 60 }));
 
@@ -58,8 +58,7 @@ test("each item concatenates deltas up to its first terminal event", () => {
       const text = tc.draw(gs.sampledFrom(["x", "xx", "y"]));
       const old = items.get(itemId);
       if (kind === "delta") {
-        if (!old || old.lifecycle === "streaming")
-          items.set(itemId, { text: (old?.text ?? "") + text, lifecycle: "streaming" });
+        if (!old || old.lifecycle === "streaming") items.set(itemId, { text: (old?.text ?? "") + text, lifecycle: "streaming" });
         session = reduceSession(session, message({ kind: "assistant", text, itemId, isPartial: true, timestamp }));
       } else {
         if (old?.lifecycle === "streaming") old.lifecycle = kind === "complete" ? "completed" : "interrupted";
@@ -68,7 +67,7 @@ test("each item concatenates deltas up to its first terminal event", () => {
           ...terminalEvent(kind),
           itemId,
           turnId: null,
-          timestamp,
+          timestamp
         });
       }
 
@@ -90,12 +89,12 @@ test("child snapshots collapse around tool activity without replacing the main r
     child("c"),
     child("abc", false),
     child("abc", false),
-    { domain: "assistant", kind: "final", text: "answer", timestamp },
+    { domain: "assistant", kind: "final", text: "answer", timestamp }
   ];
   expect(events.reduce(reduceSession, empty).messages).toMatchObject([
     { ...tool, input: '{"a":1,"b":2}' },
     { kind: "assistant", text: "abc", parentToolUseId: "child", isPartial: false },
-    { kind: "assistant", text: "answer", isPartial: false },
+    { kind: "assistant", text: "answer", isPartial: false }
   ]);
 });
 
@@ -137,7 +136,7 @@ test("bulk expiry preserves answered cards and unrelated requests", () => {
       domain: "request",
       kind: "permission_request",
       status: "resolved",
-      requestId,
+      requestId
     }));
     const answered = events.reduce(reduceSession, { ...empty, messages: pending });
     const expire = { domain: "request", kind: "permission_request", status: "unavailable" } as const;
@@ -171,7 +170,7 @@ test("the queue follows FIFO order and invalidates outstanding acknowledgments o
     const schedule = tc.draw(
       gs.arrays(gs.sampledFrom(["enqueue", "shift", "discard", "pause", "close", "reset"] as const), {
         minSize: 1,
-        maxSize: 40,
+        maxSize: 40
       })
     );
     let session = empty;
@@ -193,7 +192,7 @@ test("the queue follows FIFO order and invalidates outstanding acknowledgments o
         reset: { kind: "reset", timestamp },
         close: { kind: "close" },
         shift: { kind: "shift" },
-        discard: { kind: "discard" },
+        discard: { kind: "discard" }
       } as const;
 
       session = reduceSession(session, { domain: "runtime", ...events[kind] });
@@ -225,7 +224,7 @@ test.each([true, false])("a main reply preserves a child with partial=%s and its
     { domain: "assistant", kind: "final", text: "launched", timestamp },
     message({ kind: "tool_call", toolName: "Task", toolId: "agent", input: "{}", timestamp }),
     message(child),
-    { domain: "assistant", kind: "final", text: "answer", timestamp },
+    { domain: "assistant", kind: "final", text: "answer", timestamp }
   ];
 
   const next = events.reduce(reduceSession, empty);
@@ -233,17 +232,15 @@ test.each([true, false])("a main reply preserves a child with partial=%s and its
     lifecycle: "streaming",
     streamingAssistant: null,
     activeTurn: { turnId: "root", phase: "active" },
-    messages: [{ text: "launched" }, { toolId: "agent" }, child, { text: "answer", isPartial: false }],
+    messages: [{ text: "launched" }, { toolId: "agent" }, child, { text: "answer", isPartial: false }]
   });
   expect(next.messages.at(-1)).not.toHaveProperty("parentToolUseId");
 });
 
 test("interleaved snapshots keep the first terminal text per item", () => {
   const row = { kind: "assistant", turnId: "root", timestamp } as const;
-  const partial = (itemId: string) =>
-    message({ ...row, itemId, text: itemId, isPartial: true, lifecycle: "streaming" });
-  const final = (itemId: string, text: string) =>
-    ({ ...row, itemId, text, isPartial: false, lifecycle: "completed" }) as const;
+  const partial = (itemId: string) => message({ ...row, itemId, text: itemId, isPartial: true, lifecycle: "streaming" });
+  const final = (itemId: string, text: string) => ({ ...row, itemId, text, isPartial: false, lifecycle: "completed" }) as const;
   const expected = [final("a", "Alpha"), final("b", "Beta")];
   const events = [partial("a"), partial("b"), ...expected.map(message), message(final("a", "late"))];
   expect(events.reduce(reduceSession, empty).messages).toMatchObject(expected);
@@ -267,4 +264,35 @@ test("approval and replay independently preserve a live draft", () => {
   const ready = { ...replay, loading: null };
   const done = reduceSession(answered, { domain: "history", kind: "paging", replay: ready });
   expect(done).toMatchObject({ lifecycle: "streaming", providerReplay: { loading: null }, streamingAssistant });
+});
+
+test("send ownership rejects overlapping sends and stale replies, then releases an unbound gate turn on idle", () => {
+  const event = {
+    domain: "session",
+    kind: "sendStarted",
+    mode: "sending",
+    localId: "one",
+    text: "hello",
+    echo: true,
+    backend: "live",
+    timestamp
+  } as const;
+  const initial = { ...empty, backendSessionId: "live" };
+  const sent = reduceSession(initial, event);
+  expect(sent.phase).toMatchObject({ kind: "sending", turn: { localId: "one" }, backend: "live" });
+  expect(sent).toMatchObject({ lifecycle: "sending", activeTurn: sent.phase?.turn, messages: [{ kind: "user", text: "hello" }] });
+  expect(reduceSession(sent, { ...event, localId: "two" })).toBe(sent);
+  const accepted = { domain: "session", kind: "sendAccepted", backend: "live", localId: "one", streaming: true } as const;
+  expect(reduceSession(sent, { ...accepted, localId: "old" })).toBe(sent);
+  const streaming = reduceSession(sent, accepted);
+  const idle = reduceSession(streaming, { domain: "activity", kind: "phase", phase: { lifecycle: "idle", lifecycleError: null } });
+  expect(idle.phase).toMatchObject({ kind: "idle", turn: null });
+  expect(reduceSession(idle, accepted)).toBe(idle);
+  expect(reduceSession(idle, { ...event, localId: "two" }).phase?.kind).toBe("sending");
+});
+test("closed sessions reject stale turn and steering events", () => {
+  const closed = reduceSession(empty, { domain: "session", kind: "sessionClosed", closed: true, interrupt: false, timestamp });
+  expect(closed.phase).toMatchObject({ kind: "closed", turn: null, backend: null });
+  expect(reduceSession(closed, { domain: "session", kind: "turnStarted", turnId: "late" })).toBe(closed);
+  expect(reduceSession(closed, { domain: "session", kind: "steeringSettled", request: {}, turnId: "late" })).toBe(closed);
 });

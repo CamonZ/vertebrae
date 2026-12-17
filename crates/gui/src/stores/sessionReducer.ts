@@ -1,14 +1,8 @@
+import { phaseOf, projectCompatFields, reducePhase, type PhaseEvent, replayPhase } from "./sessionPhase";
 import { reduceHistory, type HistoryEvent, reduceMetadata, type MetadataEvent } from "./sessionMetadata";
 import { reduceRuntime, type RuntimeEvent } from "./sessionRuntime";
 import { localChatActivityStatus } from "../utils/localChatActivity";
-import type {
-  ChatSession,
-  ActiveChatTurn,
-  LocalChatLifecycle,
-  ChatMessage,
-  ChatCompactionSummary,
-  GateSteeringState,
-} from "./chatSession";
+import type { ChatSession, ActiveChatTurn, LocalChatLifecycle, ChatMessage, SessionPhase, GateSteeringState } from "./chatSession";
 import { isSameGateChatStatus, type GateChatStatus } from "../utils/gateChat";
 import {
   applyBackgroundUpdate,
@@ -16,7 +10,7 @@ import {
   EMPTY_BACKGROUND_WORK,
   backgroundOutcomeMessages,
   type BackgroundWorkUpdate,
-  type BackgroundRosterUpdate,
+  type BackgroundRosterUpdate
 } from "./backgroundWork";
 import {
   reconcileLiveAssistantMessages,
@@ -26,7 +20,7 @@ import {
   type StreamEvent,
   materializeLiveAssistantMessages,
   installReplay,
-  type ReplayEvent,
+  type ReplayEvent
 } from "./liveAssistantMessages";
 import { appendMessage } from "./chatMessagePolicy";
 
@@ -53,17 +47,12 @@ type RequestEvent = {
   status: "resolved" | "unavailable";
 };
 
-type ActivityEvent =
-  | { kind: "phase"; phase: Lifecycle }
-  | { kind: "stream" }
-  | { kind: "compaction"; active: boolean }
-  | { kind: "summary"; summary: ChatCompactionSummary | null };
+type ActivityEvent = { kind: "phase"; phase: Lifecycle } | { kind: "stream" } | { kind: "compaction"; active: boolean };
 
-type WorkEvent =
-  | { kind: "background"; update: BackgroundWorkUpdate }
-  | { kind: "roster"; roster: BackgroundRosterUpdate };
+type WorkEvent = { kind: "background"; update: BackgroundWorkUpdate } | { kind: "roster"; roster: BackgroundRosterUpdate };
 
 export type SessionEvent =
+  | PhaseEvent
   | HistoryEvent
   | MetadataEvent
   | RuntimeEvent
@@ -76,79 +65,59 @@ export type SessionEvent =
   | ({ domain: "work" } & WorkEvent)
   | ({ domain: "transcript" } & (StreamEvent | { kind: "message"; message: ChatMessage }));
 
-function turn(session: ChatSession, event: TurnEvent): ChatSession {
-  const active = session.activeTurn;
-  if (event.kind === "begin") {
-    if (active) return session;
-    return {
-      ...session,
-      providerChildrenStopped: false,
-      activeTurn: { localId: event.localId, turnId: null, phase: "starting" },
-    };
+function withTurn(s: ChatSession, turn: ActiveChatTurn | null): ChatSession {
+  const p = phaseOf(s);
+  if (p.kind === "closed") return s;
+  return { ...s, phase: { ...p, turn, command: turn ? p.command : undefined } };
+}
+function turn(s: ChatSession, e: TurnEvent): ChatSession {
+  const active = phaseOf(s).turn;
+  if (e.kind === "begin") {
+    if (active) return s;
+    return withTurn({ ...s, providerChildrenStopped: false }, { localId: e.localId, turnId: null, phase: "starting" });
   }
-  if (!active) return session;
-
-  if (event.kind === "bind") return bind(session, active, event.turnId);
-  return settle(session, active, event);
+  if (!active) return s;
+  if (e.kind === "bind") {
+    if (!e.turnId || active.turnId === e.turnId) return s;
+    return withTurn(s, { ...active, turnId: e.turnId, phase: active.phase === "stopping" ? "stopping" : "active" });
+  }
+  return settle(s, active, e);
 }
-
-function bind(session: ChatSession, active: ActiveChatTurn, turnId: string): ChatSession {
-  if (!turnId || active.turnId === turnId) return session;
-  const phase = active.phase === "stopping" ? "stopping" : "active";
-  return { ...session, activeTurn: { ...active, turnId, phase } };
-}
-
-function settle(
-  session: ChatSession,
-  active: ActiveChatTurn,
-  event: Exclude<TurnEvent, { kind: "begin" | "bind" }>
-): ChatSession {
+function settle(s: ChatSession, active: ActiveChatTurn, event: Exclude<TurnEvent, { kind: "begin" | "bind" }>): ChatSession {
   switch (event.kind) {
     case "stop":
-      return active.phase === "stopping" ? session : { ...session, activeTurn: { ...active, phase: "stopping" } };
+      return active.phase === "stopping" ? s : withTurn(s, { ...active, phase: "stopping" });
     case "restore":
-      if (active.localId !== event.localId || active.phase !== "stopping") return session;
-      return {
-        ...session,
-        activeTurn:
-          active.turnId === null
-            ? { phase: "starting", localId: active.localId, turnId: null }
-            : { phase: "active", localId: active.localId, turnId: active.turnId },
-      };
+      if (active.localId !== event.localId || active.phase !== "stopping") return s;
+      return withTurn(
+        s,
+        active.turnId === null ? { ...active, phase: "starting", turnId: null } : { ...active, phase: "active", turnId: active.turnId }
+      );
     case "settle":
-      return event.turnId && active.turnId !== event.turnId ? session : { ...session, activeTurn: null };
+      return event.turnId && active.turnId !== event.turnId ? s : withTurn(s, null);
   }
 }
 
 function gate(session: ChatSession, event: GateEvent): ChatSession {
   switch (event.kind) {
     case "attach":
-      return !event.refresh && session.gate?.execution_id === event.gate.execution_id
-        ? session
-        : { ...session, gate: event.gate };
+      return !event.refresh && session.gate?.execution_id === event.gate.execution_id ? session : { ...session, gate: event.gate };
     case "detach":
       return session.gate ? { ...session, gate: null, gateStatus: null, gateSteering: null } : session;
     case "gateStatus":
-      return isSameGateChatStatus(session.gateStatus, event.status)
-        ? session
-        : { ...session, gateStatus: event.status };
+      return isSameGateChatStatus(session.gateStatus, event.status) ? session : { ...session, gateStatus: event.status };
     case "steer":
       return {
         ...session,
-        gateSteering: { softHintBaseline: null, resetAt: null, ...session.gateSteering, ...event.patch },
+        gateSteering: { softHintBaseline: null, resetAt: null, ...session.gateSteering, ...event.patch }
       };
   }
 }
 
-function matches(
-  message: ChatMessage,
-  event: RequestEvent
-): message is Extract<ChatMessage, { kind: RequestEvent["kind"] }> {
+function matches(message: ChatMessage, event: RequestEvent): message is Extract<ChatMessage, { kind: RequestEvent["kind"] }> {
   if (message.kind !== event.kind) return false;
   if (event.requestId !== undefined) return message.requestId === event.requestId;
-  return (
-    (message.kind === "user_question" || Boolean(message.requestId)) && (message.status ?? "pending") === "pending"
-  );
+  return (message.kind === "user_question" || Boolean(message.requestId)) && (message.status ?? "pending") === "pending";
 }
 
 function answer(session: ChatSession, event: RequestEvent): ChatSession {
@@ -185,44 +154,60 @@ function clearsCompaction(lifecycle: LocalChatLifecycle) {
   return lifecycle !== "idle" && lifecycle !== "streaming" && lifecycle !== "compacting";
 }
 
-function changePhase(session: ChatSession, phase: Lifecycle): ChatSession {
-  const clear = clearsCompaction(phase.lifecycle);
+function emptyPhase<K extends "idle" | "closed">(kind: K) {
+  return { kind, backend: null, turn: null, compacting: false, summary: null } as const;
+}
+function lifecyclePhase(p: SessionPhase, e: Lifecycle): SessionPhase {
+  if (e.lifecycle === "closed") return emptyPhase("closed");
+  const base = clearsCompaction(e.lifecycle) ? { ...p, compacting: false, summary: null } : p;
+  if (e.lifecycle === "error") return { ...base, kind: "error", error: e.lifecycleError, command: undefined };
+  // Gate sends may be acknowledged without ever getting a provider turn id.
+  if (e.lifecycle === "idle" && p.turn?.phase === "starting") return { ...base, kind: "idle", turn: null, command: undefined };
+  return { ...base, kind: e.lifecycle };
+}
+function changePhase(session: ChatSession, e: Lifecycle): ChatSession {
+  const p = phaseOf(session);
   if (
-    session.lifecycle === phase.lifecycle &&
-    session.lifecycleError === phase.lifecycleError &&
-    !(clear && session.compactionActive)
+    p.kind === e.lifecycle &&
+    (p.kind !== "error" || p.error === e.lifecycleError) &&
+    !(clearsCompaction(e.lifecycle) && p.compacting)
   )
     return session;
-  const keep = phase.lifecycle === "streaming" || phase.lifecycle === "closing";
-  return {
-    ...session,
-    ...phase,
-    streamingAssistant: keep ? (session.streamingAssistant ?? null) : null,
-    ...(clear && { compactionActive: false, compactionSummary: null }),
-  };
+  const keep = e.lifecycle === "streaming" || e.lifecycle === "closing";
+  return { ...session, phase: lifecyclePhase(p, e), streamingAssistant: keep ? (session.streamingAssistant ?? null) : null };
 }
-
 function activity(session: ChatSession, event: ActivityEvent): ChatSession {
+  const p = phaseOf(session);
   switch (event.kind) {
     case "phase":
       return changePhase(session, event.phase);
     case "stream":
-      return session.lifecycle === "sending"
-        ? changePhase(session, { lifecycle: "streaming", lifecycleError: null })
-        : session;
+      return p.kind === "sending" ? changePhase(session, { lifecycle: "streaming", lifecycleError: null }) : session;
     case "compaction":
-      return session.compactionActive === event.active ? session : { ...session, compactionActive: event.active };
-    case "summary":
-      return session.compactionSummary === event.summary ? session : { ...session, compactionSummary: event.summary };
+      return p.kind === "closed" || p.compacting === event.active
+        ? session
+        : { ...session, phase: { ...p, compacting: event.active } };
   }
 }
+function runtime(s: ChatSession, event: RuntimeEvent): ChatSession {
+  const next = reduceRuntime(s, event);
+  if (event.kind === "close" || event.kind === "reset")
+    return { ...next, phase: emptyPhase(event.kind === "reset" ? "idle" : "closed") };
+  if (event.kind !== "backend" || s === next) return next;
+  const p = phaseOf(s);
+  const base = p.kind === "closed" ? emptyPhase("idle") : p;
+  return {
+    ...next,
+    phase: { ...base, backend: event.id, turn: null, routed: undefined, steering: undefined, command: undefined, delivery: undefined }
+  };
+}
 
-function transition(session: ChatSession, event: Exclude<SessionEvent, ReplayEvent | HistoryEvent>): ChatSession {
+function transition(session: ChatSession, event: Exclude<SessionEvent, PhaseEvent | ReplayEvent | HistoryEvent>): ChatSession {
   switch (event.domain) {
     case "metadata":
       return reduceMetadata(session, event);
     case "runtime":
-      return reduceRuntime(session, event);
+      return runtime(session, event);
     case "turn":
       return turn(session, event);
     case "gate":
@@ -240,27 +225,43 @@ function transition(session: ChatSession, event: Exclude<SessionEvent, ReplayEve
   }
 }
 
+function unavailable(s: ChatSession, permissions: boolean) {
+  const next = answer(s, { kind: "user_question", status: "unavailable" });
+  return permissions ? answer(next, { kind: "permission_request", status: "unavailable" }) : next;
+}
+function projectChange(previous: ChatSession, next: ChatSession) {
+  if (previous === next) return previous;
+  const phase = replayPhase(next);
+  return { ...next, phase, ...projectCompatFields(phase) };
+}
+
 export function normalizeSessionChange(previous: ChatSession, next: ChatSession): ChatSession {
   if (previous === next) return previous;
 
+  next = projectChange(previous, next);
   const activityStatus = localChatActivityStatus(next);
   if (previous.messages === next.messages) return { ...next, activityStatus };
   return {
     ...next,
     activityStatus,
     messageCount: next.messages.length,
-    liveAssistantMessages: reconcileLiveAssistantMessages(previous, next.messages),
+    liveAssistantMessages: reconcileLiveAssistantMessages(previous, next.messages)
   };
 }
 
 export function reduceSession(session: ChatSession, event: SessionEvent): ChatSession {
-  if (event.domain === "history") return reduceHistory(session, event);
-  if (event.domain === "replay") return installReplay(session, event);
-  return normalizeSessionChange(session, transition(session, event));
+  if (event.domain === "history") return projectChange(session, reduceHistory(session, event));
+  if (event.domain === "replay") return projectChange(session, installReplay(session, event));
+  return normalizeSessionChange(
+    session,
+    event.domain === "session" ? reducePhase(session, event, unavailable) : transition(session, event)
+  );
 }
 
 function transcript(session: ChatSession, event: Extract<SessionEvent, { domain: "transcript" }>) {
-  return event.kind === "text" ? stream(session, event) : appendMessage(session, event.message);
+  if (event.kind === "message") return appendMessage(session, event.message);
+  const next = stream(session, event);
+  return next === session ? session : changePhase(next, { lifecycle: "streaming", lifecycleError: null });
 }
 
 export function settleChild(session: ChatSession, turnId: string | null) {

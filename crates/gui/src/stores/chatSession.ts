@@ -1,9 +1,5 @@
 import { type LiveAssistantMessages } from "./liveAssistantMessages";
-import {
-  type BackgroundWorkKind,
-  type BackgroundWorkState,
-  type BackgroundWorkStatus,
-} from "./backgroundWork";
+import { type BackgroundWorkKind, type BackgroundWorkState, type BackgroundWorkStatus } from "./backgroundWork";
 import { type FileUpdateChange, type AssistantMessageLifecycle } from "../types/conversation";
 import {
   type JsonValue,
@@ -11,7 +7,7 @@ import {
   type LocalChatHarnessKind,
   type PermissionMode,
   type UserQuestion,
-  type LocalChatDiscussionBinding,
+  type LocalChatDiscussionBinding
 } from "../bindings";
 import { type GateChatStatus } from "../utils/gateChat";
 import { type ProviderReplayState } from "./providerReplay";
@@ -162,7 +158,26 @@ export interface StreamingAssistantMessage {
   turnId?: string;
 }
 
+type RuntimeOwnership = {
+  backend: string | null;
+  turn: ActiveChatTurn | null;
+  compacting: boolean;
+  summary: ChatCompactionSummary | null;
+  routed?: { id: string; settled: boolean } | undefined;
+  steering?: { request: object; id: string } | undefined;
+  delivery?: object | undefined;
+  command?: string | undefined;
+};
+export type SessionPhase = RuntimeOwnership &
+  (
+    | { kind: "idle" | "starting" | "resuming" | "sending" | "streaming" | "closing" | "compacting" }
+    | { kind: "closed"; backend: null; turn: null; compacting: false; summary: null }
+    | { kind: "error"; error: string }
+    | { kind: "replaying"; generation: number }
+  );
 export interface ChatSession {
+  /** Absent only on legacy snapshots before hydration. Runtime fields below are compatibility projections. */
+  phase?: SessionPhase;
   /** Provider input identity to the turn observed at delivery. */
   steeringTurnIds?: Record<string, string>;
   /** Unique session identifier */

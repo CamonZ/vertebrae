@@ -154,7 +154,7 @@ test("a discussion's turns follow its parent chat's permission mode as it change
 
       check(
         permission_mode === expectedMode(harness, mode),
-        `turn used ${String(permission_mode)} after the parent chose ${mode}`
+        `turn used ${permission_mode} after the parent chose ${mode}`
       );
     }
   });

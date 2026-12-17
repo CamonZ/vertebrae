@@ -2,7 +2,6 @@ import { act, renderHook } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import {
   useLocalChatEventRouter,
-  resetLocalChatTurnRoutingForTests,
 } from "./useLocalChatEventRouter";
 import { useChatStore } from "../stores/chatStore";
 import { materializeLiveAssistantMessages } from "../stores/liveAssistantMessages";
@@ -33,7 +32,6 @@ const scope = {
 
 afterEach(() => {
   useChatStore.getState().reset();
-  resetLocalChatTurnRoutingForTests();
   vi.useRealTimers();
 });
 

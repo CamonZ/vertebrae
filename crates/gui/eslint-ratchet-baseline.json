@@ -3581,10 +3581,6 @@
       "@typescript-eslint/no-non-null-assertion": 1,
       "@typescript-eslint/no-floating-promises": 1
     },
-    "src/hooks/localChatTurnDelivery.ts": {
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 3
-    },
     "src/hooks/pipelineSummaryReducer.test.ts": {
       "@typescript-eslint/no-non-null-assertion": 1,
       "@typescript-eslint/no-unnecessary-type-assertion": 1,
@@ -3670,20 +3666,6 @@
     },
     "src/hooks/useChatPanelLayout.ts": {
       "@typescript-eslint/no-confusing-void-expression": 3
-    },
-    "src/hooks/useChatSession.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 12,
-      "@typescript-eslint/no-unsafe-return": 1,
-      "@typescript-eslint/no-unsafe-call": 1,
-      "@typescript-eslint/no-unsafe-member-access": 5,
-      "@typescript-eslint/no-unsafe-assignment": 2
-    },
-    "src/hooks/useChatSession.ts": {
-      "complexity": 5,
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-confusing-void-expression": 5,
-      "@typescript-eslint/no-unnecessary-condition": 10,
-      "max-lines": 1
     },
     "src/hooks/useChildChatSessions.test.ts": {
       "@typescript-eslint/restrict-template-expressions": 4,
@@ -3798,41 +3780,6 @@
     },
     "src/hooks/useKeepFocus.test.tsx": {
       "@typescript-eslint/no-confusing-void-expression": 7,
-      "@typescript-eslint/unbound-method": 1
-    },
-    "src/hooks/useLocalChat.test.ts": {
-      "max-lines": 1,
-      "@typescript-eslint/no-unsafe-member-access": 3,
-      "@typescript-eslint/unbound-method": 55,
-      "@typescript-eslint/no-unsafe-assignment": 26,
-      "@typescript-eslint/no-confusing-void-expression": 7,
-      "@typescript-eslint/no-unsafe-return": 1,
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
-    "src/hooks/useLocalChat.ts": {
-      "complexity": 12,
-      "@typescript-eslint/no-unnecessary-condition": 10,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "max-depth": 6,
-      "@typescript-eslint/only-throw-error": 2,
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/no-unsafe-assignment": 1,
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "@typescript-eslint/use-unknown-in-catch-callback-variable": 1,
-      "max-lines": 1
-    },
-    "src/hooks/useLocalChatEventRouter.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "max-lines": 1,
-      "@typescript-eslint/unbound-method": 9,
-      "@typescript-eslint/restrict-template-expressions": 2
-    },
-    "src/hooks/useLocalChatEventRouter.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 19,
-      "complexity": 6,
-      "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3,
       "@typescript-eslint/unbound-method": 1
     },
     "src/hooks/useLocalChatHistory.test.ts": {

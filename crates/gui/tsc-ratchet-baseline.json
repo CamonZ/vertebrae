@@ -1334,12 +1334,6 @@
       "tsc": 1
     },
     "src/hooks/useChatPaneManagement.ts": {
-      "tsc": 2
-    },
-    "src/hooks/useChatSession.test.ts": {
-      "tsc": 2
-    },
-    "src/hooks/useChatSession.ts": {
       "tsc": 1
     },
     "src/hooks/useChildChatSessions.test.ts": {
@@ -1371,18 +1365,6 @@
     },
     "src/hooks/useHistoryRuns.test.ts": {
       "tsc": 18
-    },
-    "src/hooks/useLocalChat.test.ts": {
-      "tsc": 37
-    },
-    "src/hooks/useLocalChat.ts": {
-      "tsc": 9
-    },
-    "src/hooks/useLocalChatEventRouter.test.ts": {
-      "tsc": 122
-    },
-    "src/hooks/useLocalChatEventRouter.ts": {
-      "tsc": 4
     },
     "src/hooks/useNearViewport.test.tsx": {
       "tsc": 1
