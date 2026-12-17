@@ -5,7 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepExecution, TaskRun, TaskRunTrace } from "../bindings";
 import { commands } from "../bindings";
 import { useChatStore } from "../stores/chatStore";
-import { clearPersistedLocalChatSessions } from "../utils/localChatPersistence";
+import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
 import { resolveGateInChat } from "./useGateChat";
 import { syncGateChatsForRun, useGateChatSync } from "./useGateChatSync";
 

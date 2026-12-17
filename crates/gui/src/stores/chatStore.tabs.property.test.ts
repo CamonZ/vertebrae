@@ -7,7 +7,7 @@ import { EMPTY_WORKSPACE } from "./chatWorkspace";
 import {
   clearPersistedLocalChatSessions,
   persistLocalChatSession,
-} from "../utils/localChatPersistence";
+} from "../query/localChatPersistence";
 
 type Model = { tabs: string[]; active: number };
 type Step =

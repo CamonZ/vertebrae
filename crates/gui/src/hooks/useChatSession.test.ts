@@ -6,7 +6,7 @@ import { useChatStore } from "../stores/chatStore";
 import { useComposerDraftStore } from "../stores/composerDraftStore";
 import { initialProviderReplayState } from "../stores/providerReplay";
 import { useLocalChatDefaultsStore } from "../utils/localChatDefaults";
-import { clearPersistedLocalChatSessions } from "../utils/localChatPersistence";
+import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
 import { useChatSession } from "./useChatSession";
 
 vi.mock("./useLocalChat", () => ({

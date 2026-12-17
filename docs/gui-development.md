@@ -124,6 +124,20 @@ bun run generate:types   # Generate TypeScript types from Rust
 3. Edit Rust backend in `src-tauri/src/` — Tauri rebuilds automatically
 4. Run `bun run generate:types` after changing Rust command signatures
 
+### Chat session transitions
+
+The Phase 3b-1 reducer updates the same `ChatSession` record that the GUI reads.
+The lifecycle describes execution. A pending question lives in the transcript,
+a replay owns its cursor and generation, and a live reply can continue during
+either operation. Resolving a question must preserve the draft and replay.
+
+Keep the flat snapshot contract until the Phase 3d caller migration. At the
+Phase 3b-1 review, 106 source and test files used `useChatStore`, including 47
+that called `setState` directly. Catalog hydration and replay also restore
+snapshots. Introducing a separate phase tag before migrating these writers
+would require synchronizing two representations on every write. Migrate the
+writers and readers together before changing the snapshot shape.
+
 ### Keyboard focus in composers
 
 Text inputs the user writes into (the chat composer, diff comment and inline

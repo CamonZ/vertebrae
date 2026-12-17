@@ -3,8 +3,7 @@
  * every status has a rank (running < unknown < definitive outcome) and the
  * model decides each transition by rank alone.
  */
-import { EMPTY_WORKSPACE } from "./chatWorkspace";
-import { beforeEach, describe, expect, test, vi } from "vitest";
+import { expect, test, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import {
@@ -23,18 +22,11 @@ import type { BackgroundWorkConversationEvent } from "../types/conversation";
 
 vi.mock("../bindings", () => ({ commands: {}, events: {} }));
 
-const STATUSES: BackgroundWorkStatus[] = [
-  "running",
-  "completed",
-  "failed",
-  "cancelled",
-  "unknown",
-];
+const STATUSES: BackgroundWorkStatus[] = ["running", "completed", "failed", "cancelled", "unknown"];
 
 const OBSERVED_AT = "2026-11-13T00:00:00Z";
 
-const rank = (status: BackgroundWorkStatus) =>
-  status === "running" ? 0 : status === "unknown" ? 1 : 2;
+const rank = (status: BackgroundWorkStatus) => (status === "running" ? 0 : status === "unknown" ? 1 : 2);
 
 interface Step {
   id: string;
@@ -81,16 +73,10 @@ class Model {
     for (const id of listed) {
       const generation = this.records.get(id)?.generation ?? 0;
 
-      this.apply({
-        id,
-        eventId,
-        generation,
-        status: "running",
-        live,
-        turn: null,
-        progress: null,
-      });
-      this.records.get(id)!.roster = true;
+      this.apply({ id, eventId, generation, status: "running", live, turn: null, progress: null });
+      const record = this.records.get(id);
+      if (!record) throw new Error("Missing roster entry " + id);
+      record.roster = true;
     }
   }
 
@@ -139,10 +125,7 @@ class Model {
     if (generation < current.generation) return;
 
     if (generation > current.generation) {
-      this.records.set(id, {
-        ...created,
-        originTurn: current.originTurn ?? turn,
-      });
+      this.records.set(id, { ...created, originTurn: current.originTurn ?? turn });
       return;
     }
 
@@ -181,21 +164,17 @@ function update(step: Omit<Step, "live">): BackgroundWorkUpdate {
 }
 
 function drawStep(tc: hegel.TestCase, eventId: string): Step {
-  const id = `w${tc.draw(gs.integers({ minValue: 0, maxValue: 2 }))}`;
+  const id = `w${String(tc.draw(gs.integers({ minValue: 0, maxValue: 2 })))}`;
   const generation = tc.draw(gs.integers({ minValue: 0, maxValue: 2 }));
   const status = tc.draw(gs.sampledFrom(STATUSES));
   const live = tc.draw(gs.booleans());
-  const turn = tc.draw(gs.booleans())
-    ? `t${tc.draw(gs.integers({ minValue: 0, maxValue: 2 }))}`
-    : null;
-  const progress = tc.draw(gs.booleans())
-    ? `p${tc.draw(gs.integers({ minValue: 0, maxValue: 3 }))}`
-    : null;
+  const turn = tc.draw(gs.booleans()) ? `t${String(tc.draw(gs.integers({ minValue: 0, maxValue: 2 })))}` : null;
+  const progress = tc.draw(gs.booleans()) ? `p${String(tc.draw(gs.integers({ minValue: 0, maxValue: 3 })))}` : null;
 
   return { id, eventId, generation, status, live, turn, progress };
 }
 
-test("projection agrees with the reference model after every operation", () =>
+test("projection agrees with the reference model after every operation", () => {
   hegel.test(
     (tc) => {
       const model = new Model();
@@ -205,27 +184,23 @@ test("projection agrees with the reference model after every operation", () =>
 
       for (let index = 0; index < steps; index++) {
         const choice = tc.draw(gs.integers({ minValue: 0, maxValue: 9 }));
-        const eventId = `e${index}`;
+        const eventId = `e${String(index)}`;
 
         if (choice <= 5) {
           const step = drawStep(tc, eventId);
           tc.note(`update ${JSON.stringify(step)}`);
 
           const run = () => {
-            state = applyBackgroundUpdate(state, update(step), {
-              live: step.live,
-            }).state;
+            state = applyBackgroundUpdate(state, update(step), { live: step.live }).state;
             model.update(step);
           };
 
           run();
           delivered.push(run);
         } else if (choice <= 7) {
-          const listed = new Set(
-            ["w0", "w1", "w2"].filter(() => tc.draw(gs.booleans()))
-          );
+          const listed = new Set(["w0", "w1", "w2"].filter(() => tc.draw(gs.booleans())));
           const live = tc.draw(gs.booleans());
-          tc.note(`roster [${[...listed]}] live=${live}`);
+          tc.note(`roster [${[...listed].join(",")}] live=${String(live)}`);
 
           const run = () => {
             const roster = {
@@ -252,10 +227,8 @@ test("projection agrees with the reference model after every operation", () =>
           state = markBackgroundWorkStale(state);
           model.disconnect();
         } else if (delivered.length > 0) {
-          const redelivered = tc.draw(
-            gs.integers({ minValue: 0, maxValue: delivered.length - 1 })
-          );
-          tc.note(`redeliver #${redelivered}`);
+          const redelivered = tc.draw(gs.integers({ minValue: 0, maxValue: delivered.length - 1 }));
+          tc.note(`redeliver #${String(redelivered)}`);
 
           delivered[redelivered]();
         }
@@ -264,7 +237,8 @@ test("projection agrees with the reference model after every operation", () =>
       }
     },
     { testCases: 300 }
-  ));
+  );
+});
 
 function replayEvent(
   id: string,
@@ -289,9 +263,7 @@ function fold(events: BackgroundWorkConversationEvent[], live: boolean) {
 
     state = result.state;
     outcomes.push(
-      ...result.transitions.map(
-        (record) => `${record.workId}#${record.generation}:${record.status}`
-      )
+      ...result.transitions.map((record) => `${record.workId}#${String(record.generation)}:${record.status}`)
     );
   }
 
@@ -314,18 +286,13 @@ function drawHistory(tc: hegel.TestCase, id: string) {
 
   for (let index = 0; index < length; index++) {
     const status = tc.draw(gs.sampledFrom(STATUSES));
-    const progress = tc.draw(gs.booleans()) ? `${id}-p${index}` : null;
+    const progress = tc.draw(gs.booleans()) ? `${id}-p${String(index)}` : null;
 
-    events.push(
-      replayEvent(id, `${id}-${index}`, generation, status, progress)
-    );
+    events.push(replayEvent(id, `${id}-${String(index)}`, generation, status, progress));
 
     // Only live evidence revives work that ended without an outcome, so a
     // provider that runs it again does so as a new generation.
-    if (
-      status === "unknown" ||
-      (status !== "running" && tc.draw(gs.booleans()))
-    ) {
+    if (status === "unknown" || (status !== "running" && tc.draw(gs.booleans()))) {
       generation += 1;
     }
   }
@@ -333,10 +300,7 @@ function drawHistory(tc: hegel.TestCase, id: string) {
   return events;
 }
 
-function interleave(
-  tc: hegel.TestCase,
-  histories: BackgroundWorkConversationEvent[][]
-) {
+function interleave(tc: hegel.TestCase, histories: BackgroundWorkConversationEvent[][]) {
   const cursors = histories.map(() => 0);
   const total = histories.reduce((sum, history) => sum + history.length, 0);
   const interleaved: BackgroundWorkConversationEvent[] = [];
@@ -345,8 +309,7 @@ function interleave(
     const open = histories
       .map((history, index) => (cursors[index] < history.length ? index : -1))
       .filter((index) => index >= 0);
-    const pick =
-      open[tc.draw(gs.integers({ minValue: 0, maxValue: open.length - 1 }))];
+    const pick = open[tc.draw(gs.integers({ minValue: 0, maxValue: open.length - 1 }))];
 
     interleaved.push(histories[pick][cursors[pick]++]);
   }
@@ -354,18 +317,14 @@ function interleave(
   return interleaved;
 }
 
-test("live, full replay and paged replay agree; duplicates and interleaving of independent work are invisible", () =>
+test("live, full replay and paged replay agree; duplicates and interleaving of independent work are invisible", () => {
   hegel.test(
     (tc) => {
       const histories = ["a", "b", "c"].map((id) => drawHistory(tc, id));
       const ordered = histories.flat();
       const interleaved = interleave(tc, histories);
-      const duplicated = interleaved.flatMap((event) =>
-        tc.draw(gs.booleans()) ? [event, event] : [event]
-      );
-      const boundary = tc.draw(
-        gs.integers({ minValue: 0, maxValue: interleaved.length })
-      );
+      const duplicated = interleaved.flatMap((event) => (tc.draw(gs.booleans()) ? [event, event] : [event]));
+      const boundary = tc.draw(gs.integers({ minValue: 0, maxValue: interleaved.length }));
 
       const live = fold(ordered, true);
       const replay = fold(ordered, false);
@@ -378,9 +337,7 @@ test("live, full replay and paged replay agree; duplicates and interleaving of i
       expect(lifecycle(pagedFull.state)).toEqual(lifecycle(replay.state));
 
       expect(replay.outcomes).toEqual(live.outcomes);
-      expect([...permuted.outcomes].sort()).toEqual(
-        [...replay.outcomes].sort()
-      );
+      expect([...permuted.outcomes].sort()).toEqual([...replay.outcomes].sort());
       for (const outcome of pagedOlder.outcomes) {
         expect(pagedFull.outcomes).toContain(outcome);
       }
@@ -388,87 +345,52 @@ test("live, full replay and paged replay agree; duplicates and interleaving of i
       expect(activeBackgroundWorkCount(replay.state)).toBe(0);
     },
     { testCases: 300 }
-  ));
+  );
+});
 
-describe("store ownership and isolation", () => {
-  const session = (id: string, backend: string): ChatSession => ({
+test("foreground lifecycle changes keep background work isolated by session", () => {
+  const ids = ["a", "b"] as const;
+  const session = (id: string): ChatSession => ({
     id,
     label: id,
+    projectPath: "/" + id,
     messages: [],
     status: "open",
     harness: "claude",
-    backendSessionId: backend,
+    backendSessionId: "backend-" + id,
     providerResumeId: null,
-    lifecycle: "idle",
-    lifecycleError: null,
-    streamingAssistant: null,
   });
+  const actions = useChatStore.getState();
 
-  const resetSession = (stored: ChatSession): ChatSession => ({
-    ...stored,
-    backgroundWork: undefined,
-    messages: [],
-    lifecycle: "idle",
-  });
-
-  beforeEach(() => {
-    useChatStore.setState({
-      sessions: {
-        a: { ...session("a", "backend-a"), projectPath: "/one" },
-        b: { ...session("b", "backend-b"), projectPath: "/two" },
-      },
-      activeSessionId: "a",
-      paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
-      panelOpen: false,
-    });
-  });
-
-  test("same native ids in different sessions and projects stay isolated; foreground lifecycle never clears work", () =>
-    hegel.test(
-      (tc) => {
-        useChatStore.setState((state) => ({
-          sessions: {
-            a: resetSession(state.sessions.a),
-            b: resetSession(state.sessions.b),
-          },
-        }));
-        const models = { a: new Model(), b: new Model() };
-        const steps = tc.draw(gs.integers({ minValue: 0, maxValue: 30 }));
-
-        for (let index = 0; index < steps; index++) {
-          const target = tc.draw(gs.sampledFrom(["a", "b"] as const));
-
-          if (tc.draw(gs.integers({ minValue: 0, maxValue: 3 })) === 0) {
-            const lifecycle = tc.draw(
-              gs.sampledFrom(["streaming", "idle", "error"] as const)
-            );
-            useChatStore.getState().setSessionLifecycle(target, lifecycle);
-          } else {
-            const step: Step = {
-              id: `w${tc.draw(gs.integers({ minValue: 0, maxValue: 1 }))}`,
-              eventId: `${target}-${index}`,
-              generation: 0,
-              status: tc.draw(gs.sampledFrom(STATUSES)),
-              live: true,
-              turn: null,
-              progress: null,
-            };
-
-            useChatStore.getState().applyBackgroundWork(target, update(step));
-            models[target].update(step);
-          }
-
-          for (const id of ["a", "b"] as const) {
-            const stored = useChatStore.getState().sessions[id];
-            const outcomeRows = stored.messages.filter(
-              (message) => message.kind === "background_outcome"
-            ).length;
-
-            models[id].check(stored.backgroundWork ?? EMPTY_BACKGROUND_WORK);
-            expect(outcomeRows).toBeLessThanOrEqual(models[id].seen.size);
-          }
+  hegel.test(
+    (tc) => {
+      useChatStore.setState({
+        ...useChatStore.getInitialState(),
+        sessions: { a: session("a"), b: session("b") },
+        activeSessionId: "a",
+      });
+      const models = { a: new Model(), b: new Model() };
+      const steps = tc.draw(gs.integers({ minValue: 1, maxValue: 30 }));
+      for (let n = 0; n < steps; n++) {
+        const target = tc.draw(gs.sampledFrom(ids));
+        if (tc.draw(gs.integers({ minValue: 0, maxValue: 3 })) === 0) {
+          actions.setSessionLifecycle(target, tc.draw(gs.sampledFrom(["streaming", "idle", "error"] as const)));
+        } else {
+          const step = { ...drawStep(tc, String(n)), live: true };
+          actions.applyBackgroundWork(target, update(step));
+          models[target].update(step);
         }
-      },
-      { testCases: 150 }
-    ));
+
+        const sessions: Partial<Record<string, ChatSession>> = useChatStore.getState().sessions;
+        for (const id of ids) {
+          const stored = sessions[id];
+          if (!stored) throw new Error("Missing chat " + id);
+          models[id].check(stored.backgroundWork ?? EMPTY_BACKGROUND_WORK);
+          const outcomes = stored.messages.filter((message) => message.kind === "background_outcome");
+          expect(outcomes.length).toBeLessThanOrEqual(models[id].seen.size);
+        }
+      }
+    },
+    { testCases: 150 }
+  );
 });

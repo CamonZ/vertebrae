@@ -7,7 +7,7 @@ import { useChatStore } from "../stores/chatStore";
 import {
   clearPersistedLocalChatSessions,
   loadPersistedLocalChatSession,
-} from "../utils/localChatPersistence";
+} from "../query/localChatPersistence";
 import { useChatAssociation, useChatAssociationDriver } from "./useChatAssociation";
 
 vi.mock("../bindings", () => ({

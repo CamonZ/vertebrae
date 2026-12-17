@@ -17,7 +17,7 @@ import { queryKeys } from "../query/queryKeys";
 import {
   hydrateLocalChatSessionIndex,
   summarizeLocalChatSession,
-} from "../utils/localChatPersistence";
+} from "../query/localChatPersistence";
 import { localChatSessionTaskId } from "../utils/localChatSessionGroups";
 
 const EMPTY_IDS: ReadonlySet<string> = new Set();

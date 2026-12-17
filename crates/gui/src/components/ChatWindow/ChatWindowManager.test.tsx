@@ -48,7 +48,7 @@ import {
   clearPersistedLocalChatSessions,
   loadPersistedLocalChatSession,
   persistLocalChatSession,
-} from "../../utils/localChatPersistence";
+} from "../../query/localChatPersistence";
 import { HISTORY_WIDTH_STORAGE_KEY } from "../../hooks/useChatHistoryPanelLayout";
 import { commands, events, type LocalChatProjectHistory } from "../../bindings";
 import { queryClient } from "../../query";
@@ -71,6 +71,8 @@ vi.mock("../../bindings", async () => {
   const { withBuiltinProviders } = await import("../../test/localChatCatalog");
   return {
     commands: {
+      prewarmLocalChatSession: vi.fn().mockResolvedValue({ status: "ok", data: false }),
+      releaseLocalChatStandby: vi.fn().mockResolvedValue({ status: "ok", data: null }),
       loadLocalChatProjectHistory: vi.fn(),
       loadCachedLocalChatProjectExclusions: vi.fn(),
       getTaskRunHistory: vi.fn().mockResolvedValue({

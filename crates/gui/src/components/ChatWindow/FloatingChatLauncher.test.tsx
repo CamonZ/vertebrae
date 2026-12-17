@@ -1,4 +1,4 @@
-import {listPersistedLocalChatSessions} from "../../utils/localChatPersistence";
+import {listPersistedLocalChatSessions} from "../../query/localChatPersistence";
 import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import {
@@ -14,7 +14,7 @@ import { useChatStore, type ChatSession } from "../../stores/chatStore";
 import {
   clearPersistedLocalChatSessions,
   loadPersistedLocalChatSession,
-} from "../../utils/localChatPersistence";
+} from "../../query/localChatPersistence";
 
 const mockGetCurrentProjectPath = vi.fn();
 const mockGetMainChatWorktree = vi.fn();

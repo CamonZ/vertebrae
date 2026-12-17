@@ -3439,7 +3439,6 @@
       "@typescript-eslint/no-non-null-assertion": 2
     },
     "src/components/thread/toolChange/ToolChangeBlock.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
       "@typescript-eslint/restrict-template-expressions": 3,
       "@typescript-eslint/no-non-null-assertion": 1,
       "@typescript-eslint/no-unnecessary-type-assertion": 1
@@ -4185,15 +4184,6 @@
       "@typescript-eslint/no-floating-promises": 7
     },
     "src/stores/backgroundWork.property.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/restrict-template-expressions": 12,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "max-lines": 1
-    },
-    "src/stores/backgroundWork.ts": {
-      "@typescript-eslint/switch-exhaustiveness-check": 1,
-      "complexity": 2,
-      "@typescript-eslint/no-unnecessary-condition": 4,
       "max-lines": 1
     },
     "src/stores/chatAttentionStore.test.ts": {
@@ -4204,9 +4194,6 @@
     "src/stores/chatAttentionStore.ts": {
       "@typescript-eslint/no-confusing-void-expression": 5,
       "@typescript-eslint/no-dynamic-delete": 1
-    },
-    "src/stores/chatMessagePolicy.ts": {
-      "complexity": 1
     },
     "src/stores/chatSideColumnStore.test.ts": {
       "@typescript-eslint/no-unnecessary-condition": 4
@@ -4221,46 +4208,15 @@
       "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/stores/chatStore.replay.model.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 5,
       "complexity": 2,
       "@typescript-eslint/no-unnecessary-condition": 1,
       "max-depth": 1
     },
-    "src/stores/chatStore.runPanes.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
     "src/stores/chatStore.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 14,
-      "@typescript-eslint/no-confusing-void-expression": 15,
-      "@typescript-eslint/require-await": 5,
-      "max-lines": 1,
-      "@typescript-eslint/no-unsafe-assignment": 5,
-      "@typescript-eslint/no-non-null-assertion": 15,
-      "@typescript-eslint/no-floating-promises": 5,
-      "@typescript-eslint/unbound-method": 4
-    },
-    "src/stores/chatStore.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 67,
-      "complexity": 16,
-      "max-lines": 1,
-      "@typescript-eslint/restrict-template-expressions": 5,
-      "@typescript-eslint/no-unsafe-member-access": 3,
-      "max-depth": 3,
-      "@typescript-eslint/no-unsafe-assignment": 2,
-      "@typescript-eslint/no-non-null-assertion": 7,
-      "@typescript-eslint/no-floating-promises": 54,
-      "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/no-meaningless-void-operator": 3,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/only-throw-error": 2,
-      "@typescript-eslint/use-unknown-in-catch-callback-variable": 3
+      "max-lines": 1
     },
     "src/stores/chatViewMemory.test.ts": {
       "@typescript-eslint/no-non-null-assertion": 1
-    },
-    "src/stores/chatWorkspace.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 2
     },
     "src/stores/commandPaletteStore.ts": {
       "@typescript-eslint/no-confusing-void-expression": 3

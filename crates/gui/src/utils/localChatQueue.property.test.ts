@@ -47,7 +47,7 @@ const catalogSnapshot = () => io.catalog;
 
 async function boot() {
   vi.resetModules();
-  const storage = await import("./localChatPersistence");
+  const storage = await import("../query/localChatPersistence");
   const { useChatStore } = await import("../stores/chatStore");
   const { flushNextQueuedMessage } =
     await import("../hooks/localChatTurnDelivery");

@@ -11,23 +11,12 @@
  *   `unknown`. Losing the backend connection marks running work unconfirmed.
  */
 
-import type {
-  LocalChatBackgroundRosterEvent,
-  LocalChatBackgroundWorkEvent,
-} from "../bindings";
-import type {
-  BackgroundRosterConversationEvent,
-  BackgroundWorkConversationEvent,
-} from "../types/conversation";
+import type { LocalChatBackgroundRosterEvent, LocalChatBackgroundWorkEvent } from "../bindings";
+import type { BackgroundRosterConversationEvent, BackgroundWorkConversationEvent } from "../types/conversation";
 import type { ChatMessage } from "./chatStore";
 
 export type BackgroundWorkKind = "command" | "other";
-export type BackgroundWorkStatus =
-  | "running"
-  | "completed"
-  | "failed"
-  | "cancelled"
-  | "unknown";
+export type BackgroundWorkStatus = "running" | "completed" | "failed" | "cancelled" | "unknown";
 
 export interface BackgroundWorkUpdate {
   eventId: string;
@@ -51,30 +40,17 @@ export interface BackgroundRosterUpdate {
   eventId: string;
   observedAt: string;
   turnId: string | null;
-  work: Array<{
-    workId: string;
-    kind: BackgroundWorkKind;
-    providerKind: string | null;
-    description: string | null;
-  }>;
+  work: Pick<BackgroundWorkUpdate, "workId" | "kind" | "providerKind" | "description">[];
 }
 
-export interface BackgroundWorkRecord {
-  workId: string;
-  generation: number;
-  kind: BackgroundWorkKind;
-  providerKind: string | null;
-  status: BackgroundWorkStatus;
-  description: string | null;
-  progress: string | null;
-  launchToolId: string | null;
+export interface BackgroundWorkRecord extends Omit<
+  BackgroundWorkUpdate,
+  "eventId" | "observedAt" | "turnId" | "threadId"
+> {
   /** Turn in which the work was first seen; later turns never take it over. */
   originTurnId: string | null;
   ownerThreadId: string | null;
-  startedAt: string | null;
   updatedAt: string;
-  finishedAt: string | null;
-  error: string | null;
   /** Running was confirmed by live delivery on the current connection. */
   fresh: boolean;
   rosterTracked: boolean;
@@ -87,26 +63,16 @@ export interface BackgroundWorkState {
   nextOrder: number;
 }
 
-export type BackgroundWorkTransition = BackgroundWorkRecord;
-
 export interface BackgroundApplyResult {
   state: BackgroundWorkState;
-  transitions: BackgroundWorkTransition[];
+  transitions: BackgroundWorkRecord[];
 }
 
 const MAX_SEEN_EVENT_IDS = 512;
 
-export const EMPTY_BACKGROUND_WORK: BackgroundWorkState = {
-  records: {},
-  seenEventIds: [],
-  nextOrder: 0,
-};
+export const EMPTY_BACKGROUND_WORK: BackgroundWorkState = { records: {}, seenEventIds: [], nextOrder: 0 };
 
-const DEFINITIVE = new Set<BackgroundWorkStatus>([
-  "completed",
-  "failed",
-  "cancelled",
-]);
+const DEFINITIVE = new Set<BackgroundWorkStatus>(["completed", "failed", "cancelled"]);
 
 export function isDefinitive(status: BackgroundWorkStatus): boolean {
   return DEFINITIVE.has(status);
@@ -116,15 +82,11 @@ export function isActiveBackgroundWork(record: BackgroundWorkRecord): boolean {
   return record.status === "running" && record.fresh;
 }
 
-export function backgroundWorkKind(
-  value: string | undefined
-): BackgroundWorkKind {
+export function backgroundWorkKind(value: string | undefined): BackgroundWorkKind {
   return value === "command" ? value : "other";
 }
 
-export function backgroundWorkStatus(
-  value: string | undefined
-): BackgroundWorkStatus {
+export function backgroundWorkStatus(value = "unknown"): BackgroundWorkStatus {
   switch (value) {
     case "running":
     case "completed":
@@ -136,9 +98,7 @@ export function backgroundWorkStatus(
   }
 }
 
-export function backgroundUpdateFromEvent(
-  payload: LocalChatBackgroundWorkEvent
-): BackgroundWorkUpdate {
+export function backgroundUpdateFromEvent(payload: LocalChatBackgroundWorkEvent): BackgroundWorkUpdate {
   return {
     eventId: payload.event_id,
     workId: payload.work_id,
@@ -158,9 +118,7 @@ export function backgroundUpdateFromEvent(
   };
 }
 
-export function backgroundRosterFromEvent(
-  payload: LocalChatBackgroundRosterEvent
-): BackgroundRosterUpdate {
+export function backgroundRosterFromEvent(payload: LocalChatBackgroundRosterEvent): BackgroundRosterUpdate {
   return {
     eventId: payload.event_id,
     observedAt: payload.observed_at,
@@ -184,39 +142,35 @@ function remember(state: BackgroundWorkState, eventId: string) {
   return seenEventIds;
 }
 
-function freshRecord(
-  update: BackgroundWorkUpdate,
-  live: boolean,
-  order: number
-): BackgroundWorkRecord {
-  const terminal = update.status !== "running";
+type WorkSnapshot = Omit<BackgroundWorkUpdate, "eventId">;
 
+function freshRecord(update: WorkSnapshot, live: boolean, order: number): BackgroundWorkRecord {
+  const { observedAt, turnId, threadId, ...fields } = update;
+  const running = update.status === "running";
   return {
-    workId: update.workId,
-    generation: update.generation,
-    kind: update.kind,
-    providerKind: update.providerKind,
-    status: update.status,
-    description: update.description,
-    progress: update.progress,
-    launchToolId: update.launchToolId,
-    originTurnId: update.turnId,
-    ownerThreadId: update.threadId,
-    startedAt: update.startedAt,
-    updatedAt: update.observedAt,
-    finishedAt: terminal ? update.finishedAt : null,
-    error: terminal ? update.error : null,
-    fresh: !terminal && live,
+    ...fields,
+    originTurnId: turnId,
+    ownerThreadId: threadId,
+    updatedAt: observedAt,
+    finishedAt: running ? null : update.finishedAt,
+    error: running ? null : update.error,
+    fresh: running && live,
     rosterTracked: false,
     order,
   };
 }
 
-function acceptsStatus(
-  current: BackgroundWorkRecord,
-  update: BackgroundWorkUpdate,
-  live: boolean
-): boolean {
+function restart(current: BackgroundWorkRecord, update: WorkSnapshot, live: boolean) {
+  return {
+    ...freshRecord(update, live, current.order),
+    originTurnId: current.originTurnId ?? update.turnId,
+    ownerThreadId: current.ownerThreadId ?? update.threadId,
+    description: update.description ?? current.description,
+    launchToolId: update.launchToolId ?? current.launchToolId,
+  };
+}
+
+function acceptsStatus(current: BackgroundWorkRecord, update: WorkSnapshot, live: boolean): boolean {
   if (isDefinitive(current.status)) return isDefinitive(update.status);
   if (current.status === "unknown" && update.status === "running") return live;
   return true;
@@ -225,31 +179,17 @@ function acceptsStatus(
 /** Returns `current` itself when nothing changes, so callers can skip copies. */
 function nextRecord(
   current: BackgroundWorkRecord | undefined,
-  update: BackgroundWorkUpdate,
+  update: WorkSnapshot,
   live: boolean,
   order: number
 ): BackgroundWorkRecord {
   if (!current) return freshRecord(update, live, order);
+  if (update.generation > current.generation) return restart(current, update, live);
   if (update.generation < current.generation) return current;
-
-  if (update.generation > current.generation) {
-    const restarted = freshRecord(update, live, current.order);
-
-    return {
-      ...restarted,
-      originTurnId: current.originTurnId ?? restarted.originTurnId,
-      ownerThreadId: current.ownerThreadId ?? restarted.ownerThreadId,
-      description: restarted.description ?? current.description,
-      launchToolId: restarted.launchToolId ?? current.launchToolId,
-    };
-  }
 
   const merged: BackgroundWorkRecord = {
     ...current,
-    kind:
-      current.kind === "other" && update.kind !== "other"
-        ? update.kind
-        : current.kind,
+    kind: current.kind === "other" ? update.kind : current.kind,
     providerKind: current.providerKind ?? update.providerKind,
     description: update.description ?? current.description,
     launchToolId: current.launchToolId ?? update.launchToolId,
@@ -259,6 +199,10 @@ function nextRecord(
     return sameRecord(current, merged) ? current : merged;
   }
 
+  return applyStatus(merged, update, live);
+}
+
+function applyStatus(merged: BackgroundWorkRecord, update: WorkSnapshot, live: boolean) {
   const terminal = update.status !== "running";
 
   return {
@@ -274,19 +218,18 @@ function nextRecord(
 }
 
 function sameRecord(a: BackgroundWorkRecord, b: BackgroundWorkRecord) {
-  return (Object.keys(a) as Array<keyof BackgroundWorkRecord>).every(
-    (key) => a[key] === b[key]
-  );
+  return (Object.keys(a) as Array<keyof BackgroundWorkRecord>).every((key) => a[key] === b[key]);
 }
 
-function becameTerminal(
-  before: BackgroundWorkRecord | undefined,
-  after: BackgroundWorkRecord
-): boolean {
+function becameTerminal(before: BackgroundWorkRecord | undefined, after: BackgroundWorkRecord): boolean {
   if (after.status === "running") return false;
   if (!before || before.generation !== after.generation) return true;
 
   return before.status !== after.status;
+}
+
+function workById(records: BackgroundWorkState["records"], id: string): BackgroundWorkRecord | undefined {
+  return Object.prototype.hasOwnProperty.call(records, id) ? records[id] : undefined;
 }
 
 export function applyBackgroundUpdate(
@@ -294,20 +237,18 @@ export function applyBackgroundUpdate(
   update: BackgroundWorkUpdate,
   options: { live: boolean }
 ): BackgroundApplyResult {
-  if (state.seenEventIds.includes(update.eventId)) {
+  const { eventId, ...snapshot } = update;
+  if (state.seenEventIds.includes(eventId)) {
     return { state, transitions: [] };
   }
 
-  const before = state.records[update.workId];
-  const after = nextRecord(before, update, options.live, state.nextOrder);
+  const before = workById(state.records, update.workId);
+  const after = nextRecord(before, snapshot, options.live, state.nextOrder);
 
   return {
     state: {
-      records:
-        after === before
-          ? state.records
-          : { ...state.records, [update.workId]: after },
-      seenEventIds: remember(state, update.eventId),
+      records: after === before ? state.records : { ...state.records, [update.workId]: after },
+      seenEventIds: remember(state, eventId),
       nextOrder: before ? state.nextOrder : state.nextOrder + 1,
     },
     transitions: becameTerminal(before, after) ? [after] : [],
@@ -325,22 +266,13 @@ export function applyBackgroundRoster(
 
   const listed = new Set(roster.work.map((entry) => entry.workId));
   const records = { ...state.records };
-  const transitions: BackgroundWorkTransition[] = [];
+  const transitions: BackgroundWorkRecord[] = [];
 
   // A roster replaces the previous one: listed work that left it has ended
   // without a reported outcome.
   for (const record of Object.values(records)) {
-    if (
-      record.rosterTracked &&
-      record.status === "running" &&
-      !listed.has(record.workId)
-    ) {
-      const ended = {
-        ...record,
-        status: "unknown" as const,
-        fresh: false,
-        updatedAt: roster.observedAt,
-      };
+    if (record.rosterTracked && record.status === "running" && !listed.has(record.workId)) {
+      const ended = { ...record, status: "unknown" as const, fresh: false, updatedAt: roster.observedAt };
 
       records[record.workId] = ended;
       transitions.push(ended);
@@ -350,17 +282,13 @@ export function applyBackgroundRoster(
   let nextOrder = state.nextOrder;
 
   for (const entry of roster.work) {
-    const before = records[entry.workId];
+    const before = workById(records, entry.workId);
     const after = nextRecord(
       before,
       {
-        eventId: roster.eventId,
-        workId: entry.workId,
+        ...entry,
         generation: before?.generation ?? 0,
-        kind: entry.kind,
-        providerKind: entry.providerKind,
         status: "running",
-        description: entry.description,
         progress: null,
         launchToolId: null,
         startedAt: null,
@@ -375,28 +303,17 @@ export function applyBackgroundRoster(
     );
 
     if (!before) nextOrder += 1;
-    records[entry.workId] = after.rosterTracked
-      ? after
-      : { ...after, rosterTracked: true };
+    records[entry.workId] = { ...after, rosterTracked: true };
   }
 
-  return {
-    state: {
-      records,
-      seenEventIds: remember(state, roster.eventId),
-      nextOrder,
-    },
-    transitions,
-  };
+  return { state: { records, seenEventIds: remember(state, roster.eventId), nextOrder }, transitions };
 }
 
 /**
  * After the provider connection is lost or replaced, running work stays listed
  * but unconfirmed until live evidence arrives again.
  */
-export function markBackgroundWorkStale(
-  state: BackgroundWorkState
-): BackgroundWorkState {
+export function markBackgroundWorkStale(state: BackgroundWorkState): BackgroundWorkState {
   let changed = false;
   const records = { ...state.records };
 
@@ -410,9 +327,7 @@ export function markBackgroundWorkStale(
   return changed ? { ...state, records } : state;
 }
 
-export function backgroundWorkRows(
-  state: BackgroundWorkState | null | undefined
-): BackgroundWorkRecord[] {
+export function backgroundWorkRows(state: BackgroundWorkState | null | undefined): BackgroundWorkRecord[] {
   if (!state) return [];
 
   return Object.values(state.records)
@@ -420,17 +335,13 @@ export function backgroundWorkRows(
     .sort((a, b) => a.order - b.order);
 }
 
-export function activeBackgroundWorkCount(
-  state: BackgroundWorkState | null | undefined
-): number {
+export function activeBackgroundWorkCount(state: BackgroundWorkState | null | undefined): number {
   if (!state) return 0;
 
   return Object.values(state.records).filter(isActiveBackgroundWork).length;
 }
 
-export function backgroundOutcomeMessages(
-  transitions: BackgroundWorkTransition[]
-): ChatMessage[] {
+export function backgroundOutcomeMessages(transitions: BackgroundWorkRecord[]): ChatMessage[] {
   return transitions.flatMap((record) =>
     record.status === "running"
       ? []

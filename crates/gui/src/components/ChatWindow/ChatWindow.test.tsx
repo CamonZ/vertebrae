@@ -43,7 +43,7 @@ import {
   pullRequest,
 } from "../../test/fakeGithub";
 import { useDocumentStore } from "./workspace/documentStore";
-import { loadPersistedLocalChatSession } from "../../utils/localChatPersistence";
+import { loadPersistedLocalChatSession } from "../../query/localChatPersistence";
 import {
   routeLocalChatSessionEndEvent,
   routeLocalChatSessionErrorEvent,
@@ -85,6 +85,8 @@ vi.mock("../../bindings", async () => {
   const { withBuiltinProviders } = await import("../../test/localChatCatalog");
   return {
     commands: {
+      prewarmLocalChatSession: vi.fn().mockResolvedValue({ status: "ok", data: false }),
+      releaseLocalChatStandby: vi.fn().mockResolvedValue({ status: "ok", data: null }),
       worktreeFileExists: vi
         .fn()
         .mockResolvedValue({ status: "ok", data: true }),

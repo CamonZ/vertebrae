@@ -24,7 +24,7 @@ import {
   DEFAULT_LOCAL_CHAT_HARNESS,
   isLocalChatSessionCleared,
   loadLastUsedLocalChatModelId,
-} from "../utils/localChatPersistence";
+} from "../query/localChatPersistence";
 import {
   hasStaleReasoningEffort,
   hasStaleSpeedTier,

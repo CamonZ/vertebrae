@@ -1,25 +1,11 @@
 import { replaySpeedTier } from "../utils/localChatSpeedTier";
 import type { ChatMessage, ChatSession } from "./chatStore";
-import {
-  parseSessionLogs,
-  type ConversationEvent,
-} from "../types/conversation";
+import { parseSessionLogs, type ConversationEvent } from "../types/conversation";
 import { sanitizeSessionMessages } from "./chatMessagePolicy";
-import {
-  backgroundOutcomeMessages,
-  EMPTY_BACKGROUND_WORK,
-  foldBackgroundEvent,
-} from "./backgroundWork";
-import {
-  mergeReplayMessages,
-  reconcileReplayMessages,
-  unmatchedMessages,
-} from "./providerReplayMerge";
+import { backgroundOutcomeMessages, EMPTY_BACKGROUND_WORK, foldBackgroundEvent } from "./backgroundWork";
+import { mergeReplayMessages, reconcileReplayMessages, unmatchedMessages } from "./providerReplayMerge";
 
-export type ReplayContext = Pick<
-  ChatSession,
-  "id" | "createdAt" | "providerResumeId" | "steeringTurnIds"
->;
+export type ReplayContext = Pick<ChatSession, "id" | "createdAt" | "providerResumeId" | "steeringTurnIds">;
 
 export interface ReplayPreparation {
   recoveredSpeedTier?: string;
@@ -44,15 +30,12 @@ export interface PreparedReplay {
  * snapshot in `input`. Merged messages reuse projected objects, so returning
  * both adds only an array of references to the structured clone.
  */
-export function prepareProviderReplay(
-  input: ReplayPreparation
-): PreparedReplay {
+export function prepareProviderReplay(input: ReplayPreparation): PreparedReplay {
   const projected = replayLinesToChatMessages(input.lines, input.context);
   return {
     projected,
     recoveredSpeedTier:
-      input.recoveredSpeedTier ??
-      replaySpeedTier(input.lines, input.context.providerResumeId),
+      input.recoveredSpeedTier ?? replaySpeedTier(input.lines, input.context.providerResumeId),
     ...mergeProjectedReplay(projected, input),
   };
 }
@@ -62,35 +45,25 @@ export function mergeProjectedReplay(
   projected: ChatMessage[],
   input: Omit<ReplayPreparation, "lines" | "context">
 ): { messages: ChatMessage[]; installedMessageCount: number } {
-  const currentPrefix = input.messages.slice(0, input.previousInstalled.length);
+  const { messages, previousInstalled } = input;
+  if (!input.refresh && input.kind === "initial") return mergeReplayMessages(projected, messages);
 
-  const reconciled =
-    input.refresh || input.kind === "older"
-      ? reconcileReplayMessages(
-          projected,
-          input.previousInstalled,
-          currentPrefix
-        )
-      : projected;
-  const liveMessages =
-    input.refresh || input.kind === "older"
-      ? [
-          ...unmatchedMessages(input.previousInstalled, currentPrefix),
-          ...input.messages.slice(input.previousInstalled.length),
-        ]
-      : input.messages;
+  const prefix = messages.slice(0, previousInstalled.length);
+  const reconciled = reconcileReplayMessages(projected, previousInstalled, prefix);
+  const liveMessages = [
+    ...unmatchedMessages(previousInstalled, prefix),
+    ...messages.slice(previousInstalled.length),
+  ];
 
   if (input.kind === "older") {
-    const messages = [...reconciled, ...liveMessages];
-    return { messages, installedMessageCount: messages.length };
+    const combined = [...reconciled, ...liveMessages];
+    return { messages: combined, installedMessageCount: combined.length };
   }
 
   return mergeReplayMessages(reconciled, liveMessages);
 }
 
-function conversationEventToChatMessage(
-  event: ConversationEvent
-): ChatMessage | null {
+function conversationEventToChatMessage(event: ConversationEvent): ChatMessage | null {
   switch (event.kind) {
     case "gate_evaluation":
       return {
@@ -101,7 +74,9 @@ function conversationEventToChatMessage(
       };
     case "user_message":
       return {
-        kind: "user", text: event.text, timestamp: event.timestamp,
+        kind: "user",
+        text: event.text,
+        timestamp: event.timestamp,
         ...(event.inputId ? { inputId: event.inputId } : {}),
         ...(event.turnId ? { turnId: event.turnId } : {}),
       };
@@ -113,14 +88,9 @@ function conversationEventToChatMessage(
         ...(event.itemId ? { itemId: event.itemId } : {}),
         ...(event.turnId ? { turnId: event.turnId } : {}),
         ...(event.lifecycle
-          ? {
-              lifecycle: event.lifecycle,
-              isPartial: event.lifecycle === "streaming",
-            }
+          ? { lifecycle: event.lifecycle, isPartial: event.lifecycle === "streaming" }
           : {}),
-        ...(event.parentToolUseId
-          ? { parentToolUseId: event.parentToolUseId }
-          : {}),
+        ...(event.parentToolUseId ? { parentToolUseId: event.parentToolUseId } : {}),
       };
     case "tool_call":
       return {
@@ -129,9 +99,7 @@ function conversationEventToChatMessage(
         toolId: event.toolId,
         input: JSON.stringify(event.input ?? {}),
         timestamp: event.timestamp,
-        ...(event.parentToolUseId
-          ? { parentToolUseId: event.parentToolUseId }
-          : {}),
+        ...(event.parentToolUseId ? { parentToolUseId: event.parentToolUseId } : {}),
       };
     case "tool_result":
       return {
@@ -140,9 +108,7 @@ function conversationEventToChatMessage(
         result: event.result,
         isError: event.isError,
         timestamp: event.timestamp,
-        ...(event.parentToolUseId
-          ? { parentToolUseId: event.parentToolUseId }
-          : {}),
+        ...(event.parentToolUseId ? { parentToolUseId: event.parentToolUseId } : {}),
       };
     case "file_edit":
       return {
@@ -151,40 +117,24 @@ function conversationEventToChatMessage(
         status: event.status,
         changes: event.changes,
         timestamp: event.timestamp,
-        ...(event.parentToolUseId
-          ? { parentToolUseId: event.parentToolUseId }
-          : {}),
+        ...(event.parentToolUseId ? { parentToolUseId: event.parentToolUseId } : {}),
       };
     case "session_start":
-      return {
-        kind: "session_start",
-        model: event.model,
-        timestamp: event.timestamp,
-      };
+      return { kind: "session_start", model: event.model, timestamp: event.timestamp };
     case "session_end":
       return {
         kind: "session_end",
-        ...(event.successful !== undefined
-          ? { successful: event.successful }
-          : {}),
+        ...(event.successful !== undefined ? { successful: event.successful } : {}),
         durationMs: event.durationMs,
         costUsd: event.costUsd,
         numTurns: event.numTurns,
         timestamp: event.timestamp,
       };
     case "task_notification":
-      return {
-        kind: "task_notification",
-        message: event.message,
-        timestamp: event.timestamp,
-      };
+      return { kind: "task_notification", message: event.message, timestamp: event.timestamp };
     case "thinking":
       return event.text.startsWith("[error]")
-        ? {
-            kind: "error",
-            message: event.text.replace(/^\[error\]\s*/, ""),
-            timestamp: event.timestamp,
-          }
+        ? { kind: "error", message: event.text.replace(/^\[error\]\s*/, ""), timestamp: event.timestamp }
         : null;
     default:
       return null;
@@ -201,10 +151,7 @@ function conversationEventToChatMessage(
  * tool-pair and file-edit pairing), so a page boundary is not a projection
  * boundary.
  */
-export function replayLinesToChatMessages(
-  lines: string[],
-  session: ReplayContext
-): ChatMessage[] {
+export function replayLinesToChatMessages(lines: string[], session: ReplayContext): ChatMessage[] {
   const logs = lines.map((content) => {
     let eventId: string | undefined;
 
@@ -237,10 +184,7 @@ export function replayLinesToChatMessages(
   const messages: ChatMessage[] = [];
 
   for (const event of parseSessionLogs(logs)) {
-    if (
-      event.kind === "background_work" ||
-      event.kind === "background_roster"
-    ) {
+    if (event.kind === "background_work" || event.kind === "background_roster") {
       // Replayed work is history, so it is never shown as running now.
       const result = foldBackgroundEvent(background, event, { live: false });
 
@@ -252,14 +196,8 @@ export function replayLinesToChatMessages(
     const message = conversationEventToChatMessage(event);
     if (!message) continue;
     const localTurnId =
-      message.kind === "user" && message.inputId
-        ? session.steeringTurnIds?.[message.inputId]
-        : undefined;
-    messages.push(
-      message.kind === "user" && localTurnId
-        ? { ...message, turnId: localTurnId }
-        : message
-    );
+      message.kind === "user" && message.inputId ? session.steeringTurnIds?.[message.inputId] : undefined;
+    messages.push(message.kind === "user" && localTurnId ? { ...message, turnId: localTurnId } : message);
   }
 
   return sanitizeSessionMessages(messages, session.providerResumeId);

@@ -12,23 +12,14 @@ import {
   type ChatWorkspaceLayout,
 } from "./chatWorkspace";
 
-const chat = (n: number): ChatPane => ({ id: `e${n}`, sessionId: `s${n}` });
+const chat = (n: number): ChatPane => ({ id: `e${String(n)}`, sessionId: `s${String(n)}` });
 
-function workspace(
-  count: number,
-  layout: Partial<ChatWorkspaceLayout> = {}
-): ChatWorkspaceLayout {
+function workspace(count: number, layout: Partial<ChatWorkspaceLayout> = {}): ChatWorkspaceLayout {
   const order = Array.from({ length: count }, (_, index) => chat(index + 1));
-  return {
-    ...EMPTY_WORKSPACE,
-    order,
-    activeId: order[0]?.id ?? null,
-    ...layout,
-  };
+  return { ...EMPTY_WORKSPACE, order, activeId: order[0]?.id ?? null, ...layout };
 }
 
-const ids = (layout: ChatWorkspaceLayout) =>
-  layout.order.map((pane) => pane.id);
+const ids = (layout: ChatWorkspaceLayout) => layout.order.map((pane) => pane.id);
 
 describe("activateEntry", () => {
   it("activates a tab, keeping the strip order", () => {
@@ -50,9 +41,7 @@ describe("activateByOffset", () => {
     ["e3", 1, "e1"],
     ["e1", -1, "e3"],
   ])("from %s by %i wraps to %s", (from, offset, to) => {
-    expect(
-      activateByOffset(workspace(3, { activeId: from }), offset).activeId
-    ).toBe(to);
+    expect(activateByOffset(workspace(3, { activeId: from }), offset).activeId).toBe(to);
   });
 });
 
@@ -68,9 +57,7 @@ describe("insertEntryAfterActive", () => {
     const next = insertEntryAfterActive(layout, chat(99));
     expect(next.order).toHaveLength(31);
     expect(next.order[4]).toEqual({ id: "e99", sessionId: "s99" });
-    expect(next.order.filter((pane) => pane.id !== "e99")).toEqual(
-      layout.order
-    );
+    expect(next.order.filter((pane) => pane.id !== "e99")).toEqual(layout.order);
     expect(next.activeId).toBe("e99");
   });
 });
@@ -83,9 +70,7 @@ describe("closeEntry", () => {
   });
 
   it("activates the chat to the left when closing the last tab", () => {
-    expect(closeEntry(workspace(3, { activeId: "e3" }), "e3").activeId).toBe(
-      "e2"
-    );
+    expect(closeEntry(workspace(3, { activeId: "e3" }), "e3").activeId).toBe("e2");
   });
 
   it("keeps the last open chat", () => {
@@ -108,29 +93,13 @@ describe("moveEntry", () => {
   });
 
   it("drops a dragged chat in front of another, either direction", () => {
-    expect(ids(moveEntryBefore(workspace(3), "e1", "e3"))).toEqual([
-      "e2",
-      "e1",
-      "e3",
-    ]);
-    expect(ids(moveEntryBefore(workspace(3), "e3", "e1"))).toEqual([
-      "e3",
-      "e1",
-      "e2",
-    ]);
+    expect(ids(moveEntryBefore(workspace(3), "e1", "e3"))).toEqual(["e2", "e1", "e3"]);
+    expect(ids(moveEntryBefore(workspace(3), "e3", "e1"))).toEqual(["e3", "e1", "e2"]);
   });
 
   it("drops at the end for a null or unknown target", () => {
-    expect(ids(moveEntryBefore(workspace(3), "e1", null))).toEqual([
-      "e2",
-      "e3",
-      "e1",
-    ]);
-    expect(ids(moveEntryBefore(workspace(3), "e1", "gone"))).toEqual([
-      "e2",
-      "e3",
-      "e1",
-    ]);
+    expect(ids(moveEntryBefore(workspace(3), "e1", null))).toEqual(["e2", "e3", "e1"]);
+    expect(ids(moveEntryBefore(workspace(3), "e1", "gone"))).toEqual(["e2", "e3", "e1"]);
   });
 
   it("leaves the layout when the chat lands where it is", () => {
