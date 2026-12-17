@@ -23,7 +23,6 @@ import {
 import { activeBackgroundWorkCount } from "../stores/backgroundWork";
 import { BackgroundActivityPanel } from "../components/ChatWindow/BackgroundActivityPanel";
 import {
-  resetLocalChatTurnRoutingForTests,
   routeLocalChatBackgroundRosterEvent,
   routeLocalChatBackgroundWorkEvent,
   routeLocalChatSessionEndEvent,
@@ -74,7 +73,6 @@ function session(harness: "claude" | "codex"): ChatSession {
 }
 
 function reset(harness: "claude" | "codex") {
-  resetLocalChatTurnRoutingForTests();
 
   useChatStore.setState({
     sessions: { session: session(harness) },
