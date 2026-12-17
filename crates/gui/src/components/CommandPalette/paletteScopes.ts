@@ -7,6 +7,7 @@ import {
 
 /** One focused-area scope the palette offers, innermost first. */
 export interface PaletteContextScope {
+  initialQuery?: string;
   id: ContextScopeId;
   label: string;
   items: readonly PaletteItem[];

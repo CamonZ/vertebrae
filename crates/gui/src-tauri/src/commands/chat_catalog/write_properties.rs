@@ -160,7 +160,7 @@ fn write_reduction_model_preserves_state_and_elides_noop_saves(tc: TestCase) {
     for step in 0..steps {
         let project = if tc.draw(gs::booleans()) { "p0" } else { "p1" };
         let project_path = format!("/work/{project}");
-        let chat = format!("c{}", tc.draw(gs::integers::<u8>().max_value(2)));
+        let chat = format!("{project}-c{}", tc.draw(gs::integers::<u8>().max_value(2)));
         let op = tc.draw(gs::integers::<u8>().max_value(6));
 
         match op {
@@ -757,4 +757,62 @@ async fn representative_workload_reports_saves_and_bytes_by_trigger() {
         events.len(),
     );
     assert!(after_bytes * 10 < before_bytes);
+}
+
+#[hegel::test]
+fn latest_chat_revision_owns_the_session_across_restarts(tc: TestCase) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("catalog.json");
+    let mut store = DurableCatalog::load(path.clone()).unwrap();
+    let session = make_session("/a", "chat", "original");
+    let mut latest = 0;
+    let mut owner = "a";
+
+    let _ = store.apply(|catalog| {
+        apply_local_projection(
+            catalog,
+            dir.path(),
+            owner,
+            &[&session],
+            &SyncRequest::Recover,
+        )
+    });
+    store.commit(SaveTrigger::LocalEdit).unwrap();
+
+    let revisions = (0..12).map(|_| tc.draw(gs::integers::<u8>().min_value(1).max_value(9)));
+    for revision in [1, 2, 1].into_iter().chain(revisions) {
+        let project = if revision % 2 == 0 { "b" } else { "a" };
+        let entry = Entry {
+            id: EntityKey::chat("chat"),
+            revision: u64::from(revision),
+            payload: payload(revision),
+        };
+        let changed = apply_entry(&mut store, project, entry).unwrap();
+        assert_eq!(changed, revision > latest);
+
+        if revision > latest {
+            latest = revision;
+            owner = project;
+        }
+
+        store.reload().unwrap();
+        let other = if owner == "a" { "b" } else { "a" };
+        let stale = make_session(&format!("/{other}"), "chat", "stale");
+        let edit = SyncRequest::Edit {
+            deleted_ids: &[],
+            changed_ids: None,
+        };
+        let mutation = store
+            .apply(|catalog| apply_local_projection(catalog, dir.path(), other, &[&stale], &edit));
+
+        assert_eq!(mutation, Mutation::Unchanged);
+        let catalog = store.catalog();
+        assert!(catalog.chat(other, "chat").is_none());
+        assert_eq!(
+            catalog.chat(owner, "chat").unwrap().visible(),
+            &payload(latest)
+        );
+        assert!(catalog.sidecars.contains_key(&key(owner, "chat")));
+        assert!(!catalog.sidecars.contains_key(&key(other, "chat")));
+    }
 }

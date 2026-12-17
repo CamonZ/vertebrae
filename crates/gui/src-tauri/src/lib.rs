@@ -214,6 +214,7 @@ fn create_builder() -> Builder {
             commands::chat_catalog::load_local_chat_project_history,
             commands::chat_catalog::load_cached_local_chat_project_exclusions,
             commands::chat_catalog::deliver_local_chat_catalog_outbox,
+            commands::chat_catalog::move_local_chat,
             commands::chat_catalog::export_local_chat_catalog_diagnostic,
             commands::save_local_chat_session_index,
             commands::save_local_chat_queue,

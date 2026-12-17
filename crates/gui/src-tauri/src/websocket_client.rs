@@ -629,6 +629,12 @@ impl PhoenixFrame {
             "daemon_created" => row.daemon(connection.into(), DaemonChangeType::Created),
             "daemon_updated" => row.daemon(connection.into(), DaemonChangeType::Updated),
             "daemon_deleted" => row.daemon(connection.into(), DaemonChangeType::Deleted),
+            "chat_catalog_moved" => {
+                row.scope(connection)?;
+                let mut change: CatalogChange = decode(&payload)?;
+                change.project_id = decode(&payload["destination_project_id"])?;
+                Ok(Effect::Catalog(CatalogEvent::Chat(change)))
+            }
             "chat_catalog_created" | "chat_catalog_updated" | "chat_catalog_deleted" => {
                 row.scope(connection)?;
                 Ok(Effect::Catalog(CatalogEvent::Chat(decode(&payload)?)))
@@ -1118,6 +1124,12 @@ mod tests {
                 Ok(Effect::Ignore)
             ));
         }
+        let mut moved = payload.clone();
+        moved["destination_project_id"] = json!("destination");
+        assert!(matches!(
+            frame("accounts:me", "chat_catalog_moved", moved).effect("backend"),
+            Ok(Effect::Catalog(CatalogEvent::Chat(change))) if change.project_id == "destination"
+        ));
         let update = frame("accounts:me", "chat_catalog_updated", payload.clone());
         assert!(matches!(
             update.effect("backend"),

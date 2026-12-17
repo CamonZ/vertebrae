@@ -1,4 +1,4 @@
-import {replaceSessions} from "../../query/localChatSessionQueries";
+import { replaceSessions } from "../../query/localChatSessionQueries";
 import { useRef } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -85,6 +85,111 @@ function type(value: string) {
 }
 
 describe("CommandPalette", () => {
+  it.each(["atlas", "atl"])(
+    "completes destination %s and executes once on Return",
+    async (slug) => {
+      const run = vi.fn();
+      const wrong = vi.fn();
+      const item: PaletteItem = {
+        id: "move",
+        scope: "chat",
+        label: "Move to project",
+        run: wrong,
+        argument: {
+          placeholder: "Search projects",
+          heading: "Destination project",
+          verb: "move",
+          load: () =>
+            Promise.resolve(
+              ["atlas-docs", "harbor", "atlas"].map(
+                (name): PaletteItem => ({
+                  id: name,
+                  scope: "chat",
+                  label: name,
+                  run: name === "atlas" ? run : wrong,
+                })
+              )
+            ),
+        },
+      };
+      renderPalette();
+      act(() => {
+        useCommandPaletteStore
+          .getState()
+          .openPalette("chat", [contextScope("chat", [item])]);
+      });
+      type("move to project " + (slug === "atl" ? "" : slug));
+      const input = screen.getByTestId("command-palette-input");
+      await screen.findByRole("option", { name: "atlas" });
+      expect(screen.getByText("Move to project")).toBeVisible();
+      if (slug === "atl") {
+        expect(
+          screen.getAllByRole("option").map((row) => row.textContent)
+        ).toEqual(["atlas", "atlas-docs", "harbor"]);
+        fireEvent.keyDown(input, { key: "Enter" });
+        expect(run).not.toHaveBeenCalled();
+        type(slug);
+      }
+      expect(screen.queryByText("harbor")).toBeNull();
+      if (slug === "atl") {
+        fireEvent.keyDown(input, { key: "Tab" });
+        expect(input).toHaveValue("atlas");
+      }
+      fireEvent.keyDown(input, { key: "Enter" });
+      await act(async () => {
+        await Promise.resolve();
+      });
+      expect(run).toHaveBeenCalledOnce();
+      expect(wrong).not.toHaveBeenCalled();
+      expect(screen.queryByRole("dialog")).toBeNull();
+    }
+  );
+
+  it("matches choices by any part of their name or detail and hides the scope tabs", async () => {
+    const item: PaletteItem = {
+      id: "move",
+      scope: "chat",
+      label: "Move to project",
+      run: vi.fn(),
+      argument: {
+        placeholder: "Search projects by name or folder…",
+        heading: "Move from atlas to",
+        verb: "move",
+        load: () =>
+          Promise.resolve(
+            (
+              [
+                ["atlas-docs", "~/work/atlas-docs"],
+                ["harbor", "~/clients/harbor"],
+              ] as const
+            ).map(
+              ([label, detail]): PaletteItem => ({
+                id: label,
+                scope: "chat",
+                label,
+                detail,
+                run: vi.fn(),
+              })
+            )
+          ),
+      },
+    };
+    renderPalette();
+    act(() => {
+      useCommandPaletteStore
+        .getState()
+        .openPalette("chat", [contextScope("chat", [item])]);
+    });
+    type("Move to project docs");
+    await screen.findByRole("option", { name: /atlas-docs/ });
+    expect(screen.queryByRole("option", { name: /harbor/ })).toBeNull();
+    expect(screen.getByRole("group", { name: "Move from atlas to" })).toBeVisible();
+    expect(screen.queryByRole("tablist", { name: "Palette scope" })).toBeNull();
+
+    type("clients");
+    await screen.findByRole("option", { name: /harbor/ });
+  });
+
   beforeEach(() => {
     replaceSessions({}, true);
     useEntityPanelStore.getState().reset();
@@ -500,7 +605,9 @@ describe("Chats tree", () => {
     const sessionIds = () =>
       useChatStore
         .getState()
-        .paneLayout.order.map((pane) => ("sessionId" in pane ? pane.sessionId : null));
+        .paneLayout.order.map((pane) =>
+          "sessionId" in pane ? pane.sessionId : null
+        );
     const input = openTree();
     fireEvent.keyDown(input, { key: "Enter" });
     expect(sessionIds()).toEqual(["live"]);

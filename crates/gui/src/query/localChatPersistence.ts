@@ -69,27 +69,47 @@ function mergeCatalogEntry(
   sessionId: string,
   raw: LocalChatSessionIndexEntry | null
 ): ChatSession | null | undefined {
-  if (
-    !hasCatalog() ||
-    pendingChangedIds.has(sessionId) ||
-    pendingDeletedIds.has(sessionId) ||
-    isLocalChatSessionCleared(sessionId)
-  )
+  if (!hasCatalog() || pendingDeletedIds.has(sessionId) || isLocalChatSessionCleared(sessionId)) {
     return undefined;
+  }
 
   const local = Object.prototype.hasOwnProperty.call(sessions, sessionId) ? sessions[sessionId] : undefined;
   if (raw === null) {
-    if (!local) return undefined;
+    if (!local || pendingChangedIds.has(sessionId)) return undefined;
     clearSessionFiles(local);
     Reflect.deleteProperty(sessions, sessionId);
     return null;
   }
 
-  const session = normalizeLocalChatSession(raw);
-  if (session?.id !== sessionId) return undefined;
-  restoreLocalContent(session, local);
+  const session = reconcileSession(sessionId, raw, local);
+  if (!session) return undefined;
+
   sessions[sessionId] = session;
   return session;
+}
+
+function reconcileSession(id: string, raw: LocalChatSessionIndexEntry, local?: ChatSession) {
+  const session = normalizeLocalChatSession(raw);
+  if (session?.id !== id) return undefined;
+
+  if (pendingChangedIds.has(id)) {
+    if (!local) return undefined;
+    const moved = rebaseProject(local, session);
+    return moved === local ? undefined : moved;
+  }
+
+  restoreLocalContent(session, local);
+  return session;
+}
+
+function rebaseProject(local: ChatSession, remote?: ChatSession): ChatSession {
+  const path = normalizeProjectPath(remote?.projectPath);
+  if (!path || path === normalizeProjectPath(local.projectPath)) return local;
+
+  const moved = { ...local, projectPath: path };
+  pendingChangedIds.set(local.id, moved);
+  void scheduleIndexSave();
+  return moved;
 }
 
 function restoreLocalContent(session: ChatSession, local?: ChatSession) {
@@ -218,7 +238,7 @@ export async function refreshLocalChatSessionIndex(isCurrent: () => boolean) {
   for (const id of new Set([...Object.keys(before), ...Object.keys(current)])) {
     const session = current[id];
     if (session === before[id] && !pendingChangedIds.has(id)) continue;
-    if (session) merged[id] = session;
+    if (session) merged[id] = rebaseProject(session, merged[id]);
     else Reflect.deleteProperty(merged, id);
   }
 

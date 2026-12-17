@@ -430,6 +430,63 @@ pub(super) fn merge(catalog: &mut Catalog, project: &str, entry: Entry) -> Mutat
     merge_entry(catalog, project, entry, MergeSource::Observed)
 }
 
+impl Catalog {
+    /// The other project holding this chat at the highest revision. Owned, so
+    /// the caller can relocate the chat while holding the answer.
+    pub(super) fn other_chat_owner(&self, project: &str, id: &EntityKey) -> Option<(String, u64)> {
+        if !matches!(id, EntityKey::Chat(_)) {
+            return None;
+        }
+
+        self.projects
+            .iter()
+            .filter(|(candidate, _)| candidate.as_str() != project)
+            .filter_map(|(candidate, records)| {
+                let record = records.get(id)?;
+                Some((candidate.as_str(), record.remote.revision))
+            })
+            .max_by_key(|(_, revision)| *revision)
+            .map(|(owner, revision)| (owner.to_owned(), revision))
+    }
+
+    fn relocate_chat(&mut self, from: &str, to: &str, chat: &ChatId) {
+        let id = EntityKey::Chat(chat.clone());
+        let Some(mut record) = self
+            .projects
+            .get_mut(from)
+            .and_then(|rows| rows.remove(&id))
+        else {
+            return;
+        };
+
+        if record.is_import_only() {
+            record.clear_intent();
+        } else if record.is_pending() {
+            record.mark_conflicted(true);
+        }
+        *self.upsert(to, &id) = record;
+
+        let old = super::key(from, &chat.0);
+        let new = super::key(to, &chat.0);
+        if let Some(sidecar) = self.sidecars.remove(&old) {
+            self.sidecars.insert(new.clone(), sidecar);
+        }
+        if let Some(inventory) = self.annotations.remove(&old) {
+            self.annotations.insert(new.clone(), inventory);
+        }
+
+        self.migration.pending.remove(&old);
+        if self.migration.verified.remove(&old) {
+            self.migration.verified.insert(new);
+        }
+        for project in [from, to] {
+            if let Some(ids) = self.history_exclusions.get_mut(project) {
+                ids.retain(|id| id != &chat.0);
+            }
+        }
+    }
+}
+
 /// Ignore stale rows and duplicate revisions. A physical delete can arrive
 /// with the revision of its last live row and still supersedes that row.
 pub(super) fn merge_entry(
@@ -448,7 +505,16 @@ pub(super) fn merge_entry(
         if entry.revision < record.remote.revision || (was_deleted && !deleted) {
             return Mutation::Unchanged;
         }
+    } else if let EntityKey::Chat(chat) = &key {
+        if let Some((owner, revision)) = catalog.other_chat_owner(project, &key) {
+            if revision >= entry.revision {
+                return Mutation::Unchanged;
+            }
+
+            catalog.relocate_chat(&owner, project, chat);
+        }
     }
+
     let record = catalog.upsert(project, &key);
     let was_deleted = record.remote.payload["deleted"] == true;
     let should_update = entry.revision > record.remote.revision
@@ -565,6 +631,8 @@ impl EntityKind {
 
 #[derive(Deserialize)]
 pub(super) struct WireEntry {
+    #[serde(rename = "projectId")]
+    pub(super) project: Option<String>,
     #[serde(alias = "chatId", alias = "threadId")]
     pub(super) id: String,
     pub(super) revision: u64,

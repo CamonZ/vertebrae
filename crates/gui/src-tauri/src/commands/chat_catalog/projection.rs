@@ -260,12 +260,14 @@ pub(super) fn hydrate_record(
         let gate = previous
             .and_then(|s| s.gate.as_ref())
             .or_else(|| sidecar.and_then(|s| s.gate.as_ref()));
-        let association = hydrate_association(
+        let mut association = hydrate_association(
             local,
             payload.task_id,
             payload.metadata.level,
             payload.metadata.pr,
         );
+        forget_moved_checkout(&mut association, project_path, previous, sidecar);
+
         (None, Some(association), gate.cloned())
     };
 
@@ -284,6 +286,27 @@ pub(super) fn hydrate_record(
         association,
         gate,
     }))
+}
+
+/// A chat moved to another project keeps its task link but not the old
+/// project's worktree, branch, or pending worktree and ticket requests.
+fn forget_moved_checkout(
+    association: &mut Value,
+    project_path: &str,
+    previous: Option<&LocalChatSessionIndexEntry>,
+    sidecar: Option<&migration::Sidecar>,
+) {
+    let previous_path = previous
+        .and_then(|session| session.project_path.as_deref())
+        .or_else(|| sidecar.and_then(|local| local.project_path.as_deref()));
+    if previous_path.is_none_or(|path| path == project_path) {
+        return;
+    }
+    association["worktreePath"] = Value::Null;
+    association["branch"] = Value::Null;
+    association["defaultWorktree"] = json!(false);
+    association["awaitingWorktree"] = Value::Null;
+    association["awaitingTicket"] = Value::Null;
 }
 
 pub(super) fn hydrate_association(

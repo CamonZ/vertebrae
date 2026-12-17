@@ -11,10 +11,9 @@ import {
   gateChatBinding,
   hiddenTurn,
 } from "../utils/gateChat";
-import {
-  getConnectionGeneration,
-  getSelectedProjectScope,
-} from "../stores/projectSelection";
+import { getConnectionGeneration } from "../stores/projectSelection";
+import { useNotificationStore } from "../stores/notificationStore";
+import { normalizeProjectPath } from "../utils/localChatCatalog";
 import { readGateDraft } from "./useHumanInputDraft";
 import type { HumanInputGateContext } from "../utils/humanInputGate";
 import {
@@ -169,12 +168,21 @@ export async function sendGateHiddenTurn(
 
 async function gateProjectPath(projectId: string | null): Promise<string | null> {
   try {
-    if (projectId && projectId !== getSelectedProjectScope()?.project_id) {
-      const result = await commands.getProjects();
-      return result.status === "ok" ? result.data.find(project => project.project_id === projectId)?.path ?? null : null;
+    if (!projectId) {
+      const current = await commands.getCurrentProjectPath();
+      return current.status === "ok" ? normalizeProjectPath(current.data) : null;
     }
-    const result = await commands.getCurrentProjectPath();
-    return result.status === "ok" && result.data ? result.data : null;
+
+    const result = await commands.getProjects();
+    if (result.status === "error") return null;
+
+    const owner = result.data.find((project) => project.project_id === projectId);
+    const path = normalizeProjectPath(owner?.path);
+    const conflict = result.data.some(
+      (project) => project.project_id !== projectId && normalizeProjectPath(project.path) === path
+    );
+
+    return conflict ? null : path;
   } catch {
     return null;
   }
@@ -196,7 +204,17 @@ export async function resolveGateInChat(
   const generation = getConnectionGeneration();
   const projectPath = await gateProjectPath(context.run.project_id);
   if (generation !== getConnectionGeneration()) return null;
-  if (context.run.project_id && !projectPath) return null;
+  if (!projectPath) {
+    useNotificationStore.getState().addNotification({
+      type: "error",
+      entity: "project",
+      entityId: context.run.project_id,
+      message: "Cannot open the gate chat. Check the saved project path for this run.",
+    });
+    return null;
+  }
+
+
   const draft = await readGateDraft(binding.execution_id);
   if (generation !== getConnectionGeneration()) return null;
   const gate = { ...binding, draftable: draft !== null, draft };

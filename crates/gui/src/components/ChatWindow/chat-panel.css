@@ -636,6 +636,14 @@
 .hc-panel .hc-worktree-slug {
   min-width: 6ch;
 }
+.hc-panel .hc-project-badge-action {
+  border: 0;
+  cursor: pointer;
+}
+.hc-panel .hc-project-badge-action:hover:not(:disabled) {
+  background: var(--bg-3);
+  color: var(--fg);
+}
 @media (max-width: 520px) {
   .hc-panel .hc-worktree-slug {
     flex-basis: 27%;

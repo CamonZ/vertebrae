@@ -1370,3 +1370,25 @@ async fn acp_outbox_recovery_preserves_the_original_association_and_mutation() {
         );
     }
 }
+
+#[tokio::test]
+async fn stale_write_follows_the_authoritative_owner_without_retrying_the_source() {
+    let (server, client) = server(|body| {
+        assert!(body["query"].as_str().unwrap().contains("projectId revision"));
+        ResponseTemplate::new(200).set_body_json(json!({"data":{"putChatCatalog":{
+            "status":"conflict","entry":{"id":"chat","projectId":"new","revision":2,"payload":payload(1)}
+        }}}))
+    }).await;
+    let dir = tempfile::tempdir().unwrap();
+    let mut store = DurableCatalog::load(dir.path().join("catalog.json")).unwrap();
+    let _ = store.apply(|catalog| enqueue(catalog, "old", "chat", payload(2)));
+    deliver(&client, "old", "machine", &mut store)
+        .await
+        .unwrap();
+    store.reload().unwrap();
+    assert_eq!(writes(&server).await.len(), 1);
+    assert!(store.catalog().chat("old", "chat").is_none());
+    let row = store.catalog().chat("new", "chat").unwrap();
+    assert_eq!(row.remote.revision, 2);
+    assert_eq!(row.desired(), Some(&payload(2)));
+}

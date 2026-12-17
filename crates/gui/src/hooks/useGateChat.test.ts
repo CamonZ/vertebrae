@@ -20,6 +20,7 @@ import {
 
 vi.mock("../bindings", () => ({
   commands: {
+    getProjects: vi.fn(),
     getCurrentProjectPath: vi.fn().mockResolvedValue({
       status: "ok",
       data: "/test/project",
@@ -65,6 +66,40 @@ describe("resolveGateInChat", () => {
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
     });
+  });
+
+  it.each([false, true])("isolates gate reuse after a project mismatch (restart %s)", async (restart) => {
+    const original = await resolveGateInChat(context());
+    if (restart) useChatStore.setState({ sessions: {}, activeSessionId: null });
+
+    const run = { ...context().run, project_id: "owner" };
+    mockedCommands.getProjects.mockResolvedValue({
+      status: "ok",
+      data: [{ slug: "repo", project_id: "owner", path: "/owner" }],
+    });
+
+    const id = await resolveGateInChat(context({ run }));
+    expect(id).not.toBe(original);
+    if (!id) throw new Error("Missing gate chat");
+    expect(useChatStore.getState().sessions).toMatchObject({ [id]: { projectPath: "/owner" } });
+    expect(mockedCommands.createLocalChatSession.mock.lastCall?.[0]).toMatchObject({
+      working_dir: "/owner",
+    });
+    expect(await resolveGateInChat(context({ run }))).toBe(id);
+  });
+
+  it.each(["missing", "ambiguous"])("rejects a %s project before reading the draft", async (scenario) => {
+    const run = { ...context().run, project_id: "owner" };
+    const other = { slug: "other", project_id: "other", path: "/repo/" };
+    mockedCommands.getProjects.mockResolvedValueOnce({
+      status: "ok",
+      data: scenario === "missing" ? [other] : [other, { slug: "repo", project_id: "owner", path: "/repo" }],
+    });
+
+    expect(await resolveGateInChat(context({ run }))).toBeNull();
+    expect(mockedCommands.getHumanInputDraft.mock.calls).toHaveLength(0);
+    expect(mockedCommands.createLocalChatSession.mock.calls).toHaveLength(0);
+    expect(listPersistedLocalChatSessions()).toEqual([]);
   });
 
   it("retires a pending draft read when the project switches", async () => {

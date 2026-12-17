@@ -1,3 +1,4 @@
+import { moveChatCommand } from "./moveChat";
 import {
   useChatAttention,
   useMarkChatTurnViewed,
@@ -767,7 +768,15 @@ export function ChatWindow({
   const find = usePaneFind(conversationRef);
   const rootRef = useRef<HTMLDivElement>(null);
   const modelSettingsHandle = useRef<(() => void) | null>(null);
-  useChatWindowPalette(rootRef, chat, association.record, modelSettingsHandle);
+  const chatProjectLabel =
+    projectLabel ?? localChatSessionProjectDisplayName(chat.session?.projectPath);
+  const moveChat = moveChatCommand(
+    chat.session,
+    () => chat.closeLocalChatSession({ markClosed: false }),
+    chatProjectLabel
+  );
+
+  useChatWindowPalette(rootRef, chat, association.record, modelSettingsHandle, moveChat);
   useEffect(() => {
     if (!registerFind) return;
     registerFind(find.openFind);
@@ -807,6 +816,7 @@ export function ChatWindow({
       }
     >
       <ChatHeader
+        onMoveChat={moveChat ? () => void moveChat.run() : undefined}
         label={chat.session.title?.trim() || chat.session.label}
         attention={attention}
         isClosing={chat.lifecycle === "closing"}
@@ -829,10 +839,7 @@ export function ChatWindow({
         }
         isTitleRegenerating={chat.isTitleRegenerating}
         titleError={chat.titleError}
-        projectLabel={
-          projectLabel ??
-          localChatSessionProjectDisplayName(chat.session.projectPath)
-        }
+        projectLabel={chatProjectLabel}
         entity={
           association.record.ticketId
             ? {

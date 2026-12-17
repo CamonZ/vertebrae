@@ -221,6 +221,7 @@ export interface ChatPaneCommands {
   openModelSettings: (() => void) | null;
   linkedTicket: { id: string; title: string | null } | null;
   openTicket(id: string): void;
+  moveChat?: PaletteItem | undefined;
   clearMessages(): void;
 }
 
@@ -263,6 +264,7 @@ export function chatPaneItems(commands: ChatPaneCommands): PaletteItem[] {
           ),
         ]
       : []),
+    ...(commands.moveChat ? [commands.moveChat] : []),
     paletteOnlyItem("chat", "clear", "Clear messages", commands.clearMessages, {
       keywords: "reset transcript",
     }),
@@ -278,7 +280,8 @@ export function useChatWindowPalette(
   ref: RefObject<HTMLElement | null>,
   chat: ReturnType<typeof useChatSession>,
   association: { ticketId: string | null; ticketTitle: string | null } | null,
-  openModelSettings: RefObject<(() => void) | null>
+  openModelSettings: RefObject<(() => void) | null>,
+  moveChat?: PaletteItem
 ) {
   const openTask = useEntityPanelStore((state) => state.openTask);
   useChatPaletteScope(ref, () => {
@@ -300,6 +303,7 @@ export function useChatWindowPalette(
         ? { id: ticketId, title: association?.ticketTitle ?? null }
         : null,
       openTicket: openTask,
+      moveChat,
       clearMessages: () => void chat.handleClearMessages(),
     });
   });
