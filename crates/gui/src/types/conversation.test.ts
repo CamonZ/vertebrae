@@ -6,7 +6,7 @@ import {
 } from "./conversation";
 import type { SessionLog } from "../bindings";
 import { conversationEventsToThread } from "../components/thread/normalize";
-import { mergeFetchedSessionLogs } from "../stores/mergeFetchedSessionLogs";
+import { mergeFetchedSessionLogs } from "../query/mergeFetchedSessionLogs";
 import { GATE_CHAT_KICKOFF, hiddenTurn } from "../utils/gateChat";
 
 describe("getToolIcon", () => {

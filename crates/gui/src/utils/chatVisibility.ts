@@ -1,10 +1,8 @@
+import { useUIStore } from "../stores/uiStore";
 import { commands } from "../bindings";
 import { useChatStore } from "../stores/chatStore";
 import { getProjectScopeGeneration } from "../stores/projectSelection";
-import {
-  useShellStore,
-  type ChatPanelPresentation,
-} from "../stores/shellStore";
+import { type ChatPanelPresentation } from "../stores/uiStore";
 import { loadMainChatWorktree } from "./chatAssociation/defaultWorktree";
 import {
   hasDurableLocalChatContent,
@@ -46,8 +44,8 @@ export function nextChatView(view: ChatView, intent: ChatIntent): ChatView {
 
 export function useChatPageShown() {
   const panelOpen = useChatStore((state) => state.panelOpen);
-  const expanded = useShellStore(
-    (state) => state.chatPanelPresentation === "expanded"
+  const expanded = useUIStore(
+    (state) => state.chrome.chatPanelPresentation === "expanded"
   );
 
   return panelOpen && expanded;
@@ -69,10 +67,10 @@ let openRequest = 0;
 
 export function applyChatIntent(intent: ChatIntent) {
   const chat = useChatStore.getState();
-  const shell = useShellStore.getState();
+  const shell = useUIStore.getState();
   const before = {
     panelOpen: chat.panelOpen,
-    presentation: shell.chatPanelPresentation,
+    presentation: shell.chrome.chatPanelPresentation,
   };
   const after = nextChatView(before, intent);
 

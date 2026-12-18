@@ -1,3 +1,5 @@
+import { usePreferencesStore } from "../../stores/preferencesStore";
+import { useUIStore } from "../../stores/uiStore";
 import { replaceSessions } from "../../query/localChatSessionQueries";
 import { useRef } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
@@ -13,11 +15,6 @@ import {
 import { chatNumberHint } from "../ChatWindow/chatTabs";
 import { contextScope, usePaletteScope } from "./paletteScopes";
 import { useChatStore } from "../../stores/chatStore";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
-import { useProjectSwitcherStore } from "../../stores/projectSwitcherStore";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
-import { useFactoryFilterStore } from "../../stores/factoryFilterStore";
-import { useUIStore } from "../../stores/uiStore";
 
 vi.mock("../../hooks/useWorkflows", () => ({
   useWorkflows: () => ({
@@ -114,7 +111,7 @@ describe("CommandPalette", () => {
       };
       renderPalette();
       act(() => {
-        useCommandPaletteStore
+        useUIStore
           .getState()
           .openPalette("chat", [contextScope("chat", [item])]);
       });
@@ -176,7 +173,7 @@ describe("CommandPalette", () => {
     };
     renderPalette();
     act(() => {
-      useCommandPaletteStore
+      useUIStore
         .getState()
         .openPalette("chat", [contextScope("chat", [item])]);
     });
@@ -192,12 +189,8 @@ describe("CommandPalette", () => {
 
   beforeEach(() => {
     replaceSessions({}, true);
-    useEntityPanelStore.getState().reset();
-    useCommandPaletteStore.setState({
-      open: false,
-      scope: "all",
-      contexts: [],
-    });
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().closePalette();
     useChatStore.setState({
       sessions: {},
       paneLayout: { order: [], activeId: null },
@@ -208,7 +201,7 @@ describe("CommandPalette", () => {
     const run = vi.fn();
     renderPalette("/tasks");
     act(() =>
-      useCommandPaletteStore.getState().openPalette("changes", [
+      useUIStore.getState().openPalette("changes", [
         {
           id: "changes",
           label: "Changes",
@@ -235,14 +228,14 @@ describe("CommandPalette", () => {
       key: "Enter",
     });
     expect(run).toHaveBeenCalled();
-    expect(useCommandPaletteStore.getState().contexts).toEqual([]);
+    expect(useUIStore.getState().overlay.kind).toBe("none");
 
     openPalette();
     expect(screen.queryByRole("tab", { name: "Changes" })).toBeNull();
   });
 
   it("lists Switch project with its ⌘O key and hands over to the project switcher", () => {
-    useProjectSwitcherStore.setState({ open: false });
+    useUIStore.getState().closeSwitcher();
     renderPalette("/tasks");
     openPalette();
 
@@ -257,7 +250,7 @@ describe("CommandPalette", () => {
     expect(
       screen.queryByRole("dialog", { name: "Command palette" })
     ).toBeNull();
-    expect(useProjectSwitcherStore.getState().open).toBe(true);
+    expect(useUIStore.getState().overlay.kind === "project_switcher").toBe(true);
   });
 
   it("opens on '/' scoped to tasks on task pages, but not while typing", () => {
@@ -296,8 +289,8 @@ describe("CommandPalette", () => {
       document.getElementById("palette-option-factory-Delivery")
     ).not.toBeNull();
     fireEvent.click(screen.getByRole("option", { name: /Implement/ }));
-    expect(useFactoryFilterStore.getState().factoryName).toBe("Delivery");
-    expect(useEntityPanelStore.getState().selection).toMatchObject({
+    expect(useUIStore.getState().project.factoryName).toBe("Delivery");
+    expect(useUIStore.getState().project.selection).toMatchObject({
       type: "workflow",
       workflowId: "aaaaaaaa-0000-0000-0000-000000000000",
     });
@@ -391,7 +384,7 @@ describe("CommandPalette", () => {
       screen.queryByRole("option", { name: /Unrelated chore/ })
     ).toBeNull();
     fireEvent.click(option);
-    expect(useEntityPanelStore.getState().selection).toEqual({
+    expect(useUIStore.getState().project.selection).toEqual({
       type: "task",
       taskId: "df875b15-de5c-47b4-9d13-9e967b2487ea",
       target: { kind: "selected" },
@@ -418,7 +411,7 @@ describe("CommandPalette", () => {
     openPalette();
     type("theme light");
     fireEvent.click(screen.getByRole("option", { name: "Theme: Light" }));
-    expect(useUIStore.getState().theme).toBe("light");
+    expect(usePreferencesStore.getState().theme).toBe("light");
   });
 
   it("sets a named text-size preset from the launcher", () => {
@@ -426,7 +419,7 @@ describe("CommandPalette", () => {
     openPalette();
     type("font size larger");
     fireEvent.click(screen.getByRole("option", { name: /Text size: Larger/ }));
-    expect(useUIStore.getState().textSize).toBe("larger");
+    expect(usePreferencesStore.getState().textSize).toBe("larger");
   });
 
   it("sets a custom text-size percentage from the launcher", () => {
@@ -434,7 +427,7 @@ describe("CommandPalette", () => {
     openPalette();
     type("font size 112%");
     fireEvent.click(screen.getByRole("option", { name: "Text size: 112%" }));
-    expect(useUIStore.getState().textSize).toBe(112);
+    expect(usePreferencesStore.getState().textSize).toBe(112);
   });
 
   it("shows an empty state when nothing matches", () => {
@@ -475,11 +468,7 @@ describe("contextual scopes", () => {
   }
 
   beforeEach(() => {
-    useCommandPaletteStore.setState({
-      open: false,
-      scope: "all",
-      contexts: [],
-    });
+    useUIStore.getState().closePalette();
   });
 
   it("⌘K opens on the focused section; Tab and ⇧Tab walk section, chat, Chats, app scopes", () => {
@@ -526,11 +515,7 @@ describe("Chats tree", () => {
   const TICKET = "df875b15-de5c-47b4-9d13-9e967b2487ea";
 
   beforeEach(() => {
-    useCommandPaletteStore.setState({
-      open: false,
-      scope: "all",
-      contexts: [],
-    });
+    useUIStore.getState().closePalette();
     const summary = (
       id: string,
       title: string,

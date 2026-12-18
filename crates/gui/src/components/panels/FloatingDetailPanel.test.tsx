@@ -1,8 +1,7 @@
+import { useUIStore } from "../../stores/uiStore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { FloatingDetailPanel } from "./FloatingDetailPanel";
-import { usePanelFocusStore } from "../../stores/panelFocusStore";
-import { usePanelLayoutStore } from "../../stores/panelLayoutStore";
 
 function renderPanel(position?: "left-of-task") {
   return render(
@@ -26,12 +25,12 @@ describe("FloatingDetailPanel chat coordination", () => {
       value: 1200,
     });
     localStorage.clear();
-    usePanelFocusStore.getState().reset();
-    usePanelLayoutStore.getState().reset();
+    useUIStore.getState().resetPanelFocus();
+    useUIStore.getState().resetPanelLayout();
   });
 
   it("sits one frame gap beside the live normal chat width", () => {
-    usePanelLayoutStore.getState().setChatLayout({
+    useUIStore.getState().setChatLayout({
       isPresent: true,
       renderedWidth: 432,
       isMaximized: false,
@@ -47,7 +46,7 @@ describe("FloatingDetailPanel chat coordination", () => {
   });
 
   it("returns to the base right inset beneath maximized chat", () => {
-    usePanelLayoutStore.getState().setChatLayout({
+    useUIStore.getState().setChatLayout({
       isPresent: true,
       renderedWidth: 900,
       isMaximized: true,
@@ -64,7 +63,7 @@ describe("FloatingDetailPanel chat coordination", () => {
 
   it("overlays instead of collapsing when adjacent space is below the minimum", () => {
     window.innerWidth = 800;
-    usePanelLayoutStore.getState().setChatLayout({
+    useUIStore.getState().setChatLayout({
       isPresent: true,
       renderedWidth: 760,
       isMaximized: false,
@@ -80,7 +79,7 @@ describe("FloatingDetailPanel chat coordination", () => {
   });
 
   it("switches to overlay mode when a viewport resize removes adjacent space", () => {
-    usePanelLayoutStore.getState().setChatLayout({
+    useUIStore.getState().setChatLayout({
       isPresent: true,
       renderedWidth: 432,
       isMaximized: false,
@@ -101,12 +100,12 @@ describe("FloatingDetailPanel chat coordination", () => {
 
   it("keeps an attached panel reachable when chat and ticket exhaust adjacent space", () => {
     window.innerWidth = 1450;
-    usePanelLayoutStore.getState().setChatLayout({
+    useUIStore.getState().setChatLayout({
       isPresent: true,
       renderedWidth: 432,
       isMaximized: false,
     });
-    usePanelLayoutStore.getState().setTaskDetailLayout({
+    useUIStore.getState().setTaskDetailLayout({
       isPresent: true,
       renderedWidth: 480,
     });
@@ -128,12 +127,12 @@ describe("FloatingDetailPanel chat coordination", () => {
 
 describe("FloatingDetailPanel page reach", () => {
   beforeEach(() => {
-    usePanelLayoutStore.getState().reset();
+    useUIStore.getState().resetPanelLayout();
   });
 
   it("reserves its width beside the page until it starts closing", () => {
     const { rerender } = renderPanel();
-    expect(usePanelLayoutStore.getState().panelReach["test-detail"]).toBeGreaterThan(0);
+    expect(useUIStore.getState().chrome.panelReach["test-detail"]).toBeGreaterThan(0);
 
     rerender(
       <FloatingDetailPanel
@@ -147,7 +146,7 @@ describe("FloatingDetailPanel page reach", () => {
       </FloatingDetailPanel>
     );
 
-    expect(usePanelLayoutStore.getState().panelReach["test-detail"]).toBe(0);
+    expect(useUIStore.getState().chrome.panelReach["test-detail"]).toBe(0);
   });
 });
 

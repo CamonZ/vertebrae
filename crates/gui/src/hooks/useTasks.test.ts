@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { selectProjectScope, resetProjectScopedStores } from "../stores/projectScopedStores";
+import { selectProjectScope, resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { queryClient, queryKeys, upsertTaskInQueryCache } from "../query";
 

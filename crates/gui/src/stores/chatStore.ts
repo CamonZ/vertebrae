@@ -1,10 +1,11 @@
+import {hasOlder} from "../chat/replay";
 import { deleteChatTree, providerThreadSessionId } from "../query/deleteChatTree";
-import { reduceSession, settleChild, type SessionEvent } from "./sessionReducer";
+import { reduceSession, settleChild, type SessionEvent } from "../chat/sessionReducer";
 import { resetAcpHistoryRecovery } from "../utils/acpTranscriptPersistence";
 import { localChatActivityStatus } from "../utils/localChatActivity";
 import { flushPendingLocalChatText } from "../utils/localChatTextBatch";
 import { create } from "zustand";
-import { EMPTY_WORKSPACE } from "./chatWorkspace";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import {
   isDisposableClosedLocalChatSession,
   loadPersistedLocalChatSession,
@@ -12,22 +13,22 @@ import {
   isLocalChatSessionCleared,
   persistLocalChatSession
 } from "../query/localChatPersistence";
-import { forgetChatView } from "./chatViewMemory";
+import { forgetChatView } from "./uiSelectors";
 import { createSessionHistory } from "../query/sessionHistory";
-import { type LocalChatLifecycle, type ChatSession } from "./chatSession";
-import { type ChatStoreState, type ChatStore } from "./chatStoreTypes";
-import { chatNavigation, showSessionInTab, removeSessionsFromRuntime } from "./chatLayout";
-import { createProviderThreadSession, hydrateLocalSession, threadEvent, openChat } from "./openChat";
-import { sessionCommands, shouldPersist } from "./sessionCommands";
+import { type LocalChatLifecycle, type ChatSession } from "../chat/chatSession";
+import { type ChatStoreState, type ChatStore } from "../chat/chatStoreTypes";
+import { chatNavigation, showSessionInTab, removeSessionsFromRuntime } from "../chat/chatLayout";
+import { createProviderThreadSession, hydrateLocalSession, threadEvent, openChat } from "../chat/openChat";
+import { sessionCommands, shouldPersist } from "../chat/sessionCommands";
 
 export { providerThreadSessionId };
 export { isLocalChatLifecycleBusy } from "../utils/localChatActivity";
-export type { ChatPane, ChatWorkspaceLayout, LocalChatPane, RunChatPane, RunPaneTarget } from "./chatWorkspace";
-export { isRunPane, paneSessionIds } from "./chatWorkspace";
+export type { ChatPane, ChatWorkspaceLayout, LocalChatPane, RunChatPane, RunPaneTarget } from "../chat/chatWorkspace";
+export { isRunPane, paneSessionIds } from "../chat/chatWorkspace";
 
-export type * from "./chatSession";
-export type { ChatStore, OpenRunPaneOptions } from "./chatStoreTypes";
-export { normalizePaneLayout } from "./chatLayout";
+export type * from "../chat/chatSession";
+export type { ChatStore, OpenRunPaneOptions } from "../chat/chatStoreTypes";
+export { normalizePaneLayout } from "../chat/chatLayout";
 
 const emptyState: ChatStoreState = {
   sessions: {},
@@ -234,7 +235,7 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
 
     refreshProviderThreadSession: (sessionId) => {
       const session = lookup(sessionId);
-      if (session?.providerReplay?.error && session.providerReplay.hasMore && session.providerReplay.nextCursor) {
+      if (session?.providerReplay?.error && hasOlder(session.providerReplay)) {
         void get().loadOlderReplayMessages(sessionId);
       } else if (session) {
         hydrateProviderMessagesInPlace(sessionId, session, true);

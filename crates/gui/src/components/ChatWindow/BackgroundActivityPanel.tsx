@@ -25,7 +25,7 @@ import {
   type BackgroundWorkKind,
   type BackgroundWorkRecord,
   type BackgroundWorkState,
-} from "../../stores/backgroundWork";
+} from "../../chat/backgroundWork";
 
 const KIND_LABEL: Record<BackgroundWorkKind, string> = {
   command: "Command",

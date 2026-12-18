@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { useUIStore } from "../stores/uiStore";
+import { usePreferencesStore } from "../stores/preferencesStore";
 import {
   CODE_HIGHLIGHTER,
   INLINE_CODE_BACKGROUNDS,
@@ -19,8 +19,8 @@ import { useIsLightTheme } from "./useTheme";
  * back to the Hearth defaults in index.css. Call once at the app root.
  */
 export function useInlineCodeStyle() {
-  const foreground = useUIStore((state) => state.inlineCodeForeground);
-  const background = useUIStore((state) => state.inlineCodeBackground);
+  const foreground = usePreferencesStore((state) => state.inlineCodeForeground);
+  const background = usePreferencesStore((state) => state.inlineCodeBackground);
 
   useEffect(() => {
     const style = document.documentElement.style;
@@ -85,8 +85,8 @@ function useThemeSelection(name: string): string | null {
  * shares the active theme's selection colour.
  */
 export function usePierreThemeOptions() {
-  const dark = useUIStore((state) => state.codeThemeDark);
-  const light = useUIStore((state) => state.codeThemeLight);
+  const dark = usePreferencesStore((state) => state.codeThemeDark);
+  const light = usePreferencesStore((state) => state.codeThemeLight);
   const isLight = useIsLightTheme();
   const theme = codeThemePair(dark, light);
   const selection = useThemeSelection(isLight ? theme.light : theme.dark);
@@ -106,7 +106,7 @@ export function usePierreThemeOptions() {
 /** Pierre FileDiff options: the shared theme plus the diff preferences. */
 export function usePierreDiffOptions() {
   const themeOptions = usePierreThemeOptions();
-  const preferences = useUIStore((state) => state.diffPreferences);
+  const preferences = usePreferencesStore((state) => state.diffPreferences);
   return useMemo(() => {
     const { lineNumbers, backgrounds, ...choices } =
       resolveDiffPreferences(preferences);

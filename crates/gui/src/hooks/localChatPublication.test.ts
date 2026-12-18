@@ -4,7 +4,7 @@ import {
   useLocalChatEventRouter,
 } from "./useLocalChatEventRouter";
 import { useChatStore } from "../stores/chatStore";
-import { materializeLiveAssistantMessages } from "../stores/liveAssistantMessages";
+import { materializeLiveAssistantMessages } from "../chat/liveAssistantMessages";
 
 const handlers = vi.hoisted(
   () => new Map<string, (event: { payload: unknown }) => void>()

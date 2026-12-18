@@ -1,3 +1,4 @@
+import { useUIStore } from "../../../stores/uiStore";
 import { drawnLeads } from "../../MachineDiagram/flow/railTestHelpers";
 import {
   act,
@@ -8,7 +9,6 @@ import {
 } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { afterEach, expect, it, vi } from "vitest";
-import { useEntityPanelStore } from "../../../stores/entityPanelStore";
 import { MachineDiagramViewport } from "../../MachineDiagram/MachineDiagramViewport";
 import * as compiler from "../../MachineDiagram/flow/compile";
 import { FlowScene } from "../../MachineDiagram/flow/FlowDiagram";
@@ -47,7 +47,7 @@ const worker = vi.hoisted(() => {
 
 afterEach(() => {
   cleanup();
-  useEntityPanelStore.getState().reset();
+  useUIStore.getState().resetEntityPanel();
   vi.restoreAllMocks();
   Reflect.deleteProperty(HTMLElement.prototype, "hasPointerCapture");
 });
@@ -132,21 +132,21 @@ it("real scene activates exact entities, traces neighbours and individual parall
   for (const key of ["click", "Enter", " "]) {
     if (key === "click") fireEvent.click(header);
     else fireEvent.keyDown(header, { key });
-    expect(useEntityPanelStore.getState().selection).toEqual({
+    expect(useUIStore.getState().project.selection).toEqual({
       type: "workflow",
       workflowId: "a",
       target: { kind: "selected" },
     });
     if (key === "click") fireEvent.click(part("choose"));
     else fireEvent.keyDown(part("choose"), { key });
-    expect(useEntityPanelStore.getState().selection).toEqual({
+    expect(useUIStore.getState().project.selection).toEqual({
       type: "step",
       workflowId: "a",
       stepId: "choose",
       target: { kind: "selected" },
     });
   }
-  act(() => useEntityPanelStore.getState().close());
+  act(() => useUIStore.getState().close());
   const members = new Set(
     diagram.regions.find((g) => g.id === machineId("region", "a"))!.parts
   );
@@ -180,7 +180,7 @@ it("real scene activates exact entities, traces neighbours and individual parall
   fireEvent.focus(part("choose"));
   fireEvent.mouseLeave(part("script"));
   expect(emphasized().length).toBeGreaterThan(0); // focus survives pointer leave
-  act(() => useEntityPanelStore.getState().close());
+  act(() => useUIStore.getState().close());
   fireEvent.blur(part("choose"));
   expect(emphasized()).toEqual([]);
   // The focus a click leaves behind is not pointing: once the pointer leaves,
@@ -203,7 +203,7 @@ it("real scene activates exact entities, traces neighbours and individual parall
   act(() => choose.blur());
   mouseFocus.mockRestore();
   for (const rail of diagram.rails) {
-    act(() => useEntityPanelStore.getState().setHoveredEdge(rail.id));
+    act(() => useUIStore.getState().setHoveredEdge(rail.id));
     expect(emphasized()).toEqual([rail.id]);
     const path = view.container.querySelector(
       `[data-rail-id="${rail.id}"] path`
@@ -212,9 +212,9 @@ it("real scene activates exact entities, traces neighbours and individual parall
       routePath(route(rail.points, undefined, rail))
     );
   }
-  act(() => useEntityPanelStore.getState().setHoveredEdge("X_explicit"));
+  act(() => useUIStore.getState().setHoveredEdge("X_explicit"));
   expect(emphasized()).toEqual([machineId("handoff", "explicit")]);
-  act(() => useEntityPanelStore.getState().setHoveredEdge(null));
+  act(() => useUIStore.getState().setHoveredEdge(null));
   expect(emphasized()).toEqual([]);
   // Exercise the actual live boundary, with multiple arbitrary count magnitudes.
   for (const n of [1, 9, 100, 9999]) {
@@ -247,7 +247,7 @@ it("real scene activates exact entities, traces neighbours and individual parall
   );
   // Clearing/removing entities cannot leave stale presentation traces behind.
   fireEvent.mouseEnter(part("choose"));
-  act(() => useEntityPanelStore.getState().openStep("choose", "a"));
+  act(() => useUIStore.getState().openStep("choose", "a"));
   const removed = fixture();
   removed.summary.workflows = [];
   view.rerender(<Host data={removed} />);

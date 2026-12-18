@@ -1,6 +1,6 @@
+import { useUIStore } from "../stores/uiStore";
 import { renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
-import { useShellStore } from "../stores/shellStore";
 import { useShellHeader } from "./useShellHeader";
 
 describe("useShellHeader", () => {
@@ -8,10 +8,10 @@ describe("useShellHeader", () => {
     const { unmount } = renderHook(() =>
       useShellHeader("Tasks", <span>live count</span>),
     );
-    expect(useShellStore.getState().pageTitle).toBe("Tasks");
-    expect(useShellStore.getState().headerActions).not.toBeNull();
+    expect(useUIStore.getState().chrome.pageTitle).toBe("Tasks");
+    expect(useUIStore.getState().chrome.headerActions).not.toBeNull();
     unmount();
-    expect(useShellStore.getState().pageTitle).toBe("");
-    expect(useShellStore.getState().headerActions).toBeNull();
+    expect(useUIStore.getState().chrome.pageTitle).toBe("");
+    expect(useUIStore.getState().chrome.headerActions).toBeNull();
   });
 });

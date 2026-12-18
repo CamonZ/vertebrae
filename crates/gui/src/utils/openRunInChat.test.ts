@@ -1,10 +1,10 @@
-import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
+import { useUIStore } from "../stores/uiStore";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { createMockStepExecution, createMockTaskRun } from "../test/test-utils";
 import type { TaskRun } from "../bindings";
 import { queryClient } from "../query";
 import { useChatStore, isRunPane } from "../stores/chatStore";
-import { useShellStore } from "../stores/shellStore";
 import { openRunInChat, resolveTaskRunTarget } from "./openRunInChat";
 
 let runs: TaskRun[] = [];
@@ -23,7 +23,7 @@ describe("openRunInChat", () => {
   beforeEach(() => {
     queryClient.clear();
     runs = [];
-    useShellStore.getState().setChatPanelPresentation("compact");
+    useUIStore.getState().setChatPanelPresentation("compact");
     useChatStore.setState({
       sessions: {},
       activeSessionId: null,
@@ -35,7 +35,7 @@ describe("openRunInChat", () => {
   it("maximizes the chat and opens the run pane scrolled to a thread", () => {
     openRunInChat({ taskId: "t1", runId: "r1", threadId: "exec-1" });
 
-    expect(useShellStore.getState().chatPanelPresentation).toBe("expanded");
+    expect(useUIStore.getState().chrome.chatPanelPresentation).toBe("expanded");
     const pane = useChatStore.getState().paneLayout.order[0];
     expect(isRunPane(pane) && pane.scrollRequest?.threadId).toBe("exec-1");
     expect(useChatStore.getState().panelOpen).toBe(true);

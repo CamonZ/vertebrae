@@ -1,14 +1,14 @@
+import { usePreferencesStore, type PreferencesStore } from "../stores/preferencesStore";
 import { act, renderHook } from "@testing-library/react";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { afterEach, expect, test, vi } from "vitest";
-import { useUIStore, type UIStore } from "../stores/uiStore";
 import { useTheme } from "./useTheme";
 
 const DARK_SCHEME_QUERY = "(prefers-color-scheme: dark)";
 
 type Step =
-  | { kind: "theme"; theme: UIStore["theme"] }
+  | { kind: "theme"; theme: PreferencesStore["theme"] }
   | { kind: "system"; prefersDark: boolean };
 
 function fakeSystem(initiallyDark: boolean) {
@@ -50,12 +50,12 @@ afterEach(() => {
 
 test("the root follows the Theme setting and the system colour scheme", () => {
   hegel.test((tc) => {
-    const model: { theme: UIStore["theme"]; prefersDark: boolean } = {
+    const model: { theme: PreferencesStore["theme"]; prefersDark: boolean } = {
       theme: "system",
       prefersDark: tc.draw(gs.booleans()),
     };
     const system = fakeSystem(model.prefersDark);
-    useUIStore.setState({ theme: model.theme });
+    usePreferencesStore.setState({ theme: model.theme });
 
     const view = renderHook(() => {
       useTheme();
@@ -71,7 +71,7 @@ test("the root follows the Theme setting and the system colour scheme", () => {
         act(() => {
           if (step.kind === "theme") {
             model.theme = step.theme;
-            useUIStore.getState().setTheme(step.theme);
+            usePreferencesStore.getState().setTheme(step.theme);
           } else {
             model.prefersDark = step.prefersDark;
             system.switchTo(step.prefersDark);

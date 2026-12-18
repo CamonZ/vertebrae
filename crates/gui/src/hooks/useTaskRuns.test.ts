@@ -9,7 +9,7 @@ import {
   createMockTaskRunControls,
 } from "../test/test-utils";
 import { queryClient } from "../query";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 
 const mockGetTaskRuns = vi.hoisted(() => vi.fn());

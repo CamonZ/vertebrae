@@ -1,3 +1,5 @@
+import { useUIStore } from "../../stores/uiStore";
+import { usePreferencesStore, ACCENTS, TYPE_PAIRINGS } from "../../stores/preferencesStore";
 import { useCommandOptions } from "./useCommandOptions";
 import {useSessionSummaries} from "../../query/localChatSessionQueries";
 import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
@@ -7,19 +9,14 @@ import { useLocation, useNavigate } from "react-router-dom";
 import { commands } from "../../bindings";
 import { useTasks } from "../../hooks/useTasks";
 import { useWorkflows } from "../../hooks/useWorkflows";
-import { useFactoryFilterStore } from "../../stores/factoryFilterStore";
 import { NO_FACTORY_SCOPE, factoryNames } from "../../utils/workflowFactory";
 import { useChatStore } from "../../stores/chatStore";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import {
   isTextSizePercent,
   TEXT_SIZE_PRESETS,
 } from "../../utils/readingAppearance";
-import { ACCENTS, TYPE_PAIRINGS, useUIStore } from "../../stores/uiStore";
 import { ChatsTreeList } from "./ChatsTree";
 import { PaletteSearch } from "./PaletteSearch";
-import { useProjectSwitcherStore } from "../../stores/projectSwitcherStore";
 import { PROJECT_SWITCHER_SHORTCUT } from "../ProjectSwitcher/projectSwitcherModel";
 import {
   openDestination,
@@ -165,12 +162,10 @@ function scopeTabs(contexts: readonly PaletteContextScope[]) {
  * narrow the list; the footer shows the key hints.
  */
 export function CommandPalette() {
-  const open = useCommandPaletteStore((state) => state.open);
-  const scope = useCommandPaletteStore((state) => state.scope);
-  const contexts = useCommandPaletteStore((state) => state.contexts);
-  const togglePalette = useCommandPaletteStore((state) => state.togglePalette);
-  const openPalette = useCommandPaletteStore((state) => state.openPalette);
-  const closePalette = useCommandPaletteStore((state) => state.closePalette);
+  const overlay = useUIStore((state) => state.overlay);
+  const togglePalette = useUIStore((state) => state.togglePalette);
+  const openPalette = useUIStore((state) => state.openPalette);
+  const closePalette = useUIStore((state) => state.closePalette);
   const { pathname } = useLocation();
 
   useEffect(() => {
@@ -186,7 +181,7 @@ export function CommandPalette() {
         !event.metaKey &&
         !event.ctrlKey &&
         !event.altKey &&
-        !useCommandPaletteStore.getState().open &&
+        useUIStore.getState().overlay.kind !== "command_palette" &&
         !isTypingTarget(event.target)
       ) {
         event.preventDefault();
@@ -197,11 +192,11 @@ export function CommandPalette() {
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [openPalette, pathname, togglePalette]);
 
-  if (!open) return null;
+  if (overlay.kind !== "command_palette") return null;
   return (
     <PaletteDialog
-      initialScope={scope}
-      contexts={contexts}
+      initialScope={overlay.scope}
+      contexts={overlay.contexts}
       onClose={closePalette}
     />
   );
@@ -228,15 +223,15 @@ function PaletteDialog({
 
   const { tasks } = useTasks();
   const { workflows } = useWorkflows();
-  const setFactoryName = useFactoryFilterStore((state) => state.setFactoryName);
-  const openWorkflow = useEntityPanelStore((state) => state.openWorkflow);
+  const setFactoryName = useUIStore((state) => state.setFactoryName);
+  const openWorkflow = useUIStore((state) => state.openWorkflow);
   const sessions = useChatStore((state) => state.sessions);
   const localSessionSummaries = useSessionSummaries();
-  const openTask = useEntityPanelStore((state) => state.openTask);
-  const setTheme = useUIStore((state) => state.setTheme);
-  const setTypePairing = useUIStore((state) => state.setTypePairing);
-  const setTextSize = useUIStore((state) => state.setTextSize);
-  const setAccent = useUIStore((state) => state.setAccent);
+  const openTask = useUIStore((state) => state.openTask);
+  const setTheme = usePreferencesStore((state) => state.setTheme);
+  const setTypePairing = usePreferencesStore((state) => state.setTypePairing);
+  const setTextSize = usePreferencesStore((state) => state.setTextSize);
+  const setAccent = usePreferencesStore((state) => state.setAccent);
 
   const close = useCallback(() => {
     onClose();
@@ -297,7 +292,7 @@ function PaletteDialog({
         label: "Switch project",
         detail: PROJECT_SWITCHER_SHORTCUT.label,
         keywords: "open change project folder",
-        run: () => useProjectSwitcherStore.getState().openSwitcher(),
+        run: () => useUIStore.getState().openSwitcher(),
       },
       {
         id: "action-toggle-chat",

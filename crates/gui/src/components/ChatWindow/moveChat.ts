@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { homeDir } from "@tauri-apps/api/path";
 import { commands } from "../../bindings";
 import { releaseStandby } from "../../hooks/localChatLaunch";
@@ -19,7 +20,6 @@ import { normalizeProjectPath } from "../../utils/localChatCatalog";
 import { queryClient } from "../../query/queryClient";
 import type { PaletteItem } from "../CommandPalette/paletteModel";
 import { contextScope } from "../CommandPalette/paletteScopes";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
 import { projectLocation } from "../ProjectSwitcher/projectSwitcherModel";
 
 type CloseRuntime = () => Promise<boolean>;
@@ -80,7 +80,7 @@ export function moveChatCommand(
     label: "Move to project",
     keywords: "transfer conversation",
     run: () => {
-      useCommandPaletteStore
+      useUIStore
         .getState()
         .openPalette("chat", [
           { ...contextScope("chat", [item]), initialQuery: item.label + " " },

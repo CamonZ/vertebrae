@@ -1,6 +1,6 @@
+import { useUIStore } from "../../stores/uiStore";
 import { useCallback, useState } from "react";
 import { useSubtreeExecutions } from "../../hooks/useSubtreeExecutions";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { openRunInChat, resolveTaskRunTarget } from "../../utils/openRunInChat";
 
 interface RunsInChatButtonProps {
@@ -13,7 +13,7 @@ interface RunsInChatButtonProps {
  * opens the task's run read-only in the maximized chat panel.
  */
 export function RunsInChatButton({ taskId }: RunsInChatButtonProps) {
-  const closeEntityPanel = useEntityPanelStore((state) => state.close);
+  const closeEntityPanel = useUIStore((state) => state.close);
   const { rollups, executions } = useSubtreeExecutions(taskId);
   const [error, setError] = useState<string | null>(null);
 

@@ -14,7 +14,7 @@ import {
 import type { KeyboardEvent as ReactKeyboardEvent } from "react";
 import type { LocalChatSessionSummary } from "../../utils/localChatPersistence";
 import type { LocalChatHarnessKind } from "../../bindings";
-import type { ThinkingIndicatorStyle } from "../../stores/uiStore";
+import type { ThinkingIndicatorStyle } from "../../stores/preferencesStore";
 import {
   filterLocalChatSessionGroups,
   groupLocalChatSessionsByHierarchy,

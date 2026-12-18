@@ -1,5 +1,5 @@
+import { useUIStore } from "../stores/uiStore";
 import { useEffect, type ReactNode } from "react";
-import { useShellStore } from "../stores/shellStore";
 
 /**
  * Pages declare their header contents through this hook. The title sets the
@@ -8,7 +8,7 @@ import { useShellStore } from "../stores/shellStore";
  */
 export function useShellHeader(title: string, actions?: ReactNode): void {
   useEffect(() => {
-    const { setPageTitle, setHeaderActions } = useShellStore.getState();
+    const { setPageTitle, setHeaderActions } = useUIStore.getState();
     setPageTitle(title);
     setHeaderActions(actions ?? null);
     return () => {

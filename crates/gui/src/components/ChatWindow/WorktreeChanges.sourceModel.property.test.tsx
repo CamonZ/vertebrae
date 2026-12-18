@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import {
   act,
   fireEvent,
@@ -20,7 +21,6 @@ import type {
   JumpTarget,
 } from "./workspace/AllChangesView";
 import type { DocumentEditorProps } from "./workspace/DocumentEditor";
-import { useChatSideColumnStore } from "../../stores/chatSideColumnStore";
 import {
   filePatch,
   numbered,
@@ -437,7 +437,7 @@ test(
           } finally {
             view.unmount();
             // Each case is a fresh chat: Changes keeps its view in the store.
-            useChatSideColumnStore.getState().forget();
+            useUIStore.getState().forget();
           }
         },
         { testCases: 50 }

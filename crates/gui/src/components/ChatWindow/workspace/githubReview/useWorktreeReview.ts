@@ -8,7 +8,7 @@ import {
 } from "react";
 import type { ComparisonSnapshot, WorktreeChange } from "../../../../bindings";
 import type { WorktreePr } from "../../../../hooks/useWorktreePr";
-import type { DiffCursor } from "../../../../stores/chatSideColumnStore";
+import type { DiffCursor } from "../../../../stores/panels";
 import { DIFF_CURSOR_HOST_ATTRIBUTE } from "../../../thread/toolChange/diffCursor";
 import type { DiscussionValue } from "../../selectionDiscussionState";
 import type { SelectionThread } from "../../selectionDiscussions";

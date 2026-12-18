@@ -7,7 +7,7 @@ import type {
   TaskStepChangedEvent,
 } from "../bindings";
 import { createMockTask } from "../test/test-utils";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useTaskChangeListener } from "../hooks/useTaskChangeListener";
 import { queryClient, queryKeys } from "../query";

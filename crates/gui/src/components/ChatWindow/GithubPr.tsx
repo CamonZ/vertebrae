@@ -1,5 +1,5 @@
 import type { GithubCheckStatus, GithubPrState } from "../../bindings";
-import type { LinkedPr } from "../../stores/prLinks";
+import type { LinkedPr } from "../../query/prLinks";
 import { Badge, type BadgeIntent } from "../atoms/Badge";
 import { Icon, type IconSize } from "../atoms/Icon";
 import { PR_STATE_LABEL } from "./githubPrState";

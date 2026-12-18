@@ -215,7 +215,7 @@ export function useChatAssociationDriver(sessionId: string) {
   }) ?? "";
   const stored = useChatStore((s) => s.sessions[sessionId]?.association);
   const replayLoading = useChatStore(
-    (s) => s.sessions[sessionId]?.providerReplay?.loading
+    (s) => s.sessions[sessionId]?.providerReplay?.kind
   );
   const backendSessionId = useChatStore(
     (s) => s.sessions[sessionId]?.backendSessionId ?? null
@@ -242,7 +242,7 @@ export function useChatAssociationDriver(sessionId: string) {
       !root ||
       !messages ||
       inflight.has(sessionId) ||
-      replayLoading === "initial"
+      replayLoading === "loading_initial"
     )
       return;
     const pending = associationEvents(messages).filter((e) => isNew(e, record));

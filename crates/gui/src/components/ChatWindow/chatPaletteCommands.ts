@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 /**
  * The chat workspace's ⌘K scopes (decision 49d12c2c §4.1): every workspace
  * action is a key where focus is, a palette entry in the focused area's
@@ -7,12 +8,8 @@
 import { createContext, useContext, type RefObject } from "react";
 import type { ShortcutDispatchState } from "../../hooks/useChatKeyboardShortcuts";
 import type { useChatSession } from "../../hooks/useChatSession";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { permissionModeOptions } from "./permissionModeOptions";
-import {
-  SIDE_SECTIONS,
-  type SideSection,
-} from "../../stores/chatSideColumnStore";
+import { SIDE_SECTIONS, type SideSection } from "../../stores/panels";
 import type {
   ContextScopeId,
   PaletteItem,
@@ -283,7 +280,7 @@ export function useChatWindowPalette(
   openModelSettings: RefObject<(() => void) | null>,
   moveChat?: PaletteItem
 ) {
-  const openTask = useEntityPanelStore((state) => state.openTask);
+  const openTask = useUIStore((state) => state.openTask);
   useChatPaletteScope(ref, () => {
     const session = chat.session;
     if (!session) return [];

@@ -1,6 +1,6 @@
 import { listen } from "@tauri-apps/api/event";
-import { projectLogs, setProjectLogs } from "../stores/sessionLogStore";
-import { selectProjectScope } from "../stores/projectScopedStores";
+import { sessionLogs } from "../query/sessionLogs";
+import { selectProjectScope } from "../stores/projectLifecycle";
 import { queryClient, queryKeys } from "../query";
 import { createMockTaskRun, testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
@@ -11,7 +11,7 @@ import type {
   NotificationPage,
 } from "../bindings";
 import { useNotificationStore } from "../stores";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 
 const mockListProjectNotifications = vi.fn();
 const mockMarkNotificationsRead = vi.fn();
@@ -205,9 +205,9 @@ describe("useNotificationChangeListener", () => {
     };
     mockGetExecutionLogs.mockResolvedValue({ status: "ok", data: [row] });
     mockListProjectNotifications.mockResolvedValue(page([]));
-    setProjectLogs(testProjectScope, "run", []);
+    sessionLogs.setLogs("run", [],testProjectScope);
     selectProjectScope({ scope: background, same_connection: true });
-    setProjectLogs(background, "run", []);
+    sessionLogs.setLogs("run", [],background);
     const { unmount } = renderHook(() => useAccountReconnect());
     const socket = vi.mocked(listen).mock.calls.at(-1)![1];
     const emitStatus = (payload: string) =>
@@ -215,8 +215,8 @@ describe("useNotificationChangeListener", () => {
         socket({ event: "websocket-state-changed", id: 1, payload });
       });
     await emitStatus("connected");
-    expect(projectLogs(background).logsByExecutionId.run.logs).toEqual([row]);
-    expect(projectLogs(testProjectScope).logsByExecutionId.run.logs).toEqual([
+    expect(sessionLogs.read(background).logsByExecutionId.run.logs).toEqual([row]);
+    expect(sessionLogs.read(testProjectScope).logsByExecutionId.run.logs).toEqual([
       row,
     ]);
     await emitStatus("connected");

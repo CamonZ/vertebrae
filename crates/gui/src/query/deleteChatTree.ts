@@ -1,8 +1,7 @@
+import { useUIStore } from "../stores/uiStore";
 import { commands, type LocalChatHarnessKind } from "../bindings";
 import type { ChatSession } from "../stores/chatStore";
-import { forgetChatView } from "../stores/chatViewMemory";
-import { usePendingCommentsStore } from "../stores/pendingCommentsStore";
-import { useComposerDraftStore } from "../stores/composerDraftStore";
+import { forgetChatView } from "../stores/uiSelectors";
 import {
   allPersistedLocalChatSessions,
   hydrateLocalChatSessionIndex,
@@ -61,8 +60,8 @@ async function discover(thread: Thread) {
 async function cleanup(id: string) {
   markLocalChatSessionCleared(id);
   forgetChatView(id);
-  usePendingCommentsStore.getState().clearSession(id);
-  useComposerDraftStore.getState().setDraft(id, "");
+  useUIStore.getState().clearSession(id);
+  useUIStore.getState().setDraft(id, "");
   if (typeof commands.deleteLocalChatAnnotations !== "function") return;
   const result = await commands.deleteLocalChatAnnotations(id);
   if (result.status === "error") throw new Error(result.error.message);

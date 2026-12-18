@@ -18,7 +18,7 @@ export type GuiUpdateComponentStatus =
 /** Per-component metadata supplied by a verified release state. */
 export interface GuiUpdateComponentInfo {
   /** Stable component key used by the signed component manifest. */
-  key?: GuiUpdateComponentKey | string;
+  key?: string;
   /** Optional display/artifact name for compatibility with manifest fixtures. */
   name?: string;
   currentVersion?: string | null;
@@ -27,7 +27,7 @@ export interface GuiUpdateComponentInfo {
   target_version?: string | null;
   /** Component manifests call the target version simply `version`. */
   version?: string | null;
-  status?: GuiUpdateComponentStatus | string | null;
+  status?: string | null;
 }
 
 export type GuiUpdateComponents =
@@ -138,7 +138,7 @@ export type GuiUpdateComponentState =
   | "failed";
 
 export interface GuiUpdateComponentResult {
-  component: GuiUpdateComponentKey | string;
+  component: string;
   state: GuiUpdateComponentState;
   message: string;
 }
@@ -277,7 +277,7 @@ export function resetGuiUpdateState(): void {
 export function selectGuiUpdateChannel(channel: GuiUpdateChannel): void {
   const state = useGuiUpdateStore.getState();
   const channelState = state.channels[channel];
-  if (!channelState?.available) return;
+  if (!channelState.available) return;
 
   useGuiUpdateStore.setState({
     selectedChannel: channel,

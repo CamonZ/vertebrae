@@ -21,7 +21,7 @@ export async function executeBackgroundTask(
 
     case "replay": {
       const { prepareProviderReplay } =
-        await import("../stores/prepareProviderReplay");
+        await import("../chat/replay");
 
       return { kind: task.kind, value: prepareProviderReplay(task.input) };
     }

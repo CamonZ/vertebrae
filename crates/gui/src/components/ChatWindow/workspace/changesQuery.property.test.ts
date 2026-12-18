@@ -7,13 +7,13 @@ import type {
   GithubFailure,
   GithubPrReviewThreads,
 } from "../../../bindings";
-import type { LinkedPr } from "../../../stores/prLinks";
+import type { LinkedPr } from "../../../query/prLinks";
 import {
   publishedPrRead,
   type PrReviewThreadsState,
   type PublishedPrRead,
 } from "../../../query/githubPrView";
-import type { ChangesSource } from "../../../stores/chatSideColumnStore";
+import type { ChangesSource } from "../../../stores/panels";
 import { localWorkText, scoreTargetFor, shownComparison } from "./changesQuery";
 
 /*

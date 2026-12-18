@@ -1,6 +1,6 @@
-import { act, renderHook } from "@testing-library/react";
+import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it } from "vitest";
-import { useSessionLogStore } from "../stores/sessionLogStore";
+import { sessionLogs } from "../query/sessionLogs";
 import { useScopedSessionLogs } from "./useScopedSessionLogs";
 
 function log(id: string, executionId: string) {
@@ -14,7 +14,7 @@ function log(id: string, executionId: string) {
 
 describe("useScopedSessionLogs", () => {
   beforeEach(() => {
-    useSessionLogStore.getState().reset();
+    sessionLogs.reset();
   });
 
   it("does not rerender for an execution outside the requested scope", () => {
@@ -26,23 +26,23 @@ describe("useScopedSessionLogs", () => {
     const initialRenderCount = renderCount;
 
     act(() => {
-      useSessionLogStore.getState().appendLog("e2", log("l2", "e2"));
-      useSessionLogStore.getState().flushPending();
+      sessionLogs.appendLog("e2", log("l2", "e2"));
+      sessionLogs.flushPending();
     });
 
     expect(renderCount).toBe(initialRenderCount);
     expect(result.current).toEqual({});
   });
 
-  it("returns the complete bucket when an execution in scope changes", () => {
+  it("returns the complete bucket when an execution in scope changes", async () => {
     const { result } = renderHook(() => useScopedSessionLogs(["e1"]));
 
     act(() => {
-      useSessionLogStore.getState().appendLog("e1", log("l1", "e1"));
-      useSessionLogStore.getState().flushPending();
+      sessionLogs.appendLog("e1", log("l1", "e1"));
+      sessionLogs.flushPending();
     });
 
-    expect(result.current.e1.logs).toEqual([log("l1", "e1")]);
+    await waitFor(()=>{ expect(result.current.e1.logs).toEqual([log("l1", "e1")]); });
     expect(result.current.e1.fallbackCost).toBe(0);
   });
 });

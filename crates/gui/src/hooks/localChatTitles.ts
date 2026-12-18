@@ -149,7 +149,7 @@ async function infer(
 }
 export async function doRegenerateSessionTitle(s: ChatSession, id: string, save: Save) {
   if (id !== s.id || s.titleStatus === "manual") return null;
-  if (s.providerReplay?.loading === "initial") return "Chat history is still loading. Try again in a moment.";
+  if (s.providerReplay?.kind === "loading_initial") return "Chat history is still loading. Try again in a moment.";
   const { entries, userMessageCount } = titleInferenceTranscript(s.messages);
   if (!entries.length) return "Add a message before regenerating the chat title.";
   return infer(s, entries, userMessageCount, s.projectPath ?? null, save, {

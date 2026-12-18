@@ -1,5 +1,6 @@
+import { useUIStore } from "../stores/uiStore";
+import { usePreferencesStore, ACCENTS, TYPE_PAIRINGS, type ThinkingIndicatorStyle } from "../stores/preferencesStore";
 import { InlineDiscussionSettings } from "../components/settings/InlineDiscussionSettings";
-import { useProviderSettingsStore } from "../stores/providerSettingsStore";
 import {
   SharedConfigSettings,
   type ConfigSection,
@@ -44,12 +45,6 @@ import {
   relaunchGuiApplication,
 } from "../update";
 import { NumberInput } from "../components/atoms/NumberInput";
-import {
-  ACCENTS,
-  TYPE_PAIRINGS,
-  useUIStore,
-  type ThinkingIndicatorStyle,
-} from "../stores/uiStore";
 import { THINKING_LINE_VARIANTS } from "../components/ThinkingLine/shaders";
 import {
   isTextSizePercent,
@@ -241,8 +236,8 @@ function TurnCountInput({
 }
 
 function GateSteeringSettings({ onSaved }: { onSaved: () => void }) {
-  const thresholds = useUIStore((state) => state.gateSteeringThresholds);
-  const setThresholds = useUIStore((state) => state.setGateSteeringThresholds);
+  const thresholds = usePreferencesStore((state) => state.gateSteeringThresholds);
+  const setThresholds = usePreferencesStore((state) => state.setGateSteeringThresholds);
   return (
     <div className="mt-8 border-t border-[var(--color-line)]">
       <p className="pt-5 t-label text-[var(--color-fg-mute)]" data-settings-anchor>
@@ -382,18 +377,18 @@ function inlineColorOptions(
 
 function CodeAppearanceSettings({ onSaved }: { onSaved: () => void }) {
   const codeThemes = {
-    dark: useUIStore((state) => state.codeThemeDark),
-    light: useUIStore((state) => state.codeThemeLight),
+    dark: usePreferencesStore((state) => state.codeThemeDark),
+    light: usePreferencesStore((state) => state.codeThemeLight),
   };
   // The picker lists and edits the themes for the effective appearance
   // (forced, or the OS when set to System); the other choice is kept.
   const scheme: ColorScheme = useIsLightTheme() ? "light" : "dark";
-  const setCodeTheme = useUIStore((state) => state.setCodeTheme);
-  const foreground = useUIStore((state) => state.inlineCodeForeground);
-  const setForeground = useUIStore((state) => state.setInlineCodeForeground);
-  const background = useUIStore((state) => state.inlineCodeBackground);
-  const setBackground = useUIStore((state) => state.setInlineCodeBackground);
-  const resetInlineCodeStyle = useUIStore(
+  const setCodeTheme = usePreferencesStore((state) => state.setCodeTheme);
+  const foreground = usePreferencesStore((state) => state.inlineCodeForeground);
+  const setForeground = usePreferencesStore((state) => state.setInlineCodeForeground);
+  const background = usePreferencesStore((state) => state.inlineCodeBackground);
+  const setBackground = usePreferencesStore((state) => state.setInlineCodeBackground);
+  const resetInlineCodeStyle = usePreferencesStore(
     (state) => state.resetInlineCodeStyle
   );
   // Unknown stored values fall back to the defaults the renderers use.
@@ -495,9 +490,9 @@ function CodeAppearanceSettings({ onSaved }: { onSaved: () => void }) {
 }
 
 function DiffSettings({ onSaved }: { onSaved: () => void }) {
-  const stored = useUIStore((state) => state.diffPreferences);
-  const setDiffPreferences = useUIStore((state) => state.setDiffPreferences);
-  const resetDiffPreferences = useUIStore(
+  const stored = usePreferencesStore((state) => state.diffPreferences);
+  const setDiffPreferences = usePreferencesStore((state) => state.setDiffPreferences);
+  const resetDiffPreferences = usePreferencesStore(
     (state) => state.resetDiffPreferences
   );
   const preferences = resolveDiffPreferences(stored);
@@ -2223,8 +2218,8 @@ export function SettingsPage({
 }: SettingsPageProps = {}) {
   useShellHeader("Settings");
   const settingsContentRef = useRef<HTMLElement>(null);
-  const providerSettingsRevision = useProviderSettingsStore(
-    (state) => state.revision
+  const providerSettingsRevision = useUIStore(
+    (state) => state.chrome.revision
   );
   const [catalog, setCatalog] = useState<LocalChatHarnessCatalog | null>(null);
   const [externalEditors, setExternalEditors] = useState<LocalFileEditor[]>([]);
@@ -2260,26 +2255,26 @@ export function SettingsPage({
   const setDefaultProvider = useLocalChatDefaultsStore(
     (state) => state.setDefaultProvider
   );
-  const theme = useUIStore((state) => state.theme);
-  const setTheme = useUIStore((state) => state.setTheme);
-  const textSize = useUIStore((state) => state.textSize);
-  const setTextSize = useUIStore((state) => state.setTextSize);
-  const typePairing = useUIStore((state) => state.typePairing);
-  const setTypePairing = useUIStore((state) => state.setTypePairing);
-  const useCustomTypeface = useUIStore((state) => state.useCustomTypeface);
-  const selectCustomTypeface = useUIStore((state) => state.selectCustomTypeface);
-  const customTypefaceBase = useUIStore((state) => state.customTypefaceBase);
-  const customTypefaces = useUIStore((state) => state.customTypefaces);
-  const accent = useUIStore((state) => state.accent);
-  const setAccent = useUIStore((state) => state.setAccent);
-  const thinkingIndicatorStyle = useUIStore(
+  const theme = usePreferencesStore((state) => state.theme);
+  const setTheme = usePreferencesStore((state) => state.setTheme);
+  const textSize = usePreferencesStore((state) => state.textSize);
+  const setTextSize = usePreferencesStore((state) => state.setTextSize);
+  const typePairing = usePreferencesStore((state) => state.typePairing);
+  const setTypePairing = usePreferencesStore((state) => state.setTypePairing);
+  const useCustomTypeface = usePreferencesStore((state) => state.useCustomTypeface);
+  const selectCustomTypeface = usePreferencesStore((state) => state.selectCustomTypeface);
+  const customTypefaceBase = usePreferencesStore((state) => state.customTypefaceBase);
+  const customTypefaces = usePreferencesStore((state) => state.customTypefaces);
+  const accent = usePreferencesStore((state) => state.accent);
+  const setAccent = usePreferencesStore((state) => state.setAccent);
+  const thinkingIndicatorStyle = usePreferencesStore(
     (state) => state.thinkingIndicatorStyle
   );
-  const setThinkingIndicatorStyle = useUIStore(
+  const setThinkingIndicatorStyle = usePreferencesStore(
     (state) => state.setThinkingIndicatorStyle
   );
-  const externalEditor = useUIStore((state) => state.externalEditor);
-  const setExternalEditor = useUIStore((state) => state.setExternalEditor);
+  const externalEditor = usePreferencesStore((state) => state.externalEditor);
+  const setExternalEditor = usePreferencesStore((state) => state.setExternalEditor);
   const providerSections = useMemo(
     () =>
       catalog

@@ -1,6 +1,6 @@
 import { commands, type LocalChatSessionError, type Result } from "../bindings";
 import { useChatStore, lookupChat, type ChatSession, type ChatStore, type LocalChatLifecycle } from "../stores/chatStore";
-import { phaseOf, type PhaseEvent } from "../stores/sessionPhase";
+import { phaseOf, type PhaseEvent } from "../chat/sessionPhase";
 import { getConnectionGeneration, getProjectScopeGeneration } from "../stores/projectSelection";
 import { localChatCapabilities } from "../components/ChatWindow/chatHelpers";
 import { pendingAcpHistory } from "../utils/acpTranscriptPersistence";

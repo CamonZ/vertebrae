@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { testProjectScope } from "../../test/test-utils";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
@@ -14,8 +15,6 @@ import { MemoryRouter, useLocation } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact } from "../../bindings";
 import { queryKeys } from "../../query";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
-import { usePanelFocusStore } from "../../stores/panelFocusStore";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
 import { MarkdownContent } from "../shared/MarkdownContent";
 import { ArtifactPanelHost } from "./ArtifactPanelHost";
@@ -89,8 +88,8 @@ function ChatFixture() {
     isOpen: true,
     onClose: () => {},
   });
-  const ticketOpen = useEntityPanelStore(
-    (state) => state.selection?.type === "task"
+  const ticketOpen = useUIStore(
+    (state) => state.project.selection?.type === "task"
   );
   return (
     <>
@@ -117,15 +116,15 @@ describe("artifact links in the shared inspector", () => {
       defaultOptions: { queries: { retry: false, staleTime: Infinity } },
     });
     vi.mocked(invoke).mockReset();
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
   });
 
   afterEach(() => {
     cleanup();
     client.clear();
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
     vi.mocked(invoke).mockReset();
   });
 
@@ -156,7 +155,7 @@ describe("artifact links in the shared inspector", () => {
       }
       return [];
     });
-    useEntityPanelStore.getState().openTask("current-ticket");
+    useUIStore.getState().openTask("current-ticket");
     const user = renderChat();
     const history = screen.getByRole("region", {
       name: "Conversation history",
@@ -209,7 +208,7 @@ describe("artifact links in the shared inspector", () => {
       expect(screen.queryByText("project.md")).not.toBeInTheDocument()
     );
 
-    act(() => useEntityPanelStore.getState().openTask("current-ticket"));
+    act(() => useUIStore.getState().openTask("current-ticket"));
     await user.click(link(other));
     expect(
       await screen.findByRole("heading", { name: "Other ticket fixture" })
@@ -288,8 +287,8 @@ describe("artifact links in the shared inspector", () => {
       }
       if (source === "ticket" && currentProject) {
         act(() => {
-          useEntityPanelStore.getState().openTask("current-ticket");
-          useEntityPanelStore.getState().openArtifact(first);
+          useUIStore.getState().openTask("current-ticket");
+          useUIStore.getState().openArtifact(first);
         });
       } else {
         await user.click(link(first));
@@ -346,7 +345,7 @@ describe("artifact links in the shared inspector", () => {
     vi.mocked(invoke).mockImplementation(async (command) =>
       command === "find_artifact_presentation" ? null : []
     );
-    useEntityPanelStore.getState().openTask("current-ticket");
+    useUIStore.getState().openTask("current-ticket");
     const user = renderChat();
 
     await user.click(link(missing));

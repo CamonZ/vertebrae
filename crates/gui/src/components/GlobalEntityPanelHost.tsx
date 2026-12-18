@@ -1,14 +1,9 @@
+import { useUIStore } from "../stores/uiStore";
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { usePanelExitTransition } from "../hooks/usePanelExitTransition";
 import { projectTargetKey, type ProjectTarget } from "../query/projectTarget";
-import {
-  GLOBAL_ENTITY_PANEL_ID,
-  TASK_DETAIL_PANEL_ID,
-  useEntityPanelStore,
-  type EntityPanelSelection,
-} from "../stores/entityPanelStore";
-import { usePanelFocusStore } from "../stores/panelFocusStore";
+import { GLOBAL_ENTITY_PANEL_ID, TASK_DETAIL_PANEL_ID, type EntityPanelSelection } from "../stores/panels";
 import { ArtifactPanelHost } from "./Artifacts/ArtifactPanelHost";
 import {
   AtlasEntityPanel,
@@ -34,13 +29,13 @@ function panelIdForSelection(
 }
 
 function PrimaryEntityPanel() {
-  const selection = useEntityPanelStore((state) => state.selection);
-  const selectionRevision = useEntityPanelStore(
-    (state) => state.selectionRevision
+  const selection = useUIStore((state) => state.project.selection);
+  const selectionRevision = useUIStore(
+    (state) => state.project.selectionRevision
   );
-  const close = useEntityPanelStore((state) => state.close);
-  const openTask = useEntityPanelStore((state) => state.openTask);
-  const setHoveredEdge = useEntityPanelStore((state) => state.setHoveredEdge);
+  const close = useUIStore((state) => state.close);
+  const openTask = useUIStore((state) => state.openTask);
+  const setHoveredEdge = useUIStore((state) => state.setHoveredEdge);
   const lastSelection = useRef<EntityPanelSelection | null>(null);
   if (selection) lastSelection.current = selection;
 
@@ -49,7 +44,7 @@ function PrimaryEntityPanel() {
   useEffect(() => {
     if (previousPathname.current === pathname) return;
     previousPathname.current = pathname;
-    if (useEntityPanelStore.getState().selection) close();
+    if (useUIStore.getState().project.selection) close();
   }, [pathname, close]);
 
   const {
@@ -65,8 +60,8 @@ function PrimaryEntityPanel() {
   useEffect(() => {
     if (!selection) return;
     const panelId = panelIdForSelection(selection, resolvedTarget);
-    const panels = usePanelFocusStore.getState();
-    if (panels.stack.includes(panelId)) {
+    const panels = useUIStore.getState();
+    if (panels.chrome.stack.includes(panelId)) {
       panels.focus(panelId);
     }
   }, [resolvedTarget, selection, selectionRevision]);

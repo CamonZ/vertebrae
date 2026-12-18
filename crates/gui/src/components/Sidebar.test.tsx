@@ -1,10 +1,10 @@
+import { useUIStore } from "../stores/uiStore";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { MemoryRouter, useLocation } from "react-router-dom";
 import userEvent from "@testing-library/user-event";
 import { Sidebar } from "./Sidebar";
 import { useChatStore } from "../stores/chatStore";
-import { useShellStore } from "../stores/shellStore";
 import {
   resetGuiUpdateState,
   useGuiUpdateStore,
@@ -151,18 +151,18 @@ describe("Sidebar rail destinations", () => {
   function openExpandedChat() {
     act(() => {
       useChatStore.setState({ panelOpen: true });
-      useShellStore.setState({ chatPanelPresentation: "expanded" });
+      useUIStore.getState().setChatPanelPresentation("expanded");
     });
   }
 
   const chatView = () => ({
     panelOpen: useChatStore.getState().panelOpen,
-    presentation: useShellStore.getState().chatPanelPresentation,
+    presentation: useUIStore.getState().chrome.chatPanelPresentation,
   });
 
   beforeEach(() => {
     useChatStore.setState({ panelOpen: false });
-    useShellStore.setState({ chatPanelPresentation: "compact" });
+    useUIStore.getState().setChatPanelPresentation("compact");
   });
 
   it.each([

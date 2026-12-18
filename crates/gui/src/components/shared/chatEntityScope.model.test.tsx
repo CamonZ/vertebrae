@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
@@ -6,12 +7,10 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { ProjectScope } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
-import { usePanelFocusStore } from "../../stores/panelFocusStore";
 import {
   resetProjectScopedStores,
   selectProjectScope,
-} from "../../stores/projectScopedStores";
+} from "../../stores/projectLifecycle";
 import { initializeProjectScope } from "../../stores/projectSelection";
 import { ChatMessages } from "../ChatWindow/ChatMessages";
 import { GlobalEntityPanelHost } from "../GlobalEntityPanelHost";
@@ -192,16 +191,16 @@ describe("chat Vertebrae entity link race isolation model", () => {
     vi.clearAllMocks();
     queryClient.clear();
     resetProjectScopedStores();
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
     initializeProjectScope(SCOPE_B);
   });
 
   afterEach(() => {
     cleanup();
     queryClient.clear();
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
   });
 
   it(
@@ -236,8 +235,8 @@ describe("chat Vertebrae entity link race isolation model", () => {
           vi.clearAllMocks();
           queryClient.clear();
           resetProjectScopedStores();
-          useEntityPanelStore.getState().reset();
-          usePanelFocusStore.getState().reset();
+          useUIStore.getState().resetEntityPanel();
+          useUIStore.getState().resetPanelFocus();
           initializeProjectScope(SCOPE_B);
 
           const presentationQueue: PendingRequest[] = [];

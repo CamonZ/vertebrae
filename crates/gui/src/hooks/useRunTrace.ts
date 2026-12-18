@@ -11,11 +11,10 @@ import {
   useSelectedProjectScope,
 } from "../stores/projectSelection";
 import {
-  projectLogs,
-  setProjectLogs,
+  sessionLogs,
   type ExecutionLogBucket,
-} from "../stores/sessionLogStore";
-import { mergeFetchedSessionLogs } from "../stores/mergeFetchedSessionLogs";
+} from "../query/sessionLogs";
+import { mergeFetchedSessionLogs } from "../query/mergeFetchedSessionLogs";
 import { useSubtreeSessionLogs } from "./useSubtreeSessionLogs";
 import {
   errorMessage,
@@ -39,14 +38,13 @@ function seedSessionLogs(
     logsByExecutionId.set(log.step_execution_id, bucket);
   }
   for (const [executionId, bucket] of logsByExecutionId) {
-    const currentLogs = projectLogs(scope).logsByExecutionId[executionId]?.logs;
+    const currentLogs = queryClient.getQueryData<ExecutionLogBucket>(queryKeys.executionLogs(scope,executionId))?.logs;
     const logsAtFetchStart = logsByExecutionIdAtFetchStart[executionId];
     // Preserve both live events and fuller execution-history responses that
     // arrived while this run snapshot was in flight.
-    setProjectLogs(
-      scope,
+    sessionLogs.setLogs(
       executionId,
-      mergeFetchedSessionLogs(bucket, currentLogs, logsAtFetchStart)
+      mergeFetchedSessionLogs(bucket, currentLogs, logsAtFetchStart),scope
     );
   }
 }
@@ -92,7 +90,7 @@ export function useRunTrace(
       const traceAtFetchStart =
         queryClient.getQueryData<TaskRunTrace>(queryKey);
       const logsByExecutionIdAtFetchStart = Object.fromEntries(
-        Object.entries(projectLogs(scope).logsByExecutionId).map(
+        Object.entries(sessionLogs.read(scope).logsByExecutionId).map(
           ([executionId, bucket]) => [executionId, bucket.logs]
         )
       );

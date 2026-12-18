@@ -8,7 +8,7 @@ import type {
   TaskRunStepChangedEvent,
   TaskStepChangedEvent,
 } from "../bindings";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores";
 import { queryClient, queryKeys } from "../query";

@@ -7,7 +7,7 @@ import {
   matchesExactChatShortcut,
   type ChatShortcutDefinition,
 } from "../components/ChatWindow/chatShortcuts";
-import { SIDE_SECTIONS, type SideSection } from "../stores/chatSideColumnStore";
+import { SIDE_SECTIONS, type SideSection } from "../stores/panels";
 
 export type ShortcutDispatchState = {
   shortcutsOpen: boolean;

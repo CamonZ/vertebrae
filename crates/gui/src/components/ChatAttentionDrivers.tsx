@@ -1,6 +1,6 @@
+import { useUIStore } from "../stores/uiStore";
 import { useLayoutEffect } from "react";
 import { useSacrumConnection } from "../hooks/useSacrumConnection";
-import { useChatAttentionStore } from "../stores/chatAttentionStore";
 import { useShallow } from "zustand/react/shallow";
 import { useChatAttentionDriver } from "../hooks/useChatAttentionDriver";
 import { useChatStore } from "../stores/chatStore";
@@ -18,7 +18,7 @@ function ChatAttentionDriver({ sessionId }: { sessionId: string }) {
 export function ChatAttentionDrivers() {
   const { identity } = useSacrumConnection();
   useLayoutEffect(() => {
-    useChatAttentionStore.getState().selectConnection(identity);
+    useUIStore.getState().selectConnection(identity);
   }, [identity]);
   const sessionIds = useChatStore(
     useShallow((s) =>

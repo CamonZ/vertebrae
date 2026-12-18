@@ -1,4 +1,4 @@
-import { EMPTY_WORKSPACE } from "../../../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../../../chat/chatWorkspace";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import {
   act,

@@ -2,7 +2,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { commands } from "../../../bindings";
-import { useUIStore } from "../../../stores/uiStore";
+import { usePreferencesStore } from "../../../stores/preferencesStore";
 import { OpenInExternalEditor } from "./OpenInExternalEditor";
 
 vi.mock("../../../bindings", () => ({
@@ -11,7 +11,7 @@ vi.mock("../../../bindings", () => ({
 
 beforeEach(() => {
   vi.resetAllMocks();
-  useUIStore.setState({ externalEditor: "command:code" });
+  usePreferencesStore.setState({ externalEditor: "command:code" });
   vi.mocked(commands.openLocalFile).mockResolvedValue({
     status: "ok",
     data: null,
@@ -43,7 +43,7 @@ it("forwards effective worktree and location through the app's current editor se
     editor: "command:code",
   });
 
-  useUIStore.setState({ externalEditor: "command:zed" });
+  usePreferencesStore.setState({ externalEditor: "command:zed" });
 
   view.rerender(
     <OpenInExternalEditor root="/feature" path="src/a.ts" line={7} available />
@@ -60,7 +60,7 @@ it("forwards effective worktree and location through the app's current editor se
 });
 
 it("uses existing default behavior without an editor setting and reports launch failure", async () => {
-  useUIStore.setState({ externalEditor: "" });
+  usePreferencesStore.setState({ externalEditor: "" });
   vi.mocked(commands.openLocalFile).mockResolvedValue({
     status: "error",
     error: { message: "Editor launch failed" },

@@ -1,6 +1,6 @@
 import { useLayoutEffect } from "react";
 import { textSizePercent, TYPEFACE_ROLES } from "../utils/readingAppearance";
-import { useUIStore } from "../stores/uiStore";
+import { usePreferencesStore } from "../stores/preferencesStore";
 import { useMediaQuery } from "./useMediaQuery";
 
 /**
@@ -12,13 +12,13 @@ import { useMediaQuery } from "./useMediaQuery";
  * This hook should be called once at the app root level.
  */
 export function useTheme() {
-  const typePairing = useUIStore((state) =>
+  const typePairing = usePreferencesStore((state) =>
     state.useCustomTypeface ? state.customTypefaceBase ?? state.typePairing : state.typePairing
   );
-  const useCustomTypeface = useUIStore((state) => state.useCustomTypeface);
-  const textSize = useUIStore((state) => state.textSize);
-  const customTypefaces = useUIStore((state) => state.customTypefaces);
-  const accent = useUIStore((state) => state.accent);
+  const useCustomTypeface = usePreferencesStore((state) => state.useCustomTypeface);
+  const textSize = usePreferencesStore((state) => state.textSize);
+  const customTypefaces = usePreferencesStore((state) => state.customTypefaces);
+  const accent = usePreferencesStore((state) => state.accent);
   const isLight = useIsLightTheme();
 
   useLayoutEffect(() => {
@@ -64,7 +64,7 @@ export function useTheme() {
  * system preference so inline renderer styles update without DOM observers.
  */
 export function useIsLightTheme() {
-  const theme = useUIStore((state) => state.theme);
+  const theme = usePreferencesStore((state) => state.theme);
   const prefersDark = useMediaQuery("(prefers-color-scheme: dark)");
 
   return theme === "light" || (theme === "system" && !prefersDark);

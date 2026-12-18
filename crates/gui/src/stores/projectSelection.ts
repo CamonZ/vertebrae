@@ -17,12 +17,12 @@ export const useProjectScopeStore = create<ProjectScopeState>((set) => ({
   connectionGeneration: 0,
   scope: null,
   bumpGeneration: (sameConnection, scope) =>
-    set((state) => ({
+    { set((state) => ({
       generation: state.generation + 1,
       scope: scope === undefined ? state.scope && { ...state.scope } : scope,
       connectionGeneration:
         state.connectionGeneration + (sameConnection ? 0 : 1),
-    })),
+    })); },
 }));
 
 export function getProjectScopeGeneration() {
@@ -93,7 +93,7 @@ export function listenSelectedProject<T extends { scope: ProjectScope }>(
   callback: (event: Event<T>) => void
 ) {
   return source.listen((event) => {
-    if (isSelectedProject(event?.payload?.scope)) callback(event);
+    if (isSelectedProject(event.payload.scope)) callback(event);
   });
 }
 
@@ -118,7 +118,7 @@ export function listenUntilDisposed<T>(
     .listen((event) => {
       if (!disposed) callback(event);
     })
-    .catch((error) => {
+    .catch((error: unknown) => {
       console.warn("Event registration failed", error);
     });
   return () => {
@@ -126,6 +126,6 @@ export function listenUntilDisposed<T>(
     disposed = true;
     void registered
       .then((unlisten) => unlisten?.())
-      .catch((error) => console.warn("Event cleanup failed", error));
+      .catch((error: unknown) => { console.warn("Event cleanup failed", error); });
   };
 }

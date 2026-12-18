@@ -10,7 +10,7 @@ import {
 } from "../../bindings";
 import { useChatStore } from "../../stores/chatStore";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
-import { useUIStore } from "../../stores/uiStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import { SelectionDiscussionProvider } from "./SelectionDiscussionContext";
 import { SelectionDiscussionContext } from "./selectionDiscussionState";
 import { SelectionDiscussions } from "./selectionDiscussions";
@@ -128,7 +128,7 @@ function startedPrompts() {
 beforeEach(() => {
   vi.clearAllMocks();
   useChatStore.getState().reset();
-  useUIStore.setState({ inlineDiscussionPreference: { mode: "follow" } });
+  usePreferencesStore.setState({ inlineDiscussionPreference: { mode: "follow" } });
 
   catalog = deferred();
   captures = [];

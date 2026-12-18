@@ -1,7 +1,7 @@
+import { usePreferencesStore } from "../stores/preferencesStore";
+import { useUIStore } from "../stores/uiStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { commands, type LocalChatHarnessCatalog } from "../bindings";
-import { useUIStore } from "../stores/uiStore";
-import { useProviderSettingsStore } from "../stores/providerSettingsStore";
 import {
   resolveDiscussionModel,
   type DiscussionModel,
@@ -32,8 +32,8 @@ export function useDiscussionModel(
   main: MainDiscussionSelection,
   enabled: boolean
 ): DiscussionModel {
-  const preference = useUIStore((state) => state.inlineDiscussionPreference);
-  const revision = useProviderSettingsStore((state) => state.revision);
+  const preference = usePreferencesStore((state) => state.inlineDiscussionPreference);
+  const revision = useUIStore((state) => state.chrome.revision);
 
   const [wanted, setWanted] = useState(false);
   const [loaded, setLoaded] = useState<{

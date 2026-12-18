@@ -1,4 +1,4 @@
-import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { act, render, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { commands } from "../bindings";

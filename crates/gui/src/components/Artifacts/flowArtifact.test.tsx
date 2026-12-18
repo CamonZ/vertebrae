@@ -10,7 +10,7 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { Artifact, ArtifactLinkMetadata } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import { MarkdownContent } from "../shared/MarkdownContent";
 import { ArtifactPreviewBody } from "./ArtifactPreviewBody";
 import { isFlowMetadata } from "./flowArtifact";

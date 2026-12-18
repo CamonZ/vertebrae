@@ -5,7 +5,7 @@ import { useBackgroundTask } from "./useBackgroundTask";
 import type { BackgroundTask } from "./types";
 import { buildToolChain } from "../components/thread/toolChange/diffComments";
 import { filePatch } from "../components/thread/toolChange/diffPatchBuilder.test.helpers";
-import type { ToolAnnotations } from "../stores/toolAnnotations";
+import type { ToolAnnotations } from "../chat/toolAnnotations";
 
 const prepareToolChain = (
   task: Extract<BackgroundTask, { kind: "tool_chain" }>

@@ -1,5 +1,5 @@
 import type { SessionLog, StepExecution } from "../bindings";
-import type { ExecutionLogBucket } from "../stores/sessionLogStore";
+import type { ExecutionLogBucket } from "../query/sessionLogs";
 import { parseSessionLogs } from "../types/conversation";
 
 /** Aggregate metrics computed across an execution set. */

@@ -1,12 +1,12 @@
 import { getOrCreateWorkerPoolSingleton } from "@pierre/diffs/worker";
-import { useUIStore } from "../../../stores/uiStore";
+import { usePreferencesStore } from "../../../stores/preferencesStore";
 import {
   CODE_HIGHLIGHTER,
   codeThemePair,
   resolveDiffPreferences,
 } from "../../../utils/codeAppearance";
 
-type UIState = ReturnType<typeof useUIStore.getState>;
+type UIState = ReturnType<typeof usePreferencesStore.getState>;
 
 /**
  * Render options the pool owns: with a working pool Pierre reads the theme
@@ -45,7 +45,7 @@ export const diffWorkerPool =
         },
         highlighterOptions: {
           preferredHighlighter: CODE_HIGHLIGHTER,
-          ...poolRenderOptions(useUIStore.getState()),
+          ...poolRenderOptions(usePreferencesStore.getState()),
         },
       });
 
@@ -53,7 +53,7 @@ export const diffWorkerPool =
 // caches and drops in-flight results when they change, so a worker result
 // rendered with the previous theme is never applied.
 if (diffWorkerPool) {
-  useUIStore.subscribe((state, previous) => {
+  usePreferencesStore.subscribe((state, previous) => {
     const next = poolRenderOptions(state);
     const prior = poolRenderOptions(previous);
     if (

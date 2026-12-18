@@ -1,3 +1,4 @@
+import { useUIStore } from "../stores/uiStore";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
@@ -20,11 +21,8 @@ vi.mock("../hooks/useProjectArtifacts", () => ({ useProjectArtifacts }));
 const { useTaskArtifacts } = vi.hoisted(() => ({ useTaskArtifacts: vi.fn() }));
 vi.mock("../hooks/useTaskArtifacts", () => ({ useTaskArtifacts }));
 vi.mock("../hooks/useShellHeader", () => ({ useShellHeader: vi.fn() }));
-
 import { ArtifactPanelHost } from "../components/Artifacts/ArtifactPanelHost";
-import { usePanelFocusStore } from "../stores/panelFocusStore";
 import { ArtifactsPage } from "./ArtifactsPage";
-import { useEntityPanelStore } from "../stores/entityPanelStore";
 
 const artifact = (id: string, name: string): Artifact => ({
   id,
@@ -78,7 +76,7 @@ describe("ArtifactsPage", () => {
       error: null,
       refetch: vi.fn(),
     });
-    useEntityPanelStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
     useProjectArtifacts.mockReturnValue({
       artifacts: [artifact("a-1", "First"), artifact("a-2", "Second")],
       isLoading: false,
@@ -89,8 +87,8 @@ describe("ArtifactsPage", () => {
   afterEach(() => {
     cleanup();
     client.clear();
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
     vi.mocked(invoke).mockReset();
   });
 
@@ -337,10 +335,10 @@ describe("ArtifactsPage", () => {
 
     it("keeps the ticket and places an attached artifact to its left", async () => {
       taskLookup({});
-      useEntityPanelStore.getState().openTask("t-1");
+      useUIStore.getState().openTask("t-1");
       renderPage();
       fireEvent.click(screen.getByRole("treeitem", { name: /First/i }));
-      expect(useEntityPanelStore.getState().selection).toEqual({
+      expect(useUIStore.getState().project.selection).toEqual({
         type: "task",
         taskId: "t-1",
         target: { kind: "selected" },
@@ -352,11 +350,11 @@ describe("ArtifactsPage", () => {
 
     it("replaces the ticket when the artifact is unrelated", async () => {
       taskLookup({});
-      useEntityPanelStore.getState().openTask("t-1");
+      useUIStore.getState().openTask("t-1");
       renderPage();
       fireEvent.click(screen.getByRole("treeitem", { name: /Second/i }));
       await waitFor(() =>
-        expect(useEntityPanelStore.getState().selection).toBeNull()
+        expect(useUIStore.getState().project.selection).toBeNull()
       );
       await waitFor(() =>
         expect(
@@ -368,7 +366,7 @@ describe("ArtifactsPage", () => {
     it("does not close the ticket while the lookup is loading or failed", async () => {
       for (const state of [{ isLoading: true }, { error: "boom" }]) {
         taskLookup(state);
-        useEntityPanelStore.getState().openTask("t-1");
+        useUIStore.getState().openTask("t-1");
         const view = renderPage();
         fireEvent.click(screen.getByRole("treeitem", { name: /First/i }));
         await waitFor(() =>
@@ -376,7 +374,7 @@ describe("ArtifactsPage", () => {
             screen.getByTestId("artifact-inspector-title")
           ).toHaveTextContent("First")
         );
-        expect(useEntityPanelStore.getState().selection).not.toBeNull();
+        expect(useUIStore.getState().project.selection).not.toBeNull();
         view.unmount();
       }
     });

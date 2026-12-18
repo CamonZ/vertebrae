@@ -1,13 +1,9 @@
 import { testProjectScope } from "./projectScope";
-import { useChatAttentionStore } from "../stores/chatAttentionStore";
 import { useProjectScopeStore } from "../stores/projectSelection";
 import "@testing-library/jest-dom/vitest";
 import { cleanup } from "@testing-library/react";
 import { afterEach, beforeEach, vi } from "vitest";
 import { queryClient } from "../query/queryClient";
-import { usePendingCommentsStore } from "../stores/pendingCommentsStore";
-import { useComposerDraftStore } from "../stores/composerDraftStore";
-import { useChatSideColumnStore } from "../stores/chatSideColumnStore";
 import { installComposedRanges } from "./composedRanges";
 
 // jsdom does not implement browser workers. Bun exposes its host Worker here,
@@ -96,12 +92,18 @@ if (globalThis !== window) {
   });
 }
 
+const { usePreferencesStore } = await import("../stores/preferencesStore");
+const { forgetChatView } = await import("../stores/uiSelectors");
+const { useUIStore } = await import("../stores/uiStore");
+
 beforeEach(() => {
   useProjectScopeStore.setState({
     ...useProjectScopeStore.getInitialState(),
     scope: { ...testProjectScope },
   });
-  useChatAttentionStore.setState(useChatAttentionStore.getInitialState());
+  forgetChatView();
+  useUIStore.setState(useUIStore.getInitialState(),true);
+  usePreferencesStore.setState(usePreferencesStore.getInitialState(),true);
 });
 
 // Cleanup after each test
@@ -109,9 +111,6 @@ afterEach(() => {
   cleanup();
   queryClient.clear();
   localStorage.clear();
-  usePendingCommentsStore.setState({ byScope: {} });
-  useComposerDraftStore.setState({ bySession: {} });
-  useChatSideColumnStore.getState().forget();
 });
 
 vi.mock("../components/settings/vertebraeModel/useVertebraeModel", () => ({

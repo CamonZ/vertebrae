@@ -1,6 +1,6 @@
+import { useUIStore } from "../stores/uiStore";
 import { commands } from "../bindings";
 import type { CreateLocalChatSessionInput, PermissionMode } from "../bindings";
-import { useChatStandbyStore } from "../stores/chatStandbyStore";
 import { useChatStore } from "../stores/chatStore";
 import type { ChatSession } from "../stores/chatStore";
 import { gateChatAcceptsSubmission } from "../utils/gateChat";
@@ -98,9 +98,9 @@ export async function standBy(sessionId: string): Promise<void> {
   const session = useChatStore.getState().sessions[sessionId];
   // A gate chat binds its waiting execution when it starts.
   if (!session || session.gate || session.backendSessionId) return;
-  const standbys = useChatStandbyStore.getState();
+  const standbys = useUIStore.getState();
   const launch = sessionLaunchKey(session);
-  const held = standbys.reserved[sessionId];
+  const held = standbys.connection.reserved[sessionId];
   // A changed launch gets an id of its own, so the backend can start it
   // while the standby it replaces is still closing.
   const backendSessionId =
@@ -110,7 +110,7 @@ export async function standBy(sessionId: string): Promise<void> {
   const reservation = { backendSessionId, launch };
   standbys.reserve(sessionId, reservation);
   const reserved = () =>
-    useChatStandbyStore.getState().reserved[sessionId];
+    useUIStore.getState().connection.reserved[sessionId];
 
   const workingDir = knownWorkingDir(session);
   let projectPath: string | null = null;
@@ -152,7 +152,7 @@ export async function standBy(sessionId: string): Promise<void> {
  * over when it fits and starts anew when it does not.
  */
 export function takeStandbyId(sessionId: string): string | undefined {
-  return useChatStandbyStore.getState().take(sessionId);
+  return useUIStore.getState().take(sessionId);
 }
 
 /** Gives up `sessionId`'s standby when no send will take it. */

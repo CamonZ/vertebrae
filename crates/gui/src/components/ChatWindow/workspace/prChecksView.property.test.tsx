@@ -14,7 +14,7 @@ import {
   type PrWriteState,
   type WorktreePrEntry,
 } from "../../../query/githubPrView";
-import type { LinkedPr } from "../../../stores/prLinks";
+import type { LinkedPr } from "../../../query/prLinks";
 import { ChatHeaderPrChip } from "../GithubPr";
 import {
   checkCountsLabel,

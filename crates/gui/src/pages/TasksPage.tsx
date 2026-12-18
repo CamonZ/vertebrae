@@ -1,3 +1,4 @@
+import { useUIStore } from "../stores/uiStore";
 import {
   useState,
   useCallback,
@@ -20,10 +21,7 @@ import { Dropdown } from "../components/molecules/Dropdown";
 import { ScopeChip } from "../components/molecules/ScopeChip";
 import { LiveCount } from "../components/shared/LiveCount";
 import { useSummaryExpanded } from "../hooks/useSummaryExpanded";
-import {
-  useEntityPanelStore,
-  useSelectedProjectTaskId,
-} from "../stores/entityPanelStore";
+import { useSelectedProjectTaskId } from "../stores/uiSelectors";
 import { OverflowMenu } from "../components/molecules/OverflowMenu";
 import {
   TASK_SCOPE_CHIPS,
@@ -59,7 +57,7 @@ function containsAllExpandedIds(
 
 export function TasksPage() {
   const [searchParams] = useSearchParams();
-  const openTask = useEntityPanelStore((state) => state.openTask);
+  const openTask = useUIStore((state) => state.openTask);
   const selectedTaskId = useSelectedProjectTaskId();
   const [filters, setFilters] = useState<TaskFilterOptions>(INITIAL_FILTERS);
   const [scope, setScope] = useState<TaskScope>("all");

@@ -14,7 +14,7 @@ import {
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
 import { MarkdownContent } from "./MarkdownContent";
 import { queryClient } from "../../query/queryClient";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import type { Artifact } from "../../bindings";
 
 const save = vi.hoisted(() => vi.fn());

@@ -1,18 +1,11 @@
+import { useUIStore } from "../stores/uiStore";
 import { describe, expect, it, vi, beforeEach, afterEach } from "vitest";
 import { MemoryRouter, useNavigate } from "react-router-dom";
 import { act, cleanup, fireEvent, render, screen } from "@testing-library/react";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { GlobalEntityPanelHost } from "./GlobalEntityPanelHost";
-import {
-  GLOBAL_ENTITY_PANEL_ID,
-  TASK_DETAIL_PANEL_ID,
-  useEntityPanelStore,
-} from "../stores/entityPanelStore";
-import {
-  selectFocusedPanel,
-  usePanelFocusStore,
-} from "../stores/panelFocusStore";
+import { GLOBAL_ENTITY_PANEL_ID, TASK_DETAIL_PANEL_ID, selectFocusedPanel } from "../stores/panels";
 import { useGlassPanel } from "../hooks/useGlassPanel";
 import { FloatingDetailPanel } from "./panels";
 
@@ -68,7 +61,7 @@ function ChatSurfaceFixture() {
       <button
         type="button"
         onClick={() => {
-          useEntityPanelStore.getState().openTask("task-1");
+          useUIStore.getState().openTask("task-1");
         }}
       >
         Task 1
@@ -76,7 +69,7 @@ function ChatSurfaceFixture() {
       <button
         type="button"
         onClick={() => {
-          useEntityPanelStore.getState().openTask("task-2");
+          useUIStore.getState().openTask("task-2");
         }}
       >
         Task 2
@@ -84,7 +77,7 @@ function ChatSurfaceFixture() {
       <button
         type="button"
         onClick={() => {
-          useEntityPanelStore.getState().openWorkflow("wf-1");
+          useUIStore.getState().openWorkflow("wf-1");
         }}
       >
         Workflow 1
@@ -92,7 +85,7 @@ function ChatSurfaceFixture() {
       <button
         type="button"
         onClick={() => {
-          useEntityPanelStore.getState().openWorkflow("wf-2");
+          useUIStore.getState().openWorkflow("wf-2");
         }}
       >
         Workflow 2
@@ -100,7 +93,7 @@ function ChatSurfaceFixture() {
       <button
         type="button"
         onClick={() => {
-          useEntityPanelStore.getState().openStep("step-1");
+          useUIStore.getState().openStep("step-1");
         }}
       >
         Step 1
@@ -111,14 +104,14 @@ function ChatSurfaceFixture() {
 
 describe("GlobalEntityPanelHost page switching", () => {
   beforeEach(() => {
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
   });
 
   afterEach(() => {
     cleanup();
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
   });
 
   it("closes the task detail panel when the page changes", () => {
@@ -130,14 +123,14 @@ describe("GlobalEntityPanelHost page switching", () => {
     );
 
     act(() => {
-      useEntityPanelStore.getState().openTask("task-1");
+      useUIStore.getState().openTask("task-1");
     });
     expect(screen.getByTestId("task-detail-stub")).toHaveTextContent("task-1");
 
     act(() => {
       void navigate("/artifacts");
     });
-    expect(useEntityPanelStore.getState().selection).toBeNull();
+    expect(useUIStore.getState().project.selection).toBeNull();
   });
 
   it("keeps the panel open while the page stays the same", () => {
@@ -149,12 +142,12 @@ describe("GlobalEntityPanelHost page switching", () => {
     );
 
     act(() => {
-      useEntityPanelStore.getState().openTask("task-1");
+      useUIStore.getState().openTask("task-1");
     });
     act(() => {
-      useEntityPanelStore.getState().openTask("task-2");
+      useUIStore.getState().openTask("task-2");
     });
-    expect(useEntityPanelStore.getState().selection).toEqual({
+    expect(useUIStore.getState().project.selection).toEqual({
       type: "task",
       taskId: "task-2",
       target: { kind: "selected" },
@@ -177,8 +170,8 @@ describe("GlobalEntityPanelHost page switching", () => {
           )
         );
 
-        useEntityPanelStore.getState().reset();
-        usePanelFocusStore.getState().reset();
+        useUIStore.getState().resetEntityPanel();
+        useUIStore.getState().resetPanelFocus();
 
         const ui = render(
           <MemoryRouter initialEntries={["/chat"]}>
@@ -210,7 +203,7 @@ describe("GlobalEntityPanelHost page switching", () => {
               ? "task-detail-stub"
               : "global-entity-panel";
 
-            expect(selectFocusedPanel(usePanelFocusStore.getState())).toBe(
+            expect(selectFocusedPanel(useUIStore.getState())).toBe(
               expectedPanelId
             );
             expect(screen.getByTestId(expectedTestId)).toHaveAttribute(

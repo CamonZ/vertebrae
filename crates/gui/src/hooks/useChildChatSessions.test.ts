@@ -1,8 +1,8 @@
-import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands } from "../bindings";
-import { initialProviderReplayState } from "../stores/providerReplay";
+import { initialProviderReplayState } from "../chat/replay";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
 import { useChildChatSessions } from "./useChildChatSessions";
 
@@ -437,8 +437,7 @@ describe("child chat sessions", () => {
           ...state.sessions[id],
           providerReplay: {
             ...initialProviderReplayState(123),
-            loading: null,
-            loaded: true,
+            kind:"loaded",paging:{kind:"complete"},error:null,
             cacheKey: "header-only",
           },
         },
@@ -491,7 +490,7 @@ describe("child chat sessions", () => {
     expect(replay).toHaveBeenCalledTimes(1);
     expect(useChatStore.getState().sessions[id].providerReplay).toMatchObject({
       cacheKey: "assignment-ready",
-      loaded: true,
+      kind:"loaded",
     });
     expect(useChatStore.getState().sessions[id].messages).toContainEqual(
       expect.objectContaining({ kind: "user", text: "The assigned prompt" })

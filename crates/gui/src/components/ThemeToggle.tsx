@@ -1,4 +1,4 @@
-import { useUIStore } from "../stores/uiStore";
+import { usePreferencesStore } from "../stores/preferencesStore";
 
 type Theme = "light" | "dark" | "system";
 
@@ -76,8 +76,8 @@ const themeOptions: ThemeOption[] = [
  * Displays the current theme's icon and updates uiStore on click.
  */
 export function ThemeToggle() {
-  const theme = useUIStore((state) => state.theme);
-  const setTheme = useUIStore((state) => state.setTheme);
+  const theme = usePreferencesStore((state) => state.theme);
+  const setTheme = usePreferencesStore((state) => state.setTheme);
 
   const currentOption =
     themeOptions.find((opt) => opt.value === theme) ?? themeOptions[2];

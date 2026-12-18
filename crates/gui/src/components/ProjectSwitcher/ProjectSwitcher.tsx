@@ -1,8 +1,7 @@
+import { useUIStore } from "../../stores/uiStore";
 import { useCallback, useEffect, useRef } from "react";
 import { createPortal } from "react-dom";
 import { useLocation, useNavigate } from "react-router-dom";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
-import { useProjectSwitcherStore } from "../../stores/projectSwitcherStore";
 import { Icon } from "../atoms/Icon";
 import { Tooltip } from "../atoms/Tooltip";
 import {
@@ -13,7 +12,7 @@ import { ProjectSwitcherDialog } from "./ProjectSwitcherDialog";
 import { useAddProject } from "./useAddProject";
 
 function useProjectSwitcherShortcut() {
-  const toggleSwitcher = useProjectSwitcherStore(
+  const toggleSwitcher = useUIStore(
     (state) => state.toggleSwitcher
   );
 
@@ -28,7 +27,7 @@ function useProjectSwitcherShortcut() {
       }
 
       event.preventDefault();
-      useCommandPaletteStore.getState().closePalette();
+      useUIStore.getState().closePalette();
       toggleSwitcher();
     };
 
@@ -48,11 +47,11 @@ export function ProjectSwitcher({
 }) {
   const navigate = useNavigate();
   const { pathname, search } = useLocation();
-  const open = useProjectSwitcherStore((state) => state.open);
-  const toggleSwitcher = useProjectSwitcherStore(
+  const open = useUIStore((state) => state.overlay.kind === "project_switcher");
+  const toggleSwitcher = useUIStore(
     (state) => state.toggleSwitcher
   );
-  const closeSwitcher = useProjectSwitcherStore((state) => state.closeSwitcher);
+  const closeSwitcher = useUIStore((state) => state.closeSwitcher);
   const triggerRef = useRef<HTMLButtonElement>(null);
 
   const onSwitched = useCallback(() => {

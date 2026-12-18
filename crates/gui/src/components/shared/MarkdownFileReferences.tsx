@@ -1,4 +1,4 @@
-import { annotationWorktree } from "../../stores/toolAnnotations";
+import { annotationWorktree } from "../../chat/toolAnnotations";
 import { useContext, type ReactNode } from "react";
 import { ReferenceContext } from "./markdownReferenceContext";
 import { ChatSessionContext } from "../thread/toolChange/ChatSessionContext";

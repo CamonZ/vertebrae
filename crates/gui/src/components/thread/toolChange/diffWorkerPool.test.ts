@@ -16,10 +16,10 @@ async function loadPool(
 ) {
   vi.resetModules();
   vi.stubGlobal("Worker", class {});
-  const { useUIStore } = await import("../../../stores/uiStore");
-  useUIStore.setState({ codeThemeDark, codeThemeLight });
+  const { usePreferencesStore } = await import("../../../stores/preferencesStore");
+  usePreferencesStore.setState({ codeThemeDark, codeThemeLight });
   await import("./diffWorkerPool");
-  return useUIStore;
+  return usePreferencesStore;
 }
 
 describe("diffWorkerPool", () => {
@@ -44,24 +44,24 @@ describe("diffWorkerPool", () => {
   });
 
   it("pushes theme changes to the pool and its workers", async () => {
-    const useUIStore = await loadPool("pierre-dark");
+    const usePreferencesStore = await loadPool("pierre-dark");
 
-    useUIStore.getState().setCodeTheme("light", "solarized-light");
+    usePreferencesStore.getState().setCodeTheme("light", "solarized-light");
     expect(pool.setRenderOptions).toHaveBeenLastCalledWith({
       theme: { dark: "pierre-dark", light: "solarized-light" },
       lineDiffType: "word-alt",
     });
 
-    useUIStore.getState().setDiffPreferences({ lineDiffType: "char" });
+    usePreferencesStore.getState().setDiffPreferences({ lineDiffType: "char" });
     expect(pool.setRenderOptions).toHaveBeenLastCalledWith({
       theme: { dark: "pierre-dark", light: "solarized-light" },
       lineDiffType: "char",
     });
 
     pool.setRenderOptions.mockClear();
-    useUIStore.getState().setInlineCodeForeground("info");
-    useUIStore.getState().setTheme("light");
-    useUIStore.getState().setDiffPreferences({ diffStyle: "split" });
+    usePreferencesStore.getState().setInlineCodeForeground("info");
+    usePreferencesStore.getState().setTheme("light");
+    usePreferencesStore.getState().setDiffPreferences({ diffStyle: "split" });
     expect(pool.setRenderOptions).not.toHaveBeenCalled();
   });
 });

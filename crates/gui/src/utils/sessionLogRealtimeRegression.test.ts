@@ -35,7 +35,7 @@ const { mockEvents, eventListeners, emitEvent } = vi.hoisted(() => {
 vi.mock("../bindings", () => ({ events: mockEvents }));
 
 import { useSessionLogChangeListener } from "../hooks/useSessionLogChangeListener";
-import { useSessionLogStore } from "../stores/sessionLogStore";
+import { sessionLogs } from "../query/sessionLogs";
 import { computeExecutionRollups } from "./computeExecutionRollups";
 import type { SessionLog, StepExecution } from "../bindings";
 
@@ -95,11 +95,11 @@ describe("session-log realtime regression", () => {
     vi.useFakeTimers();
     vi.stubGlobal("requestAnimationFrame", undefined);
     for (const key of Object.keys(eventListeners)) eventListeners[key] = [];
-    useSessionLogStore.getState().reset();
+    sessionLogs.reset();
   });
 
   afterEach(() => {
-    useSessionLogStore.getState().reset();
+    sessionLogs.reset();
     vi.useRealTimers();
     vi.unstubAllGlobals();
   });
@@ -120,15 +120,6 @@ describe("session-log realtime regression", () => {
   it("keeps high-rate concurrent delivery bounded while preserving every record", async () => {
     await registerListener();
     const totalRecords: number[] = [];
-    const unsubscribe = useSessionLogStore.subscribe((state) => {
-      totalRecords.push(
-        Object.values(state.logsByExecutionId).reduce(
-          (total, bucket) => total + bucket.logs.length,
-          0
-        )
-      );
-    });
-
     for (const executionId of EXECUTION_IDS) {
       for (let index = 0; index < 300; index += 1) {
         emitEvent("sessionLogCreated", {
@@ -142,13 +133,13 @@ describe("session-log realtime regression", () => {
     expect(totalRecords).toEqual([]);
     for (let index = 0; index < 4; index += 1) {
       await flushOneScheduledBatch();
+      totalRecords.push(Object.values(sessionLogs.read().logsByExecutionId).reduce((total,b)=>total+b.logs.length,0));
     }
-    unsubscribe();
 
     expect(totalRecords).toEqual([256, 512, 768, 900]);
     for (const executionId of EXECUTION_IDS) {
       expect(
-        useSessionLogStore.getState().logsByExecutionId[executionId]?.logs
+        sessionLogs.read().logsByExecutionId[executionId]?.logs
       ).toHaveLength(300);
     }
   });
@@ -162,7 +153,7 @@ describe("session-log realtime regression", () => {
     });
     await flushOneScheduledBatch();
 
-    const bucket = useSessionLogStore.getState().logsByExecutionId["exec-a"];
+    const bucket = sessionLogs.read().logsByExecutionId["exec-a"];
     expect(bucket?.fallbackCost).toBeCloseTo(0.42, 10);
     expect(
       computeExecutionRollups([execution("exec-a")], {

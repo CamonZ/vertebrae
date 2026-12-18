@@ -24,7 +24,7 @@ import {
 } from "../../hooks/useChatHistoryPanelLayout";
 import type { LocalChatSessionActivity } from "./LocalChatMiniPanel";
 import type { SpawnOutlineItem } from "./sessionListUtils";
-import type { ThinkingIndicatorStyle } from "../../stores/uiStore";
+import type { ThinkingIndicatorStyle } from "../../stores/preferencesStore";
 
 const { runMetadata } = vi.hoisted(() => ({
   runMetadata: { tasks: new Map<string, Task>() },

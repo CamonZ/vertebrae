@@ -1,301 +1,316 @@
-import {
-  migrateLegacyTextSize,
-  resolveCustomTypefaces,
-  resolveTextSize,
-  type CustomTypefaces,
-  type TextSize,
-} from "../utils/readingAppearance";
-import {
-  readInlineDiscussionPreference,
-  type InlineDiscussionPreference,
-} from "../utils/inlineDiscussionModel";
+import type { PaletteScope } from "../components/CommandPalette/paletteModel";
+import type { PaletteContextScope } from "../components/CommandPalette/paletteScopes";
+import type { FactoryFilterValue } from "../utils/workflowFactory";
+import type { ReactNode } from "react";
 import { create } from "zustand";
+import { combine } from "zustand/middleware";
+import { sameProjectTarget, SELECTED_PROJECT_TARGET, type ProjectTarget } from "../query/projectTarget";
 import {
-  THINKING_LINE_VARIANTS,
-  type ThinkingLineVariant,
-} from "../components/ThinkingLine/shaders";
-import { persist } from "zustand/middleware";
-import {
-  DEFAULT_GATE_STEERING_THRESHOLDS,
-  type GateSteeringThresholds,
-} from "../utils/gateDraft";
-import {
-  DEFAULT_CODE_THEMES,
-  DEFAULT_DIFF_PREFERENCES,
-  resolveDiffPreferences,
-  type ColorScheme,
-  type DiffPreferences,
-} from "../utils/codeAppearance";
-
-type Theme = "light" | "dark" | "system";
-
-export { ACCENTS, type Accent } from "../utils/accents";
-import type { Accent } from "../utils/accents";
-
-/** Typeface pairing applied as `html[data-type]` (see index.css). */
-export type TypePairing =
-  | "editorial"
-  | "atelier"
-  | "gazette"
-  | "humanist"
-  | "soft"
-  | "technical"
-  | "terminal"
-  | "modernist"
-  | "classic";
-export const TYPE_PAIRINGS: ReadonlyArray<{
-  value: TypePairing;
-  label: string;
-  description: string;
-}> = [
-  {
-    value: "editorial",
-    label: "Editorial",
-    description: "Instrument Sans · Newsreader replies · Instrument Serif titles",
-  },
-  {
-    value: "atelier",
-    label: "Atelier",
-    description: "DM Sans · DM Serif Text replies · DM Serif Display titles · DM Mono",
-  },
-  {
-    value: "gazette",
-    label: "Gazette",
-    description: "Public Sans · Source Serif replies · Playfair Display titles",
-  },
-  {
-    value: "humanist",
-    label: "Humanist",
-    description: "Bricolage Grotesque · Literata replies · Fraunces titles",
-  },
-  {
-    value: "soft",
-    label: "Soft",
-    description: "Onest · Lora replies · Young Serif titles · Fira Code",
-  },
-  {
-    value: "technical",
-    label: "Technical",
-    description: "IBM Plex Sans · Plex Serif titles · Plex Mono",
-  },
-  {
-    value: "terminal",
-    label: "Terminal",
-    description: "Space Grotesk throughout · Space Mono",
-  },
-  {
-    value: "modernist",
-    label: "Modernist",
-    description: "Hanken Grotesk · Syne titles · JetBrains Mono",
-  },
-  {
-    value: "classic",
-    label: "Classic",
-    description: "Geist · Newsreader titles · JetBrains Mono",
-  },
-];
+  columnActions,
+  type SideColumnState,
+  raise,
+  keepsTaskArtifact,
+  EMPTY_CHAT_LAYOUT,
+  EMPTY_DETAIL_LAYOUT,
+  type EntityPanelState,
+  type PanelLayoutState,
+  type PanelFocusState,
+  type EntityPanelSelection,
+} from "./panels";
+import type { ChatAttentionRecord, TurnDecision } from "../utils/chatAttention";
+import type { PendingComment } from "../components/ChatWindow/assistantTextComments";
 
 /**
- * Visual treatment for the assistant waiting-state indicator: one of the
- * shader thinking lines (components/ThinkingLine). Shimmer is the default.
+ * Turn-end decisions and viewed markers per chat. Decisions are runtime
+ * state (the durable answer lives in the chat catalog); the viewed marker is
+ * saved locally so a turn the user already read stays quiet after restart.
  */
-export type ThinkingIndicatorStyle = ThinkingLineVariant;
+// Unscoped v1 markers have no recoverable owner. Start each account fresh.
+const storageKey = (connectionId: string) => `vertebrae-chat-attention-viewed-v2:${connectionId}`;
+/** Bounded: the oldest viewed markers are dropped first. */
+const MAX_VIEWED = 512;
 
-export const DEFAULT_THINKING_INDICATOR_STYLE: ThinkingIndicatorStyle =
-  "shimmer";
+type ViewedMarkers = Record<string, string>;
 
-/** Stored style, or the default when it is missing or no longer offered. */
-export function resolveThinkingIndicatorStyle(
-  value: unknown
-): ThinkingIndicatorStyle {
-  return THINKING_LINE_VARIANTS.some((variant) => variant.id === value)
-    ? (value as ThinkingIndicatorStyle)
-    : DEFAULT_THINKING_INDICATOR_STYLE;
+function loadViewed(connectionId: string): ViewedMarkers {
+  try {
+    const raw = localStorage.getItem(storageKey(connectionId));
+    if (!raw) return {};
+    const parsed: unknown = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return Object.fromEntries(
+      Object.entries(parsed).filter((entry): entry is [string, string] => typeof entry[1] === "string")
+    );
+  } catch {
+    return {};
+  }
 }
 
-interface UIState {
-  /** Scales the whole type scale (Settings → Appearance → Text size). */
-  textSize: TextSize;
-  customTypefaces: CustomTypefaces;
-  useCustomTypeface: boolean;
-  customTypefaceBase: TypePairing | null;
-  inlineDiscussionPreference: InlineDiscussionPreference;
-  /** Current theme preference */
-  theme: Theme;
-  /** Typeface pairing */
-  typePairing: TypePairing;
-  /** Accent hue */
-  accent: Accent;
-  /** Current assistant thinking indicator style */
-  thinkingIndicatorStyle: ThinkingIndicatorStyle;
-  /** Application name or path used to open local file references. */
-  externalEditor: string;
-  /** Stalled user turns before a gate chat is steered back to its draft. */
-  gateSteeringThresholds: GateSteeringThresholds;
-  /** Syntax theme for code blocks and diffs in dark mode. */
-  codeThemeDark: string;
-  /** Syntax theme for code blocks and diffs in light mode. */
-  codeThemeLight: string;
-  /** Presentation options for Pierre diffs. */
-  diffPreferences: DiffPreferences;
-  /** Inline code foreground choice; null uses the Hearth default. */
-  inlineCodeForeground: string | null;
-  /** Inline code background choice; null uses the Hearth default. */
-  inlineCodeBackground: string | null;
+function saveViewed(connectionId: string, viewed: ViewedMarkers) {
+  try {
+    const entries = Object.entries(viewed);
+    localStorage.setItem(
+      storageKey(connectionId),
+      JSON.stringify(Object.fromEntries(entries.slice(-MAX_VIEWED)))
+    );
+  } catch (error) {
+    console.warn("[chat_attention] could not save viewed markers", error);
+  }
 }
 
-interface UIActions {
-  setTextSize: (size: TextSize) => void;
-  setCustomTypefaces: (fonts: CustomTypefaces) => void;
-  selectCustomTypeface: () => void;
-  setCustomTypefaceBase: (base: TypePairing) => void;
-  setInlineDiscussionPreference: (
-    preference: InlineDiscussionPreference
-  ) => void;
-  /** Set the theme preference */
-  setTheme: (theme: Theme) => void;
-  /** Set the typeface pairing */
-  setTypePairing: (typePairing: TypePairing) => void;
-  /** Set the accent hue */
-  setAccent: (accent: Accent) => void;
-  /** Set the assistant thinking indicator style */
-  setThinkingIndicatorStyle: (style: ThinkingIndicatorStyle) => void;
-  /** Set the application used to open local file references. */
-  setExternalEditor: (externalEditor: string) => void;
-  /** Set when stalled gate chats are steered. */
-  setGateSteeringThresholds: (thresholds: GateSteeringThresholds) => void;
-  /** Set the code and diff theme used in one appearance. */
-  setCodeTheme: (scheme: ColorScheme, name: string) => void;
-  /** Update some diff presentation options. */
-  setDiffPreferences: (preferences: Partial<DiffPreferences>) => void;
-  /** Restore the default diff presentation. */
-  resetDiffPreferences: () => void;
-  /** Set the inline code foreground choice. */
-  setInlineCodeForeground: (id: string | null) => void;
-  /** Set the inline code background choice. */
-  setInlineCodeBackground: (id: string | null) => void;
-  /** Restore the Hearth inline code styling. */
-  resetInlineCodeStyle: () => void;
+const EMPTY_DECISIONS: Readonly<Record<string, TurnDecision>> = {};
+
+export interface ChatAttentionStore {
+  connectionId: string | null;
+  decisions: Readonly<Record<string, Readonly<Record<string, TurnDecision>>>>;
+  viewed: Readonly<ViewedMarkers>;
 }
 
-export type UIStore = UIState & UIActions;
-
-/**
- * Upgrade saved preferences to the current version. Version 0 stored
- * `density` and `readingTextSize`; both fold into `textSize`.
- */
-export function migrateUIPreferences(persisted: unknown, version: number): unknown {
-  if (!persisted || typeof persisted !== "object") return persisted;
-  if (version >= 1) return persisted;
-  const { density, readingTextSize, ...rest } = persisted as Record<string, unknown>;
-  return { ...rest, textSize: migrateLegacyTextSize(readingTextSize, density) };
+/** The attention record of one chat, as `deriveChatAttention` reads it. */
+export function chatAttentionRecord(
+  state: Pick<ChatAttentionStore, "decisions" | "viewed">,
+  sessionId: string
+): ChatAttentionRecord {
+  return {
+    decisions: state.decisions[sessionId] ?? EMPTY_DECISIONS,
+    viewedTurnKey: state.viewed[sessionId] ?? null,
+  };
+}
+/** The backend session id a standby was asked for under, and for what. */
+export interface StandbyReservation {
+  backendSessionId: string;
+  /** The launch it was asked for; another launch gets another id. */
+  launch: string;
 }
 
-export const useUIStore = create<UIStore>()(
-  persist(
-    (set) => ({
-      inlineDiscussionPreference: { mode: "follow" },
-      setInlineDiscussionPreference: (inlineDiscussionPreference) =>
-        set({ inlineDiscussionPreference }),
-      theme: "system",
-      setTheme: (theme) => set({ theme }),
-      typePairing: "editorial",
-      setTypePairing: (typePairing) => set({ typePairing, useCustomTypeface: false }),
-      accent: "orchid",
-      setAccent: (accent) => set({ accent }),
-      thinkingIndicatorStyle: DEFAULT_THINKING_INDICATOR_STYLE,
-      setThinkingIndicatorStyle: (thinkingIndicatorStyle) =>
-        set({ thinkingIndicatorStyle }),
-      textSize: "default",
-      setTextSize: (size) => set({ textSize: resolveTextSize(size) }),
-      customTypefaces: {},
-      useCustomTypeface: false,
-      customTypefaceBase: null,
-      selectCustomTypeface: () =>
-        set((state) => ({
-          useCustomTypeface: true,
-          customTypefaceBase: state.customTypefaceBase ?? state.typePairing,
-        })),
-      setCustomTypefaceBase: (customTypefaceBase) => set({ customTypefaceBase }),
-      setCustomTypefaces: (fonts) => set({ customTypefaces: resolveCustomTypefaces(fonts) }),
-      externalEditor: "",
-      setExternalEditor: (externalEditor) => set({ externalEditor }),
-      gateSteeringThresholds: DEFAULT_GATE_STEERING_THRESHOLDS,
-      setGateSteeringThresholds: (gateSteeringThresholds) =>
-        set({ gateSteeringThresholds }),
-      codeThemeDark: DEFAULT_CODE_THEMES.dark,
-      codeThemeLight: DEFAULT_CODE_THEMES.light,
-      setCodeTheme: (scheme, name) =>
-        set(
-          scheme === "dark" ? { codeThemeDark: name } : { codeThemeLight: name }
-        ),
-      diffPreferences: DEFAULT_DIFF_PREFERENCES,
-      setDiffPreferences: (preferences) =>
-        set((state) => ({
-          diffPreferences: { ...state.diffPreferences, ...preferences },
-        })),
-      resetDiffPreferences: () =>
-        set({ diffPreferences: DEFAULT_DIFF_PREFERENCES }),
-      inlineCodeForeground: null,
-      setInlineCodeForeground: (inlineCodeForeground) =>
-        set({ inlineCodeForeground }),
-      inlineCodeBackground: null,
-      setInlineCodeBackground: (inlineCodeBackground) =>
-        set({ inlineCodeBackground }),
-      resetInlineCodeStyle: () =>
-        set({ inlineCodeForeground: null, inlineCodeBackground: null }),
-    }),
-    {
-      name: "vertebrae-ui-storage",
-      // v1: Text size replaced Density and Reading text size.
-      version: 1,
-      migrate: (persisted, version) => migrateUIPreferences(persisted, version),
-      // Only persist UI preferences, not transient state
-      partialize: (state) => ({
-        inlineDiscussionPreference: state.inlineDiscussionPreference,
-        theme: state.theme,
-        typePairing: state.typePairing,
-        accent: state.accent,
-        thinkingIndicatorStyle: state.thinkingIndicatorStyle,
-        textSize: state.textSize,
-        customTypefaces: state.customTypefaces,
-        useCustomTypeface: state.useCustomTypeface,
-        customTypefaceBase: state.customTypefaceBase,
-        externalEditor: state.externalEditor,
-        gateSteeringThresholds: state.gateSteeringThresholds,
-        codeThemeDark: state.codeThemeDark,
-        codeThemeLight: state.codeThemeLight,
-        diffPreferences: state.diffPreferences,
-        inlineCodeForeground: state.inlineCodeForeground,
-        inlineCodeBackground: state.inlineCodeBackground,
-      }),
-      // Fill in diff options added after the preferences were saved.
-      merge: (persisted, current) => {
-        const stored = (persisted ?? {}) as Partial<UIState>;
-        const inlineDiscussionPreference = readInlineDiscussionPreference(
-          stored.inlineDiscussionPreference
-        );
-
-        const customTypefaces = resolveCustomTypefaces(stored.customTypefaces);
-
-        return {
-          ...current,
-          ...stored,
-          inlineDiscussionPreference,
-          thinkingIndicatorStyle: resolveThinkingIndicatorStyle(
-            stored.thinkingIndicatorStyle
-          ),
-          textSize: resolveTextSize(stored.textSize),
-          customTypefaces,
-          useCustomTypeface: typeof stored.useCustomTypeface === "boolean"
-            ? stored.useCustomTypeface
-            : Object.keys(customTypefaces).length > 0,
-          customTypefaceBase:
-            TYPE_PAIRINGS.find((pairing) => pairing.value === stored.customTypefaceBase)?.value
-            ?? (Object.keys(customTypefaces).length > 0 ? stored.typePairing ?? current.typePairing : null),
-          diffPreferences: resolveDiffPreferences(stored.diffPreferences),
-        };
-      },
+export type ChatPanelPresentation = "compact" | "expanded" | "suspended";
+type Overlay =
+  | { kind: "none" }
+  | { kind: "project_switcher" }
+  | {
+      kind: "command_palette";
+      scope: PaletteScope;
+      contexts: readonly PaletteContextScope[];
+    };
+type Project = EntityPanelState & {
+  factoryName: FactoryFilterValue;
+  lastFactoryName: FactoryFilterValue;
+};
+type Connection = ChatAttentionStore & {
+  reserved: Partial<Record<string, StandbyReservation>>;
+};
+type ChatViews = SideColumnState & {
+  drafts: Record<string, string>;
+  byScope: Record<string, PendingComment[]>;
+};
+type Chrome = PanelLayoutState &
+  PanelFocusState & {
+    revision: number;
+    pageTitle: string;
+    headerActions: ReactNode;
+    chatPanelPresentation: ChatPanelPresentation;
+    sideColumnExpandedFor: string | null;
+  };
+const emptyPanel = { selection: null, artifact: null, hoveredEdgeId: null };
+const emptyFactory = { factoryName: null, lastFactoryName: null };
+const emptyLayout = {
+  chat: EMPTY_CHAT_LAYOUT,
+  taskDetail: EMPTY_DETAIL_LAYOUT,
+  panelReach: {},
+};
+const initial: {
+  project: Project;
+  connection: Connection;
+  chatViews: ChatViews;
+  chrome: Chrome;
+  overlay: Overlay;
+} = {
+  project: {
+    ...emptyPanel,
+    ...emptyFactory,
+    selectionRevision: 0,
+    artifactRevision: 0,
+  },
+  connection: { connectionId: null, viewed: {}, decisions: {}, reserved: {} },
+  chatViews: { drafts: {}, byScope: {}, bySession: {} },
+  chrome: {
+    ...emptyLayout,
+    stack: [],
+    revision: 0,
+    pageTitle: "",
+    headerActions: null,
+    chatPanelPresentation: "compact",
+    sideColumnExpandedFor: null,
+  },
+  overlay: { kind: "none" },
+};
+function without<T>(values: Record<string, T>, key: string) {
+  const rest = { ...values };
+  Reflect.deleteProperty(rest, key);
+  return rest;
+}
+export const useUIStore = create(
+  combine(initial, (set, get) => {
+    const project = (patch: Partial<Project>) => { set({ project: { ...get().project, ...patch } }); };
+    const connection = (patch: Partial<Connection>) => { set({ connection: { ...get().connection, ...patch } }); };
+    const chrome = (patch: Partial<Chrome>) => { set({ chrome: { ...get().chrome, ...patch } }); };
+    const views = (patch: Partial<ChatViews>) => { set({ chatViews: { ...get().chatViews, ...patch } }); };
+    const openPalette = (scope: PaletteScope = "all", contexts: readonly PaletteContextScope[] = []) =>
+      { set({ overlay: { kind: "command_palette", scope, contexts } }); };
+    const dismiss = (kind: Overlay["kind"]) => {
+      if (get().overlay.kind === kind) set({ overlay: initial.overlay });
+    };
+    const focus = (id: string) => {
+      const { stack } = get().chrome;
+      if (stack.at(-1) !== id) chrome({ stack: raise(stack, id) });
+    };
+    function select(selection: EntityPanelSelection) {
+      const state = get().project;
+      const keep = selection.type === "task" && keepsTaskArtifact(state, selection.taskId, selection.target);
+      project({
+        selection,
+        selectionRevision: state.selectionRevision + 1,
+        artifact: keep ? state.artifact : null,
+        hoveredEdgeId: null,
+      });
     }
-  )
+    return {
+      resetProjectScope: (sameConnection: boolean) => {
+        const { selectionRevision, artifactRevision } = get().project;
+        set({
+          project: { ...initial.project, selectionRevision, artifactRevision },
+          connection: sameConnection ? get().connection : initial.connection,
+        });
+      },
+      openPalette,
+      closePalette: () => { dismiss("command_palette"); },
+      togglePalette: (scope?: PaletteScope, contexts?: readonly PaletteContextScope[]) => {
+        if (get().overlay.kind === "command_palette") dismiss("command_palette");
+        else openPalette(scope, contexts);
+      },
+      openSwitcher: () => { set({ overlay: { kind: "project_switcher" } }); },
+      closeSwitcher: () => { dismiss("project_switcher"); },
+      toggleSwitcher: () =>
+        { set({
+          overlay: get().overlay.kind === "project_switcher" ? initial.overlay : { kind: "project_switcher" },
+        }); },
+      setFactoryName: (factoryName: FactoryFilterValue) =>
+        { project({
+          factoryName,
+          lastFactoryName: factoryName ?? get().project.lastFactoryName,
+        }); },
+      resetFactoryFilter: () => { project(emptyFactory); },
+      changed: () => { chrome({ revision: get().chrome.revision + 1 }); },
+      setPageTitle: (pageTitle: string) => { chrome({ pageTitle }); },
+      setHeaderActions: (headerActions: ReactNode) => { chrome({ headerActions }); },
+      setChatPanelPresentation: (chatPanelPresentation: ChatPanelPresentation) =>
+        { chrome({
+          chatPanelPresentation,
+          ...(chatPanelPresentation === "compact" && {
+            sideColumnExpandedFor: null,
+          }),
+        }); },
+      expandForSideColumn: (sideColumnExpandedFor: string) =>
+        { chrome({ chatPanelPresentation: "expanded", sideColumnExpandedFor }); },
+      openArtifact: (id: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) => {
+        const { selection, artifactRevision } = get().project;
+        project({
+          artifact: { id, target },
+          artifactRevision: artifactRevision + 1,
+          selection:
+            selection?.type === "task" && sameProjectTarget(selection.target, target) ? selection : null,
+          hoveredEdgeId: null,
+        });
+      },
+      closeArtifact: () => { project({ artifact: null }); },
+      openTask: (taskId: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
+        { select({ type: "task", taskId, target }); },
+      openWorkflow: (workflowId: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
+        { select({ type: "workflow", workflowId, target }); },
+      openStep: (
+        stepId: string,
+        workflowId: string | null = null,
+        target: ProjectTarget = SELECTED_PROJECT_TARGET
+      ) => { select({ type: "step", stepId, workflowId, target }); },
+      setHoveredEdge: (hoveredEdgeId: string | null) => { project({ hoveredEdgeId }); },
+      close: () => { project({ selection: null, hoveredEdgeId: null }); },
+      resetEntityPanel: () => { project(emptyPanel); },
+      openPanel: focus,
+      focus,
+      closePanel: (id: string) => { chrome({ stack: get().chrome.stack.filter((p) => p !== id) }); },
+      resetPanelFocus: () => { chrome({ stack: [] }); },
+      setChatLayout: (chat: Chrome["chat"]) => { chrome({ chat }); },
+      clearChatLayout: () => { chrome({ chat: EMPTY_CHAT_LAYOUT }); },
+      setTaskDetailLayout: (taskDetail: Chrome["taskDetail"]) => { chrome({ taskDetail }); },
+      clearTaskDetailLayout: () => { chrome({ taskDetail: EMPTY_DETAIL_LAYOUT }); },
+      setPanelReach: (id: string, reach: number) => {
+        const { panelReach } = get().chrome;
+        if (panelReach[id] !== reach) chrome({ panelReach: { ...panelReach, [id]: reach } });
+      },
+      clearPanelReach: (id: string) => {
+        const { panelReach } = get().chrome;
+        if (id in panelReach) chrome({ panelReach: without(panelReach, id) });
+      },
+      resetPanelLayout: () => { chrome(emptyLayout); },
+      selectConnection: (connectionId: string | null) => {
+        if (get().connection.connectionId !== connectionId)
+          connection({
+            connectionId,
+            decisions: {},
+            viewed: connectionId ? loadViewed(connectionId) : {},
+          });
+      },
+      setTurnDecision: (id: string, key: string, decision: TurnDecision) => {
+        const { decisions } = get().connection;
+        const current = decisions[id] ?? EMPTY_DECISIONS;
+        if (current[key] !== decision)
+          connection({
+            decisions: { ...decisions, [id]: { ...current, [key]: decision } },
+          });
+      },
+      markTurnViewed: (id: string, key: string) => {
+        const { connectionId, viewed } = get().connection;
+        if (viewed[id] === key) return;
+        const next = { ...without(viewed, id), [id]: key };
+        if (connectionId) saveViewed(connectionId, next);
+        connection({ viewed: next });
+      },
+      forgetSession: (id: string) => {
+        const { decisions } = get().connection;
+        if (id in decisions) connection({ decisions: without(decisions, id) });
+      },
+      reserve: (id: string, value: StandbyReservation) =>
+        { connection({ reserved: { ...get().connection.reserved, [id]: value } }); },
+      take: (id: string) => {
+        const { reserved } = get().connection;
+        const taken = reserved[id];
+        if (taken) connection({ reserved: without(reserved, id) });
+        return taken?.backendSessionId;
+      },
+      resetChatStandby: () => { connection({ reserved: {} }); },
+      ...columnActions(() => get().chatViews, views),
+      setDraft: (id: string, text: string) => {
+        const { drafts } = get().chatViews;
+        if ((drafts[id] ?? "") !== text)
+          views({
+            drafts: text ? { ...drafts, [id]: text } : without(drafts, id),
+          });
+      },
+      update: (scope: string, update: (value: PendingComment[]) => PendingComment[]) => {
+        const { byScope } = get().chatViews;
+        const current = byScope[scope] ?? [];
+        const next = update(current);
+        if (next !== current && (next.length || current.length))
+          views({
+            byScope: next.length ? { ...byScope, [scope]: next } : without(byScope, scope),
+          });
+      },
+      clearSession: (id: string) => {
+        const { byScope } = get().chatViews;
+        const kept = Object.entries(byScope).filter(([scope]) => !scope.startsWith(id + ":"));
+        if (kept.length !== Object.keys(byScope).length) views({ byScope: Object.fromEntries(kept) });
+      },
+    };
+  })
 );
+export type UIStore = ReturnType<typeof useUIStore.getState>;

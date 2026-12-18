@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commands } from "../bindings";
-import { providerReplayErrorMessage } from "../stores/providerReplay";
+import { providerReplayErrorMessage } from "../chat/replay";
 import type { LocalChatHarnessKind } from "../bindings";
 import {
   getLocalChatLifecycle,
@@ -354,7 +354,7 @@ export function useChildChatSessions(
             child &&
             !selected.backendSessionId &&
             (!owner?.backendSessionId ||
-              !selected.providerReplay?.loaded ||
+              selected.providerReplay?.kind!=="loaded" ||
               needsAssignment)
           )
             state.refreshProviderThreadSession(selected.id);

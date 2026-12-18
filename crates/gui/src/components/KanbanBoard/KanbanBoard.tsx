@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { useState, useCallback, useMemo } from "react";
 import type {
   Task,
@@ -17,10 +18,7 @@ import {
 } from "../../utils/workflowFactory";
 import { PaletteSearchButton } from "../molecules/PaletteSearchButton";
 import { Dropdown } from "../molecules/Dropdown";
-import {
-  useEntityPanelStore,
-  useSelectedProjectTaskId,
-} from "../../stores/entityPanelStore";
+import { useSelectedProjectTaskId } from "../../stores/uiSelectors";
 
 const UNASSIGNED_COLUMN = "Unassigned";
 
@@ -57,7 +55,7 @@ interface KanbanBoardProps {
  * factory-scoped view and owns the factory selection.
  */
 export function KanbanBoard({ factoryName }: KanbanBoardProps) {
-  const openTask = useEntityPanelStore((state) => state.openTask);
+  const openTask = useUIStore((state) => state.openTask);
   const selectedTaskId = useSelectedProjectTaskId();
   const [levelFilter, setLevelFilter] = useState<Level | "">("");
 

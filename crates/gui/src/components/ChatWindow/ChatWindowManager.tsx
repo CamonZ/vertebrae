@@ -1,3 +1,5 @@
+import { usePreferencesStore } from "../../stores/preferencesStore";
+import { useUIStore } from "../../stores/uiStore";
 import { useShallow } from "zustand/react/shallow";
 import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
 import { moveChatArea } from "./chatAreas";
@@ -39,11 +41,7 @@ import { WorkspaceChromeContext } from "./WorkspaceChromeContext";
 import { useChildChatSessions } from "../../hooks/useChildChatSessions";
 import { useLocalChatHistory } from "../../hooks/useLocalChatHistory";
 import { useChatPaneManagement } from "../../hooks/useChatPaneManagement";
-import {
-  CHAT_PANEL_ID,
-  SIDE_PANEL_INSET_PX,
-  usePanelLayoutStore,
-} from "../../stores/panelLayoutStore";
+import { CHAT_PANEL_ID, SIDE_PANEL_INSET_PX } from "../../stores/panels";
 import { normalizeProjectPath } from "../../utils/localChatPersistence";
 import { ChatPaneList, type SideColumnControls } from "./ChatPaneList";
 import { ChatTabStrip } from "./ChatTabStrip";
@@ -56,8 +54,6 @@ import { ChatShortcutHints } from "./ChatShortcutHints";
 import { scrollToSpawn } from "./sessionListUtils";
 import { useHistorySidebarModel } from "./useHistorySidebarModel";
 import type { SpawnOutlineItem } from "./sessionListUtils";
-import { useUIStore } from "../../stores/uiStore";
-import { useShellStore } from "../../stores/shellStore";
 import { settledChatView } from "../../utils/chatVisibility";
 import { useNotificationStore } from "../../stores/notificationStore";
 
@@ -126,7 +122,7 @@ export function ChatWindowManager({
   const setSessionLifecycle = useChatStore((s) => s.setSessionLifecycle);
   const setBackendSessionId = useChatStore((s) => s.setBackendSessionId);
   const clearQueuedMessages = useChatStore((s) => s.clearQueuedMessages);
-  const thinkingIndicatorStyle = useUIStore(
+  const thinkingIndicatorStyle = usePreferencesStore(
     (state) => state.thinkingIndicatorStyle
   );
 
@@ -272,10 +268,10 @@ export function ChatWindowManager({
   // durable history, and it can show a resume choice without any runtime
   // session loaded yet.
   const open = panelOpen;
-  const setChatLayout = usePanelLayoutStore((s) => s.setChatLayout);
-  const setPanelReach = usePanelLayoutStore((s) => s.setPanelReach);
-  const clearPanelReach = usePanelLayoutStore((s) => s.clearPanelReach);
-  const clearChatLayout = usePanelLayoutStore((s) => s.clearChatLayout);
+  const setChatLayout = useUIStore((s) => s.setChatLayout);
+  const setPanelReach = useUIStore((s) => s.setPanelReach);
+  const clearPanelReach = useUIStore((s) => s.clearPanelReach);
+  const clearChatLayout = useUIStore((s) => s.clearChatLayout);
 
   useEffect(() => {
     if (!open) setShortcutsOpen(false);
@@ -620,8 +616,8 @@ export function ChatWindowManager({
   // Defer unmount so the panel can drill back out to the edge on close. Sessions
   // persist in the store through the close, so content stays put while it exits.
   const exit = usePanelExitTransition(open, EXIT_MS);
-  const presentation = useShellStore((state) => state.chatPanelPresentation);
-  const setPresentation = useShellStore(
+  const presentation = useUIStore((state) => state.chrome.chatPanelPresentation);
+  const setPresentation = useUIStore(
     (state) => state.setChatPanelPresentation
   );
   const mounted = exit.mounted && presentation !== "suspended";

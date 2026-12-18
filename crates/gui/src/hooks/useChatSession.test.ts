@@ -1,13 +1,11 @@
+import { useUIStore } from "../stores/uiStore";
 import * as persistence from "../query/localChatPersistence";
-import { useProviderSettingsStore } from "../stores/providerSettingsStore";
 import { lookupChat } from "../stores/chatStore";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type LocalChatHarnessInfo } from "../bindings";
-import { useChatStandbyStore } from "../stores/chatStandbyStore";
 import { useChatStore } from "../stores/chatStore";
-import { useComposerDraftStore } from "../stores/composerDraftStore";
-import { initialProviderReplayState } from "../stores/providerReplay";
+import { initialProviderReplayState } from "../chat/replay";
 import { useLocalChatDefaultsStore } from "../utils/localChatDefaults";
 import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
 import { useChatSession } from "./useChatSession";
@@ -126,8 +124,8 @@ describe("composer conversation speed", () => {
 
 describe("a session standing by for a draft", () => {
   it("prewarms once under Strict Mode and releases the standby on unmount", async () => {
-    useChatStandbyStore.getState().reset();
-    useComposerDraftStore.setState({ bySession: {} });
+    useUIStore.getState().resetChatStandby();
+    useUIStore.setState({ chatViews: { ...useUIStore.getState().chatViews, drafts: {} } });
     const id = useChatStore.getState().openSession("Draft", "/repo/draft");
     useChatStore.getState().setSessionHarness(id, "codex");
     const launch = vi.spyOn(commands, "prewarmLocalChatSession").mockResolvedValue({ status: "ok", data: true });
@@ -162,7 +160,7 @@ describe("shared provider settings", () => {
     });
     expect(fetchCatalog).toHaveBeenCalledTimes(1);
     act(() => {
-      useProviderSettingsStore.getState().changed();
+      useUIStore.getState().changed();
     });
     await waitFor(() => {
       expect(fetchCatalog).toHaveBeenCalledTimes(2);
@@ -176,7 +174,7 @@ describe("shared provider settings", () => {
       expect(result.current.speedTiers).toHaveLength(2);
     });
     act(() => {
-      useProviderSettingsStore.getState().changed();
+      useUIStore.getState().changed();
     });
     expect(fetchCatalog).toHaveBeenCalledTimes(1);
     act(() => {

@@ -1,7 +1,7 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { screen, fireEvent, act } from "@testing-library/react";
-import { mergeFetchedSessionLogs } from "../stores/mergeFetchedSessionLogs";
-import { useSessionLogStore } from "../stores";
+import { mergeFetchedSessionLogs } from "../query/mergeFetchedSessionLogs";
+import { sessionLogs } from "../stores";
 import {
   execution,
   executionLogs,
@@ -32,7 +32,7 @@ vi.mock("../bindings", () => ({
 const renderTrace = () => renderWith(listen);
 
 afterEach(() => {
-  useSessionLogStore.getState().reset();
+  sessionLogs.reset();
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -62,9 +62,10 @@ it("keeps a child disclosure on its original call when history prepends the same
   const root = call(1, "root arguments");
   const history = mergeFetchedSessionLogs([root], [child], []);
   act(() => {
-    useSessionLogStore.getState().setLogs(execution, history);
+    sessionLogs.setLogs(execution, history);
   });
 
+  await act(async()=>{ await vi.advanceTimersByTimeAsync(1); });
   const [first, second] = screen.getAllByRole("button", {
     name: /Raw arguments/,
   });
@@ -95,11 +96,10 @@ it.each(["root", "other"])(
 
     const earlier = snapshot(1, "text", { text: "Earlier prose" }, stream);
     act(() => {
-      useSessionLogStore
-        .getState()
-        .setLogs(execution, mergeFetchedSessionLogs([earlier], live, []));
+      sessionLogs.setLogs(execution, mergeFetchedSessionLogs([earlier], live, []));
     });
 
+    await act(async()=>{ await vi.advanceTimersByTimeAsync(1); });
     expect(screen.getByText("Earlier prose")).toBeVisible();
     expect(screen.getByRole("button", { name: /1 call/ })).toBe(group);
     expect(screen.getByRole("button", { name: /Raw arguments/ })).toBe(
@@ -122,7 +122,7 @@ it("keeps a single expanded call through progress, reconnect and persisted repla
   const latest = call(2, "updated");
   await deliver(latest);
   expect(screen.getByLabelText("Raw arguments")).toHaveTextContent("updated");
-  const currentLogs = () => executionLogs(useSessionLogStore.getState()) ?? [];
+  const currentLogs = () => executionLogs(sessionLogs.read()) ?? [];
   const before = currentLogs();
   const final = output(5, "complete", "completed");
   for (const [log, expected] of [
@@ -144,7 +144,7 @@ it("keeps a single expanded call through progress, reconnect and persisted repla
   }
 
   const history = [latest, final];
-  const store = useSessionLogStore.getState();
+  const store = sessionLogs;
   act(() => {
     store.setLogs(
       execution,

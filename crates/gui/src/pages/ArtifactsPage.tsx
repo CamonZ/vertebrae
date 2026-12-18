@@ -1,3 +1,4 @@
+import { useUIStore } from "../stores/uiStore";
 import {
   Fragment,
   useCallback,
@@ -14,10 +15,7 @@ import { Spinner } from "../components/Spinner";
 import { ScopeChip } from "../components/molecules/ScopeChip";
 import { useExpandedNodes } from "../hooks/useExpandedNodes";
 import { useProjectArtifacts } from "../hooks/useProjectArtifacts";
-import {
-  useEntityPanelStore,
-  useSelectedProjectArtifactId,
-} from "../stores/entityPanelStore";
+import { useSelectedProjectArtifactId } from "../stores/uiSelectors";
 import { useShellHeader } from "../hooks/useShellHeader";
 import { formatRelative } from "../utils/formatRelative";
 import {
@@ -250,7 +248,7 @@ export function ArtifactsPage() {
   );
   const expandedNodes = useExpandedNodes();
   const selectedArtifactId = useSelectedProjectArtifactId();
-  const openArtifact = useEntityPanelStore((state) => state.openArtifact);
+  const openArtifact = useUIStore((state) => state.openArtifact);
   const expansionProjectRef = useRef<string | null | undefined>(undefined);
   const initializedExpansionRef = useRef(false);
   const knownFolderIdsRef = useRef(new Set<string>());

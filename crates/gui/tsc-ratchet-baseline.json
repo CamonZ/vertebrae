@@ -1307,7 +1307,7 @@
       "tsc": 13
     },
     "src/hooks/localChatLaunch.test.ts": {
-      "tsc": 10
+      "tsc": 9
     },
     "src/hooks/localChatPublication.test.ts": {
       "tsc": 6
@@ -1375,14 +1375,8 @@
     "src/hooks/usePipelineSummary.test.tsx": {
       "tsc": 43
     },
-    "src/hooks/useRunTrace.test.ts": {
-      "tsc": 5
-    },
     "src/hooks/useScopedSessionLogs.test.ts": {
       "tsc": 2
-    },
-    "src/hooks/useSessionLogChangeListener.test.ts": {
-      "tsc": 9
     },
     "src/hooks/useStepExecutionChangeListener.ts": {
       "tsc": 1
@@ -1440,48 +1434,6 @@
     },
     "src/query/taskRunHistoryQueries.ts": {
       "tsc": 9
-    },
-    "src/stores/backgroundWork.property.test.ts": {
-      "tsc": 4
-    },
-    "src/stores/chatSideColumnStore.ts": {
-      "tsc": 2
-    },
-    "src/stores/chatStore.replay.model.test.ts": {
-      "tsc": 8
-    },
-    "src/stores/chatWorkspace.ts": {
-      "tsc": 3
-    },
-    "src/stores/notificationStore.test.ts": {
-      "tsc": 2
-    },
-    "src/stores/notificationStore.ts": {
-      "tsc": 1
-    },
-    "src/stores/prepareProviderReplay.ts": {
-      "tsc": 1
-    },
-    "src/stores/projectScopedStores.test.ts": {
-      "tsc": 2
-    },
-    "src/stores/providerReplayMerge.ts": {
-      "tsc": 14
-    },
-    "src/stores/providerReplayWorker.test.ts": {
-      "tsc": 18
-    },
-    "src/stores/sessionLogStore.test.ts": {
-      "tsc": 35
-    },
-    "src/stores/sessionLogStore.ts": {
-      "tsc": 4
-    },
-    "src/stores/toolAnnotations.test.ts": {
-      "tsc": 18
-    },
-    "src/stores/uiStore.test.ts": {
-      "tsc": 1
     },
     "src/test/prBar.tsx": {
       "tsc": 1

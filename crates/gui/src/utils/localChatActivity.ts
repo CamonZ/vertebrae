@@ -1,5 +1,5 @@
 import type { ChatSession, LocalChatLifecycle } from "../stores/chatStore";
-import { activeBackgroundWorkCount } from "../stores/backgroundWork";
+import { activeBackgroundWorkCount } from "../chat/backgroundWork";
 
 export function isLocalChatLifecycleBusy(
   lifecycle: LocalChatLifecycle

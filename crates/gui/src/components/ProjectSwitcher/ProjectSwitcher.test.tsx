@@ -1,8 +1,7 @@
+import { useUIStore } from "../../stores/uiStore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { act, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
-import { useProjectSwitcherStore } from "../../stores/projectSwitcherStore";
 import {
   dialog,
   openWithShortcut,
@@ -59,7 +58,7 @@ describe("ProjectSwitcher", () => {
     renderSwitcher();
 
     act(() => {
-      useProjectSwitcherStore.getState().openSwitcher();
+      useUIStore.getState().openSwitcher();
     });
 
     expect(
@@ -72,11 +71,11 @@ describe("ProjectSwitcher", () => {
 
   it("⌘O closes the command palette and toggles the switcher", async () => {
     const user = userEvent.setup();
-    useCommandPaletteStore.setState({ open: true });
+    useUIStore.getState().openPalette();
     renderSwitcher();
 
     await openWithShortcut(user);
-    expect(useCommandPaletteStore.getState().open).toBe(false);
+    expect(useUIStore.getState().overlay.kind).not.toBe("command_palette");
 
     await user.keyboard("{Meta>}o{/Meta}");
     expect(dialog()).not.toBeInTheDocument();
@@ -100,10 +99,10 @@ describe("ProjectSwitcher", () => {
 
     await waitFor(() => {
       expect(dialog()).not.toBeInTheDocument();
+      expect(screen.getByTestId("location")).toHaveTextContent(/^\/artifacts$/);
     });
     expect(mocks.setCurrentProject).toHaveBeenCalledWith("elixir-2");
     expect(mocks.selectProjectScope).toHaveBeenCalledWith(SELECTED.data);
-    expect(screen.getByTestId("location")).toHaveTextContent(/^\/artifacts$/);
   });
 
   it("matches a folder typed from home", async () => {

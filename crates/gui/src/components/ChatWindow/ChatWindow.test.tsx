@@ -1,5 +1,6 @@
-import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUIStore } from "../../stores/uiStore";
+import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 import {
   getComposerPicker,
   findComposerPicker,
@@ -11,7 +12,6 @@ import {
   hasPaneControl,
 } from "../../test/paneControls";
 import { endPanelMotion } from "../../test/panelMotion";
-import { useProviderSettingsStore } from "../../stores/providerSettingsStore";
 import { useLocalChatDefaultsStore } from "../../utils/localChatDefaults";
 import { withBuiltinProviders } from "../../test/localChatCatalog";
 import { describe, it, expect, beforeEach, afterEach, vi } from "vitest";
@@ -28,12 +28,11 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { ChatWindow } from "./ChatWindow";
 import { useChatStore } from "../../stores/chatStore";
-import { useComposerDraftStore } from "../../stores/composerDraftStore";
 import type { ChatSession } from "../../stores/chatStore";
 import {
   applyBackgroundUpdate,
   EMPTY_BACKGROUND_WORK,
-} from "../../stores/backgroundWork";
+} from "../../chat/backgroundWork";
 import { commands } from "../../bindings";
 import { resetPrSync } from "../../test/fakeGithub";
 import {
@@ -232,6 +231,13 @@ vi.mock("../../bindings", async () => {
   };
 });
 
+function seedTestSession(session:ChatSession,active=false){
+ useChatStore.setState({sessions:{"test-session":session},...(active&&{activeSessionId:"test-session",panelOpen:true})});
+}
+function renderSession(session:ChatSession,active=false){
+ seedTestSession(session,active);
+ return render(<ChatWindow sessionId="test-session"/>);
+}
 function createSession(overrides: Partial<ChatSession> = {}): ChatSession {
   return {
     id: "test-session",
@@ -272,7 +278,7 @@ describe("ChatWindow", () => {
     vi.clearAllMocks();
     localStorage.clear();
     useLocalChatDefaultsStore.setState({ defaults: {}, defaultProvider: null });
-    useUIStore.setState({ inlineDiscussionPreference: { mode: "follow" } });
+    usePreferencesStore.setState({ inlineDiscussionPreference: { mode: "follow" } });
     useChatStore.setState({
       sessions: {},
       activeSessionId: null,
@@ -301,9 +307,7 @@ describe("ChatWindow", () => {
         awaitingWorktree: null,
         recentWorktrees: [],
       };
-      useChatStore.setState({
-        sessions: {
-          "test-session": createSession({
+      renderSession(createSession({
             projectPath: "/test/project",
             ...(current ? { association } : {}),
             toolAnnotations: {
@@ -327,10 +331,7 @@ describe("ChatWindow", () => {
                 timestamp: "2026-11-16T00:00:00Z",
               },
             ],
-          }),
-        },
-      });
-      render(<ChatWindow sessionId="test-session" />);
+          }));
       await userEvent.click(screen.getByTestId("local-file-reference-link"));
 
       const changes = () =>
@@ -387,9 +388,7 @@ describe("ChatWindow", () => {
         },
       },
     });
-    useChatStore.setState({
-      sessions: {
-        "test-session": createSession({
+    renderSession(createSession({
           projectPath: "/test/project",
           messages: [
             {
@@ -400,10 +399,7 @@ describe("ChatWindow", () => {
               timestamp: "2026-11-16T00:00:00Z",
             },
           ],
-        }),
-      },
-    });
-    render(<ChatWindow sessionId="test-session" />);
+        }));
     await userEvent.click(screen.getByTestId("local-file-reference-link"));
 
     const changes = within(
@@ -464,7 +460,7 @@ describe("ChatWindow", () => {
       }
     );
     try {
-      useChatStore.setState({ sessions: { "test-session": createSession() } });
+      seedTestSession(createSession());
       const { container } = render(<ChatWindow sessionId="test-session" />);
       const original = container.querySelector(".chat-with-changes")!;
       const retired = observations.find((o) => o.node === original)!;
@@ -528,7 +524,7 @@ describe("ChatWindow", () => {
   });
 
   it("keeps main requests on their selected model when inline discussions have a dedicated provider", async () => {
-    const uiState = useUIStore.getState();
+    const uiState = usePreferencesStore.getState();
     const dedicatedPreference = {
       mode: "dedicated" as const,
       providerId: "custom",
@@ -540,8 +536,7 @@ describe("ChatWindow", () => {
     });
 
     uiState.setInlineDiscussionPreference(dedicatedPreference);
-    useChatStore.setState({ sessions: { "test-session": mainSession } });
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(mainSession);
 
     await waitFor(() => {
       const modelPicker = getComposerPicker("local-chat-model-picker");
@@ -568,7 +563,7 @@ describe("ChatWindow", () => {
     });
 
     const currentSession = useChatStore.getState().sessions["test-session"];
-    const currentPreference = useUIStore.getState().inlineDiscussionPreference;
+    const currentPreference = usePreferencesStore.getState().inlineDiscussionPreference;
 
     expect(currentSession.providerId).toBe("anthropic");
     expect(currentPreference).toEqual(dedicatedPreference);
@@ -585,9 +580,7 @@ describe("ChatWindow", () => {
       awaitingWorktree: null,
       recentWorktrees: [],
     };
-    useChatStore.setState({
-      sessions: { "test-session": createSession({ association }) },
-    });
+    seedTestSession(createSession({ association }));
     const { container } = render(<ChatWindow sessionId="test-session" />);
     expect(mockedCommands.loadWorktreeChanges).not.toHaveBeenCalled();
     expect(screen.queryByRole("group", { name: "Chat view" })).toBeNull();
@@ -655,10 +648,7 @@ describe("ChatWindow", () => {
       awaitingWorktree: null,
       recentWorktrees: [],
     };
-    useChatStore.setState({
-      sessions: { "test-session": createSession({ association }) },
-    });
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ association }));
     firePaneControl("Changes");
     await screen.findByText("No changes against this baseline.");
     act(() =>
@@ -713,8 +703,7 @@ describe("ChatWindow", () => {
   });
 
   it("hides the changes toggle without an associated worktree", () => {
-    useChatStore.setState({ sessions: { "test-session": createSession() } });
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession());
 
     expect(hasPaneControl("Changes")).toBe(false);
   });
@@ -751,13 +740,7 @@ describe("ChatWindow", () => {
       awaitingWorktree: null,
       recentWorktrees: [],
     };
-    useChatStore.setState({
-      sessions: {
-        "test-session": createSession({ association, backgroundWork }),
-      },
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ association, backgroundWork }));
     const toggle = screen.getByRole("button", {
       name: "Background tasks, 1 running",
     });
@@ -798,8 +781,7 @@ describe("ChatWindow", () => {
   });
 
   it("hides the background toggle when no background work was reported", () => {
-    useChatStore.setState({ sessions: { "test-session": createSession() } });
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession());
 
     expect(screen.queryByTestId("local-chat-view-background")).toBeNull();
   });
@@ -810,14 +792,7 @@ describe("ChatWindow", () => {
   });
 
   it("renders the session label as the header title without entity copy", () => {
-    const session = createSession({ label: "My Task" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ label: "My Task" }), true);
 
     expect(screen.getByText("My Task")).toBeInTheDocument();
     expect(screen.queryByText("local to")).not.toBeInTheDocument();
@@ -825,14 +800,7 @@ describe("ChatWindow", () => {
   });
 
   it("exposes the active session project path for GUI acceptance assertions", () => {
-    const session = createSession({ projectPath: "/selected/project" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ projectPath: "/selected/project" }), true);
 
     expect(screen.getByTestId("local-chat-window")).toHaveAttribute(
       "data-project-path",
@@ -841,17 +809,10 @@ describe("ChatWindow", () => {
   });
 
   it("renders the project label from the session's captured path", () => {
-    const session = createSession({
+    renderSession(createSession({
       label: "Captured project chat",
       projectPath: "/persisted/project-alpha",
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByTestId("local-chat-project-context")).toHaveTextContent(
       "project-alpha"
@@ -862,18 +823,11 @@ describe("ChatWindow", () => {
   });
 
   it("renders the inferred session title in the header", () => {
-    const session = createSession({
+    renderSession(createSession({
       label: "New Chat",
       title: "Simple PR Review",
       titleStatus: "generated",
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("Simple PR Review")).toBeInTheDocument();
     expect(screen.queryByText("New Chat")).not.toBeInTheDocument();
@@ -881,7 +835,7 @@ describe("ChatWindow", () => {
 
   it("regenerates the title in the current pane and persists the session index", async () => {
     const user = userEvent.setup();
-    const session = createSession({
+    renderSession(createSession({
       title: "Old Generated Title",
       titleStatus: "generated",
       projectPath: "/test/project",
@@ -897,14 +851,7 @@ describe("ChatWindow", () => {
           timestamp: "2026-01-01T00:00:01Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     await clickPaneControl(user, "Regenerate chat title");
 
@@ -932,7 +879,7 @@ describe("ChatWindow", () => {
 
   it("saves a normalized manual title and protects it from regeneration", async () => {
     const user = userEvent.setup();
-    const session = createSession({
+    renderSession(createSession({
       title: "Generated Title",
       titleStatus: "generated",
       messages: [
@@ -942,14 +889,7 @@ describe("ChatWindow", () => {
           timestamp: "2026-01-01T00:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     await user.click(
       screen.getByRole("button", { name: "Rename chat: Generated Title" })
@@ -981,7 +921,7 @@ describe("ChatWindow", () => {
     async (harness) => {
       const user = userEvent.setup();
       if (harness === "codex") mockAvailableCodexHarness();
-      const session = createSession({
+      renderSession(createSession({
         harness,
         title: `Generated ${harness} title`,
         titleStatus: "generated",
@@ -992,14 +932,7 @@ describe("ChatWindow", () => {
             timestamp: "2026-01-01T00:00:00Z",
           },
         ],
-      });
-      useChatStore.setState({
-        sessions: { "test-session": session },
-        activeSessionId: "test-session",
-        panelOpen: true,
-      });
-
-      render(<ChatWindow sessionId="test-session" />);
+      }), true);
 
       await clickPaneControl(user, "Regenerate chat title");
       await waitFor(() => {
@@ -1050,7 +983,7 @@ describe("ChatWindow", () => {
     async (harness) => {
       const user = userEvent.setup();
       if (harness === "codex") mockAvailableCodexHarness();
-      const session = createSession({
+      seedTestSession(createSession({
         harness,
         title: "Existing Usable Title",
         titleStatus: "generated",
@@ -1061,12 +994,7 @@ describe("ChatWindow", () => {
             timestamp: "2026-01-01T00:00:00Z",
           },
         ],
-      });
-      useChatStore.setState({
-        sessions: { "test-session": session },
-        activeSessionId: "test-session",
-        panelOpen: true,
-      });
+      }), true);
 
       mockedCommands.inferLocalChatSessionTitle.mockResolvedValueOnce({
         status: "ok",
@@ -1103,16 +1031,9 @@ describe("ChatWindow", () => {
   );
 
   it("does not render old entity copy", () => {
-    const session = createSession({
+    renderSession(createSession({
       label: "Deploy Pipeline",
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("Deploy Pipeline")).toBeInTheDocument();
     expect(screen.queryByText("this workflow")).not.toBeInTheDocument();
@@ -1120,14 +1041,7 @@ describe("ChatWindow", () => {
   });
 
   it("omits the context ring before usage lands", () => {
-    const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession(), true);
 
     expect(screen.queryByTestId("chat-context-ring")).not.toBeInTheDocument();
   });
@@ -1135,12 +1049,7 @@ describe("ChatWindow", () => {
   it("keeps workspace controls off the chat header (they live on the tab strip)", async () => {
     const user = userEvent.setup();
     const onClosePanel = vi.fn();
-    const session = createSession({ label: "New Chat" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
+    seedTestSession(createSession({ label: "New Chat" }), true);
 
     render(<ChatWindow sessionId="test-session" onClosePanel={onClosePanel} />);
 
@@ -1159,14 +1068,7 @@ describe("ChatWindow", () => {
   });
 
   it("shows empty state message when no messages", () => {
-    const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession(), true);
 
     expect(
       screen.getByText("Create, edit, and delete tasks, steps, and workflows")
@@ -1177,7 +1079,7 @@ describe("ChatWindow", () => {
   });
 
   it("renders user messages from store", () => {
-    const session = createSession({
+    renderSession(createSession({
       messages: [
         {
           kind: "user",
@@ -1185,20 +1087,13 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("Hello from store")).toBeInTheDocument();
   });
 
   it("renders assistant messages from store", () => {
-    const session = createSession({
+    renderSession(createSession({
       messages: [
         {
           kind: "assistant",
@@ -1207,20 +1102,13 @@ describe("ChatWindow", () => {
           isPartial: false,
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("I can help with that!")).toBeInTheDocument();
   });
 
   it("renders error messages", () => {
-    const session = createSession({
+    renderSession(createSession({
       messages: [
         {
           kind: "error",
@@ -1228,20 +1116,13 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("Connection failed")).toBeInTheDocument();
   });
 
   it("renders tool call messages", () => {
-    const session = createSession({
+    renderSession(createSession({
       messages: [
         {
           kind: "tool_call",
@@ -1251,14 +1132,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(
       screen.getByRole("button", { name: /1 call for/ })
@@ -1268,14 +1142,7 @@ describe("ChatWindow", () => {
   });
 
   it("does not render stored context summaries", () => {
-    const session = createSession({});
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({}), true);
 
     expect(screen.queryByText("Context injected")).not.toBeInTheDocument();
     expect(
@@ -1284,26 +1151,13 @@ describe("ChatWindow", () => {
   });
 
   it("has clear messages button", () => {
-    const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession(), true);
 
     expect(getPaneControl("Clear messages")).toBeInTheDocument();
   });
 
   it("refreshes model choices after provider settings are saved before a session starts", async () => {
-    const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession(), true);
     const picker = await findComposerPicker("local-chat-model-picker");
 
     expect(
@@ -1332,7 +1186,7 @@ describe("ChatWindow", () => {
       status: "ok",
       data: latest,
     });
-    act(() => useProviderSettingsStore.getState().changed());
+    act(() => useUIStore.getState().changed());
     await waitFor(() =>
       expect(
         dropdownOptions(getComposerPicker("local-chat-model-picker")).map(
@@ -1343,22 +1197,16 @@ describe("ChatWindow", () => {
   });
 
   it("keeps an active session's model catalog when provider settings change", async () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "active-backend",
       selectedModelId: "sonnet",
       lifecycle: "idle",
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
     const picker = await findComposerPicker("local-chat-model-picker");
     expect(picker).toHaveTextContent("Sonnet");
     const calls =
       mockedCommands.getSupportedLocalChatHarnesses.mock.calls.length;
-    act(() => useProviderSettingsStore.getState().changed());
+    act(() => useUIStore.getState().changed());
     expect(mockedCommands.getSupportedLocalChatHarnesses).toHaveBeenCalledTimes(
       calls
     );
@@ -1369,14 +1217,7 @@ describe("ChatWindow", () => {
   });
 
   it("renders the Claude model picker without forcing a model for a new session", async () => {
-    const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession(), true);
 
     const picker = await findComposerPicker("local-chat-model-picker");
     expect(picker).toHaveAttribute("data-value", "");
@@ -1422,14 +1263,7 @@ describe("ChatWindow", () => {
         ],
       }),
     });
-    const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession(), true);
 
     const providerPicker = await findComposerPicker(
       "local-chat-provider-picker"
@@ -1480,13 +1314,7 @@ describe("ChatWindow", () => {
       }),
     });
     const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     const providerPicker = await findComposerPicker(
       "local-chat-provider-picker"
@@ -1561,14 +1389,7 @@ describe("ChatWindow", () => {
         })),
       },
     });
-    useChatStore.setState({
-      sessions: {
-        "test-session": createSession({ harness: "acp", providerId: ids[0] }),
-      },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ harness: "acp", providerId: ids[0] }), true);
     chooseDropdownValue(
       await findComposerPicker("local-chat-provider-picker"),
       ids[1]
@@ -1649,13 +1470,7 @@ describe("ChatWindow", () => {
       }),
     });
     const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     chooseDropdownValue(
       await findComposerPicker("local-chat-provider-picker"),
@@ -1754,13 +1569,7 @@ describe("ChatWindow", () => {
       ),
     });
     const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     chooseDropdownValue(
       await findComposerPicker("local-chat-provider-picker"),
@@ -1796,14 +1605,7 @@ describe("ChatWindow", () => {
   });
 
   it("renders model and permission controls in the composer footer", async () => {
-    const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession(), true);
 
     const modelPicker = await findComposerPicker("local-chat-model-picker");
     const permissionPicker = screen.getByTestId(
@@ -1842,13 +1644,7 @@ describe("ChatWindow", () => {
       harness: "codex",
       providerResumeId: "codex-resume-1",
     });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     expect(
       await screen.findByTestId("local-chat-provider-unavailable")
@@ -1901,13 +1697,7 @@ describe("ChatWindow", () => {
       }),
     });
     const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     const providerPicker = await findComposerPicker(
       "local-chat-provider-picker"
@@ -1974,13 +1764,7 @@ describe("ChatWindow", () => {
       selectedModelId: "catalog-codex-default",
       selectedReasoningEffort: "medium",
     });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     expect(
       await findComposerPicker("local-chat-provider-picker")
@@ -2011,13 +1795,7 @@ describe("ChatWindow", () => {
   it("persists selected model changes and sends the model when starting", async () => {
     const user = userEvent.setup();
     const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     chooseDropdownValue(
       await findComposerPicker("local-chat-model-picker"),
@@ -2051,13 +1829,7 @@ describe("ChatWindow", () => {
   it("sends the selected permission mode when starting", async () => {
     const user = userEvent.setup();
     const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     chooseDropdownValue(
       screen.getByTestId("local-chat-permission-mode-picker"),
@@ -2091,11 +1863,7 @@ describe("ChatWindow", () => {
     const activeSession = createSession({
       backendSessionId: "claude-active",
     });
-    useChatStore.setState({
-      sessions: { "test-session": activeSession },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
+    seedTestSession(activeSession, true);
 
     const { rerender } = render(<ChatWindow sessionId="test-session" />);
 
@@ -2105,13 +1873,7 @@ describe("ChatWindow", () => {
     ).toBeEnabled();
 
     act(() => {
-      useChatStore.setState({
-        sessions: {
-          "test-session": createSession({ lifecycle: "sending" }),
-        },
-        activeSessionId: "test-session",
-        panelOpen: true,
-      });
+      seedTestSession(createSession({ lifecycle: "sending" }), true);
     });
     rerender(<ChatWindow sessionId="test-session" />);
 
@@ -2124,13 +1886,7 @@ describe("ChatWindow", () => {
   it("can clear a selected model back to CLI default before starting", async () => {
     const user = userEvent.setup();
     const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     chooseDropdownValue(
       await findComposerPicker("local-chat-model-picker"),
@@ -2195,11 +1951,7 @@ describe("ChatWindow", () => {
         ],
       }),
     });
-    useChatStore.setState({
-      sessions: { "test-session": createSession() },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
+    seedTestSession(createSession(), true);
     const user = userEvent.setup();
     render(<ChatWindow sessionId="test-session" />);
     const picker = await findComposerPicker("local-chat-model-picker");
@@ -2219,11 +1971,7 @@ describe("ChatWindow", () => {
       .getState()
       .setModelDefault("anthropic", "claude-opus-4-8");
     localStorage.setItem("local-chat-model:last-used:v1", "haiku");
-    useChatStore.setState({
-      sessions: { "test-session": createSession() },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
+    seedTestSession(createSession(), true);
     const user = userEvent.setup();
     render(<ChatWindow sessionId="test-session" />);
     const picker = await findComposerPicker("local-chat-model-picker");
@@ -2247,14 +1995,7 @@ describe("ChatWindow", () => {
 
   it("uses the last selected model as the default for a new session", async () => {
     localStorage.setItem("local-chat-model:last-used:v1", "haiku");
-    const session = createSession();
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession(), true);
 
     const picker = await findComposerPicker("local-chat-model-picker");
     await waitFor(() => {
@@ -2263,14 +2004,7 @@ describe("ChatWindow", () => {
   });
 
   it("does not assign a default model to old resumable sessions without a saved choice", async () => {
-    const session = createSession({ providerResumeId: "conv-existing" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ providerResumeId: "conv-existing" }), true);
 
     expect(await findComposerPicker("local-chat-model-picker")).toHaveAttribute(
       "data-value",
@@ -2282,14 +2016,7 @@ describe("ChatWindow", () => {
   });
 
   it("preserves unsupported saved model ids so backend fallback can warn", async () => {
-    const session = createSession({ selectedModelId: "claude-retired" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ selectedModelId: "claude-retired" }), true);
 
     await findComposerPicker("local-chat-model-picker");
     expect(
@@ -2334,17 +2061,10 @@ describe("ChatWindow", () => {
         ],
       }),
     });
-    const session = createSession({
+    renderSession(createSession({
       harness: "codex",
       selectedModelId: "stale-catalog-id",
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(await findComposerPicker("local-chat-model-picker")).toBeDisabled();
     await waitFor(() => {
@@ -2356,7 +2076,7 @@ describe("ChatWindow", () => {
 
   it("clears messages when clear button is clicked", async () => {
     const user = userEvent.setup();
-    const session = createSession({
+    renderSession(createSession({
       messages: [
         {
           kind: "user",
@@ -2364,14 +2084,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("Hello")).toBeInTheDocument();
 
@@ -2384,7 +2097,7 @@ describe("ChatWindow", () => {
 
   it("closes the backend before clearing an active session", async () => {
     const user = userEvent.setup();
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       lifecycle: "streaming",
       messages: [
@@ -2394,14 +2107,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     await clickPaneControl(user, "Clear messages");
 
@@ -2417,18 +2123,11 @@ describe("ChatWindow", () => {
 
   it("keeps an empty active chat open after clearing its backend session", async () => {
     const user = userEvent.setup();
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-empty",
       lifecycle: "idle",
       messages: [],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     await clickPaneControl(user, "Clear messages");
 
@@ -2447,7 +2146,7 @@ describe("ChatWindow", () => {
 
   it("stops an active backend session without clearing messages", async () => {
     const user = userEvent.setup();
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "codex-active",
       harness: "codex",
       lifecycle: "streaming",
@@ -2463,14 +2162,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     await user.click(screen.getByTestId("local-chat-stop-generation"));
 
@@ -2492,7 +2184,7 @@ describe("ChatWindow", () => {
           resolveClose = resolve;
         })
     );
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "codex-stopping",
       harness: "codex",
       lifecycle: "streaming",
@@ -2501,13 +2193,7 @@ describe("ChatWindow", () => {
         turnId: "root-turn-stopping",
         phase: "active",
       },
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     const stop = screen.getByTestId("local-chat-stop-generation");
     fireEvent.click(stop);
@@ -2542,7 +2228,7 @@ describe("ChatWindow", () => {
           resolveClose = resolve;
         })
     );
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "codex-stop-before-ack",
       harness: "codex",
       lifecycle: "sending",
@@ -2551,13 +2237,7 @@ describe("ChatWindow", () => {
         turnId: null,
         phase: "starting",
       },
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     const stop = screen.getByTestId("local-chat-stop-generation");
     fireEvent.click(stop);
@@ -2596,7 +2276,7 @@ describe("ChatWindow", () => {
           resolveClose = resolve;
         })
     );
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "codex-stop-end-race",
       harness: "codex",
       lifecycle: "streaming",
@@ -2605,13 +2285,7 @@ describe("ChatWindow", () => {
         turnId: "root-turn-stop-end-race",
         phase: "active",
       },
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     fireEvent.click(screen.getByTestId("local-chat-stop-generation"));
     act(() => {
@@ -2652,20 +2326,13 @@ describe("ChatWindow", () => {
 
   it("shows recovered queue contents and lets the user discard them", async () => {
     const user = userEvent.setup();
-    useChatStore.setState({
-      sessions: {
-        "test-session": createSession({
+    renderSession(createSession({
           harness: "acp",
           providerResumeId: "acp-conversation",
           providerId: "local:acp:test-connection",
           queuedMessages: ["First unsent prompt", "Second unsent prompt"],
           queuePaused: true,
-        }),
-      },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-    render(<ChatWindow sessionId="test-session" />);
+        }), true);
     await user.click(screen.getByText("2 queued · Paused"));
     expect(
       screen.getByRole("list", { name: "Queued messages" })
@@ -2682,7 +2349,7 @@ describe("ChatWindow", () => {
     "stops %s generation and reuses the backend",
     async (harness) => {
       const user = userEvent.setup();
-      const session = createSession({
+      renderSession(createSession({
         harness,
         backendSessionId: "acp-stop",
         lifecycle: "streaming",
@@ -2701,13 +2368,7 @@ describe("ChatWindow", () => {
           turnId: "acp-turn",
           phase: "active",
         },
-      });
-      useChatStore.setState({
-        sessions: { "test-session": session },
-        activeSessionId: "test-session",
-        panelOpen: true,
-      });
-      render(<ChatWindow sessionId="test-session" />);
+      }), true);
 
       await user.click(screen.getByTestId("local-chat-stop-generation"));
       expect(mockedCommands.interruptLocalChatTurn).toHaveBeenCalledWith(
@@ -2768,7 +2429,7 @@ describe("ChatWindow", () => {
           resolveClose = resolve;
         })
     );
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-clear-stop",
       lifecycle: "streaming",
       activeTurn: {
@@ -2779,13 +2440,7 @@ describe("ChatWindow", () => {
       messages: [
         { kind: "user", text: "Hello", timestamp: "2024-01-01T12:00:00Z" },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     await clickPaneControl(user, "Clear messages");
 
@@ -2809,7 +2464,7 @@ describe("ChatWindow", () => {
       status: "error",
       error: { SendFailed: "interrupt transport failed" },
     } as never);
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-stop-retry",
       lifecycle: "streaming",
       activeTurn: {
@@ -2817,13 +2472,7 @@ describe("ChatWindow", () => {
         turnId: "provider-turn-retry",
         phase: "active",
       },
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     const stop = screen.getByTestId("local-chat-stop-generation");
     await user.click(stop);
@@ -2844,7 +2493,7 @@ describe("ChatWindow", () => {
   });
 
   it("hides stop after a persistent turn returns to idle", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "codex-idle",
       harness: "codex",
       lifecycle: "idle",
@@ -2855,14 +2504,7 @@ describe("ChatWindow", () => {
           timestamp: "2026-07-19T00:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(
       screen.queryByTestId("local-chat-stop-generation")
@@ -2876,7 +2518,7 @@ describe("ChatWindow", () => {
     "keeps $harness activity and Stop active through the complete turn",
     ({ harness, backendSessionId }) => {
       const turnId = `${harness}-root-turn`;
-      const session = createSession({
+      seedTestSession(createSession({
         backendSessionId,
         harness,
         lifecycle: "sending",
@@ -2887,12 +2529,7 @@ describe("ChatWindow", () => {
             timestamp: "2026-07-26T00:00:00Z",
           },
         ],
-      });
-      useChatStore.setState({
-        sessions: { "test-session": session },
-        activeSessionId: "test-session",
-        panelOpen: true,
-      });
+      }), true);
       useChatStore.getState().beginActiveTurn("test-session");
 
       render(<ChatWindow sessionId="test-session" />);
@@ -3033,7 +2670,7 @@ describe("ChatWindow", () => {
 
   it("ends activity for an empty assistant response", () => {
     const backendSessionId = "claude-empty-turn";
-    const session = createSession({
+    seedTestSession(createSession({
       backendSessionId,
       lifecycle: "streaming",
       messages: [
@@ -3043,12 +2680,7 @@ describe("ChatWindow", () => {
           timestamp: "2026-07-26T00:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
+    }), true);
     useChatStore.getState().beginActiveTurn("test-session");
     routeLocalChatTurnStartedEvent({
       backend_session_id: backendSessionId,
@@ -3089,16 +2721,11 @@ describe("ChatWindow", () => {
 
   it("ends activity and hides Stop on a matching terminal error", () => {
     const backendSessionId = "codex-error-turn";
-    const session = createSession({
+    seedTestSession(createSession({
       backendSessionId,
       harness: "codex",
       lifecycle: "streaming",
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
+    }), true);
     useChatStore.getState().beginActiveTurn("test-session");
     routeLocalChatTurnStartedEvent({
       backend_session_id: backendSessionId,
@@ -3136,7 +2763,7 @@ describe("ChatWindow", () => {
   });
 
   it("stops an active backend session with Cmd+period", async () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "codex-hotkey",
       harness: "codex",
       lifecycle: "streaming",
@@ -3145,14 +2772,7 @@ describe("ChatWindow", () => {
         turnId: "root-turn-hotkey",
         phase: "active",
       },
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     fireEvent.keyDown(window, { key: ".", metaKey: true });
 
@@ -3172,7 +2792,7 @@ describe("ChatWindow", () => {
         multi_select: false,
       },
     ];
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-question",
       providerResumeId: "claude-conversation",
       lifecycle: "streaming",
@@ -3192,14 +2812,7 @@ describe("ChatWindow", () => {
           timestamp: "2026-07-14T00:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByTitle("Queue message")).toBeDisabled();
     fireEvent.keyDown(window, { key: ".", metaKey: true });
@@ -3246,7 +2859,7 @@ describe("ChatWindow", () => {
       error: { SendFailed: "pipe closed" },
     } as never);
     const user = userEvent.setup();
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       lifecycle: "streaming",
       messages: [
@@ -3256,14 +2869,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     await clickPaneControl(user, "Clear messages");
 
@@ -3280,14 +2886,7 @@ describe("ChatWindow", () => {
   });
 
   it("shows placeholder text for idle session", () => {
-    const session = createSession({ backendSessionId: null });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ backendSessionId: null }), true);
 
     expect(
       screen.getByPlaceholderText("Type a message to start...")
@@ -3316,12 +2915,7 @@ describe("ChatWindow", () => {
   });
 
   it("does not take focus on mount without a focus request", () => {
-    const session = createSession({ backendSessionId: null });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
+    seedTestSession(createSession({ backendSessionId: null }), true);
     const other = document.createElement("textarea");
     document.body.append(other);
     other.focus();
@@ -3333,14 +2927,7 @@ describe("ChatWindow", () => {
   });
 
   it("shows placeholder text for active session", () => {
-    const session = createSession({ backendSessionId: "claude-abc" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ backendSessionId: "claude-abc" }), true);
 
     expect(
       screen.getByPlaceholderText("Type a message...")
@@ -3348,14 +2935,7 @@ describe("ChatWindow", () => {
   });
 
   it("shows closed status indicator for closed sessions", () => {
-    const session = createSession({ lifecycle: "closed" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ lifecycle: "closed" }), true);
 
     // The chat header shows the hollow closed attention dot.
     screen.getByText("Test Task");
@@ -3369,14 +2949,7 @@ describe("ChatWindow", () => {
 
   it("sends message when send button is clicked and clears input", async () => {
     const user = userEvent.setup();
-    const session = createSession({ backendSessionId: "claude-abc" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ backendSessionId: "claude-abc" }), true);
 
     const textarea = screen.getByPlaceholderText("Type a message...");
     await user.type(textarea, "Hello world");
@@ -3389,14 +2962,7 @@ describe("ChatWindow", () => {
 
   it("sends message on Enter key and clears input", async () => {
     const user = userEvent.setup();
-    const session = createSession({ backendSessionId: "claude-abc" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ backendSessionId: "claude-abc" }), true);
 
     const textarea = screen.getByPlaceholderText("Type a message...");
     await user.type(textarea, "Test message");
@@ -3417,12 +2983,7 @@ describe("ChatWindow", () => {
       },
     });
     const user = userEvent.setup();
-    const session = createSession({ backendSessionId: "claude-abc" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
+    seedTestSession(createSession({ backendSessionId: "claude-abc" }), true);
 
     try {
       render(<ChatWindow sessionId="test-session" />);
@@ -3450,14 +3011,7 @@ describe("ChatWindow", () => {
 
   it("does not send whitespace-only messages", async () => {
     const user = userEvent.setup();
-    const session = createSession({ backendSessionId: "claude-abc" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ backendSessionId: "claude-abc" }), true);
 
     const textarea = screen.getByPlaceholderText("Type a message...");
     await user.type(textarea, "   ");
@@ -3470,13 +3024,7 @@ describe("ChatWindow", () => {
   it("starts session on Enter when not active and input has text", async () => {
     const user = userEvent.setup();
     const session = createSession({ backendSessionId: null });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     const textarea = screen.getByPlaceholderText("Type a message to start...");
     await user.type(textarea, "Start chat");
@@ -3489,7 +3037,7 @@ describe("ChatWindow", () => {
   // --- B) Conditional indicators presence AND absence ---
 
   it("shows partial cursor for streaming assistant messages", () => {
-    const session = createSession({
+    renderSession(createSession({
       messages: [
         {
           kind: "assistant",
@@ -3498,20 +3046,13 @@ describe("ChatWindow", () => {
           isPartial: true,
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(document.querySelector(".ev-cursor")).toBeInTheDocument();
   });
 
   it("renders local user chat messages as markdown", () => {
-    const session = createSession({
+    seedTestSession(createSession({
       backendSessionId: "claude-abc",
       messages: [
         {
@@ -3520,12 +3061,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
+    }), true);
 
     const { container } = render(<ChatWindow sessionId="test-session" />);
 
@@ -3536,7 +3072,7 @@ describe("ChatWindow", () => {
   });
 
   it("renders the ephemeral streaming assistant overlay", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       lifecycle: "streaming",
       messages: [
@@ -3550,14 +3086,7 @@ describe("ChatWindow", () => {
         text: "Overlay answer",
         timestamp: "2024-01-01T12:00:01Z",
       },
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("Overlay answer")).toBeInTheDocument();
     expect(document.querySelector(".ev-cursor")).toBeInTheDocument();
@@ -3567,7 +3096,7 @@ describe("ChatWindow", () => {
   });
 
   it("does not render the same streamed assistant partial twice", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       lifecycle: "streaming",
       messages: [
@@ -3587,21 +3116,14 @@ describe("ChatWindow", () => {
         text: "Overlay answer",
         timestamp: "2024-01-01T12:00:01Z",
       },
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getAllByText("Overlay answer")).toHaveLength(1);
     expect(document.querySelector(".ev-cursor")).toBeInTheDocument();
   });
 
   it("does not show partial cursor for complete assistant messages", () => {
-    const session = createSession({
+    renderSession(createSession({
       messages: [
         {
           kind: "assistant",
@@ -3610,20 +3132,13 @@ describe("ChatWindow", () => {
           isPartial: false,
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(document.querySelector(".ev-cursor")).not.toBeInTheDocument();
   });
 
   it("shows thinking indicator when waiting for response", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       activeTurn: {
         localId: "local-turn-waiting",
@@ -3637,20 +3152,13 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 
   it("keeps showing thinking while streaming before the first text delta", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       lifecycle: "streaming",
       activeTurn: {
@@ -3665,20 +3173,13 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 
   it("keeps showing activity after an assistant snapshot", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       activeTurn: {
         localId: "local-turn-snapshot",
@@ -3698,20 +3199,13 @@ describe("ChatWindow", () => {
           isPartial: false,
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("Thinking…")).toBeInTheDocument();
   });
 
   it("does not show thinking indicator when session is not active", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: null,
       messages: [
         {
@@ -3720,31 +3214,17 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.queryByText("Thinking…")).not.toBeInTheDocument();
   });
 
   it("shows the running dot only while the chat is working", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       status: "open",
       lifecycle: "streaming",
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByRole("img", { name: "Running" })).toHaveAttribute(
       "data-tone",
@@ -3753,36 +3233,22 @@ describe("ChatWindow", () => {
   });
 
   it("does not show a running dot for an idle live runtime", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       status: "open",
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.queryByTestId("chat-attention-dot")).toBeNull();
   });
 
   it("does not show closed dot for open sessions", () => {
-    const session = createSession({ status: "open" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ status: "open" }), true);
 
     expect(screen.queryByRole("img", { name: "Closed" })).toBeNull();
   });
 
   it("hides empty state when there are messages", () => {
-    const session = createSession({
+    renderSession(createSession({
       messages: [
         {
           kind: "user",
@@ -3790,14 +3256,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(
       screen.queryByText(/Create, edit, and delete/)
@@ -3808,17 +3267,10 @@ describe("ChatWindow", () => {
   });
 
   it("hides empty state when session is active with no messages", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       messages: [],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(
       screen.queryByText(/Create, edit, and delete/)
@@ -3829,13 +3281,7 @@ describe("ChatWindow", () => {
 
   it("disables send button when input is empty and session not active", () => {
     const session = createSession({ backendSessionId: null });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     expect(screen.getByTitle("Start session")).toBeDisabled();
     expect(mockedCommands.createLocalChatSession).not.toHaveBeenCalled();
@@ -3844,13 +3290,7 @@ describe("ChatWindow", () => {
   it("enables send button when input has text", async () => {
     const user = userEvent.setup();
     const session = createSession({ backendSessionId: null });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     await user.type(
       screen.getByPlaceholderText("Type a message to start..."),
@@ -3861,14 +3301,7 @@ describe("ChatWindow", () => {
   });
 
   it("disables send button when session is active with empty input", () => {
-    const session = createSession({ backendSessionId: "claude-abc" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ backendSessionId: "claude-abc" }), true);
 
     expect(screen.getByTitle("Send message")).toBeDisabled();
   });
@@ -3877,13 +3310,7 @@ describe("ChatWindow", () => {
 
   it("shows 'Send message' title when active, not 'Start session'", () => {
     const session = createSession({ backendSessionId: "claude-abc" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     expect(screen.getByTitle("Send message")).toBeInTheDocument();
     expect(screen.queryByTitle("Start session")).not.toBeInTheDocument();
@@ -3891,13 +3318,7 @@ describe("ChatWindow", () => {
 
   it("shows 'Start session' title when not active, not 'Send message'", () => {
     const session = createSession({ backendSessionId: null });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     expect(screen.getByTitle("Start session")).toBeInTheDocument();
     expect(screen.queryByTitle("Send message")).not.toBeInTheDocument();
@@ -3905,13 +3326,7 @@ describe("ChatWindow", () => {
 
   it("disables composer while a session is starting", () => {
     const session = createSession({ lifecycle: "starting" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     expect(
       screen.queryByTestId("chat-lifecycle-label")
@@ -3921,7 +3336,7 @@ describe("ChatWindow", () => {
   });
 
   it("keeps composer available for queued input while sending", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       lifecycle: "sending",
       activeTurn: {
@@ -3936,14 +3351,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(
       screen.queryByTestId("chat-lifecycle-label")
@@ -3956,7 +3364,7 @@ describe("ChatWindow", () => {
   });
 
   it("keeps composer available for queued input while streaming", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       lifecycle: "streaming",
       activeTurn: {
@@ -3968,14 +3376,7 @@ describe("ChatWindow", () => {
         text: "Streaming now",
         timestamp: "2024-01-01T12:00:01Z",
       },
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(
       screen.queryByTestId("chat-lifecycle-label")
@@ -4118,11 +3519,7 @@ describe("ChatWindow", () => {
     vi.useFakeTimers();
     try {
       await act(async () => {
-        useChatStore.setState({
-          sessions: {
-            "test-session": { ...session, lifecycle: "idle", activeTurn: null },
-          },
-        });
+        seedTestSession({ ...session, lifecycle: "idle", activeTurn: null });
         resolveReply({ status: "ok", data: "follow-up" });
       });
       expect(screen.getByText("Delivered as a follow-up turn")).toBeVisible();
@@ -4173,16 +3570,12 @@ describe("ChatWindow", () => {
       expect(screen.getByText("Sending steering message…")).toBeVisible();
       if (failure === "session close") {
         act(() =>
-          useChatStore.setState({
-            sessions: {
-              "test-session": {
+          seedTestSession({
                 ...session,
                 backendSessionId: null,
                 lifecycle: "closed",
                 activeTurn: null,
-              },
-            },
-          })
+              })
         );
         expect(
           screen.queryByText("Sending steering message…")
@@ -4248,7 +3641,7 @@ describe("ChatWindow", () => {
           otherSessionId = useChatStore
             .getState()
             .openSession("Other chat", "/other-chat");
-          useComposerDraftStore
+          useUIStore
             .getState()
             .setDraft(otherSessionId, "Other chat draft");
         });
@@ -4271,9 +3664,7 @@ describe("ChatWindow", () => {
       }
 
       await act(async () => {
-        useChatStore.setState({
-          sessions: {
-            "test-session": {
+        seedTestSession({
               ...session,
               projectPath: projectChanged
                 ? "/replacement"
@@ -4286,11 +3677,9 @@ describe("ChatWindow", () => {
                 turnId: "new-turn",
                 phase: "active",
               },
-            },
-          },
-        });
+            });
         if (projectChanged) {
-          useComposerDraftStore
+          useUIStore
             .getState()
             .setDraft("test-session", "New draft");
           resolveReply({
@@ -4322,7 +3711,7 @@ describe("ChatWindow", () => {
         multi_select: false,
       },
     ];
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       lifecycle: "streaming",
       messages: [
@@ -4336,14 +3725,7 @@ describe("ChatWindow", () => {
           timestamp: "2026-07-14T00:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(
       screen.getByPlaceholderText(
@@ -4365,13 +3747,7 @@ describe("ChatWindow", () => {
         backendSessionId: liveBackend ? "live-claude-id" : null,
         providerResumeId: "conv-retry",
       });
-      useChatStore.setState({
-        sessions: { "test-session": session },
-        activeSessionId: "test-session",
-        panelOpen: true,
-      });
-
-      render(<ChatWindow sessionId="test-session" />);
+      renderSession(session, true);
 
       expect(
         screen.queryByTestId("chat-lifecycle-label")
@@ -4411,13 +3787,7 @@ describe("ChatWindow", () => {
       lifecycle: "closed",
       providerResumeId: "conv-resume",
     });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     expect(screen.getByRole("img", { name: "Closed" })).toBeInTheDocument();
     expect(
@@ -4433,13 +3803,7 @@ describe("ChatWindow", () => {
       lifecycle: "resuming",
       providerResumeId: "conv-resume",
     });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     expect(
       screen.queryByTestId("chat-lifecycle-label")
@@ -4451,7 +3815,7 @@ describe("ChatWindow", () => {
   // --- E) Tool toggling (interactive collapse) ---
 
   it("merges a tool_call + tool_result into one collapsible tool row", () => {
-    const session = createSession({
+    renderSession(createSession({
       messages: [
         {
           kind: "assistant",
@@ -4474,14 +3838,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:02Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     // The group counts the outer invocation once, including its late result.
     expect(
@@ -4493,7 +3850,7 @@ describe("ChatWindow", () => {
 
   it("toggles a tool body when its header is clicked (collapsed by default)", async () => {
     const user = userEvent.setup();
-    const session = createSession({
+    renderSession(createSession({
       messages: [
         {
           kind: "tool_call",
@@ -4510,14 +3867,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:02Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     await user.click(screen.getByRole("button", { name: /1 call for/ }));
     const header = screen.getByRole("button", { name: /Raw arguments/ });
@@ -4534,7 +3884,7 @@ describe("ChatWindow", () => {
   // --- F) Permission request (interactive sibling of <Thread>) ---
 
   it("renders a permission request with approve / deny controls", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       messages: [
         {
@@ -4546,14 +3896,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     expect(screen.getByText("Permission required")).toBeInTheDocument();
     expect(screen.getByText("Allow running ls?")).toBeInTheDocument();
@@ -4562,14 +3905,7 @@ describe("ChatWindow", () => {
   });
 
   it("renders permission requests emitted by the neutral permission event", async () => {
-    const session = createSession({ backendSessionId: "claude-abc" });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(createSession({ backendSessionId: "claude-abc" }), true);
 
     act(() => {
       routePermissionRequestEvent({
@@ -4593,7 +3929,7 @@ describe("ChatWindow", () => {
     (
       commands.resolvePermissionRequest as ReturnType<typeof vi.fn>
     ).mockResolvedValue({ status: "ok" });
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       messages: [
         {
@@ -4605,14 +3941,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     await user.click(screen.getByRole("button", { name: "Approve" }));
 
@@ -4630,7 +3959,7 @@ describe("ChatWindow", () => {
   it("rejects non-object updated input before approving a permission request", async () => {
     const user = userEvent.setup();
     const { commands } = await import("../../bindings");
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       messages: [
         {
@@ -4642,14 +3971,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:00Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     const input = screen.getByDisplayValue('{"command":"ls"}');
     fireEvent.change(input, { target: { value: "[1,2,3]" } });
@@ -4662,7 +3984,7 @@ describe("ChatWindow", () => {
   });
 
   it("renders permission requests in chronological message order", () => {
-    const session = createSession({
+    seedTestSession(createSession({
       backendSessionId: "claude-abc",
       messages: [
         {
@@ -4684,12 +4006,7 @@ describe("ChatWindow", () => {
           timestamp: "2024-01-01T12:00:02Z",
         },
       ],
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
+    }), true);
 
     const { container } = render(<ChatWindow sessionId="test-session" />);
     const text = container.textContent ?? "";
@@ -4705,18 +4022,11 @@ describe("ChatWindow", () => {
   // --- G) Context fill bar ---
 
   it("fills the context ring to the input-context utilization percentage", () => {
-    const session = createSession({
+    renderSession(createSession({
       backendSessionId: "claude-abc",
       model: "claude-sonnet-4.5",
       tokenUsage: { used: 100_050, max: 200_000 },
-    });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    }), true);
 
     const fill = screen.getByTestId("chat-context-fill");
     const circumference = 2 * Math.PI * 6;
@@ -4733,13 +4043,7 @@ describe("ChatWindow", () => {
       model: "claude-sonnet-4.5",
       tokenUsage: { used: 250_000, max: 200_000 },
     });
-    useChatStore.setState({
-      sessions: { "test-session": session },
-      activeSessionId: "test-session",
-      panelOpen: true,
-    });
-
-    render(<ChatWindow sessionId="test-session" />);
+    renderSession(session, true);
 
     const fill = screen.getByTestId("chat-context-fill");
     expect(Number(fill.style.strokeDashoffset)).toBeCloseTo(0);
@@ -4951,7 +4255,7 @@ describe("ChatWindow composer focus", () => {
     it("keeps focus and exactly the typed text across any interleaving of app events", () => {
       hegel.test(
         (tc) => {
-          useComposerDraftStore.setState({ bySession: {} });
+          useUIStore.setState({ chatViews: { ...useUIStore.getState().chatViews, drafts: {} } });
           useChatStore.setState({
             sessions: {
               [SESSION]: createSession({ backendSessionId: null }),

@@ -1,3 +1,4 @@
+import { usePreferencesStore, ACCENTS } from "../stores/preferencesStore";
 /**
  * Review gallery of the full-width thinking-line shaders (ticket
  * ad9bcd0f). Every line renders through the one shared WebGL2 renderer, so
@@ -17,7 +18,6 @@ import {
   type ThinkingLineStats,
 } from "../components/ThinkingLine";
 import { useShellHeader } from "../hooks/useShellHeader";
-import { ACCENTS, useUIStore } from "../stores/uiStore";
 
 const THEMES = ["dark", "light", "system"] as const;
 const HEIGHTS = [12, 20, 32, 48] as const;
@@ -73,10 +73,10 @@ function Group({
 
 export function ThinkingLinesGalleryPage() {
   useShellHeader("Thinking lines gallery");
-  const theme = useUIStore((s) => s.theme);
-  const setTheme = useUIStore((s) => s.setTheme);
-  const accent = useUIStore((s) => s.accent);
-  const setAccent = useUIStore((s) => s.setAccent);
+  const theme = usePreferencesStore((s) => s.theme);
+  const setTheme = usePreferencesStore((s) => s.setTheme);
+  const accent = usePreferencesStore((s) => s.accent);
+  const setAccent = usePreferencesStore((s) => s.setAccent);
   const [modeChoice, setModeChoice] = useState<ModeChoice>("thinking");
   const [height, setHeight] = useState<(typeof HEIGHTS)[number]>(20);
   const [speed, setSpeed] = useState<(typeof SPEEDS)[number]>(1);

@@ -1,12 +1,12 @@
+import { useUIStore } from "../../../stores/uiStore";
 import type { WorktreeChange } from "../../../bindings";
 import type { WorktreePr } from "../../../hooks/useWorktreePr";
-import type { ChangesSource } from "../../../stores/chatSideColumnStore";
+import type { ChangesSource } from "../../../stores/panels";
 import {
   isAbsoluteHttpUrl,
   openExternalUrl,
 } from "../../../utils/openExternalUrl";
 import { useChatStore } from "../../../stores/chatStore";
-import { useCommandPaletteStore } from "../../../stores/commandPaletteStore";
 import { focusedPaletteScopes } from "../../CommandPalette/paletteScopes";
 import type { PaletteItem } from "../../CommandPalette/paletteModel";
 import {
@@ -38,7 +38,7 @@ const FILE_ITEM_PREFIX = "changes-file-";
 export function openFilesPalette(origin: Element) {
   const isFile = (item: PaletteItem) => item.id.startsWith(FILE_ITEM_PREFIX);
   const { contexts } = focusedPaletteScopes(origin);
-  useCommandPaletteStore.getState().openPalette(
+  useUIStore.getState().openPalette(
     "changes",
     contexts.map((context) =>
       context.id === "changes"

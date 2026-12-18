@@ -4,8 +4,8 @@ import type { SessionLog, SessionLogCreatedEvent } from "../bindings";
 import { Thread } from "../components/thread/Thread";
 import { runToThreads } from "../components/thread/normalize";
 import { useSessionLogChangeListener } from "../hooks/useSessionLogChangeListener";
-import { useSessionLogStore } from "../stores";
-import type { ExecutionLogBucket } from "../stores/sessionLogStore";
+import {useScopedSessionLogs} from "../hooks/useScopedSessionLogs";
+import type { ExecutionLogBucket } from "../query/sessionLogs";
 import {
   createMockStepExecution,
   createMockTaskRun,
@@ -50,7 +50,7 @@ export function project(logs: SessionLog[]) {
 
 export function Trace() {
   useSessionLogChangeListener();
-  const logs = useSessionLogStore(executionLogs);
+  const logs = executionLogs({logsByExecutionId:useScopedSessionLogs([execution])});
   return <Thread thread={project(logs ?? [])} />;
 }
 

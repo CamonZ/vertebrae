@@ -3,7 +3,7 @@ import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepTransitionChangedEvent } from "../bindings";
 import { queryClient, queryKeys } from "../query";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { createMockStep } from "../test/test-utils";
 import { useNotificationStore } from "../stores";

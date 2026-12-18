@@ -3,7 +3,7 @@ import { renderHook } from "@testing-library/react";
 import type { TaskRun } from "../../bindings";
 import { queryClient, queryKeys } from "../../query";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
-import type { ChatPane } from "../../stores/chatWorkspace";
+import type { ChatPane } from "../../chat/chatWorkspace";
 import { getSelectedProjectScope } from "../../stores/projectSelection";
 import { chatsNeedingYou, useChatTabs } from "./useChatTabs";
 

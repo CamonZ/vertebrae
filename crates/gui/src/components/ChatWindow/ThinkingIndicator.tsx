@@ -1,5 +1,5 @@
 import { useState } from "react";
-import type { ThinkingIndicatorStyle } from "../../stores/uiStore";
+import type { ThinkingIndicatorStyle } from "../../stores/preferencesStore";
 import { ThinkingLine } from "../ThinkingLine";
 import {
   selectFuturisticCompactingPhrase,

@@ -1,8 +1,8 @@
+import { useUIStore } from "../../stores/uiStore";
 import { vi, type Mock } from "vitest";
 import { render, screen } from "@testing-library/react";
 import type userEvent from "@testing-library/user-event";
 import { MemoryRouter, Route, Routes, useLocation } from "react-router-dom";
-import { useProjectSwitcherStore } from "../../stores/projectSwitcherStore";
 import { ProjectSwitcher } from "./ProjectSwitcher";
 
 export const PROJECTS = [
@@ -43,7 +43,7 @@ export interface SwitcherMocks {
 export function resetSwitcher(mocks: SwitcherMocks) {
   vi.clearAllMocks();
   Element.prototype.scrollIntoView = vi.fn();
-  useProjectSwitcherStore.setState({ open: false });
+  useUIStore.getState().closeSwitcher();
 
   mocks.getProjects.mockResolvedValue({ status: "ok", data: PROJECTS });
   mocks.setCurrentProject.mockResolvedValue(SELECTED);

@@ -10,7 +10,7 @@ import type {
   PendingComment,
   PendingDiffComment,
 } from "../../ChatWindow/assistantTextComments";
-import type { ToolAnnotations } from "../../../stores/toolAnnotations";
+import type { ToolAnnotations } from "../../../chat/toolAnnotations";
 import {
   canonicalPath,
   captureHunk,

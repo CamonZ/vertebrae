@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import {
   useCallback,
   useEffect,
@@ -8,11 +9,10 @@ import {
 import { commands } from "../../bindings";
 import {
   openingSection,
-  useChatSideColumnStore,
   type SideColumnView,
   type SideCounts,
   type SideSection,
-} from "../../stores/chatSideColumnStore";
+} from "../../stores/panels";
 import {
   PANEL_SLIDE_MS,
   usePanelExitTransition,
@@ -20,7 +20,6 @@ import {
 import type { SideColumnControls } from "./ChatPaneList";
 import { CHAT_AREA_ATTRIBUTE } from "./chatAreas";
 import { dirtyPaths } from "./workspace/documentStore";
-import { useShellStore } from "../../stores/shellStore";
 
 /**
  * A chat's side column controls (db5160ff): which section shows, and the
@@ -65,8 +64,8 @@ export function useChatSideColumn({
   /** `section` is about to show. */
   onSelect(section: SideSection): void;
 }) {
-  const show = useChatSideColumnStore((state) => state.show);
-  const close = useChatSideColumnStore((state) => state.close);
+  const show = useUIStore((state) => state.show);
+  const close = useUIStore((state) => state.closeColumn);
   const changesShown =
     view.open && view.section === "changes" && !!worktreePath;
   const shownSection: SideSection | null =
@@ -209,12 +208,12 @@ export function useChatSideColumn({
   // The side column never replaces the transcript (69c30538): a section
   // shown in the compact chat expands the panel so it sits beside the
   // conversation. Narrowing the chat while a section is shown closes it.
-  const presentation = useShellStore((state) => state.chatPanelPresentation);
-  const expandedFor = useShellStore((state) => state.sideColumnExpandedFor);
-  const expandForSideColumn = useShellStore(
+  const presentation = useUIStore((state) => state.chrome.chatPanelPresentation);
+  const expandedFor = useUIStore((state) => state.chrome.sideColumnExpandedFor);
+  const expandForSideColumn = useUIStore(
     (state) => state.expandForSideColumn
   );
-  const setPresentation = useShellStore(
+  const setPresentation = useUIStore(
     (state) => state.setChatPanelPresentation
   );
   const lastPresentation = useRef(presentation);

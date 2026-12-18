@@ -10,7 +10,7 @@ import {
   markBackgroundWorkStale,
   type BackgroundWorkState,
   type BackgroundWorkUpdate,
-} from "../../stores/backgroundWork";
+} from "../../chat/backgroundWork";
 
 vi.mock("../../bindings", () => ({ commands: {}, events: {} }));
 

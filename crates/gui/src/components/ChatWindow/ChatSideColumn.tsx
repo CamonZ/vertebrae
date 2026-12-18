@@ -4,13 +4,7 @@ import {
   SIDE_COLUMN_SHORTCUTS,
   shortcutText,
 } from "./chatShortcuts";
-import {
-  cycleSection,
-  SIDE_SECTION_LABEL,
-  SIDE_SECTIONS,
-  type SideCounts,
-  type SideSection,
-} from "../../stores/chatSideColumnStore";
+import { cycleSection, SIDE_SECTION_LABEL, SIDE_SECTIONS, type SideCounts, type SideSection } from "../../stores/panels";
 import { useDiscussionSummary } from "./selectionDiscussionState";
 import { CHAT_AREA_ATTRIBUTE } from "./chatAreas";
 

@@ -3,7 +3,7 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { SessionLog } from "../bindings";
 import { conversationEventsToThread } from "../components/thread/normalize";
-import { mergeFetchedSessionLogs } from "../stores/mergeFetchedSessionLogs";
+import { mergeFetchedSessionLogs } from "../query/mergeFetchedSessionLogs";
 import {
   type ScriptEvent,
   acceptedAt,

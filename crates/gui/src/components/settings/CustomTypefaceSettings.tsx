@@ -1,15 +1,15 @@
+import { usePreferencesStore, TYPE_PAIRINGS } from "../../stores/preferencesStore";
 import { useEffect, useState } from "react";
 import { commands } from "../../bindings";
-import { TYPE_PAIRINGS, useUIStore } from "../../stores/uiStore";
 import { TYPEFACE_ROLES } from "../../utils/readingAppearance";
 import { Input } from "../atoms/Input";
 import { Dropdown } from "../molecules/Dropdown";
 
 export function CustomTypefaceSettings({ onSaved }: { onSaved(): void }) {
-  const customTypefaces = useUIStore((state) => state.customTypefaces);
-  const setCustomTypefaces = useUIStore((state) => state.setCustomTypefaces);
-  const base = useUIStore((state) => state.customTypefaceBase ?? state.typePairing);
-  const setBase = useUIStore((state) => state.setCustomTypefaceBase);
+  const customTypefaces = usePreferencesStore((state) => state.customTypefaces);
+  const setCustomTypefaces = usePreferencesStore((state) => state.setCustomTypefaces);
+  const base = usePreferencesStore((state) => state.customTypefaceBase ?? state.typePairing);
+  const setBase = usePreferencesStore((state) => state.setCustomTypefaceBase);
   const [families, setFamilies] = useState<string[] | null>(null);
 
   useEffect(() => {

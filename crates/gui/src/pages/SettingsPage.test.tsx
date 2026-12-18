@@ -14,7 +14,7 @@ import userEvent from "@testing-library/user-event";
 import { MemoryRouter } from "react-router-dom";
 import { SettingsPage } from "./SettingsPage";
 import { useLocalChatDefaultsStore } from "../utils/localChatDefaults";
-import { useUIStore } from "../stores/uiStore";
+import { usePreferencesStore } from "../stores/preferencesStore";
 import {
   DEFAULT_DIFF_PREFERENCES,
   codeThemesFor,
@@ -174,7 +174,7 @@ describe("SettingsPage", () => {
       defaultProvider: null,
       storageWarning: null,
     });
-    useUIStore.setState({
+    usePreferencesStore.setState({
       inlineDiscussionPreference: { mode: "follow" },
       theme: "system",
       textSize: "default",
@@ -233,7 +233,7 @@ describe("SettingsPage", () => {
 
     chooseDropdownValue(modelPicker, "opus");
 
-    const preference = useUIStore.getState().inlineDiscussionPreference;
+    const preference = usePreferencesStore.getState().inlineDiscussionPreference;
     const mainDefaults = useLocalChatDefaultsStore.getState();
 
     expect(preference).toEqual({
@@ -269,7 +269,7 @@ describe("SettingsPage", () => {
     chooseDropdownValue(restoredModePicker, "follow");
 
     const inheritedPreference =
-      useUIStore.getState().inlineDiscussionPreference;
+      usePreferencesStore.getState().inlineDiscussionPreference;
 
     expect(inheritedPreference).toEqual({ mode: "follow" });
 
@@ -332,7 +332,7 @@ describe("SettingsPage", () => {
       </MemoryRouter>
     );
 
-    useUIStore.setState({ inlineDiscussionPreference: preference });
+    usePreferencesStore.setState({ inlineDiscussionPreference: preference });
     render(settings);
     openCodeEditorSettings();
     await screen.findByText(/Provider removed is unavailable or removed/);
@@ -405,7 +405,7 @@ describe("SettingsPage", () => {
     chooseDropdownValue(effort, "high");
     chooseDropdownValue(speed, "fast");
 
-    const saved = useUIStore.getState().inlineDiscussionPreference;
+    const saved = usePreferencesStore.getState().inlineDiscussionPreference;
 
     expect(saved).toMatchObject({
       reasoningEffort: "high",
@@ -416,7 +416,7 @@ describe("SettingsPage", () => {
 
     chooseDropdownValue(model, "plain");
 
-    const reset = useUIStore.getState().inlineDiscussionPreference;
+    const reset = usePreferencesStore.getState().inlineDiscussionPreference;
 
     expect(reset).toEqual({
       mode: "dedicated",
@@ -448,7 +448,7 @@ describe("SettingsPage", () => {
   });
 
   it("preserves and explains a configured editor when discovery fails", async () => {
-    useUIStore.setState({
+    usePreferencesStore.setState({
       externalEditor: "app:/Applications/Visual Studio Code.app",
     });
     mockGetLocalFileEditors.mockResolvedValue({
@@ -1128,13 +1128,13 @@ describe("SettingsPage", () => {
     expect(size).toHaveAttribute("data-value", "default");
     chooseDropdownValue(size, "large");
     await user.click(screen.getByRole("radio", { name: "Technical" }));
-    expect(useUIStore.getState()).toMatchObject({
+    expect(usePreferencesStore.getState()).toMatchObject({
       textSize: "large",
       typePairing: "technical",
     });
 
     chooseDropdownValue(size, "default");
-    expect(useUIStore.getState().textSize).toBe("default");
+    expect(usePreferencesStore.getState().textSize).toBe("default");
   });
 
   it("applies a custom text scale and installed typeface overrides", async () => {
@@ -1148,9 +1148,9 @@ describe("SettingsPage", () => {
     chooseDropdownValue(screen.getByLabelText("Text size"), "custom");
     fireEvent.change(screen.getByLabelText("Scale (%)"), { target: { value: "112" } });
     await user.click(screen.getByRole("button", { name: "Increase Scale (%)" }));
-    expect(useUIStore.getState().textSize).toBe(113);
+    expect(usePreferencesStore.getState().textSize).toBe(113);
     await user.click(screen.getByRole("button", { name: "Decrease Scale (%)" }));
-    expect(useUIStore.getState().textSize).toBe(112);
+    expect(usePreferencesStore.getState().textSize).toBe(112);
 
     const custom = screen.getByRole("radio", { name: "Custom typefaces" });
     await user.click(custom);
@@ -1159,7 +1159,7 @@ describe("SettingsPage", () => {
     await user.type(screen.getByRole("combobox", { name: "Search installed fonts" }), "geor");
     expect(screen.queryByRole("option", { name: "Menlo" })).toBeNull();
     await user.keyboard("{Enter}");
-    expect(useUIStore.getState().customTypefaces).toEqual({ prose: "Georgia" });
+    expect(usePreferencesStore.getState().customTypefaces).toEqual({ prose: "Georgia" });
     expect(custom).toHaveTextContent("Georgia");
 
     const technical = screen.getByRole("radio", { name: "Technical" });
@@ -1173,7 +1173,7 @@ describe("SettingsPage", () => {
 
   it("picks an accent from swatches that each preview their own colour", async () => {
     const user = userEvent.setup();
-    useUIStore.setState({ accent: "orchid" });
+    usePreferencesStore.setState({ accent: "orchid" });
     render(
       <MemoryRouter>
         <SettingsPage />
@@ -1190,7 +1190,7 @@ describe("SettingsPage", () => {
       "true"
     );
     await user.click(within(group).getByRole("radio", { name: "Cobalt" }));
-    expect(useUIStore.getState().accent).toBe("cobalt");
+    expect(usePreferencesStore.getState().accent).toBe("cobalt");
     expect(within(group).getByRole("radio", { name: "Cobalt" })).toHaveAttribute(
       "aria-checked",
       "true"
@@ -1242,7 +1242,7 @@ describe("SettingsPage", () => {
     expect(selector).toHaveAttribute("data-value", "shimmer");
 
     chooseDropdownValue(selector, "assembler");
-    expect(useUIStore.getState().thinkingIndicatorStyle).toBe("assembler");
+    expect(usePreferencesStore.getState().thinkingIndicatorStyle).toBe("assembler");
     expect(
       JSON.parse(localStorage.getItem("vertebrae-ui-storage") ?? "{}").state
         .thinkingIndicatorStyle
@@ -1261,7 +1261,7 @@ describe("SettingsPage", () => {
 
   it("persists when stalled gate chats are steered", async () => {
     const user = userEvent.setup();
-    useUIStore.setState({
+    usePreferencesStore.setState({
       gateSteeringThresholds: { soft: 3, form: 6, escape: 9 },
     });
     render(
@@ -1275,7 +1275,7 @@ describe("SettingsPage", () => {
     await user.clear(form);
     await user.type(form, "4");
 
-    expect(useUIStore.getState().gateSteeringThresholds).toEqual({
+    expect(usePreferencesStore.getState().gateSteeringThresholds).toEqual({
       soft: 3,
       form: 4,
       escape: 9,
@@ -1329,8 +1329,8 @@ describe("SettingsPage", () => {
         id: "openai",
         harness: "codex",
       });
-      expect(useUIStore.getState().theme).toBe("dark");
-      expect(useUIStore.getState().externalEditor).toBe(
+      expect(usePreferencesStore.getState().theme).toBe("dark");
+      expect(usePreferencesStore.getState().externalEditor).toBe(
         "app:/Applications/Visual Studio Code.app"
       );
     });
@@ -1363,7 +1363,7 @@ describe("SettingsPage", () => {
     const codeTheme = screen.getByRole("button", { name: "Code theme" });
     expect(codeTheme).toHaveAttribute("data-value", "pierre-light");
     chooseDropdownValue(codeTheme, "github-light");
-    expect(useUIStore.getState()).toMatchObject({
+    expect(usePreferencesStore.getState()).toMatchObject({
       codeThemeLight: "github-light",
       codeThemeDark: "pierre-dark",
     });
@@ -1380,13 +1380,13 @@ describe("SettingsPage", () => {
 
     chooseDropdownValue(foreground, "info");
     chooseDropdownValue(background, "bg-2");
-    expect(useUIStore.getState()).toMatchObject({
+    expect(usePreferencesStore.getState()).toMatchObject({
       inlineCodeForeground: "info",
       inlineCodeBackground: "bg-2",
     });
 
     await user.click(reset);
-    expect(useUIStore.getState()).toMatchObject({
+    expect(usePreferencesStore.getState()).toMatchObject({
       inlineCodeForeground: null,
       inlineCodeBackground: null,
       codeThemeLight: "github-light",
@@ -1417,7 +1417,7 @@ describe("SettingsPage", () => {
   });
 
   it("falls back to the default selection for unavailable stored values", async () => {
-    useUIStore.setState({
+    usePreferencesStore.setState({
       codeThemeLight: "removed-theme",
       inlineCodeForeground: "removed-color",
       diffPreferences: {
@@ -1467,7 +1467,7 @@ describe("SettingsPage", () => {
     await choose("Diff line numbers", "off");
     await choose("Change backgrounds", "off");
 
-    expect(useUIStore.getState().diffPreferences).toEqual({
+    expect(usePreferencesStore.getState().diffPreferences).toEqual({
       diffStyle: "split",
       diffIndicators: "classic",
       lineDiffType: "char",
@@ -1479,7 +1479,7 @@ describe("SettingsPage", () => {
     expect(screen.getByTestId("settings-saved-indicator")).toBeVisible();
 
     await user.click(reset);
-    expect(useUIStore.getState().diffPreferences).toEqual(
+    expect(usePreferencesStore.getState().diffPreferences).toEqual(
       DEFAULT_DIFF_PREFERENCES
     );
     expect(screen.getByRole("button", { name: "Diff layout" })).toHaveAttribute("data-value", 
@@ -1527,7 +1527,7 @@ describe("SettingsPage", () => {
       "with %s appearance and OS dark=%s lists only %s themes",
       async (theme, osDark, scheme) => {
         mockOsDark(osDark);
-        useUIStore.setState({ theme });
+        usePreferencesStore.setState({ theme });
         await openCodeEditor();
 
         expect(
@@ -1543,7 +1543,7 @@ describe("SettingsPage", () => {
 
     it("swaps the listed themes with the appearance and keeps both choices", async () => {
       mockOsDark(false);
-      useUIStore.setState({ theme: "light", codeThemeDark: "tokyo-night" });
+      usePreferencesStore.setState({ theme: "light", codeThemeDark: "tokyo-night" });
       const user = await openCodeEditor();
 
       chooseDropdownValue(picker(), "one-light");
@@ -1568,7 +1568,7 @@ describe("SettingsPage", () => {
       chooseDropdownValue(lightThemePicker, "light");
       openCodeEditorSettings();
       expect(picker()).toHaveAttribute("data-value", "one-light");
-      expect(useUIStore.getState()).toMatchObject({
+      expect(usePreferencesStore.getState()).toMatchObject({
         codeThemeDark: "nord",
         codeThemeLight: "one-light",
       });
@@ -1576,7 +1576,7 @@ describe("SettingsPage", () => {
 
     it("falls back when a stored theme belongs to the other appearance", async () => {
       mockOsDark(false);
-      useUIStore.setState({ theme: "dark", codeThemeDark: "github-light" });
+      usePreferencesStore.setState({ theme: "dark", codeThemeDark: "github-light" });
       await openCodeEditor();
 
       expect(picker()).toHaveAttribute("data-value", "pierre-dark");

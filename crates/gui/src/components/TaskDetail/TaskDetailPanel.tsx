@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { sameProjectScope } from "../../stores/projectSelection";
 import {
   sameProjectTarget,
@@ -13,10 +14,7 @@ import { locationCrumb } from "./locationCrumb";
 import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import type { Task, TaskChangedEvent } from "../../bindings";
 import { commands, events } from "../../bindings";
-import {
-  TASK_DETAIL_PANEL_ID,
-  useEntityPanelStore,
-} from "../../stores/entityPanelStore";
+import { TASK_DETAIL_PANEL_ID } from "../../stores/panels";
 import { useTask } from "../../hooks/useTask";
 import { useTaskArtifacts } from "../../hooks/useTaskArtifacts";
 import { useTaskLocation } from "../../hooks/useTaskLocation";
@@ -47,15 +45,7 @@ import { resolveHumanInputGate } from "../../utils/humanInputGate";
 import { HumanInputGate } from "../ChatWindow/run/HumanInputGate";
 import { IdentityBadge } from "../shared/EntityId";
 import { Text } from "../atoms/Text";
-import {
-  CloseIcon,
-  FloatingDetailPanel,
-  IconButton,
-  PanelHeader,
-  PlayIcon,
-  ReviewGateBanner,
-  StopIcon,
-} from "../panels";
+import { CloseIcon, FloatingDetailPanel, IconButton, PanelHeader, PlayIcon, ReviewGateBanner, StopIcon } from "../panels";
 import { SectionGroup } from "../molecules/SectionGroup";
 import { SegmentedControl } from "../molecules/SegmentedControl";
 import { StatusBadge } from "../molecules/StatusBadge";
@@ -197,8 +187,8 @@ export function TaskDetailPanel({
 }: TaskDetailPanelProps) {
   const { scope: owner } = useProjectQueryTarget(target);
   const crossProjectLabel = useCrossProjectLabel(target);
-  const openArtifactSelection = useEntityPanelStore((state) => state.artifact);
-  const openArtifact = useEntityPanelStore((state) => state.openArtifact);
+  const openArtifactSelection = useUIStore((state) => state.project.artifact);
+  const openArtifact = useUIStore((state) => state.openArtifact);
   const {
     artifacts,
     isLoading: artifactsLoading,

@@ -1,29 +1,26 @@
 import { commands } from "../bindings";
 import { replayClient } from "../background/client";
 import { recoverAcpHistory } from "../utils/acpTranscriptPersistence";
-import type { ChatSession } from "../stores/chatStore";
-import { materializeLiveAssistantMessages } from "../stores/liveAssistantMessages";
-import { toolAnnotationLoadToken } from "../stores/toolAnnotations";
+import type { ChatSession } from "../chat/chatSession";
+import { materializeLiveAssistantMessages } from "../chat/liveAssistantMessages";
+import { toolAnnotationLoadToken } from "../chat/toolAnnotations";
+import type { SessionEvent } from "../chat/sessionReducer";
 import {
   prepareProviderReplay,
   mergeProjectedReplay,
   type ReplayPreparation,
-} from "../stores/prepareProviderReplay";
-import type { SessionEvent } from "../stores/sessionReducer";
-import {
-  applyInitialPage,
-  applyOlderPage,
+  applyPage,
+  replayBusy,
+  replayEventId,
   initialProviderReplayState,
-  providerReplayGeneration,
   providerReplayErrorMessage,
   failReplay,
   type ProviderReplayState,
-  type ReplayPageResult,
-} from "../stores/providerReplay";
-import { initialPage, olderPage, pageResult, replayEventId } from "./providerReplayPages";
+} from "../chat/replay";
+import { initialPage, olderPage } from "./providerReplayPages";
 
 type Install =
-  | { kind: "initial"; page: ReplayPageResult; tier: string | undefined; refresh: boolean }
+  | { kind: "initial"; replay: ProviderReplayState; tier: string | undefined; refresh: boolean }
   | { kind: "older"; replay: ProviderReplayState; rebased: boolean };
 type Lookup = (id: string) => ChatSession | undefined;
 type Dispatch = (id: string, event: SessionEvent) => boolean;
@@ -43,7 +40,7 @@ function preparation(session: ChatSession, input: Install): ReplayPreparation {
     kind: input.kind === "older" && !input.rebased ? "older" : "initial",
     ...(input.kind === "initial" && input.tier !== undefined && { recoveredSpeedTier: input.tier }),
     refresh,
-    lines: input.kind === "older" ? input.replay.lines : input.page.events,
+    lines: input.replay.lines,
     context: context(session),
     previousInstalled: refresh ? (session.providerReplay?.installedMessages ?? []) : [],
     messages: materializeLiveAssistantMessages(session).messages,
@@ -72,12 +69,6 @@ function project(plan: ReplayPreparation, signal: AbortSignal) {
   return typeof Worker === "undefined"
     ? prepareProviderReplay(plan)
     : replayClient.run({ kind: "replay", input: plan }, signal);
-}
-
-function canPage(replay: ProviderReplayState, session: ChatSession) {
-  return (
-    session.providerResumeId && replay.loaded && replay.hasMore && replay.loading === null && replay.cacheKey
-  );
 }
 
 export function createSessionHistory(
@@ -112,12 +103,10 @@ export function createSessionHistory(
         latest.messages === source.messages
           ? prepared
           : mergeProjectedReplay(prepared.projected, preparation(latest, input));
-      const replay =
-        input.kind === "older" ? input.replay : applyInitialPage(latest.providerReplay, input.page, result);
       return dispatch(id, {
         domain: "replay",
         kind: input.kind,
-        replay,
+        replay: input.replay,
         messages: result.messages,
         installedMessageCount: result.installedMessageCount,
         recoveredSpeedTier: prepared.recoveredSpeedTier,
@@ -132,29 +121,28 @@ export function createSessionHistory(
 
   async function loadOlderReplayMessages(id: string) {
     const session = lookup(id);
-    const replay = session?.providerReplay;
-    if (!session || !replay?.nextCursor || !canPage(replay, session)) return false;
+    if (!session?.providerResumeId) return false;
+    const replay = session.providerReplay;
+    if (replay?.kind !== "loaded" || replay.paging.kind !== "more") return false;
     const current = () => lookup(id);
-    const loading: ProviderReplayState = { ...replay, loading: "older", error: null };
+    const loading: ProviderReplayState = {
+      ...replay,
+      paging: { ...replay.paging, kind: "loading_older" },
+      error: null,
+    };
     paging(id, loading);
     const owns = () =>
       current()?.providerReplay === loading && current()?.providerResumeId === session.providerResumeId;
-    const result = await olderPage(session, replay.nextCursor, current, owns);
+    const result = await olderPage(session, replay.paging.cursor, current, owns);
     if (!owns()) return false;
     if (result.status === "error") return fail(id, result.error);
 
-    const page = pageResult(result.page);
-    const outcome = result.rebased
-      ? {
-          status: "applied" as const,
-          replay: applyInitialPage(loading, page, { messages: [], installedMessageCount: 0 }),
-        }
-      : applyOlderPage(loading, page, () => []);
-    if (outcome.status === "rejected") {
-      paging(id, outcome.replay);
+    const next = applyPage(loading, result.page, result.rebased ? undefined : loading);
+    if (next.error) {
+      paging(id, next);
       return false;
     }
-    return install(id, owns, { kind: "older", replay: outcome.replay, rebased: Boolean(result.rebased) });
+    return install(id, owns, { kind: "older", replay: next, rebased: Boolean(result.rebased) });
   }
 
   async function refreshPage(
@@ -178,13 +166,13 @@ export function createSessionHistory(
       fail(id, result.error);
       return;
     }
-    if (previous?.cacheKey && result.page.cache_key === previous.cacheKey) {
-      if (previous !== baseline) paging(id, { ...baseline, loading: null, error: null });
+    if (previous?.kind === "loaded" && result.page.cache_key === previous.cacheKey) {
+      if (previous.error) paging(id, { ...previous, error: null });
       return;
     }
     await install(id, owns, {
       kind: "initial",
-      page: pageResult(result.page),
+      replay: applyPage(baseline, result.page),
       tier: result.recoveredSpeedTier,
       refresh,
     });
@@ -192,11 +180,11 @@ export function createSessionHistory(
 
   async function load(session: ChatSession, refresh: boolean, previous: ProviderReplayState | undefined) {
     const { id } = session;
-    const background = refresh && previous?.loaded;
+    const background = refresh && previous?.kind === "loaded";
     if (background && refreshing.has(id)) return;
     const token = Symbol();
     if (background) refreshing.set(id, token);
-    const baseline = background ? previous : begin(previous, refresh);
+    const baseline = background ? previous : initialProviderReplayState();
     if (!background) paging(id, baseline);
     try {
       await refreshPage(session, refresh ? previous : undefined, baseline, refresh);
@@ -221,17 +209,9 @@ export function createSessionHistory(
   return { hydrateProviderMessagesInPlace, loadOlderReplayMessages };
 }
 
-function begin(previous: ProviderReplayState | undefined, refresh: boolean): ProviderReplayState {
-  const generation = providerReplayGeneration();
-  return refresh && previous
-    ? { ...previous, generation, loading: "initial", error: null }
-    : initialProviderReplayState(generation);
-}
-
 function shouldLoad(previous: ProviderReplayState | undefined, refresh: boolean) {
-  return !previous?.loading && (!previous?.loaded || refresh);
+  return !replayBusy(previous) && (previous?.kind !== "loaded" || refresh);
 }
-
 function cachedRevision(previous: ProviderReplayState | undefined) {
-  return previous?.error ? undefined : previous?.cacheKey;
+  return previous?.kind === "loaded" && !previous.error ? previous.cacheKey : undefined;
 }

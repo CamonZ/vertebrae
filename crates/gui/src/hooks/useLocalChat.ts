@@ -7,7 +7,7 @@ import { getProjectScopeGeneration } from "../stores/projectSelection";
 import { loadMainChatWorktree } from "../utils/chatAssociation/defaultWorktree";
 
 import { lookupChat } from "../stores/chatStore";
-import { phaseOf } from "../stores/sessionPhase";
+import { phaseOf } from "../chat/sessionPhase";
 import { commandErrorKind, commandErrorMessage } from "../utils/localChatCommandError";
 import { doRegenerateSessionTitle, inferSessionTitleInBackground } from "./localChatTitles";
 import { doCloseSession, doSendMessage, doStartSession } from "./localChatTurnDelivery";
@@ -26,7 +26,7 @@ export function useLocalChat(sessionId: string | null) {
   const session = useChatStore((s) => (sessionId ? s.sessions[sessionId] : null)) ?? null;
   const setSessionTitleCandidate = useChatStore((s) => s.setSessionTitleCandidate);
   const regenerateTitle = useCallback(async () => {
-    if (!session || !sessionId || isTitleRegenerating || session.providerReplay?.loading === "initial") {
+    if (!session || !sessionId || isTitleRegenerating || session.providerReplay?.kind === "loading_initial") {
       return;
     }
     setIsTitleRegenerating(true);

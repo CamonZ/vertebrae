@@ -1,11 +1,8 @@
+import { useUIStore } from "../stores/uiStore";
 import { useEffect, useMemo, useRef } from "react";
 import { usePipelineSummary } from "../hooks/usePipelineSummary";
 import { projectTargetKey, type ProjectTarget } from "../query/projectTarget";
-import {
-  GLOBAL_ENTITY_PANEL_ID,
-  useEntityPanelStore,
-  type EntityPanelSelection,
-} from "../stores/entityPanelStore";
+import { GLOBAL_ENTITY_PANEL_ID, type EntityPanelSelection } from "../stores/panels";
 import { useCrossProjectLabel } from "./shared/vtbEntityScope";
 import {
   buildAtlasModel,
@@ -21,7 +18,7 @@ export const UNAVAILABLE_PROJECT_MESSAGE =
   "This conversation is not associated with an available project.";
 
 function setAtlasSelection(selection: AtlasSelection, target: ProjectTarget) {
-  const store = useEntityPanelStore.getState();
+  const store = useUIStore.getState();
   if (selection.type === "workflow") {
     store.openWorkflow(selection.workflowId, target);
   } else {

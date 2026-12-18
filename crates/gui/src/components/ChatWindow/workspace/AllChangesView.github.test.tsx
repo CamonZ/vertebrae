@@ -1,3 +1,4 @@
+import { useUIStore } from "../../../stores/uiStore";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import {
   forwardRef,
@@ -14,7 +15,6 @@ import AllChangesRenderer from "./AllChangesView";
 import { preparePatches } from "../../thread/toolChange/preparePatches";
 import { ComparisonScores } from "./comparisonScores";
 import type { ComparisonScore, WorktreeChange } from "../../../bindings";
-import { useChatSideColumnStore } from "../../../stores/chatSideColumnStore";
 import { buildReviewModel, type GithubReviewModel } from "./githubReview/model";
 import { anchored, at, outdated, reviewThread } from "./githubReview/fixture";
 import { useReviewController } from "./githubReview/useReviewController";
@@ -233,7 +233,7 @@ function cards(scope: HTMLElement = document.body) {
 beforeEach(() => {
   scrollTo.mockReset();
   pierre.redraws = false;
-  useChatSideColumnStore.getState().forget();
+  useUIStore.getState().forget();
   vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
     callback(0);
     return 0;
@@ -329,7 +329,7 @@ describe("GitHub review threads in Changes", () => {
   });
 
   it("opens the threads at the cursor line with o, and stops ⌥↓ at them", async () => {
-    useChatSideColumnStore
+    useUIStore
       .getState()
       .saveChanges(CHANGES.sessionId, CHANGES.worktreePath, {
         cursor: {
@@ -343,7 +343,7 @@ describe("GitHub review threads in Changes", () => {
       fireEvent.keyDown(group, { key: "ArrowDown", altKey: true })
     );
     expect(
-      useChatSideColumnStore.getState().bySession[CHANGES.sessionId]?.changes[
+      useUIStore.getState().chatViews.bySession[CHANGES.sessionId]?.changes[
         CHANGES.worktreePath
       ]?.cursor?.range
     ).toMatchObject({ start: 13, end: 13 });

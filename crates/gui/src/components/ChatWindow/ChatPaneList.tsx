@@ -7,14 +7,11 @@ import {
 } from "react";
 import { isRunPane, useChatStore } from "../../stores/chatStore";
 import type { ChatPane, LocalChatPane } from "../../stores/chatStore";
-import type { SideSection } from "../../stores/chatSideColumnStore";
+import type { SideSection } from "../../stores/panels";
 import { RunPaneWindow } from "./run/RunChatPane";
 import { ChatWindow } from "./ChatWindow";
 import { chatTabId, chatTabPanelId } from "./chatTabs";
-import {
-  chatFocusAreaOf,
-  saveChatFocusArea,
-} from "../../stores/chatViewMemory";
+import { chatFocusAreaOf, saveChatFocusArea } from "../../stores/uiSelectors";
 
 /** What ⌘⇧B and ⌘⇧[ ] do to a chat's side column; false when nothing. */
 export interface SideColumnControls {

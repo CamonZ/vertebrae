@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import {
   Children,
   createContext,
@@ -12,7 +13,6 @@ import {
   projectTargetKey,
   type ProjectTarget,
 } from "../../query/projectTarget";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { ClipboardIconButton } from "./ClipboardIconButton";
 import { LevelMark } from "./LevelMark";
 import type { VtbEntityTarget } from "./vtbEntityLinkTarget";
@@ -137,7 +137,7 @@ function openTargetPanel(
   target: VtbEntityTarget,
   projectTarget: ProjectTarget
 ): boolean {
-  const store = useEntityPanelStore.getState();
+  const store = useUIStore.getState();
 
   switch (target.type) {
     case "epic":

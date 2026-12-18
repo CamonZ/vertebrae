@@ -9,7 +9,7 @@ import {
   upsertTaskRunInHistoryCache,
 } from "../query";
 import { removeTaskFromQueryCache } from "../query/serverCache";
-import { selectProjectScope } from "../stores/projectScopedStores";
+import { selectProjectScope } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import type {
   Task,

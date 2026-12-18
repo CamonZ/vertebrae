@@ -5,7 +5,7 @@ import {
   activeEntry,
   type ChatPane,
   type ChatWorkspaceLayout,
-} from "../stores/chatWorkspace";
+} from "../chat/chatWorkspace";
 
 interface UseChatPaneManagementOptions {
   /** Open chats needing the user (entry ids, jump order). */
