@@ -133,7 +133,7 @@ function usePublishedPlace(
 }
 
 export const rangeLabel = ({ path, startLine, line }: NewThreadPlace) =>
-  `${path}:${startLine !== null ? `${startLine}–${line}` : line}`;
+  `${path}:${startLine !== null ? `${String(startLine)}–${String(line)}` : line}`;
 
 /** Saves a discussion's links to what it posted, once GitHub has it. */
 function linkPort(
@@ -226,7 +226,7 @@ function DiscussionReplyButton({
           ? "The reply draft is open below"
           : `Draft a reply to ${author}’s thread from this discussion; posting is separate`
       }
-      onClick={() => writes.store.open(key, seed())}
+      onClick={() => { writes.store.open(key, seed()); }}
     >
       {named ? `Reply to ${author}` : "Reply on GitHub"}
     </GithubPostButton>
@@ -256,7 +256,7 @@ function DiscussionReplyComposer({
       store={writes.store}
       slotKey={key}
       title={`Reply to ${author} on GitHub`}
-      audience={`#${writes.pr.number}, ${github.anchor.path} · visible to everyone on the PR${
+      audience={`#${String(writes.pr.number)}, ${github.anchor.path} · visible to everyone on the PR${
         writes.viewer ? ` as ${writes.viewer}` : ""
       }`}
       textLabel={`Reply to ${author} on GitHub from this discussion`}
@@ -300,7 +300,7 @@ function useDiscussionComment(
           ? unplacedReason(published, writes.pr.number)
           : `Start a GitHub thread on ${rangeLabel(published.place)}; posting is separate`
       }
-      onClick={() => writes.store.open(key, latestAnswer(messages))}
+      onClick={() => { writes.store.open(key, latestAnswer(messages)); }}
     >
       Comment on GitHub
     </GithubPostButton>
@@ -310,7 +310,7 @@ function useDiscussionComment(
       store={writes.store}
       slotKey={key}
       title="Comment on GitHub"
-      audience={`starts a thread on #${writes.pr.number}, ${rangeLabel(place)} · visible to everyone on the PR${
+      audience={`starts a thread on #${String(writes.pr.number)}, ${rangeLabel(place)} · visible to everyone on the PR${
         writes.viewer ? ` as ${writes.viewer}` : ""
       }`}
       textLabel="Comment on GitHub"
@@ -339,10 +339,10 @@ function useDiscussionComment(
           <p className="gh-mute gh-thread-note" role="status">
             Your comment draft is kept;{" "}
             {published.kind === "unavailable"
-              ? `these lines can’t be checked against PR #${writes.pr.number} yet.`
+              ? `these lines can’t be checked against PR #${String(writes.pr.number)} yet.`
               : published.kind === "checking"
-                ? `checking these lines against PR #${writes.pr.number}…`
-                : `these lines aren’t on PR #${writes.pr.number} yet.`}
+                ? `checking these lines against PR #${String(writes.pr.number)}…`
+                : `these lines aren’t on PR #${String(writes.pr.number)} yet.`}
           </p>
         )}
       </>

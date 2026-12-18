@@ -1,6 +1,8 @@
 import { beforeEach, expect, it, vi } from "vitest";
-import { commands } from "../../../bindings";
+import { commands as commandBindings } from "../../../bindings";
 import { resolveTurnSource } from "./resolveTurnSource";
+
+const commands = vi.mocked(commandBindings);
 
 vi.mock("../../../bindings", () => ({
   commands: { readChatHistoryFile: vi.fn(), readWorktreeFile: vi.fn() },
@@ -9,11 +11,11 @@ const history = { sessionId: "chat", turnId: "old" };
 beforeEach(() => vi.resetAllMocks());
 
 it("uses recorded contents after the current file was deleted, and never substitutes main", async () => {
-  vi.mocked(commands.readChatHistoryFile).mockResolvedValue({
+  commands.readChatHistoryFile.mockResolvedValue({
     status: "ok",
     data: { kind: "text", contents: "old contents", revision: "old" },
   });
-  vi.mocked(commands.readWorktreeFile).mockResolvedValue({
+  commands.readWorktreeFile.mockResolvedValue({
     status: "ok",
     data: { kind: "missing" },
   });
@@ -48,7 +50,7 @@ it("requires an explicit latest action when legacy history is missing", async ()
 });
 
 it("reports capture errors instead of opening current contents", async () => {
-  vi.mocked(commands.readChatHistoryFile).mockResolvedValue({
+  commands.readChatHistoryFile.mockResolvedValue({
     status: "error",
     error: { message: "Snapshot exceeded its limit" },
   });

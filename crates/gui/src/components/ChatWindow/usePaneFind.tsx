@@ -28,7 +28,7 @@ export function usePaneFind(containerRef: RefObject<HTMLElement | null>) {
     return true;
   }, []);
 
-  const close = useCallback(() => setOpen(false), []);
+  const close = useCallback(() => { setOpen(false); }, []);
 
   const bar: ReactNode = open ? (
     <PaneFindBar

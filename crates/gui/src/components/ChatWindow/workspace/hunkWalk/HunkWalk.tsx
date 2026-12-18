@@ -101,7 +101,7 @@ function StepMoves({ walk, step }: { walk: Walk; step: WalkStep }) {
         variant="ghost"
         disabled={index === 0}
         aria-keyshortcuts="Alt+ArrowUp"
-        onClick={() => walk.move(-1)}
+        onClick={() => { walk.move(-1); }}
       >
         ← Previous <Keys>⌥↑</Keys>
       </Button>
@@ -109,7 +109,7 @@ function StepMoves({ walk, step }: { walk: Walk; step: WalkStep }) {
         <p role="status" className="hunk-walk-position">
           Hunk {index + 1} of {count} · {reviewed.size} reviewed
           {step.kind === "piece" &&
-            ` · piece ${step.index} of ${step.count} of a new file`}
+            ` · piece ${String(step.index)} of ${String(step.count)} of a new file`}
         </p>
         <Button
           size="sm"
@@ -126,7 +126,7 @@ function StepMoves({ walk, step }: { walk: Walk; step: WalkStep }) {
         variant="ghost"
         disabled={index === count - 1}
         aria-keyshortcuts="Alt+ArrowDown"
-        onClick={() => walk.move(1)}
+        onClick={() => { walk.move(1); }}
       >
         Next → <Keys>⌥↓</Keys>
       </Button>

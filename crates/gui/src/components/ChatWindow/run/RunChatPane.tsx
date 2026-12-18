@@ -164,7 +164,7 @@ export const RunPaneWindow = memo(function RunPaneWindow({
   useEffect(() => {
     if (!registerFind) return;
     registerFind(pane.id, find.openFind);
-    return () => registerFind(pane.id, null);
+    return () => { registerFind(pane.id, null); };
   }, [registerFind, pane.id, find.openFind]);
 
   const registerRef = useCallback((id: string, el: HTMLElement | null) => {
@@ -209,7 +209,7 @@ export const RunPaneWindow = memo(function RunPaneWindow({
       key: "timestamps",
       title: showTimestamps ? "Hide timestamps" : "Show timestamps",
       ariaLabel: "Timestamps",
-      onClick: () => setShowTimestamps((shown) => !shown),
+      onClick: () => { setShowTimestamps((shown) => !shown); },
       show: true,
       pressed: showTimestamps,
       testId: "run-pane-timestamps",
@@ -283,7 +283,7 @@ export const RunPaneWindow = memo(function RunPaneWindow({
       data-pane-kind="run"
       aria-label={title}
       tabIndex={0}
-      onMouseDownCapture={() => focusPane(pane.id)}
+      onMouseDownCapture={() => { focusPane(pane.id); }}
       onKeyDown={(event) => {
         if (event.target !== event.currentTarget) return;
         if (event.key !== "Enter" && event.key !== " ") return;

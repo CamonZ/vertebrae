@@ -146,7 +146,7 @@ export function workspaceChatItems(commands: WorkspaceCommands): PaletteItem[] {
       commands.focusNeedingYou(-1)
     ),
     item("expand", WORKSPACE_SHORTCUTS.toggleExpanded, () =>
-      commands.toggleExpanded()
+      { commands.toggleExpanded(); }
     ),
     item("move-left", WORKSPACE_SHORTCUTS.moveChatLeft, () =>
       commands.moveActivePane(-1)
@@ -162,9 +162,9 @@ export function workspaceChatItems(commands: WorkspaceCommands): PaletteItem[] {
     ),
     item("find", CHAT_FIND_SHORTCUT, () => commands.openPaneFind()),
     item("history", CHAT_HISTORY_SHORTCUT, () =>
-      commands.toggleHistoryVisibility()
+      { commands.toggleHistoryVisibility(); }
     ),
-    item("shortcuts", CHAT_HELP_SHORTCUT, () => commands.openShortcutSheet()),
+    item("shortcuts", CHAT_HELP_SHORTCUT, () => { commands.openShortcutSheet(); }),
   ];
 }
 
@@ -236,7 +236,7 @@ export function chatPaneItems(commands: ChatPaneCommands): PaletteItem[] {
           "chat",
           `permission-${mode.value}`,
           `Permission mode: ${mode.label}`,
-          () => commands.setPermissionMode(mode.value),
+          () => { commands.setPermissionMode(mode.value); },
           { keywords: "permissions approve bypass" }
         )
       ),
@@ -253,7 +253,7 @@ export function chatPaneItems(commands: ChatPaneCommands): PaletteItem[] {
             "chat",
             "ticket",
             "Open linked ticket",
-            () => commands.openTicket(linkedTicket.id),
+            () => { commands.openTicket(linkedTicket.id); },
             {
               hint: linkedTicket.title ?? linkedTicket.id.slice(0, 8),
               keywords: `task ${linkedTicket.id}`,

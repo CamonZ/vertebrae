@@ -1,3 +1,4 @@
+import { phaseOf } from "../../../chat/sessionPhase";
 import { useUIStore } from "../../../stores/uiStore";
 import type { WorktreeChange } from "../../../bindings";
 import type { WorktreePr } from "../../../hooks/useWorktreePr";
@@ -97,21 +98,21 @@ function changesDiscussionItems(
           "Ask follow-up",
           shortcutText(DISCUSSION_ASK_SHORTCUT),
           "question composer",
-          () => discussion.reopen(active.id, { focus: true })
+          () => { discussion.reopen(active.id, { focus: true }); }
         ),
         item(
           "send",
           "Send selection to main chat",
           shortcutText(DISCUSSION_SEND_SHORTCUT),
           "attach",
-          () => discussion.attach(active.anchor, isOutdated(active))
+          () => { discussion.attach(active.anchor, isOutdated(active)); }
         )
       );
     }
-    if (session?.activeTurn) {
+    if (session && phaseOf(session).turn) {
       activeItems.push(
         item("stop", "Stop response", undefined, "cancel", () =>
-          discussion.cancel(active.id)
+          { discussion.cancel(active.id); }
         )
       );
     }
@@ -123,7 +124,7 @@ function changesDiscussionItems(
           : "Show only the latest response",
         shortcutText(DISCUSSION_COLLAPSE_SHORTCUT),
         "collapse expand earlier turns",
-        () => discussion.toggleCollapsed(active.id)
+        () => { discussion.toggleCollapsed(active.id); }
       )
     );
     if (inline) {
@@ -133,7 +134,7 @@ function changesDiscussionItems(
           "Highlight selected code",
           undefined,
           "select anchor",
-          () => discussion.select(active.anchor)
+          () => { discussion.select(active.anchor); }
         )
       );
     }
@@ -157,7 +158,7 @@ function changesDiscussionItems(
           ? { key: DISCUSSION_OPEN_KEY }
           : "palette-only",
       keywords: "discussion reopen thread",
-      run: () => discussion.reopen(thread.id, { focus: true }),
+      run: () => { discussion.reopen(thread.id, { focus: true }); },
     }));
   return [...activeItems, ...openItems];
 }
@@ -224,7 +225,7 @@ export function changesPaletteItems(
     hint: viewedPaths.has(file.path) ? "Viewed" : undefined,
     detail: STATUS_LETTER[file.status],
     keywords: "file go to jump",
-    run: () => actions.jumpToFile(file.path, true),
+    run: () => { actions.jumpToFile(file.path, true); },
   }));
   const viewedItems: PaletteItem[] = [...viewedPaths]
     .reverse()
@@ -251,7 +252,7 @@ export function changesPaletteItems(
             id: "changes-unview-all",
             scope: "changes",
             label: "Unmark all viewed files",
-            hint: `${viewedPaths.size} files`,
+            hint: `${String(viewedPaths.size)} files`,
             access: "palette-only",
             keywords: "unviewed reviewed reset clear",
             run: () => {
@@ -269,7 +270,7 @@ export function changesPaletteItems(
           label: CHANGES_FILE_JUMP_KEYS[direction].label,
           access: { key: keyHintText(CHANGES_FILE_JUMP_KEYS[direction]) },
           keywords: "go to heading",
-          run: () => actions.moveFile(direction === "next" ? 1 : -1),
+          run: () => { actions.moveFile(direction === "next" ? 1 : -1); },
         }))
       : [];
   const selectedItems: PaletteItem[] = selectedPath
@@ -280,7 +281,7 @@ export function changesPaletteItems(
           label: CHANGES_COMMANDS.diff,
           hint: selectedPath,
           access: "palette-only",
-          run: () => actions.openSelected("diff"),
+          run: () => { actions.openSelected("diff"); },
         },
         {
           id: "changes-file",
@@ -288,7 +289,7 @@ export function changesPaletteItems(
           label: CHANGES_COMMANDS.file,
           hint: selectedPath,
           access: "palette-only",
-          run: () => actions.openSelected("file"),
+          run: () => { actions.openSelected("file"); },
         },
         {
           id: "changes-external",
@@ -336,7 +337,7 @@ export function changesPaletteItems(
               id: "changes-show-pr",
               scope: "changes",
               label: CHANGES_COMMANDS.showPrChanges,
-              hint: `#${pr.number}`,
+              hint: `#${String(pr.number)}`,
               access: "palette-only",
               keywords: "comparison pull request github toggle",
               run: () => {
@@ -472,9 +473,9 @@ function reviewItems(
   ];
   if (review.openCount !== null)
     items.push(
-      item("next", CHANGES_COMMANDS.nextThread, "]", () => stepThread(1)),
+      item("next", CHANGES_COMMANDS.nextThread, "]", () => { stepThread(1); }),
       item("previous", CHANGES_COMMANDS.previousThread, "[", () =>
-        stepThread(-1)
+        { stepThread(-1); }
       )
     );
   return items;
@@ -489,7 +490,7 @@ function prItems(
   const association = pr?.association;
   if (!pr || !bar || !association) return [];
   const linked = association.status === "linked" ? association : null;
-  const hint = linked ? `#${linked.pr.number}` : undefined;
+  const hint = linked ? `#${String(linked.pr.number)}` : undefined;
   const item = (
     id: string,
     label: string,

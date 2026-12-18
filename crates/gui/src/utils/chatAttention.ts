@@ -1,3 +1,4 @@
+import { sessionLifecycle } from "../chat/chatSession";
 import type { ChatMessage, ChatSession } from "../stores/chatStore";
 import { fnv1a64 } from "./fnv1a64";
 import { localChatActivityStatus } from "./localChatActivity";
@@ -187,6 +188,7 @@ type AttentionSession = Pick<
   ChatSession,
   | "messages"
   | "status"
+  | "phase"
   | "lifecycle"
   | "activeTurn"
   | "compactionActive"
@@ -209,7 +211,7 @@ export function deriveChatAttention(
 ): ChatAttention {
   const signals = chatTurnSignals(session.messages);
   const working = localChatActivityStatus(session as ChatSession) === "working";
-  const closed = session.status === "closed" || session.lifecycle === "closed";
+  const closed = session.status === "closed" || sessionLifecycle(session) === "closed";
 
   if (signals.blocked && !closed) return { state: "blocked", ...signals.blocked };
   const gatePhase = session.gate ? session.gateStatus?.phase : null;
@@ -223,7 +225,7 @@ export function deriveChatAttention(
       reason: "Gate",
       since: session.gateStatus?.waitingSince ?? null,
     };
-  if (session.lifecycle === "error")
+  if (sessionLifecycle(session) === "error")
     return { state: "error", reason: null, since: session.updatedAt ?? null };
 
   const turn = signals.completedTurn;

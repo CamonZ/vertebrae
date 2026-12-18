@@ -39,24 +39,24 @@ export function useCommentCardAnchor(
 
     const placeAboveChips = () => {
       const bounds = chips.getBoundingClientRect();
-      card.style.left = `${bounds.left}px`;
-      card.style.maxWidth = `${bounds.width}px`;
-      card.style.maxHeight = `${Math.max(0, bounds.top - GAP * 2)}px`;
-      card.style.top = `${bounds.top - GAP - card.offsetHeight}px`;
+      card.style.left = `${String(bounds.left)}px`;
+      card.style.maxWidth = `${String(bounds.width)}px`;
+      card.style.maxHeight = `${String(Math.max(0, bounds.top - GAP * 2))}px`;
+      card.style.top = `${String(bounds.top - GAP - card.offsetHeight)}px`;
     };
     const position = () => {
-      if (!surface || !pane) return placeAboveChips();
+      if (!surface || !pane) { placeAboveChips(); return; }
       const diffLine = quoted ? null : diffQuoteLine(surface);
       const quoteRects = quote?.getClientRects?.();
       const line = diffLine?.getBoundingClientRect() ?? quoteRects?.[0];
-      if (!line?.height) return placeAboveChips();
+      if (!line?.height) { placeAboveChips(); return; }
 
       const bounds = pane.getBoundingClientRect();
       const left = Math.max(0, bounds.left) + GAP;
       const right = Math.min(window.innerWidth, bounds.right) - GAP;
       const top = Math.max(0, bounds.top) + GAP;
       const bottom = Math.min(window.innerHeight, bounds.bottom) - GAP;
-      if (right <= left || bottom <= top) return placeAboveChips();
+      if (right <= left || bottom <= top) { placeAboveChips(); return; }
 
       if (reveal) {
         reveal = false;
@@ -72,17 +72,17 @@ export function useCommentCardAnchor(
         }
       }
       if (line.bottom <= bounds.top || line.top >= bounds.bottom)
-        return placeAboveChips();
+        { placeAboveChips(); return; }
 
-      card.style.maxWidth = `${right - left}px`;
-      card.style.maxHeight = `${bottom - top}px`;
+      card.style.maxWidth = `${String(right - left)}px`;
+      card.style.maxHeight = `${String(bottom - top)}px`;
       const { width, height } = card.getBoundingClientRect();
       const above = line.top - GAP - height;
       const lastLine = quoteRects?.[quoteRects.length - 1] ?? line;
       const below = lastLine.bottom + GAP;
       const y = above >= top ? above : below;
-      card.style.left = `${Math.max(left, Math.min(line.left, right - width))}px`;
-      card.style.top = `${Math.max(top, Math.min(y, bottom - height))}px`;
+      card.style.left = `${String(Math.max(left, Math.min(line.left, right - width)))}px`;
+      card.style.top = `${String(Math.max(top, Math.min(y, bottom - height)))}px`;
     };
     const schedule = () => {
       cancelAnimationFrame(frame);

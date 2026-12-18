@@ -1,3 +1,4 @@
+import { phaseOf } from "./chatSession";
 import { expect, it, vi } from "vitest";
 import { listPersistedLocalChatSessions } from "../query/localChatPersistence";
 
@@ -61,12 +62,12 @@ it("persists working boundaries while keeping lifecycle and turns local", () => 
   actions.setSessionLifecycle(id, "sending");
   expect(activity()).toBe("working");
   actions.markStreamingIfSending(id);
-  expect(session(id).lifecycle).toBe("streaming");
+  expect(session(id).phase).toMatchObject({ kind: "unbound", activity: "streaming" });
   expect(saved(id)?.lifecycle).toBe("idle");
 
   actions.beginActiveTurn(id);
   actions.bindActiveTurn(id, "root");
-  expect(session(id).activeTurn).not.toBeNull();
+  expect(phaseOf(session(id)).turn).not.toBeNull();
   expect(saved(id)?.activeTurn).toBeUndefined();
   actions.setSessionLifecycle(id, "idle");
   expect(activity()).toBe("working");
@@ -111,11 +112,7 @@ it("settles the family in one notification", () => {
     actions.setSessionLifecycle(owner, "error");
   });
   expect(changes).toHaveLength(1);
-  expect(session(owner)).toMatchObject({
-    lifecycle: "error",
-    lifecycleError: "Chat session failed",
-    providerChildrenStopped: true,
-  });
+  expect(session(owner)).toMatchObject({ phase: { kind: "error", error: "Chat session failed" }, providerChildrenStopped: true });
   expect(session(child)).toMatchObject({
     providerChild: { active: false, settledTurnId: "turn" },
     messages: [{ status: "unavailable" }],
@@ -170,9 +167,9 @@ it.each(["empty", "message", "resume"])("retains only durable chats on close (%s
     return;
   }
   const closed = { lifecycle: "closed", backendSessionId: null, providerResumeId: mode === "resume" ? "conv" : null };
-  expect(session(id)).toMatchObject({ ...closed, status: "open" });
+  expect(session(id)).toMatchObject({ phase: { kind: "closed", backend: null }, providerResumeId: closed.providerResumeId, status: "open" });
   expect(saved(id)).toMatchObject({ ...closed, messages: [] });
   resetRuntime();
   expect(actions.openSession("Reopen", "/repo")).toBe(id);
-  expect(session(id)).toMatchObject({ ...closed, status: "open" });
+  expect(session(id)).toMatchObject({ phase: { kind: "closed", backend: null }, providerResumeId: closed.providerResumeId, status: "open" });
 });

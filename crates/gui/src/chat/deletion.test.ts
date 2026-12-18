@@ -28,19 +28,14 @@ describe("local session management", () => {
     resetRuntime();
     expect(await actions.selectPersistedSession(id)).toBe(true);
     expect(current().activeSessionId).toBe(id);
-    expect(session(id)).toMatchObject({
-      backendSessionId: null,
-      providerResumeId: "conv",
-      lifecycleError: null,
-      streamingAssistant: null,
-    });
+    expect(session(id)).toMatchObject({ phase: { backend: null, kind: "replaying" }, providerResumeId: "conv", streamingAssistant: null });
     if (harness === "codex") for (const row of [session(id), saved(id)]) expect(row?.permissionMode).toBe("default");
 
     actions.setBackendSessionId(id, "live");
     actions.setSessionLifecycle(id, "streaming");
     expect(await actions.selectPersistedSession(id)).toBe(true);
     expect(Object.keys(current().sessions)).toEqual([id]);
-    expect(session(id)).toMatchObject({ backendSessionId: "live", lifecycle: "streaming" });
+    expect(session(id)).toMatchObject({ phase: { backend: "live", kind: "unbound", activity: "streaming" } });
   });
 
   it("deletes one local session without removing unrelated persisted sessions", async () => {

@@ -77,7 +77,7 @@ export function SemanticLabelRow({
                 type="button"
                 className="semantic-chip semantic-chip--moved"
                 title={`Go to the ${chip.direction === "from" ? "old" : "new"} location`}
-                onClick={() => onJump(chip.line, chip.side)}
+                onClick={() => { onJump(chip.line, chip.side); }}
               >
                 {chipText(chip)} ↗
               </button>
@@ -97,7 +97,7 @@ export function SemanticLabelRow({
               className="semantic-facts-toggle"
               aria-expanded={open}
               aria-controls={panelId}
-              onClick={() => setOpen((was) => !was)}
+              onClick={() => { setOpen((was) => !was); }}
             >
               Facts
             </button>
@@ -133,7 +133,7 @@ function RelatedLinks({
       key={JSON.stringify(link)}
       type="button"
       title={`${link.location.path}:${link.location.line}`}
-      onClick={() => onJump(link.location)}
+      onClick={() => { onJump(link.location); }}
     >
       {link.text} ↗
     </button>

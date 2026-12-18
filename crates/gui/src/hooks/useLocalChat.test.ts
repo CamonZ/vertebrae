@@ -1,3 +1,4 @@
+import { phaseOf, optionalPhase } from "../chat/chatSession";
 import { flushNextQueuedMessage } from "./localChatTurnDelivery";
 import { act, renderHook } from "@testing-library/react";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
@@ -31,7 +32,7 @@ it("starts a session with the trimmed prompt and recovers from launch failure", 
     await result.current.startSession("  hello  ");
   });
   expect(create).toHaveBeenCalledWith(expect.objectContaining({ initial_prompt: "hello" }));
-  expect(result.current.session).toMatchObject({ lifecycle: "error", backendSessionId: null, activeTurn: null });
+  expect(result.current.session).toMatchObject({ phase: { kind: "error", backend: null, turn: null } });
 });
 it("sends selected settings and queues subsequent input until the turn ends", async () => {
   const send = vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue(ok);
@@ -54,7 +55,7 @@ it("does not resurrect a turn settled before its send reply", async () => {
   await act(async () => {
     await result.current.sendMessage("hello");
   });
-  expect(result.current.session).toMatchObject({ lifecycle: "idle", activeTurn: null, backendSessionId: "backend" });
+  expect(result.current.session).toMatchObject({ phase: { kind: "idle", turn: null, backend: "backend" } });
 });
 it("detaches a missing backend so the next prompt can resume", async () => {
   vi.spyOn(commands, "sendLocalChatMessage").mockResolvedValue({ status: "error", error: { SessionNotFound: "gone" } });
@@ -62,7 +63,7 @@ it("detaches a missing backend so the next prompt can resume", async () => {
   await act(async () => {
     await result.current.sendMessage("hello");
   });
-  expect(result.current.session).toMatchObject({ lifecycle: "error", activeTurn: null, backendSessionId: null });
+  expect(result.current.session).toMatchObject({ phase: { kind: "error", turn: null, backend: null } });
 });
 it("restores the same turn after an interrupt failure", async () => {
   store().beginActiveTurn(id);
@@ -73,7 +74,7 @@ it("restores the same turn after an interrupt failure", async () => {
     expect(await result.current.stopActiveTurn()).toBe(false);
   });
   expect(interrupt).toHaveBeenCalledWith("backend", "turn");
-  expect(result.current.session?.activeTurn?.phase).toBe("active");
+  expect(optionalPhase(result.current.session)?.turn?.phase).toBe("active");
 });
 it("leaves a replacement backend intact after a delayed close", async () => {
   vi.spyOn(commands, "closeLocalChatSession").mockImplementation(() => {
@@ -84,7 +85,7 @@ it("leaves a replacement backend intact after a delayed close", async () => {
   await act(async () => {
     await result.current.closeLocalChatSession();
   });
-  expect(result.current.session?.backendSessionId).toBe("replacement");
+  expect(optionalPhase(result.current.session)?.backend).toBe("replacement");
 });
 
 it("clears a failed Codex compaction backend without sending the slash command", async () => {
@@ -101,7 +102,7 @@ it("clears a failed Codex compaction backend without sending the slash command",
   });
   expect(compact).toHaveBeenCalledWith("live");
   expect(send).not.toHaveBeenCalled();
-  expect(result.current.session).toMatchObject({ backendSessionId: null, lifecycle: "error" });
+  expect(result.current.session).toMatchObject({ phase: { backend: null, kind: "error" } });
 });
 
 function current() {
@@ -145,7 +146,7 @@ it("publishes compaction state atomically and restores idle after success", asyn
   vi.spyOn(commands, "compactLocalChatSession").mockResolvedValue(ok);
   const states: unknown[] = [];
   const unsubscribe = useChatStore.subscribe(() => {
-    states.push([current().lifecycle, current().compactionActive]);
+    states.push([phaseOf(current()).kind, phaseOf(current()).compacting]);
   });
   try {
     await dispatchCodexChatCommand(id, "/compact");
@@ -165,7 +166,7 @@ it("does not clear replacement history after a delayed close", async () => {
     return Promise.resolve(ok);
   });
   await dispatchCodexChatCommand(id, "/clear");
-  expect(current().backendSessionId).toBe("replacement");
+  expect(phaseOf(current()).backend).toBe("replacement");
   expect(current().messages[0]).toMatchObject({ text: "keep" });
 });
 it("drops a pending open when project selection changes", async () => {

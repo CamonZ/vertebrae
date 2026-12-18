@@ -14,19 +14,11 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from "react";
-import {
-  CHAT_ATTENTION,
-  chatAttentionText,
-  type ChatAttentionState,
-} from "../../utils/chatAttention";
+import { CHAT_ATTENTION, chatAttentionText, type ChatAttentionState } from "../../utils/chatAttention";
 import { Tooltip, type TooltipPlacement } from "../atoms/Tooltip";
 import { OverflowMenu } from "../molecules/OverflowMenu";
 import { SvgIcon } from "./ChatHeader";
-import {
-  CHAT_HISTORY_SHORTCUT,
-  WORKSPACE_SHORTCUTS,
-  shortcutTooltip,
-} from "./chatShortcuts";
+import { CHAT_HISTORY_SHORTCUT, WORKSPACE_SHORTCUTS, shortcutTooltip } from "./chatShortcuts";
 import {
   chatNumberHint,
   chatTabId,
@@ -36,44 +28,24 @@ import {
   inlineTabs,
   type ChatTabModel,
 } from "./chatTabs";
-import {
-  useTabCapacity,
-  useTabDrag,
-  useTabKeyboardFocus,
-} from "./useChatTabStripInput";
+import { useTabCapacity, useTabDrag, useTabKeyboardFocus } from "./useChatTabStripInput";
 
-/** States the live region announces; running and idle stay quiet. */
-const ANNOUNCED: ReadonlySet<ChatAttentionState> = new Set([
-  "blocked",
-  "needs-you",
-  "error",
-  "your-turn",
-]);
+const ANNOUNCED: ReadonlySet<ChatAttentionState> = new Set(["blocked", "needs-you", "error", "your-turn"]);
 
 interface Announcement {
   text: string;
-  /** Distinct per announcement, so repeating the same text is re-read. */
   key: number;
 }
 
-/** Announces chats that start needing the user, once per transition. */
-function useAttentionAnnouncement(
-  tabs: readonly ChatTabModel[]
-): Announcement | null {
+function useAttentionAnnouncement(tabs: readonly ChatTabModel[]): Announcement | null {
   const previous = useRef<Map<string, ChatAttentionState> | null>(null);
   const [announcement, setAnnouncement] = useState<Announcement | null>(null);
   useEffect(() => {
     const seen = previous.current;
-    previous.current = new Map(
-      tabs.map((tab) => [tab.id, tab.attention.state])
-    );
-    // First render and newly opened chats are not transitions.
+    previous.current = new Map(tabs.map((tab) => [tab.id, tab.attention.state]));
     if (!seen) return;
     const changed = tabs.find(
-      (tab) =>
-        seen.has(tab.id) &&
-        seen.get(tab.id) !== tab.attention.state &&
-        ANNOUNCED.has(tab.attention.state)
+      (tab) => seen.has(tab.id) && seen.get(tab.id) !== tab.attention.state && ANNOUNCED.has(tab.attention.state),
     );
     if (!changed) return;
     const text = `${changed.title}: ${chatAttentionText(changed.attention)}`;
@@ -83,7 +55,6 @@ function useAttentionAnnouncement(
 }
 
 function TabDot({ tab }: { tab: ChatTabModel }) {
-  // The tab's accessible name carries the state; the dot is decoration.
   const { tone } = CHAT_ATTENTION[tab.attention.state];
   if (!tone) return <span className="hc-tab-dot-slot" aria-hidden="true" />;
   return (
@@ -98,18 +69,10 @@ function TabDot({ tab }: { tab: ChatTabModel }) {
 }
 
 function StripButton({
-  label,
-  tooltip,
-  onClick,
-  pressed,
-  testId,
-  className = "hc-ctrl",
-  placement = "bottom",
-  children,
+  label, tooltip, onClick, pressed, testId, className = "hc-ctrl", placement = "bottom", children,
 }: {
   label: string;
   tooltip: string;
-  /** The panel's right-edge controls open their tooltip to the left. */
   placement?: TooltipPlacement;
   onClick: () => void;
   pressed?: boolean;
@@ -119,91 +82,40 @@ function StripButton({
 }) {
   return (
     <Tooltip label={tooltip} placement={placement}>
-      <button
-        type="button"
-        className={className}
-        aria-label={label}
-        aria-pressed={pressed}
-        onClick={onClick}
-        data-testid={testId}
-      >
+      <button type="button" className={className} aria-label={label} aria-pressed={pressed} onClick={onClick} data-testid={testId}>
         {children}
       </button>
     </Tooltip>
   );
 }
 
-function PlusIcon() {
-  return (
-    <SvgIcon size="h-3.5 w-3.5">
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2}
-        d="M12 5v14m7-7H5"
-      />
-    </SvgIcon>
-  );
-}
+const ICON_PATHS = {
+  plus: { size: "h-3.5 w-3.5", d: "M12 5v14m7-7H5" },
+  close: { size: "h-3 w-3", d: "M6 18L18 6M6 6l12 12" },
+  history: { size: "h-3.5 w-3.5", d: "M4 6h16M4 12h16M4 18h10" },
+  collapse: { size: "h-3.5 w-3.5", d: "M9 9H4V4m0 5 5-5m6 5h5V4m0 5-5-5M9 15H4v5m0-5 5 5m6-5h5v5m0-5-5 5" },
+  expand: { size: "h-3.5 w-3.5", d: "M4 9V4h5M4 4l6 6m10-1V4h-5m5 0-6 6M4 15v5h5m-5 0 6-6m10 1v5h-5m5 0-6-6" },
+  chevron: { size: "h-3 w-3", d: "m6 9 6 6 6-6" },
+} as const;
 
-function CloseIcon() {
+function StripIcon({ name }: { name: keyof typeof ICON_PATHS }) {
+  const { size, d } = ICON_PATHS[name];
   return (
-    <SvgIcon size="h-3 w-3">
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2}
-        d="M6 18L18 6M6 6l12 12"
-      />
-    </SvgIcon>
-  );
-}
-
-function HistoryIcon() {
-  return (
-    <SvgIcon size="h-3.5 w-3.5">
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2}
-        d="M4 6h16M4 12h16M4 18h10"
-      />
-    </SvgIcon>
-  );
-}
-
-function ExpandIcon({ expanded }: { expanded: boolean }) {
-  return (
-    <SvgIcon size="h-3.5 w-3.5">
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2}
-        d={
-          expanded
-            ? "M9 9H4V4m0 5 5-5m6 5h5V4m0 5-5-5M9 15H4v5m0-5 5 5m6-5h5v5m0-5-5 5"
-            : "M4 9V4h5M4 4l6 6m10-1V4h-5m5 0-6 6M4 15v5h5m-5 0 6-6m10 1v5h-5m5 0-6-6"
-        }
-      />
+    <SvgIcon size={size}>
+      <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d={d} />
     </SvgIcon>
   );
 }
 
 export interface ChatTabStripProps {
-  /** Every open chat in strip order. */
   tabs: readonly ChatTabModel[];
   activeId: string | null;
-  /** Whether the workspace is expanded; compact shows a title switcher. */
   expanded: boolean;
-  /** Open chats needing the user, in jump order. */
   needingYou: readonly string[];
   historyVisible: boolean;
-  /** Selects a chat without moving focus (tab keys, clicks keep the tab). */
   onSelect: (id: string) => void;
-  /** Selects a chat and moves the keyboard into its composer. */
   onEnterChat: (id: string) => void;
   onClose: (id: string) => void;
-  /** Move `id` in front of `beforeId`, or to the end when null. */
   onMoveBefore: (id: string, beforeId: string | null) => void;
   onFreshChat: () => void;
   onToggleExpanded: () => void;
@@ -211,26 +123,11 @@ export interface ChatTabStripProps {
   onNextNeedingYou: () => void;
 }
 
-function ChevronDownIcon() {
-  return (
-    <SvgIcon size="h-3 w-3">
-      <path
-        strokeLinecap="round"
-        strokeLinejoin="round"
-        strokeWidth={2}
-        d="m6 9 6 6 6-6"
-      />
-    </SvgIcon>
-  );
-}
-
 interface ChatTabProps {
   tab: ChatTabModel;
   selected: boolean;
-  /** "⌘⌥N" hint for the tooltip, when the tab has a number. */
   hint: string | null;
   closable: boolean;
-  /** The only open chat: its title already heads the pane, so it is not a tab stop. */
   single: boolean;
   dropMarker: ReturnType<ReturnType<typeof useTabDrag>["dropMarker"]>;
   registerTab: (node: HTMLButtonElement | null) => void;
@@ -242,34 +139,13 @@ interface ChatTabProps {
   onClose: () => void;
 }
 
-/** One inline tab: the ARIA tab button plus its close button. */
 function ChatTab({
-  tab,
-  selected,
-  hint,
-  closable,
-  single,
-  dropMarker,
-  registerTab,
-  onPointerDown,
-  onClick,
-  onKeyDown,
-  onFocus,
-  onBlur,
-  onClose,
+  tab, selected, hint, closable, single, dropMarker, registerTab,
+  onPointerDown, onClick, onKeyDown, onFocus, onBlur, onClose,
 }: ChatTabProps) {
   return (
-    <div
-      className="hc-tab"
-      data-active={selected || undefined}
-      {...dropMarker}
-      data-testid="chat-tab-item"
-    >
-      <Tooltip
-        label={chatTabTooltip(tab, hint)}
-        placement="bottom"
-        className="hc-tab-tip"
-      >
+    <div className="hc-tab" data-active={selected || undefined} {...dropMarker} data-testid="chat-tab-item">
+      <Tooltip label={chatTabTooltip(tab, hint)} placement="bottom" className="hc-tab-tip">
         <button
           ref={registerTab}
           type="button"
@@ -294,11 +170,7 @@ function ChatTab({
         </button>
       </Tooltip>
       {closable && (
-        <Tooltip
-          label={shortcutTooltip("Close chat", WORKSPACE_SHORTCUTS.closeChat)}
-          placement="bottom"
-          className="inline-flex shrink-0"
-        >
+        <Tooltip label={shortcutTooltip("Close chat", WORKSPACE_SHORTCUTS.closeChat)} placement="bottom" className="inline-flex shrink-0">
           <button
             type="button"
             tabIndex={-1}
@@ -307,7 +179,7 @@ function ChatTab({
             data-testid="chat-tab-close"
             onClick={onClose}
           >
-            <CloseIcon />
+            <StripIcon name="close" />
           </button>
         </Tooltip>
       )}
@@ -315,11 +187,8 @@ function ChatTab({
   );
 }
 
-/** The "+N" menu of tabs that do not fit, with a dot when any needs you. */
 function OverflowTabs({
-  overflow,
-  needingYouIds,
-  onEnterChat,
+  overflow, needingYouIds, onEnterChat,
 }: {
   overflow: readonly ChatTabModel[];
   needingYouIds: ReadonlySet<string>;
@@ -330,22 +199,13 @@ function OverflowTabs({
   const chats = overflow.length === 1 ? "chat" : "chats";
   return (
     <OverflowMenu
-      label={`${overflow.length} more open ${chats}${
-        needYou > 0 ? `, ${needYou} need you` : ""
-      }`}
+      label={`${String(overflow.length)} more open ${chats}${needYou > 0 ? `, ${String(needYou)} need you` : ""}`}
       triggerTitle="More open chats"
       triggerClassName="hc-tabs-overflow"
       testId="chat-tabs-overflow"
       trigger={
         <>
-          {needYou > 0 && (
-            <span
-              className="chat-attention-dot"
-              data-tone="accent"
-              data-testid="chat-tabs-overflow-dot"
-              aria-hidden
-            />
-          )}
+          {needYou > 0 && <span className="chat-attention-dot" data-tone="accent" data-testid="chat-tabs-overflow-dot" aria-hidden />}
           +{overflow.length}
         </>
       }
@@ -354,43 +214,33 @@ function OverflowTabs({
         label: tab.title,
         ariaLabel: chatTabLabel(tab),
         icon: <TabDot tab={tab} />,
-        onSelect: () => onEnterChat(tab.id),
+        onSelect: () => { onEnterChat(tab.id); },
         testId: "chat-tabs-overflow-item",
       }))}
     />
   );
 }
 
-/** The compact panel's title switcher in place of tabs. */
 function CompactSwitcher({
-  tabs,
-  activeId,
-  onEnterChat,
+  tabs, activeId, onEnterChat,
 }: {
   tabs: readonly ChatTabModel[];
   activeId: string | null;
   onEnterChat: (id: string) => void;
 }) {
-  const active = tabs.find((tab) => tab.id === activeId) ?? tabs[0];
-  if (!active || tabs.length <= 1) {
-    return <span className="hc-tabs-spacer" />;
-  }
+  const active = tabs.find((tab) => tab.id === activeId) ?? tabs.at(0);
+  if (!active || tabs.length <= 1) return <span className="hc-tabs-spacer" />;
   return (
     <OverflowMenu
       label={`Switch chat: ${chatTabLabel(active)}`}
-      triggerTitle={shortcutTooltip(
-        "Switch chat",
-        WORKSPACE_SHORTCUTS.nextChat
-      )}
+      triggerTitle={shortcutTooltip("Switch chat", WORKSPACE_SHORTCUTS.nextChat)}
       triggerClassName="hc-tabs-switcher"
       testId="chat-tabs-switcher"
       trigger={
         <>
           <TabDot tab={active} />
-          {/* The pane header right below already shows (and renames) this
-              title; the trigger keeps the dot, count and its accessible name. */}
           <span className="hc-tabs-count">{tabs.length}</span>
-          <ChevronDownIcon />
+          <StripIcon name="chevron" />
         </>
       }
       items={tabs.map((tab) => ({
@@ -399,44 +249,27 @@ function CompactSwitcher({
         ariaLabel: chatTabLabel(tab),
         checked: tab.id === active.id,
         icon: <TabDot tab={tab} />,
-        onSelect: () => onEnterChat(tab.id),
+        onSelect: () => { onEnterChat(tab.id); },
         testId: "chat-tabs-switcher-item",
       }))}
     />
   );
 }
 
-/** Right-edge controls shared by both layouts, plus the live region. */
 function StripControls({
-  announcement,
-  expanded,
-  needingYou,
-  historyVisible,
-  onToggleExpanded,
-  onToggleHistory,
-  onNextNeedingYou,
+  announcement, expanded, needingYou, historyVisible, onToggleExpanded, onToggleHistory, onNextNeedingYou,
 }: { announcement: Announcement | null } & Pick<
   ChatTabStripProps,
-  | "expanded"
-  | "needingYou"
-  | "historyVisible"
-  | "onToggleExpanded"
-  | "onToggleHistory"
-  | "onNextNeedingYou"
+  "expanded" | "needingYou" | "historyVisible" | "onToggleExpanded" | "onToggleHistory" | "onNextNeedingYou"
 >) {
-  const expandLabel = expanded
-    ? "Collapse chat workspace"
-    : "Expand chat workspace";
+  const expandLabel = expanded ? "Collapse chat workspace" : "Expand chat workspace";
   const count = needingYou.length;
   return (
     <>
       {count > 0 && (
         <StripButton
-          label={`${count} ${count === 1 ? "chat needs" : "chats need"} you; go to the next`}
-          tooltip={shortcutTooltip(
-            "Next chat needing you",
-            WORKSPACE_SHORTCUTS.nextNeedingYou
-          )}
+          label={`${String(count)} ${count === 1 ? "chat needs" : "chats need"} you; go to the next`}
+          tooltip={shortcutTooltip("Next chat needing you", WORKSPACE_SHORTCUTS.nextNeedingYou)}
           onClick={onNextNeedingYou}
           className="hc-tabs-counter"
           testId="chat-tabs-need-you"
@@ -445,8 +278,6 @@ function StripControls({
           {count} need you
         </StripButton>
       )}
-      {/* The compact panel has one chrome row: its history and expand
-          controls live in the pane header's overflow menu instead. */}
       {expanded && (
         <>
           <StripButton
@@ -457,50 +288,34 @@ function StripControls({
             testId="chat-tabs-history"
             placement="left"
           >
-            <HistoryIcon />
+            <StripIcon name="history" />
           </StripButton>
           <StripButton
             label={expandLabel}
-            tooltip={shortcutTooltip(
-              expandLabel,
-              WORKSPACE_SHORTCUTS.toggleExpanded
-            )}
+            tooltip={shortcutTooltip(expandLabel, WORKSPACE_SHORTCUTS.toggleExpanded)}
             onClick={onToggleExpanded}
             testId="chat-tabs-expand"
             placement="left"
           >
-            <ExpandIcon expanded={expanded} />
+            <StripIcon name="collapse" />
           </StripButton>
         </>
       )}
       <span className="sr-only" aria-live="polite" data-testid="chat-tabs-live">
-        {announcement && (
-          <span key={announcement.key}>{announcement.text}</span>
-        )}
+        {announcement && <span key={announcement.key}>{announcement.text}</span>}
       </span>
     </>
   );
 }
 
 export function ChatTabStrip(props: ChatTabStripProps) {
-  // Lives here, not in StripControls, so switching layouts keeps the history.
   const announcement = useAttentionAnnouncement(props.tabs);
   const controls = <StripControls announcement={announcement} {...props} />;
   if (!props.expanded) {
-    // Nothing to switch or answer: the row collapses to zero height.
     const idle = props.tabs.length <= 1 && props.needingYou.length === 0;
     return (
-      <div
-        className="hc-tabs"
-        data-compact=""
-        data-empty={idle ? "" : undefined}
-        data-testid="chat-tab-strip"
-      >
-        <CompactSwitcher
-          tabs={props.tabs}
-          activeId={props.activeId}
-          onEnterChat={props.onEnterChat}
-        />
+      <div className="hc-tabs" data-compact="" data-empty={idle ? "" : undefined} data-testid="chat-tab-strip">
+        <CompactSwitcher tabs={props.tabs} activeId={props.activeId} onEnterChat={props.onEnterChat} />
         <span className="hc-tabs-fill" />
         {controls}
       </div>
@@ -514,16 +329,8 @@ export function ChatTabStrip(props: ChatTabStripProps) {
   );
 }
 
-/** The expanded strip's tablist, "+N" menu and new-chat button. */
 function ExpandedTabs({
-  tabs,
-  activeId,
-  needingYou,
-  onSelect,
-  onEnterChat,
-  onClose,
-  onMoveBefore,
-  onFreshChat,
+  tabs, activeId, needingYou, onSelect, onEnterChat, onClose, onMoveBefore, onFreshChat,
 }: ChatTabStripProps) {
   const { tabAreaRef, capacity } = useTabCapacity(tabs.length);
   const shown = inlineTabs(tabs, activeId, capacity);
@@ -531,20 +338,8 @@ function ExpandedTabs({
   const overflow = tabs.filter((tab) => !shownIds.has(tab.id));
 
   const tablistRef = useRef<HTMLDivElement>(null);
-  const focus = useTabKeyboardFocus({
-    tabs,
-    tablistRef,
-    onSelect,
-    onEnterChat,
-    onClose,
-  });
-  const drag = useTabDrag({
-    shown,
-    overflow,
-    tabCount: tabs.length,
-    tabRefs: focus.tabRefs,
-    onMoveBefore,
-  });
+  const focus = useTabKeyboardFocus({ tabs, tablistRef, onSelect, onEnterChat, onClose });
+  const drag = useTabDrag({ shown, overflow, tabCount: tabs.length, tabRefs: focus.tabRefs, onMoveBefore });
 
   return (
     <div className="hc-tabs-main" ref={tabAreaRef}>
@@ -567,27 +362,23 @@ function ExpandedTabs({
             single={tabs.length === 1}
             dropMarker={drag.dropMarker(tab.id)}
             registerTab={focus.registerTab(tab.id)}
-            onPointerDown={(event) => drag.onTabPointerDown(event, tab.id)}
-            onClick={() => focus.enterChat(tab.id)}
-            onKeyDown={(event) => focus.onTabKeyDown(event, tab.id)}
-            onFocus={() => focus.onTabFocus(tab.id)}
+            onPointerDown={(event) => { drag.onTabPointerDown(event, tab.id); }}
+            onClick={() => { focus.enterChat(tab.id); }}
+            onKeyDown={(event) => { focus.onTabKeyDown(event, tab.id); }}
+            onFocus={() => { focus.onTabFocus(tab.id); }}
             onBlur={focus.onTabBlur}
-            onClose={() => onClose(tab.id)}
+            onClose={() => { onClose(tab.id); }}
           />
         ))}
       </div>
-      <OverflowTabs
-        overflow={overflow}
-        needingYouIds={new Set(needingYou)}
-        onEnterChat={onEnterChat}
-      />
+      <OverflowTabs overflow={overflow} needingYouIds={new Set(needingYou)} onEnterChat={onEnterChat} />
       <StripButton
         label="New chat"
         tooltip={shortcutTooltip("New chat", WORKSPACE_SHORTCUTS.freshChat)}
         onClick={onFreshChat}
         testId="chat-tabs-new"
       >
-        <PlusIcon />
+        <StripIcon name="plus" />
       </StripButton>
     </div>
   );

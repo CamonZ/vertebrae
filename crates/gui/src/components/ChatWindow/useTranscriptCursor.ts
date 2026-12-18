@@ -175,14 +175,14 @@ export function useTranscriptCursor({
       overlay.dataset.state = stateRef.current;
       overlay.style.setProperty(
         "--caret-x",
-        `${box.left - origin.left + viewport.scrollLeft}px`
+        `${String(box.left - origin.left + viewport.scrollLeft)}px`
       );
       overlay.style.setProperty(
         "--caret-y",
-        `${box.top - origin.top + viewport.scrollTop}px`
+        `${String(box.top - origin.top + viewport.scrollTop)}px`
       );
-      overlay.style.setProperty("--caret-width", `${box.right - box.left}px`);
-      overlay.style.setProperty("--caret-height", `${box.bottom - box.top}px`);
+      overlay.style.setProperty("--caret-width", `${String(box.right - box.left)}px`);
+      overlay.style.setProperty("--caret-height", `${String(box.bottom - box.top)}px`);
       // A moved caret shows solid, then blinks.
       overlay
         .getAnimations?.({ subtree: true })
@@ -405,7 +405,7 @@ export function useTranscriptCursor({
     let frame = 0;
     const redraw = () => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => draw());
+      frame = requestAnimationFrame(() => { draw(); });
     };
     redraw();
     const observer =

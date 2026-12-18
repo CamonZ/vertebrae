@@ -1,3 +1,4 @@
+import { required } from "../../../test/required";
 import { describe, expect, it } from "vitest";
 import { preparePatches } from "../../thread/toolChange/preparePatches";
 import { fileRows } from "../../thread/toolChange/diffGaps";
@@ -10,7 +11,7 @@ const parse = (patch: string) =>
   preparePatches({ kind: "patch", patches: [patch], review: true })[0];
 
 /** 30 lines; `fn hints() {` opens on new line 12 (old 10). */
-const before = Array.from({ length: 28 }, (_, i) => `line ${i + 1}`);
+const before = Array.from({ length: 28 }, (_, i) => `line ${String(i + 1)}`);
 before[9] = "fn hints() {";
 before[19] = "  old();";
 const after = ["added a", "added b", ...before];
@@ -35,25 +36,25 @@ const patch = [
 describe("withFunctionHeads", () => {
   it("adds the head as a context hunk between two collapsed gaps", () => {
     const parsed = parse(patch);
-    const headed = withFunctionHeads(patch, parsed.reviewFiles[0], after, [12]);
+    const headed = withFunctionHeads(patch, required(required(parsed).reviewFiles[0]), after, [12]);
     expect(headed).toContain("@@ -10,1 +12,1 @@\n fn hints() {\n@@ -19,3");
 
-    const result = parse(headed!);
-    const file = result.reviewFiles[0];
-    expect(file.hunks).toHaveLength(3);
-    expect(contentsMatchPatch(file, before, after)).toBe(true);
+    const result = parse(required(headed));
+    const file = required(result).reviewFiles[0];
+    expect(required(file).hunks).toHaveLength(3);
+    expect(contentsMatchPatch(required(file), before, after)).toBe(true);
 
     const contents = {
       oldFile: { name: "a.rs", contents: before.join("\n") },
       newFile: { name: "a.rs", contents: after.join("\n") },
     };
-    const hydrated = hydrateChange(result.files![0], contents);
+    const hydrated = hydrateChange(required(required(required(result).files)[0]), contents);
     expect(hydrated?.diff.hunks).toHaveLength(3);
-    const rows = fileRows(file, {
+    const rows = fileRows(required(file), {
       revealed: new Map(),
-      lines: hydrated!.newLines,
-      above: hydrated!.above,
-    }).map((row) => (row.kind === "gap" ? `gap ${row.hidden}` : row.row.text));
+      lines: required(hydrated).newLines,
+      above: required(hydrated).above,
+    }).map((row) => (row.kind === "gap" ? `gap ${String(row.hidden)}` : row.row.text));
     expect(rows.slice(3, 7)).toEqual([
       "gap 8",
       "fn hints() {",
@@ -65,19 +66,19 @@ describe("withFunctionHeads", () => {
   it("joins a head right above the hunk to it", () => {
     const parsed = parse(patch);
     const lines = [...after];
-    const headed = withFunctionHeads(patch, parsed.reviewFiles[0], lines, [20]);
+    const headed = withFunctionHeads(patch, required(required(parsed).reviewFiles[0]), lines, [20]);
     expect(headed).toContain(
       "@@ -18,4 +20,4 @@ fn hints() {\n line 18\n line 19"
     );
-    const file = parse(headed!).reviewFiles[0];
-    expect(file.hunks).toHaveLength(2);
-    expect(contentsMatchPatch(file, before, lines)).toBe(true);
+    const file = required(parse(required(headed))).reviewFiles[0];
+    expect(required(file).hunks).toHaveLength(2);
+    expect(contentsMatchPatch(required(file), before, lines)).toBe(true);
   });
 
   it("adds nothing for a head the diff already shows or that is below", () => {
-    const file = parse(patch).reviewFiles[0];
-    expect(withFunctionHeads(patch, file, after, [21, 22, 25])).toBeNull();
-    expect(withFunctionHeads(patch, file, after, [])).toBeNull();
+    const file = required(parse(patch)).reviewFiles[0];
+    expect(withFunctionHeads(patch, required(file), after, [21, 22, 25])).toBeNull();
+    expect(withFunctionHeads(patch, required(file), after, [])).toBeNull();
   });
 });
 

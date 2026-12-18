@@ -1,3 +1,4 @@
+import { phaseOf } from "../chat/chatSession";
 import { commands, type JsonValue } from "../bindings";
 import type { ChatMessage, ChatSession } from "../stores/chatStore";
 
@@ -84,7 +85,7 @@ export function recoverAcpHistory(
     !session.providerId ||
     !session.providerResumeId ||
     !workingDir ||
-    session.backendSessionId ||
+    phaseOf(session).backend ||
     session.messages.length ||
     !session.messageCount ||
     recoveries.has(session.id)

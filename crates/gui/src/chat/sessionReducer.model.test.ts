@@ -1,3 +1,4 @@
+import { phaseOf } from "./chatSession";
 import { initialProviderReplayState } from "./replay";
 import { expect, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
@@ -38,7 +39,7 @@ test("only the current root can settle, and stopping survives acknowledgments", 
       const event = { domain: "turn", ...turn } as const;
       session = reduceSession(Object.freeze(session), event);
       model.apply(event);
-      expect(session.activeTurn ?? null).toEqual(model.snapshot());
+      expect(phaseOf(session).turn ?? null).toEqual(model.snapshot());
     }
   });
 });
@@ -149,20 +150,31 @@ test("bulk expiry preserves answered cards and unrelated requests", () => {
   });
 });
 
+test("streaming binds only when the runtime owns a turn and releases it on detach", () => {
+  const phase = { lifecycle: "streaming", lifecycleError: null } as const;
+  const announced = reduceSession(empty, { domain: "activity", kind: "phase", phase });
+  const bound = reduceSession(announced, { domain: "runtime", kind: "backend", id: "live" });
+  expect(bound.phase).toMatchObject({ kind: "unbound", activity: "streaming", backend: "live", turn: null });
+  const active = reduceSession(bound, { domain: "session", kind: "turnStarted", turnId: "root" });
+  expect(active.phase).toMatchObject({ kind: "streaming", backend: "live", turn: { turnId: "root" } });
+  const detached = reduceSession(active, { domain: "runtime", kind: "backend", id: null });
+  expect(detached.phase).toMatchObject({ kind: "unbound", backend: null, turn: null });
+});
+
 test("late streaming notifications cannot restart a failed or closed session", () => {
   const stream = { domain: "activity", kind: "stream" } as const;
   const phase = (lifecycle: "sending" | "closed") =>
     ({ domain: "activity", kind: "phase", phase: { lifecycle, lifecycleError: null } }) as const;
   const active = reduceSession(reduceSession(empty, phase("sending")), stream);
-  expect(active.lifecycle).toBe("streaming");
+  expect(active.phase).toMatchObject({ kind: "unbound", activity: "streaming" });
   const compacting = reduceSession(active, { domain: "activity", kind: "compaction", active: true });
   const error = { lifecycle: "error", lifecycleError: "offline" } as const;
   const failed = reduceSession(compacting, { domain: "activity", kind: "phase", phase: error });
-  expect(failed).toMatchObject({ ...error, compactionActive: false, activityStatus: "idle" });
+  expect(failed).toMatchObject({ phase: { kind: "error", error: "offline", compacting: false }, activityStatus: "idle" });
   expect(reduceSession(failed, stream)).toBe(failed);
   const closed = reduceSession(failed, phase("closed"));
   expect(reduceSession(closed, stream)).toBe(closed);
-  expect(closed.lifecycleError).toBeNull();
+  expect(closed.phase).not.toHaveProperty("error");
 });
 
 test("the queue follows FIFO order and invalidates outstanding acknowledgments on discard", () => {
@@ -228,12 +240,7 @@ test.each([true, false])("a main reply preserves a child with partial=%s and its
   ];
 
   const next = events.reduce(reduceSession, empty);
-  expect(next).toMatchObject({
-    lifecycle: "streaming",
-    streamingAssistant: null,
-    activeTurn: { turnId: "root", phase: "active" },
-    messages: [{ text: "launched" }, { toolId: "agent" }, child, { text: "answer", isPartial: false }]
-  });
+  expect(next).toMatchObject({ phase: { kind: "unbound", activity: "streaming", turn: { turnId: "root", phase: "active" } }, streamingAssistant: null, messages: [{ text: "launched" }, { toolId: "agent" }, child, { text: "answer", isPartial: false }] });
   expect(next.messages.at(-1)).not.toHaveProperty("parentToolUseId");
 });
 
@@ -263,7 +270,7 @@ test("approval and replay independently preserve a live draft", () => {
   expect(answered.streamingAssistant).toBe(live.streamingAssistant);
   const ready = { ...replay, kind:"missing" as const,error:null };
   const done = reduceSession(answered, { domain: "history", kind: "paging", replay: ready });
-  expect(done).toMatchObject({ lifecycle: "streaming", providerReplay: { kind:"missing" }, streamingAssistant });
+  expect(done).toMatchObject({ phase: { kind: "unbound", activity: "streaming" }, providerReplay: { kind:"missing" }, streamingAssistant });
 });
 
 test("send ownership rejects overlapping sends and stale replies, then releases an unbound gate turn on idle", () => {
@@ -280,7 +287,7 @@ test("send ownership rejects overlapping sends and stale replies, then releases 
   const initial = { ...empty, backendSessionId: "live" };
   const sent = reduceSession(initial, event);
   expect(sent.phase).toMatchObject({ kind: "sending", turn: { localId: "one" }, backend: "live" });
-  expect(sent).toMatchObject({ lifecycle: "sending", activeTurn: sent.phase?.turn, messages: [{ kind: "user", text: "hello" }] });
+  expect(sent.messages).toMatchObject([{ kind: "user", text: "hello" }]);
   expect(reduceSession(sent, { ...event, localId: "two" })).toBe(sent);
   const accepted = { domain: "session", kind: "sendAccepted", backend: "live", localId: "one", streaming: true } as const;
   expect(reduceSession(sent, { ...accepted, localId: "old" })).toBe(sent);

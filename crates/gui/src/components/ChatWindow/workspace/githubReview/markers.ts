@@ -50,7 +50,7 @@ function fill(button: HTMLButtonElement, marker: ThreadMarker, open: boolean) {
   const names = authorsOf(marker.threads);
   button.setAttribute("aria-label", label);
   button.setAttribute("aria-expanded", String(open));
-  button.title = `${names.join(", ")} · line ${marker.line}${explanation ? ` · ${explanation}` : ""} (o or ↵ to open)`;
+  button.title = `${names.join(", ")} · line ${String(marker.line)}${explanation ? ` · ${explanation}` : ""} (o or ↵ to open)`;
   button.toggleAttribute("data-resolved", unresolved === 0);
   const parts: HTMLElement[] = names.slice(0, 2).map((login) => {
     const avatar = button.ownerDocument.createElement("span");
@@ -135,9 +135,9 @@ export function syncGithubMarkers(
       button.setAttribute(GITHUB_MARKER_ATTRIBUTE, "");
       // Keep Pierre's line selection and the diff's cursor clicks out.
       button.addEventListener("pointerdown", (event) =>
-        event.stopPropagation()
+        { event.stopPropagation(); }
       );
-      button.addEventListener("mousedown", (event) => event.stopPropagation());
+      button.addEventListener("mousedown", (event) => { event.stopPropagation(); });
       rail.append(button);
     }
     buttons.add(button);

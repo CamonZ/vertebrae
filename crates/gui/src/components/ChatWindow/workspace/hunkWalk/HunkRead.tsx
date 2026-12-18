@@ -114,8 +114,8 @@ export function HunkRead({
             end: fn.end_line,
           }}
           file={file}
-          label={`Function signals, lines ${fn.line}–${fn.end_line}`}
-          tag={`Function L${fn.line}–${fn.end_line}`}
+          label={`Function signals, lines ${String(fn.line)}–${String(fn.end_line)}`}
+          tag={`Function L${String(fn.line)}–${String(fn.end_line)}`}
           moderateVisible={0}
         />
       ))}

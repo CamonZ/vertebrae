@@ -164,9 +164,9 @@ export function useReviewController(
       model,
       openThreads,
       focusThreadId,
-      focused: () => setFocusThreadId(null),
+      focused: () => { setFocusThreadId(null); },
       focusMarker,
-      markerFocused: () => setFocusMarker(null),
+      markerFocused: () => { setFocusMarker(null); },
       toggleMarker: (marker) => {
         const ids = marker.threads.map(({ thread }) => thread.id);
         if (ids.some((id) => openThreads.has(id))) close(ids);

@@ -1,3 +1,4 @@
+import { optionalPhase, phaseOf } from "../chat/chatSession";
 import { useUIStore } from "../stores/uiStore";
 /**
  * Model-based test of asking the backend for standbys (`standBy`,
@@ -202,7 +203,7 @@ const machine: hegel.stateful.StateMachine<Machine> = {
     /** The draft changes, or a launch setting under it does. */
     async write(tc, m) {
       const id = tc.draw(chatGen);
-      if (chat(id)?.backendSessionId) return;
+      if (optionalPhase(chat(id))?.backend) return;
       patch(id, { selectedModelId: tc.draw(gs.sampledFrom(MODELS)) });
       m.startsAhead = tc.draw(gs.integers({ maxValue: 4 })) > 0;
       m.drafted.add(id);
@@ -215,7 +216,7 @@ const machine: hegel.stateful.StateMachine<Machine> = {
     async send(tc, m) {
       const id = tc.draw(chatGen);
       const session = chat(id);
-      if (!session || session.backendSessionId) return;
+      if (!session || phaseOf(session).backend) return;
       const settled = answered(m, id);
       const standby = m.standing.get(id);
       later();
@@ -249,7 +250,7 @@ const machine: hegel.stateful.StateMachine<Machine> = {
     /** A started session ends; its chat can be written in again. */
     async end(tc, m) {
       const id = tc.draw(chatGen);
-      const backendSessionId = chat(id)?.backendSessionId;
+      const backendSessionId = optionalPhase(chat(id))?.backend;
       if (!backendSessionId || !m.live.has(backendSessionId)) return;
       m.live.delete(backendSessionId);
       patch(id, { backendSessionId: undefined });

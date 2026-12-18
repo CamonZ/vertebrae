@@ -22,7 +22,7 @@ type LoadState =
   | { key: string; error: string };
 
 const lineSuffix = ({ line, endLine }: SourceLocation) =>
-  line ? `:${line}${endLine && endLine !== line ? `–${endLine}` : ""}` : "";
+  line ? `:${String(line)}${endLine && endLine !== line ? `–${String(endLine)}` : ""}` : "";
 
 /**
  * Read-only Pierre view of flow code evidence that the Changes workspace
@@ -71,7 +71,7 @@ export function SourceEvidence({
     body = (
       <p role="alert">
         {loaded.error}{" "}
-        <button type="button" onClick={() => setReload((value) => value + 1)}>
+        <button type="button" onClick={() => { setReload((value) => value + 1); }}>
           Retry
         </button>
       </p>
@@ -81,7 +81,7 @@ export function SourceEvidence({
       <p role="status" className="changes-file-fallback">
         {source?.kind === "unavailable" ? source.message : null}
         {source?.kind === "unavailable" && source.retryable && (
-          <button type="button" onClick={() => setReload((value) => value + 1)}>
+          <button type="button" onClick={() => { setReload((value) => value + 1); }}>
             Retry
           </button>
         )}

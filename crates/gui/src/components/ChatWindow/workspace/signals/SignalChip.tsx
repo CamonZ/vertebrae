@@ -69,7 +69,7 @@ function usePopover(width: number, hover: boolean, layoutKey?: unknown) {
     if (refocus) trigger.current?.focus();
   };
 
-  useEffect(() => () => clearTimeout(timer.current), []);
+  useEffect(() => () => { clearTimeout(timer.current); }, []);
 
   useEffect(() => {
     if (!open) return;
@@ -87,7 +87,7 @@ function usePopover(width: number, hover: boolean, layoutKey?: unknown) {
     const scrolled = (event: Event) => {
       if (!panel.current?.contains(event.target as Node)) setOpen(null);
     };
-    const dismiss = () => setOpen(null);
+    const dismiss = () => { setOpen(null); };
     document.addEventListener("mousedown", outside);
     window.addEventListener("scroll", scrolled, true);
     window.addEventListener("resize", dismiss);
@@ -152,14 +152,14 @@ function usePopover(width: number, hover: boolean, layoutKey?: unknown) {
       "aria-controls": open ? id : undefined,
       onClick: () => {
         clearTimeout(timer.current);
-        if (open === "pinned") return close(false);
+        if (open === "pinned") { close(false); return; }
         setAnchor(trigger.current?.getBoundingClientRect() ?? null);
         setOpen("pinned");
       },
       ...(hover
         ? {
-            onMouseEnter: () => schedule("hover", HOVER_OPEN_MS),
-            onMouseLeave: () => schedule(null, HOVER_CLOSE_MS),
+            onMouseEnter: () => { schedule("hover", HOVER_OPEN_MS); },
+            onMouseLeave: () => { schedule(null, HOVER_CLOSE_MS); },
           }
         : {}),
       onKeyDown,
@@ -174,7 +174,7 @@ function usePopover(width: number, hover: boolean, layoutKey?: unknown) {
             tabIndex: -1,
             className: "signal-hint",
             style,
-            onMouseEnter: () => clearTimeout(timer.current),
+            onMouseEnter: () => { clearTimeout(timer.current); },
             onMouseLeave: () => {
               if (open === "hover") schedule(null, HOVER_CLOSE_MS);
             },
@@ -276,7 +276,7 @@ export function SignalChip({ signal, onDigDeeper }: SignalChipProps) {
               entry={entry}
               signal={signal}
               onDigDeeper={onDigDeeper}
-              onDone={() => popover.close(false)}
+              onDone={() => { popover.close(false); }}
             />
           </div>,
           document.body
@@ -308,7 +308,7 @@ function SignalOverflow({
   const popover = usePopover(LIST_WIDTH, false, explained);
   const counts = BANDS.flatMap((band) => {
     const count = hidden.filter(({ signal }) => signal.band === band).length;
-    return count ? [`${count} ${band}`] : [];
+    return count ? [`${String(count)} ${band}`] : [];
   }).join(" · ");
   const more = hidden.length < fired.length;
   return (
@@ -349,7 +349,7 @@ function SignalOverflow({
                             className="signal-list-item"
                             data-band={band}
                             aria-expanded={open}
-                            onClick={() => setExplained(open ? null : key)}
+                            onClick={() => { setExplained(open ? null : key); }}
                           >
                             <span
                               className="signal-chip-mark"
@@ -363,7 +363,7 @@ function SignalOverflow({
                                 entry={entry}
                                 signal={signal}
                                 onDigDeeper={onDigDeeper}
-                                onDone={() => popover.close(false)}
+                                onDone={() => { popover.close(false); }}
                               />
                             </div>
                           )}

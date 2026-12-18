@@ -85,9 +85,9 @@ export function ChatHeaderPrChip({
   const threadsText =
     openThreads === null
       ? ""
-      : ` · ${openThreads} open ${openThreads === 1 ? "thread" : "threads"}`;
+      : ` · ${String(openThreads)} open ${openThreads === 1 ? "thread" : "threads"}`;
   const summary = [
-    `PR #${pr.number}`,
+    `PR #${String(pr.number)}`,
     pr.state && PR_STATE_LABEL[pr.state],
     pr.title,
   ]

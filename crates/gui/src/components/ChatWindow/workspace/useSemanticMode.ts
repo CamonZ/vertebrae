@@ -5,10 +5,10 @@ import type { ChangeFiles, SemanticFile } from "./useChangeFiles";
 export interface SemanticMode {
   on: boolean;
   /** The file's semantic view or line-diff reason; null while loading or off. */
-  fileFor(path: string): SemanticFile | null;
-  viewFor(path: string): SemanticHunks | undefined;
+  fileFor: (path: string) => SemanticFile | null;
+  viewFor: (path: string) => SemanticHunks | undefined;
   /** `off`, `pending` until the file's result (and its labels) arrive, or `ready`. */
-  status(path: string): "off" | "pending" | "ready";
+  status: (path: string) => "off" | "pending" | "ready";
 }
 
 /** Semantic mode's view of the loaded files in Changes. */

@@ -85,7 +85,7 @@ export function handleChangesKeyDown(
     !event.ctrlKey &&
     !event.altKey
   ) {
-    handled(() => actions.findFile(origin));
+    handled(() => { actions.findFile(origin); });
     return;
   }
   if (typing) return;
@@ -96,7 +96,7 @@ export function handleChangesKeyDown(
   const { walk } = actions;
   if (walk && vertical && event.altKey && !event.metaKey && !event.ctrlKey) {
     handled(() =>
-      event.shiftKey ? walk.moveGroup(direction) : walk.move(direction)
+      { if (event.shiftKey) walk.moveGroup(direction); else walk.move(direction); }
     );
     return;
   }
@@ -135,7 +135,7 @@ export function handleChangesKeyDown(
   const step = CHANGES_THREAD_STEP_CODES[event.code];
   if (step && actions.stepThread) {
     const { stepThread } = actions;
-    handled(() => stepThread(origin, step));
+    handled(() => { stepThread(origin, step); });
     return;
   }
   if (event.key === CHANGES_REVIEW_KEY && actions.toggleReview) {

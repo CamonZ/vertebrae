@@ -1,10 +1,11 @@
+import { optionalPhase } from "../chat/chatSession";
 import { useCallback, useEffect, useState } from "react";
 import {
   commands,
   type AssociationResult,
   type AssociationEntity,
 } from "../bindings";
-import { useChatStore, type ChatMessage } from "../stores/chatStore";
+import { getLocalChatLifecycle, useChatStore, type ChatMessage } from "../stores/chatStore";
 import { getProjectScopeGeneration } from "../stores/projectSelection";
 import { cachedAssociationCandidates } from "../utils/chatAssociation/candidates";
 
@@ -218,9 +219,9 @@ export function useChatAssociationDriver(sessionId: string) {
     (s) => s.sessions[sessionId]?.providerReplay?.kind
   );
   const backendSessionId = useChatStore(
-    (s) => s.sessions[sessionId]?.backendSessionId ?? null
+    (s) => optionalPhase(s.sessions[sessionId])?.backend ?? null
   );
-  const lifecycle = useChatStore((s) => s.sessions[sessionId]?.lifecycle);
+  const lifecycle = useChatStore((s) => getLocalChatLifecycle(s.sessions[sessionId]));
   const record = readRecord(stored);
   const [tick, setTick] = useState(0);
 
@@ -497,7 +498,7 @@ export function useChatAssociationDriver(sessionId: string) {
     const generation = getProjectScopeGeneration();
     const isStale = () =>
       generation !== getProjectScopeGeneration() ||
-      useChatStore.getState().sessions[sessionId]?.backendSessionId !==
+      optionalPhase(useChatStore.getState().sessions[sessionId])?.backend !==
         backendSessionId;
     void commands
       .setLocalChatRecordingWorktree(

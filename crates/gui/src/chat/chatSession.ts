@@ -158,9 +158,7 @@ export interface StreamingAssistantMessage {
   turnId?: string;
 }
 
-type RuntimeOwnership = {
-  backend: string | null;
-  turn: ActiveChatTurn | null;
+type PhaseMetadata = {
   compacting: boolean;
   summary: ChatCompactionSummary | null;
   routed?: { id: string; settled: boolean } | undefined;
@@ -168,15 +166,38 @@ type RuntimeOwnership = {
   delivery?: object | undefined;
   command?: string | undefined;
 };
-export type SessionPhase = RuntimeOwnership &
-  (
-    | { kind: "idle" | "starting" | "resuming" | "sending" | "streaming" | "closing" | "compacting" }
-    | { kind: "closed"; backend: null; turn: null; compacting: false; summary: null }
-    | { kind: "error"; error: string }
-    | { kind: "replaying"; generation: number }
-  );
+type Ownership = { backend: string | null; turn: ActiveChatTurn | null };
+type Live = "starting" | "resuming" | "sending" | "streaming";
+export type SessionPhase = PhaseMetadata & (
+  | { kind: "sending" | "streaming"; backend: string; turn: ActiveChatTurn }
+  | { kind: "starting" | "resuming"; backend: string; turn: ActiveChatTurn | null }
+  | { kind: "unbound"; activity: Live; backend: null; turn: ActiveChatTurn | null }
+  | { kind: "unbound"; activity: "sending" | "streaming"; backend: string; turn: null }
+  | ({ kind: "idle" | "closing" | "compacting" } & Ownership)
+  | { kind: "closed"; backend: null; turn: null; compacting: false; summary: null }
+  | ({ kind: "error"; error: string } & Ownership)
+  | ({ kind: "replaying"; generation: number } & Ownership)
+);
+
+// Gate and replay events can announce activity before the runtime and turn are bound.
+export function runtimePhase(
+  state: PhaseMetadata & Ownership,
+  kind: Live | "idle" | "closing" | "compacting"
+): SessionPhase {
+  const { backend, turn } = state;
+  if (kind === "idle" || kind === "closing" || kind === "compacting") return { ...state, kind };
+  if (backend === null) return { ...state, kind: "unbound", activity: kind, backend };
+  if (kind === "starting" || kind === "resuming") return { ...state, kind, backend };
+  if (turn === null) return { ...state, kind: "unbound", activity: kind, backend, turn };
+  return { ...state, kind, backend, turn };
+}
+
+export function phaseActivity(p: SessionPhase) {
+  return p.kind === "unbound" ? p.activity : p.kind;
+}
+
 export interface ChatSession {
-  /** Absent only on legacy snapshots before hydration. Runtime fields below are compatibility projections. */
+  /** Absent only on legacy snapshots before hydration. Flat runtime fields are accepted only from legacy snapshots. */
   phase?: SessionPhase;
   /** Provider input identity to the turn observed at delivery. */
   steeringTurnIds?: Record<string, string>;
@@ -300,4 +321,33 @@ export interface GateSteeringState {
   softHintBaseline: number | null;
   /** When the user chose "Keep going", restarting the stall count (ms). */
   resetAt: number | null;
+}
+
+// Old snapshots and persisted rows have no runtime state. Read them only at ingress.
+export function phaseOf(s: ChatSession): SessionPhase {
+  if (s.phase) return s.phase;
+  return fromSnapshot(s);
+}
+function fromSnapshot(s: ChatSession): SessionPhase {
+  const kind = s.lifecycle ?? "idle";
+  const base = {
+    backend: s.backendSessionId,
+    turn: s.activeTurn ?? null,
+    compacting: !!s.compactionActive,
+    summary: s.compactionSummary ?? null
+  };
+  if (kind === "error") return { ...base, kind, error: s.lifecycleError ?? "Chat session failed" };
+  if (kind === "closed") return { kind, backend: null, turn: null, compacting: false, summary: null };
+  if (kind === "idle" && s.providerReplay?.kind === "loading_initial")
+    return { ...base, kind: "replaying", generation: s.providerReplay.generation };
+  return runtimePhase(base, kind);
+}
+
+export function optionalPhase(session: ChatSession | null | undefined) {
+  return session ? phaseOf(session) : undefined;
+}
+
+export function sessionLifecycle(session: Pick<ChatSession, "phase" | "lifecycle">): LocalChatLifecycle {
+  const kind = session.phase ? phaseActivity(session.phase) : session.lifecycle ?? "idle";
+  return kind === "replaying" ? "idle" : kind;
 }

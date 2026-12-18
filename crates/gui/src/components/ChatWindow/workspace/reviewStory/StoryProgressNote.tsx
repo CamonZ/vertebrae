@@ -7,7 +7,7 @@ import type { StoryProgress } from "./useReviewStory";
 /** `m:ss` since `startedAt`. */
 const elapsed = (startedAt: number, now: number) => {
   const seconds = Math.max(0, Math.floor((now - startedAt) / 1000));
-  return `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, "0")}`;
+  return `${String(Math.floor(seconds / 60))}:${String(seconds % 60).padStart(2, "0")}`;
 };
 
 const activityLabel = (activity: RunActivity | undefined) => {
@@ -34,7 +34,7 @@ const askedLabel = (
       : `Placing ${plural(hunks, "hunk")} in the story`;
   switch (phase?.kind) {
     case "reading":
-      return `${asked}: ${phase.done} of ${plural(phase.parts, "part")} read`;
+      return `${asked}: ${String(phase.done)} of ${plural(phase.parts, "part")} read`;
     case "composing":
       return `${asked}: joining its parts into chapters`;
     default:
@@ -57,8 +57,8 @@ export function StoryProgressNote({
 }) {
   const [now, setNow] = useState(() => Date.now());
   useEffect(() => {
-    const tick = window.setInterval(() => setNow(Date.now()), 1000);
-    return () => window.clearInterval(tick);
+    const tick = window.setInterval(() => { setNow(Date.now()); }, 1000);
+    return () => { window.clearInterval(tick); };
   }, []);
   const tools = progress.run?.tools ?? 0;
   return (

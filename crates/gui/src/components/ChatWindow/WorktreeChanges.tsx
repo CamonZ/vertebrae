@@ -1,137 +1,51 @@
-import { useUIStore } from "../../stores/uiStore";
-import { useVertebraeModel } from "../settings/vertebraeModel/useVertebraeModel";
-import { useWalkSteps } from "./workspace/hunkWalk/useHunkWalk";
-import {
-  ComparisonScores,
-  useComparisonScores,
-} from "./workspace/comparisonScores";
+import { lazy, Suspense, useId, type KeyboardEvent, type Ref } from "react";
+import { ComparisonScores } from "./workspace/comparisonScores";
 import {
   TurnDocument,
   type TurnDocumentTarget,
   type TurnDocumentVersion,
 } from "./workspace/TurnDocument";
-import { flushSync } from "react-dom";
-import { useOpenLocalFile } from "../../hooks/useOpenLocalFile";
-import { SelectionDiscussionContext } from "./selectionDiscussionState";
 import { CHAT_AREA_ATTRIBUTE } from "./chatAreas";
 import { contextScope, usePaletteScope } from "../CommandPalette/paletteScopes";
-import { DIFF_CURSOR_HOST_ATTRIBUTE } from "../thread/toolChange/diffCursor";
-import {
-  resumeLineCursor,
-  resumeLineCursorSoon,
-} from "./workspace/resumeLineCursor";
+import { resumeLineCursor } from "./workspace/resumeLineCursor";
 import { OpenInExternalEditor } from "./workspace/OpenInExternalEditor";
-import {
-  lazy,
-  Suspense,
-  useCallback,
-  useContext,
-  useEffect,
-  useMemo,
-  useRef,
-  useState,
-  useId,
-  type KeyboardEvent,
-  type Ref,
-} from "react";
-import type {
-  FileStatus,
-  ComparisonRequest,
-  ComparisonEndpoint,
-  WorktreeChange,
-} from "../../bindings";
-import { usePierreDiffOptions } from "../../hooks/useCodeAppearance";
-import { useSidebarResize } from "./workspace/useSidebarResize";
 import { HistoricalDocument } from "./workspace/HistoricalDocument";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
-import { preloadDiffRenderer } from "../thread/toolChange/useWorktreeDelta";
 import {
   activate,
   closeDocument,
   discardDraft,
-  documentOf,
-  isDirty,
-  openDocument,
-  releaseCleanDocuments,
-  saveDocument,
   saveDocuments,
-  useDocumentStore,
 } from "./workspace/documentStore";
 import { DocumentPane } from "./workspace/DocumentPane";
-import { useWorktreeWatch } from "./workspace/useWorktreeWatch";
 import { FilesTree } from "./workspace/FilesTree";
 import { UnsavedChangesDialog } from "./workspace/UnsavedChangesDialog";
 import type { JumpTarget } from "./workspace/AllChangesView";
-import { useChangesCursor, useChangesView } from "../../stores/uiSelectors";
-import {
-  loadChangeSides,
-  loadChangedSymbols,
-  sharedChangedSymbols,
-} from "./workspace/changeContents";
-import { routeSource, type FileReveal } from "./workspace/sourceRoute";
 import { ChangesQueue } from "./workspace/ChangesQueue";
 import { ChangesNotices } from "./workspace/ChangesNotices";
-import {
-  ChangesFilesHeader,
-  type SidebarMode,
-} from "./workspace/ChangesFilesHeader";
-import {
-  isCommittedOnly,
-  scoreTargetFor,
-  useShownComparison,
-} from "./workspace/changesQuery";
+import { ChangesFilesHeader } from "./workspace/ChangesFilesHeader";
 import { SideEmptyState } from "./SideEmptyState";
 import { CodeGlyph } from "./commentIcons";
 import { ComparisonControls } from "./workspace/ComparisonControls";
-import {
-  PrAssociationBar,
-  type PrBarHandle,
-} from "./workspace/PrAssociationBar";
-import { useWorktreePr } from "../../hooks/useWorktreePr";
-import {
-  linkedPullRequest,
-  publishedPrRead,
-} from "../../query/githubPrView";
-import type { ChangesViewMemory } from "../../stores/panels";
+import { PrAssociationBar } from "./workspace/PrAssociationBar";
 import { ReviewRail } from "./workspace/githubReview/ReviewRail";
-import {
-  stepOrigin,
-  useThreadRevealRequests,
-  useWorktreeReview,
-} from "./workspace/githubReview/useWorktreeReview";
-import type { ViewportAnchor } from "./workspace/viewportAnchor";
+import { stepOrigin } from "./workspace/githubReview/useWorktreeReview";
 import { OpenDocumentTabs } from "./workspace/OpenDocumentTabs";
 import {
   changesPaletteItems,
   openFilesPalette,
 } from "./workspace/changesPalette";
 import { handleChangesKeyDown } from "./workspace/changesKeys";
-import { useComparisonChoices } from "./workspace/useComparisonChoices";
-import { useViewedPaths } from "./workspace/useViewedPaths";
-import {
-  useWorktreeChangesLoad,
-  type ChangesRefresh,
-} from "./workspace/useWorktreeChangesLoad";
-import {
-  useStoryWalk,
-  type StoryTicket,
-} from "./workspace/reviewStory/useStoryWalk";
-import { reviewScope } from "./workspace/hunkWalk/reviewedSteps";
-import { stepFocus, stepStart } from "./workspace/hunkWalk/walkSteps";
+import type { StoryTicket } from "./workspace/reviewStory/useStoryWalk";
 import StoryHunkWalk from "./workspace/reviewStory/StoryHunkWalk";
+import {
+  NO_PATHS,
+  useWorktreeChangesController,
+} from "./useWorktreeChangesController";
 import "./workspaceTabs.css";
 import "./worktreeChanges.css";
 
 const AllChangesView = lazy(() => import("./workspace/AllChangesView"));
-
-const NO_PATHS: readonly string[] = [];
-const NO_FILES: readonly WorktreeChange[] = [];
-
-/**
- * Jump nonces, each jump handled once: references count up from 1, jumps
- * made inside Changes down from -1, and 0 restores a remounted view's file.
- */
-const RESTORE_JUMP_NONCE = 0;
 
 /**
  * The worktree workspace: Git changes and a file browser in the sidebar,
@@ -182,599 +96,118 @@ export function WorktreeChanges({
   /** Called with the parsed All Changes patch after every successful load. */
   onChangesLoaded?: (snapshot: WorktreeSnapshot) => void;
 }) {
-  const baseButton = useRef<HTMLButtonElement>(null);
-  const targetButton = useRef<HTMLButtonElement>(null);
-  const prBar = useRef<PrBarHandle>(null);
-  const worktreePr = useWorktreePr(prBranch ? worktreePath : null, prBranch);
-  const fileList = useRef<HTMLElement>(null);
-  const sectionRef = useRef<HTMLElement | null>(null);
-  const [fileCursorRequest, setFileCursorRequest] = useState<{
-    path: string;
-    focus(cursor: HTMLElement): void;
-  } | null>(null);
-  const requestFileCursor = useCallback((path: string) => {
-    const origin = document.activeElement;
-    let pending = true;
-    setFileCursorRequest({
-      path,
-      focus(cursor) {
-        if (!pending) return;
-        pending = false;
-        const active = cursor.ownerDocument.activeElement;
-        // The file can finish loading after the user has moved elsewhere.
-        if (
-          active === origin ||
-          active === sectionRef.current ||
-          active === cursor.ownerDocument.body
-        )
-          cursor.focus({ preventScroll: true });
-      },
-    });
-  }, []);
-  const discussion = useContext(SelectionDiscussionContext);
-  const changesKey = useMemo(
-    () => ({ sessionId, worktreePath }),
-    [sessionId, worktreePath]
-  );
-  const { base, target, activePath, reviewOpen, source, walk } =
-    useChangesView(changesKey);
-  const [lineCursor, setLineCursor] = useChangesCursor(changesKey);
-  const saveChanges = useUIStore((state) => state.saveChanges);
-  const saveView = useCallback(
-    (patch: Parameters<typeof saveChanges>[2]) =>
-      saveChanges(sessionId, worktreePath, patch),
-    [saveChanges, sessionId, worktreePath]
-  );
-  const setBase = (base: ComparisonEndpoint | null) => saveView({ base });
-  const setActivePath = useCallback(
-    (activePath: string | null) => saveView({ activePath }),
-    [saveView]
-  );
-
-  const preferredDiffOptions = usePierreDiffOptions();
-  const [diffStyle, setDiffStyle] = useState(preferredDiffOptions.diffStyle);
-  const wholeBranch = base?.kind !== "head";
-
-  const [historicalDocument, setHistoricalDocument] = useState<{
-    path: string;
-    view: "diff" | "file";
-  } | null>(null);
-  const historicalPath = historicalDocument?.path ?? null;
-
-  const comparisonRequest = useMemo<ComparisonRequest>(
-    () => ({ base, target, merge_base: wholeBranch }),
-    [base, target, wholeBranch]
-  );
-
-  const linkedPr = linkedPullRequest(worktreePr.association);
-  const shown = useShownComparison(
-    source,
-    linkedPr && publishedPrRead(linkedPr, worktreePr.reviewThreads),
-    prBranch,
-    comparisonRequest
-  );
-  const shownPr = shown.view === "pr" ? shown.prNumber : null;
-  const prSource =
-    shown.prNumber === null
-      ? null
-      : { number: shown.prNumber, shown: shownPr !== null };
-  const queryKey = JSON.stringify([worktreePath, shown.query]);
-
-  // A narrow file list leaves the width to the diff.
-  const resize = useSidebarResize({ initial: 200 });
-
-  // Background refreshes keep the current list visible while Git runs.
-  const [refresh, setRefresh] = useState<ChangesRefresh>({
-    count: 0,
-    background: false,
-  });
-  const reload = (background: boolean) =>
-    setRefresh((value) => ({ count: value.count + 1, background }));
-  const { state, generation, baseBranch } = useWorktreeChangesLoad(
-    worktreePath,
-    shown.query,
-    refresh,
-    onChangesLoaded
-  );
-  const historical = isCommittedOnly(
-    shown.query,
-    state.status === "ready" ? state.data.comparison : null
-  );
-  // Changes entered before its diff loaded: the cursor takes the keys once
-  // the diff is there, unless focus has moved on meanwhile.
-  const diffReady = state.status === "ready";
-  useEffect(() => {
-    const section = sectionRef.current;
-    if (diffReady && section && section.ownerDocument.activeElement === section)
-      resumeLineCursor(section);
-  }, [diffReady]);
-  const [filesOpen, setFilesOpen] = useState(true);
-  const [mode, setMode] = useState<SidebarMode>("changes");
-  // Back on Changes: scroll to the file the chat left it on.
-  const [jumpTarget, setJumpTarget] = useState<JumpTarget | null>(() =>
-    activePath ? { path: activePath, nonce: RESTORE_JUMP_NONCE } : null
-  );
-  // A reference's lines: scrolled to once, highlighted until the first edit
-  // or manual navigation.
-  const [reveal, setReveal] = useState<
-    (FileReveal & { scrolled: boolean }) | null
-  >(null);
-  // An external reference waiting for a working-tree comparison to route on.
-  const [pendingSource, setPendingSource] = useState<JumpTarget | null>(null);
-  const dismissTurn = () => {
-    if (shownTurn) onTurnDismiss?.(shownTurn.nonce);
-  };
-  const turnNonce = shownTurn?.nonce;
-  useEffect(() => {
-    if (turnNonce === undefined) return;
-    setFilesOpen(false);
-    setPendingSource(null);
-  }, [turnNonce]);
-  useEffect(() => {
-    if (!sourceJump) return;
-    // References name the working copy and open beside a collapsed explorer.
-    setFilesOpen(false);
-    setHistoricalDocument(null);
-    saveView((current) =>
-      current.target.kind === "working_tree"
-        ? { source: "worktree" }
-        : { target: { kind: "working_tree" }, source: "worktree" }
-    );
-    setPendingSource(sourceJump);
-  }, [sourceJump, saveView]);
-  // Route only on a working-copy result: a ready or failed past-commit load
-  // may still be shown while the working copy loads. A failed working-copy
-  // load still opens the referenced file.
-  const sourceRoute =
-    shownTurn || !pendingSource
-      ? null
-      : state.status === "ready" && state.data.comparison.working_tree
-        ? routeSource(pendingSource, state.data.files, state.parsed)
-        : state.status === "error" && state.workingTree
-          ? routeSource(pendingSource, [], [])
-          : null;
-  // The route is derived during render, but applying it consumes the one-off
-  // request and moves the workspace (active document, jump, reveal), so it is
-  // committed once in an effect rather than re-derived on later renders.
-  useEffect(() => {
-    if (!sourceRoute) return;
-    setPendingSource(null);
-    if (sourceRoute.view === "diff") {
-      setActivePath(sourceRoute.target.path);
-      setReveal(null);
-      activate(worktreePath, null);
-      setJumpTarget(sourceRoute.target);
-    } else {
-      setActivePath(sourceRoute.path);
-      setJumpTarget(null);
-      // An open document keeps its draft; only its view changes.
-      openDocument(worktreePath, sourceRoute.path, "file");
-      setReveal(
-        sourceRoute.reveal && { ...sourceRoute.reveal, scrolled: false }
-      );
-    }
-  }, [sourceRoute, worktreePath, setActivePath]);
-  // Publish a routed diff in this render, before switching from an open
-  // document can mount the viewport with the previous request.
-  const effectiveJumpTarget =
-    sourceRoute?.view === "diff" ? sourceRoute.target : jumpTarget;
-  const [treeToken, setTreeToken] = useState(0);
-  const [closing, setClosing] = useState<string | null>(null);
-  const [closeBusy, setCloseBusy] = useState(false);
   const fileListId = useId();
-
-  // Narrow selections: typing in a draft must not re-render the workspace.
-  const order = useDocumentStore(
-    (store) => store.workspaces[worktreePath]?.order ?? NO_PATHS
-  );
-  const activeDocument = useDocumentStore(
-    (store) => store.workspaces[worktreePath]?.active ?? null
-  );
-  const showingChanges =
-    !shownTurn &&
-    (historical ? historicalPath == null : activeDocument == null);
-  const dirtyKey = useDocumentStore((store) => {
-    const workspace = store.workspaces[worktreePath];
-
-    return (workspace?.order ?? NO_PATHS)
-      .filter((path) => isDirty(workspace?.documents[path]))
-      .join("\n");
-  });
-  const dirty = useMemo(() => new Set(dirtyKey.split("\n")), [dirtyKey]);
-
-  // Warm Pierre and its highlight workers while Git computes the changes.
-  useEffect(preloadDiffRenderer, []);
-
-  const comparisonChoices = useComparisonChoices(worktreePath, refresh.count);
-
-  const comparison = state.status === "ready" ? state.data.comparison : null;
-  // Both sides of a change, so Changes can reveal its unchanged lines, and
-  // in semantic mode its semantic diff.
-  const loadSides = useMemo(
-    () =>
-      comparison
-        ? (change: WorktreeChange, semantic: boolean) =>
-            loadChangeSides(worktreePath, comparison, change, semantic)
-        : undefined,
-    [worktreePath, comparison]
-  );
-
-  const comparisonFiles = state.status === "ready" ? state.data.files : null;
-  // The comparison's changed symbols, loaded once per comparison.
-  const symbolGraphRequest = useMemo(() => {
-    if (!comparison || !comparisonFiles) return undefined;
-    // Background refreshes may return a fresh copy of the same comparison.
-    // Reuse graph results until an endpoint or its working-tree patch changes.
-    const patches = comparison.working_tree
-      ? comparisonFiles.map(({ path, old_path, patch, marker }) => [
-          path,
-          old_path,
-          patch,
-          marker,
-        ])
-      : null;
-    const key = JSON.stringify([worktreePath, comparison, patches]);
-    return {
-      key,
-      load: () =>
-        sharedChangedSymbols(key, () =>
-          loadChangedSymbols(worktreePath, comparison, comparisonFiles)
-        ),
-    };
-  }, [worktreePath, comparison, comparisonFiles]);
-
-  const refreshAll = useCallback(() => {
-    setRefresh((value) => ({ count: value.count + 1, background: true }));
-    setTreeToken((value) => value + 1);
-  }, []);
-
-  const watchError = useWorktreeWatch(worktreePath, refreshAll);
-
-  useEffect(() => () => releaseCleanDocuments(worktreePath), [worktreePath]);
-
-  const files = state.status === "ready" ? state.data.files : NO_FILES;
-  const statuses = useMemo(
-    () =>
-      new Map<string, FileStatus>(
-        files.map((file) => [file.path, file.status])
-      ),
-    [files]
-  );
-  const parsedPatches = state.status === "ready" ? state.parsed : null;
-  const { snapshot: scoringModel } = useVertebraeModel();
-  const directory =
-    scoringModel?.status.state === "ready"
-      ? scoringModel.status.directory
-      : null;
-  const steps = useWalkSteps(
-    files,
-    walk || (directory && showingChanges) ? parsedPatches : null
-  );
-  const hunksByFile = useMemo(
-    () =>
-      files.map((_, index) =>
-        (parsedPatches?.[index]?.files ?? []).flatMap((diff) => diff.hunks)
-      ),
-    [files, parsedPatches]
-  );
-  const viewport = useRef<(() => ViewportAnchor | null) | null>(null);
-
-  const { viewedPaths, setViewed } = useViewedPaths(queryKey, statuses);
-
-  const selectedFile =
-    files.find((file) => file.path === activePath) ?? files[0];
-  const external = useOpenLocalFile(
-    worktreePath,
-    selectedFile?.path ?? "",
-    null,
-    null
-  );
-
-  const nextLocalJump = useRef(0);
-  /**
-   * A new comparison remounts the diff: bring it back to the line at the top
-   * of the view (else the line cursor, else the active file) rather than to
-   * the top or an older jump. A walk's place is its step's top.
-   */
-  const keepPlace = () => {
-    const shown = walk
-      ? hunkWalk.step && stepStart(hunkWalk.step)
-      : viewport.current?.();
-    if (shown) {
-      setJumpTarget({ ...shown, nonce: --nextLocalJump.current, keep: true });
-      return;
-    }
-    const memory =
-      useUIStore.getState().chatViews.bySession[sessionId]?.changes[
-        worktreePath
-      ];
-    const cursor = memory?.cursor;
-    const path = cursor?.path ?? activePath;
-    if (!path) return;
-    const side = cursor?.range.endSide ?? cursor?.range.side;
-    setJumpTarget({
-      path,
-      nonce: --nextLocalJump.current,
-      ...(cursor
-        ? { line: cursor.range.end, side: side === "deletions" ? "old" : "new" }
-        : {}),
-    });
-  };
-  /**
-   * Walk the changes from the step at the top of the view, or leave the
-   * walk where the diff is, reading on in the diff (↑/↓ move its line
-   * cursor, not the reading choice).
-   */
-  const setWalk = (on: boolean) => {
-    if (on) keepPlace();
-    saveView({ walk: on });
-    resumeLineCursorSoon(sectionRef);
-  };
-  /** Show another comparison, at the same place, in the diff. */
-  const switchComparison = (patch: Partial<ChangesViewMemory>) => {
-    dismissTurn();
-    saveView(patch);
-    setHistoricalDocument(null);
-    setMode("changes");
-    keepPlace();
-    reload(false);
-  };
-  // Navigating by hand drops a reference's revealed lines.
-  /** ⇧V: the file most recently marked viewed comes back, under the cursor. */
-  const unviewLast = () => {
-    const last = [...viewedPaths].at(-1);
-    if (!last) return;
-    setViewed(last, false);
-    jumpToFile(last, true);
-  };
-
-  const jumpToFile = (
-    path: string,
-    focusHeader = false,
-    location?: Pick<JumpTarget, "line" | "side" | "keep" | "smooth">
-  ) => {
-    dismissTurn();
-    setReveal(null);
-    setActivePath(path);
-    activate(worktreePath, null);
-    setHistoricalDocument(null);
-    setJumpTarget({
-      ...location,
-      path,
-      nonce: --nextLocalJump.current,
-      focusHeader,
-    });
-  };
-
-  const review = useWorktreeReview({
+  const c = useWorktreeChangesController({
+    sessionId,
     worktreePath,
     prBranch,
-    pr: worktreePr,
-    comparison,
-    generation,
-    files,
-    hunksByFile,
-    reviewOpen,
-    setReviewOpen: (open) => saveView({ reviewOpen: open }),
-    pane: sectionRef,
-    filesOpen,
-    hideFiles: () => setFilesOpen(false),
-    jumpToFile,
+    storyTicket,
+    associatedTaskId,
+    sourceJump,
+    shownTurn,
+    onTurnDismiss,
+    onChangesLoaded,
   });
 
-  useThreadRevealRequests(review, discussion);
-
-  // A walk follows the jump target, so jumps from anywhere move it. A move
-  // scrolls the step's top into view and puts the line cursor on its first
-  // change; a move made from the cursor keeps the keys there.
-  const {
-    walk: hunkWalk,
-    story,
-    queue,
-  } = useStoryWalk({
-    steps: walk ? steps : null,
-    pr: walk && shown.query?.kind === "pr" ? shown.query.pr : null,
-    title: linkedPr?.title || null,
-    ticket: storyTicket,
-    worktreePath,
-    symbols: symbolGraphRequest?.load,
-    place: effectiveJumpTarget,
-    goTo: (step) => {
-      const { line, side } = step.anchor;
-      if (line !== undefined)
-        setLineCursor({
-          path: step.path,
-          range: {
-            start: line,
-            end: line,
-            side: side === "old" ? "deletions" : "additions",
-          },
-        });
-      if (document.activeElement?.closest(`[${DIFF_CURSOR_HOST_ATTRIBUTE}]`))
-        resumeLineCursorSoon(sectionRef);
-      jumpToFile(step.path, false, {
-        ...stepStart(step),
-        keep: true,
-        smooth: true,
-      });
-    },
-    scope: reviewScope(
-      shownPr === null ? null : (linkedPr?.url ?? null),
-      worktreePr.reviewThreads.data?.viewerLogin,
-      queryKey
-    ),
-  });
-
-  const walkFocus = useMemo(
-    () => (walk && hunkWalk.step ? stepFocus(hunkWalk.step) : null),
-    [walk, hunkWalk.step]
-  );
-
-  const open = (path: string, view: "file" | "diff") => {
-    dismissTurn();
-    setReveal(null);
-    setActivePath(path);
-    if (historical) setHistoricalDocument({ path, view });
-    else {
-      if (view === "file") requestFileCursor(path);
-      openDocument(worktreePath, path, view);
-    }
-  };
-
-  const save = (path: string) =>
-    void saveDocument(worktreePath, path).then((saved) => {
-      if (saved) refreshAll();
-    });
-
-  const requestClose = (path: string) => {
-    if (isDirty(documentOf(worktreePath, path))) setClosing(path);
-    else closeDocument(worktreePath, path);
-  };
-
-  const moveFile = (direction: -1 | 1) => {
-    if (!files.length) return;
-    const current = files.findIndex((file) => file.path === activePath);
-    const index =
-      current < 0
-        ? direction === 1
-          ? 0
-          : files.length - 1
-        : (current + direction + files.length) % files.length;
-    jumpToFile(files[index].path, true);
-  };
-
-  const focusFileList = () => {
-    flushSync(() => {
-      setMode("changes");
-      setFilesOpen(true);
-    });
-    const list = fileList.current;
-    (
-      list?.querySelector<HTMLButtonElement>('[aria-current="location"]') ??
-      list?.querySelector<HTMLButtonElement>("button") ??
-      list
-    )?.focus();
-  };
-
-  /** Return focus to Changes; entering resumes the line cursor. */
-  const refocus = () => {
-    requestAnimationFrame(() =>
-      sectionRef.current?.focus({ preventScroll: true })
-    );
-  };
-
-  const openSelected = (view: "file" | "diff") => {
-    if (!selectedFile) return;
-    // Opening the document removes the focused diff heading.
-    sectionRef.current?.focus({ preventScroll: true });
-    open(selectedFile.path, view);
-  };
-
-  const scoreTaskId = associatedTaskId ?? storyTicket?.ticketId ?? null;
-  const scoreTarget = useMemo(
-    () => scoreTargetFor(shown.query, comparison, scoreTaskId),
-    [shown.query, comparison, scoreTaskId]
-  );
-  const scores = useComparisonScores({
-    target: scoreTarget,
-    root: worktreePath,
-    directory,
-    comparison: showingChanges ? comparison : null,
-    files,
-    activePath,
-  });
-  usePaletteScope(sectionRef, () => [
+  usePaletteScope(c.sectionRef, () => [
     contextScope(
       "changes",
       changesPaletteItems(
         {
-          files,
-          selectedPath: selectedFile?.path ?? null,
-          viewedPaths,
-          filesOpen,
-          diffStyle,
-          walk,
-          discussion,
-          prSource,
-          baseButton: baseButton.current,
-          targetButton: targetButton.current,
-          pr: prBranch ? worktreePr : null,
-          prBar: prBar.current,
-          review: review.review ?? null,
+          files: c.files,
+          selectedPath: c.selectedFile?.path ?? null,
+          viewedPaths: c.viewedPaths,
+          filesOpen: c.routing.filesOpen,
+          diffStyle: c.diffStyle,
+          walk: c.walk,
+          discussion: c.discussion,
+          prSource: c.prSource,
+          baseButton: c.baseButton.current,
+          targetButton: c.targetButton.current,
+          pr: prBranch ? c.worktreePr : null,
+          prBar: c.prBar.current,
+          review: c.review.review ?? null,
         },
         {
-          jumpToFile,
-          moveFile,
-          setViewed,
-          focusFileList,
-          hideFiles: () => setFilesOpen(false),
-          openSelected,
-          openExternal: () => void external.open(),
-          setDiffStyle,
-          setWalk,
-          setSource: (source) => switchComparison({ source }),
-          refresh: refreshAll,
-          refocus,
+          jumpToFile: c.jumpToFile,
+          moveFile: c.moveFile,
+          setViewed: c.setViewed,
+          focusFileList: c.focusFileList,
+          hideFiles: () => { c.routing.setFilesOpen(false); },
+          openSelected: c.openSelected,
+          openExternal: () => void c.external.open(),
+          setDiffStyle: c.setDiffStyle,
+          setWalk: c.setWalk,
+          setSource: (source) => { c.switchComparison({ source }); },
+          refresh: c.refreshAll,
+          refocus: c.refocus,
           // A stepped-to card takes focus itself; a deferred refocus would
           // take it back, so the pane refocuses only when nothing opened.
           stepThread: (direction) => {
-            if (!review.stepThreads(null, direction)) refocus();
+            if (!c.review.stepThreads(null, direction)) c.refocus();
           },
         }
       )
     ),
   ]);
 
-  const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) =>
+  const onKeyDownCapture = (event: KeyboardEvent<HTMLElement>) => {
     handleChangesKeyDown(event, {
-      blocked: closing != null,
+      blocked: c.closing != null,
       save: () => {
-        if (!shownTurn && !historical && activeDocument) save(activeDocument);
+        if (!shownTurn && !c.historical && c.activeDocument) {
+          c.save(c.activeDocument);
+        }
       },
       findFile: openFilesPalette,
-      moveFile,
-      unviewLast,
-      fileList: fileList.current,
-      toggleViewed: selectedFile
-        ? () =>
-            setViewed(selectedFile.path, !viewedPaths.has(selectedFile.path))
-        : null,
-      toggleReview: review.review?.onToggle ?? null,
-      stepThread: review.review
-        ? (origin, direction) => {
-            review.stepThreads(stepOrigin(origin, lineCursor), direction);
+      moveFile: c.moveFile,
+      unviewLast: c.unviewLast,
+      fileList: c.fileList.current,
+      toggleViewed: c.selectedFile
+        ? () => {
+            const path = c.selectedFile?.path;
+            if (path) c.setViewed(path, !c.viewedPaths.has(path));
           }
         : null,
-      walk: walk && showingChanges ? hunkWalk : null,
+      toggleReview: c.review.review?.onToggle ?? null,
+      stepThread: c.review.review
+        ? (origin, direction) => {
+            c.review.stepThreads(stepOrigin(origin, c.lineCursor), direction);
+          }
+        : null,
+      walk: c.walk && c.showingChanges ? c.hunkWalk : null,
     });
+  };
 
   const jumpIn = (path: string) =>
-    effectiveJumpTarget?.path === path ? effectiveJumpTarget : null;
-  // Loading, failure and an empty comparison share the side column's
-  // empty-state pattern.
+    c.routing.effectiveJumpTarget?.path === path
+      ? c.routing.effectiveJumpTarget
+      : null;
+
+  // Loading, failure and an empty comparison share the side column's empty-state pattern.
   const changesBody =
-    shown.view === "pr" && shown.failure ? (
+    c.shown.view === "pr" && c.shown.failure ? (
       <SideEmptyState
         icon={<CodeGlyph />}
         message={
           <span role="alert">
-            PR #{shown.prNumber} changes unavailable: {shown.failure.message}
+            PR #{c.shown.prNumber} changes unavailable: {c.shown.failure.message}
           </span>
         }
         hint="Refresh the pull request to try again, or show the worktree."
       />
-    ) : state.status === "loading" ? (
+    ) : c.state.status === "loading" ? (
       <SideEmptyState
         icon={<CodeGlyph />}
         message={<span role="status">Loading changes…</span>}
       />
-    ) : state.status === "error" ? (
+    ) : c.state.status === "error" ? (
       <SideEmptyState
         icon={<CodeGlyph />}
-        message={<span role="alert">{state.message}</span>}
+        message={<span role="alert">{c.state.message}</span>}
         hint="Refresh to try again."
       />
-    ) : files.length === 0 ? (
+    ) : c.files.length === 0 ? (
       <div role="status" aria-label="No changes" className="changes-empty">
         <SideEmptyState
           icon={<CodeGlyph />}
@@ -782,7 +215,7 @@ export function WorktreeChanges({
         />
       </div>
     ) : (
-      <StoryHunkWalk walk={walk ? hunkWalk : null} story={story}>
+      <StoryHunkWalk walk={c.walk ? c.hunkWalk : null} story={c.story}>
         <div aria-label="All file diffs" className="changes-viewport">
           <Suspense
             fallback={
@@ -792,12 +225,12 @@ export function WorktreeChanges({
             }
           >
             <AllChangesView
-              key={queryKey}
-              files={state.data.files}
-              parsedPatches={state.parsed}
-              jumpTarget={effectiveJumpTarget}
-              lineFocus={walkFocus}
-              onOpen={(path) => open(path, "diff")}
+              key={c.queryKey}
+              files={c.state.data.files}
+              parsedPatches={c.state.parsed}
+              jumpTarget={c.routing.effectiveJumpTarget}
+              lineFocus={c.walkFocus}
+              onOpen={(path) => { c.open(path, "diff"); }}
               renderExternalEditor={(path) => (
                 <OpenInExternalEditor
                   root={worktreePath}
@@ -806,17 +239,17 @@ export function WorktreeChanges({
                   column={jumpIn(path)?.column}
                 />
               )}
-              diffStyle={diffStyle}
-              onCursorFile={setActivePath}
-              chatChanges={changesKey}
+              diffStyle={c.diffStyle}
+              onCursorFile={c.setActivePath}
+              chatChanges={c.changesKey}
               onExit={onExit}
-              loadSides={loadSides}
-              github={review.diff}
-              localLines={state.localLines}
-              viewedPaths={viewedPaths}
-              onViewedChange={setViewed}
-              onLinesShown={review.onLinesShown}
-              viewportRef={viewport}
+              loadSides={c.loadSides}
+              github={c.review.diff}
+              localLines={c.state.localLines}
+              viewedPaths={c.viewedPaths}
+              onViewedChange={c.setViewed}
+              onLinesShown={c.review.onLinesShown}
+              viewportRef={c.viewport}
             />
           </Suspense>
         </div>
@@ -826,7 +259,7 @@ export function WorktreeChanges({
   const workspace = (
     <section
       ref={(node) => {
-        sectionRef.current = node;
+        c.sectionRef.current = node;
         if (typeof ref === "function") return ref(node);
         if (ref) ref.current = node;
       }}
@@ -850,105 +283,104 @@ export function WorktreeChanges({
         if (!(event.target instanceof HTMLElement)) return;
         const path = event.target.closest<HTMLElement>("[data-changes-path]")
           ?.dataset.changesPath;
-        if (path) setActivePath(path);
+        if (path) c.setActivePath(path);
       }}
     >
       <ComparisonControls
-        prShown={prSource?.shown ?? false}
-        comparison={comparisonChoices}
-        base={base}
-        target={target}
-        baseBranch={baseBranch}
-        baseButton={baseButton}
-        targetButton={targetButton}
+        prShown={c.prSource?.shown ?? false}
+        comparison={c.comparisonChoices}
+        base={c.base}
+        target={c.target}
+        baseBranch={c.baseBranch}
+        baseButton={c.baseButton}
+        targetButton={c.targetButton}
         onBaseChange={(endpoint) => {
-          setBase(endpoint);
-          keepPlace();
-          reload(false);
+          c.setBase(endpoint);
+          c.keepPlace();
+          c.reload(false);
         }}
-        onTargetChange={(target) => switchComparison({ target })}
+        onTargetChange={(target) => { c.switchComparison({ target }); }}
       />
-      {/* Band 2 (review bar) and band 3 (checks drawer) sit under the
-          comparison toolbar. */}
+      {/* Band 2 (review bar) and band 3 (checks drawer) sit under the comparison toolbar. */}
       {prBranch && (
-        <PrAssociationBar ref={prBar} pr={worktreePr} review={review.review} />
+        <PrAssociationBar ref={c.prBar} pr={c.worktreePr} review={c.review.review} />
       )}
       <ChangesNotices
-        state={state}
-        prNumber={shownPr}
-        jumpPath={jumpTarget?.path ?? null}
-        choicesError={comparisonChoices.error}
-        watchError={watchError}
-        viewedCount={viewedPaths.size}
-        reading={{ walk, onWalkChange: setWalk }}
+        state={c.state}
+        prNumber={c.shownPr}
+        jumpPath={c.routing.jumpTarget?.path ?? null}
+        choicesError={c.comparisonChoices.error}
+        watchError={c.watchError}
+        viewedCount={c.viewedPaths.size}
+        reading={{ walk: c.walk, onWalkChange: c.setWalk }}
       />
       <div
-        ref={resize.containerRef}
+        ref={c.resize.containerRef}
         className="changes-workspace flex min-h-0 flex-1"
       >
         <aside
-          className={`changes-files-panel${filesOpen ? "" : " is-collapsed"}`}
-          style={{ flexBasis: filesOpen ? resize.width : 36 }}
+          className={`changes-files-panel${c.routing.filesOpen ? "" : " is-collapsed"}`}
+          style={{ flexBasis: c.routing.filesOpen ? c.resize.width : 36 }}
         >
           <ChangesFilesHeader
-            filesOpen={filesOpen}
-            onFilesOpenChange={setFilesOpen}
-            mode={mode}
-            onModeChange={setMode}
-            fileCount={files.length}
-            filesDisabled={historical}
+            filesOpen={c.routing.filesOpen}
+            onFilesOpenChange={c.routing.setFilesOpen}
+            mode={c.routing.mode}
+            onModeChange={c.routing.setMode}
+            fileCount={c.files.length}
+            filesDisabled={c.historical}
             fileListId={fileListId}
           />
-          {filesOpen && (
+          {c.routing.filesOpen && (
             <div id={fileListId} className="flex min-h-0 flex-1 flex-col">
-              {mode === "changes" && (
+              {c.routing.mode === "changes" && (
                 <ChangesQueue
-                  listRef={fileList}
-                  files={files}
-                  selectedPath={selectedFile?.path ?? null}
-                  activePath={activePath}
-                  onJump={(path) => jumpToFile(path)}
-                  walk={walk ? queue : null}
+                  listRef={c.fileList}
+                  files={c.files}
+                  selectedPath={c.selectedFile?.path ?? null}
+                  activePath={c.activePath}
+                  onJump={(path) => { c.jumpToFile(path); }}
+                  walk={c.walk ? c.queue : null}
                 />
               )}
               <div
-                hidden={mode !== "files" || historical}
+                hidden={c.routing.mode !== "files" || c.historical}
                 className="flex min-h-0 flex-1 flex-col"
               >
                 <FilesTree
                   worktreePath={worktreePath}
-                  statuses={statuses}
-                  activePath={activeDocument}
-                  refreshToken={treeToken}
-                  onOpen={(path) => open(path, "file")}
+                  statuses={c.statuses}
+                  activePath={c.activeDocument}
+                  refreshToken={c.treeToken}
+                  onOpen={(path) => { c.open(path, "file"); }}
                 />
               </div>
             </div>
           )}
         </aside>
-        {filesOpen && (
-          <div {...resize.handleProps} className="changes-resize-handle" />
+        {c.routing.filesOpen && (
+          <div {...c.resize.handleProps} className="changes-resize-handle" />
         )}
         <div className="flex min-h-0 min-w-0 flex-1 flex-col gap-2">
           <OpenDocumentTabs
-            showingChanges={showingChanges}
-            documents={historical ? NO_PATHS : order}
-            currentDocument={shownTurn ? null : activeDocument}
-            dirty={dirty}
+            showingChanges={c.showingChanges}
+            documents={c.historical ? NO_PATHS : c.order}
+            currentDocument={shownTurn ? null : c.activeDocument}
+            dirty={c.dirty}
             onShowChanges={() => {
-              dismissTurn();
-              setReveal(null);
+              c.routing.dismissTurn();
+              c.routing.setReveal(null);
               activate(worktreePath, null);
-              setHistoricalDocument(null);
+              c.routing.setHistoricalDocument(null);
             }}
             onActivate={(path) => {
-              dismissTurn();
-              setReveal(null);
-              setActivePath(path);
-              requestFileCursor(path);
+              c.routing.dismissTurn();
+              c.routing.setReveal(null);
+              c.setActivePath(path);
+              c.requestFileCursor(path);
               activate(worktreePath, path);
             }}
-            onClose={requestClose}
+            onClose={c.requestClose}
           />
           {shownTurn ? (
             <TurnDocument
@@ -958,104 +390,115 @@ export function WorktreeChanges({
               onVersionChange={(version) =>
                 onTurnVersionChange?.(shownTurn.nonce, version)
               }
-              onClose={dismissTurn}
+              onClose={c.routing.dismissTurn}
             />
-          ) : historical && historicalDocument && state.status === "ready" ? (
+          ) : c.historical &&
+            c.routing.historicalDocument &&
+            c.state.status === "ready" ? (
             <HistoricalDocument
-              key={`${historicalPath}:${state.data.comparison.base_commit}:${state.data.comparison.target_commit}`}
+              key={`${c.historicalPath}:${c.state.data.comparison.base_commit}:${c.state.data.comparison.target_commit}`}
               worktreePath={worktreePath}
-              path={historicalDocument.path}
-              view={historicalDocument.view}
-              onViewChange={(view) =>
-                setHistoricalDocument({ path: historicalDocument.path, view })
-              }
-              change={state.data.files.find(
-                (file) => file.path === historicalPath
+              path={c.routing.historicalDocument.path}
+              view={c.routing.historicalDocument.view}
+              onViewChange={(view) => {
+                if (c.routing.historicalDocument) {
+                  c.routing.setHistoricalDocument({
+                    path: c.routing.historicalDocument.path,
+                    view,
+                  });
+                }
+              }}
+              change={c.state.data.files.find(
+                (file) => file.path === c.historicalPath
               )}
-              comparison={state.data.comparison}
-              diffStyle={diffStyle}
+              comparison={c.state.data.comparison}
+              diffStyle={c.diffStyle}
             />
-          ) : historical || activeDocument == null ? (
+          ) : c.historical || c.activeDocument == null ? (
             changesBody
           ) : (
             <DocumentPane
-              key={activeDocument}
+              key={c.activeDocument}
               worktreePath={worktreePath}
-              path={activeDocument}
-              change={files.find((file) => file.path === activeDocument)}
+              path={c.activeDocument}
+              change={c.files.find((file) => file.path === c.activeDocument)}
               baselineCommit={
-                state.status === "ready"
-                  ? state.data.comparison.base_commit
+                c.state.status === "ready"
+                  ? c.state.data.comparison.base_commit
                   : null
               }
-              changesGeneration={generation}
-              reveal={reveal?.path === activeDocument ? reveal : null}
-              onRevealed={() =>
-                setReveal(
+              changesGeneration={c.generation}
+              reveal={c.routing.reveal?.path === c.activeDocument ? c.routing.reveal : null}
+              onRevealed={() => {
+                c.routing.setReveal(
                   (current) => current && { ...current, scrolled: true }
-                )
-              }
-              onEdited={() => setReveal(null)}
-              onFileView={() => requestFileCursor(activeDocument)}
+                );
+              }}
+              onEdited={() => { c.routing.setReveal(null); }}
+              onFileView={() => {
+                if (c.activeDocument) c.requestFileCursor(c.activeDocument);
+              }}
               focusCursor={
-                fileCursorRequest?.path === activeDocument
-                  ? fileCursorRequest.focus
+                c.fileCursorRequest?.path === c.activeDocument
+                  ? c.fileCursorRequest.focus
                   : undefined
               }
-              diffStyle={diffStyle}
-              onSave={save}
-              onSaved={refreshAll}
+              diffStyle={c.diffStyle}
+              onSave={c.save}
+              onSaved={c.refreshAll}
             />
           )}
         </div>
-        {review.showRail && (
+        {c.review.showRail && (
           <ReviewRail
-            railRef={review.railRef}
-            prNumber={review.placement.prNumber}
-            model={review.placement.model}
-            loading={review.placement.loading}
-            error={review.placement.error}
-            threads={review.rail}
-            onClose={review.closeRail}
+            railRef={c.review.railRef}
+            prNumber={c.review.placement.prNumber}
+            model={c.review.placement.model}
+            loading={c.review.placement.loading}
+            error={c.review.placement.error}
+            threads={c.review.rail}
+            onClose={c.review.closeRail}
           />
         )}
       </div>
-      {external.error && <p role="alert">{external.error}</p>}
+      {c.external.error && <p role="alert">{c.external.error}</p>}
       <UnsavedChangesDialog
-        paths={closing ? [closing] : null}
-        busy={closeBusy}
-        onCancel={() => setClosing(null)}
+        paths={c.closing ? [c.closing] : null}
+        busy={c.closeBusy}
+        onCancel={() => { c.setClosing(null); }}
         onDiscard={() => {
-          if (closing) {
-            discardDraft(worktreePath, closing);
-            closeDocument(worktreePath, closing);
+          if (c.closing) {
+            discardDraft(worktreePath, c.closing);
+            closeDocument(worktreePath, c.closing);
           }
-          setClosing(null);
+          c.setClosing(null);
         }}
         onSave={() => {
-          if (!closing) return;
-          setCloseBusy(true);
-          void saveDocuments(worktreePath, [closing])
+          if (!c.closing) return;
+          const closingPath = c.closing;
+          c.setCloseBusy(true);
+          void saveDocuments(worktreePath, [closingPath])
             .then((failed) => {
               if (failed.length === 0) {
-                closeDocument(worktreePath, closing);
-                refreshAll();
+                closeDocument(worktreePath, closingPath);
+                c.refreshAll();
               } else {
                 // Keep the document open on the error or conflict it shows.
-                setActivePath(closing);
-                activate(worktreePath, closing);
+                c.setActivePath(closingPath);
+                activate(worktreePath, closingPath);
               }
             })
             .finally(() => {
-              setCloseBusy(false);
-              setClosing(null);
+              c.setCloseBusy(false);
+              c.setClosing(null);
             });
         }}
       />
     </section>
   );
+
   return (
-    <ComparisonScores.Provider value={scores}>
+    <ComparisonScores.Provider value={c.scores}>
       {workspace}
     </ComparisonScores.Provider>
   );

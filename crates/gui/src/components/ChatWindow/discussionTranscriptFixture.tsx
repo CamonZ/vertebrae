@@ -1,3 +1,4 @@
+import { phaseOf } from "../../chat/sessionPhase";
 import { act, fireEvent, screen, within } from "@testing-library/react";
 import { vi } from "vitest";
 import { useChatStore, type ChatMessage } from "../../stores/chatStore";
@@ -37,6 +38,7 @@ export async function finishedDiscussion(
         ...state.sessions,
         [session.id]: {
           ...session,
+          phase: { ...phaseOf(session), kind: "idle", turn: null, command: undefined },
           activeTurn: null,
           lifecycle: "idle",
           messages: [...session.messages, REPLY],

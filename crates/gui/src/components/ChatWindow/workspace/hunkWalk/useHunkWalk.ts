@@ -131,7 +131,7 @@ export function useWalkSteps(
       const cut = new Map(
         stale.map((file, i) => [
           file.path,
-          { key: file.key, pieces: pieces[i] },
+          { key: file.key, pieces: pieces[i] ?? null },
         ])
       );
       setCuts(
@@ -190,20 +190,38 @@ export function useHunkWalk({
   );
 
   const { reviewed, setReviewed } = useReviewedSteps(scope, source ?? []);
-  const at = source && place ? stepAt(source, place) : -1;
-  const index = (at >= 0 && positions.get(source![at].id)) || 0;
+  const atStep = source && place ? source[stepAt(source, place)] : undefined;
+  const index = (atStep ? positions.get(atStep.id) : undefined) ?? 0;
   const step = steps?.[index] ?? null;
 
   const go = (to: number) => {
     if (!steps?.length) return;
-    const target = steps[Math.min(Math.max(to, 0), steps.length - 1)];
-    if (target !== step) goTo(target);
+    const target = steps.at(Math.min(Math.max(to, 0), steps.length - 1));
+    if (target && target !== step) goTo(target);
   };
   const groupStart = (from: number) => {
+    const initial = steps?.at(from);
+    if (!order || !steps || !initial) return from;
     let start = from;
-    const group = order!.groupOf(steps![from]);
-    while (start > 0 && order!.groupOf(steps![start - 1]) === group) start--;
+    const group = order.groupOf(initial);
+    while (start > 0) {
+      const prev = steps.at(start - 1);
+      if (!prev || order.groupOf(prev) !== group) break;
+      start--;
+    }
     return start;
+  };
+  const nextGroupIndex = (from: number): number => {
+    const currentStep = steps?.at(from);
+    if (!order || !steps || !currentStep) return -1;
+    const group = order.groupOf(currentStep);
+    let next = from;
+    while (next < steps.length) {
+      const candidate = steps.at(next);
+      if (!candidate || order.groupOf(candidate) !== group) break;
+      next++;
+    }
+    return next < steps.length ? next : -1;
   };
   return {
     steps,
@@ -213,7 +231,7 @@ export function useHunkWalk({
     reviewed,
     go,
     goToStep: goTo,
-    move: (direction) => go(index + direction),
+    move: (direction) => { go(index + direction); },
     moveGroup: (direction) => {
       if (!order || !steps?.length) return;
       if (direction === -1) {
@@ -221,11 +239,8 @@ export function useHunkWalk({
         go(start < index ? start : groupStart(Math.max(start - 1, 0)));
         return;
       }
-      const group = order.groupOf(steps[index]);
-      let next = index;
-      while (next < steps.length && order.groupOf(steps[next]) === group)
-        next++;
-      if (next < steps.length) go(next);
+      const next = nextGroupIndex(index);
+      if (next >= 0) go(next);
     },
     toggleReviewed: () => {
       if (!step) return;

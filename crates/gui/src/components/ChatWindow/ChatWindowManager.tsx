@@ -1,42 +1,19 @@
+import { phaseOf } from "../../chat/sessionPhase";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useShallow } from "zustand/react/shallow";
 import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
 import { moveChatArea } from "./chatAreas";
 import { getProjectScopeGeneration } from "../../stores/projectSelection";
-import {
-  useCallback,
-  useEffect,
-  useLayoutEffect,
-  useMemo,
-  useRef,
-  useState,
-} from "react";
-import {
-  isRunPane,
-  useChatStore,
-  type ChatSession,
-} from "../../stores/chatStore";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
+import { isRunPane, useChatStore, type ChatSession } from "../../stores/chatStore";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
-import {
-  PANEL_SLIDE_MS,
-  usePanelExitTransition,
-} from "../../hooks/usePanelExitTransition";
+import { PANEL_SLIDE_MS, usePanelExitTransition } from "../../hooks/usePanelExitTransition";
 import { doCloseSession } from "../../hooks/useLocalChat";
 import { useChatPanelLayout } from "../../hooks/useChatPanelLayout";
-import {
-  clampHistoryWidthForLayout,
-  maxHistoryWidthForLayout,
-  useChatHistoryPanelLayout,
-} from "../../hooks/useChatHistoryPanelLayout";
-import {
-  useChatKeyboardShortcuts,
-  type ShortcutDispatchState,
-} from "../../hooks/useChatKeyboardShortcuts";
-import {
-  WorkspaceCommandsContext,
-  type WorkspaceCommands,
-} from "./chatPaletteCommands";
+import { clampHistoryWidthForLayout, maxHistoryWidthForLayout, useChatHistoryPanelLayout } from "../../hooks/useChatHistoryPanelLayout";
+import { useChatKeyboardShortcuts, type ShortcutDispatchState } from "../../hooks/useChatKeyboardShortcuts";
+import { WorkspaceCommandsContext, type WorkspaceCommands } from "./chatPaletteCommands";
 import { WorkspaceChromeContext } from "./WorkspaceChromeContext";
 import { useChildChatSessions } from "../../hooks/useChildChatSessions";
 import { useLocalChatHistory } from "../../hooks/useLocalChatHistory";
@@ -48,467 +25,289 @@ import { ChatTabStrip } from "./ChatTabStrip";
 import { chatsNeedingYou, useChatTabs } from "./useChatTabs";
 import { ChatResizeHandle } from "./ChatResizeHandle";
 import { ChatHistoryResizeHandle } from "./ChatHistoryResizeHandle";
-import { LocalChatMiniPanel } from "./LocalChatMiniPanel";
-import type { LocalChatSessionActivity } from "./LocalChatMiniPanel";
+import { LocalChatMiniPanel, type LocalChatSessionActivity } from "./LocalChatMiniPanel";
 import { ChatShortcutHints } from "./ChatShortcutHints";
-import { scrollToSpawn } from "./sessionListUtils";
+import { scrollToSpawn, type SpawnOutlineItem } from "./sessionListUtils";
 import { useHistorySidebarModel } from "./useHistorySidebarModel";
-import type { SpawnOutlineItem } from "./sessionListUtils";
 import { settledChatView } from "../../utils/chatVisibility";
 import { useNotificationStore } from "../../stores/notificationStore";
 
-/** Exit-animation duration (ms). Must match `.hc-panel.is-closing` (--t-base). */
 const EXIT_MS = 180;
 
-/**
- * The main worktree for a fresh chat in `projectPath`, or null when the
- * project scope changed while it loaded (the chat would land in the wrong
- * project). Shared by every fresh-chat entry point.
- */
-async function loadFreshChatWorktree(
-  projectPath: string | null,
-  generation = getProjectScopeGeneration()
+function lookupSession(sessions: Record<string, ChatSession>, id: string | null): ChatSession | undefined {
+  if (!id || !Object.prototype.hasOwnProperty.call(sessions, id)) return undefined;
+  return sessions[id];
+}
+
+function computeActivityBySessionId(sessionList: readonly string[]): Map<string, LocalChatSessionActivity> {
+  const activity = new Map<string, LocalChatSessionActivity>();
+  const sessions = useChatStore.getState().sessions;
+  for (const id of sessionList) {
+    const session = lookupSession(sessions, id);
+    if (!session) continue;
+    const { compacting, turn } = phaseOf(session);
+    if (compacting) activity.set(session.id, "compacting");
+    else if (turn?.phase === "stopping") activity.set(session.id, "stopping");
+    else if (turn) activity.set(session.id, "thinking");
+  }
+  return activity;
+}
+
+function buildChildOutlineKey(sessionIdsToken: string, sessionActivityToken: string, sessionList: readonly string[]): string {
+  const sessions = useChatStore.getState().sessions;
+  const details = sessionList
+    .map((id) => {
+      const s = lookupSession(sessions, id);
+      return `${String(s?.harness)}:${String(s?.providerResumeId)}:${String(s?.projectPath)}`;
+    })
+    .join("\0");
+  return `${sessionIdsToken}\0${sessionActivityToken}\0${details}`;
+}
+
+function computeProjectLabels(
+  history: ReturnType<typeof useLocalChatHistory>,
+  sessionList: readonly string[],
+  sessionPaths: readonly (string | null | undefined)[],
+): Map<string, string> {
+  const labels = new Map<string, string>();
+  for (const group of history.allLocalSessionGroups)
+    for (const s of group.allSessions ?? group.sessions) labels.set(s.id, group.label);
+  sessionList.forEach((id, i) => {
+    const path = normalizeProjectPath(sessionPaths.at(i));
+    const label = path ? history.projectLabelsByPath.get(path) : undefined;
+    if (label) labels.set(id, label);
+  });
+  return labels;
+}
+
+function buildProviderThreadRequest(
+  parent: ChatSession,
+  parentSessionId: string,
+  agent: SpawnOutlineItem & { threadId: string },
+  preferredPaneId: string | undefined,
 ) {
-  const mainWorktree = await loadMainChatWorktree(projectPath);
-  return generation === getProjectScopeGeneration() ? { mainWorktree } : null;
+  const base = {
+    harness: parent.harness,
+    providerId: parent.providerId ?? null,
+    providerResumeId: agent.threadId,
+    ownerSessionId: parentSessionId,
+    projectPath: parent.projectPath ?? null,
+    label: agent.label,
+    title: agent.label,
+    model: parent.model ?? parent.selectedModelId ?? null,
+  };
+  return preferredPaneId === undefined ? base : { ...base, preferredPaneId };
 }
 
-/** Whether workspace entry `paneId` is still open. */
-function isOpenEntry(paneId: string) {
-  return useChatStore
-    .getState()
-    .paneLayout.order.some((pane) => pane.id === paneId);
-}
-
-/**
- * ChatWindowManager hosts the chat workspace in a floating-glass side panel
- * anchored on the right (design reference `.hc-panel`, opened by the
- * FloatingChatLauncher pill): the tab strip over the open chats with the
- * active one below it, plus the mini history when expanded. Each chat's
- * ChatWindow owns its header band and composer.
- */
 export function ChatWindowManager({
   renderObserver,
 }: {
   renderObserver?: (paneId: string, part: "transcript" | "composer") => void;
 }) {
   const activeSessionId = useChatStore((s) => s.activeSessionId);
-  const activeProviderThreadId = useChatStore((s) =>
-    s.activeSessionId
-      ? (s.sessions[s.activeSessionId]?.providerResumeId ?? null)
-      : null
-  );
-  const sessionIdsToken = useChatStore((s) =>
-    Object.keys(s.sessions).join("\0")
-  );
+  const activeProviderThreadId = useChatStore((s) => lookupSession(s.sessions, s.activeSessionId)?.providerResumeId ?? null);
+  const sessionIdsToken = useChatStore((s) => Object.keys(s.sessions).join("\0"));
   const activityRevisions = useChatStore((s) => s.activityRevisions);
   const spawnOutlineRevisions = useChatStore((s) => s.spawnOutlineRevisions);
   const panelOpen = useChatStore((s) => s.panelOpen);
-  const togglePanel = useChatStore((s) => s.togglePanel);
-  const selectPersistedSession = useChatStore((s) => s.selectPersistedSession);
-  const selectProviderThreadSession = useChatStore(
-    (s) => s.selectProviderThreadSession
+  const workspaceOrder = useChatStore((s) => s.paneLayout.order);
+  const chatActions = useChatStore(
+    useShallow((s) => ({
+      togglePanel: s.togglePanel,
+      selectPersistedSession: s.selectPersistedSession,
+      selectProviderThreadSession: s.selectProviderThreadSession,
+      deleteLocalSession: s.deleteLocalSession,
+      startFreshSession: s.startFreshSession,
+      bindPaneToSession: s.bindPaneToSession,
+      startFreshSessionInNewTab: s.startFreshSessionInNewTab,
+      focusPane: s.focusPane,
+      openRunPane: s.openRunPane,
+      moveChatBefore: s.moveChatBefore,
+    }))
   );
-  const deleteLocalSession = useChatStore((s) => s.deleteLocalSession);
-  const startFreshSession = useChatStore((s) => s.startFreshSession);
-  const bindPaneToSession = useChatStore((s) => s.bindPaneToSession);
-  const startFreshSessionInNewTab = useChatStore(
-    (s) => s.startFreshSessionInNewTab
+  const thinkingIndicatorStyle = usePreferencesStore((s) => s.thinkingIndicatorStyle);
+  const uiActions = useUIStore(
+    useShallow((s) => ({
+      setChatLayout: s.setChatLayout,
+      setPanelReach: s.setPanelReach,
+      clearPanelReach: s.clearPanelReach,
+      clearChatLayout: s.clearChatLayout,
+      setPresentation: s.setChatPanelPresentation,
+    }))
   );
-  const focusPane = useChatStore((s) => s.focusPane);
-  const openRunPane = useChatStore((s) => s.openRunPane);
-  const moveChatBefore = useChatStore((s) => s.moveChatBefore);
-  const markSessionClosed = useChatStore((s) => s.markSessionClosed);
-  const setSessionLifecycle = useChatStore((s) => s.setSessionLifecycle);
-  const setBackendSessionId = useChatStore((s) => s.setBackendSessionId);
-  const clearQueuedMessages = useChatStore((s) => s.clearQueuedMessages);
-  const thinkingIndicatorStyle = usePreferencesStore(
-    (state) => state.thinkingIndicatorStyle
-  );
+  const presentation = useUIStore((s) => s.chrome.chatPanelPresentation);
 
   const [shortcutsOpen, setShortcutsOpen] = useState(false);
   const [historyVisible, setHistoryVisible] = useState(true);
   const [deleteError, setDeleteError] = useState<string | null>(null);
+  const [revealSession, setRevealSession] = useState<{ sessionId: string; revision: number; fromSessionId: string | null } | null>(null);
 
-  const sessionList = useMemo(
-    () => sessionIdsToken.split("\0").filter(Boolean),
-    [sessionIdsToken]
-  );
-  const sessionActivityToken = sessionList
-    .map((sessionId) => `${sessionId}:${activityRevisions[sessionId] ?? 0}`)
-    .join("\0");
-  const activityBySessionId = useMemo(() => {
-    const activity = new Map<string, LocalChatSessionActivity>();
-    for (const sessionId of sessionList) {
-      const session = useChatStore.getState().sessions[sessionId];
-      if (!session) continue;
-      if (session.compactionActive) {
-        activity.set(session.id, "compacting");
-      } else if (session.activeTurn?.phase === "stopping") {
-        activity.set(session.id, "stopping");
-      } else if (session.activeTurn) {
-        activity.set(session.id, "thinking");
-      }
-    }
-    return activity;
-    // Streaming text can update `sessions` without changing row activity.
-    // Keep the map stable so the history panel does not re-render per delta.
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [sessionActivityToken]);
-  const spawnOutlineToken = sessionList
-    .map((sessionId) => `${sessionId}:${spawnOutlineRevisions[sessionId] ?? 0}`)
-    .join("\0");
+  const sessionList = useMemo(() => sessionIdsToken.split("\0").filter(Boolean), [sessionIdsToken]);
+  const sessionActivityToken = sessionList.map((id) => `${id}:${String(activityRevisions[id] ?? 0)}`).join("\0");
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const activityBySessionId = useMemo(() => computeActivityBySessionId(sessionList), [sessionActivityToken]);
+
+  const spawnOutlineToken = sessionList.map((id) => `${id}:${String(spawnOutlineRevisions[id] ?? 0)}`).join("\0");
   const discoveredChildOutlines = useChildChatSessions(
-    `${sessionIdsToken}\0${sessionActivityToken}\0${sessionList
-      .map((id) => {
-        const session = useChatStore.getState().sessions[id];
-        return `${session?.harness}:${session?.providerResumeId}:${session?.projectPath}`;
-      })
-      .join("\0")}`,
+    buildChildOutlineKey(sessionIdsToken, sessionActivityToken, sessionList),
     panelOpen
   );
 
-  const {
-    panelRef,
-    isMaximized,
-    isResizing,
-    isWindowResizing,
-    renderedPanelWidth,
-    panelInsets,
-    toggleMaximized,
-    toggleFromShortcut,
-    dismissMaximized,
-    resizePanel,
-    startResizeDrag,
-    collapseMaximized,
-  } = useChatPanelLayout();
+  const layout = useChatPanelLayout();
   const { historyWidth, resizeHistoryWidth } = useChatHistoryPanelLayout();
+  const history = useLocalChatHistory(layout.isMaximized);
 
-  const {
-    loadCurrentProjectPath,
-    commitCurrentProjectPath,
-    allLocalSessionGroups,
-    currentProject,
-    sessionQuery,
-    setSessionQuery,
-    projectGroupingWarning,
-    projectLabelsByPath,
-  } = useLocalChatHistory(isMaximized);
-  const sessionPaths = useChatStore(
-    useShallow((state) =>
-      sessionList.map((id) => {
-        // A listed pane can outlive its session record while it closes.
-        const sessions: Partial<Record<string, ChatSession>> = state.sessions;
-        return sessions[id]?.projectPath;
-      })
-    )
+  const sessionPaths = useChatStore(useShallow((s) => sessionList.map((id) => lookupSession(s.sessions, id)?.projectPath)));
+  const projectLabelBySessionId = useMemo(
+    () => computeProjectLabels(history, sessionList, sessionPaths),
+    [history, sessionList, sessionPaths]
   );
-  const projectLabelBySessionId = useMemo(() => {
-    const labels = new Map<string, string>();
-    for (const group of allLocalSessionGroups) {
-      for (const session of group.allSessions ?? group.sessions) {
-        labels.set(session.id, group.label);
-      }
-    }
-    sessionList.forEach((id, index) => {
-      const path = normalizeProjectPath(sessionPaths[index]);
-      const label = path ? projectLabelsByPath.get(path) : undefined;
-      if (label) labels.set(id, label);
-    });
-    return labels;
-  }, [allLocalSessionGroups, sessionList, sessionPaths, projectLabelsByPath]);
 
-  const [revealSession, setRevealSession] = useState<{
-    sessionId: string;
-    revision: number;
-    fromSessionId: string | null;
-  } | null>(null);
-
-  const workspaceOrder = useChatStore((s) => s.paneLayout.order);
   const tabs = useChatTabs(workspaceOrder, projectLabelBySessionId);
   const needingYou = useMemo(() => chatsNeedingYou(tabs), [tabs]);
-  const {
-    shownPane,
-    focusPaneByIndex,
-    focusPaneByOffset,
-    focusNeedingYou,
-    activatePane,
-    closePane,
-    closeActivePane,
-    moveActivePane,
-  } = useChatPaneManagement({ needingYou });
+  const panes = useChatPaneManagement({ needingYou });
+  const { shownPane } = panes;
   const shownPaneId = shownPane?.id ?? null;
-  const {
-    visibleHistoryProject,
-    spawnOutlineBySessionId,
-    childProviderThreadIds,
-    nestedHistoryIds,
-    matchingHistorySessions,
-    completedHistoryIds,
-    hiddenCompletedCount,
-    showCompletedHistory,
-    setShowCompletedHistory,
-    historyLoad,
-  } = useHistorySidebarModel({
-    visible: panelOpen && isMaximized && historyVisible && !!shownPane,
-    project: currentProject,
+
+  const sidebar = useHistorySidebarModel({
+    visible: panelOpen && layout.isMaximized && historyVisible && !!shownPane,
+    project: history.currentProject,
     sessionList,
     spawnOutlineToken,
     discoveredChildOutlines,
-    sessionQuery,
+    sessionQuery: history.sessionQuery,
   });
 
   const activeRunPane = isRunPane(shownPane) ? shownPane : null;
-  const historyMaxWidth = maxHistoryWidthForLayout(renderedPanelWidth);
-  const effectiveHistoryWidth = clampHistoryWidthForLayout(
-    historyWidth,
-    renderedPanelWidth
-  );
-  // The panel can be open briefly before the launcher finishes checking
-  // durable history, and it can show a resume choice without any runtime
-  // session loaded yet.
-  const open = panelOpen;
-  const setChatLayout = useUIStore((s) => s.setChatLayout);
-  const setPanelReach = useUIStore((s) => s.setPanelReach);
-  const clearPanelReach = useUIStore((s) => s.clearPanelReach);
-  const clearChatLayout = useUIStore((s) => s.clearChatLayout);
+  const historyMaxWidth = maxHistoryWidthForLayout(layout.renderedPanelWidth);
+  const effectiveHistoryWidth = clampHistoryWidthForLayout(historyWidth, layout.renderedPanelWidth);
 
-  useEffect(() => {
-    if (!open) setShortcutsOpen(false);
-  }, [open]);
+  useEffect(() => { if (!panelOpen) setShortcutsOpen(false); }, [panelOpen]);
 
   const closeChatPanel = useCallback(() => {
-    dismissMaximized();
-    togglePanel();
-  }, [dismissMaximized, togglePanel]);
+    layout.dismissMaximized();
+    chatActions.togglePanel();
+  }, [layout, chatActions]);
 
-  /**
-   * The current project and its main worktree for a fresh chat, or null when
-   * the project scope changed (or `paneId` closed) while they loaded.
-   */
   const loadFreshChatTarget = useCallback(
     async (paneId: string | null) => {
       const generation = getProjectScopeGeneration();
-      const projectPath = await loadCurrentProjectPath();
-      const loaded = await loadFreshChatWorktree(projectPath, generation);
-      if (!loaded) return null;
-      if (paneId !== null && !isOpenEntry(paneId)) return null;
-      commitCurrentProjectPath(projectPath);
-      return { projectPath, mainWorktree: loaded.mainWorktree };
+      const projectPath = await history.loadCurrentProjectPath();
+      const mainWorktree = await loadMainChatWorktree(projectPath);
+      if (generation !== getProjectScopeGeneration()) return null;
+      if (paneId !== null && !useChatStore.getState().paneLayout.order.some((p) => p.id === paneId)) return null;
+      history.commitCurrentProjectPath(projectPath);
+      return { projectPath, mainWorktree };
     },
-    [commitCurrentProjectPath, loadCurrentProjectPath]
+    [history]
   );
 
   const startFreshActiveSession = useCallback(
     async (paneId: string) => {
       const target = await loadFreshChatTarget(paneId);
       if (!target) return false;
-      const sessionId = startFreshSession(
-        "New Chat",
-        target.projectPath,
-        target.mainWorktree
-      );
-      return bindPaneToSession(paneId, sessionId);
+      const sessionId = chatActions.startFreshSession("New Chat", target.projectPath, target.mainWorktree);
+      return chatActions.bindPaneToSession(paneId, sessionId);
     },
-    [bindPaneToSession, loadFreshChatTarget, startFreshSession]
+    [chatActions, loadFreshChatTarget]
   );
 
-  /** ⌘⌥\ and the strip's "+": a fresh chat right after the active one. */
   const openFreshChat = useCallback(async () => {
     const target = await loadFreshChatTarget(null);
     if (!target) return false;
-    startFreshSessionInNewTab(
-      "New Chat",
-      target.projectPath,
-      target.mainWorktree
-    );
+    chatActions.startFreshSessionInNewTab("New Chat", target.projectPath, target.mainWorktree);
     return true;
-  }, [loadFreshChatTarget, startFreshSessionInNewTab]);
+  }, [chatActions, loadFreshChatTarget]);
 
   const toggleHistorySelector = useCallback(() => {
     setHistoryVisible(true);
-
-    if (!isMaximized) {
-      toggleMaximized();
-    }
-
-    // Focus the mini panel after maximize renders it.
-    requestAnimationFrame(() => {
-      document
-        .querySelector<HTMLElement>('[data-testid="local-chat-mini-panel"]')
-        ?.focus();
-    });
-
+    if (!layout.isMaximized) layout.toggleMaximized();
+    requestAnimationFrame(() => document.querySelector<HTMLElement>('[data-testid="local-chat-mini-panel"]')?.focus());
     return true;
-  }, [isMaximized, toggleMaximized]);
+  }, [layout]);
 
   const toggleHistoryVisibility = useCallback(() => {
-    if (!isMaximized) {
-      toggleHistorySelector();
-
-      return;
-    }
-
-    if (
-      historyVisible &&
-      document.activeElement?.closest(
-        ".hc-mini-history, .hc-history-resize-handle"
-      )
-    ) {
-      panelRef.current
-        ?.querySelector<HTMLElement>('[data-testid="chat-pane"]')
-        ?.focus();
-    }
-
-    setHistoryVisible((visible) => !visible);
-  }, [historyVisible, isMaximized, panelRef, toggleHistorySelector]);
+    if (!layout.isMaximized) { toggleHistorySelector(); return; }
+    if (historyVisible && document.activeElement?.closest(".hc-mini-history, .hc-history-resize-handle"))
+      layout.panelRef.current?.querySelector<HTMLElement>('[data-testid="chat-pane"]')?.focus();
+    setHistoryVisible((v) => !v);
+  }, [historyVisible, layout, toggleHistorySelector]);
 
   const selectHistorySessionForActivePane = useCallback(
-    async (sessionId: string, preferredPaneId?: string) => {
+    (sessionId: string, preferredPaneId?: string) => {
       setDeleteError(null);
-
-      const selected = await selectPersistedSession(sessionId, preferredPaneId);
-
-      return selected;
+      return chatActions.selectPersistedSession(sessionId, preferredPaneId);
     },
-    [selectPersistedSession]
+    [chatActions]
   );
 
   const focusHistorySearch = useCallback(() => {
-    if (!isMaximized) return false;
-
-    const focusSearch = () => {
-      document
-        .querySelector<HTMLInputElement>("#local-chat-session-search")
-        ?.focus();
-    };
-
-    if (!historyVisible) {
-      setHistoryVisible(true);
-      requestAnimationFrame(focusSearch);
-    } else {
-      focusSearch();
-    }
-
+    if (!layout.isMaximized) return false;
+    const focusSearch = () => document.querySelector<HTMLInputElement>("#local-chat-session-search")?.focus();
+    if (!historyVisible) { setHistoryVisible(true); requestAnimationFrame(focusSearch); }
+    else focusSearch();
     return true;
-  }, [historyVisible, isMaximized]);
+  }, [historyVisible, layout.isMaximized]);
 
   const selectHistorySessionByOffset = useCallback(
     (offset: number) => {
-      if (!isMaximized) return false;
-
-      const sessionItems = matchingHistorySessions;
-
-      if (sessionItems.length === 0) return false;
-
-      const cursor =
-        revealSession?.fromSessionId === activeSessionId
-          ? revealSession.sessionId
-          : activeSessionId;
-      const currentIndex = sessionItems.findIndex(
-        (session) => session.id === cursor
-      );
-      const nextIndex =
-        currentIndex < 0
-          ? offset < 0
-            ? sessionItems.length - 1
-            : 0
-          : (currentIndex + offset + sessionItems.length) % sessionItems.length;
-
+      if (!layout.isMaximized) return false;
+      const items = sidebar.matchingHistorySessions;
+      if (items.length === 0) return false;
+      const cursor = revealSession?.fromSessionId === activeSessionId ? revealSession.sessionId : activeSessionId;
+      const curIdx = items.findIndex((s) => s.id === cursor);
+      const nextIdx = curIdx < 0 ? (offset < 0 ? items.length - 1 : 0) : (curIdx + offset + items.length) % items.length;
+      const next = items.at(nextIdx);
+      if (!next) return false;
       setHistoryVisible(true);
-      setRevealSession((current) => ({
-        sessionId: sessionItems[nextIndex].id,
-        revision: (current?.revision ?? 0) + 1,
-        fromSessionId: activeSessionId,
-      }));
-
+      setRevealSession((cur) => ({ sessionId: next.id, revision: (cur?.revision ?? 0) + 1, fromSessionId: activeSessionId }));
       return true;
     },
-    [activeSessionId, isMaximized, matchingHistorySessions, revealSession]
+    [activeSessionId, layout.isMaximized, sidebar.matchingHistorySessions, revealSession]
   );
 
   const selectAgentThreadForActivePane = useCallback(
-    async (
-      parentSessionId: string,
-      agent: SpawnOutlineItem,
-      preferredPaneId?: string
-    ) => {
-      const targetPaneId =
-        preferredPaneId ??
-        useChatStore.getState().paneLayout.activeId ??
-        undefined;
-      if (agent.sessionId) {
-        await selectHistorySessionForActivePane(agent.sessionId, targetPaneId);
-        return null;
-      }
-
-      const parent = useChatStore.getState().sessions[parentSessionId];
-
+    async (parentSessionId: string, agent: SpawnOutlineItem, preferredPaneId?: string) => {
+      const targetPaneId = preferredPaneId ?? useChatStore.getState().paneLayout.activeId ?? undefined;
+      if (agent.sessionId) { await selectHistorySessionForActivePane(agent.sessionId, targetPaneId); return null; }
+      const parent = lookupSession(useChatStore.getState().sessions, parentSessionId);
       if (!parent || !agent.threadId) {
         await selectHistorySessionForActivePane(parentSessionId, targetPaneId);
-        requestAnimationFrame(() =>
-          scrollToSpawn(parentSessionId, agent.spawnId)
-        );
-
+        requestAnimationFrame(() => { scrollToSpawn(parentSessionId, agent.spawnId); });
         return null;
       }
-
       setDeleteError(null);
-
-      return selectProviderThreadSession({
-        harness: parent.harness,
-        providerId: parent.providerId ?? null,
-        providerResumeId: agent.threadId,
-        ownerSessionId: parentSessionId,
-        projectPath: parent.projectPath ?? null,
-        label: agent.label,
-        title: agent.label,
-        model: parent.model ?? parent.selectedModelId ?? null,
-        preferredPaneId: targetPaneId,
-      });
+      return chatActions.selectProviderThreadSession(
+        buildProviderThreadRequest(parent, parentSessionId, { ...agent, threadId: agent.threadId }, targetPaneId),
+      );
     },
-    [selectHistorySessionForActivePane, selectProviderThreadSession]
+    [selectHistorySessionForActivePane, chatActions]
   );
 
   const handleDeleteSession = useCallback(
     (sessionId: string) => {
       setDeleteError(null);
-
-      const reportCloseFailure = () => {
-        try {
-          useNotificationStore.getState().addNotification({
-            message:
-              "The chat was deleted, but some session cleanup may have failed.",
-            type: "error",
-            entity: "application",
-            entityId: `local-chat-close-${sessionId}`,
-          });
-        } catch (error) {
-          console.error("Could not report local chat close failure", error);
-        }
-      };
-
-      void deleteLocalSession(sessionId, async (target) => {
-        const closed = await doCloseSession(
-          target.backendSessionId!,
-          target.id,
-          {
-            markSessionClosed,
-            setSessionLifecycle,
-            setBackendSessionId,
-            clearQueuedMessages,
+      void chatActions
+        .deleteLocalSession(sessionId, async (target) => {
+          const backend = phaseOf(target).backend;
+          if (!backend) return;
+          if (!(await doCloseSession(backend, target.id, { markClosed: true })))
+            throw new Error("Provider session close failed");
+        })
+        .catch(() => {
+          try {
+            useNotificationStore.getState().addNotification({
+              message: "The chat was deleted, but some session cleanup may have failed.",
+              type: "error",
+              entity: "application",
+              entityId: `local-chat-close-${sessionId}`,
+            });
+          } catch (error) {
+            console.error("Could not report local chat close failure", error);
           }
-        );
-        if (!closed) throw new Error("Provider session close failed");
-      }).catch(reportCloseFailure);
+        });
     },
-    [
-      deleteLocalSession,
-      markSessionClosed,
-      setBackendSessionId,
-      clearQueuedMessages,
-      setSessionLifecycle,
-    ]
+    [chatActions]
   );
 
   const startFreshShownPaneSession = useCallback(
@@ -517,254 +316,156 @@ export function ChatWindowManager({
   );
 
   const sideColumns = useRef(new Map<string, SideColumnControls>());
-  const registerSideColumn = useCallback(
-    (paneId: string, controls: SideColumnControls | null) => {
-      if (controls) sideColumns.current.set(paneId, controls);
-      else sideColumns.current.delete(paneId);
-    },
-    []
-  );
-  const shownSideColumn = () =>
-    shownPaneId ? sideColumns.current.get(shownPaneId) : undefined;
+  const registerSideColumn = useCallback((paneId: string, controls: SideColumnControls | null) => {
+    if (controls) sideColumns.current.set(paneId, controls);
+    else sideColumns.current.delete(paneId);
+  }, []);
+  const shownSideColumn = () => (shownPaneId ? sideColumns.current.get(shownPaneId) : undefined);
 
   const paneFinds = useRef(new Map<string, () => boolean>());
-  const registerPaneFind = useCallback(
-    (paneId: string, openFind: (() => boolean) | null) => {
-      if (openFind) paneFinds.current.set(paneId, openFind);
-      else paneFinds.current.delete(paneId);
-    },
-    []
-  );
+  const registerPaneFind = useCallback((paneId: string, openFind: (() => boolean) | null) => {
+    if (openFind) paneFinds.current.set(paneId, openFind);
+    else paneFinds.current.delete(paneId);
+  }, []);
 
   const dispatch: ShortcutDispatchState = {
     shortcutsOpen,
     hasActiveSession: !!activeSessionId,
-    toggleExpanded: toggleFromShortcut,
-    focusPaneByIndex,
-    focusPaneByOffset,
-    focusNeedingYou,
-    moveActivePane,
+    toggleExpanded: layout.toggleFromShortcut,
+    focusPaneByIndex: panes.focusPaneByIndex,
+    focusPaneByOffset: panes.focusPaneByOffset,
+    focusNeedingYou: panes.focusNeedingYou,
+    moveActivePane: panes.moveActivePane,
     focusAreaByOffset: (offset) => moveChatArea(document.activeElement, offset),
     openFreshChat,
-    closeActivePane,
-    historyNavigationEnabled: isMaximized,
+    closeActivePane: panes.closeActivePane,
+    historyNavigationEnabled: layout.isMaximized,
     focusHistorySearch,
-    openPaneFind: () => {
-      const openFind = shownPaneId
-        ? paneFinds.current.get(shownPaneId)
-        : undefined;
-      return openFind ? openFind() : false;
-    },
+    openPaneFind: () => (shownPaneId ? paneFinds.current.get(shownPaneId)?.() : undefined) ?? false,
     selectHistorySessionByOffset,
     startFreshActiveSession: startFreshShownPaneSession,
     toggleHistorySelector,
     toggleHistoryVisibility,
     toggleSideColumn: () => shownSideColumn()?.toggle() ?? false,
-    toggleSideSection: (section) =>
-      shownSideColumn()?.toggleSection(section) ?? false,
+    toggleSideSection: (section) => shownSideColumn()?.toggleSection(section) ?? false,
   };
-  useChatKeyboardShortcuts({ open, dispatch, setShortcutsOpen });
-  // ⌘K entries run the same handlers as the keys (decision 49d12c2c §4.1).
-  const workspaceCommands = useRef<WorkspaceCommands | null>(null);
-  useLayoutEffect(() => {
-    workspaceCommands.current = {
-      ...dispatch,
-      openShortcutSheet: () => setShortcutsOpen(true),
-    };
-  });
-  const getWorkspaceCommands = useCallback(
-    () => workspaceCommands.current!,
-    []
-  );
+  useChatKeyboardShortcuts({ open: panelOpen, dispatch, setShortcutsOpen });
+
+  const commandsValue: WorkspaceCommands = { ...dispatch, openShortcutSheet: () => { setShortcutsOpen(true); } };
+  const workspaceCommands = useRef<WorkspaceCommands>(commandsValue);
+  useLayoutEffect(() => { workspaceCommands.current = commandsValue; });
+  const getWorkspaceCommands = useCallback(() => workspaceCommands.current, []);
 
   const workspaceChrome = useMemo(
-    () => ({
-      expanded: isMaximized,
-      onToggleExpanded: toggleMaximized,
-      onToggleHistory: toggleHistoryVisibility,
-    }),
-    [isMaximized, toggleMaximized, toggleHistoryVisibility]
+    () => ({ expanded: layout.isMaximized, onToggleExpanded: layout.toggleMaximized, onToggleHistory: toggleHistoryVisibility }),
+    [layout.isMaximized, layout.toggleMaximized, toggleHistoryVisibility]
   );
 
-  // Join the shared glass-panel focus model so Escape closes whichever panel is
-  // focused. The chat is globally mounted; it's "open" only while showing.
   const shouldHandleChatPanelEscape = useCallback(() => {
-    const activeElement = document.activeElement;
-    // Escape in a pane's find bar closes the bar, not the panel.
-    if (activeElement?.closest("[data-pane-find]")) return false;
-    if (
-      activeElement instanceof HTMLInputElement &&
-      activeElement.closest("[data-mini-history-search]") &&
-      activeElement.value
-    ) {
-      return false;
-    }
-    return true;
+    const active = document.activeElement;
+    if (active?.closest("[data-pane-find]")) return false;
+    return !(active instanceof HTMLInputElement && active.closest("[data-mini-history-search]") && active.value);
   }, []);
-  // Escape from a side column that expanded the chat returns to the compact
-  // chat.
-  const escapeChatPanel = () => {
-    if (!shownSideColumn()?.leaveExpanded()) closeChatPanel();
-  };
+
   const { isFocused, focusProps } = useGlassPanel({
     id: "chat",
-    isOpen: open,
-    onClose: escapeChatPanel,
+    isOpen: panelOpen,
+    onClose: () => { if (!shownSideColumn()?.leaveExpanded()) closeChatPanel(); },
     shouldHandleEscape: shouldHandleChatPanelEscape,
   });
 
-  // Defer unmount so the panel can drill back out to the edge on close. Sessions
-  // persist in the store through the close, so content stays put while it exits.
-  const exit = usePanelExitTransition(open, EXIT_MS);
-  const presentation = useUIStore((state) => state.chrome.chatPanelPresentation);
-  const setPresentation = useUIStore(
-    (state) => state.setChatPanelPresentation
-  );
+  const exit = usePanelExitTransition(panelOpen, EXIT_MS);
   const mounted = exit.mounted && presentation !== "suspended";
-  const { closing, onAnimationEnd } = exit;
+  const historyTransition = usePanelExitTransition(historyVisible, PANEL_SLIDE_MS);
 
   useLayoutEffect(() => {
-    const settled = settledChatView({ panelOpen: open, presentation });
-    if (settled.presentation !== presentation) {
-      setPresentation(settled.presentation);
-    }
-  }, [open, presentation, setPresentation]);
-  const history = usePanelExitTransition(historyVisible, PANEL_SLIDE_MS);
-
-  // Publish before paint so every page-local FloatingDetailPanel follows the
-  // chat width without a visible frame at the old right inset. `mounted` stays
-  // true through exit, keeping adjacent panels stable until chat is gone.
-  useLayoutEffect(() => {
-    setChatLayout({
-      isPresent: mounted,
-      renderedWidth: mounted ? renderedPanelWidth : 0,
-      isMaximized: mounted && isMaximized,
-    });
-  }, [isMaximized, mounted, renderedPanelWidth, setChatLayout]);
-
-  useEffect(() => () => clearChatLayout(), [clearChatLayout]);
-
-  const besidePage = mounted && !closing && !isMaximized;
-  const pageReach = besidePage ? SIDE_PANEL_INSET_PX + renderedPanelWidth : 0;
+    const settled = settledChatView({ panelOpen, presentation });
+    if (settled.presentation !== presentation) uiActions.setPresentation(settled.presentation);
+  }, [panelOpen, presentation, uiActions]);
 
   useLayoutEffect(() => {
-    setPanelReach(CHAT_PANEL_ID, pageReach);
-  }, [pageReach, setPanelReach]);
+    uiActions.setChatLayout({ isPresent: mounted, renderedWidth: mounted ? layout.renderedPanelWidth : 0, isMaximized: mounted && layout.isMaximized });
+  }, [layout.isMaximized, mounted, layout.renderedPanelWidth, uiActions]);
 
-  useLayoutEffect(
-    () => () => {
-      clearPanelReach(CHAT_PANEL_ID);
-    },
-    [clearPanelReach]
-  );
+  useEffect(() => () => { uiActions.clearChatLayout(); }, [uiActions]);
 
-  // Wide state is restored only after the exit surface disappears. Collapsing
-  // earlier would shrink the chat and move an adjacent panel during drill-out.
-  // Only the mounted → unmounted transition collapses: opening the closed
-  // panel straight into expanded (a run opened in chat) must stay expanded.
+  const pageReach = mounted && !exit.closing && !layout.isMaximized ? SIDE_PANEL_INSET_PX + layout.renderedPanelWidth : 0;
+  useLayoutEffect(() => { uiActions.setPanelReach(CHAT_PANEL_ID, pageReach); }, [pageReach, uiActions]);
+  useLayoutEffect(() => () => { uiActions.clearPanelReach(CHAT_PANEL_ID); }, [uiActions]);
+
   const wasMountedRef = useRef(mounted);
   useEffect(() => {
     const wasMounted = wasMountedRef.current;
     wasMountedRef.current = mounted;
-    if (wasMounted && !mounted) collapseMaximized();
-  }, [collapseMaximized, mounted]);
+    if (wasMounted && !mounted) layout.collapseMaximized();
+  }, [layout, mounted]);
 
-  if (!mounted) {
-    return null;
-  }
+  if (!mounted) return null;
 
   return (
     <div
-      ref={panelRef}
-      className={`hc-panel${closing ? " is-closing" : ""}`}
-      style={panelInsets}
+      ref={layout.panelRef}
+      className={`hc-panel${exit.closing ? " is-closing" : ""}`}
+      style={layout.panelInsets}
       data-testid="chat-window-manager"
       data-focused={isFocused || undefined}
-      data-closing={closing || undefined}
-      data-maximized={isMaximized || undefined}
-      data-resizing={isResizing || isWindowResizing || undefined}
-      onAnimationEnd={onAnimationEnd}
+      data-closing={exit.closing || undefined}
+      data-maximized={layout.isMaximized || undefined}
+      data-resizing={layout.isResizing || layout.isWindowResizing || undefined}
+      onAnimationEnd={exit.onAnimationEnd}
       {...focusProps}
     >
-      <ChatResizeHandle
-        renderedPanelWidth={renderedPanelWidth}
-        isResizing={isResizing}
-        startResizeDrag={startResizeDrag}
-        resizePanel={resizePanel}
-      />
+      <ChatResizeHandle renderedPanelWidth={layout.renderedPanelWidth} isResizing={layout.isResizing} startResizeDrag={layout.startResizeDrag} resizePanel={layout.resizePanel} />
       {shownPane && (
         <div className="hc-panel-main">
-          {isMaximized && history.mounted && (
+          {layout.isMaximized && historyTransition.mounted && (
             <LocalChatMiniPanel
               width={effectiveHistoryWidth}
-              motion={history.motionProps}
-              activeSessionId={
-                isRunPane(shownPane)
-                  ? ""
-                  : (activeSessionId ?? shownPane.sessionId)
-              }
+              motion={historyTransition.motionProps}
+              activeSessionId={isRunPane(shownPane) ? "" : (activeSessionId ?? shownPane.sessionId)}
               activeRunId={activeRunPane?.runId ?? null}
               activeProviderThreadId={activeProviderThreadId}
-              searchQuery={sessionQuery}
-              onSearchQueryChange={setSessionQuery}
-              project={visibleHistoryProject}
+              searchQuery={history.sessionQuery}
+              onSearchQueryChange={history.setSessionQuery}
+              project={sidebar.visibleHistoryProject}
               revealSession={revealSession}
-              excludedProviderThreadIds={childProviderThreadIds}
-              nestedSessionIds={nestedHistoryIds}
-              completedSessionIds={completedHistoryIds}
-              hiddenCompletedCount={hiddenCompletedCount}
-              showCompleted={showCompletedHistory}
-              onShowCompletedChange={setShowCompletedHistory}
-              historyLoad={historyLoad}
-              spawnOutlineBySessionId={spawnOutlineBySessionId}
+              excludedProviderThreadIds={sidebar.childProviderThreadIds}
+              nestedSessionIds={sidebar.nestedHistoryIds}
+              completedSessionIds={sidebar.completedHistoryIds}
+              hiddenCompletedCount={sidebar.hiddenCompletedCount}
+              showCompleted={sidebar.showCompletedHistory}
+              onShowCompletedChange={sidebar.setShowCompletedHistory}
+              historyLoad={sidebar.historyLoad}
+              spawnOutlineBySessionId={sidebar.spawnOutlineBySessionId}
               activityBySessionId={activityBySessionId}
               thinkingIndicatorStyle={thinkingIndicatorStyle}
-              projectWarning={projectGroupingWarning}
-              onSelect={(sessionId) => {
-                selectHistorySessionForActivePane(sessionId);
-              }}
-              onSelectAgent={(sessionId, agent) => {
-                void selectAgentThreadForActivePane(sessionId, agent);
-              }}
-              onSelectRun={(row) => {
-                openRunPane({
-                  taskId: row.taskId,
-                  runId: row.id,
-                  scope: row.scope,
-                });
-              }}
-              onSelectRunStep={(row, executionId) => {
-                openRunPane(
-                  { taskId: row.taskId, runId: row.id, scope: row.scope },
-                  { scrollToThreadId: executionId }
-                );
-              }}
+              projectWarning={history.projectGroupingWarning}
+              onSelect={(sessionId) => { void selectHistorySessionForActivePane(sessionId); }}
+              onSelectAgent={(sessionId, agent) => { void selectAgentThreadForActivePane(sessionId, agent); }}
+              onSelectRun={(row) => { chatActions.openRunPane({ taskId: row.taskId, runId: row.id, ...(row.scope !== undefined ? { scope: row.scope } : {}) }); }}
+              onSelectRunStep={(row, executionId) => { chatActions.openRunPane({ taskId: row.taskId, runId: row.id, ...(row.scope !== undefined ? { scope: row.scope } : {}) }, { scrollToThreadId: executionId }); }}
               deleteError={deleteError}
-              onDelete={(sessionId) => void handleDeleteSession(sessionId)}
+              onDelete={handleDeleteSession}
             />
           )}
-          {isMaximized && historyVisible && (
-            <ChatHistoryResizeHandle
-              historyWidth={effectiveHistoryWidth}
-              maxWidth={historyMaxWidth}
-              onResize={resizeHistoryWidth}
-            />
+          {layout.isMaximized && historyVisible && (
+            <ChatHistoryResizeHandle historyWidth={effectiveHistoryWidth} maxWidth={historyMaxWidth} onResize={resizeHistoryWidth} />
           )}
           <div className="hc-workspace">
             <ChatTabStrip
               tabs={tabs}
               activeId={shownPaneId}
-              expanded={isMaximized}
+              expanded={layout.isMaximized}
               needingYou={needingYou}
               historyVisible={historyVisible}
-              onSelect={focusPane}
-              onEnterChat={activatePane}
-              onClose={closePane}
-              onMoveBefore={moveChatBefore}
+              onSelect={chatActions.focusPane}
+              onEnterChat={panes.activatePane}
+              onClose={panes.closePane}
+              onMoveBefore={chatActions.moveChatBefore}
               onFreshChat={() => void openFreshChat()}
-              onToggleExpanded={toggleMaximized}
+              onToggleExpanded={layout.toggleMaximized}
               onToggleHistory={toggleHistoryVisibility}
-              onNextNeedingYou={() => focusNeedingYou(1)}
+              onNextNeedingYou={() => panes.focusNeedingYou(1)}
             />
             <WorkspaceCommandsContext.Provider value={getWorkspaceCommands}>
               <WorkspaceChromeContext.Provider value={workspaceChrome}>
@@ -772,21 +473,19 @@ export function ChatWindowManager({
                   registerSideColumn={registerSideColumn}
                   registerPaneFind={registerPaneFind}
                   shownPane={shownPane}
-                  tabPanels={isMaximized}
-                  focusPane={focusPane}
+                  tabPanels={layout.isMaximized}
+                  focusPane={chatActions.focusPane}
                   closeChatPanel={closeChatPanel}
                   startFreshActiveSession={startFreshActiveSession}
                   projectLabelBySessionId={projectLabelBySessionId}
-                  renderObserver={renderObserver}
+                  {...(renderObserver ? { renderObserver } : {})}
                 />
               </WorkspaceChromeContext.Provider>
             </WorkspaceCommandsContext.Provider>
           </div>
         </div>
       )}
-      {shortcutsOpen && (
-        <ChatShortcutHints onClose={() => setShortcutsOpen(false)} />
-      )}
+      {shortcutsOpen && <ChatShortcutHints onClose={() => { setShortcutsOpen(false); }} />}
     </div>
   );
 }

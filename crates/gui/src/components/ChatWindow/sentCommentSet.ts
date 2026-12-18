@@ -72,10 +72,10 @@ function quoteSegments(line: string): QuoteSegment[] {
   const pattern = /\*\*(.+?)\*\*/g;
   let last = 0;
   for (const match of line.matchAll(pattern)) {
-    const index = match.index ?? 0;
+    const { index } = match;
     if (index > last)
       segments.push({ text: line.slice(last, index), selected: false });
-    segments.push({ text: match[1], selected: true });
+    segments.push({ text: match.at(1) ?? "", selected: true });
     last = index + match[0].length;
   }
   if (last < line.length)
@@ -120,7 +120,7 @@ function textEntry(
   const flat = segmented.flat();
   const firstSelected = flat.findIndex((segment) => segment.selected);
   let lastSelected = flat.length - 1;
-  while (lastSelected >= 0 && !flat[lastSelected].selected) lastSelected--;
+  while (lastSelected >= 0 && !flat[lastSelected]?.selected) lastSelected--;
   const trimMarker = (value: string) => value.replace(/^…|…$/g, "");
   return {
     kind: "text",
@@ -175,17 +175,18 @@ function diffEntry(
   if (!heading) return null;
   // The code, when the comment was sent with any.
   const fence = FENCE.exec(lines[0] ?? "");
-  const close = fence ? lines.indexOf(fence[1], 1) : -1;
+  const close = fence?.[1] ? lines.indexOf(fence[1], 1) : -1;
   if (fence && close < 0) return null;
   const body = replyAfter(lines.slice(close + 1));
   if (body === null) return null;
 
   const [home, path, start, end, side, outdated] = heading;
+  if (home === undefined || path === undefined) return null;
   return {
     kind: "diff",
     number,
-    home: home!,
-    path: path!,
+    home,
+    path,
     startLine: start === undefined ? null : Number(start),
     endLine: end === undefined ? null : Number(end),
     side: side as "new" | "old",
@@ -220,10 +221,16 @@ export function parseSentComments(text: string): SentCommentSet | null {
   const lines = rest.split("\n");
   let index = 0;
   while (index < lines.length) {
-    const start = ENTRY_START.exec(lines[index]);
+    const line = lines.at(index);
+    if (line === undefined) return null;
+    const start = ENTRY_START.exec(line);
     if (!start || Number(start[1]) !== comments.length + 1) return null;
     let next = index + 1;
-    while (next < lines.length && !ENTRY_START.exec(lines[next])) next++;
+    while (next < lines.length) {
+      const candidate = lines.at(next);
+      if (candidate === undefined || ENTRY_START.exec(candidate)) break;
+      next++;
+    }
     const entry = lines.slice(index + 1, next);
     // Entries are separated by one blank line.
     if (next < lines.length) {
@@ -233,8 +240,9 @@ export function parseSentComments(text: string): SentCommentSet | null {
     const body = dedent(entry);
     if (!body) return null;
     const number = comments.length + 1;
+    const title = start.at(2) ?? "";
     const comment =
-      textEntry(number, start[2], body) ?? diffEntry(number, start[2], body);
+      textEntry(number, title, body) ?? diffEntry(number, title, body);
     if (!comment) return null;
     comments.push(comment);
     index = next;

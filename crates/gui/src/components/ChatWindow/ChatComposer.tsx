@@ -8,15 +8,10 @@ import type {
   LocalChatProviderInfo,
 } from "../../bindings";
 import type { ChatSession } from "../../stores/chatStore";
-import {
-  formatTextCommentsForReply,
-  type PendingComment,
-} from "./assistantTextComments";
+import { formatTextCommentsForReply, type PendingComment } from "./assistantTextComments";
 import { focusPaneTranscript } from "./chatAreas";
 import { PendingCommentChips } from "./PendingCommentChips";
-import { focusPendingComments } from "./pendingComments";
-import { isAttachment, mainChatTranscriptOf } from "./pendingComments";
-
+import { focusPendingComments, isAttachment, mainChatTranscriptOf } from "./pendingComments";
 import {
   LOCAL_CHAT_HARNESS_UNAVAILABLE_MESSAGE,
   LOCAL_CHAT_UNAVAILABLE_MESSAGE,
@@ -26,76 +21,54 @@ import { Dropdown } from "../molecules/Dropdown";
 import { Select } from "../atoms/Select";
 import { permissionModeOptions } from "./permissionModeOptions";
 
-function useHarnessPickerState(
-  visibleHarness: LocalChatHarnessInfo | null,
-  session: ChatSession,
-  isActive: boolean,
-  lockedHarness: boolean,
-  hasResume: boolean,
-  hasAvailableHarness: boolean,
-  supportedModelIds: Set<string>,
-  reasoningEfforts: LocalChatHarnessInfo["reasoning_efforts"],
-  supportedReasoningEffortIds: Set<string>,
-  supportedSpeedTierIds: Set<string>
+const unsupportedOpt = (unsupported: boolean, value: string | null | undefined) =>
+  unsupported ? [{ value: value ?? "", label: `Unsupported: ${String(value)}` }] : [];
+
+function harnessPickerState(
+  {
+    visibleHarness,
+    session,
+    isActive,
+    lockedHarness,
+    hasResume,
+    hasAvailableHarness,
+    supportedModelIds,
+    supportedReasoningEffortIds,
+    supportedSpeedTierIds,
+  }: ChatComposerProps,
+  reasoningEfforts: LocalChatHarnessInfo["reasoning_efforts"]
 ) {
   if (!visibleHarness) return null;
-
-  const selectedModelUnsupported =
-    !!session.selectedModelId &&
-    !supportedModelIds.has(session.selectedModelId);
-  const selectedReasoningEffortUnsupported =
-    !!session.selectedReasoningEffort &&
-    !supportedReasoningEffortIds.has(session.selectedReasoningEffort);
-  const selectedSpeedTierUnsupported =
-    !!session.selectedSpeedTier &&
-    !supportedSpeedTierIds.has(session.selectedSpeedTier);
-
-  // Model and effort apply per turn: a live or resumed conversation switches
-  // in place on its next turn, so neither picker locks once it has started.
-  // Without a selection a started conversation keeps its current setting.
-  const hasConversation =
-    isActive || lockedHarness || hasResume || !!session.providerResumeId;
-  const modelPickerDisabled =
-    !visibleHarness.available || (visibleHarness.models ?? []).length === 0;
-  const modelDefaultLabel = hasConversation
-    ? "Current model"
-    : visibleHarness.default_model_id
-      ? "Default model"
-      : "CLI default";
-
-  const effortPickerDisabled =
-    !visibleHarness.available || reasoningEfforts.length === 0;
-  const effortDefaultLabel = hasConversation
-    ? "Current effort"
-    : visibleHarness.default_reasoning_effort
-      ? "Default effort"
-      : "Provider default";
-  const speedPickerDisabled =
-    !visibleHarness.available || supportedSpeedTierIds.size === 0;
-  const speedPickerDisabledReason = !visibleHarness.available
-    ? LOCAL_CHAT_HARNESS_UNAVAILABLE_MESSAGE
-    : undefined;
-
-  const unavailableMessage = !visibleHarness.available
-    ? lockedHarness
-      ? LOCAL_CHAT_HARNESS_UNAVAILABLE_MESSAGE
-      : !hasAvailableHarness
-        ? LOCAL_CHAT_UNAVAILABLE_MESSAGE
-        : null
-    : null;
-
+  const hasConversation = isActive || lockedHarness || hasResume || !!session.providerResumeId;
+  const available = visibleHarness.available;
   return {
     hasConversation,
-    selectedModelUnsupported,
-    selectedReasoningEffortUnsupported,
-    modelPickerDisabled,
-    modelDefaultLabel,
-    effortPickerDisabled,
-    effortDefaultLabel,
-    selectedSpeedTierUnsupported,
-    speedPickerDisabled,
-    speedPickerDisabledReason,
-    unavailableMessage,
+    selectedModelUnsupported: !!session.selectedModelId && !supportedModelIds.has(session.selectedModelId),
+    selectedReasoningEffortUnsupported:
+      !!session.selectedReasoningEffort && !supportedReasoningEffortIds.has(session.selectedReasoningEffort),
+    selectedSpeedTierUnsupported:
+      !!session.selectedSpeedTier && !supportedSpeedTierIds.has(session.selectedSpeedTier),
+    modelPickerDisabled: !available || (visibleHarness.models ?? []).length === 0,
+    modelDefaultLabel: hasConversation
+      ? "Current model"
+      : visibleHarness.default_model_id
+        ? "Default model"
+        : "CLI default",
+    effortPickerDisabled: !available || reasoningEfforts.length === 0,
+    effortDefaultLabel: hasConversation
+      ? "Current effort"
+      : visibleHarness.default_reasoning_effort
+        ? "Default effort"
+        : "Provider default",
+    speedPickerDisabled: !available || supportedSpeedTierIds.size === 0,
+    speedPickerDisabledReason: !available ? LOCAL_CHAT_HARNESS_UNAVAILABLE_MESSAGE : undefined,
+    unavailableMessage: !available
+      ? lockedHarness
+        ? LOCAL_CHAT_HARNESS_UNAVAILABLE_MESSAGE
+        : !hasAvailableHarness
+          ? LOCAL_CHAT_UNAVAILABLE_MESSAGE
+          : null
+      : null,
   };
 }
 
@@ -106,11 +79,7 @@ interface ChatComposerProps {
   inputRef: React.RefObject<HTMLTextAreaElement | null>;
   harnessCatalog: LocalChatHarnessCatalog | null;
   visibleHarness: LocalChatHarnessInfo | null;
-  providerOptions: Array<{
-    provider: LocalChatProviderInfo;
-    info: LocalChatHarnessInfo;
-  }>;
-  /** Provider selected for the session; the harness is derived from it. */
+  providerOptions: Array<{ provider: LocalChatProviderInfo; info: LocalChatHarnessInfo }>;
   selectedProviderId: string;
   supportedModelIds: Set<string>;
   reasoningEfforts?: LocalChatHarnessInfo["reasoning_efforts"];
@@ -134,90 +103,79 @@ interface ChatComposerProps {
   pendingComments?: readonly PendingComment[];
   onUpdateComment?: (id: string, body: string) => void;
   onRemoveComment?: (id: string) => void;
-  /** Bring a diff comment into view in the diff it was written on. */
   onNavigateComment?: (id: string) => void;
-  /** The hovered or pinned comment, whose target is highlighted. */
   onActiveCommentChange?: (id: string | null) => void;
-  /** Pin a comment's details open, as a click on its chip does. */
   openCommentRequest?: { id: string; nonce: number } | null;
   onSend: (message?: string) => boolean | void;
   onSteer?: () => void;
   isSteering?: boolean;
   steeringStatus?: string;
-  /** Steering delivery phase; a failure renders as a warning row. */
   steeringPhase?: "pending" | "confirmed" | "failed";
   onStartSession: (initialPrompt?: string) => boolean | void;
   onHarnessChange: (event: React.ChangeEvent<HTMLSelectElement>) => void;
   onModelChange: (event: React.ChangeEvent<HTMLSelectElement>) => void;
-  onReasoningEffortChange: (
-    event: React.ChangeEvent<HTMLSelectElement>
-  ) => void;
+  onReasoningEffortChange: (event: React.ChangeEvent<HTMLSelectElement>) => void;
   onSpeedTierChange: (event: React.ChangeEvent<HTMLSelectElement>) => void;
   onPermissionModeChange: (value: string) => void;
-  /** Set to the model settings opener while the chip shows, else null. */
   modelSettingsHandle?: RefObject<(() => void) | null>;
 }
 
-export function ChatComposer({
-  session,
-  inputValue,
-  setInputValue,
-  inputRef,
-  harnessCatalog,
-  visibleHarness,
-  providerOptions,
-  selectedProviderId,
-  supportedModelIds,
-  reasoningEfforts,
-  supportedReasoningEffortIds,
-  speedTiers,
-  supportedSpeedTierIds,
-  isBusy,
-  isActive,
-  lockedHarness,
-  hasResume,
-  hasAvailableHarness,
-  canUseComposer,
-  canSendMessage,
-  shouldStartOrResume,
-  submitLabel,
-  composerPlaceholder,
-  ctxPct,
-  ctxColor,
-  usage,
-  threadTotalTokens,
-  pendingComments = [],
-  onUpdateComment,
-  onRemoveComment,
-  onNavigateComment,
-  onActiveCommentChange,
-  openCommentRequest = null,
-  onSend,
-  onSteer,
-  isSteering,
-  steeringStatus,
-  steeringPhase,
-  onStartSession,
-  onHarnessChange,
-  onModelChange,
-  onReasoningEffortChange,
-  onSpeedTierChange,
-  onPermissionModeChange,
-  modelSettingsHandle,
-}: ChatComposerProps) {
+export function ChatComposer(props: ChatComposerProps) {
+  const {
+    session,
+    inputValue,
+    setInputValue,
+    inputRef,
+    harnessCatalog,
+    visibleHarness,
+    providerOptions,
+    selectedProviderId,
+    reasoningEfforts,
+    speedTiers,
+    isBusy,
+    isActive,
+    lockedHarness,
+    canUseComposer,
+    canSendMessage,
+    shouldStartOrResume,
+    submitLabel,
+    composerPlaceholder,
+    ctxPct,
+    ctxColor,
+    usage,
+    threadTotalTokens,
+    pendingComments = [],
+    onUpdateComment,
+    onRemoveComment,
+    onNavigateComment,
+    onActiveCommentChange,
+    openCommentRequest = null,
+    onSend,
+    onSteer,
+    isSteering,
+    steeringStatus,
+    steeringPhase,
+    onStartSession,
+    onHarnessChange,
+    onModelChange,
+    onReasoningEffortChange,
+    onSpeedTierChange,
+    onPermissionModeChange,
+    modelSettingsHandle,
+  } = props;
+
   const [modelSettingsOpen, setModelSettingsOpen] = useState(false);
   const modelSettingsRef = useRef<HTMLDivElement | null>(null);
   const modelSettingsTriggerRef = useRef<HTMLButtonElement | null>(null);
+
   useEffect(() => {
     if (!modelSettingsOpen) return;
+    modelSettingsRef.current
+      ?.querySelector<HTMLElement>(".hc-model-pop :is(button, select, input):not(:disabled)")
+      ?.focus();
     const dismiss = (event: PointerEvent | MouseEvent) => {
-      if (!modelSettingsRef.current?.contains(event.target as Node)) {
-        setModelSettingsOpen(false);
-      }
+      if (!modelSettingsRef.current?.contains(event.target as Node)) setModelSettingsOpen(false);
     };
-    // Escape closes it wherever focus is: picking a model re-renders the
-    // pickers and can drop focus out of the popover. An open picker menu
-    // stops its own Escape first.
     const onKeyDown = (event: KeyboardEvent) => {
       if (event.key !== "Escape" || event.defaultPrevented) return;
       event.preventDefault();
@@ -231,84 +189,39 @@ export function ChatComposer({
       document.removeEventListener("keydown", onKeyDown);
     };
   }, [modelSettingsOpen]);
-  // The popover is a dialog: focus its first control on open, so it works
-  // from the keyboard (chip or palette) and Escape hands focus back.
-  useEffect(() => {
-    if (!modelSettingsOpen) return;
-    modelSettingsRef.current
-      ?.querySelector<HTMLElement>(
-        ".hc-model-pop :is(button, select, input):not(:disabled)"
-      )
-      ?.focus();
-  }, [modelSettingsOpen]);
-  const availableReasoningEfforts =
-    reasoningEfforts ?? visibleHarness?.reasoning_efforts ?? [];
-  const availablePermissionModes = permissionModeOptions(
-    session.harness,
-    visibleHarness?.permission_modes
-  );
-  const picker = useHarnessPickerState(
-    visibleHarness,
-    session,
-    isActive,
-    lockedHarness,
-    hasResume,
-    hasAvailableHarness,
-    supportedModelIds,
-    availableReasoningEfforts,
-    supportedReasoningEffortIds,
-    supportedSpeedTierIds
-  );
-  const hasModelSettings = Boolean(
-    (visibleHarness && picker) || harnessCatalog
-  );
+
+  const availableReasoningEfforts = reasoningEfforts ?? visibleHarness?.reasoning_efforts ?? [];
+  const availablePermissionModes = permissionModeOptions(session.harness, visibleHarness?.permission_modes);
+  const picker = harnessPickerState(props, availableReasoningEfforts);
+  const hasModelSettings = Boolean((visibleHarness && picker) || harnessCatalog);
+
   useEffect(() => {
     if (!modelSettingsHandle) return;
-    modelSettingsHandle.current = hasModelSettings
-      ? () => setModelSettingsOpen(true)
-      : null;
-    return () => {
-      modelSettingsHandle.current = null;
-    };
+    modelSettingsHandle.current = hasModelSettings ? () => { setModelSettingsOpen(true); } : null;
+    return () => { modelSettingsHandle.current = null; };
   }, [hasModelSettings, modelSettingsHandle]);
+
+  const nativeSettings = visibleHarness ? localChatCapabilities(visibleHarness.harness).nativeSettings : false;
   const canEditModel =
-    visibleHarness &&
-    (!localChatCapabilities(visibleHarness.harness).nativeSettings ||
-      !!visibleHarness.models?.length ||
-      !!visibleHarness.default_model_id);
-  const defaultSpeedTierId =
-    speedTiers.find((tier) => tier.is_default)?.id ?? speedTiers[0]?.id ?? "";
+    !!visibleHarness && (!nativeSettings || !!visibleHarness.models?.length || !!visibleHarness.default_model_id);
+  const defaultSpeedTierId = speedTiers.find((t) => t.is_default)?.id ?? speedTiers[0]?.id ?? "";
+
   const modelSummary = (() => {
     if (!visibleHarness || !picker) return null;
-    const selectedModel = (visibleHarness.models ?? []).find(
-      (model) => model.id === session.selectedModelId
-    );
     const modelLabel =
-      selectedModel?.label ??
+      (visibleHarness.models ?? []).find((m) => m.id === session.selectedModelId)?.label ??
       (session.selectedModelId && session.selectedModelId !== "default"
         ? session.selectedModelId
         : picker.modelDefaultLabel);
-    const selectedEffort = availableReasoningEfforts.find(
-      (effort) => effort.id === session.selectedReasoningEffort
-    );
-    const selectedTier = speedTiers.find(
-      (tier) => tier.id === session.selectedSpeedTier
-    );
-    const parts = [
-      localChatCapabilities(visibleHarness.harness).nativeSettings &&
-      !canEditModel
-        ? "Agent defaults"
-        : modelLabel,
-    ];
+    const selectedEffort = availableReasoningEfforts.find((e) => e.id === session.selectedReasoningEffort);
+    const selectedTier = speedTiers.find((t) => t.id === session.selectedSpeedTier);
+    const parts = [nativeSettings && !canEditModel ? "Agent defaults" : modelLabel];
     if (selectedEffort) parts.push(selectedEffort.label);
-    if (selectedTier && selectedTier.id !== defaultSpeedTierId) {
-      parts.push(selectedTier.label);
-    }
+    if (selectedTier && selectedTier.id !== defaultSpeedTierId) parts.push(selectedTier.label);
     return {
       providerLabel:
-        providerOptions.find(
-          ({ provider }) => provider.id === selectedProviderId
-        )?.provider.label ?? visibleHarness.label,
+        providerOptions.find(({ provider }) => provider.id === selectedProviderId)?.provider.label ??
+        visibleHarness.label,
       text: parts.join(" · "),
       needsAttention:
         picker.selectedModelUnsupported ||
@@ -316,48 +229,22 @@ export function ChatComposer({
         picker.selectedSpeedTierUnsupported,
     };
   })();
-  // A code attachment ("Send to main chat") may go without its own text: the
-  // follow-up or another comment carries the question.
+
   const hasReadyComments =
     pendingComments.length > 0 &&
-    pendingComments.every(
-      (comment) => comment.body.trim().length > 0 || isAttachment(comment)
-    ) &&
-    (inputValue.trim().length > 0 ||
-      pendingComments.some((comment) => comment.body.trim().length > 0));
-  const canSubmitComments =
-    hasReadyComments && (canSendMessage || shouldStartOrResume);
+    pendingComments.every((c) => c.body.trim().length > 0 || isAttachment(c)) &&
+    (inputValue.trim().length > 0 || pendingComments.some((c) => c.body.trim().length > 0));
   const submit = () => {
-    const followUp = inputValue.trim();
     if (!pendingComments.length) {
       if (canSendMessage) onSend();
       else onStartSession();
       return;
     }
     if (!hasReadyComments) return;
-
-    const message = formatTextCommentsForReply(pendingComments, followUp);
+    const message = formatTextCommentsForReply(pendingComments, inputValue.trim());
     if (canSendMessage) onSend(message);
     else onStartSession(message);
   };
-
-  const commentsAccessory = pendingComments.length ? (
-    <PendingCommentChips
-      pendingComments={pendingComments}
-      destination="reply"
-      testId="local-chat-pending-comments"
-      onUpdateComment={onUpdateComment}
-      onRemoveComment={onRemoveComment}
-      onNavigateComment={onNavigateComment}
-      onActiveCommentChange={onActiveCommentChange}
-      openCommentRequest={openCommentRequest}
-      transcriptOf={mainChatTranscriptOf}
-      onLeaveUp={focusPaneTranscript}
-      onLeaveDown={() => {
-        inputRef.current?.focus();
-      }}
-    />
-  ) : null;
 
   return (
     <div
@@ -371,12 +258,7 @@ export function ChatComposer({
           event.shiftKey
         )
           return;
-        // ⌘⌥↑ climbs the pane: comments, then the transcript.
-        if (
-          !focusPendingComments(event.currentTarget) &&
-          !focusPaneTranscript(inputRef.current)
-        )
-          return;
+        if (!focusPendingComments(event.currentTarget) && !focusPaneTranscript(inputRef.current)) return;
         event.preventDefault();
       }}
     >
@@ -409,16 +291,30 @@ export function ChatComposer({
           canSubmit={
             canUseComposer &&
             !isSteering &&
-            (pendingComments.length > 0
-              ? canSubmitComments
-              : inputValue.trim().length > 0 &&
-                (canSendMessage || shouldStartOrResume))
+            (canSendMessage || shouldStartOrResume) &&
+            (pendingComments.length > 0 ? hasReadyComments : inputValue.trim().length > 0)
           }
           placeholder={composerPlaceholder}
           buttonTitle={submitLabel}
           buttonAriaLabel={submitLabel}
           textareaTestId="local-chat-composer"
-          inputAccessory={commentsAccessory}
+          inputAccessory={
+            pendingComments.length ? (
+              <PendingCommentChips
+                pendingComments={pendingComments}
+                destination="reply"
+                testId="local-chat-pending-comments"
+                onUpdateComment={onUpdateComment}
+                onRemoveComment={onRemoveComment}
+                onNavigateComment={onNavigateComment}
+                onActiveCommentChange={onActiveCommentChange}
+                openCommentRequest={openCommentRequest}
+                transcriptOf={mainChatTranscriptOf}
+                onLeaveUp={focusPaneTranscript}
+                onLeaveDown={() => { inputRef.current?.focus(); }}
+              />
+            ) : null
+          }
           footerLeft={
             availablePermissionModes.length > 0 && (
               <div className="hc-chat-controls">
@@ -430,10 +326,7 @@ export function ChatComposer({
                     data-testid="local-chat-permission-mode-picker"
                     value={session.permissionMode ?? "default"}
                     onChange={onPermissionModeChange}
-                    options={availablePermissionModes.map((mode) => ({
-                      value: mode.value,
-                      label: mode.label,
-                    }))}
+                    options={availablePermissionModes.map(({ value, label }) => ({ value, label }))}
                   />
                 </span>
               </div>
@@ -444,19 +337,15 @@ export function ChatComposer({
               <CatalogSaveWarning sessionId={session.id} announce />
               {picker?.selectedModelUnsupported && !picker.hasConversation && (
                 <span role="alert" className="hc-composer-alert">
-                  Choose an available model or reset to Default model to start
-                  this chat.
+                  Choose an available model or reset to Default model to start this chat.
                 </span>
               )}
               {picker?.unavailableMessage && (
-                <span
-                  className="hc-provider-unavailable"
-                  data-testid="local-chat-provider-unavailable"
-                >
+                <span className="hc-provider-unavailable" data-testid="local-chat-provider-unavailable">
                   {picker.unavailableMessage}
                 </span>
               )}
-              {hasModelSettings ? (
+              {hasModelSettings && (
                 <div className="hc-model-settings" ref={modelSettingsRef}>
                   <button
                     ref={modelSettingsTriggerRef}
@@ -466,30 +355,15 @@ export function ChatComposer({
                     aria-haspopup="dialog"
                     aria-expanded={modelSettingsOpen}
                     data-testid="local-chat-model-settings"
-                    title={
-                      modelSummary
-                        ? `${modelSummary.providerLabel} · ${modelSummary.text}`
-                        : "Choose a provider"
-                    }
-                    onClick={() => setModelSettingsOpen((open) => !open)}
+                    title={modelSummary ? `${modelSummary.providerLabel} · ${modelSummary.text}` : "Choose a provider"}
+                    onClick={() => { setModelSettingsOpen((open) => !open); }}
                   >
-                    <span className="hc-model-chip-provider">
-                      {modelSummary?.providerLabel ?? "Provider"}
-                    </span>
-                    {modelSummary && (
-                      <span className="hc-model-chip-text">
-                        {modelSummary.text}
-                      </span>
-                    )}
+                    <span className="hc-model-chip-provider">{modelSummary?.providerLabel ?? "Provider"}</span>
+                    {modelSummary && <span className="hc-model-chip-text">{modelSummary.text}</span>}
                     <span aria-hidden="true" className="ctl-caret" />
                   </button>
                   {modelSettingsOpen && (
-                    <div
-                      className="hc-model-pop"
-                      role="dialog"
-                      aria-label="Model settings"
-                      data-testid="local-chat-model-settings-popover"
-                    >
+                    <div className="hc-model-pop" role="dialog" aria-label="Model settings" data-testid="local-chat-model-settings-popover">
                       {harnessCatalog && (
                         <div className="hc-model-row hc-provider-picker">
                           <span>Provider</span>
@@ -499,10 +373,7 @@ export function ChatComposer({
                             value={selectedProviderId}
                             onChange={onHarnessChange}
                             disabled={isBusy || isActive || lockedHarness}
-                            options={providerOptions.map(({ provider }) => ({
-                              value: provider.id,
-                              label: provider.label,
-                            }))}
+                            options={providerOptions.map(({ provider }) => ({ value: provider.id, label: provider.label }))}
                           />
                         </div>
                       )}
@@ -514,8 +385,7 @@ export function ChatComposer({
                               aria-label={`${visibleHarness.label} model`}
                               data-testid="local-chat-model-picker"
                               value={
-                                selectedProviderId === "openai" &&
-                                session.selectedModelId === "default"
+                                selectedProviderId === "openai" && session.selectedModelId === "default"
                                   ? ""
                                   : (session.selectedModelId ?? "")
                               }
@@ -523,30 +393,12 @@ export function ChatComposer({
                               disabled={picker.modelPickerDisabled}
                               options={[
                                 { value: "", label: picker.modelDefaultLabel },
-                                ...(picker.selectedModelUnsupported
-                                  ? [
-                                      {
-                                        value: session.selectedModelId ?? "",
-                                        label: `Unsupported: ${session.selectedModelId}`,
-                                      },
-                                    ]
-                                  : []),
+                                ...unsupportedOpt(picker.selectedModelUnsupported, session.selectedModelId),
                                 ...(visibleHarness.models ?? [])
-                                  .filter(
-                                    (model) =>
-                                      !(
-                                        selectedProviderId === "openai" &&
-                                        model.id === "default"
-                                      )
-                                  )
-                                  .map((model) => ({
-                                    value: model.id,
-                                    label:
-                                      model.label +
-                                      (model.id ===
-                                      visibleHarness.default_model_id
-                                        ? " (default)"
-                                        : ""),
+                                  .filter((m) => !(selectedProviderId === "openai" && m.id === "default"))
+                                  .map((m) => ({
+                                    value: m.id,
+                                    label: m.label + (m.id === visibleHarness.default_model_id ? " (default)" : ""),
                                   })),
                               ]}
                             />
@@ -561,76 +413,34 @@ export function ChatComposer({
                                 onChange={onReasoningEffortChange}
                                 disabled={picker.effortPickerDisabled}
                                 options={[
-                                  {
-                                    value: "",
-                                    label: picker.effortDefaultLabel,
-                                  },
-                                  ...(picker.selectedReasoningEffortUnsupported
-                                    ? [
-                                        {
-                                          value:
-                                            session.selectedReasoningEffort ??
-                                            "",
-                                          label: `Unsupported: ${session.selectedReasoningEffort}`,
-                                        },
-                                      ]
-                                    : []),
-                                  ...availableReasoningEfforts.map(
-                                    (effort) => ({
-                                      value: effort.id,
-                                      label:
-                                        effort.label +
-                                        (effort.id ===
-                                          visibleHarness.default_reasoning_effort &&
-                                        (!localChatCapabilities(
-                                          visibleHarness.harness
-                                        ).nativeSettings ||
-                                          !session.selectedModelId ||
-                                          session.selectedModelId ===
-                                            visibleHarness.default_model_id)
-                                          ? " (default)"
-                                          : ""),
-                                    })
-                                  ),
+                                  { value: "", label: picker.effortDefaultLabel },
+                                  ...unsupportedOpt(picker.selectedReasoningEffortUnsupported, session.selectedReasoningEffort),
+                                  ...availableReasoningEfforts.map((effort) => ({
+                                    value: effort.id,
+                                    label:
+                                      effort.label +
+                                      (effort.id === visibleHarness.default_reasoning_effort &&
+                                      (!nativeSettings || !session.selectedModelId || session.selectedModelId === visibleHarness.default_model_id)
+                                        ? " (default)"
+                                        : ""),
+                                  })),
                                 ]}
                               />
                             </div>
                           )}
-                          {(speedTiers.length > 1 ||
-                            picker.selectedSpeedTierUnsupported) && (
-                            <div
-                              className="hc-model-row hc-speed-picker"
-                              title={picker.speedPickerDisabledReason}
-                            >
+                          {(speedTiers.length > 1 || picker.selectedSpeedTierUnsupported) && (
+                            <div className="hc-model-row hc-speed-picker" title={picker.speedPickerDisabledReason}>
                               <span>Speed</span>
                               <Select
                                 aria-label={`${visibleHarness.label} speed tier`}
                                 data-testid="local-chat-speed-tier-picker"
-                                value={
-                                  session.selectedSpeedTier ??
-                                  (picker.hasConversation
-                                    ? ""
-                                    : defaultSpeedTierId)
-                                }
+                                value={session.selectedSpeedTier ?? (picker.hasConversation ? "" : defaultSpeedTierId)}
                                 onChange={onSpeedTierChange}
                                 disabled={picker.speedPickerDisabled}
                                 options={[
-                                  ...(picker.hasConversation
-                                    ? [{ value: "", label: "Current tier" }]
-                                    : []),
-                                  ...(picker.selectedSpeedTierUnsupported
-                                    ? [
-                                        {
-                                          value:
-                                            session.selectedSpeedTier ?? "",
-                                          label: `Unsupported: ${session.selectedSpeedTier}`,
-                                        },
-                                      ]
-                                    : []),
-                                  ...speedTiers.map((tier) => ({
-                                    value: tier.id,
-                                    label: tier.label,
-                                  })),
+                                  ...(picker.hasConversation ? [{ value: "", label: "Current tier" }] : []),
+                                  ...unsupportedOpt(picker.selectedSpeedTierUnsupported, session.selectedSpeedTier),
+                                  ...speedTiers.map((t) => ({ value: t.id, label: t.label })),
                                 ]}
                               />
                             </div>
@@ -640,8 +450,8 @@ export function ChatComposer({
                     </div>
                   )}
                 </div>
-              ) : null}
-              {usage && usage.max > 0 ? (
+              )}
+              {usage && usage.max > 0 && (
                 <ContextRing
                   pct={ctxPct}
                   color={ctxColor}
@@ -649,7 +459,7 @@ export function ChatComposer({
                   model={session.model}
                   threadTotalTokens={threadTotalTokens}
                 />
-              ) : null}
+              )}
             </div>
           }
         />

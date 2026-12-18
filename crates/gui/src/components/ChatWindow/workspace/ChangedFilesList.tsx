@@ -96,7 +96,7 @@ export function ChangedFilesList({
                     activePath === item.path ? "location" : undefined
                   }
                   title={label}
-                  onClick={() => onJump(item.path)}
+                  onClick={() => { onJump(item.path); }}
                 >
                   <span
                     className={`changes-file-status is-${item.status}`}
@@ -139,7 +139,7 @@ export function ChangedFilesList({
                             aria-current={
                               step.id === current ? "step" : undefined
                             }
-                            onClick={() => walk.goToStep(step)}
+                            onClick={() => { walk.goToStep(step); }}
                           >
                             <span className="hunk-walk-queue-mark">
                               {reviewed && (

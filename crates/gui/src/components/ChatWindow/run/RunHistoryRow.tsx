@@ -42,7 +42,7 @@ export function RunHistoryRow({
           <button
             type="button"
             className="hc-mini-history-open"
-            onClick={() => onSelect(row)}
+            onClick={() => { onSelect(row); }}
             title={`Open run ${run.id}`}
             aria-label={`Open run ${title}`}
             aria-current={isActive ? "true" : undefined}
@@ -98,7 +98,7 @@ function RunSteps({
         aria-label={`Steps for ${title}`}
         aria-expanded={expanded}
         aria-controls={rowsId}
-        onClick={() => setExpanded((current) => !current)}
+        onClick={() => { setExpanded((current) => !current); }}
       >
         <span aria-hidden="true">{expanded ? "▾" : "▸"}</span>
         <span>Steps</span>

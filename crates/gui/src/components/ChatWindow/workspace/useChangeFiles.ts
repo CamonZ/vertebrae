@@ -43,9 +43,9 @@ interface Entry {
 
 export interface ChangeFiles {
   /** Load a file once per patch and mode (no-op without a loader). */
-  request(path: string): void;
+  request: (path: string) => void;
   /** The file loaded for its current patch and mode; null until then. */
-  fileFor(path: string): ChangeFile | null;
+  fileFor: (path: string) => ChangeFile | null;
 }
 
 const text = (body: FileBody): string | null =>
@@ -128,7 +128,7 @@ export function useChangeFiles(
       setLoaded((current) => new Map(current).set(path, { ...key, file }));
     };
     load(change, semantic).then(
-      (sides) => store(changeFile(change, patches.get(path), sides, semantic)),
+      (sides) => { store(changeFile(change, patches.get(path), sides, semantic)); },
       (error: unknown) => {
         console.error("Could not load", path, error);
         const message = String(error);

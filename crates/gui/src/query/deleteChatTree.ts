@@ -1,3 +1,4 @@
+import { phaseOf } from "../chat/chatSession";
 import { useUIStore } from "../stores/uiStore";
 import { commands, type LocalChatHarnessKind } from "../bindings";
 import type { ChatSession } from "../stores/chatStore";
@@ -83,6 +84,14 @@ export async function deleteChatTree(
     errors.push(error);
   };
 
+  function closeRuntime(session: ChatSession | undefined) {
+    if (!session || !close) return;
+    const { backend } = phaseOf(session);
+    if (!backend || closed.has(backend)) return;
+    closed.add(backend);
+    pending.push(close(session).catch(record));
+  }
+
   function detach(roots: Iterable<string>) {
     const ids = descendants(roots, known);
     const live = runtime();
@@ -90,11 +99,7 @@ export async function deleteChatTree(
       if (removed.has(id)) continue;
       removed.add(id);
       pending.push(cleanup(id).catch(record));
-      const session = lookup(live, id);
-      if (session?.backendSessionId && close && !closed.has(session.backendSessionId)) {
-        closed.add(session.backendSessionId);
-        pending.push(close(session).catch(record));
-      }
+      closeRuntime(lookup(live, id));
       const thread = lookup(known, id);
       if (thread?.providerResumeId)
         queue.set(providerThreadSessionId(thread.harness, thread.providerResumeId), thread);

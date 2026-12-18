@@ -18,11 +18,9 @@ export type SpawnOutlineItem = {
 
 export function formatSessionTime(value: string): string {
   const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return "";
-  return date.toLocaleDateString(undefined, {
-    month: "short",
-    day: "numeric",
-  });
+  return Number.isNaN(date.getTime())
+    ? ""
+    : date.toLocaleDateString(undefined, { month: "short", day: "numeric" });
 }
 
 export function formatSessionModel(session: LocalChatSessionSummary): string {
@@ -30,47 +28,47 @@ export function formatSessionModel(session: LocalChatSessionSummary): string {
   return model ? model.replace(/^claude-/i, "") : "Chat";
 }
 
-export function isAgentSpawnTool(toolName: string): boolean {
-  return /^(agent|task)$/i.test(toolName);
-}
+export const isAgentSpawnTool = (toolName: string): boolean => /^(agent|task)$/i.test(toolName);
 
 export function parseToolInput(input: string): Record<string, unknown> {
   try {
     const parsed = JSON.parse(input) as unknown;
-    if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+    if (parsed && typeof parsed === "object" && !Array.isArray(parsed))
       return parsed as Record<string, unknown>;
-    }
   } catch {
     // Fall through to empty input.
   }
   return {};
 }
 
-export function stringValue(value: unknown): string {
-  return typeof value === "string" ? value.trim() : "";
-}
+export const stringValue = (value: unknown): string =>
+  typeof value === "string" ? value.trim() : "";
 
-type AgentOutlineSource = {
-  key: string;
-  name: string;
-  role: string;
-  status: string;
-};
+type AgentOutlineSource = { key: string; name: string; role: string; status: string };
+type SpawnOutlineCandidate = SpawnOutlineItem & { agentKey: string; isSpawn: boolean };
 
-type SpawnOutlineCandidate = SpawnOutlineItem & {
-  agentKey: string;
-  isSpawn: boolean;
-};
+const THREAD_ID_FIELDS = [
+  "thread_id", "threadId", "receiver_thread_id", "receiverThreadId",
+  "agent_id", "agentId", "agent_path", "agentPath", "path", "id",
+] as const;
+const SINGLE_NAME_FIELDS = [
+  "agent_nickname", "agentNickname", "new_agent_nickname",
+  "newAgentNickname", "receiver_agent_nickname", "receiverAgentNickname",
+] as const;
+const NAME_FIELDS = [...SINGLE_NAME_FIELDS, "nickname", "name"] as const;
+const SINGLE_ROLE_FIELDS = [
+  "agent_role", "agentRole", "new_agent_role",
+  "newAgentRole", "receiver_agent_role", "receiverAgentRole",
+] as const;
+const ROLE_FIELDS = [...SINGLE_ROLE_FIELDS, "agent_type", "agentType", "role"] as const;
+const AGENT_LIST_FIELDS = ["receiver_agents", "receiverAgents", "agent_statuses", "agentStatuses"] as const;
 
-function recordValue(value: unknown): Record<string, unknown> | null {
-  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
-  return value as Record<string, unknown>;
-}
+const recordValue = (value: unknown): Record<string, unknown> | null =>
+  value && typeof value === "object" && !Array.isArray(value)
+    ? (value as Record<string, unknown>)
+    : null;
 
-function stringField(
-  source: Record<string, unknown>,
-  fields: readonly string[]
-): string {
+function stringField(source: Record<string, unknown>, fields: readonly string[]): string {
   for (const field of fields) {
     const value = stringValue(source[field]);
     if (value) return value;
@@ -78,51 +76,16 @@ function stringField(
   return "";
 }
 
-function collectAgentRows(
-  input: Record<string, unknown>
-): AgentOutlineSource[] {
+function collectAgentRows(input: Record<string, unknown>): AgentOutlineSource[] {
   const rows = new Map<string, AgentOutlineSource>();
-  const receiverThreadIds =
-    input.receiver_thread_ids ?? input.receiverThreadIds ?? [];
-  const receiverThreadIdAt = (index: number): string => {
-    if (!Array.isArray(receiverThreadIds)) return "";
-    return stringValue(receiverThreadIds[index]);
-  };
+  const receiverThreadIds = input.receiver_thread_ids ?? input.receiverThreadIds ?? [];
+  const receiverThreadIdAt = (index: number): string =>
+    Array.isArray(receiverThreadIds) ? stringValue(receiverThreadIds[index]) : "";
 
   const addRow = (source: Record<string, unknown>, fallbackKey: string) => {
-    const threadId = stringField(source, [
-      "thread_id",
-      "threadId",
-      "receiver_thread_id",
-      "receiverThreadId",
-      "agent_id",
-      "agentId",
-      "agent_path",
-      "agentPath",
-      "path",
-      "id",
-    ]);
-    const name = stringField(source, [
-      "agent_nickname",
-      "agentNickname",
-      "new_agent_nickname",
-      "newAgentNickname",
-      "receiver_agent_nickname",
-      "receiverAgentNickname",
-      "nickname",
-      "name",
-    ]);
-    const role = stringField(source, [
-      "agent_role",
-      "agentRole",
-      "new_agent_role",
-      "newAgentRole",
-      "receiver_agent_role",
-      "receiverAgentRole",
-      "agent_type",
-      "agentType",
-      "role",
-    ]);
+    const threadId = stringField(source, THREAD_ID_FIELDS);
+    const name = stringField(source, NAME_FIELDS);
+    const role = stringField(source, ROLE_FIELDS);
     const statusValue = source.status;
     const status =
       typeof statusValue === "string"
@@ -137,20 +100,16 @@ function collectAgentRows(
     const previous = rows.get(existingKey);
     if (!previous) return;
     rows.delete(existingKey);
-    rows.set(threadId || previous.key || key, {
-      key: threadId || previous.key || key,
+    const mergedKey = threadId || previous.key || key;
+    rows.set(mergedKey, {
+      key: mergedKey,
       name: previous.name || name,
       role: previous.role || role,
       status: status || previous.status,
     });
   };
 
-  for (const field of [
-    "receiver_agents",
-    "receiverAgents",
-    "agent_statuses",
-    "agentStatuses",
-  ]) {
+  for (const field of AGENT_LIST_FIELDS) {
     const agents = input[field];
     if (!Array.isArray(agents)) continue;
     agents.forEach((agent, index) => {
@@ -158,28 +117,21 @@ function collectAgentRows(
       if (record) {
         addRow(
           {
-            thread_id:
-              stringField(record, ["thread_id", "threadId"]) ||
-              receiverThreadIdAt(index),
+            thread_id: stringField(record, ["thread_id", "threadId"]) || receiverThreadIdAt(index),
             ...record,
           },
-          `${field}-${index}`
+          `${field}-${String(index)}`
         );
       }
     });
   }
 
-  const agentsStates =
-    recordValue(input.agents_states) ?? recordValue(input.agentsStates);
+  const agentsStates = recordValue(input.agents_states) ?? recordValue(input.agentsStates);
   if (agentsStates) {
     for (const [threadId, state] of Object.entries(agentsStates)) {
       const stateRecord = recordValue(state);
       addRow(
-        {
-          ...(stateRecord ?? {}),
-          thread_id: threadId,
-          status: stringValue(state) || stateRecord?.status,
-        },
+        { ...(stateRecord ?? {}), thread_id: threadId, status: stringValue(state) || stateRecord?.status },
         threadId
       );
     }
@@ -188,33 +140,15 @@ function collectAgentRows(
   if (Array.isArray(receiverThreadIds)) {
     receiverThreadIds.forEach((threadId, index) => {
       const value = stringValue(threadId);
-      if (value) addRow({ thread_id: value }, `receiver-${index}`);
+      if (value) addRow({ thread_id: value }, `receiver-${String(index)}`);
     });
   }
 
-  const singleAgentName = stringField(input, [
-    "agent_nickname",
-    "agentNickname",
-    "new_agent_nickname",
-    "newAgentNickname",
-    "receiver_agent_nickname",
-    "receiverAgentNickname",
-  ]);
-  const singleAgentRole = stringField(input, [
-    "agent_role",
-    "agentRole",
-    "new_agent_role",
-    "newAgentRole",
-    "receiver_agent_role",
-    "receiverAgentRole",
-  ]);
+  const singleAgentName = stringField(input, SINGLE_NAME_FIELDS);
+  const singleAgentRole = stringField(input, SINGLE_ROLE_FIELDS);
   if (singleAgentName || singleAgentRole) {
     addRow(
-      {
-        thread_id: receiverThreadIdAt(0),
-        agent_nickname: singleAgentName,
-        agent_role: singleAgentRole,
-      },
+      { thread_id: receiverThreadIdAt(0), agent_nickname: singleAgentName, agent_role: singleAgentRole },
       "agent"
     );
   }
@@ -232,29 +166,23 @@ function findMergeKey(
     if (incoming.threadId && row.key === incoming.threadId) return key;
   }
   if (rows.size !== 1) return null;
-  const [[key, row]] = Array.from(rows.entries());
+  const first = rows.entries().next().value;
+  if (!first) return null;
+  const [key, row] = first;
   if (incoming.name && !row.name) return key;
   if (incoming.threadId && row.name && !incoming.name) return key;
   return null;
 }
 
-function shortThreadLabel(threadId: string): string {
-  return threadId.length > 8 ? threadId.slice(-8) : threadId;
-}
+const shortThreadLabel = (threadId: string): string =>
+  threadId.length > 8 ? threadId.slice(-8) : threadId;
 
-export function buildSpawnOutline(
-  messages: readonly ChatMessage[]
-): SpawnOutlineItem[] {
+export function buildSpawnOutline(messages: readonly ChatMessage[]): SpawnOutlineItem[] {
   const byAgent = new Map<string, SpawnOutlineCandidate>();
 
   messages.forEach((message) => {
-    if (
-      message.kind !== "tool_call" ||
-      message.parentToolUseId ||
-      !isAgentSpawnTool(message.toolName)
-    ) {
+    if (message.kind !== "tool_call" || message.parentToolUseId || !isAgentSpawnTool(message.toolName))
       return;
-    }
 
     const input = parseToolInput(message.input);
     const isSpawn = isSpawnAgentCall(input);
@@ -268,7 +196,6 @@ export function buildSpawnOutline(
           isSpawn,
           id: message.toolId,
           spawnId: message.toolId,
-          threadId: undefined,
           label: description || "Agent",
           detail: subagent || message.toolName,
         });
@@ -278,27 +205,25 @@ export function buildSpawnOutline(
 
     agents.forEach((agent, index) => {
       mergeSpawnCandidate(byAgent, {
-        agentKey: agent.key || `${message.toolId}:${index}`,
+        agentKey: agent.key || `${message.toolId}:${String(index)}`,
         isSpawn,
         id: `${message.toolId}:${agent.key || index}`,
         spawnId: message.toolId,
-        threadId: agent.key || undefined,
-        label:
-          agent.name ||
-          (agent.key ? `Agent ${shortThreadLabel(agent.key)}` : "Agent"),
+        ...(agent.key ? { threadId: agent.key } : {}),
+        label: agent.name || (agent.key ? `Agent ${shortThreadLabel(agent.key)}` : "Agent"),
         detail: agent.status || agent.role || subagent || message.toolName,
       });
     });
   });
 
   return Array.from(byAgent.values())
-    .filter((candidate) => candidate.isSpawn)
-    .map((candidate) => ({
-      id: candidate.id,
-      spawnId: candidate.spawnId,
-      ...(candidate.threadId ? { threadId: candidate.threadId } : {}),
-      label: candidate.label,
-      detail: candidate.detail,
+    .filter((c) => c.isSpawn)
+    .map((c) => ({
+      id: c.id,
+      spawnId: c.spawnId,
+      ...(c.threadId ? { threadId: c.threadId } : {}),
+      label: c.label,
+      detail: c.detail,
     }));
 }
 
@@ -319,12 +244,14 @@ function mergeSpawnCandidate(
   }
 
   byAgent.delete(previous.agentKey);
-  byAgent.set(candidate.agentKey || previous.agentKey, {
-    agentKey: candidate.agentKey || previous.agentKey,
+  const nextKey = candidate.agentKey || previous.agentKey;
+  const threadId = candidate.threadId ?? previous.threadId;
+  byAgent.set(nextKey, {
+    agentKey: nextKey,
     isSpawn: previous.isSpawn || candidate.isSpawn,
     id: previous.isSpawn ? previous.id : candidate.id,
     spawnId: previous.isSpawn ? previous.spawnId : candidate.spawnId,
-    threadId: candidate.threadId ?? previous.threadId,
+    ...(threadId !== undefined ? { threadId } : {}),
     label: betterLabel(previous.label, candidate.label),
     detail: betterDetail(previous.detail, candidate.detail),
   });
@@ -338,19 +265,12 @@ function findCandidateMergeKey(
   const candidateSuffix = shortThreadLabel(candidate.agentKey);
   for (const [key, previous] of byAgent) {
     const previousSuffix = shortThreadLabel(key);
-    if (candidateSuffix && previous.label === `Agent ${candidateSuffix}`) {
-      return key;
-    }
-    if (previousSuffix && candidate.label === `Agent ${previousSuffix}`) {
-      return key;
-    }
     if (
-      candidateSuffix &&
-      previousSuffix &&
-      candidateSuffix === previousSuffix
-    ) {
+      (candidateSuffix && previous.label === `Agent ${candidateSuffix}`) ||
+      (previousSuffix && candidate.label === `Agent ${previousSuffix}`) ||
+      (candidateSuffix && previousSuffix && candidateSuffix === previousSuffix)
+    )
       return key;
-    }
   }
   return null;
 }
@@ -361,6 +281,11 @@ function betterLabel(previous: string, next: string): string {
   return previous;
 }
 
+const isLifecycleStatus = (value: string): boolean =>
+  /^(pending_?init|running|completed|failed|cancelled|canceled|timed_?out|error)$/i.test(value.trim());
+
+const formatLifecycleStatus = (value: string): string => value.trim().replace(/_/g, " ");
+
 function betterDetail(previous: string, next: string): string {
   if (!next) return previous;
   if (isLifecycleStatus(next)) return formatLifecycleStatus(next);
@@ -368,45 +293,28 @@ function betterDetail(previous: string, next: string): string {
   return next || previous;
 }
 
-function isLifecycleStatus(value: string): boolean {
-  return /^(pending_?init|running|completed|failed|cancelled|canceled|timed_?out|error)$/i.test(
-    value.trim()
-  );
-}
-
-function formatLifecycleStatus(value: string): string {
-  return value.trim().replace(/_/g, " ");
-}
-
 export function scrollToSpawn(sessionId: string, spawnId: string): void {
   window.dispatchEvent(
-    new CustomEvent(LOCAL_CHAT_SCROLL_TO_SPAWN_EVENT, {
-      detail: { sessionId, spawnId },
-    })
+    new CustomEvent(LOCAL_CHAT_SCROLL_TO_SPAWN_EVENT, { detail: { sessionId, spawnId } })
   );
 }
 
-/** Build history lineage without loading any conversation messages. Missing
- * parents stay top-level; cycles are ignored so no session disappears. */
+/** Build history lineage without loading any conversation messages; cycles are ignored. */
 export function buildHistoryChildOutlines(
   sessions: LocalChatSessionSummary[]
 ): Map<string, SpawnOutlineItem[]> {
   const byThread = new Map(
-    sessions
-      .filter((s) => s.providerResumeId)
-      .map((s) => [`${s.harness}:${s.providerResumeId}`, s])
+    sessions.filter((s) => s.providerResumeId).map((s) => [`${s.harness}:${s.providerResumeId}`, s])
   );
-
-  const byId = new Map(sessions.map((session) => [session.id, session]));
-  const parentOf = (session: LocalChatSessionSummary) =>
-    (session.parentChatId ? byId.get(session.parentChatId) : undefined) ??
-    byThread.get(`${session.harness}:${session.providerParentResumeId}`);
+  const byId = new Map(sessions.map((s) => [s.id, s]));
+  const parentOf = (s: LocalChatSessionSummary) =>
+    (s.parentChatId ? byId.get(s.parentChatId) : undefined) ??
+    byThread.get(`${s.harness}:${s.providerParentResumeId}`);
   const children = new Map<string, LocalChatSessionSummary[]>();
 
   for (const session of sessions) {
     const parent = parentOf(session);
     if (!parent) continue;
-
     const seen = new Set([session.id]);
     let ancestor: LocalChatSessionSummary | undefined = parent;
     while (ancestor && !seen.has(ancestor.id)) {
@@ -414,39 +322,29 @@ export function buildHistoryChildOutlines(
       ancestor = parentOf(ancestor);
     }
     if (ancestor) continue;
-
     const siblings = children.get(parent.id) ?? [];
     siblings.push(session);
     children.set(parent.id, siblings);
   }
 
-  const result = new Map<string, SpawnOutlineItem[]>();
-
   const visit = (id: string): SpawnOutlineItem[] => {
     const rows: SpawnOutlineItem[] = [];
-
-    for (const child of (children.get(id) ?? []).sort((a, b) =>
-      a.createdAt.localeCompare(b.createdAt)
-    )) {
+    for (const child of (children.get(id) ?? []).sort((a, b) => a.createdAt.localeCompare(b.createdAt))) {
       rows.push({
         id: child.id,
         sessionId: child.id,
         spawnId: child.providerResumeId ?? child.id,
-        threadId: child.providerResumeId ?? undefined,
+        ...(child.providerResumeId ? { threadId: child.providerResumeId } : {}),
         label: child.title || child.label,
         detail: "",
         depth: 0,
       });
-
-      for (const row of visit(child.id))
-        rows.push({ ...row, depth: (row.depth ?? 0) + 1 });
+      for (const row of visit(child.id)) rows.push({ ...row, depth: (row.depth ?? 0) + 1 });
     }
     return rows;
   };
 
-  for (const session of sessions) result.set(session.id, visit(session.id));
-
-  return result;
+  return new Map(sessions.map((s) => [s.id, visit(s.id)]));
 }
 
 /** Merge live discovery with persisted lineage without moving a child to a sibling branch. */
@@ -463,8 +361,7 @@ export function mergeChildOutlineGroups(
       const siblings = ancestors[depth - 1]?.children ?? roots;
       let node = siblings.find(
         ({ row: existing }) =>
-          existing.id === row.id ||
-          (!!row.threadId && row.threadId === existing.threadId)
+          existing.id === row.id || (!!row.threadId && row.threadId === existing.threadId)
       );
       if (!node) {
         node = { row, children: [] };
@@ -481,60 +378,42 @@ export function mergeChildOutlineGroups(
   return roots.map((root) => flatten(root, 0));
 }
 
-/**
- * One open session's child outline: live discovery merged with persisted
- * lineage, plus transcript spawns neither source knows, in transcript order.
- * Rows under a hidden thread stay hidden with it.
- */
+/** One open session's child outline: discovery + persisted lineage + transcript spawns. */
 export function buildSessionChildOutline(
-  session: {
-    harness: string;
-    providerResumeId: string | null;
-    messages: readonly ChatMessage[];
-  },
+  session: { harness: string; providerResumeId: string | null; messages: readonly ChatMessage[] },
   discovered: readonly SpawnOutlineItem[],
   history: SpawnOutlineItem[],
   hiddenThreads: ReadonlySet<string>
 ): SpawnOutlineItem[] {
-  const hidden = (id?: string) =>
-    !!id && hiddenThreads.has(`${session.harness}:${id}`);
+  const hidden = (id?: string) => !!id && hiddenThreads.has(`${session.harness}:${id}`);
   const blocked = new Set<string>();
   const visibleDiscovered = discovered.filter((row) => {
-    if (
-      !hidden(row.threadId) &&
-      (!row.parentThreadId || !blocked.has(row.parentThreadId))
-    )
+    if (!hidden(row.threadId) && (!row.parentThreadId || !blocked.has(row.parentThreadId)))
       return true;
     if (row.threadId) blocked.add(row.threadId);
     return false;
   });
-  // Discovery works even when the spawn is outside the loaded parent page.
   const groups = mergeChildOutlineGroups(visibleDiscovered, history);
   const childRows = groups.flat();
 
   for (const row of buildSpawnOutline(session.messages)) {
-    if (row.threadId === session.providerResumeId || hidden(row.threadId))
-      continue;
+    if (row.threadId === session.providerResumeId || hidden(row.threadId)) continue;
     if (
       !childRows.some(
-        (child) =>
-          (row.threadId && row.threadId === child.threadId) ||
-          row.spawnId === child.spawnId
+        (child) => (row.threadId && row.threadId === child.threadId) || row.spawnId === child.spawnId
       )
     )
       groups.push([row]);
   }
 
   const positions = new Map(
-    session.messages.flatMap((message, index) =>
-      message.kind === "tool_call" ? [[message.toolId, index] as const] : []
-    )
+    session.messages.flatMap((m, i) => (m.kind === "tool_call" ? [[m.toolId, i] as const] : []))
   );
-  const position = (row: SpawnOutlineItem) =>
-    positions.get(row.spawnId) ??
-    (row.id.startsWith("local-chat-") ? Number.MAX_SAFE_INTEGER : -1);
+  const position = (row: SpawnOutlineItem | undefined) =>
+    !row
+      ? -1
+      : (positions.get(row.spawnId) ??
+        (row.id.startsWith("local-chat-") ? Number.MAX_SAFE_INTEGER : -1));
 
-  return groups
-    .sort((left, right) => position(left[0]) - position(right[0]))
-    .flat();
+  return groups.sort((left, right) => position(left[0]) - position(right[0])).flat();
 }

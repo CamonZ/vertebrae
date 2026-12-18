@@ -24,7 +24,7 @@ function owner(backend: string | null) {
 }
 function unscoped(s: ChatSession, p: Scope) {
   const route = phaseOf(s).routed;
-  return p.is_root === undefined || (p.is_root && !!route && !route.settled && chat.isLocalChatLifecycleBusy(s.lifecycle ?? "idle"));
+  return p.is_root === undefined || (p.is_root && !!route && !route.settled && chat.isLocalChatLifecycleBusy(chat.getLocalChatLifecycle(s)));
 }
 function accepts(s: ChatSession, p: Scope, final = false) {
   const phase = phaseOf(s),

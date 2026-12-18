@@ -1,3 +1,4 @@
+import { required } from "../../../../test/required";
 /**
  * The selection box's Include thread chips (154704b4), checked against a
  * line-by-line oracle on generated PR threads: a thread is offered when it
@@ -16,14 +17,14 @@ const lines = (start: number, end: number) =>
   Array.from({ length: end - start + 1 }, (_, i) => start + i);
 
 it("offers the threads sharing a selected line, presets exact ones, and flips only toggled chips", () =>
-  hegel.test(
+  { hegel.test(
     (tc) => {
       const count = tc.draw(gs.integers({ minValue: 0, maxValue: 5 }));
       const drawn = Array.from({ length: count }, (_, i) => {
         const start = tc.draw(gs.integers({ minValue: 1, maxValue: 8 }));
         const end = start + tc.draw(gs.integers({ minValue: 0, maxValue: 3 }));
         return {
-          id: `PRRT_${i}`,
+          id: `PRRT_${String(i)}`,
           path: tc.draw(gs.sampledFrom(["a.rs", "b.rs"])),
           side: tc.draw(gs.sampledFrom(["LEFT", "RIGHT"] as const)),
           start,
@@ -57,7 +58,7 @@ it("offers the threads sharing a selected line, presets exact ones, and flips on
         expected.map(({ id }) => id)
       );
       for (const [i, { start, end }] of expected.entries())
-        expect(offered[i].exact).toBe(
+        expect(required(offered[i]).exact).toBe(
           start === anchor.startLine && end === anchor.endLine
         );
 
@@ -87,4 +88,4 @@ it("offers the threads sharing a selected line, presets exact ones, and flips on
       expect(includableThreads(null, anchor)).toEqual([]);
     },
     { testCases: 200 }
-  ));
+  ); });

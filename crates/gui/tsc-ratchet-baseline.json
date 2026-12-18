@@ -34,15 +34,6 @@
     "src/components/ChatAssociationDrivers.test.tsx": {
       "tsc": 1
     },
-    "src/components/ChatWindow/AskUserQuestion.integration.test.tsx": {
-      "tsc": 4
-    },
-    "src/components/ChatWindow/BackgroundActivityPanel.test.tsx": {
-      "tsc": 15
-    },
-    "src/components/ChatWindow/ChatComposer.test.tsx": {
-      "tsc": 93
-    },
     "src/components/ChatWindow/ChatComposer.tsx": {
       "tsc": 2
     },
@@ -50,13 +41,10 @@
       "tsc": 3
     },
     "src/components/ChatWindow/ChatMessages.scroll.test.tsx": {
-      "tsc": 4
-    },
-    "src/components/ChatWindow/ChatMessages.test.tsx": {
-      "tsc": 3
+      "tsc": 2
     },
     "src/components/ChatWindow/ChatMessages.tsx": {
-      "tsc": 5
+      "tsc": 3
     },
     "src/components/ChatWindow/ChatPaneList.test.tsx": {
       "tsc": 5
@@ -64,65 +52,38 @@
     "src/components/ChatWindow/ChatPaneList.tsx": {
       "tsc": 3
     },
-    "src/components/ChatWindow/ChatShortcutHints.test.tsx": {
-      "tsc": 2
-    },
     "src/components/ChatWindow/ChatTabStrip.test.tsx": {
-      "tsc": 18
+      "tsc": 1
     },
     "src/components/ChatWindow/ChatWindow.diffReview.test.tsx": {
-      "tsc": 17
-    },
-    "src/components/ChatWindow/ChatWindow.test.tsx": {
-      "tsc": 41
+      "tsc": 1
     },
     "src/components/ChatWindow/ChatWindow.tsx": {
-      "tsc": 10
-    },
-    "src/components/ChatWindow/ChatWindowManager.test.tsx": {
-      "tsc": 28
-    },
-    "src/components/ChatWindow/ChatWindowManager.tsx": {
-      "tsc": 5
+      "tsc": 6
     },
     "src/components/ChatWindow/CommentHighlightMarkers.tsx": {
       "tsc": 3
     },
-    "src/components/ChatWindow/FloatingChatLauncher.test.tsx": {
-      "tsc": 4
-    },
     "src/components/ChatWindow/GateDraftProgress.tsx": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/GateSteering.test.tsx": {
       "tsc": 1
     },
     "src/components/ChatWindow/GithubPr.tsx": {
       "tsc": 1
     },
     "src/components/ChatWindow/GithubThreadWrites.test.tsx": {
-      "tsc": 24
-    },
-    "src/components/ChatWindow/LocalChatMiniPanel.runs.property.test.tsx": {
-      "tsc": 14
+      "tsc": 1
     },
     "src/components/ChatWindow/LocalChatMiniPanel.runs.test.tsx": {
-      "tsc": 2
-    },
-    "src/components/ChatWindow/LocalChatMiniPanel.test.tsx": {
-      "tsc": 9
+      "tsc": 1
     },
     "src/components/ChatWindow/LocalChatMiniPanel.tsx": {
-      "tsc": 8
+      "tsc": 6
     },
     "src/components/ChatWindow/PaneFindBar.tsx": {
       "tsc": 2
     },
     "src/components/ChatWindow/PermissionRequestTurn.test.tsx": {
-      "tsc": 3
-    },
-    "src/components/ChatWindow/SelectionDiscussionContext.test.tsx": {
-      "tsc": 58
+      "tsc": 2
     },
     "src/components/ChatWindow/SelectionDiscussionContext.tsx": {
       "tsc": 3
@@ -130,83 +91,35 @@
     "src/components/ChatWindow/SelectionDiscussionThread.tsx": {
       "tsc": 2
     },
-    "src/components/ChatWindow/SentComments.test.tsx": {
-      "tsc": 5
-    },
     "src/components/ChatWindow/SessionGroupList.tsx": {
       "tsc": 2
-    },
-    "src/components/ChatWindow/SideDiscussions.test.tsx": {
-      "tsc": 26
     },
     "src/components/ChatWindow/ThinkingIndicator.tsx": {
       "tsc": 1
     },
-    "src/components/ChatWindow/UserQuestionTurn.test.tsx": {
-      "tsc": 3
-    },
     "src/components/ChatWindow/WorktreeChanges.bands.model.test.tsx": {
-      "tsc": 4
-    },
-    "src/components/ChatWindow/WorktreeChanges.hunkWalk.model.test.tsx": {
-      "tsc": 17
-    },
-    "src/components/ChatWindow/WorktreeChanges.prAssociation.test.tsx": {
-      "tsc": 3
-    },
-    "src/components/ChatWindow/WorktreeChanges.prView.model.test.tsx": {
       "tsc": 1
     },
-    "src/components/ChatWindow/WorktreeChanges.reviewRail.test.tsx": {
-      "tsc": 2
-    },
-    "src/components/ChatWindow/WorktreeChanges.test.tsx": {
-      "tsc": 10
-    },
     "src/components/ChatWindow/WorktreeChanges.tsx": {
-      "tsc": 5
-    },
-    "src/components/ChatWindow/assistantTextComments.property.test.tsx": {
-      "tsc": 10
-    },
-    "src/components/ChatWindow/assistantTextComments.test.ts": {
-      "tsc": 2
-    },
-    "src/components/ChatWindow/assistantTextComments.ts": {
-      "tsc": 7
+      "tsc": 4
     },
     "src/components/ChatWindow/chatAreas.ts": {
       "tsc": 2
     },
     "src/components/ChatWindow/chatMessagesToThread.test.ts": {
-      "tsc": 58
-    },
-    "src/components/ChatWindow/chatMessagesToThread.ts": {
-      "tsc": 9
-    },
-    "src/components/ChatWindow/chatPaletteCommands.test.tsx": {
-      "tsc": 3
-    },
-    "src/components/ChatWindow/commentHighlight.property.test.tsx": {
-      "tsc": 19
+      "tsc": 1
     },
     "src/components/ChatWindow/commentHighlight.ts": {
       "tsc": 5
     },
-    "src/components/ChatWindow/discussionList.property.test.ts": {
-      "tsc": 3
-    },
     "src/components/ChatWindow/keyedLiveIsolation.test.tsx": {
-      "tsc": 14
+      "tsc": 1
     },
     "src/components/ChatWindow/restoreSelectionDiscussions.test.ts": {
-      "tsc": 9
+      "tsc": 2
     },
     "src/components/ChatWindow/restoreSelectionDiscussions.ts": {
       "tsc": 2
-    },
-    "src/components/ChatWindow/run/HumanInputGate.test.tsx": {
-      "tsc": 1
     },
     "src/components/ChatWindow/run/RunChatPane.tsx": {
       "tsc": 2
@@ -220,29 +133,14 @@
     "src/components/ChatWindow/selectionDiscussionPositions.ts": {
       "tsc": 5
     },
-    "src/components/ChatWindow/selectionDiscussions.test.ts": {
-      "tsc": 22
-    },
     "src/components/ChatWindow/selectionDiscussions.ts": {
       "tsc": 1
     },
-    "src/components/ChatWindow/sentCommentSet.ts": {
-      "tsc": 7
-    },
     "src/components/ChatWindow/sessionListUtils.test.ts": {
-      "tsc": 5
-    },
-    "src/components/ChatWindow/sessionListUtils.ts": {
-      "tsc": 7
+      "tsc": 1
     },
     "src/components/ChatWindow/thinkingPhrases.ts": {
       "tsc": 1
-    },
-    "src/components/ChatWindow/transcriptLines.test.ts": {
-      "tsc": 7
-    },
-    "src/components/ChatWindow/transcriptLines.ts": {
-      "tsc": 19
     },
     "src/components/ChatWindow/useChatTabStripInput.ts": {
       "tsc": 3
@@ -256,41 +154,17 @@
     "src/components/ChatWindow/useHistorySidebarModel.ts": {
       "tsc": 1
     },
-    "src/components/ChatWindow/useSelectionDiscussionCatalog.ts": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/AllChangesView.github.test.tsx": {
-      "tsc": 6
-    },
-    "src/components/ChatWindow/workspace/AllChangesView.semantic.test.tsx": {
-      "tsc": 6
-    },
-    "src/components/ChatWindow/workspace/AllChangesView.test.tsx": {
-      "tsc": 13
-    },
-    "src/components/ChatWindow/workspace/AllChangesView.tsx": {
-      "tsc": 11
-    },
     "src/components/ChatWindow/workspace/ComparisonSelect.tsx": {
       "tsc": 2
     },
     "src/components/ChatWindow/workspace/DocumentEditor.tsx": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/DocumentPane.tsx": {
-      "tsc": 3
-    },
     "src/components/ChatWindow/workspace/HistoricalDocument.tsx": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/PrAssociationBar.test.tsx": {
-      "tsc": 6
-    },
     "src/components/ChatWindow/workspace/PrAssociationBar.tsx": {
-      "tsc": 7
-    },
-    "src/components/ChatWindow/workspace/PrChecks.test.tsx": {
-      "tsc": 1
+      "tsc": 5
     },
     "src/components/ChatWindow/workspace/SemanticLabel.tsx": {
       "tsc": 1
@@ -307,110 +181,47 @@
     "src/components/ChatWindow/workspace/changesPalette.ts": {
       "tsc": 2
     },
-    "src/components/ChatWindow/workspace/changesQuery.property.test.ts": {
-      "tsc": 1
-    },
     "src/components/ChatWindow/workspace/changesQuery.ts": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/comparisonScores.model.test.tsx": {
-      "tsc": 2
-    },
     "src/components/ChatWindow/workspace/diffReview.test.tsx": {
-      "tsc": 27
-    },
-    "src/components/ChatWindow/workspace/functionHeads.test.ts": {
-      "tsc": 16
-    },
-    "src/components/ChatWindow/workspace/functionHeads.ts": {
-      "tsc": 10
+      "tsc": 1
     },
     "src/components/ChatWindow/workspace/githubReview/DiscussionGithub.tsx": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/githubReview/GithubThreadCard.tsx": {
-      "tsc": 3
-    },
-    "src/components/ChatWindow/workspace/githubReview/includeThreads.property.test.ts": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/githubReview/model.property.test.ts": {
-      "tsc": 11
-    },
-    "src/components/ChatWindow/workspace/githubReview/model.test.ts": {
-      "tsc": 1
-    },
     "src/components/ChatWindow/workspace/githubReview/threadWrites.model.test.ts": {
-      "tsc": 16
+      "tsc": 1
     },
     "src/components/ChatWindow/workspace/githubReview/threadWritesContext.ts": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/hunkWalk/reviewedSteps.property.test.ts": {
-      "tsc": 14
-    },
-    "src/components/ChatWindow/workspace/hunkWalk/useHunkWalk.ts": {
-      "tsc": 7
-    },
-    "src/components/ChatWindow/workspace/hunkWalk/walkSteps.property.test.ts": {
-      "tsc": 6
-    },
-    "src/components/ChatWindow/workspace/hunkWalk/walkSteps.ts": {
-      "tsc": 8
-    },
     "src/components/ChatWindow/workspace/hydrateChange.test.ts": {
-      "tsc": 7
+      "tsc": 1
     },
     "src/components/ChatWindow/workspace/prChecksView.property.test.tsx": {
-      "tsc": 6
+      "tsc": 1
     },
     "src/components/ChatWindow/workspace/prReference.ts": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/relatedSymbols.ts": {
-      "tsc": 9
-    },
     "src/components/ChatWindow/workspace/resolveSource.test.ts": {
       "tsc": 2
-    },
-    "src/components/ChatWindow/workspace/reviewStory/StoryQueue.property.test.tsx": {
-      "tsc": 16
-    },
-    "src/components/ChatWindow/workspace/reviewStory/StoryStepLead.tsx": {
-      "tsc": 9
-    },
-    "src/components/ChatWindow/workspace/reviewStory/reviewStory.property.test.ts": {
-      "tsc": 26
     },
     "src/components/ChatWindow/workspace/reviewStory/reviewStory.ts": {
       "tsc": 4
     },
     "src/components/ChatWindow/workspace/reviewStory/storyWalkOrder.model.test.tsx": {
-      "tsc": 12
-    },
-    "src/components/ChatWindow/workspace/reviewStory/useReviewStory.test.tsx": {
-      "tsc": 9
+      "tsc": 2
     },
     "src/components/ChatWindow/workspace/scopeSignals.model.test.ts": {
-      "tsc": 6
+      "tsc": 1
     },
     "src/components/ChatWindow/workspace/scopeSignals.ts": {
       "tsc": 1
     },
-    "src/components/ChatWindow/workspace/scoreStream.property.test.ts": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/semanticHunks.test.ts": {
-      "tsc": 34
-    },
-    "src/components/ChatWindow/workspace/semanticHunks.ts": {
-      "tsc": 9
-    },
     "src/components/ChatWindow/workspace/signals/ScopeSignals.tsx": {
       "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/signals/SignalChip.test.tsx": {
-      "tsc": 3
     },
     "src/components/ChatWindow/workspace/signals/SignalChip.tsx": {
       "tsc": 5
@@ -421,23 +232,11 @@
     "src/components/ChatWindow/workspace/signals/digDeeper.ts": {
       "tsc": 2
     },
-    "src/components/ChatWindow/workspace/sourceRoute.property.test.ts": {
-      "tsc": 2
-    },
     "src/components/ChatWindow/workspace/useChangeGaps.ts": {
       "tsc": 1
     },
     "src/components/ChatWindow/workspace/useSidebarResize.ts": {
       "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/useWorktreeChangesLoad.test.ts": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/workspace/useWorktreeWatch.test.ts": {
-      "tsc": 1
-    },
-    "src/components/ChatWindow/worktreePreparation.test.tsx": {
-      "tsc": 6
     },
     "src/components/CommandPalette/CommandPalette.test.tsx": {
       "tsc": 1

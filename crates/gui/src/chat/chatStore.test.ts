@@ -123,7 +123,7 @@ it("merges remote metadata without replacing live execution or pending local cha
   };
   apply.mockReturnValue({ ...saved, title: "Remote", titleStatus: "manual", hasUserMessage: true });
   update();
-  expect(session(id)).toMatchObject({ title: "Remote", backendSessionId: "runtime", lifecycle: "streaming" });
+  expect(session(id)).toMatchObject({ phase: { backend: "runtime", kind: "unbound", activity: "streaming" }, title: "Remote" });
   expect(session(id).messages).toBe(messages);
   apply.mockReturnValue(null);
   update();
@@ -142,13 +142,7 @@ describe("openSession", () => {
       const id = actions.openSession("Chat", path);
       expect(current()).toMatchObject({ activeSessionId: id, panelOpen: true });
       if (!byPath.has(path)) {
-        expect(session(id)).toMatchObject({
-          projectPath: path,
-          messages: [],
-          lifecycle: "idle",
-          titleStatus: "pending",
-          providerResumeId: null,
-        });
+        expect(session(id)).toMatchObject({ phase: { kind: "idle" }, projectPath: path, messages: [], titleStatus: "pending", providerResumeId: null });
         for (const row of [session(id), saved(id)]) {
           expect(row).not.toHaveProperty("scope");
           expect(row).not.toHaveProperty("entityId");
@@ -177,16 +171,7 @@ describe("openSession", () => {
     resetRuntime();
 
     expect(open()).toBe(id);
-    expect(session(id)).toMatchObject({
-      selectedSpeedTier: tier,
-      selectedModelId: "opus",
-      selectedReasoningEffort: "high",
-      model: "sonnet",
-      tokenUsage: usage,
-      messages: [],
-      backendSessionId: null,
-      providerResumeId: "conv",
-    });
+    expect(session(id)).toMatchObject({ phase: { backend: null }, selectedSpeedTier: tier, selectedModelId: "opus", selectedReasoningEffort: "high", model: "sonnet", tokenUsage: usage, messages: [], providerResumeId: "conv" });
   });
 
   it.each(["fast", "default"])("recovers %s on resume unless the user chooses another tier", async (tier) => {
@@ -208,11 +193,7 @@ describe("openSession", () => {
       expect(session(id).providerReplay).toMatchObject({paging:{cursor:"older"}});
     }
     const create = vi.spyOn(commands, "createLocalChatSession").mockResolvedValue({ status: "ok", data: null });
-    await doStartSession(session(id), id, {
-      setBackendSessionId: vi.fn(),
-      addMessage: vi.fn(),
-      setSessionLifecycle: vi.fn(),
-    });
+    await doStartSession(session(id), id);
     expect(create).toHaveBeenCalledWith(
       expect.objectContaining({ provider_resume_id: "conv", speed_tier: tier === "fast" ? "default" : "fast" })
     );

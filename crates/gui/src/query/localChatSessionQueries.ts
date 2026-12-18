@@ -1,3 +1,4 @@
+import { phaseOf } from "../chat/chatSession";
 import { useQuery } from "@tanstack/react-query";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
 import type { LocalChatSessionIndexEntry } from "../bindings";
@@ -41,9 +42,7 @@ function mergeRemoteSession(existing: ChatSession, remote: ChatSession): ChatSes
     ...existing,
     ...remote,
     messages: existing.messages,
-    backendSessionId: existing.backendSessionId,
-    lifecycle: existing.lifecycle ?? "idle",
-    lifecycleError: existing.lifecycleError ?? null,
+    phase: phaseOf(existing),
     streamingAssistant: existing.streamingAssistant ?? null,
     gate:
       existing.gate && existing.gate.execution_id === remote.gate?.execution_id
@@ -59,7 +58,7 @@ function updateRuntime(changes: Map<string, ChatSession | null>, before = useCha
       const live = id in sessions ? sessions[id] : undefined;
       if (!live || live !== before[id]) continue;
       if (remote) sessions[id] = mergeRemoteSession(live, remote);
-      else if (!live.backendSessionId && !live.discussion) Reflect.deleteProperty(sessions, id);
+      else if (!phaseOf(live).backend && !live.discussion) Reflect.deleteProperty(sessions, id);
     }
     return { sessions };
   });

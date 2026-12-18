@@ -1,4 +1,5 @@
-import {restoreDiscussions} from "../../query/localChatSessionQueries";
+import { phaseOf } from "../../chat/sessionPhase";
+import { restoreDiscussions } from "../../query/localChatSessionQueries";
 import { useCallback, useEffect, useRef } from "react";
 import {
   commands,
@@ -9,10 +10,7 @@ import {
 } from "../../bindings";
 import { unwrapCommand } from "../../query/commandResult";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
-import {
-  getProjectScopeGeneration,
-  useProjectScopeGeneration,
-} from "../../stores/projectSelection";
+import { getProjectScopeGeneration, useProjectScopeGeneration } from "../../stores/projectSelection";
 import {
   findDiscussionSession,
   matchesDiscussion,
@@ -44,14 +42,11 @@ interface Options {
   projectPath?: string | null;
   parentChatId?: string;
   worktreePath: string;
-  report(error: unknown): void;
-  reportMapping(error: unknown | null): void;
+  report: (error: unknown) => void;
+  reportMapping: (error: unknown) => void;
 }
 
-/** A discussion in a worktree diff, once asked, can edit the lines it is on. */
-function followsOwnEdits(
-  thread: SelectionThread
-): thread is SelectionThread & { sessionId: string } {
+function followsOwnEdits(thread: SelectionThread): thread is SelectionThread & { sessionId: string } {
   const { original } = thread.git;
   return (
     !!thread.sessionId &&
@@ -62,26 +57,61 @@ function followsOwnEdits(
   );
 }
 
+function isMappableThread(
+  thread: SelectionThread,
+  next: WorktreeSnapshot | null,
+  ids: ReadonlySet<string> | undefined,
+): boolean {
+  const { original } = thread.git;
+  if (original.home.kind !== "worktree" || original.fullFile?.turn) return false;
+  if (!next && !original.fullFile) return false;
+  if (thread.status.kind === "unreadable") return false;
+  return !ids || ids.has(thread.id);
+}
+
+function isUnchangedRow(
+  previous: ReviewThread | undefined,
+  row: ReviewThread,
+  previousThread: SelectionThread | undefined,
+): boolean {
+  if (!previous) return false;
+  if (previous.revision > row.revision) return true;
+  if (previous.revision !== row.revision) return false;
+  return (
+    samePosition(previous.payload, row.payload) &&
+    previous.payload.outdatedNoted === row.payload.outdatedNoted &&
+    sameLinks(savedLinks(previous.payload), savedLinks(row.payload)) &&
+    previous.checkoutPath === row.checkoutPath &&
+    previousThread !== undefined &&
+    previousThread.status.kind !== "unreadable"
+  );
+}
+
+function shouldPreserveProjection(
+  latest: SelectionThread | undefined,
+  readError: unknown,
+  recaptured: boolean,
+  preservePending: boolean,
+  previous: ReviewThread | undefined,
+  row: ReviewThread,
+): latest is SelectionThread {
+  if (!latest || latest.status.kind === "unreadable" || readError || recaptured) return false;
+  return preservePending || (previous !== undefined && samePosition(previous.payload, row.payload));
+}
+
 export function useSelectionDiscussionCatalog({
-  controller,
-  projectPath,
-  parentChatId,
-  worktreePath,
-  report,
-  reportMapping,
+  controller, projectPath, parentChatId, worktreePath, report, reportMapping,
 }: Options) {
   const generation = useProjectScopeGeneration();
   const snapshot = useRef<WorktreeSnapshot | null>(null);
   const scope = useRef<{
-    reconcile(next: WorktreeSnapshot, changed: boolean): void;
-    noteWriter(): ((threadId: string) => Promise<void>) | undefined;
-    saveLinks(
+    reconcile: (next: WorktreeSnapshot, changed: boolean) => void;
+    noteWriter: () => ((threadId: string) => Promise<void>) | undefined;
+    saveLinks: (
       threadId: string,
-      update:
-        | { kind: "add_links"; links: ReviewThreadLink[] }
-        | { kind: "remove_link"; link: ReviewThreadLink }
-    ): Promise<void>;
-    delete(threadId: string): Promise<void>;
+      update: { kind: "add_links"; links: ReviewThreadLink[] } | { kind: "remove_link"; link: ReviewThreadLink },
+    ) => Promise<void>;
+    delete: (threadId: string) => Promise<void>;
   }>(null);
 
   useEffect(() => {
@@ -102,16 +132,10 @@ export function useSelectionDiscussionCatalog({
     const followed = new Set<string>();
     const retiring = new Map<string, Promise<void>>();
     const release: (() => void)[] = [];
-    const current = () =>
-      !disposed && generation === getProjectScopeGeneration();
-    const reportCurrent = (error: unknown) => {
-      if (current()) report(error);
-    };
+    const current = () => !disposed && generation === getProjectScopeGeneration();
+    const reportCurrent = (error: unknown) => { if (current()) report(error); };
 
-    function mappingRequest(
-      { id, git }: SelectionThread,
-      next: WorktreeSnapshot | null
-    ): ReviewMappingRequest {
+    function mappingRequest({ id, git }: SelectionThread, next: WorktreeSnapshot | null): ReviewMappingRequest {
       return {
         threadId: id,
         originalBlobId: git.capture.originalBlobId,
@@ -125,64 +149,39 @@ export function useSelectionDiscussionCatalog({
       const version = snapshotVersion;
       const byCheckout = new Map<string, ReviewMappingRequest[]>();
       for (const thread of controller.getSnapshot().threads) {
-        const { original } = thread.git;
-        if (
-          original.home.kind !== "worktree" ||
-          original.fullFile?.turn ||
-          (!next && !original.fullFile) ||
-          thread.status.kind === "unreadable" ||
-          (ids && !ids.has(thread.id))
-        )
-          continue;
-        const checkout = original.fullFile?.checkout ?? worktreePath;
+        if (!isMappableThread(thread, next, ids)) continue;
+        const checkout = thread.git.original.fullFile?.checkout ?? worktreePath;
         const requests = byCheckout.get(checkout) ?? [];
         requests.push(mappingRequest(thread, next));
         byCheckout.set(checkout, requests);
       }
       if (!byCheckout.size) return;
       void Promise.allSettled(
-        [...byCheckout].map(([checkout, requests]) =>
-          unwrapAnchor(commands.mapReviewThreads(checkout, requests))
-        )
+        [...byCheckout].map(([checkout, requests]) => unwrapAnchor(commands.mapReviewThreads(checkout, requests))),
       )
         .then((results) => {
           if (!current() || version !== snapshotVersion) return;
-          const live = results.flatMap((result) =>
-            result.status === "fulfilled"
-              ? result.value.filter(({ threadId }) => !rows.isDeleted(threadId))
-              : []
+          const live = results.flatMap((r) =>
+            r.status === "fulfilled" ? r.value.filter(({ threadId }) => !rows.isDeleted(threadId)) : [],
           );
           controller.applyMappings(next, live);
-          const failed = results.find((result) => result.status === "rejected");
+          const failed = results.find((r) => r.status === "rejected");
           reportMapping(failed?.reason ?? null);
           for (const { threadId } of live) savePosition(threadId);
-          for (const { threadId, status } of live)
-            if (status === "outdated") followOnce(threadId);
+          for (const { threadId, status } of live) if (status === "outdated") followOnce(threadId);
         })
         .catch(reportCurrent);
     }
 
-    /**
-     * Moves a discussion's anchor onto the lines its own edit left, so the
-     * thread stays on the code it changed. Changes and the edit's record
-     * arrive in either order, so both ask; one request per thread runs,
-     * and an edit recorded meanwhile asks again once it settles.
-     */
     function follow(id: string) {
       const thread = controller.thread(id);
       if (!projectId || !thread || !followsOwnEdits(thread)) return;
-      if (following.has(id)) {
-        followAgain.add(id);
-        return;
-      }
+      if (following.has(id)) { followAgain.add(id); return; }
       following.add(id);
       void unwrapAnchor(
         commands.followDiscussionEdit({
-          projectId,
-          worktree: worktreePath,
-          sessionId: thread.sessionId,
-          thread: mappingRequest(thread, snapshot.current),
-        })
+          projectId, worktree: worktreePath, sessionId: thread.sessionId, thread: mappingRequest(thread, snapshot.current),
+        }),
       )
         .catch(reportCurrent)
         .finally(() => {
@@ -191,7 +190,6 @@ export function useSelectionDiscussionCatalog({
         });
     }
 
-    /** An outdated thread asks once per anchor: its edit may predate this view. */
     function followOnce(id: string) {
       const thread = controller.thread(id);
       if (!thread) return;
@@ -209,19 +207,10 @@ export function useSelectionDiscussionCatalog({
       if (write) void persistPosition(projectId, id, write);
     }
 
-    async function persistPosition(
-      project: string,
-      id: string,
-      write: PositionWrite
-    ) {
+    async function persistPosition(project: string, id: string, write: PositionWrite) {
       let succeeded = false;
       try {
-        await unwrapCommand(
-          commands.putReviewThread(project, id, {
-            kind: "position",
-            position: write.position,
-          })
-        );
+        await unwrapCommand(commands.putReviewThread(project, id, { kind: "position", position: write.position }));
         succeeded = true;
       } catch (error) {
         reportCurrent(error);
@@ -241,20 +230,16 @@ export function useSelectionDiscussionCatalog({
 
     async function catalogProject() {
       const project = await projectLookup;
-      if (!project)
-        throw new Error("Could not find the project for the discussion.");
-
+      if (!project) throw new Error("Could not find the project for the discussion.");
       return project;
     }
 
     scope.current = {
       async saveLinks(id, update) {
-        const project = await catalogProject();
-        await unwrapCommand(commands.putReviewThread(project, id, update));
+        await unwrapCommand(commands.putReviewThread(await catalogProject(), id, update));
       },
       async delete(id) {
-        const project = await catalogProject();
-        await unwrapCommand(commands.tombstoneReviewThread(project, id));
+        await unwrapCommand(commands.tombstoneReviewThread(await catalogProject(), id));
         await retire(id);
       },
       reconcile(next, changed) {
@@ -269,13 +254,8 @@ export function useSelectionDiscussionCatalog({
         return async (id) => {
           try {
             const project = await projectLookup;
-            if (!project)
-              throw new Error(
-                "Could not find the project for the outdated discussion note."
-              );
-            await unwrapCommand(
-              commands.putReviewThread(project, id, { kind: "outdated_note" })
-            );
+            if (!project) throw new Error("Could not find the project for the outdated discussion note.");
+            await unwrapCommand(commands.putReviewThread(project, id, { kind: "outdated_note" }));
           } catch (error) {
             reportCurrent(error);
           }
@@ -288,29 +268,10 @@ export function useSelectionDiscussionCatalog({
       if (rows.isDeleted(id) || row.payload.parentChatId !== parent) return;
       const previous = rows.row(id);
       const previousThread = controller.thread(id);
-      const threadBinding = {
-        ...binding,
-        worktreePath: previousThread?.anchor.fullFile?.checkout ?? worktreePath,
-      };
-      if (
-        previous &&
-        (previous.revision > row.revision ||
-          (previous.revision === row.revision &&
-            samePosition(previous.payload, row.payload) &&
-            previous.payload.outdatedNoted === row.payload.outdatedNoted &&
-            // A new link keeps the revision until it is acknowledged.
-            sameLinks(savedLinks(previous.payload), savedLinks(row.payload)) &&
-            previous.checkoutPath === row.checkoutPath &&
-            previousThread &&
-            previousThread.status.kind !== "unreadable"))
-      ) {
-        const session = findDiscussionSession(
-          Object.values(useChatStore.getState().sessions),
-          threadBinding,
-          id
-        );
-        if (session && previousThread && !previousThread.sessionId)
-          controller.sent(id, session.id, false);
+      if (isUnchangedRow(previous, row, previousThread)) {
+        const threadBinding = { ...binding, worktreePath: previousThread?.anchor.fullFile?.checkout ?? worktreePath };
+        const session = findDiscussionSession(Object.values(useChatStore.getState().sessions), threadBinding, id);
+        if (session && previousThread && !previousThread.sessionId) controller.sent(id, session.id, false);
         return;
       }
       const recaptured = !!previous && !sameCapture(previous, row);
@@ -318,41 +279,19 @@ export function useSelectionDiscussionCatalog({
       const preservePending = !recaptured && positions.preservesProjection(id);
       positions.observe(id, row.payload);
       rows.set(row);
-      const sessions = Object.values(useChatStore.getState().sessions);
-      const record = await readSavedDiscussion(
-        row,
-        binding,
-        sessions,
-        snippets
-      );
+      const record = await readSavedDiscussion(row, binding, Object.values(useChatStore.getState().sessions), snippets);
       if (!record || !current() || rows.row(id) !== row) return;
-      const [restored] = placeWorktreeDiscussions([record], snapshot.current);
+      const restored = placeWorktreeDiscussions([record], snapshot.current).at(0);
+      if (!restored) return;
       const latest = controller.thread(id);
-      // A late acknowledgment must not roll back the latest local mapping.
-      const preserveProjection =
-        latest &&
-        latest.status.kind !== "unreadable" &&
-        !record.readError &&
-        !recaptured &&
-        (preservePending ||
-          (previous && samePosition(previous.payload, row.payload)));
-      controller.restore([
-        preserveProjection
-          ? { ...restored, anchor: latest.anchor, status: latest.status }
-          : restored,
-      ]);
-      return (
-        !record.readError &&
-        (!previous || recaptured || latest?.status.kind === "unreadable")
-      );
+      const preserve = shouldPreserveProjection(latest, record.readError, recaptured, preservePending, previous, row);
+      controller.restore([preserve ? { ...restored, anchor: latest.anchor, status: latest.status } : restored]);
+      return !record.readError && (!previous || recaptured || latest?.status.kind === "unreadable");
     }
 
     function observe(row: ReviewThread) {
       void apply(row)
-        .then((needsMapping) => {
-          if (needsMapping && current())
-            map(snapshot.current, new Set([row.threadId]));
-        })
+        .then((needsMapping) => { if (needsMapping && current()) map(snapshot.current, new Set([row.threadId])); })
         .catch(reportCurrent);
     }
 
@@ -366,13 +305,9 @@ export function useSelectionDiscussionCatalog({
         saved
           .filter(({ threadId }) => rows.includesSnapshotRow(threadId, started))
           .map(async (row) => {
-            try {
-              return (await apply(row)) ? row.threadId : null;
-            } catch (error) {
-              reportCurrent(error);
-              return null;
-            }
-          })
+            try { return (await apply(row)) ? row.threadId : null; }
+            catch (error) { reportCurrent(error); return null; }
+          }),
       );
       if (current() && refreshVersion === request) {
         map(snapshot.current, new Set(restored.filter((id) => id !== null)));
@@ -382,7 +317,6 @@ export function useSelectionDiscussionCatalog({
     function retire(id: string) {
       const pending = retiring.get(id) ?? removeDiscussion(id);
       retiring.set(id, pending);
-
       return pending;
     }
 
@@ -391,27 +325,16 @@ export function useSelectionDiscussionCatalog({
       if (row) snippets.delete(snippetKey(row));
       rows.delete(id);
       positions.remove(id);
-
       const removed = controller.remove(id);
-      const threadBinding = {
-        ...binding,
-        worktreePath: removed?.anchor.fullFile?.checkout ?? worktreePath,
-      };
-      const sessions = Object.values(useChatStore.getState().sessions).filter(
-        (session) => matchesDiscussion(session, threadBinding, id)
-      );
-
+      const threadBinding = { ...binding, worktreePath: removed?.anchor.fullFile?.checkout ?? worktreePath };
+      const sessions = Object.values(useChatStore.getState().sessions).filter((s) => matchesDiscussion(s, threadBinding, id));
       await Promise.all(sessions.map(deleteSession));
     }
 
     const stopListening = () => {
       listening = false;
       release.splice(0).forEach((unlisten) => {
-        try {
-          unlisten();
-        } catch (error) {
-          reportCurrent(error);
-        }
+        try { unlisten(); } catch (error) { reportCurrent(error); }
       });
     };
     const register = async (subscription: Promise<() => void>) => {
@@ -422,85 +345,41 @@ export function useSelectionDiscussionCatalog({
 
     void (async () => {
       projectId = await projectLookup;
-      if (!current()) return;
-      if (!projectId) return;
+      if (!current() || !projectId) return;
       try {
         await Promise.all([
-          register(
-            events.reviewThreadChanged.listen(({ payload }) => {
-              if (!current() || !listening || payload.projectId !== projectId)
-                return;
-              if (
-                payload.thread &&
-                payload.thread.payload.parentChatId !== parent
-              )
-                return;
-              if (payload.thread) {
-                rows.recordEvent(payload.threadId);
-                observe(payload.thread);
-              } else void retire(payload.threadId).catch(reportCurrent);
-            })
-          ),
-          register(
-            events.localChatAnnotationEvent.listen(({ payload }) => {
-              if (
-                !current() ||
-                !listening ||
-                payload.annotation.kind !== "worktree_delta"
-              )
-                return;
-              const thread = controller
-                .getSnapshot()
-                .threads.find(
-                  ({ sessionId }) => sessionId === payload.session_id
-                );
-              if (thread) follow(thread.id);
-            })
-          ),
-          register(
-            events.reviewThreadCatalogRecovered.listen(({ payload }) => {
-              if (
-                current() &&
-                listening &&
-                indexLoaded &&
-                payload.projectId === projectId
-              )
-                void refresh().catch(reportCurrent);
-            })
-          ),
+          register(events.reviewThreadChanged.listen(({ payload }) => {
+            if (!current() || !listening || payload.projectId !== projectId) return;
+            if (payload.thread && payload.thread.payload.parentChatId !== parent) return;
+            if (payload.thread) { rows.recordEvent(payload.threadId); observe(payload.thread); }
+            else void retire(payload.threadId).catch(reportCurrent);
+          })),
+          register(events.localChatAnnotationEvent.listen(({ payload }) => {
+            if (!current() || !listening || payload.annotation.kind !== "worktree_delta") return;
+            const thread = controller.getSnapshot().threads.find(({ sessionId }) => sessionId === payload.session_id);
+            if (thread) follow(thread.id);
+          })),
+          register(events.reviewThreadCatalogRecovered.listen(({ payload }) => {
+            if (current() && listening && indexLoaded && payload.projectId === projectId) void refresh().catch(reportCurrent);
+          })),
         ]);
       } catch (error) {
         stopListening();
         reportCurrent(error);
       }
       if (!current()) return;
-      // Hydration can emit recovery. The initial listing below includes it.
       await restoreDiscussions(
         current,
         (session) =>
-          matchesDiscussion(session, {
-            ...binding,
-            worktreePath: session.discussion?.worktreePath ?? worktreePath,
-          }) && !rows.isDeleted(session.discussion.reviewThreadId)
+          matchesDiscussion(session, { ...binding, worktreePath: session.discussion?.worktreePath ?? worktreePath }) &&
+          !rows.isDeleted(session.discussion.reviewThreadId),
       );
       indexLoaded = true;
       if (current()) await refresh();
     })().catch(reportCurrent);
 
-    return () => {
-      disposed = true;
-      scope.current = null;
-      stopListening();
-    };
-  }, [
-    controller,
-    generation,
-    parentChatId,
-    projectPath,
-    report,
-    reportMapping,
-    worktreePath,
-  ]);
+    return () => { disposed = true; scope.current = null; stopListening(); };
+  }, [controller, generation, parentChatId, projectPath, report, reportMapping, worktreePath]);
 
   const mapSnapshot = useCallback((next: WorktreeSnapshot) => {
     const changed = snapshot.current !== next;
@@ -509,23 +388,16 @@ export function useSelectionDiscussionCatalog({
   }, []);
   const noteWriter = useCallback(() => scope.current?.noteWriter(), []);
   const comparison = useCallback(() => snapshot.current?.comparison, []);
-  const deleteDiscussion = useCallback(
-    (id: string) => scope.current?.delete(id) ?? catalogClosed(),
-    []
-  );
-  /** Saves links of a discussion (or removes one); rejects when that failed. */
+  const deleteDiscussion = useCallback((id: string) => scope.current?.delete(id) ?? catalogClosed(), []);
   const saveLinks = useCallback(
-    (
-      id: string,
-      change: { add: readonly DiscussionLink[] } | { remove: DiscussionLink }
-    ) =>
+    (id: string, change: { add: readonly DiscussionLink[] } | { remove: DiscussionLink }) =>
       scope.current?.saveLinks(
         id,
         "add" in change
           ? { kind: "add_links", links: change.add.map(wireLink) }
-          : { kind: "remove_link", link: wireLink(change.remove) }
+          : { kind: "remove_link", link: wireLink(change.remove) },
       ) ?? catalogClosed(),
-    []
+    [],
   );
   return { mapSnapshot, noteWriter, comparison, saveLinks, deleteDiscussion };
 }
@@ -534,24 +406,22 @@ function catalogClosed() {
   return Promise.reject(new Error("The discussion catalog is not open."));
 }
 
-async function deleteSession({ id, backendSessionId }: ChatSession) {
+async function deleteSession(target: ChatSession) {
+  const { id } = target;
+  const { backend: backendSessionId } = phaseOf(target);
   const store = useChatStore.getState();
 
   try {
     await stopProcess(backendSessionId);
-    store.setBackendSessionId(id, null);
+    store.dispatch(id, { domain: "runtime", kind: "backend", id: null });
   } finally {
-    await store.deleteLocalSession(id, (session) =>
-      stopProcess(session.backendSessionId)
-    );
+    await store.deleteLocalSession(id, (session) => stopProcess(phaseOf(session).backend));
   }
 }
 
 async function stopProcess(backendSessionId: string | null | undefined) {
   if (!backendSessionId) return;
-
   const result = await commands.closeLocalChatSession(backendSessionId);
-
   if (result.status === "error" && !("SessionNotFound" in result.error))
     throw new Error("Could not stop the deleted discussion's process.");
 }

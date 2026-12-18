@@ -128,6 +128,6 @@ export function useReviewedSteps(
   return {
     reviewed: reviewed as ReadonlySet<string>,
     setReviewed: (step: WalkStep, on: boolean) =>
-      setReviewed(scope, steps, step, on),
+      { setReviewed(scope, steps, step, on); },
   };
 }

@@ -1,3 +1,4 @@
+import { phaseOf, sessionLifecycle } from "../chat/chatSession";
 import type { ChatSession, LocalChatLifecycle } from "../stores/chatStore";
 import { activeBackgroundWorkCount } from "../chat/backgroundWork";
 
@@ -18,17 +19,18 @@ export function isLocalChatLifecycleBusy(
 export function localChatActivityStatus(
   session: ChatSession
 ): "working" | "idle" {
+  const phase = phaseOf(session);
   if (
     session.status === "closed" ||
-    session.lifecycle === "closed" ||
-    session.lifecycle === "error"
+    phase.kind === "closed" ||
+    phase.kind === "error"
   ) {
     return "idle";
   }
 
-  return session.activeTurn ||
-    session.compactionActive ||
-    isLocalChatLifecycleBusy(session.lifecycle ?? "idle") ||
+  return phase.turn ||
+    phase.compacting ||
+    isLocalChatLifecycleBusy(sessionLifecycle(session)) ||
     activeBackgroundWorkCount(session.backgroundWork) > 0
     ? "working"
     : "idle";

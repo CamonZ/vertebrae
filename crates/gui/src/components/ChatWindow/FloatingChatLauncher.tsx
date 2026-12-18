@@ -45,7 +45,7 @@ export function FloatingChatLauncher() {
       }
     };
     window.addEventListener("keydown", onKeyDown);
-    return () => window.removeEventListener("keydown", onKeyDown);
+    return () => { window.removeEventListener("keydown", onKeyDown); };
   }, []);
 
   // While the panel is open it owns the bottom-right anchor; hide the pill.
@@ -60,11 +60,11 @@ export function FloatingChatLauncher() {
       onClick={toggleChat}
       title={
         needYou > 0
-          ? `${needYou} need you · Open project chat (⌥ ⌥)`
+          ? `${String(needYou)} need you · Open project chat (⌥ ⌥)`
           : "Open project chat (⌥ ⌥)"
       }
       aria-label={
-        needYou > 0 ? `Open project chat, ${needYou} need you` : "Open project chat"
+        needYou > 0 ? `Open project chat, ${String(needYou)} need you` : "Open project chat"
       }
     >
       <span className="ic" aria-hidden>

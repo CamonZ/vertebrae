@@ -128,8 +128,6 @@ export function stream(session: ChatSession, event: StreamEvent): ChatSession {
   const draft = matchingDraft(session.streamingAssistant ?? null, event);
   return {
     ...session,
-    lifecycle: "streaming",
-    lifecycleError: null,
     streamingAssistant: {
       ...draft,
       timestamp: draft?.timestamp ?? event.timestamp,

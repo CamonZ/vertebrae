@@ -74,11 +74,13 @@ export function lifecycleLabel(lifecycle: LocalChatLifecycle): string {
 }
 
 export function isSessionHarnessLocked(session: {
+  phase?: { backend: string | null };
   backendSessionId: string | null;
   providerResumeId: string | null;
   queuedMessages?: readonly string[];
 }): boolean {
-  return !!session.backendSessionId || !!session.providerResumeId || !!session.queuedMessages?.length;
+  const backend = session.phase ? session.phase.backend : session.backendSessionId;
+  return !!backend || !!session.providerResumeId || !!session.queuedMessages?.length;
 }
 
 export function isHarnessSelectable(

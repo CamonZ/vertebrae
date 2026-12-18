@@ -1,3 +1,4 @@
+import { optionalPhase, phaseOf } from "../chat/chatSession";
 import { useUIStore } from "../stores/uiStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { isCurrentProjectScopeGeneration, useProjectScopeGeneration } from "../stores/projectSelection";
@@ -99,13 +100,14 @@ export function useChatSession(sessionId: string) {
     [setSteering, canUseComposer, inputValue, setInputValue, startSession]
   );
 
+  const backend = optionalPhase(session)?.backend;
   const handleClearMessages = useCallback(async () => {
-    if (session?.backendSessionId) {
+    if (backend) {
       const closed = await closeLocalChatSession({ markClosed: false });
       if (!closed) return;
     }
     useChatStore.getState().clearMessages(sessionId);
-  }, [closeLocalChatSession, session?.backendSessionId, sessionId]);
+  }, [closeLocalChatSession, backend, sessionId]);
 
   const handleTitleSave = useCallback(
     async (title: string) => {
@@ -215,11 +217,12 @@ function useChatSteering(
     },
     [steeringScope]
   );
+  const phase = optionalPhase(session);
   function currentSteering() {
     const steeringForSession =
       steering?.scope === steeringScope &&
-      (steering.backendSessionId === session?.backendSessionId ||
-        (steering.phase === "failed" && !session?.backendSessionId && session?.hasUserMessage))
+      (steering.backendSessionId === phase?.backend ||
+        (steering.phase === "failed" && !phase?.backend && session?.hasUserMessage))
         ? steering
         : undefined;
     return steeringForSession;
@@ -227,7 +230,7 @@ function useChatSteering(
   const steeringForSession = currentSteering();
   const isSteering = !!session?.phase?.steering || steeringForSession?.phase === "pending";
   function visible() {
-    return steeringForSession && (isSteering || !session?.activeTurn || session.activeTurn.turnId === steeringForSession.turnId)
+    return steeringForSession && (isSteering || !phase?.turn || phase.turn.turnId === steeringForSession.turnId)
       ? steeringForSession
       : undefined;
   }
@@ -242,8 +245,8 @@ function useChatSteering(
     };
   }, [steeringForSession]);
   const handleSteer = useCallback(async () => {
-    const backendSessionId = session?.backendSessionId;
-    const turnId = session?.activeTurn?.turnId;
+    const backendSessionId = optionalPhase(session)?.backend;
+    const turnId = optionalPhase(session)?.turn?.turnId;
     const content = inputValue.trim();
     if (!canSteer || !backendSessionId || !turnId || !content || steeringRequest.current?.backendSessionId === backendSessionId) {
       return;
@@ -265,13 +268,13 @@ function useChatSteering(
           isCurrentProjectScopeGeneration(projectGeneration) &&
           latest &&
           latest.projectPath === projectPath &&
-          (latest.backendSessionId === backendSessionId || (allowClosed && !latest.backendSessionId && latest.hasUserMessage))
+          (phaseOf(latest).backend === backendSessionId || (allowClosed && !phaseOf(latest).backend && latest.hasUserMessage))
         );
       };
       const showResult = (phase: "confirmed" | "failed", message: string, deliveredTurnId = turnId) => {
         if (steeringRequest.current !== request) return;
         steeringRequest.current = undefined;
-        const activeTurn = lookupChat(sessionId)?.activeTurn;
+        const activeTurn = optionalPhase(lookupChat(sessionId))?.turn;
         setSteering((current) =>
           current !== request
             ? current
@@ -281,7 +284,7 @@ function useChatSteering(
         );
       };
       const clearDeliveredDraft = (deliveredTurn: string) => {
-        const active = lookupChat(sessionId)?.activeTurn;
+        const active = optionalPhase(lookupChat(sessionId))?.turn;
         if (
           steeringRequest.current === request &&
           matchesChat() &&

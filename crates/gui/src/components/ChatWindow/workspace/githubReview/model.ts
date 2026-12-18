@@ -296,8 +296,8 @@ export function buildReviewModel(
 
 function span(start: number | null, line: number): string {
   return start !== null && start < line
-    ? `lines ${start}–${line}`
-    : `line ${line}`;
+    ? `lines ${String(start)}–${String(line)}`
+    : `line ${String(line)}`;
 }
 
 /** "line 47", "lines 45–47", or "outdated · was line 39". */
@@ -326,7 +326,7 @@ export function lineList(lines: readonly number[]): string | null {
   }
   if (runs.length === 0) return null;
   const parts = runs.map(([from, to]) =>
-    from === to ? `${from}` : `${from}–${to}`
+    from === to ? String(from) : `${String(from)}–${String(to)}`
   );
   const joined =
     parts.length === 1
@@ -340,7 +340,7 @@ function capitalize(text: string): string {
 }
 
 function plural(count: number, word: string) {
-  return `${count} ${word}${count === 1 ? "" : "s"}`;
+  return `${String(count)} ${word}${count === 1 ? "" : "s"}`;
 }
 
 /** Why a drawn thread is not plainly at its published line. */
@@ -356,14 +356,14 @@ export function driftExplanation(
     case "moved": {
       const by = `${plural(Math.abs(drift.delta), "line")} ${drift.delta > 0 ? "down" : "up"}`;
       return base
-        ? `Published on line ${publishedLine} of the PR's base; this comparison's base has it ${by}.`
-        : `Published on line ${publishedLine}; your local edits moved it ${by}. GitHub re-anchors after you push.`;
+        ? `Published on line ${String(publishedLine)} of the PR's base; this comparison's base has it ${by}.`
+        : `Published on line ${String(publishedLine)}; your local edits moved it ${by}. GitHub re-anchors after you push.`;
     }
     case "edited": {
       if (placed.startLine >= placed.line)
         return base
-          ? `The commented line differs in this comparison's base; reviewers still see line ${publishedLine} of the PR's base.`
-          : `You edited the commented line locally; reviewers still see line ${publishedLine} as published.`;
+          ? `The commented line differs in this comparison's base; reviewers still see line ${String(publishedLine)} of the PR's base.`
+          : `You edited the commented line locally; reviewers still see line ${String(publishedLine)} as published.`;
       // A range: name the lines that changed, as the snippet marks them.
       const range = span(placed.startLine, placed.line);
       const edited = lineList(drift.lines);
@@ -376,7 +376,7 @@ export function driftExplanation(
         : `You added lines inside the commented ${range} locally; reviewers still see them as published.`;
     }
     case "unverified":
-      return `Shown on line ${publishedLine} as published; fetch the PR branch to check it against your local copy.`;
+      return `Shown on line ${String(publishedLine)} as published; fetch the PR branch to check it against your local copy.`;
   }
 }
 
@@ -415,8 +415,8 @@ export function markerLabel(marker: ThreadMarker): string {
       ? ""
       : resolved === count
         ? ", resolved"
-        : `, ${count - resolved} open, ${resolved} resolved`;
-  return `${plural(count, "GitHub thread")} from ${names} on line ${marker.line}${drift}${state}`;
+        : `, ${String(count - resolved)} open, ${String(resolved)} resolved`;
+  return `${plural(count, "GitHub thread")} from ${names} on line ${String(marker.line)}${drift}${state}`;
 }
 
 /** Stable hue per login, so a reviewer keeps their colour everywhere. */

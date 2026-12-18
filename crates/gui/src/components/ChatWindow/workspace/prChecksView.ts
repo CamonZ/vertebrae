@@ -130,16 +130,16 @@ export function checksFreshness(
 export function formatAge(fetchedAt: number, now: number): string {
   const seconds = Math.max(0, Math.floor((now - fetchedAt) / 1000));
   if (seconds < 5) return "just now";
-  if (seconds < 60) return `${seconds}s ago`;
+  if (seconds < 60) return `${String(seconds)}s ago`;
   const minutes = Math.floor(seconds / 60);
-  if (minutes < 60) return `${minutes}m ago`;
-  return `${Math.floor(minutes / 60)}h ago`;
+  if (minutes < 60) return `${String(minutes)}m ago`;
+  return `${String(Math.floor(minutes / 60))}h ago`;
 }
 
 export function formatCountdown(until: number, now: number): string {
   const seconds = Math.max(0, Math.ceil((until - now) / 1000));
-  if (seconds < 60) return `${seconds}s`;
-  return `${Math.ceil(seconds / 60)}m`;
+  if (seconds < 60) return `${String(seconds)}s`;
+  return `${String(Math.ceil(seconds / 60))}m`;
 }
 
 /** Elapsed or total run time of a check, e.g. "4m 12s"; null when unknown. */
@@ -182,6 +182,6 @@ export const OUTCOME_NOTE: Partial<Record<GithubCheckOutcome, string>> = {
 export function checkCountsLabel(counts: PrCheckCounts): string {
   if (counts.total === 0) return "No checks";
   return CHECK_STATUS_ORDER.filter((status) => counts[status] > 0)
-    .map((status) => `${counts[status]} ${status}`)
+    .map((status) => `${String(counts[status])} ${status}`)
     .join(", ");
 }

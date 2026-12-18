@@ -55,7 +55,7 @@ function TextCommentCard({ comment }: { comment: SentTextComment }) {
       <button
         type="button"
         className="vtb-comment-quote sent-comment-anchor"
-        aria-label={`Comment ${comment.number}: ${label}`}
+        aria-label={`Comment ${String(comment.number)}: ${label}`}
         title={label}
         data-missing={missing ? "" : undefined}
         onClick={(event) => {
@@ -101,7 +101,7 @@ function DiffCommentCard({ comment }: { comment: SentDiffComment }) {
         type="button"
         className="vtb-comment-meta sent-comment-anchor"
         disabled={!navigate}
-        aria-label={`Comment ${comment.number}: ${github ? `${comment.home}, ` : ""}open ${location} (${comment.side})`}
+        aria-label={`Comment ${String(comment.number)}: ${github ? `${comment.home}, ` : ""}open ${location} (${comment.side})`}
         title={`Open ${location}`}
         onClick={() =>
           navigate?.({

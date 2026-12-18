@@ -1,3 +1,4 @@
+import { phaseOf } from "../chat/chatSession";
 import { testProjectScope } from "../test/test-utils";
 import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { renderHook } from "@testing-library/react";
@@ -150,7 +151,7 @@ describe("syncGateChatsForRun", () => {
   it("injects one verdict turn on re-entry, however often the update repeats", async () => {
     const sessionId = await idleGateChat();
     const backendSessionId =
-      useChatStore.getState().sessions[sessionId].backendSessionId;
+      phaseOf(useChatStore.getState().sessions[sessionId]).backend;
     mockedCommands.getTaskRunTrace.mockResolvedValue({
       status: "ok",
       data: rejected,

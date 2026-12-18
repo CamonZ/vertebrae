@@ -1,3 +1,4 @@
+import { required } from "../../../test/required";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { GapCursor } from "../../thread/toolChange/diffCursor";
@@ -20,7 +21,7 @@ function prefersReducedMotion(reduce: boolean) {
 }
 
 describe("changesCursorScrollBehavior", () => {
-  afterEach(() => prefersReducedMotion(false));
+  afterEach(() => { prefersReducedMotion(false); });
 
   it("smooth-follows a deliberate move", () => {
     prefersReducedMotion(false);
@@ -55,7 +56,7 @@ describe("useChangesCursorOverlay", () => {
     // The overlay starts at the host's top; the scroller sits 22px lower.
     rect(container, 122, 578);
     rect(item, 122, 300);
-    rect(root.querySelector(`[${GAP_CURSOR_ATTRIBUTE}]`)!, 222, 30);
+    rect(required(root.querySelector(`[${GAP_CURSOR_ATTRIBUTE}]`)), 222, 30);
     const view = {
       getInstance: () => ({
         getRenderedItems: () => [{ id: "a.rs", type: "diff", element: item }],

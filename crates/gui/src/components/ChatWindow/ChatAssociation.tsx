@@ -75,7 +75,7 @@ export function ChatAssociation({
             <input
               className="input"
               value={ticket}
-              onChange={(e) => setTicket(e.target.value)}
+              onChange={(e) => { setTicket(e.target.value); }}
               placeholder="Full or short ID; blank clears"
             />
           </label>

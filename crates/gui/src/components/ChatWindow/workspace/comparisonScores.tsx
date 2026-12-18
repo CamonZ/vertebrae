@@ -100,7 +100,7 @@ export function useComparisonScores({
     );
 
     const report = (reason: unknown) =>
-      console.error("[comparison_scoring]", reason);
+      { console.error("[comparison_scoring]", reason); };
     const id = job
       .then((result) => {
         if (result.status === "ok") return result.data;

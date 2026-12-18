@@ -84,7 +84,7 @@ export const isCommittedOnly = (
 /** The local work the PR view leaves out, in words; null when there is none. */
 export function localWorkText({ commits, uncommitted }: LocalWork) {
   const parts = [
-    commits > 0 && `${commits} local ${commits === 1 ? "commit" : "commits"}`,
+    commits > 0 && `${String(commits)} local ${commits === 1 ? "commit" : "commits"}`,
     uncommitted && "uncommitted edits",
   ].filter(Boolean);
   if (parts.length === 0) return null;

@@ -83,7 +83,7 @@ function ThreadsSection({
                     data-resolved={placed.thread.resolved || undefined}
                     aria-expanded={expanded || undefined}
                     {...{ [REVIEW_ENTRY_ATTRIBUTE]: id }}
-                    onClick={() => threads.select(placed)}
+                    onClick={() => { threads.select(placed); }}
                   >
                     <span className="gh-rail-entry-where">
                       {lineLabel(placed)}
@@ -99,7 +99,7 @@ function ThreadsSection({
                       <GithubThreadCard
                         placed={placed}
                         autoFocus
-                        onClose={() => threads.closeInline(id)}
+                        onClose={() => { threads.closeInline(id); }}
                       />
                     </div>
                   )}

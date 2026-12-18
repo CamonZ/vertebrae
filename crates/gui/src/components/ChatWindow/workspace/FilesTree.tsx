@@ -77,7 +77,7 @@ export function FilesTree({
       };
       void commands.listWorktreeDirectory(worktreePath, directory).then(
         (result) =>
-          apply(
+          { apply(
             result.status === "ok"
               ? {
                   status: "ready",
@@ -85,14 +85,14 @@ export function FilesTree({
                   truncated: result.data.truncated,
                 }
               : { status: "error", message: result.error.message }
-          ),
-        (error: unknown) => apply({ status: "error", message: String(error) })
+          ); },
+        (error: unknown) => { apply({ status: "error", message: String(error) }); }
       );
     },
     [worktreePath]
   );
 
-  useEffect(() => load("", false), [load]);
+  useEffect(() => { load("", false); }, [load]);
 
   // Refresh what is already loaded without collapsing the tree.
   useEffect(() => {
@@ -163,7 +163,7 @@ export function FilesTree({
                 }
                 title={entry.path}
                 onClick={() =>
-                  isDirectory ? toggle(entry.path) : onOpen(entry.path)
+                  { if (isDirectory) toggle(entry.path); else onOpen(entry.path); }
                 }
               >
                 <span className="files-tree-twisty" aria-hidden="true">

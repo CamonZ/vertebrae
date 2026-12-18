@@ -16,18 +16,7 @@ function Pane({ onReady }: { onReady: (open: () => boolean) => void }) {
       <ThreadFindContext.Provider value={find.findQuery}>
         <div ref={ref} data-testid="transcript">
           <ThreadFindContext.Consumer>
-            {(query) =>
-              rows.map((text) => (
-                <p
-                  key={text}
-                  data-find-match={
-                    query && text.includes(query) ? "" : undefined
-                  }
-                >
-                  {text}
-                </p>
-              ))
-            }
+            {(q) => rows.map((t) => <p key={t} data-find-match={q && t.includes(q) ? "" : undefined}>{t}</p>)}
           </ThreadFindContext.Consumer>
         </div>
       </ThreadFindContext.Provider>
@@ -35,24 +24,17 @@ function Pane({ onReady }: { onReady: (open: () => boolean) => void }) {
   );
 }
 
-function renderPane() {
-  let open: () => boolean = () => false;
-  render(<Pane onReady={(fn) => (open = fn)} />);
-  act(() => {
-    open();
-  });
-  return screen.getByTestId("pane-find-input");
-}
-
 describe("PaneFindBar", () => {
-  it("counts model-marked rows and cycles the current match", () => {
+  it("counts matches, cycles forward/backward, reports 0/0, and closes on Escape", () => {
     Element.prototype.scrollIntoView = vi.fn();
-    const input = renderPane();
+    let open: () => boolean = () => false;
+    render(<Pane onReady={(fn) => (open = fn)} />);
+    act(() => { open(); });
+    const input = screen.getByTestId("pane-find-input");
+    const current = () => screen.getByTestId("transcript").querySelector("[data-find-current]");
 
     fireEvent.change(input, { target: { value: " NEEDLE " } });
     expect(screen.getByTestId("pane-find-count")).toHaveTextContent("1/3");
-    const current = () =>
-      screen.getByTestId("transcript").querySelector("[data-find-current]");
     expect(current()).toHaveTextContent("alpha needle");
 
     fireEvent.keyDown(input, { key: "Enter" });
@@ -63,18 +45,11 @@ describe("PaneFindBar", () => {
     fireEvent.keyDown(input, { key: "Enter", shiftKey: true });
     expect(screen.getByTestId("pane-find-count")).toHaveTextContent("3/3");
     expect(current()).toHaveTextContent("needle delta");
-  });
-
-  it("reports no matches and closes on Escape", () => {
-    const input = renderPane();
 
     fireEvent.change(input, { target: { value: "zzz" } });
     expect(screen.getByTestId("pane-find-count")).toHaveTextContent("0/0");
-
     fireEvent.keyDown(input, { key: "Escape" });
     expect(screen.queryByTestId("pane-find-input")).toBeNull();
-    expect(
-      screen.getByTestId("transcript").querySelector("[data-find-match]")
-    ).toBeNull();
+    expect(screen.getByTestId("transcript").querySelector("[data-find-match]")).toBeNull();
   });
 });

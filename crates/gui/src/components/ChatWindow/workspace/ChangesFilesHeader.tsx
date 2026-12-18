@@ -31,14 +31,14 @@ export function ChangesFilesHeader({
           <button
             type="button"
             aria-pressed={mode === "changes"}
-            onClick={() => onModeChange("changes")}
+            onClick={() => { onModeChange("changes"); }}
           >
             Changes <span className="changes-files-count">{fileCount}</span>
           </button>
           <button
             type="button"
             aria-pressed={mode === "files"}
-            onClick={() => onModeChange("files")}
+            onClick={() => { onModeChange("files"); }}
             disabled={filesDisabled}
           >
             Files
@@ -52,7 +52,7 @@ export function ChangesFilesHeader({
         title={`${filesOpen ? "Collapse" : "Expand"} file list`}
         aria-expanded={filesOpen}
         aria-controls={filesOpen ? fileListId : undefined}
-        onClick={() => onFilesOpenChange(!filesOpen)}
+        onClick={() => { onFilesOpenChange(!filesOpen); }}
       >
         <svg
           width="16"

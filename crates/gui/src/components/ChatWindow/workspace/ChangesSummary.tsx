@@ -51,8 +51,8 @@ export function ChangesSummary({
       <span className="changes-summary-note" title={localWork ?? undefined}>
         {prNumber !== null
           ? data.comparison.working_tree
-            ? `PR #${prNumber} against its base · includes your working tree`
-            : `PR #${prNumber} as GitHub compares it · read-only`
+            ? `PR #${String(prNumber)} against its base · includes your working tree`
+            : `PR #${String(prNumber)} as GitHub compares it · read-only`
           : data.comparison.working_tree
             ? "Includes active working tree: staged, unstaged and untracked"
             : "Committed contents only · read-only · linked worktree dirty files excluded"}
@@ -63,7 +63,7 @@ export function ChangesSummary({
           className="changes-reading"
           options={READINGS}
           value={reading.walk ? "walk" : "diff"}
-          onChange={(value) => reading.onWalkChange(value === "walk")}
+          onChange={(value) => { reading.onWalkChange(value === "walk"); }}
         />
       )}
     </div>

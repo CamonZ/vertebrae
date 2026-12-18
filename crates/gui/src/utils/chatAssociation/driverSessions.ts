@@ -1,3 +1,4 @@
+import { phaseOf } from "../../chat/chatSession";
 import { paneSessionIds, type useChatStore } from "../../stores/chatStore";
 
 type DriverState = Pick<
@@ -13,7 +14,7 @@ export function associationDriverSessionIds(state: DriverState): string[] {
     .filter(
       (session) =>
         !session.discussion &&
-        (session.backendSessionId || open.has(session.id))
+        (phaseOf(session).backend || open.has(session.id))
     )
     .map((session) => session.id)
     .sort();

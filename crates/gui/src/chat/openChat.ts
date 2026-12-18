@@ -1,3 +1,4 @@
+import { phaseOf } from "./chatSession";
 import { newestSession, projectPathMatches } from "../utils/localChatCatalog";
 import {
   discussedChatIds,
@@ -96,8 +97,8 @@ export function hydrateLocalSession(session: ChatSession): ChatSession {
     harness,
     permissionMode,
     backendSessionId: null,
-    phase: { kind: session.lifecycle === "closed" ? "closed" : "idle", backend: null, turn: null, compacting: false, summary: null },
-    lifecycle: session.lifecycle === "closed" ? "closed" : "idle",
+    phase: { kind: phaseOf(session).kind === "closed" ? "closed" : "idle", backend: null, turn: null, compacting: false, summary: null },
+    lifecycle: phaseOf(session).kind === "closed" ? "closed" : "idle",
     lifecycleError: null,
     activeTurn: null,
     streamingAssistant: null,

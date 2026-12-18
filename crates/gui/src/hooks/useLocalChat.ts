@@ -1,3 +1,4 @@
+import { optionalPhase } from "../chat/chatSession";
 import { useCallback, useState } from "react";
 import { commands } from "../bindings";
 import { localChatCapabilities } from "../components/ChatWindow/chatHelpers";
@@ -46,10 +47,10 @@ export function useLocalChat(sessionId: string | null) {
       const initialPrompt = userMessage?.trim();
       if (!initialPrompt) return;
       const lifecycle = getLocalChatLifecycle(session);
-      if (isLocalChatLifecycleBusy(lifecycle) || (session.backendSessionId && lifecycle !== "error")) {
+      if (isLocalChatLifecycleBusy(lifecycle) || (phaseOf(session).backend && lifecycle !== "error")) {
         return;
       }
-      await doStartSession(session, sessionId, undefined, initialPrompt);
+      await doStartSession(session, sessionId, initialPrompt);
     },
     [session, sessionId]
   );
@@ -57,52 +58,54 @@ export function useLocalChat(sessionId: string | null) {
     async (content: string) => {
       if (!sessionId || (await dispatchCodexChatCommand(sessionId, content))) return;
       const live = lookupChat(sessionId);
-      if (!hasBackend(live)) return;
+      if (!live) return;
+      const phase = phaseOf(live);
+      if (!phase.backend) return;
       const lifecycle = getLocalChatLifecycle(live);
       if (lifecycle === "compacting") return;
-      const phase = phaseOf(live);
       const starting = ["starting", "resuming"].includes(lifecycle);
       if (!starting) inferSessionTitleInBackground(live, content, live.projectPath ?? null);
-      if (starting || ["sending", "streaming"].includes(lifecycle) || phase.steering) {
+      if (["starting", "resuming", "sending", "streaming"].includes(lifecycle) || phase.steering) {
         useChatStore
           .getState()
           .dispatch(sessionId, { domain: "session", kind: "queued", text: content, timestamp: new Date().toISOString() });
         return;
       }
-      await doSendMessage(live.backendSessionId, sessionId, content);
+      await doSendMessage(phase.backend, sessionId, content);
     },
     [sessionId]
   );
   const closeLocalChatSession = useCallback(
     async (options?: { markClosed?: boolean }) => {
-      if (!session?.backendSessionId) return true;
-      return doCloseSession(session.backendSessionId, sessionId, undefined, { markClosed: options?.markClosed !== false });
+      const backend = optionalPhase(session)?.backend;
+      if (!backend) return true;
+      return doCloseSession(backend, sessionId, { markClosed: options?.markClosed !== false });
     },
     [session, sessionId]
   );
   const stopActiveTurn = useCallback(async () => {
-    if (!session?.backendSessionId || !sessionId) return false;
-    const activeTurn = session.activeTurn;
-    if (!activeTurn) return false;
+    if (!session || !sessionId) return false;
+    const { backend, turn: activeTurn } = phaseOf(session);
+    if (!backend || !activeTurn) return false;
     // Restore whatever the turn was actually doing, not an assumed "streaming":
     const { markActiveTurnStopping, restoreActiveTurn } = useChatStore.getState();
     const failureLifecycle = stopFailurePhase(session);
     if (!markActiveTurnStopping(sessionId)) return false;
     if (localChatCapabilities(session.harness).interruptInPlace) {
-      const result = await commands.interruptLocalChatTurn(session.backendSessionId, activeTurn.turnId).catch(() => null);
+      const result = await commands.interruptLocalChatTurn(backend, activeTurn.turnId).catch(() => null);
       if (result?.status === "ok") return true;
       restoreActiveTurn(sessionId, activeTurn.localId);
       return false;
     }
-    return doCloseSession(session.backendSessionId, sessionId, undefined, {
+    return doCloseSession(backend, sessionId, {
       expectedActiveTurnLocalId: activeTurn.localId,
       failureLifecycle,
       preserveInterrupted: true,
       interruptTurnId: activeTurn.turnId
     });
   }, [session, sessionId]);
-  const isActive =
-    session?.status === "open" && !!session.backendSessionId && session.lifecycle !== "closing" && session.lifecycle !== "closed";
+  const phase = optionalPhase(session);
+  const isActive = session?.status === "open" && !!phase?.backend && phase.kind !== "closing";
 
   return {
     session,
@@ -146,14 +149,8 @@ export function useOpenChat() {
 }
 
 function stopFailurePhase(session: ChatSession): LocalChatLifecycle {
-  const failureLifecycle: LocalChatLifecycle =
-    session.lifecycle === "sending" || session.lifecycle === "starting" || session.lifecycle === "resuming"
-      ? session.lifecycle
-      : "streaming";
-  return failureLifecycle;
-}
-function hasBackend(s: ChatSession | undefined): s is ChatSession & { backendSessionId: string } {
-  return !!s?.backendSessionId;
+  const kind = getLocalChatLifecycle(session);
+  return kind === "sending" || kind === "starting" || kind === "resuming" ? kind : "streaming";
 }
 export function isCodexChatCommand(session: ChatSession | null, content: string): boolean {
   return session?.harness === "codex" && ["/compact", "/clear"].includes(content.trim());
@@ -164,7 +161,7 @@ export async function dispatchCodexChatCommand(sessionId: string, content: strin
   if (!session || !isCodexChatCommand(session, content)) return false;
   const compact = content.trim() === "/compact";
   if (blocked(session)) feedback(sessionId, "Wait until the conversation is idle before using this command.");
-  else if (compact && !session.backendSessionId) feedback(sessionId, "Start the Codex conversation before compacting it.");
+  else if (compact && !phaseOf(session).backend) feedback(sessionId, "Start the Codex conversation before compacting it.");
   else await runCommand(session, sessionId, compact);
   return true;
 }
@@ -175,8 +172,8 @@ function feedback(id: string, message: string) {
 
 async function runCommand(session: ChatSession, id: string, compact: boolean) {
   const generation = getProjectScopeGeneration();
-  const backend = session.backendSessionId;
-  const current = () => generation === getProjectScopeGeneration() && lookupChat(id)?.backendSessionId === backend;
+  const backend = phaseOf(session).backend;
+  const current = () => generation === getProjectScopeGeneration() && optionalPhase(lookupChat(id))?.backend === backend;
   const store = useChatStore.getState();
   const setCompacting = (active: boolean) =>
     store.dispatch(id, { domain: "session", kind: "compactionChanged", active, manual: true, summary: active ? null : undefined });
@@ -193,7 +190,7 @@ async function runCommand(session: ChatSession, id: string, compact: boolean) {
   } finally {
     if (current()) {
       if (compact) setCompacting(false);
-      else store.setSessionLifecycle(id, "idle");
+      else store.dispatch(id, { domain: "activity", kind: "phase", phase: { lifecycle: "idle", lifecycleError: null } });
     }
   }
 }
@@ -216,14 +213,14 @@ function failed(id: string, error: unknown) {
 function blocked(session: ChatSession) {
   return (
     isLocalChatLifecycleBusy(getLocalChatLifecycle(session)) ||
-    session.compactionActive ||
+    phaseOf(session).compacting ||
     !!session.queuedMessages?.length ||
     session.messages.some((message) => message.kind === "user_question" && message.status === "pending")
   );
 }
 async function clearChat(session: ChatSession, sessionId: string, current: () => boolean) {
   const store = useChatStore.getState(),
-    backendId = session.backendSessionId;
+    backendId = phaseOf(session).backend;
   const mainWorktree = await loadMainChatWorktree(session.projectPath);
   if (!current()) return;
   if (backendId) {

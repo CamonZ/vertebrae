@@ -1,3 +1,4 @@
+import { optionalPhase } from "../chat/chatSession";
 import { useCallback } from "react";
 import { useChatStore } from "../stores/chatStore";
 import { doCloseSession } from "./useLocalChat";
@@ -99,32 +100,11 @@ export function useChatPaneManagement({
 
     store.closePane(paneId);
     const session = pane.sessionId ? store.sessions[pane.sessionId] : undefined;
-    if (
-      session?.harness === "claude" &&
-      session.backendSessionId &&
-      session.lifecycle !== "closing"
-    ) {
-      void doCloseSession(
-        session.backendSessionId,
-        session.id,
-        {
-          markSessionClosed: (id) => store.setSessionLifecycle(id, "idle"),
-          setSessionLifecycle: store.setSessionLifecycle,
-          setBackendSessionId: store.setBackendSessionId,
-          getBackendSessionId: (id) =>
-            useChatStore.getState().sessions[id]?.backendSessionId ?? null,
-          clearStreamingAssistant: store.clearStreamingAssistant,
-          interruptStreamingAssistant: store.interruptStreamingAssistant,
-          clearQueuedMessages: store.clearQueuedMessages,
-          markPendingUserQuestionsUnavailable: (id) => {
-            store.markPendingUserQuestionsUnavailable(id);
-            store.markPendingPermissionsUnavailable(id);
-          },
-          settleActiveTurn: store.settleActiveTurn,
-        },
-        {
-          preserveInterrupted: !!session.activeTurn,
-          interruptTurnId: session.activeTurn?.turnId,
+    const phase = optionalPhase(session);
+    if (session?.harness === "claude" && phase?.backend && phase.kind !== "closing") {
+      void doCloseSession(phase.backend, session.id, {
+        preserveInterrupted: !!phase.turn,
+        interruptTurnId: phase.turn?.turnId,
         }
       );
     }

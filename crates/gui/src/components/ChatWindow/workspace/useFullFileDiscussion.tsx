@@ -148,7 +148,7 @@ export function useFullFileDiscussion(
         if (started)
           setDraft((current) => (current === draft ? null : current));
       })
-      .catch((error: unknown) => setSubmitError(errorMessage(error)))
+      .catch((error: unknown) => { setSubmitError(errorMessage(error)); })
       .finally(() => {
         pending.current = null;
       });

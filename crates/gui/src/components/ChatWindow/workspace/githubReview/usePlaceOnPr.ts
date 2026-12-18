@@ -66,8 +66,8 @@ export function usePlaceOnPr(query: PlaceQuery | null): PublishedPlace | null {
     };
     query
       .map()
-      .then((mapped) => settle(placeOf(query, mapped)))
-      .catch(() => settle(placeOf(query, null)));
+      .then((mapped) => { settle(placeOf(query, mapped)); })
+      .catch(() => { settle(placeOf(query, null)); });
     return () => {
       current = false;
     };
@@ -85,8 +85,8 @@ export function unplacedReason(
     case "checking":
       return "Checking the lines are on the PR…";
     case "unpublished":
-      return `These lines aren’t on PR #${prNumber} yet · push them first`;
+      return `These lines aren’t on PR #${String(prNumber)} yet · push them first`;
     case "unavailable":
-      return `Can’t check these lines against PR #${prNumber}: its commits aren’t in this worktree yet · fetch them, or reopen Changes`;
+      return `Can’t check these lines against PR #${String(prNumber)}: its commits aren’t in this worktree yet · fetch them, or reopen Changes`;
   }
 }

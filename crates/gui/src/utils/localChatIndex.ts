@@ -1,3 +1,4 @@
+import { sessionLifecycle } from "../chat/chatSession";
 import { localChatActivityStatus } from "./localChatActivity";
 import type { ChatMessage, ChatSession, ChatTitleStatus, LocalChatLifecycle } from "../stores/chatStore";
 import type { JsonValue, LocalChatHarnessKind, LocalChatSessionIndexEntry } from "../bindings";
@@ -157,10 +158,10 @@ export function isDefaultEmptyLocalChatSession(
 }
 
 export function isDisposableClosedLocalChatSession(
-  session: Pick<ChatSession, "messages" | "providerResumeId" | "messageCount" | "lifecycle" | "status">
+  session: Pick<ChatSession, "messages" | "providerResumeId" | "messageCount" | "phase" | "lifecycle" | "status">
 ): boolean {
   return (
-    (session.lifecycle === "closed" || session.status === "closed") && !hasDurableLocalChatContent(session)
+    (sessionLifecycle(session) === "closed" || session.status === "closed") && !hasDurableLocalChatContent(session)
   );
 }
 
@@ -211,7 +212,7 @@ function snapshot(session: ChatSession, messages: ChatMessage[], messageCount: n
     activityStatus: localChatActivityStatus(session),
     backendSessionId: null,
     permissionMode: session.permissionMode ?? "default",
-    lifecycle: session.lifecycle === "closed" ? "closed" : "idle",
+    lifecycle: sessionLifecycle(session) === "closed" ? "closed" : "idle",
     lifecycleError: null,
     streamingAssistant: null,
     messageCount,
@@ -274,6 +275,6 @@ export function summarizeLocalChatSession(session: ChatSession) {
 
     messageCount: session.messageCount ?? durableMessages(session.messages).length,
     hasUserMessage: hasLocalChatUserMessage(session),
-    lifecycle: session.lifecycle ?? "idle",
+    lifecycle: sessionLifecycle(session),
   } satisfies LocalChatSessionSummary;
 }

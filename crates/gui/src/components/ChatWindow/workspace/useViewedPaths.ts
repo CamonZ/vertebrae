@@ -26,7 +26,7 @@ export function useViewedPaths(
 
   const setViewed = useCallback(
     (path: string, viewed: boolean) =>
-      setViewedState((current) => {
+      { setViewedState((current) => {
         const paths = current.key === comparisonKey ? current.paths : NO_VIEWED;
         if (paths.has(path) === viewed)
           return current.key === comparisonKey
@@ -36,7 +36,7 @@ export function useViewedPaths(
         if (viewed) next.add(path);
         else next.delete(path);
         return { key: comparisonKey, paths: next };
-      }),
+      }); },
     [comparisonKey]
   );
 

@@ -142,11 +142,11 @@ export function ComparisonSelect({
         title={shortcut ? `${label} (${shortcut})` : label}
         data-owns-escape={open ? "" : undefined}
         aria-activedescendant={
-          open && active >= 0 ? `${id}-${active}` : undefined
+          open && active >= 0 ? `${id}-${String(active)}` : undefined
         }
         className="comparison-select"
-        onClick={() => (open ? setOpen(false) : show())}
-        onBlur={() => setOpen(false)}
+        onClick={() => { if (open) setOpen(false); else show(); }}
+        onBlur={() => { setOpen(false); }}
         onKeyDown={(event) => {
           if (
             event.nativeEvent.isComposing ||
@@ -223,7 +223,7 @@ export function ComparisonSelect({
               {visible.map((option, index) => (
                 <div
                   key={option.value}
-                  id={`${id}-${index}`}
+                  id={`${id}-${String(index)}`}
                   role="option"
                   aria-selected={option.value === value}
                   aria-disabled={option.disabled || undefined}
@@ -233,8 +233,8 @@ export function ComparisonSelect({
                   onPointerMove={() =>
                     !option.disabled && setActiveValue(option.value)
                   }
-                  onPointerDown={(event) => event.preventDefault()}
-                  onClick={() => choose(index)}
+                  onPointerDown={(event) => { event.preventDefault(); }}
+                  onClick={() => { choose(index); }}
                 >
                   <span className="comparison-option-check" aria-hidden="true">
                     {option.value === value ? "✓" : ""}

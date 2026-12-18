@@ -38,13 +38,13 @@ it("answers only for the query shown, even when an older check answers last", as
 
   rerender({ query: b.query });
   expect(result.current).toEqual({ kind: "checking" });
-  await act(async () => b.resolve(OPEN(4)));
+  await act(async () => { b.resolve(OPEN(4)); });
   expect(result.current).toEqual({
     kind: "published",
     place: { path: "b.rs", side: "RIGHT", startLine: null, line: 4 },
   });
   // A's check answers late: B's place stands.
-  await act(async () => a.resolve(OPEN(9)));
+  await act(async () => { a.resolve(OPEN(9)); });
   expect(result.current).toMatchObject({ place: { path: "b.rs", line: 4 } });
 
   rerender({ query: null });
@@ -57,14 +57,14 @@ it("reads a failed check as unavailable, and a changed line as unpublished", asy
     ({ query }: { query: PlaceQuery }) => usePlaceOnPr(query),
     { initialProps: { query: failing.query } }
   );
-  await act(async () => failing.reject(new Error("bad object")));
+  await act(async () => { failing.reject(new Error("bad object")); });
   expect(result.current).toEqual({ kind: "unavailable" });
 
   const changed = deferredQuery("a.rs");
   rerender({ query: changed.query });
   expect(result.current).toEqual({ kind: "checking" });
   await act(async () =>
-    changed.resolve({ status: "outdated", startLine: null, line: null })
+    { changed.resolve({ status: "outdated", startLine: null, line: null }); }
   );
   expect(result.current).toEqual({ kind: "unpublished" });
 });
