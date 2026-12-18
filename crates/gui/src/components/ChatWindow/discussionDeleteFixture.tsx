@@ -8,7 +8,7 @@ import {
   type ReviewThreadChanged,
 } from "../../bindings";
 import { useChatStore } from "../../stores/chatStore";
-import { useUIStore } from "../../stores/uiStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
 import {
   allPersistedLocalChatSessions,
@@ -167,7 +167,7 @@ export function resetDiscussions() {
   localStorage.clear();
   clearPersistedLocalChatSessions();
   useChatStore.getState().reset();
-  useUIStore.setState({ inlineDiscussionPreference: { mode: "follow" } });
+  usePreferencesStore.setState({ inlineDiscussionPreference: { mode: "follow" } });
 
   mocked.getSupportedLocalChatHarnesses.mockResolvedValue({
     status: "ok",

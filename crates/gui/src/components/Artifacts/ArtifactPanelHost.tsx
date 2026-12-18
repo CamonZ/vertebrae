@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { useEffect, useRef } from "react";
 import { useArtifactPresentation } from "../../hooks/useArtifactPresentation";
 import { usePanelExitTransition } from "../../hooks/usePanelExitTransition";
@@ -11,10 +12,8 @@ import {
 import {
   ARTIFACT_INSPECTOR_PANEL_ID,
   TASK_DETAIL_PANEL_ID,
-  useEntityPanelStore,
   type EntityArtifactSelection,
-} from "../../stores/entityPanelStore";
-import { usePanelFocusStore } from "../../stores/panelFocusStore";
+} from "../../stores/panels";
 import { useProjectScopeGeneration } from "../../stores/projectSelection";
 import {
   useCrossProjectLabel,
@@ -80,14 +79,14 @@ function shouldCloseDetachedTask(
   target: ProjectTarget,
   taskId: string | null
 ): boolean {
-  const state = useEntityPanelStore.getState();
+  const state = useUIStore.getState();
 
   return (
-    state.artifact?.id === artifactId &&
-    sameProjectTarget(state.artifact.target, target) &&
-    state.selection?.type === "task" &&
-    state.selection.taskId === taskId &&
-    sameProjectTarget(state.selection.target, target)
+    state.project.artifact?.id === artifactId &&
+    sameProjectTarget(state.project.artifact.target, target) &&
+    state.project.selection?.type === "task" &&
+    state.project.selection.taskId === taskId &&
+    sameProjectTarget(state.project.selection.target, target)
   );
 }
 
@@ -99,10 +98,10 @@ function ResolvedArtifactPanel({
 }: ResolvedArtifactPanelProps) {
   const target = useResolvedProjectTarget(rawTarget);
   const crossProjectLabel = useCrossProjectLabel(target);
-  const taskSelection = useEntityPanelStore((state) =>
-    state.selection?.type === "task" ? state.selection : null
+  const taskSelection = useUIStore((state) =>
+    state.project.selection?.type === "task" ? state.project.selection : null
   );
-  const closeArtifact = useEntityPanelStore((state) => state.closeArtifact);
+  const closeArtifact = useUIStore((state) => state.closeArtifact);
 
   const sameTaskTarget =
     taskSelection != null && sameProjectTarget(taskSelection.target, rawTarget);
@@ -129,7 +128,7 @@ function ResolvedArtifactPanel({
     if (closing || !resolvedArtifact || !relationshipKnown || attachment)
       return;
     if (shouldCloseDetachedTask(artifactId, rawTarget, taskId)) {
-      useEntityPanelStore.getState().close();
+      useUIStore.getState().close();
     }
   }, [
     artifactId,
@@ -152,8 +151,8 @@ function ResolvedArtifactPanel({
       closing={closing}
       onClose={() => {
         closeArtifact();
-        const panels = usePanelFocusStore.getState();
-        if (attachment && panels.stack.includes(TASK_DETAIL_PANEL_ID)) {
+        const panels = useUIStore.getState();
+        if (attachment && panels.chrome.stack.includes(TASK_DETAIL_PANEL_ID)) {
           panels.focus(TASK_DETAIL_PANEL_ID);
         }
       }}
@@ -172,9 +171,9 @@ function ResolvedArtifactPanel({
 }
 
 function ArtifactPanelPresence() {
-  const artifact = useEntityPanelStore((state) => state.artifact);
-  const artifactRevision = useEntityPanelStore(
-    (state) => state.artifactRevision
+  const artifact = useUIStore((state) => state.project.artifact);
+  const artifactRevision = useUIStore(
+    (state) => state.project.artifactRevision
   );
   const lastArtifact = useRef<EntityArtifactSelection | null>(null);
 
@@ -184,8 +183,8 @@ function ArtifactPanelPresence() {
 
   useEffect(() => {
     if (!artifact) return;
-    const panels = usePanelFocusStore.getState();
-    if (panels.stack.includes(ARTIFACT_INSPECTOR_PANEL_ID)) {
+    const panels = useUIStore.getState();
+    if (panels.chrome.stack.includes(ARTIFACT_INSPECTOR_PANEL_ID)) {
       panels.focus(ARTIFACT_INSPECTOR_PANEL_ID);
     }
   }, [artifact, artifactRevision]);

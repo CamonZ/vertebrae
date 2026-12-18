@@ -1,3 +1,5 @@
+import { usePreferencesStore } from "../../stores/preferencesStore";
+import { useUIStore } from "../../stores/uiStore";
 import type { ComponentProps } from "react";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, fireEvent, render, screen } from "@testing-library/react";
@@ -6,8 +8,6 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { ChatEmptyState, ChatMessages } from "./ChatMessages";
 import { useChatStore, type ChatMessage } from "../../stores/chatStore";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
-import { useUIStore } from "../../stores/uiStore";
 import { CHAT_HELP_SHORTCUT, presentChatShortcut } from "./chatShortcuts";
 import { FUTURISTIC_COMPACTING_PHRASES } from "./thinkingPhrases";
 
@@ -47,8 +47,8 @@ function defaultProps(overrides: Record<string, unknown> = {}) {
 describe("ChatMessages", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useEntityPanelStore.getState().reset();
-    useUIStore.setState({ thinkingIndicatorStyle: "shimmer" });
+    useUIStore.getState().resetEntityPanel();
+    usePreferencesStore.setState({ thinkingIndicatorStyle: "shimmer" });
   });
 
   // --- Empty state ---
@@ -142,9 +142,9 @@ describe("ChatMessages", () => {
         screen.getByRole("button", { name: `Copy full ${type} ID` })
       );
       expect(writeText).toHaveBeenCalledExactlyOnceWith(id);
-      expect(useEntityPanelStore.getState().selection).toBeNull();
+      expect(useUIStore.getState().project.selection).toBeNull();
       await user.click(link);
-      expect(useEntityPanelStore.getState().selection).toEqual({
+      expect(useUIStore.getState().project.selection).toEqual({
         type: "task",
         taskId: id,
         target: { kind: "unavailable" },
@@ -608,7 +608,7 @@ describe("ChatMessages", () => {
 
     await user.click(screen.getByTestId("vtb-entity-link"));
 
-    expect(useEntityPanelStore.getState().selection).toEqual({
+    expect(useUIStore.getState().project.selection).toEqual({
       type: "task",
       taskId,
       target: { kind: "unavailable" },
@@ -777,7 +777,7 @@ describe("ChatMessages", () => {
   });
 
   it("renders the configured indicator style only during the waiting turn", () => {
-    useUIStore.setState({ thinkingIndicatorStyle: "uplink" });
+    usePreferencesStore.setState({ thinkingIndicatorStyle: "uplink" });
     const { rerender } = render(
       <ChatMessages {...defaultProps({ isEmpty: false, isWaiting: true })} />
     );
@@ -825,7 +825,7 @@ describe("ChatMessages", () => {
   });
 
   it("uses a stable themed compaction phrase for the expressive indicators", () => {
-    useUIStore.setState({ thinkingIndicatorStyle: "assembler" });
+    usePreferencesStore.setState({ thinkingIndicatorStyle: "assembler" });
     const random = vi.spyOn(Math, "random").mockReturnValue(0);
     const props = defaultProps({
       isEmpty: false,

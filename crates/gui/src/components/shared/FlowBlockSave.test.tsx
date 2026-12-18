@@ -20,7 +20,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import type { Artifact } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
 import { useChatStore } from "../../stores/chatStore";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import { ChatSessionContext } from "../thread/toolChange/ChatSessionContext";
 import { MarkdownContent } from "./MarkdownContent";
 

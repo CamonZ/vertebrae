@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { useEffect, useMemo, useRef, useState } from "react";
 import type {
   JsonValue,
@@ -17,7 +18,6 @@ import { TaskRunMotion } from "./adapter/TaskRunMotion";
 import { usePanZoom, type PanZoomTransform } from "./hooks/usePanZoom";
 import { ZoomWidget } from "./ZoomWidget";
 import { weightBand } from "../MachineDiagram/weightBand";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { WorkflowIndex } from "./WorkflowIndex";
 
 const NO_ENTRIES: ReadonlySet<string> = new Set();
@@ -126,7 +126,7 @@ function MachineGraph({
   const what = flowView ? "factory flow" : "step graph";
   const activateStep = (workflowId: string, stepId: string) => {
     if (!isExpanded(workflowId)) onOpen?.(workflowId);
-    useEntityPanelStore.getState().openStep(stepId, workflowId);
+    useUIStore.getState().openStep(stepId, workflowId);
   };
   return (
     <div className="uv-machine-graph">

@@ -4,7 +4,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectScope, StepChangedEvent } from "../bindings";
 import { createMockStep } from "../test/test-utils";
 import { queryClient, queryKeys } from "../query";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores";
 

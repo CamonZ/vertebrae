@@ -2,7 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { commands } from "../../bindings";
-import { useUIStore } from "../../stores/uiStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import { LocalFileReferenceLink } from "./LocalFileReferenceLink";
 
 vi.mock("../../bindings", () => ({
@@ -14,12 +14,12 @@ vi.mock("../../bindings", () => ({
 describe("LocalFileReferenceLink", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useUIStore.setState({ externalEditor: "" });
+    usePreferencesStore.setState({ externalEditor: "" });
   });
 
   it("passes the bare path, location suffix, and configured editor separately", async () => {
     const user = userEvent.setup();
-    useUIStore.setState({ externalEditor: "app:/Applications/Visual Studio Code.app" });
+    usePreferencesStore.setState({ externalEditor: "app:/Applications/Visual Studio Code.app" });
 
     render(
       <LocalFileReferenceLink

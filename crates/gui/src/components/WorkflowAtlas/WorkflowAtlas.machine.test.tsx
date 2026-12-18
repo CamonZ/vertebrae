@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { useAccountReconnect } from "../../hooks/useAccountReconnect";
 import { chooseDropdownValue } from "../../test/dropdown";
 import { drawnLeads } from "../MachineDiagram/flow/railTestHelpers";
@@ -13,9 +14,7 @@ import { commands, type Step } from "../../bindings";
 import { listen } from "@tauri-apps/api/event";
 import type { WebSocketStatus } from "../../hooks/useWebSocketStatus";
 import { NO_FACTORY_SCOPE } from "../../utils/workflowFactory";
-import { useFactoryFilterStore } from "../../stores/factoryFilterStore";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import * as compiler from "../MachineDiagram/flow/compile";
 import type {
   LayoutRequest,
@@ -82,8 +81,8 @@ beforeEach(() => {
         }) as Step
     )
   );
-  useFactoryFilterStore.getState().setFactoryName("factory");
-  useEntityPanelStore.getState().reset();
+  useUIStore.getState().setFactoryName("factory");
+  useUIStore.getState().resetEntityPanel();
   vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(1200);
   vi.spyOn(HTMLElement.prototype, "clientHeight", "get").mockReturnValue(800);
 });
@@ -206,19 +205,19 @@ it("integrates the real steps graph and preserves routes/camera/compile counts u
     ).toBeGreaterThan(0);
     const part = partEl(v, machineId("step", "a", "llm"))!;
     fireEvent.keyDown(part, { key: "Enter" });
-    expect(useEntityPanelStore.getState().selection).toMatchObject({
+    expect(useUIStore.getState().project.selection).toMatchObject({
       type: "step",
       workflowId: "a",
       stepId: "llm",
     });
-    act(() => useEntityPanelStore.getState().close());
+    act(() => useUIStore.getState().close());
     const header = v.container.querySelector(
       `[data-region-header="${machineId("region", "a")}"]`
     )!;
     fireEvent.mouseEnter(header);
     fireEvent.keyDown(header, { key: "Enter" });
     fireEvent.mouseLeave(header);
-    expect(useEntityPanelStore.getState().selection).toMatchObject({
+    expect(useUIStore.getState().project.selection).toMatchObject({
       type: "workflow",
       workflowId: "a",
     });
@@ -233,18 +232,18 @@ it("integrates the real steps graph and preserves routes/camera/compile counts u
     fireEvent.mouseLeave(header);
     expectSearch(v, d, new Set([toB]));
     fireEvent.click(part);
-    expect(useEntityPanelStore.getState().selection).toMatchObject({
+    expect(useUIStore.getState().project.selection).toMatchObject({
       type: "step",
       stepId: "llm",
     });
     expectSearch(v, d, new Set([toB]));
     act(() =>
-      useEntityPanelStore
+      useUIStore
         .getState()
         .setHoveredEdge(machineId("handoff", "explicit"))
     );
     expect(v.container.querySelectorAll("[data-search-dim]")).toHaveLength(0);
-    act(() => useEntityPanelStore.getState().setHoveredEdge(null));
+    act(() => useUIStore.getState().setHoveredEdge(null));
     expectSearch(v, d, new Set([toB]));
     expect(camera()).toBe(originalCamera);
     expect(paths(v)).toEqual(originalPaths);
@@ -277,7 +276,7 @@ it("retires old factory/project replies and unmounts, shows worker-error fallbac
     ...workflow("other", [step("other-step", "execute", 0)]),
     factory_name: "other",
   });
-  act(() => useFactoryFilterStore.getState().setFactoryName("other"));
+  act(() => useUIStore.getState().setFactoryName("other"));
   v.rerender(<WorkflowAtlas />);
   expect(transport.requests).toHaveLength(2);
   await reply(1);
@@ -290,7 +289,7 @@ it("retires old factory/project replies and unmounts, shows worker-error fallbac
   ).toBeNull();
   act(() => {
     resetProjectScopedStores();
-    useFactoryFilterStore.getState().setFactoryName("other");
+    useUIStore.getState().setFactoryName("other");
   });
   expect(scene(v)).toBeNull();
   expect(transport.requests).toHaveLength(3);
@@ -356,7 +355,7 @@ it("joins the declared handoffs per workflow pair in a dense nonplanar factory",
   );
   const original = paths(v);
   // The inspector's handoff row names one backend transition; its rail lights.
-  act(() => useEntityPanelStore.getState().setHoveredEdge("a-3"));
+  act(() => useUIStore.getState().setHoveredEdge("a-3"));
   expect(paths(v)).toEqual(original);
   expect(v.container.querySelectorAll("[data-emphasis]")).toHaveLength(1);
 });
@@ -504,14 +503,14 @@ it("expands a cross-factory handoff on the same factory canvas", async () => {
   expect(partEl(v, machineId("step", "b", "end"))).toBeInTheDocument();
   // The factory's own workflow stays a station.
   expect(partEl(v, machineId("workflow", "a"))).toBeInTheDocument();
-  expect(useFactoryFilterStore.getState().factoryName).toBe("factory");
+  expect(useUIStore.getState().project.factoryName).toBe("factory");
 });
 
 it("defers layout and route reads until selection and retires pending work on project change", async () => {
   input.summary.workflows.push(
     workflow("outside", [step("outside-route", "route", 0)])
   );
-  act(() => useFactoryFilterStore.getState().reset());
+  act(() => useUIStore.getState().resetFactoryFilter());
   const v = render(<WorkflowAtlas />);
   const picker = () => v.getByLabelText("Starting workflow");
   expect(transport.requests).toHaveLength(0);
@@ -567,7 +566,7 @@ it("restores the scoped Flow camera after Board, including pending worker naviga
 });
 
 it("retains each scope's search, recent factory and selection across the default navigation cycle", async () => {
-  act(() => useFactoryFilterStore.getState().reset());
+  act(() => useUIStore.getState().resetFactoryFilter());
   const v = render(<WorkflowAtlas />);
   fireEvent.change(v.getByPlaceholderText("Find a factory or workflow…"), {
     target: { value: "factory" },
@@ -587,17 +586,17 @@ it("retains each scope's search, recent factory and selection across the default
   expect(v.getByPlaceholderText("Find a factory or workflow…")).toHaveValue(
     "factory"
   );
-  expect(useEntityPanelStore.getState().selection).toMatchObject({
+  expect(useUIStore.getState().project.selection).toMatchObject({
     type: "step",
     workflowId: "b",
     stepId: "start",
   });
-  expect(useFactoryFilterStore.getState().lastFactoryName).toBe("factory");
+  expect(useUIStore.getState().project.lastFactoryName).toBe("factory");
   fireEvent.click(v.getByRole("button", { name: /^factory/ }));
   expect(stepSearch()).toHaveValue("b");
   act(() => resetProjectScopedStores());
   expect(v.getByPlaceholderText("Find a factory or workflow…")).toHaveValue("");
-  expect(useEntityPanelStore.getState().selection).toBeNull();
+  expect(useUIStore.getState().project.selection).toBeNull();
 });
 
 it.each([null, "empty-factory"])(
@@ -608,7 +607,7 @@ it.each([null, "empty-factory"])(
       factory_name: factory,
     });
     act(() =>
-      useFactoryFilterStore
+      useUIStore
         .getState()
         .setFactoryName(factory ?? NO_FACTORY_SCOPE)
     );
@@ -626,7 +625,7 @@ it.each([null, "empty-factory"])(
       (w) => w.id !== "unconfigured"
     );
     v.rerender(<WorkflowAtlas />);
-    expect(useFactoryFilterStore.getState().factoryName).toBeNull();
+    expect(useUIStore.getState().project.factoryName).toBeNull();
     expect(v.container.querySelectorAll("[data-scene-part]")).toHaveLength(0);
     expect(transport.requests).toHaveLength(1);
     expect(v.getByLabelText("Starting workflow")).toBeInTheDocument();
@@ -702,7 +701,7 @@ it.each([false, true])(
 );
 
 it("starts no worker on the factories page, even during search", () => {
-  act(() => useFactoryFilterStore.getState().reset());
+  act(() => useUIStore.getState().resetFactoryFilter());
   const v = render(<WorkflowAtlas />);
   const search = v.getByPlaceholderText("Find a factory or workflow…");
   for (const query of ["f", "fa", "factory", "missing", ""]) {
@@ -748,7 +747,7 @@ it("lists the factory's workflows and steps and traces them in both directions",
 
   // A step row inspects the step.
   fireEvent.click(v.getByTestId("atlas-step-row-choose"));
-  expect(useEntityPanelStore.getState().selection).toMatchObject({
+  expect(useUIStore.getState().project.selection).toMatchObject({
     type: "step",
     stepId: "choose",
     workflowId: "a",

@@ -1,9 +1,9 @@
+import { useUIStore } from "../stores/uiStore";
 import type { StepExecution, TaskRun } from "../bindings";
 import { queryClient, taskRunsQueryOptions } from "../query";
 import { sortRunsNewestFirst, selectActiveTaskRun } from "../hooks/useTaskRuns";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useChatStore } from "../stores/chatStore";
-import { useShellStore } from "../stores/shellStore";
 
 export interface RunInChatTarget {
   taskId: string;
@@ -14,7 +14,7 @@ export interface RunInChatTarget {
 
 /** Open a TaskRun as a read-only pane in the maximized chat panel. */
 export function openRunInChat({ taskId, runId, threadId }: RunInChatTarget) {
-  useShellStore.getState().setChatPanelPresentation("expanded");
+  useUIStore.getState().setChatPanelPresentation("expanded");
   return useChatStore
     .getState()
     .openRunPane({ taskId, runId }, { scrollToThreadId: threadId ?? null });

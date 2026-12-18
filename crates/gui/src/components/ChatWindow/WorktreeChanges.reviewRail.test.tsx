@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import {
   act,
   fireEvent,
@@ -8,7 +9,6 @@ import {
 } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type WorktreeChanges as Changes } from "../../bindings";
-import { useChatSideColumnStore } from "../../stores/chatSideColumnStore";
 import {
   addPr,
   chatSession,
@@ -26,7 +26,6 @@ import {
 } from "../../test/fakeGithub";
 import { WorktreeChanges } from "./WorktreeChanges";
 import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
 import {
   anchored,
   at,
@@ -102,7 +101,7 @@ function renderChanges() {
 
 beforeEach(() => {
   vi.clearAllMocks();
-  useChatSideColumnStore.getState().forget();
+  useUIStore.getState().forget();
   vi.mocked(commands.loadWorktreeChanges).mockResolvedValue({
     status: "ok",
     data: changes,
@@ -205,7 +204,7 @@ describe("Review rail", () => {
   });
 
   it("keeps the rail open when an Esc inside it was already handled", async () => {
-    useChatSideColumnStore
+    useUIStore
       .getState()
       .saveChanges("chat", WORKTREE, { reviewOpen: true });
     renderChanges();
@@ -290,14 +289,12 @@ describe("Review rail", () => {
     const reviewItems = () => {
       const { contexts, initial } = focusedPaletteScopes(entry);
       act(() =>
-        useCommandPaletteStore.getState().openPalette(initial, contexts)
+        useUIStore.getState().openPalette(initial, contexts)
       );
       const items =
-        useCommandPaletteStore
-          .getState()
-          .contexts.find((scope) => scope.id === "changes")
+        paletteContexts().find((scope) => scope.id === "changes")
           ?.items.filter((item) => item.id.startsWith("changes-review-")) ?? [];
-      act(() => useCommandPaletteStore.getState().closePalette());
+      act(() => useUIStore.getState().closePalette());
       return items;
     };
     const keyOf = (item: { access?: unknown }) =>
@@ -325,7 +322,7 @@ describe("Review rail", () => {
 
   it("says why the threads are missing when GitHub could not be read", async () => {
     world.failThreads = failure("auth_expired", "gh auth expired");
-    useChatSideColumnStore
+    useUIStore
       .getState()
       .saveChanges("chat", WORKTREE, { reviewOpen: true });
     renderChanges();
@@ -345,7 +342,7 @@ describe("Review rail", () => {
         link: prLink(WORKTREE, BRANCH, null),
       })
     );
-    useChatSideColumnStore
+    useUIStore
       .getState()
       .saveChanges("chat", WORKTREE, { reviewOpen: true });
     renderChanges();
@@ -358,3 +355,8 @@ describe("Review rail", () => {
     expect(commands.getGithubPrReviewThreads).not.toHaveBeenCalled();
   });
 });
+
+function paletteContexts() {
+  const { overlay } = useUIStore.getState();
+  return overlay.kind === "command_palette" ? overlay.contexts : [];
+}

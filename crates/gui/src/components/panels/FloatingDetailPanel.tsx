@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import {
   useEffect,
   useLayoutEffect,
@@ -8,12 +9,7 @@ import {
   type ReactNode,
 } from "react";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
-import { TASK_DETAIL_PANEL_ID } from "../../stores/entityPanelStore";
-import {
-  SIDE_PANEL_GAP_PX,
-  SIDE_PANEL_INSET_PX,
-  usePanelLayoutStore,
-} from "../../stores/panelLayoutStore";
+import { TASK_DETAIL_PANEL_ID, SIDE_PANEL_GAP_PX, SIDE_PANEL_INSET_PX } from "../../stores/panels";
 
 interface FloatingDetailPanelProps {
   /** Stable id for the shared glass-panel focus stack (single Escape closes the focused panel). */
@@ -93,12 +89,12 @@ export function FloatingDetailPanel({
   const [viewportWidth, setViewportWidth] = useState(() =>
     typeof window === "undefined" ? Number.POSITIVE_INFINITY : window.innerWidth
   );
-  const chatLayout = usePanelLayoutStore((s) => s.chat);
-  const taskDetailLayout = usePanelLayoutStore((s) => s.taskDetail);
-  const setTaskDetailLayout = usePanelLayoutStore((s) => s.setTaskDetailLayout);
-  const setPanelReach = usePanelLayoutStore((s) => s.setPanelReach);
-  const clearPanelReach = usePanelLayoutStore((s) => s.clearPanelReach);
-  const clearTaskDetailLayout = usePanelLayoutStore(
+  const chatLayout = useUIStore((s) => s.chrome.chat);
+  const taskDetailLayout = useUIStore((s) => s.chrome.taskDetail);
+  const setTaskDetailLayout = useUIStore((s) => s.setTaskDetailLayout);
+  const setPanelReach = useUIStore((s) => s.setPanelReach);
+  const clearPanelReach = useUIStore((s) => s.clearPanelReach);
+  const clearTaskDetailLayout = useUIStore(
     (s) => s.clearTaskDetailLayout
   );
   const availableAdjacentWidth =

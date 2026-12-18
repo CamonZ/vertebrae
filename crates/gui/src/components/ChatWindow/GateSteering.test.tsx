@@ -11,7 +11,7 @@ import {
   type ChatMessage,
   type ChatSession,
 } from "../../stores/chatStore";
-import { useUIStore } from "../../stores/uiStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import type { GateChatStatus } from "../../utils/gateChat";
 import { DEFAULT_GATE_STEERING_THRESHOLDS } from "../../utils/gateDraft";
 import { GateDraftProgress } from "./GateDraftProgress";
@@ -143,7 +143,7 @@ function renderSteering(gateStatus = status()) {
 describe("GateSteering", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    useUIStore.setState({
+    usePreferencesStore.setState({
       gateSteeringThresholds: DEFAULT_GATE_STEERING_THRESHOLDS,
     });
   });
@@ -269,7 +269,7 @@ describe("GateSteering", () => {
 
   it("follows the configured thresholds", () => {
     act(() =>
-      useUIStore.setState({
+      usePreferencesStore.setState({
         gateSteeringThresholds: { soft: 1, form: 2, escape: 3 },
       })
     );

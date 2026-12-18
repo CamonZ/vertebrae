@@ -4,10 +4,9 @@ import { createRoot } from "react-dom/client";
 import { events, type SessionLog } from "../src/bindings";
 import { RunPaneWindow } from "../src/components/ChatWindow/run/RunChatPane";
 import { useSessionLogChangeListener } from "../src/hooks/useSessionLogChangeListener";
-import { fetchExecutionLogs } from "../src/query/executionLogs";
 import { queryClient } from "../src/query/queryClient";
 import { initializeProjectScope } from "../src/stores/projectSelection";
-import { useSessionLogStore } from "../src/stores/sessionLogStore";
+import { sessionLogs, executionHistory } from "../src/query/sessionLogs";
 import "../src/index.css";
 
 const scope = { connection_id: "local", project_id: "fixture" };
@@ -260,14 +259,14 @@ async function verify() {
     result,
     after,
   ];
-  await fetchExecutionLogs(scope, execution.id, () => true);
+  await queryClient.fetchQuery(executionHistory(scope,execution.id));
   await check("reconnect", "from-subagent\n");
-  useSessionLogStore.getState().setLogs(execution.id, history);
+  sessionLogs.setLogs(execution.id, history);
   await check("history", "from-subagent\n");
 
   const earlier = "Newly loaded earlier prose.";
   history = [log(1, "text", { text: earlier }), ...history];
-  await fetchExecutionLogs(scope, execution.id, () => true);
+  await queryClient.fetchQuery(executionHistory(scope,execution.id));
   await waitFor(() => scroll.innerText.includes(earlier));
   await check("prepended", "from-subagent\n");
   return {

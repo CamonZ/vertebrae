@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import type { SessionLog } from "../bindings";
-import { mergeFetchedSessionLogs } from "../stores/mergeFetchedSessionLogs";
+import { mergeFetchedSessionLogs } from "../query/mergeFetchedSessionLogs";
 import {
   type ScriptEvent,
   rendered,

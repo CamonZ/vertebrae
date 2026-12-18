@@ -1,6 +1,7 @@
 import { useState } from "react";
 import type { LocalChatHarnessCatalog } from "../../bindings";
-import { useUIStore } from "../../stores/uiStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
+
 import { providerHarnessInfo } from "../../utils/localChatDefaults";
 import {
   resolveDiscussionModel,
@@ -17,14 +18,14 @@ export function InlineDiscussionSettings({
   catalog: LocalChatHarnessCatalog | null;
   onSaved(): void;
 }) {
-  const preference = useUIStore((state) => state.inlineDiscussionPreference);
-  const setPreference = useUIStore(
+  const preference = usePreferencesStore((state) => state.inlineDiscussionPreference);
+  const setPreference = usePreferencesStore(
     (state) => state.setInlineDiscussionPreference
   );
   const [storageError, setStorageError] = useState<string | null>(null);
 
   const save = (next: InlineDiscussionPreference) => {
-    const storageOptions = useUIStore.persist?.getOptions();
+    const storageOptions = usePreferencesStore.persist?.getOptions();
 
     if (!storageOptions?.storage) {
       setStorageError(

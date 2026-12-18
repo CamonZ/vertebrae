@@ -1,15 +1,15 @@
+import { useUIStore } from "../stores/uiStore";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "@testing-library/react";
 import { render, screen } from "../test/test-utils";
 import { Header } from "./Header";
-import { useShellStore } from "../stores/shellStore";
 import { useChatStore } from "../stores/chatStore";
 
-type ShellState = ReturnType<typeof useShellStore.getState>;
+type ShellState = ReturnType<typeof useUIStore.getState>["chrome"];
 
 function setShell(state: Partial<ShellState>) {
   act(() => {
-    useShellStore.setState(state);
+    useUIStore.setState({ chrome: { ...useUIStore.getState().chrome, ...state } });
   });
 }
 

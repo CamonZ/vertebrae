@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { useVertebraeModel } from "../settings/vertebraeModel/useVertebraeModel";
 import { useWalkSteps } from "./workspace/hunkWalk/useHunkWalk";
 import {
@@ -20,7 +21,6 @@ import {
   resumeLineCursorSoon,
 } from "./workspace/resumeLineCursor";
 import { OpenInExternalEditor } from "./workspace/OpenInExternalEditor";
-
 import {
   lazy,
   Suspense,
@@ -44,7 +44,6 @@ import { usePierreDiffOptions } from "../../hooks/useCodeAppearance";
 import { useSidebarResize } from "./workspace/useSidebarResize";
 import { HistoricalDocument } from "./workspace/HistoricalDocument";
 import type { WorktreeSnapshot } from "../thread/toolChange/diffComments";
-
 import { preloadDiffRenderer } from "../thread/toolChange/useWorktreeDelta";
 import {
   activate,
@@ -63,11 +62,7 @@ import { useWorktreeWatch } from "./workspace/useWorktreeWatch";
 import { FilesTree } from "./workspace/FilesTree";
 import { UnsavedChangesDialog } from "./workspace/UnsavedChangesDialog";
 import type { JumpTarget } from "./workspace/AllChangesView";
-import {
-  useChangesCursor,
-  useChangesView,
-  useChatSideColumnStore,
-} from "../../stores/chatSideColumnStore";
+import { useChangesCursor, useChangesView } from "../../stores/uiSelectors";
 import {
   loadChangeSides,
   loadChangedSymbols,
@@ -97,7 +92,7 @@ import {
   linkedPullRequest,
   publishedPrRead,
 } from "../../query/githubPrView";
-import type { ChangesViewMemory } from "../../stores/chatSideColumnStore";
+import type { ChangesViewMemory } from "../../stores/panels";
 import { ReviewRail } from "./workspace/githubReview/ReviewRail";
 import {
   stepOrigin,
@@ -224,7 +219,7 @@ export function WorktreeChanges({
   const { base, target, activePath, reviewOpen, source, walk } =
     useChangesView(changesKey);
   const [lineCursor, setLineCursor] = useChangesCursor(changesKey);
-  const saveChanges = useChatSideColumnStore((state) => state.saveChanges);
+  const saveChanges = useUIStore((state) => state.saveChanges);
   const saveView = useCallback(
     (patch: Parameters<typeof saveChanges>[2]) =>
       saveChanges(sessionId, worktreePath, patch),
@@ -490,7 +485,7 @@ export function WorktreeChanges({
       return;
     }
     const memory =
-      useChatSideColumnStore.getState().bySession[sessionId]?.changes[
+      useUIStore.getState().chatViews.bySession[sessionId]?.changes[
         worktreePath
       ];
     const cursor = memory?.cursor;

@@ -1,7 +1,7 @@
 import { harnessDisplayName, lifecycleLabel, localChatCapabilities } from "../components/ChatWindow/chatHelpers";
-import type { SessionPhase } from "../stores/chatSession";
+import type { SessionPhase } from "../chat/chatSession";
 import { getLocalChatLifecycle, isLocalChatLifecycleBusy } from "../stores/chatStore";
-import { phaseOf } from "../stores/sessionPhase";
+import { phaseOf } from "../chat/sessionPhase";
 import { utilizationLevel } from "../utils/modelContextWindow";
 
 import type { useChatCatalog } from "../query/localChatHarnesses";
@@ -62,7 +62,7 @@ function eligible(
   isActive: boolean,
   { selectedModelId, supportedModelIds, lockedHarness, selectedSpeedTier }: Catalog
 ) {
-  const ready = () => isActive || selectedSpeedTier != null || session?.providerReplay?.loading !== "initial";
+  const ready = () => isActive || selectedSpeedTier != null || session?.providerReplay?.kind !== "loading_initial";
   return (
     ready() &&
     (lockedHarness ||

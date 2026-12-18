@@ -3,7 +3,7 @@ import { describe, it, expect, vi, beforeEach } from "vitest";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
-import { resetProjectScopedStores, selectProjectScope } from "../stores/projectScopedStores";
+import { resetProjectScopedStores, selectProjectScope } from "../stores/projectLifecycle";
 import { queryClient } from "../query";
 
 const mockListTaskArtifacts = vi.fn();

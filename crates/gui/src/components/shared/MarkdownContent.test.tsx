@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { afterEach, beforeEach, describe, it, expect, vi } from "vitest";
 import {
   act,
@@ -11,7 +12,6 @@ import userEvent from "@testing-library/user-event";
 import { VtbEntityCopyProvider } from "./VtbEntityLink";
 import { MarkdownContent } from "./MarkdownContent";
 import { FileReferenceNavigationContext } from "./FileReferenceNavigationContext";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { NEAR_VIEWPORT_DWELL_MS } from "../../hooks/useNearViewport";
 
 const requestMermaidSvgMock = vi.hoisted(() => vi.fn());
@@ -162,7 +162,7 @@ describe("MarkdownContent", () => {
   });
 
   beforeEach(() => {
-    useEntityPanelStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
     openerMock.openUrl.mockReset();
     openerMock.openUrl.mockResolvedValue(undefined);
     requestMermaidSvgMock.mockReset();
@@ -179,7 +179,7 @@ describe("MarkdownContent", () => {
 
   afterEach(() => {
     cleanup();
-    useEntityPanelStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
     document.documentElement.classList.remove("light");
   });
 
@@ -386,7 +386,7 @@ describe("MarkdownContent", () => {
           );
           await user.click(screen.getByRole("button"));
           expect(writeText).toHaveBeenLastCalledWith(id);
-          expect(useEntityPanelStore.getState().selection).toBeNull();
+          expect(useUIStore.getState().project.selection).toBeNull();
           expect(screen.getByRole("link")).toHaveTextContent(
             label.replace(/`/g, "")
           );
@@ -438,7 +438,7 @@ describe("MarkdownContent", () => {
 
       await user.click(screen.getByTestId("vtb-entity-link"));
 
-      expect(useEntityPanelStore.getState().selection).toEqual({
+      expect(useUIStore.getState().project.selection).toEqual({
         type: "task",
         taskId,
         target: { kind: "selected" },

@@ -22,10 +22,7 @@ import type { CodeViewRenderedItem, SelectedLineRange } from "@pierre/diffs";
 import type { LocalLines, WorktreeChange } from "../../../bindings";
 import { usePierreDiffOptions } from "../../../hooks/useCodeAppearance";
 import { useDiffComments } from "../../../hooks/useDiffComments";
-import {
-  useChangesCursor,
-  type ChangesKey,
-} from "../../../stores/chatSideColumnStore";
+import { useChangesCursor, type ChangesKey } from "../../../stores/uiSelectors";
 import { DIFF_CURSOR_ENTRY_ATTRIBUTE } from "../../thread/toolChange/diffCursor";
 import { GAP_BATCH } from "../../thread/toolChange/diffGaps";
 import {

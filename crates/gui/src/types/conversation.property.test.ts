@@ -2,7 +2,7 @@ import { test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { SessionLog } from "../bindings";
-import { mergeFetchedSessionLogs } from "../stores/mergeFetchedSessionLogs";
+import { mergeFetchedSessionLogs } from "../query/mergeFetchedSessionLogs";
 import { acceptedAt } from "../test/harnessScript";
 import { parseSessionLogs } from "./conversation";
 

@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { cleanup, render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -5,9 +6,7 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectScope } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
-import { usePanelFocusStore } from "../../stores/panelFocusStore";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import {
   getSelectedProjectScope,
   initializeProjectScope,
@@ -156,16 +155,16 @@ describe("chat Vertebrae entity link project scoping", () => {
     vi.clearAllMocks();
     queryClient.clear();
     resetProjectScopedStores();
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
     initializeProjectScope(SCOPE_B);
   });
 
   afterEach(() => {
     cleanup();
     queryClient.clear();
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
   });
 
   it("renders inline statechart/flow and opens all entity types from conversation project A while project B stays selected", async () => {
@@ -266,7 +265,7 @@ describe("chat Vertebrae entity link project scoping", () => {
     expect(mockedCommands.getPipelineSummary).not.toHaveBeenCalled();
 
     unassociated.unmount();
-    useEntityPanelStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
     vi.clearAllMocks();
     installDatasetCommands(datasets);
 
@@ -295,7 +294,7 @@ describe("chat Vertebrae entity link project scoping", () => {
     expect(mockedCommands.getPipelineSummary).toHaveBeenCalledWith(SCOPE_A);
 
     absentInAlpha.unmount();
-    useEntityPanelStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
     vi.clearAllMocks();
     installDatasetCommands(datasets);
 

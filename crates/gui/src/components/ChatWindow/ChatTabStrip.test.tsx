@@ -2,7 +2,7 @@ import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { act, fireEvent, render, screen, within } from "@testing-library/react";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
-import { moveEntryBefore, type ChatPane } from "../../stores/chatWorkspace";
+import { moveEntryBefore, type ChatPane } from "../../chat/chatWorkspace";
 import { ChatTabStrip, type ChatTabStripProps } from "./ChatTabStrip";
 import { useChatTabs } from "./useChatTabs";
 

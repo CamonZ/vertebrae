@@ -1,4 +1,5 @@
-import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
+import { useUIStore } from "../../stores/uiStore";
+import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 import { useDocumentStore } from "./workspace/documentStore";
 import { firePaneControl } from "../../test/paneControls";
 import { endPanelMotion, preferReducedMotion } from "../../test/panelMotion";
@@ -21,14 +22,13 @@ import { ChatWindow } from "./ChatWindow";
 import type { SideColumnControls } from "./ChatPaneList";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { usePendingCommentsStore } from "../../stores/pendingCommentsStore";
 import { useChatStore } from "../../stores/chatStore";
 import type { ChatSession } from "../../stores/chatStore";
 import { commands, type ReviewThread } from "../../bindings";
 import {
   applyBackgroundUpdate,
   EMPTY_BACKGROUND_WORK,
-} from "../../stores/backgroundWork";
+} from "../../chat/backgroundWork";
 import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
 import {
   filePatch,
@@ -1260,7 +1260,7 @@ describe("ChatWindow diff review comments", () => {
           activeSessionId: "test-session",
           panelOpen: true,
         });
-        usePendingCommentsStore.setState({
+        useUIStore.setState({ chatViews: { ...useUIStore.getState().chatViews,
           byScope: {
             "test-session:/worktree": [
               {
@@ -1275,7 +1275,7 @@ describe("ChatWindow diff review comments", () => {
               },
             ],
           },
-        });
+        }});
         const view = render(
           <>
             <ChatWindow sessionId="test-session" />
@@ -1344,7 +1344,7 @@ describe("ChatWindow diff review comments", () => {
         });
         fireEvent.click(screen.getByTestId("local-chat-save-comment"));
         expect(
-          usePendingCommentsStore.getState().byScope["test-session:/worktree"]
+          useUIStore.getState().chatViews.byScope["test-session:/worktree"]
         ).toEqual([
           expect.objectContaining({
             id: "c1",
@@ -1400,7 +1400,7 @@ describe("ChatWindow diff review comments", () => {
           activeSessionId: "s1",
           panelOpen: true,
         });
-        usePendingCommentsStore.setState({ byScope: {} });
+        useUIStore.setState({ chatViews: { ...useUIStore.getState().chatViews, byScope: {} } });
         const model = new Map(SESSIONS.map((id) => [id, [] as string[]]));
         let next = 0;
         type Open = { id: string; view: ReturnType<typeof render> };
@@ -1416,7 +1416,7 @@ describe("ChatWindow diff review comments", () => {
         const check = () => {
           for (const id of SESSIONS)
             expect(
-              (usePendingCommentsStore.getState().byScope[scope(id)] ?? []).map(
+              (useUIStore.getState().chatViews.byScope[scope(id)] ?? []).map(
                 (comment) => comment.id
               )
             ).toEqual(model.get(id));
@@ -1437,7 +1437,7 @@ describe("ChatWindow diff review comments", () => {
               // As "Send to main chat" or another pane would stage it.
               const id = `q${next++}`;
               act(() =>
-                usePendingCommentsStore
+                useUIStore
                   .getState()
                   .update(scope(session), (c) => [
                     ...c,
@@ -1595,7 +1595,7 @@ describe("ChatWindow diff review comments", () => {
     "opens Changes from a GitHub thread attachment's chip, to reveal %s",
     async (_what, discussionId) => {
       seedSession();
-      usePendingCommentsStore.setState({
+      useUIStore.setState({ chatViews: { ...useUIStore.getState().chatViews,
         byScope: {
           "test-session:/worktree": [
             {
@@ -1615,7 +1615,7 @@ describe("ChatWindow diff review comments", () => {
             },
           ],
         },
-      });
+      }});
       render(<ChatWindow sessionId="test-session" />);
       expect(screen.queryByTestId("local-chat-view-changes")).toBeNull();
       fireEvent.click(screen.getByTestId("local-chat-comment-icon-1"));

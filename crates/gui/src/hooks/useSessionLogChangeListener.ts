@@ -1,11 +1,6 @@
 import { useRetainedEventListener } from "./useRetainedEventListener";
-import { isSelectedProject } from "../stores/projectSelection";
-import { updateRetainedLogs } from "../stores/sessionLogStore";
-import {
-  type SessionLogCreatedEvent,
-  type SessionLogUpdatedEvent,
-} from "../bindings";
-import { useSessionLogStore } from "../stores";
+import { sessionLogs } from "../query/sessionLogs";
+import { type SessionLogCreatedEvent, type SessionLogUpdatedEvent } from "../bindings";
 
 /** Options for the session log change listener hook */
 interface UseSessionLogChangeListenerOptions {
@@ -13,17 +8,8 @@ interface UseSessionLogChangeListenerOptions {
   enabled?: boolean;
 }
 
-/**
- * Hook that listens to session log Tauri events and writes incoming logs
- * directly to the sessionLogStore. Created events append new rows; updated
- * events upsert rows by id or logical_key. Consumers read logs from the store
- * rather than via callbacks.
- *
- * @param options - Configuration options for the listener
- */
-export function useSessionLogChangeListener(
-  options: UseSessionLogChangeListenerOptions = {}
-) {
+/** Queue live rows in their project's query cache partition. */
+export function useSessionLogChangeListener(options: UseSessionLogChangeListenerOptions = {}) {
   const { enabled = true } = options;
   const enqueue = (
     operation: "append" | "upsert",
@@ -32,30 +18,9 @@ export function useSessionLogChangeListener(
     const { step_execution_id, session_log } = payload;
     if (!session_log) return;
     const { scope } = payload;
-    if (!isSelectedProject(scope)) {
-      updateRetainedLogs(scope, {
-        executionId: step_execution_id,
-        operation,
-        log: session_log,
-      });
-      return;
-    }
-    const store = useSessionLogStore.getState();
-    if (operation === "append") {
-      store.appendLog(step_execution_id, session_log);
-    } else {
-      store.upsertLog(step_execution_id, session_log);
-    }
+    sessionLogs.enqueue(scope, { executionId: step_execution_id, operation, log: session_log });
   };
 
-  useRetainedEventListener(
-    "sessionLogCreatedEvent",
-    (payload) => enqueue("append", payload),
-    enabled
-  );
-  useRetainedEventListener(
-    "sessionLogUpdatedEvent",
-    (payload) => enqueue("upsert", payload),
-    enabled
-  );
+  useRetainedEventListener("sessionLogCreatedEvent", (payload) => enqueue("append", payload), enabled);
+  useRetainedEventListener("sessionLogUpdatedEvent", (payload) => enqueue("upsert", payload), enabled);
 }

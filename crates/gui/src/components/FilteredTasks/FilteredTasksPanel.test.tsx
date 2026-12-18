@@ -12,7 +12,7 @@ import { FilteredTasksPanel } from "./FilteredTasksPanel";
 import type { Task, Step } from "../../bindings";
 import { commands } from "../../bindings";
 import { queryClient, queryKeys } from "../../query";
-import { selectProjectScope } from "../../stores/projectScopedStores";
+import { selectProjectScope } from "../../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../../stores/projectSelection";
 
 // Mock the commands module

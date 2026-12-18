@@ -18,7 +18,7 @@ import {
   backgroundWorkStatus,
   type BackgroundRosterUpdate,
   type BackgroundWorkUpdate,
-} from "../stores/backgroundWork";
+} from "../chat/backgroundWork";
 
 /** Persisted provider-neutral event emitted by the shared harness runtime. */
 interface HarnessRawEvent {

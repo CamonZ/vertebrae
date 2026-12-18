@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { describe, expect, it } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
@@ -12,11 +13,7 @@ import {
   type ProjectTarget,
 } from "../../query/projectTarget";
 import { resolveConversationProjectScope } from "../../query/savedProjects";
-import {
-  useEntityPanelStore,
-  type EntityArtifactSelection,
-  type EntityPanelSelection,
-} from "../../stores/entityPanelStore";
+import { type EntityArtifactSelection, type EntityPanelSelection } from "../../stores/panels";
 
 const KNOWN_PATHS = [
   "/repo/alpha",
@@ -95,7 +92,7 @@ const PANEL_HANDLERS: Record<
   (model: PanelModelState, id: string, target: ProjectTarget) => PanelModelState
 > = {
   openTask: (model, id, target) => {
-    useEntityPanelStore.getState().openTask(id, target);
+    useUIStore.getState().openTask(id, target);
     const keepArtifact =
       model.selection?.type === "task" &&
       model.selection.taskId === id &&
@@ -108,21 +105,21 @@ const PANEL_HANDLERS: Record<
     };
   },
   openWorkflow: (_model, id, target) => {
-    useEntityPanelStore.getState().openWorkflow(id, target);
+    useUIStore.getState().openWorkflow(id, target);
     return {
       selection: { type: "workflow", workflowId: id, target },
       artifact: null,
     };
   },
   openStep: (_model, id, target) => {
-    useEntityPanelStore.getState().openStep(id, null, target);
+    useUIStore.getState().openStep(id, null, target);
     return {
       selection: { type: "step", stepId: id, workflowId: null, target },
       artifact: null,
     };
   },
   openArtifact: (model, id, target) => {
-    useEntityPanelStore.getState().openArtifact(id, target);
+    useUIStore.getState().openArtifact(id, target);
     const keepTask =
       model.selection?.type === "task" &&
       sameProjectTarget(model.selection.target, target);
@@ -132,33 +129,33 @@ const PANEL_HANDLERS: Record<
     };
   },
   close: (model) => {
-    useEntityPanelStore.getState().close();
+    useUIStore.getState().close();
     return { ...model, selection: null };
   },
   closeArtifact: (model) => {
-    useEntityPanelStore.getState().closeArtifact();
+    useUIStore.getState().closeArtifact();
     return { ...model, artifact: null };
   },
   reset: () => {
-    useEntityPanelStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
     return { selection: null, artifact: null };
   },
 };
 
 function assertPanelInvariants(model: PanelModelState) {
-  const current = useEntityPanelStore.getState();
+  const current = useUIStore.getState();
 
-  expect(current.selection).toEqual(model.selection);
-  expect(current.artifact).toEqual(model.artifact);
+  expect(current.project.selection).toEqual(model.selection);
+  expect(current.project.artifact).toEqual(model.artifact);
 
-  if (current.selection?.type === "task" && current.artifact !== null) {
+  if (current.project.selection?.type === "task" && current.project.artifact !== null) {
     expect(
-      sameProjectTarget(current.selection.target, current.artifact.target)
+      sameProjectTarget(current.project.selection.target, current.project.artifact.target)
     ).toBe(true);
   }
 
-  if (current.selection?.target.kind === "project") {
-    const projectScope: ProjectScope = current.selection.target.scope;
+  if (current.project.selection?.target.kind === "project") {
+    const projectScope: ProjectScope = current.project.selection.target.scope;
     expect(projectScope.connection_id.length).toBeGreaterThan(0);
     expect(projectScope.project_id.length).toBeGreaterThan(0);
   }
@@ -248,7 +245,7 @@ describe("vtbEntityScope properties", () => {
           )
         );
 
-        useEntityPanelStore.getState().reset();
+        useUIStore.getState().resetEntityPanel();
         let model: PanelModelState = { selection: null, artifact: null };
 
         for (const action of actions) {

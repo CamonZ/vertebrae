@@ -3,7 +3,7 @@ import {
   getProjectScopeGeneration,
   getSelectedProjectScope,
 } from "../stores/projectSelection";
-import { recoverExecutionLogs } from "../query/executionLogs";
+import { executionHistory } from "../query/sessionLogs";
 import { discardRetainedNotificationHistory } from "../stores/notificationStore";
 import { retainedProjectScopes } from "../query/retainedProject";
 import { useEffect, useRef } from "react";
@@ -20,14 +20,25 @@ export function recoverAccountConnection() {
   if (!selected) return;
   const generation = getConnectionGeneration();
   const request = ++recovery;
-  const isCurrent = () =>
-    generation === getConnectionGeneration() && request === recovery;
+  const isCurrent = () => generation === getConnectionGeneration() && request === recovery;
   discardRetainedNotificationHistory(selected);
   const scopes = retainedProjectScopes(selected.connection_id);
-  if (!scopes.some((scope) => scope.project_id === selected.project_id))
-    scopes.push(selected);
+  if (!scopes.some((scope) => scope.project_id === selected.project_id)) scopes.push(selected);
   for (const scope of scopes) {
-    recoverExecutionLogs(scope, isCurrent);
+    for (const { queryKey } of queryClient
+      .getQueryCache()
+      .findAll({ queryKey: queryKeys.executionLogs(scope) })) {
+      const id = queryKey.at(-1);
+      if (typeof id !== "string") continue;
+      void queryClient
+        .cancelQueries({ queryKey })
+        .then(async () => {
+          if (isCurrent()) await queryClient.fetchQuery(executionHistory(scope, id));
+        })
+        .catch((error: unknown) => {
+          console.warn("Could not recover execution logs", error);
+        });
+    }
     // A delta cannot repair a summary that missed events during the outage.
     queryClient.removeQueries({
       queryKey: queryKeys.pipelineSummary(scope),
@@ -42,6 +53,7 @@ export function recoverAccountConnection() {
     void queryClient.invalidateQueries({
       queryKey: queryKeys.project(scope),
       predicate: (query) =>
+        !matchQuery({ queryKey: queryKeys.executionLogs(scope) }, query) &&
         !matchQuery(unfiltered, query) &&
         !matchQuery({ queryKey: queryKeys.taskRuns.all(scope) }, query) &&
         !matchQuery({ queryKey: queryKeys.currentProject(scope) }, query),

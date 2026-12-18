@@ -1,6 +1,7 @@
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import { withFileReferenceReplyIds } from "../../utils/fileReferenceReplyIds";
 import { LiveAssistantText } from "./LiveAssistantText";
-import { liveAssistantKey } from "../../stores/liveAssistantMessages";
+import { liveAssistantKey } from "../../chat/liveAssistantMessages";
 import { ChatSessionContext } from "../thread/toolChange/ChatSessionContext";
 import { TurnLiveContext } from "../thread/toolActivity/TurnLiveContext";
 import { preloadDiffRenderer } from "../thread/toolChange/useWorktreeDelta";
@@ -26,7 +27,6 @@ import { chatMessagesToThread } from "./chatMessagesToThread";
 import { PermissionRequestTurn } from "./PermissionRequestTurn";
 import { UserQuestionTurn } from "./UserQuestionTurn";
 import { useChatStore } from "../../stores/chatStore";
-import { useUIStore } from "../../stores/uiStore";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import { VtbEntityCopyProvider } from "../shared/VtbEntityLink";
 import { ConversationVtbEntityScopeProvider } from "../shared/vtbEntityScope";
@@ -43,7 +43,7 @@ import {
 } from "./assistantTextComments";
 import { TranscriptCommentMarks } from "./TranscriptCommentMarks";
 import { useScrollFollow } from "./useScrollFollow";
-import { restoreChatScroll, saveChatScroll } from "../../stores/chatViewMemory";
+import { restoreChatScroll, saveChatScroll } from "../../stores/uiSelectors";
 import { hasInlineScrollFollow } from "./useInlineScrollFollow";
 import { useTranscriptComments } from "./useTranscriptComments";
 import {
@@ -471,7 +471,7 @@ export function ChatMessages({
   const retryHistory = useChatStore(
     (state) => state.refreshProviderThreadSession
   );
-  const thinkingIndicatorStyle = useUIStore(
+  const thinkingIndicatorStyle = usePreferencesStore(
     (state) => state.thinkingIndicatorStyle
   );
   const messagesContainerRef = useRef<HTMLDivElement>(null);

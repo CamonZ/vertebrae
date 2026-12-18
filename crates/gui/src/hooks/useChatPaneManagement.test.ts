@@ -10,7 +10,7 @@ import {
   EMPTY_WORKSPACE,
   type ChatPane,
   type ChatWorkspaceLayout,
-} from "../stores/chatWorkspace";
+} from "../chat/chatWorkspace";
 
 function makeSession(overrides: Partial<ChatSession> = {}): ChatSession {
   return {

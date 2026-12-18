@@ -1,7 +1,8 @@
+import {replayBusy} from "../chat/replay";
+import { useUIStore } from "../stores/uiStore";
 import { useEffect, useRef } from "react";
 import { commands } from "../bindings";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
-import { useChatAttentionStore } from "../stores/chatAttentionStore";
 import {
   chatTurnSignals,
   type CompletedTurn,
@@ -60,7 +61,7 @@ export function useChatAttentionDriver(sessionId: string) {
     return !!session && localChatActivityStatus(session) === "working";
   });
   const replayLoading = useChatStore(
-    (s) => !!s.sessions[sessionId]?.providerReplay?.loading
+    (s) => replayBusy(s.sessions[sessionId]?.providerReplay)
   );
   const sawWorking = useRef(false);
 
@@ -69,7 +70,7 @@ export function useChatAttentionDriver(sessionId: string) {
   }, [working]);
 
   useEffect(
-    () => () => useChatAttentionStore.getState().forgetSession(sessionId),
+    () => () => useUIStore.getState().forgetSession(sessionId),
     [sessionId]
   );
 
@@ -77,11 +78,11 @@ export function useChatAttentionDriver(sessionId: string) {
     if (!messages || working || replayLoading) return;
     const session = useChatStore.getState().sessions[sessionId];
     if (!session) return;
-    const attention = useChatAttentionStore.getState();
+    const attention = useUIStore.getState();
     const plan = planTurnAttention(
       session,
-      attention.decisions[sessionId] ?? {},
-      attention.viewed[sessionId] ?? null,
+      attention.connection.decisions[sessionId] ?? {},
+      attention.connection.viewed[sessionId] ?? null,
       sawWorking.current
     );
     // The run is consumed by the turn it completed, which may arrive after
@@ -91,8 +92,8 @@ export function useChatAttentionDriver(sessionId: string) {
 
     const { turn } = plan;
     const record = (decision: TurnDecision) => {
-      const current = useChatAttentionStore.getState();
-      if (current.connectionId === attention.connectionId &&
+      const current = useUIStore.getState();
+      if (current.connection.connectionId === attention.connection.connectionId &&
           useChatStore.getState().sessions[sessionId]?.projectPath === session.projectPath) {
         current.setTurnDecision(sessionId, turn.key, decision);
       }

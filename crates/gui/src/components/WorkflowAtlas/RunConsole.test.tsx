@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { fireEvent, render, screen, within } from "@testing-library/react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, describe, expect, it, vi } from "vitest";
@@ -10,7 +11,6 @@ import type {
 } from "../../bindings";
 import { RunConsole } from "./RunConsole";
 import { queryClient } from "../../query";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
 
 /* ── mocks ─────────────────────────────────────────────────────────
    The task feed and the heavyweight TaskDetailPanel are stubbed so the test
@@ -156,7 +156,7 @@ function renderConsole() {
 afterEach(() => {
   vi.clearAllMocks();
   mockTasks.mockReturnValue([]);
-  useEntityPanelStore.getState().reset();
+  useUIStore.getState().resetEntityPanel();
 });
 
 /* ── tests ─────────────────────────────────────────────────────── */
@@ -227,7 +227,7 @@ describe("RunConsole", () => {
     openConsole();
 
     fireEvent.click(screen.getByText("Ready task"));
-    expect(useEntityPanelStore.getState().selection).toEqual({
+    expect(useUIStore.getState().project.selection).toEqual({
       type: "task",
       taskId: "ready-aaaa",
       target: { kind: "selected" },

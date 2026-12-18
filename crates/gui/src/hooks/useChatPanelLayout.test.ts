@@ -1,3 +1,4 @@
+import { useUIStore } from "../stores/uiStore";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import { renderHook, act } from "@testing-library/react";
 import {
@@ -5,9 +6,8 @@ import {
   DEFAULT_PANEL_RIGHT_INSET,
   useChatPanelLayout,
 } from "./useChatPanelLayout";
-import { useShellStore } from "../stores/shellStore";
 import { useChatStore } from "../stores/chatStore";
-import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 
 const WIDTH_STORAGE_KEY = "chat-window-manager-width";
 
@@ -32,7 +32,7 @@ function seedWorkspace() {
 describe("useChatPanelLayout", () => {
   beforeEach(() => {
     localStorage.clear();
-    useShellStore.setState({ chatPanelPresentation: "compact" });
+    useUIStore.getState().setChatPanelPresentation("compact");
     vi.useFakeTimers();
   });
 

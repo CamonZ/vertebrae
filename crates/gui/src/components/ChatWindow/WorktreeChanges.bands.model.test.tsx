@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import {
   act,
   fireEvent,
@@ -9,8 +10,6 @@ import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { commands, type WorktreeChanges as Changes } from "../../bindings";
-import { useChatSideColumnStore } from "../../stores/chatSideColumnStore";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
 import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
 import { CHANGES_COMMANDS } from "./chatShortcuts";
 import {
@@ -314,7 +313,7 @@ function runCommand(label: string) {
     ?.items.find((entry) => entry.label === label);
   if (!item) throw new Error(`Missing Changes command: ${label}`);
   act(() => {
-    useCommandPaletteStore.getState().closePalette();
+    useUIStore.getState().closePalette();
     void item.run();
   });
 }
@@ -362,13 +361,13 @@ beforeEach(() => {
 
 afterEach(() => {
   resetFakeGithub();
-  useChatSideColumnStore.getState().forget();
+  useUIStore.getState().forget();
 });
 
 test("generated PR associations, panels and notices keep the diff the only growing band", async () => {
   await hegel.testAsync(
     async (tc) => {
-      useChatSideColumnStore.getState().forget();
+      useUIStore.getState().forget();
       const pinned = tc.draw(gs.booleans());
       const linked = pinned && tc.draw(gs.booleans());
       const files = tc.draw(gs.integers({ minValue: 0, maxValue: 6 }));

@@ -10,7 +10,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import type { Artifact } from "../../bindings";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import { queryClient } from "../../query/queryClient";
 import { MarkdownContent } from "./MarkdownContent";
 import {

@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, test, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
@@ -8,8 +9,6 @@ import {
   type LocalWork,
   type WorktreeChanges as Changes,
 } from "../../bindings";
-import { useChatSideColumnStore } from "../../stores/chatSideColumnStore";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
 import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
 import { CHANGES_COMMANDS } from "./chatShortcuts";
 import {
@@ -141,7 +140,7 @@ function runCommand(label: string) {
   const item = changesCommands().find((entry) => entry.label === label);
   if (!item) throw new Error(`Missing Changes command: ${label}`);
   act(() => {
-    useCommandPaletteStore.getState().closePalette();
+    useUIStore.getState().closePalette();
     void item.run();
   });
 }
@@ -193,7 +192,7 @@ beforeEach(() => {
 
 afterEach(() => {
   resetFakeGithub();
-  useChatSideColumnStore.getState().forget();
+  useUIStore.getState().forget();
 });
 
 interface Model {
@@ -308,7 +307,7 @@ const machine: hegel.stateful.StateMachine<Model> = {
 test("generated switches, chats, remounts and local work follow the PR view model", async () => {
   await hegel.testAsync(
     async (tc) => {
-      useChatSideColumnStore.getState().forget();
+      useUIStore.getState().forget();
       localWork = { commits: 0, uncommitted: false };
       onBranch = true;
       let rendered = render(view("chat"));

@@ -1,10 +1,12 @@
+import {hasOlder,replayBusy} from "../../chat/replay";
+import { useUIStore } from "../../stores/uiStore";
 import { moveChatCommand } from "./moveChat";
 import {
   useChatAttention,
   useMarkChatTurnViewed,
 } from "../../hooks/useChatAttention";
 import { useGateFields } from "../../hooks/useGateFields";
-import { annotationWorktree } from "../../stores/toolAnnotations";
+import { annotationWorktree } from "../../chat/toolAnnotations";
 import { useToolAnnotation } from "../../hooks/useToolAnnotation";
 import type {
   TurnDocumentTarget,
@@ -38,10 +40,7 @@ import {
 import { ChatSideColumn, SIDE_COLUMN_BESIDE_MIN_WIDTH } from "./ChatSideColumn";
 import { SideDiscussions } from "./SideDiscussions";
 import { useChatSideColumn } from "./useChatSideColumn";
-import {
-  useChatSideColumnStore,
-  useSideColumnView,
-} from "../../stores/chatSideColumnStore";
+import { useSideColumnView, chatFocusArea, usePendingComments } from "../../stores/uiSelectors";
 import type { SideColumnControls } from "./ChatPaneList";
 import {
   selectionAttachment,
@@ -63,7 +62,7 @@ import { useChatStore } from "../../stores/chatStore";
 import { useChatAssociation } from "../../hooks/useChatAssociation";
 import { WorktreeChanges } from "./WorktreeChanges";
 import { useWorktreePr } from "../../hooks/useWorktreePr";
-import { chatBranchOf, savedPrOf } from "../../stores/prLinks";
+import { chatBranchOf, savedPrOf } from "../../query/prLinks";
 import { linkedPullRequest } from "../../query/githubPrView";
 import {
   activate,
@@ -72,7 +71,6 @@ import {
   saveDocuments,
 } from "./workspace/documentStore";
 import { UnsavedChangesDialog } from "./workspace/UnsavedChangesDialog";
-import { chatFocusArea } from "../../stores/chatViewMemory";
 import { focusPaneTranscript } from "./chatAreas";
 import { ChatHeader } from "./ChatHeader";
 import { ChatMessages } from "./ChatMessages";
@@ -83,7 +81,7 @@ import { BackgroundActivityPanel } from "./BackgroundActivityPanel";
 import {
   activeBackgroundWorkCount,
   backgroundWorkRows,
-} from "../../stores/backgroundWork";
+} from "../../chat/backgroundWork";
 import { GateChatStatusBar } from "./GateChatStatusBar";
 import { GateDraftProgress } from "./GateDraftProgress";
 import { GateSteering } from "./GateSteering";
@@ -92,10 +90,6 @@ import {
   localChatSessionProjectDisplayName,
   localChatWorktreeSlug,
 } from "../../utils/localChatSessionGroups";
-import {
-  usePendingComments,
-  usePendingCommentsStore,
-} from "../../stores/pendingCommentsStore";
 import {
   MainChatCommentsContext,
   type MainChatComments,
@@ -172,8 +166,8 @@ export function ChatWindow({
   });
   // The side column outlives this window: hidden tabs unmount.
   const sideColumn = useSideColumnView(sessionId);
-  const showSection = useChatSideColumnStore((state) => state.show);
-  const closeSideColumn = useChatSideColumnStore((state) => state.close);
+  const showSection = useUIStore((state) => state.show);
+  const closeSideColumn = useUIStore((state) => state.closeColumn);
   const changesOpen = sideColumn.open && sideColumn.section === "changes";
   // Dirty documents that block leaving the Changes view until resolved.
   const [leaving, setLeaving] = useState<string[] | null>(null);
@@ -214,7 +208,7 @@ export function ChatWindow({
   const scopeId = `${sessionId}:${association.record?.worktreePath ?? ""}`;
   // Staged comments outlive this window, so closing the panel keeps them.
   const pendingComments = usePendingComments(scopeId);
-  const updateScopedComments = usePendingCommentsStore((state) => state.update);
+  const updateScopedComments = useUIStore((state) => state.update);
   const updatePendingComments = useCallback(
     (update: (comments: PendingComment[]) => PendingComment[]) =>
       updateScopedComments(scopeId, update),
@@ -718,7 +712,7 @@ export function ChatWindow({
     prWorktree && prBranch && linkedPr && worktreePr.reviewThreads.data
       ? worktreePr.openThreads
       : null;
-  const saveChangesView = useChatSideColumnStore((state) => state.saveChanges);
+  const saveChangesView = useUIStore((state) => state.saveChanges);
   const shownEvidence =
     !showChanges &&
     evidence?.sessionId === sessionId &&
@@ -1040,11 +1034,11 @@ export function ChatWindow({
                 compactionSummary={chat.compactionSummary}
                 streamingAssistant={chat.streamingAssistant}
                 isLoadingInitialHistory={
-                  chat.session.providerReplay?.loading === "initial"
+                  chat.session.providerReplay?.kind === "loading_initial"
                 }
-                hasOlderMessages={chat.session.providerReplay?.hasMore === true}
+                hasOlderMessages={hasOlder(chat.session.providerReplay)}
                 isLoadingOlderMessages={
-                  chat.session.providerReplay?.loading === "older"
+                  hasOlder(chat.session.providerReplay)&&replayBusy(chat.session.providerReplay)
                 }
                 replayError={chat.session.providerReplay?.error ?? null}
                 onLoadOlderMessages={() => loadOlderReplayMessages(sessionId)}

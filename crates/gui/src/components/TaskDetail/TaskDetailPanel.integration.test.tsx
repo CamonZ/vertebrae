@@ -9,7 +9,7 @@ import {
 import { TaskDetailPanel } from "./TaskDetailPanel";
 import * as eventsModule from "../../bindings";
 import type { Task } from "../../bindings";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../../stores/projectSelection";
 import { queryClient, queryKeys } from "../../query";
 

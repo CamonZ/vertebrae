@@ -1,4 +1,4 @@
-import { useShellStore } from "../stores/shellStore";
+import { useUIStore } from "../stores/uiStore";
 import { useCurrentProject } from "../hooks/useCurrentProject";
 import { NotificationsTrigger } from "./Notifications";
 import { ProjectSwitcher } from "./ProjectSwitcher/ProjectSwitcher";
@@ -79,8 +79,8 @@ export function CommandKChip() {
 
 export function Header() {
   const project = useCurrentProject();
-  const pageTitle = useShellStore((s) => s.pageTitle);
-  const headerActions = useShellStore((s) => s.headerActions);
+  const pageTitle = useUIStore((s) => s.chrome.pageTitle);
+  const headerActions = useUIStore((s) => s.chrome.headerActions);
   const chatShown = useChatPageShown();
 
   return (

@@ -1,13 +1,8 @@
 import type { ReactNode } from "react";
 import type { Artifact } from "../../bindings";
-import { ARTIFACT_INSPECTOR_PANEL_ID } from "../../stores/entityPanelStore";
+import { ARTIFACT_INSPECTOR_PANEL_ID } from "../../stores/panels";
 import { ArtifactPreviewBody } from "./ArtifactPreviewBody";
-import {
-  CloseIcon,
-  FloatingDetailPanel,
-  IconButton,
-  PanelHeader,
-} from "../panels";
+import { CloseIcon, FloatingDetailPanel, IconButton, PanelHeader } from "../panels";
 
 interface ArtifactInspectorPanelProps {
   artifact: Artifact | null;

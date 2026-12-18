@@ -1,4 +1,4 @@
-import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 import { invoke } from "@tauri-apps/api/core";
 import { fireEvent, render, screen, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";

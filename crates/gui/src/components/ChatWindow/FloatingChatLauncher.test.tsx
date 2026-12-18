@@ -1,5 +1,5 @@
 import {listPersistedLocalChatSessions} from "../../query/localChatPersistence";
-import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import {
   act,

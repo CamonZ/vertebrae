@@ -2,7 +2,7 @@ import { useState } from "react";
 import { createRoot } from "react-dom/client";
 import { flushSync } from "react-dom";
 import { ChatMessages } from "../src/components/ChatWindow/ChatMessages";
-import { useUIStore } from "../src/stores/uiStore";
+import { usePreferencesStore } from "../src/stores/preferencesStore";
 import { useChatStore } from "../src/stores/chatStore";
 import type { ChatMessage } from "../src/stores/chatStore";
 import "../src/index.css";
@@ -434,7 +434,7 @@ async function measure(variant: Variant, turns: number) {
   frames = [];
   w.__snippetRenders = 0;
   start = performance.now();
-  flushSync(() => useUIStore.getState().setCodeTheme("dark", "github-dark"));
+  flushSync(() => usePreferencesStore.getState().setCodeTheme("dark", "github-dark"));
   const themeCommit = performance.now() - start;
   const themeSettle = await settle(start);
   result.theme = {
@@ -443,13 +443,13 @@ async function measure(variant: Variant, turns: number) {
     ...frameStats(frames),
     snippetRenders: w.__snippetRenders,
   };
-  flushSync(() => useUIStore.getState().setCodeTheme("dark", "pierre-dark"));
+  flushSync(() => usePreferencesStore.getState().setCodeTheme("dark", "pierre-dark"));
   await settle(performance.now());
   mark(`diffOptions:${variant}:${turns}`);
   frames = [];
   start = performance.now();
   flushSync(() =>
-    useUIStore
+    usePreferencesStore
       .getState()
       .setDiffPreferences({ diffStyle: "split", lineDiffType: "char" })
   );
@@ -460,7 +460,7 @@ async function measure(variant: Variant, turns: number) {
     settleMs: round(optionsSettle),
     ...frameStats(frames),
   };
-  flushSync(() => useUIStore.getState().resetDiffPreferences());
+  flushSync(() => usePreferencesStore.getState().resetDiffPreferences());
   await settle(performance.now());
   mark("idle");
   return result;

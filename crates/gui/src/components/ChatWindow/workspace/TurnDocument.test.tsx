@@ -4,7 +4,7 @@ import { beforeEach, expect, it, vi } from "vitest";
 import { commands } from "../../../bindings";
 import { useState } from "react";
 import { useToolAnnotation } from "../../../hooks/useToolAnnotation";
-import { annotationWorktree } from "../../../stores/toolAnnotations";
+import { annotationWorktree } from "../../../chat/toolAnnotations";
 import { useChatStore } from "../../../stores/chatStore";
 import { TurnDocument, type TurnDocumentVersion } from "./TurnDocument";
 

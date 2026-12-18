@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import {
   act,
   fireEvent,
@@ -21,7 +22,6 @@ import type {
   JumpTarget,
 } from "./workspace/AllChangesView";
 import { useDocumentStore } from "./workspace/documentStore";
-import { useChatSideColumnStore } from "../../stores/chatSideColumnStore";
 import { useReviewedStore } from "./workspace/hunkWalk/reviewedSteps";
 
 /*
@@ -304,7 +304,7 @@ function expectModel(m: Model) {
     within(walk).getByRole("button", { name: /Mark reviewed|Reviewed ✓/ })
   ).toHaveAttribute("aria-pressed", String(m.reviewed.has(m.index)));
   const cursor =
-    useChatSideColumnStore.getState().bySession.chat?.changes["/worktree"]
+    useUIStore.getState().chatViews.bySession.chat?.changes["/worktree"]
       ?.cursor ?? null;
   expect(cursor).toEqual(
     m.cursor && {
@@ -534,7 +534,7 @@ beforeEach(() => {
 afterEach(() => {
   vi.useRealTimers();
   model.ready = false;
-  useChatSideColumnStore.getState().forget();
+  useUIStore.getState().forget();
   useDocumentStore.setState({ workspaces: {} });
   useReviewedStore.setState({ marks: {}, saved: new Set() });
 });
@@ -548,7 +548,7 @@ test(
     const run = hegel.testAsync(
       async (tc) => {
         if (aborted) return;
-        useChatSideColumnStore.getState().forget();
+        useUIStore.getState().forget();
         useReviewedStore.setState({ marks: {}, saved: new Set() });
         const view = render(
           <WorktreeChanges sessionId="chat" worktreePath="/worktree" />

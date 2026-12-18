@@ -1,3 +1,4 @@
+import { useUIStore } from "../stores/uiStore";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands } from "../bindings";
@@ -6,7 +7,6 @@ import {
   type ChatMessage,
   type ChatSession,
 } from "../stores/chatStore";
-import { useChatAttentionStore } from "../stores/chatAttentionStore";
 import { useChatAttention } from "./useChatAttention";
 import { planTurnAttention, useChatAttentionDriver } from "./useChatAttentionDriver";
 
@@ -82,7 +82,7 @@ function liveTurn(messages: ChatMessage[], extra: Partial<ChatSession> = {}) {
 beforeEach(() => {
   classify.mockReset();
   classify.mockResolvedValue({ status: "ok", data: "needs_you" });
-  useChatAttentionStore.setState({ decisions: {}, viewed: {} });
+  useUIStore.setState({ connection: { ...useUIStore.getState().connection, decisions: {}, viewed: {} } });
 });
 
 afterEach(() => {
@@ -138,7 +138,7 @@ describe("useChatAttentionDriver", () => {
     expect(classify.mock.calls[0][0].allow_inference).toBe(false);
     await waitFor(() =>
       expect(
-        Object.values(useChatAttentionStore.getState().decisions.s1 ?? {})
+        Object.values(useUIStore.getState().connection.decisions.s1 ?? {})
       ).toEqual(["undecided"])
     );
     expect(result.current.state).toBe("idle");

@@ -13,7 +13,7 @@ import { DRILL_HINT } from "../MachineDiagram/flow/FlowDiagram";
 import { MORPH_SECONDS } from "../MachineDiagram/flow/morph";
 import type { Artifact } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import { FlowSpecView } from "./FlowSpecView";
 
 const list = vi.hoisted(() => vi.fn());

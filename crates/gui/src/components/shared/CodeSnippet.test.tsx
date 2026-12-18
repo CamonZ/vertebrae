@@ -1,6 +1,6 @@
 import { act, render } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { useUIStore } from "../../stores/uiStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import CodeSnippet from "./CodeSnippet";
 
 const fileProps = vi.hoisted(() => [] as Array<Record<string, unknown>>);
@@ -54,7 +54,7 @@ describe("CodeSnippet", () => {
   beforeEach(() => {
     fileProps.length = 0;
     mockSystemScheme(false);
-    useUIStore.setState({
+    usePreferencesStore.setState({
       theme: "system",
       codeThemeDark: "pierre-dark",
       codeThemeLight: "pierre-light",
@@ -102,15 +102,15 @@ describe("CodeSnippet", () => {
     render(<CodeSnippet language="ts" source="x" />);
 
     act(() => {
-      useUIStore.getState().setCodeTheme("dark", "tokyo-night");
-      useUIStore.getState().setCodeTheme("light", "github-light");
+      usePreferencesStore.getState().setCodeTheme("dark", "tokyo-night");
+      usePreferencesStore.getState().setCodeTheme("light", "github-light");
     });
     expect(lastProps().options.theme).toEqual({
       dark: "tokyo-night",
       light: "github-light",
     });
 
-    act(() => useUIStore.getState().setCodeTheme("dark", "no-longer-bundled"));
+    act(() => usePreferencesStore.getState().setCodeTheme("dark", "no-longer-bundled"));
     expect(lastProps().options.theme).toEqual({
       dark: "pierre-dark",
       light: "github-light",
@@ -119,12 +119,12 @@ describe("CodeSnippet", () => {
 
   it("pins the theme variant to forced app modes opposite the OS", () => {
     mockSystemScheme(false);
-    useUIStore.setState({ theme: "dark" });
+    usePreferencesStore.setState({ theme: "dark" });
     const { rerender } = render(<CodeSnippet language="ts" source="x" />);
     expect(lastProps().options.themeType).toBe("dark");
 
     mockSystemScheme(true);
-    act(() => useUIStore.setState({ theme: "light" }));
+    act(() => usePreferencesStore.setState({ theme: "light" }));
     rerender(<CodeSnippet language="ts" source="x" />);
     expect(lastProps().options.themeType).toBe("light");
   });

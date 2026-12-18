@@ -1,3 +1,4 @@
+import { useUIStore } from "../stores/uiStore";
 import {
   useCallback,
   useEffect,
@@ -5,13 +6,7 @@ import {
   useRef,
   useState,
 } from "react";
-import {
-  CHAT_PANEL_ID,
-  reachBeside,
-  SIDE_PANEL_INSET_PX,
-  usePanelLayoutStore,
-} from "../stores/panelLayoutStore";
-import { useShellStore } from "../stores/shellStore";
+import { CHAT_PANEL_ID, reachBeside, SIDE_PANEL_INSET_PX } from "../stores/panels";
 
 /** Floating chat-panel width: persistence key and clamp bounds (px). Mirrors
  * the task-detail panel's horizontal resize (TaskDetailPanel.tsx). */
@@ -92,17 +87,17 @@ export function useChatPanelLayout(): UseChatPanelLayoutResult {
       : Math.min(MAX_PANEL_WIDTH, Math.max(MIN_PANEL_WIDTH, stored));
   });
   const [restoredPanelWidth, setRestoredPanelWidth] = useState(panelWidth);
-  const chatPanelPresentation = useShellStore(
-    (state) => state.chatPanelPresentation
+  const chatPanelPresentation = useUIStore(
+    (state) => state.chrome.chatPanelPresentation
   );
-  const setChatPanelPresentation = useShellStore(
+  const setChatPanelPresentation = useUIStore(
     (state) => state.setChatPanelPresentation
   );
   const isMaximized = chatPanelPresentation === "expanded";
   const [maximizedWidth, setMaximizedWidth] = useState(DEFAULT_PANEL_WIDTH);
   const [isResizing, setIsResizing] = useState(false);
   const [isWindowResizing, setIsWindowResizing] = useState(false);
-  const panelsReach = usePanelLayoutStore(reachBeside(CHAT_PANEL_ID));
+  const panelsReach = useUIStore(reachBeside(CHAT_PANEL_ID));
   const besideReach = isMaximized
     ? expandedChatReach(maximizedWidth, panelsReach)
     : 0;

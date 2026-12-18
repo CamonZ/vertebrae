@@ -10,22 +10,13 @@ export {
 } from "./notificationStore";
 export type { NotificationStore } from "./notificationStore";
 
-export { useSessionLogStore } from "./sessionLogStore";
-export { selectSessionLogBucketsForExecutionIds } from "./sessionLogStore";
-export type {
-  ExecutionLogBucket,
-  SessionLogBatchEntry,
-  SessionLogStore,
-} from "./sessionLogStore";
+export { sessionLogs } from "../query/sessionLogs";
+export type { ExecutionLogBucket, SessionLogBatchEntry } from "../query/sessionLogs";
 
 export { useChatStore } from "./chatStore";
 export type { ChatStore, ChatSession, ChatMessage } from "./chatStore";
 
-export { selectProjectScope, resetProjectScopedStores } from "./projectScopedStores";
-
-export { useShellStore } from "./shellStore";
-
-export { useFactoryFilterStore } from "./factoryFilterStore";
+export { selectProjectScope, resetProjectScopedStores } from "./projectLifecycle";
 
 export {
   GUI_UPDATE_CHANNEL,

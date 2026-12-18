@@ -22,7 +22,7 @@ import type {
   TaskStepChangedEvent,
 } from "../bindings";
 import { queryClient, queryKeys } from "../query";
-import { resetProjectScopedStores, selectProjectScope } from "../stores/projectScopedStores";
+import { resetProjectScopedStores, selectProjectScope } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { createMockStep, createMockTask } from "../test/test-utils";
 

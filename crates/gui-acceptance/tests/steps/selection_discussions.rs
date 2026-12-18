@@ -1974,14 +1974,14 @@ async fn themed_layout(world: &mut GuiWorld) {
     let install = r#"
         const done = arguments[arguments.length - 1];
         const bindingsImport = import('/src/bindings.ts');
-        const storeImport = import('/src/stores/uiStore.ts');
+        const storeImport = import('/src/stores/preferencesStore.ts');
 
-        Promise.all([bindingsImport, storeImport]).then(([{ commands }, { useUIStore }]) => {
-          const uiState = useUIStore.getState();
+        Promise.all([bindingsImport, storeImport]).then(([{ commands }, { usePreferencesStore }]) => {
+          const { theme: previousTheme, setTheme } = usePreferencesStore.getState();
           const state = {
             commands,
-            uiStore: useUIStore,
-            previousTheme: uiState.theme,
+            previousTheme,
+            setTheme,
             create: commands.createLocalChatSession,
             send: commands.sendLocalChatMessage,
             interrupt: commands.interruptLocalChatTurn,
@@ -2289,14 +2289,13 @@ async fn themed_layout(world: &mut GuiWorld) {
 
     let cleanup = r#"
         const state = window.__inlineTransport;
-        const uiState = state.uiStore.getState();
         const frozenAnimations = document.querySelector('#inline-freeze-animations');
 
         state.commands.createLocalChatSession = state.create;
         state.commands.sendLocalChatMessage = state.send;
         state.commands.interruptLocalChatTurn = state.interrupt;
         state.commands.closeLocalChatSession = state.close;
-        uiState.setTheme(state.previousTheme);
+        state.setTheme(state.previousTheme);
 
         delete window.__inlineTransport;
         frozenAnimations.remove();
@@ -2317,7 +2316,6 @@ async fn inline_layout_metrics(
     let frame_script = r#"
         const done = arguments[arguments.length - 1];
         const [theme, width, pending] = arguments;
-        const uiState = window.__inlineTransport.uiStore.getState();
 
         function afterTwoFrames(callback) {
           function afterFirstFrame() {
@@ -2341,7 +2339,7 @@ async fn inline_layout_metrics(
           afterTwoFrames(finishAfterLayoutPaint);
         }
 
-        uiState.setTheme(theme);
+        window.__inlineTransport.setTheme(theme);
         afterTwoFrames(measureAfterThemePaint);
     "#;
     let script = frame_script.replace("__MEASURE_LAYOUT__", measurement_script);
@@ -3110,8 +3108,8 @@ async fn recorded_file_isolation(world: &mut GuiWorld) {
         let ready = client
             .execute_async(
                 r#"const [theme, done] = arguments;
-               import('/src/stores/uiStore.ts').then(({useUIStore}) => {
-                 useUIStore.getState().setTheme(theme);
+               import('/src/stores/preferencesStore.ts').then(({ usePreferencesStore }) => {
+                 usePreferencesStore.getState().setTheme(theme);
                  requestAnimationFrame(() => {
                    document.querySelector('[data-testid=selection-mini-thread]')
                      .scrollIntoView({block: 'start'});

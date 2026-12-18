@@ -1,8 +1,8 @@
+import { usePreferencesStore } from "../../stores/preferencesStore";
+import { useUIStore } from "../../stores/uiStore";
 import * as catalog from "../../query/localChatSessionQueries";
 import {listPersistedLocalChatSessions} from "../../query/localChatPersistence";
 import { inlineDiscussionCatalog } from "../../test/inlineDiscussionCatalog";
-import { useUIStore } from "../../stores/uiStore";
-import { useProviderSettingsStore } from "../../stores/providerSettingsStore";
 import { SelectionDiscussionContext } from "./selectionDiscussionState";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
@@ -330,7 +330,7 @@ beforeEach(() => {
     .mockResolvedValue({ status: "ok", data: [] });
   render(<Router />);
 
-  useUIStore.setState({
+  usePreferencesStore.setState({
     inlineDiscussionPreference: { mode: "follow" },
     thinkingIndicatorStyle: "shimmer",
   });
@@ -727,7 +727,7 @@ it.each([
         : { mode, providerId: "custom", modelId: "dedicated" };
 
     document.documentElement.classList.toggle("light", theme === "light");
-    useUIStore.setState({ inlineDiscussionPreference });
+    usePreferencesStore.setState({ inlineDiscussionPreference });
 
     const onOpen = vi.fn();
     const onAttach = vi.fn();
@@ -1758,7 +1758,7 @@ it("restores each discussion's range when switching between two comments", async
 });
 
 it("keeps the captured provider when switching away from a dedicated model", async () => {
-  const uiState = useUIStore.getState();
+  const uiState = usePreferencesStore.getState();
   const dedicatedPreference = {
     mode: "dedicated" as const,
     providerId: "custom",
@@ -1854,7 +1854,7 @@ it("resumes a bound discussion with its original provider and model after switch
   );
 
   act(() =>
-    useUIStore.getState().setInlineDiscussionPreference({
+    usePreferencesStore.getState().setInlineDiscussionPreference({
       mode: "dedicated",
       providerId: "custom",
       modelId: "dedicated",
@@ -1883,7 +1883,7 @@ it("resumes a bound discussion with its original provider and model after switch
 });
 
 it("applies a changed model to a follow-up in the same session as turn settings", async () => {
-  const uiState = useUIStore.getState();
+  const uiState = usePreferencesStore.getState();
 
   render(fixture());
   await open();
@@ -1919,7 +1919,7 @@ it.each([
 ])(
   "blocks invalid saved choices without sending on another provider: %j",
   async (preference) => {
-    const uiState = useUIStore.getState();
+    const uiState = usePreferencesStore.getState();
     const view = fixture();
 
     uiState.setInlineDiscussionPreference(preference);
@@ -1957,7 +1957,7 @@ it("invalidates the catalog after provider settings change", async () => {
 
   const catalogCommand = vi.mocked(commands.getSupportedLocalChatHarnesses);
   const removedProviderCatalog = { ...inlineDiscussionCatalog, providers: [] };
-  const providerSettings = useProviderSettingsStore.getState();
+  const providerSettings = useUIStore.getState();
 
   catalogCommand.mockResolvedValueOnce({
     status: "ok",
@@ -1972,7 +1972,7 @@ it("invalidates the catalog after provider settings change", async () => {
 });
 
 it("captures the provider and model when the question is asked", async () => {
-  const uiState = useUIStore.getState();
+  const uiState = usePreferencesStore.getState();
 
   uiState.setInlineDiscussionPreference({
     mode: "dedicated",
@@ -2038,7 +2038,7 @@ it("shows catalog errors and retires a delayed catalog read after switching work
   expect(modelLabel).toBeNull();
 
   const catalogError = new Error("catalog unavailable");
-  const providerSettings = useProviderSettingsStore.getState();
+  const providerSettings = useUIStore.getState();
 
   catalogCommand.mockRejectedValueOnce(catalogError);
   act(() => providerSettings.changed());
@@ -2048,7 +2048,7 @@ it("shows catalog errors and retires a delayed catalog read after switching work
 });
 
 it("sends custom effort and speed without applying a removed personality preference", async () => {
-  const ui = useUIStore.getState();
+  const ui = usePreferencesStore.getState();
   const preference = {
     mode: "dedicated" as const,
     providerId: "custom",
@@ -2170,7 +2170,7 @@ it.each([
 ] as const)(
   "shows %s thinking for the whole turn with previous history=%s",
   async (style, history) => {
-    useUIStore.setState({ thinkingIndicatorStyle: style });
+    usePreferencesStore.setState({ thinkingIndicatorStyle: style });
 
     render(fixture());
     await open();
@@ -2334,7 +2334,7 @@ it.each(["dark", "light"])(
   "retains actionable configuration alerts in the initial %s composer",
   async (theme) => {
     document.documentElement.classList.toggle("light", theme === "light");
-    useUIStore.setState({
+    usePreferencesStore.setState({
       inlineDiscussionPreference: {
         mode: "dedicated",
         providerId: "removed",

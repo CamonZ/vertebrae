@@ -1,3 +1,4 @@
+import { useUIStore } from "../stores/uiStore";
 /**
  * Model-based test of asking the backend for standbys (`standBy`,
  * `takeStandbyId`, `releaseStandby`). A Hegel state machine writes drafts
@@ -27,7 +28,6 @@ import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { commands } from "../bindings";
 import type { CreateLocalChatSessionInput } from "../bindings";
-import { useChatStandbyStore } from "../stores/chatStandbyStore";
 import { useChatStore } from "../stores/chatStore";
 import type { ChatSession } from "../stores/chatStore";
 import {
@@ -263,7 +263,7 @@ const machine: hegel.stateful.StateMachine<Machine> = {
       m.live.clear();
       m.closures += 1;
       m.drafted.clear();
-      useChatStandbyStore.getState().reset();
+      useUIStore.getState().resetChatStandby();
       openChats();
       m.log.push("switch project");
     },
@@ -305,7 +305,7 @@ const machine: hegel.stateful.StateMachine<Machine> = {
     nothingLeaksOrLags: {
       alwaysCheck: true,
       check: (_tc, m) => {
-        const { reserved } = useChatStandbyStore.getState();
+        const { reserved } = useUIStore.getState().connection;
         for (const [chatId, standby] of m.standing) {
           if (!answered(m, chatId)) continue;
           check(
@@ -360,7 +360,7 @@ test(
           log: [],
         };
         vi.clearAllMocks();
-        useChatStandbyStore.getState().reset();
+        useUIStore.getState().resetChatStandby();
         openChats();
         backend(m);
         await hegel.stateful.runAsync(tc, machine, m, { stepCount: 60 });
@@ -372,7 +372,7 @@ test(
 
 test("a gate chat is never asked to stand by", async () => {
   openChats();
-  useChatStandbyStore.getState().reset();
+  useUIStore.getState().resetChatStandby();
   vi.clearAllMocks();
   patch("chat-here", { gate: {} } as unknown as Partial<ChatSession>);
 
@@ -384,7 +384,7 @@ test("a gate chat is never asked to stand by", async () => {
 
 test("a standby follows the latest launch when path lookups answer out of order", async () => {
   openChats();
-  useChatStandbyStore.getState().reset();
+  useUIStore.getState().resetChatStandby();
   vi.clearAllMocks();
   const lookups: Array<() => void> = [];
   mocked.getCurrentProjectPath.mockImplementation(
@@ -411,13 +411,13 @@ test("a standby follows the latest launch when path lookups answer out of order"
     input.model_id,
   ]);
   const id =
-    useChatStandbyStore.getState().reserved["chat-anywhere"].backendSessionId;
+    useUIStore.getState().connection.reserved["chat-anywhere"]?.backendSessionId;
   expect(asked).toEqual([[id, "model-b"]]);
 });
 
 test("a launch asked for again keeps its id; a changed one gets another", async () => {
   openChats();
-  useChatStandbyStore.getState().reset();
+  useUIStore.getState().resetChatStandby();
   vi.clearAllMocks();
   mocked.prewarmLocalChatSession.mockResolvedValue({
     status: "ok",
@@ -443,7 +443,7 @@ test.each(["accepted", "declined", "rejected"] as const)(
   "a replacement that is %s retires the previous standby",
   async (outcome) => {
     openChats();
-    useChatStandbyStore.getState().reset();
+    useUIStore.getState().resetChatStandby();
     vi.clearAllMocks();
     let standing: string | undefined;
     const answers: Array<() => void> = [];
@@ -491,7 +491,7 @@ test.each(["accepted", "declined", "rejected"] as const)(
 
 test("a stale prewarm decline leaves the newer standby reserved", async () => {
   openChats();
-  useChatStandbyStore.getState().reset();
+  useUIStore.getState().resetChatStandby();
   vi.clearAllMocks();
   let decline: () => void = () => {
     throw new Error("The first prewarm was not requested");

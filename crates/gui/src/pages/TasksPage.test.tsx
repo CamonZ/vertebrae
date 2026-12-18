@@ -1,3 +1,4 @@
+import { useUIStore } from "../stores/uiStore";
 import { describe, expect, it, vi, beforeEach } from "vitest";
 import {
   act,
@@ -13,12 +14,9 @@ import {
 } from "../test/test-utils";
 import { TasksPage } from "./TasksPage";
 import { GlobalEntityPanelHost } from "../components/GlobalEntityPanelHost";
-import { useShellStore } from "../stores/shellStore";
 import type { Task, TaskFilterOptions, TaskRunStatus } from "../bindings";
 import { queryClient, queryKeys } from "../query";
 import { getSelectedProjectScope } from "../stores/projectSelection";
-import { useEntityPanelStore } from "../stores/entityPanelStore";
-import { useCommandPaletteStore } from "../stores/commandPaletteStore";
 
 function seedTaskRuns(tasks: Task[]) {
   for (const task of tasks) {
@@ -39,7 +37,7 @@ function seedTaskRuns(tasks: Task[]) {
  * mount the stored header actions alongside the page to assert on them.
  */
 function TasksPageWithHeader() {
-  const headerActions = useShellStore((s) => s.headerActions);
+  const headerActions = useUIStore((s) => s.chrome.headerActions);
   return (
     <>
       <TasksPage />
@@ -73,7 +71,7 @@ describe("TasksPage", () => {
   beforeEach(() => {
     mockTasks = [];
     lastFilters = undefined;
-    useEntityPanelStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
     window.history.pushState({}, "", "/tasks");
   });
 
@@ -84,7 +82,7 @@ describe("TasksPage", () => {
     render(<TasksPageWithHeader />);
 
     await waitFor(() =>
-      expect(useEntityPanelStore.getState().selection).toEqual({
+      expect(useUIStore.getState().project.selection).toEqual({
         type: "task",
         taskId,
         target: { kind: "selected" },
@@ -239,7 +237,7 @@ describe("TasksPage", () => {
     fireEvent.click(screen.getByText("First visible task"));
     expect(screen.getByTestId("task-detail-panel")).toHaveTextContent(first.id);
 
-    act(() => useEntityPanelStore.getState().openTask(linked));
+    act(() => useUIStore.getState().openTask(linked));
 
     expect(screen.getAllByTestId("task-detail-panel")).toHaveLength(1);
     expect(screen.getByTestId("task-detail-panel")).toHaveTextContent(linked);
@@ -501,13 +499,13 @@ describe("TasksPage", () => {
 
   it("opens the command palette scoped to tasks from the search button", () => {
     mockTasks = [];
-    useCommandPaletteStore.setState({ open: false, scope: "all" });
+    useUIStore.getState().closePalette();
     render(<TasksPageWithHeader />);
 
     fireEvent.click(screen.getByRole("button", { name: "Search tasks" }));
 
-    expect(useCommandPaletteStore.getState()).toMatchObject({
-      open: true,
+    expect(useUIStore.getState().overlay).toMatchObject({
+      kind: "command_palette",
       scope: "tasks",
     });
   });

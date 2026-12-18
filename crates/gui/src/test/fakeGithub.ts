@@ -14,10 +14,10 @@ import type {
   commands as Commands,
 } from "../bindings";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
-import type { ChatPrLink, LinkedPr } from "../stores/prLinks";
+import type { ChatPrLink, LinkedPr } from "../query/prLinks";
 import { queryKeys } from "../query/queryKeys";
 import { queryClient } from "../query/queryClient";
-import { resetReviewThreadNotices } from "../stores/reviewThreadNotices";
+import { resetReviewThreadNotices } from "../chat/reviewThreadNotices";
 import { applyThreadWrite } from "../components/ChatWindow/workspace/githubReview/fixture";
 
 /**

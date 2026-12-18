@@ -18,7 +18,7 @@ import { TasksPage } from "./TasksPage";
 import { useTaskChangeListener } from "../hooks/useTaskChangeListener";
 import { useTaskRunChangeListener } from "../hooks/useTaskRunChangeListener";
 import { useAccountReconnect } from "../hooks/useAccountReconnect";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { queryClient, queryKeys } from "../query";
 

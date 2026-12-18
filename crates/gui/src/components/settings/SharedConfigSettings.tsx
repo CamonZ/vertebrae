@@ -1,11 +1,10 @@
-import { useProviderSettingsStore } from "../../stores/providerSettingsStore";
+import { useUIStore } from "../../stores/uiStore";
 import { card } from "./settingsStyles";
 import { useCallback, useEffect, useRef, useState } from "react";
 import { useBlocker } from "react-router-dom";
 import { commands, type SharedSettings } from "../../bindings";
 import { Button } from "../atoms/Button";
 import { Modal } from "../molecules/Modal";
-
 import { TextField, Choice, SecretField, Notice } from "./SettingsFields";
 import { Toggle } from "../Toggle";
 import {
@@ -181,7 +180,7 @@ export function SharedConfigSettings({
           draft.section === "typesafe" ||
           draft.section === "acp_agent"
         ) {
-          useProviderSettingsStore.getState().changed();
+          useUIStore.getState().changed();
         }
       }
     } catch {

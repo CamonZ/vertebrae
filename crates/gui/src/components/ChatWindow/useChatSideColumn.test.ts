@@ -1,13 +1,10 @@
+import { useUIStore } from "../../stores/uiStore";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import {
-  useChatSideColumnStore,
-  useSideColumnView,
-  type SideCounts,
-} from "../../stores/chatSideColumnStore";
+import { useSideColumnView } from "../../stores/uiSelectors";
+import { type SideCounts } from "../../stores/panels";
 import type { SideColumnControls } from "./ChatPaneList";
 import { useChatSideColumn } from "./useChatSideColumn";
-import { useShellStore } from "../../stores/shellStore";
 
 const loadWorktreeChanges = vi.hoisted(() => vi.fn());
 vi.mock("../../bindings", () => ({ commands: { loadWorktreeChanges } }));
@@ -44,13 +41,13 @@ function setup({
   return { hook, controls: () => controls! };
 }
 
-const view = () => useChatSideColumnStore.getState().bySession[SESSION];
+const view = () => useUIStore.getState().chatViews.bySession[SESSION];
 
-const presentation = () => useShellStore.getState().chatPanelPresentation;
+const presentation = () => useUIStore.getState().chrome.chatPanelPresentation;
 
 afterEach(() => {
-  useChatSideColumnStore.getState().forget();
-  useShellStore.getState().setChatPanelPresentation("compact");
+  useUIStore.getState().forget();
+  useUIStore.getState().setChatPanelPresentation("compact");
 });
 
 describe("useChatSideColumn", () => {
@@ -135,7 +132,7 @@ describe("useChatSideColumn", () => {
       act(() => void controls().toggleSection(section));
       expect(view()).toMatchObject({ open: true, section });
       expect(presentation()).toBe("expanded");
-      expect(useShellStore.getState().sideColumnExpandedFor).toBe(SESSION);
+      expect(useUIStore.getState().chrome.sideColumnExpandedFor).toBe(SESSION);
       act(() => void controls().toggleSection(section));
       expect(view()).toMatchObject({ open: false });
       expect(presentation()).toBe("compact");
@@ -157,11 +154,11 @@ describe("useChatSideColumn", () => {
   });
 
   it("keeps a chat the user expanded expanded when Changes closes", () => {
-    act(() => useShellStore.getState().setChatPanelPresentation("expanded"));
+    act(() => useUIStore.getState().setChatPanelPresentation("expanded"));
     const { controls } = setup();
 
     act(() => void controls().toggleSection("changes"));
-    expect(useShellStore.getState().sideColumnExpandedFor).toBeNull();
+    expect(useUIStore.getState().chrome.sideColumnExpandedFor).toBeNull();
     let left = true;
     act(() => void (left = controls().leaveExpanded()));
     expect(left).toBe(false);
@@ -175,7 +172,7 @@ describe("useChatSideColumn", () => {
 
     act(() => void controls().toggleSection("discussions"));
     expect(presentation()).toBe("expanded");
-    act(() => useShellStore.getState().setChatPanelPresentation("compact"));
+    act(() => useUIStore.getState().setChatPanelPresentation("compact"));
     expect(view()).toMatchObject({ open: false });
     expect(presentation()).toBe("compact");
   });

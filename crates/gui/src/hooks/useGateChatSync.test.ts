@@ -1,5 +1,5 @@
 import { testProjectScope } from "../test/test-utils";
-import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepExecution, TaskRun, TaskRunTrace } from "../bindings";

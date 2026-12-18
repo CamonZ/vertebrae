@@ -1,9 +1,9 @@
+import { useUIStore } from "../stores/uiStore";
 import { describe, expect, it, beforeEach, vi } from "vitest";
 import { cleanup, render, screen, fireEvent } from "@testing-library/react";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { OWNS_ESCAPE_ATTRIBUTE, useGlassPanel } from "./useGlassPanel";
-import { usePanelFocusStore } from "../stores/panelFocusStore";
 
 function Panel({
   id,
@@ -31,7 +31,7 @@ function Panel({
 }
 
 describe("useGlassPanel", () => {
-  beforeEach(() => usePanelFocusStore.getState().reset());
+  beforeEach(() => useUIStore.getState().resetPanelFocus());
 
   it("marks the most recently opened panel as focused", () => {
     render(
@@ -158,7 +158,7 @@ describe("useGlassPanel", () => {
 });
 
 describe("Escape ownership", () => {
-  beforeEach(() => usePanelFocusStore.getState().reset());
+  beforeEach(() => useUIStore.getState().resetPanelFocus());
 
   // Escape closes the focused panel unless a dialog is up, its guard
   // declines, or focus sits inside content that owns Escape (ticket
@@ -209,7 +209,7 @@ describe("Escape ownership", () => {
           expect(onClose).toHaveBeenCalledTimes(closes ? 1 : 0);
         } finally {
           cleanup();
-          usePanelFocusStore.getState().reset();
+          useUIStore.getState().resetPanelFocus();
         }
       },
       { testCases: 150 }

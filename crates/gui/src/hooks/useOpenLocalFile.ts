@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from "react";
 import { commands } from "../bindings";
-import { useUIStore } from "../stores/uiStore";
+import { usePreferencesStore } from "../stores/preferencesStore";
 
 /** One configured-editor launch owner, shared by inline links and toolbars. */
 export function useOpenLocalFile(
@@ -9,7 +9,7 @@ export function useOpenLocalFile(
   line: number | null,
   column: number | null
 ) {
-  const editor = useUIStore((state) => state.externalEditor);
+  const editor = usePreferencesStore((state) => state.externalEditor);
   const [opening, setOpening] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const scope = useRef({ root, path, busy: false });

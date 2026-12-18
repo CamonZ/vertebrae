@@ -5,10 +5,7 @@ import {
   WORKSPACE_SHORTCUTS,
   shortcutText,
 } from "./chatShortcuts";
-import {
-  SIDE_SECTION_LABEL,
-  type SideSection,
-} from "../../stores/chatSideColumnStore";
+import { SIDE_SECTION_LABEL, type SideSection } from "../../stores/panels";
 import { useDiscussionSummary } from "./selectionDiscussionState";
 import { useCallback, useContext, useEffect, useRef, useState } from "react";
 import { WorkspaceChromeContext } from "./WorkspaceChromeContext";
@@ -18,7 +15,7 @@ import { FALLBACK_CHAT_PROJECT_LABEL } from "../../utils/localChatSessionGroups"
 import { CHAT_ATTENTION, type ChatAttention } from "../../utils/chatAttention";
 import { ChatAttentionDot } from "./ChatAttentionDot";
 import type { Level } from "../../bindings";
-import type { LinkedPr } from "../../stores/prLinks";
+import type { LinkedPr } from "../../query/prLinks";
 import { IdChip } from "../shared/HearthPrimitives";
 import { ChatHeaderPrChip } from "./GithubPr";
 import type { PrCheckCounts } from "./workspace/prChecksView";

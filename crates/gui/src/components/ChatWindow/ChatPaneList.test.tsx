@@ -3,7 +3,7 @@ import { act, fireEvent, render, screen } from "@testing-library/react";
 import { ChatPaneList } from "./ChatPaneList";
 import { useChatStore } from "../../stores/chatStore";
 import type { ChatSession, LocalChatPane } from "../../stores/chatStore";
-import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 
 const windowRenders = vi.hoisted(() => ({ count: 0 }));
 

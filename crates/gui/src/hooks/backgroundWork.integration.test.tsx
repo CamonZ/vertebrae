@@ -2,7 +2,7 @@
  * Drives the bridge goldens (produced from real adapter output by the Rust
  * bridge test) through the event router, the chat store and the panel.
  */
-import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { act, render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type {
@@ -20,7 +20,7 @@ import {
   type ChatMessage,
   type ChatSession,
 } from "../stores/chatStore";
-import { activeBackgroundWorkCount } from "../stores/backgroundWork";
+import { activeBackgroundWorkCount } from "../chat/backgroundWork";
 import { BackgroundActivityPanel } from "../components/ChatWindow/BackgroundActivityPanel";
 import {
   routeLocalChatBackgroundRosterEvent,

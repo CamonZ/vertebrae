@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { testProjectScope } from "../../test/test-utils";
 import { describe, it, expect, vi, beforeEach, afterEach } from "vitest";
 import {
@@ -18,11 +19,7 @@ import {
   createMockTaskRun,
 } from "../../test/test-utils";
 import { TaskDetailPanel } from "./TaskDetailPanel";
-import {
-  ARTIFACT_INSPECTOR_PANEL_ID,
-  useEntityPanelStore,
-} from "../../stores/entityPanelStore";
-import { usePanelFocusStore } from "../../stores/panelFocusStore";
+import { ARTIFACT_INSPECTOR_PANEL_ID } from "../../stores/panels";
 import * as eventsModule from "../../bindings";
 import type {
   Artifact,
@@ -32,7 +29,7 @@ import type {
   TaskRunControls,
   TaskRunTrace,
 } from "../../bindings";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../../stores/projectSelection";
 import {
   queryClient,
@@ -290,7 +287,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
       status: "ok",
       data: [],
     });
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetPanelFocus();
     vi.mocked(eventsModule.events.taskChangedEvent.listen).mockResolvedValue(
       () => {}
     );
@@ -599,7 +596,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
         status: "ok",
         data: [attachment],
       });
-      useEntityPanelStore.getState().openTask(mockTaskData.id);
+      useUIStore.getState().openTask(mockTaskData.id);
       render(<TaskDetailPanel taskId={mockTaskData.id} onClose={vi.fn()} />);
       await screen.findByTestId(`task-artifact-${attachment.id}`);
 
@@ -607,14 +604,14 @@ describe("TaskDetailPanel - Restructured Layout", () => {
       expect(ticket).not.toHaveAttribute("data-above-chat");
 
       act(() => {
-        useEntityPanelStore.getState().openArtifact(attachment.id);
-        usePanelFocusStore.getState().open(ARTIFACT_INSPECTOR_PANEL_ID);
+        useUIStore.getState().openArtifact(attachment.id);
+        useUIStore.getState().openPanel(ARTIFACT_INSPECTOR_PANEL_ID);
       });
 
       expect(ticket).not.toHaveAttribute("data-focused");
       expect(ticket).toHaveAttribute("data-above-chat", "true");
 
-      act(() => useEntityPanelStore.getState().closeArtifact());
+      act(() => useUIStore.getState().closeArtifact());
       expect(ticket).not.toHaveAttribute("data-above-chat");
     });
 
@@ -659,7 +656,7 @@ describe("TaskDetailPanel - Restructured Layout", () => {
   describe("Glass-panel focus (Escape to close)", () => {
     it("registers as a focused glass panel while open", () => {
       render(<TaskDetailPanel taskId={mockTaskData.id} onClose={vi.fn()} />);
-      expect(usePanelFocusStore.getState().stack).toContain("task-detail");
+      expect(useUIStore.getState().chrome.stack).toContain("task-detail");
     });
 
     it("closes the panel on Escape when not editing", () => {

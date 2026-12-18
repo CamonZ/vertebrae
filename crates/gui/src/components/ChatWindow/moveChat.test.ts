@@ -3,7 +3,7 @@ import { commands } from "../../bindings";
 import { queryClient } from "../../query/queryClient";
 import { readSessions, replaceSessions } from "../../query/localChatCatalog";
 import { useChatStore } from "../../stores/chatStore";
-import { createLocalSession } from "../../stores/openChat";
+import { createLocalSession } from "../../chat/openChat";
 import { toIndexEntry } from "../../utils/localChatIndex";
 import { moveChatCommand } from "./moveChat";
 

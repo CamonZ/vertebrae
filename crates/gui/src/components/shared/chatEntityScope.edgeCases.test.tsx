@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { act, cleanup, render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -5,13 +6,11 @@ import { MemoryRouter } from "react-router-dom";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ProjectScope, SavedProject } from "../../bindings";
 import {
-  useEntityPanelStore,
   useSelectedProjectArtifactId,
   useSelectedProjectEntitySelection,
   useSelectedProjectTaskId,
-} from "../../stores/entityPanelStore";
-import { usePanelFocusStore } from "../../stores/panelFocusStore";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+} from "../../stores/uiSelectors";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import { initializeProjectScope } from "../../stores/projectSelection";
 import { ChatMessages } from "../ChatWindow/ChatMessages";
 import { GlobalEntityPanelHost } from "../GlobalEntityPanelHost";
@@ -71,16 +70,16 @@ describe("chat Vertebrae entity link edge cases", () => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
     vi.clearAllMocks();
     resetProjectScopedStores();
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
     initializeProjectScope(SCOPE_B);
   });
 
   afterEach(() => {
     cleanup();
     client.clear();
-    useEntityPanelStore.getState().reset();
-    usePanelFocusStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
+    useUIStore.getState().resetPanelFocus();
   });
 
   it("shows loading and recovers automatically when a chat link is clicked while savedProjects is pending", async () => {
@@ -180,7 +179,7 @@ describe("chat Vertebrae entity link edge cases", () => {
     );
 
     act(() => {
-      useEntityPanelStore.getState().openTask(IDS.ticket, {
+      useUIStore.getState().openTask(IDS.ticket, {
         kind: "project",
         scope: SCOPE_A,
       });
@@ -190,7 +189,7 @@ describe("chat Vertebrae entity link edge cases", () => {
     );
 
     act(() => {
-      useEntityPanelStore.getState().openArtifact(IDS.document, {
+      useUIStore.getState().openArtifact(IDS.document, {
         kind: "project",
         scope: SCOPE_A,
       });
@@ -200,7 +199,7 @@ describe("chat Vertebrae entity link edge cases", () => {
     );
 
     act(() => {
-      useEntityPanelStore.getState().openTask(IDS.ticket, {
+      useUIStore.getState().openTask(IDS.ticket, {
         kind: "project",
         scope: SCOPE_B,
       });

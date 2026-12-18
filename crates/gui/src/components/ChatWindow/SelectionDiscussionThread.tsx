@@ -12,7 +12,7 @@ import {
   type ReactNode,
 } from "react";
 import { useInlineScrollFollow } from "./useInlineScrollFollow";
-import { useUIStore } from "../../stores/uiStore";
+import { usePreferencesStore } from "../../stores/preferencesStore";
 import { ThinkingIndicator } from "./ThinkingIndicator";
 import {
   getLocalChatLifecycle,
@@ -138,7 +138,7 @@ export function MiniThread({
     nonce: number;
   } | null>(null);
   useKeepFocus(composerRef);
-  const thinkingStyle = useUIStore((state) => state.thinkingIndicatorStyle);
+  const thinkingStyle = usePreferencesStore((state) => state.thinkingIndicatorStyle);
   const choice = useContext(SelectionDiscussionModelContext);
   const session = useChatStore((state) =>
     thread.sessionId ? state.sessions[thread.sessionId] : undefined

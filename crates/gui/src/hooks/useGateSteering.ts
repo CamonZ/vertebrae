@@ -5,7 +5,7 @@ import {
   isLocalChatLifecycleBusy,
   useChatStore,
 } from "../stores/chatStore";
-import { useUIStore } from "../stores/uiStore";
+import { usePreferencesStore } from "../stores/preferencesStore";
 import type { GateChatStatus } from "../utils/gateChat";
 import {
   remainingFields,
@@ -57,7 +57,7 @@ export function useGateSteering(
     (state) => state.sessions[sessionId]?.gateSteering?.softHintBaseline ?? null
   );
   const setGateSteering = useChatStore((state) => state.setGateSteering);
-  const thresholds = useUIStore((state) => state.gateSteeringThresholds);
+  const thresholds = usePreferencesStore((state) => state.gateSteeringThresholds);
 
   const baseline = stallBaselineMs(
     status.draftUpdatedAt,

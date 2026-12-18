@@ -1,5 +1,5 @@
+import { useUIStore } from "../stores/uiStore";
 import { useCallback, useEffect, useRef } from "react";
-import { usePanelFocusStore } from "../stores/panelFocusStore";
 
 /** Mark a container whose focused content handles Escape itself. */
 export const OWNS_ESCAPE_ATTRIBUTE = "data-owns-escape";
@@ -47,11 +47,11 @@ export function useGlassPanel({
   onClose,
   shouldHandleEscape,
 }: UseGlassPanelOptions): UseGlassPanelResult {
-  const open = usePanelFocusStore((s) => s.open);
-  const close = usePanelFocusStore((s) => s.close);
-  const focus = usePanelFocusStore((s) => s.focus);
-  const isFocused = usePanelFocusStore(
-    (s) => s.stack[s.stack.length - 1] === id
+  const open = useUIStore((s) => s.openPanel);
+  const close = useUIStore((s) => s.closePanel);
+  const focus = useUIStore((s) => s.focus);
+  const isFocused = useUIStore(
+    (s) => s.chrome.stack[s.chrome.stack.length - 1] === id
   );
 
   // Keep the latest callbacks without re-subscribing the Escape listener.

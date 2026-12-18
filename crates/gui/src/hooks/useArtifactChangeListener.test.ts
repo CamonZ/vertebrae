@@ -4,7 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact, ArtifactChangedEvent } from "../bindings";
 import { queryClient, queryKeys } from "../query";
 import { ARTIFACT_CHANGE_COALESCE_MS } from "../query/artifactChanges";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 
 const { listen } = vi.hoisted(() => ({ listen: vi.fn() }));

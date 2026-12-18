@@ -1,3 +1,4 @@
+import { useUIStore } from "../stores/uiStore";
 import { useQuery } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import type { LocalChatHarnessInfo, LocalChatProviderInfo } from "../bindings";
@@ -6,7 +7,6 @@ import { isSessionHarnessLocked, localChatCapabilities } from "../components/Cha
 import { DEFAULT_LOCAL_CHAT_HARNESS, isLocalChatSessionCleared, loadLastUsedLocalChatModelId } from "../query/localChatPersistence";
 import { useChatStore } from "../stores/chatStore";
 import { useProjectScopeGeneration } from "../stores/projectSelection";
-import { useProviderSettingsStore } from "../stores/providerSettingsStore";
 import type { LocalChatHarnessDefaults as Defaults } from "../utils/localChatDefaults";
 import {
   hasStaleReasoningEffort,
@@ -21,7 +21,6 @@ import {
   useLocalChatDefaultsStore
 } from "../utils/localChatDefaults";
 import { queryClient } from "./queryClient";
-
 import type { ChatSession } from "../stores/chatStore";
 export function useChatCatalog(sessionId: string, session: ChatSession | null, isActive: boolean) {
   const harnessCatalog = useHarnessCatalog(isActive);
@@ -237,7 +236,7 @@ async function fetchHarnesses() {
 // Keep a live pane on the revision it started with. All panes share the server result.
 function useHarnessCatalog(active: boolean) {
   const generation = useProjectScopeGeneration();
-  const revision = useProviderSettingsStore((s) => s.revision);
+  const revision = useUIStore((s) => s.chrome.revision);
   const [pinned, pin] = useState(revision);
   useEffect(() => {
     if (!active) pin(revision);

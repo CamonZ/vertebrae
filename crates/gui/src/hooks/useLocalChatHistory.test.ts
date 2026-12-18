@@ -1,5 +1,5 @@
 import {replaceSessions} from "../query/localChatSessionQueries";
-import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { renderHook, act, waitFor } from "@testing-library/react";
 import { useLocalChatHistory } from "./useLocalChatHistory";

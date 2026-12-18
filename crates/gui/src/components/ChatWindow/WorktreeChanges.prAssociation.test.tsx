@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { act, render, screen, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { commands, type WorktreeChanges as Changes } from "../../bindings";
@@ -13,8 +14,6 @@ import {
   seedChats,
 } from "../../test/fakeGithub";
 import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
-import { useChatSideColumnStore } from "../../stores/chatSideColumnStore";
 import { WorktreeChanges } from "./WorktreeChanges";
 import { useWorktreeWatch } from "./workspace/useWorktreeWatch";
 
@@ -86,13 +85,13 @@ describe("WorktreeChanges PR association", () => {
 
   afterEach(() => {
     resetFakeGithub();
-    useChatSideColumnStore.getState().forget();
+    useUIStore.getState().forget();
   });
 
   it("resolves the pinned branch once and never again on reloads or commits", async () => {
     load.mockResolvedValue({ status: "ok", data: changesAt("sha-a") });
     // The worktree view reloads on every file edit.
-    useChatSideColumnStore
+    useUIStore
       .getState()
       .saveChanges("chat", "/wt", { source: "worktree" });
 
@@ -133,14 +132,12 @@ describe("WorktreeChanges PR association", () => {
     const prEntries = () => {
       const { contexts, initial } = focusedPaletteScopes(toggle);
       act(() =>
-        useCommandPaletteStore.getState().openPalette(initial, contexts)
+        useUIStore.getState().openPalette(initial, contexts)
       );
       const items =
-        useCommandPaletteStore
-          .getState()
-          .contexts.find((scope) => scope.id === "changes")
+        paletteContexts().find((scope) => scope.id === "changes")
           ?.items.filter((item) => item.id.startsWith("changes-pr-")) ?? [];
-      act(() => useCommandPaletteStore.getState().closePalette());
+      act(() => useUIStore.getState().closePalette());
       return items;
     };
 
@@ -168,3 +165,8 @@ describe("WorktreeChanges PR association", () => {
     expect(resolve).not.toHaveBeenCalled();
   });
 });
+
+function paletteContexts() {
+  const { overlay } = useUIStore.getState();
+  return overlay.kind === "command_palette" ? overlay.contexts : [];
+}

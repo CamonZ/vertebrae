@@ -1,10 +1,7 @@
+import { useUIStore } from "../stores/uiStore";
 import { useEffect, useState, type CSSProperties, type ReactNode } from "react";
 import { PANEL_SLIDE_MS } from "../hooks/usePanelExitTransition";
-import {
-  sidePanelCount,
-  sidePanelReach,
-  usePanelLayoutStore,
-} from "../stores/panelLayoutStore";
+import { sidePanelCount, sidePanelReach } from "../stores/panels";
 
 interface ContentAreaProps {
   children: ReactNode;
@@ -38,8 +35,8 @@ function usePanelMotion(count: number) {
 }
 
 export function ContentArea({ children }: ContentAreaProps) {
-  const reach = usePanelLayoutStore(sidePanelReach);
-  const motion = usePanelMotion(usePanelLayoutStore(sidePanelCount));
+  const reach = useUIStore(sidePanelReach);
+  const motion = usePanelMotion(useUIStore(sidePanelCount));
 
   return (
     <main

@@ -1,10 +1,10 @@
-import type { ChatSession, ChatMessage } from "../stores/chatSession";
-import type { SessionEvent } from "../stores/sessionReducer";
+import type { ChatSession, ChatMessage } from "../chat/chatSession";
+import type { SessionEvent } from "../chat/sessionReducer";
 import type * as Wire from "../bindings";
 import * as chat from "../stores/chatStore";
-import { phaseOf, type PhaseEvent } from "../stores/sessionPhase";
+import { phaseOf, type PhaseEvent } from "../chat/sessionPhase";
 import { getSelectedProjectScope } from "../stores/projectSelection";
-import { backgroundRosterFromEvent, backgroundUpdateFromEvent } from "../stores/backgroundWork";
+import { backgroundRosterFromEvent, backgroundUpdateFromEvent } from "../chat/backgroundWork";
 import { recoveredSpeedTier } from "../utils/localChatSpeedTier";
 import { resolveContextWindow } from "../utils/modelContextWindow";
 import { flushNextQueuedMessage } from "./localChatTurnDelivery";

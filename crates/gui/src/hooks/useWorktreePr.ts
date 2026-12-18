@@ -14,7 +14,7 @@ import {
   type WorktreePrEntry,
   type PrWriteState,
 } from "../query/githubPrView";
-import { sameLink } from "../stores/prLinks";
+import { sameLink } from "../query/prLinks";
 
 const keys = queryKeys.github;
 
@@ -40,15 +40,21 @@ function useCheckWrites(path: string, branch: string, entry: WorktreePrEntry) {
     queryClient
   );
   const states = useMutationState({ filters: { mutationKey } }, queryClient);
-  projectWrites(entry, states);
+
   const send = async (id: string, cancel: boolean) => {
     if (!write.isPending) await write.mutateAsync({ id, cancel }).catch(() => undefined);
   };
-  return { rerun: (id: string) => send(id, false), cancel: (id: string) => send(id, true) };
+  return {
+    projected: projectWrites(entry, states),
+    rerun: (id: string) => send(id, false),
+    cancel: (id: string) => send(id, true),
+  };
 }
 
-function isWrite(value: unknown): value is { id: unknown; cancel: unknown } {
-  return !!value && typeof value === "object" && "id" in value && "cancel" in value;
+function isWrite(value: unknown): value is { id: string; cancel: unknown } {
+  return (
+    !!value && typeof value === "object" && "id" in value && typeof value.id === "string" && "cancel" in value
+  );
 }
 
 function writeState(status: string, error: unknown, at: number): PrWriteState {
@@ -60,16 +66,16 @@ function writeState(status: string, error: unknown, at: number): PrWriteState {
 function projectWrites(entry: WorktreePrEntry, states: MutationState[]) {
   const reruns: Record<string, PrWriteState> = {};
   const cancels: Record<string, PrWriteState> = {};
+  const checks = new Map(entry.snapshot?.checks.map((check) => [check.id, check]));
   for (const { variables, status, error, submittedAt } of states) {
     if (!isWrite(variables)) continue;
-    const check = entry.snapshot?.checks.find((c) => c.id === variables.id);
+    const check = checks.get(variables.id);
     const key = variables.cancel ? check?.actionsRun : check?.id;
     if (!key || Date.now() - submittedAt >= WRITE_PENDING_MAX_MS) continue;
     const target = variables.cancel ? cancels : reruns;
     target[key] = writeState(status, error, submittedAt);
   }
-  entry.reruns = reruns;
-  entry.cancels = cancels;
+  return { reruns, cancels };
 }
 
 type PublishedHead = { sha: string | null; changed: boolean };
@@ -111,6 +117,9 @@ function useActions(path: string, branch: string, entry: WorktreePrEntry) {
         setLink(path, branch, entry.github, next);
         return true;
       },
+      onSuccess: (linked) => {
+        if (linked) void queryClient.invalidateQueries(remoteFilter(entry));
+      },
     },
     queryClient
   );
@@ -133,13 +142,16 @@ function useActions(path: string, branch: string, entry: WorktreePrEntry) {
     queryClient
   );
   const busy = mutation.isPending || refresh.isPending;
-  entry.linking = mutation.isPending;
-  entry.error = mutation.error ? githubFailureOf(mutation.error) : null;
-  if (refresh.isPending) entry.read = { status: "refreshing" };
-  if (entry.newer?.number === dismissed) entry.newer = null;
+  const projected: Partial<WorktreePrEntry> = {
+    linking: mutation.isPending,
+    error: mutation.error ? githubFailureOf(mutation.error) : null,
+    newer: entry.newer?.number === dismissed ? null : entry.newer,
+    read: refresh.isPending ? { status: "refreshing" } : entry.read,
+  };
   const apply = (value: Parameters<typeof mutation.mutateAsync>[0]) =>
     busy ? Promise.resolve(false) : mutation.mutateAsync(value).catch(() => false);
   return {
+    projected,
     busy,
     refresh: () => refresh.mutateAsync().catch(() => false),
     linkPr: (id: number, repo: string | null) => apply({ id, repo }),
@@ -155,15 +167,25 @@ function useActions(path: string, branch: string, entry: WorktreePrEntry) {
 export function useWorktreePr(worktreePath?: string | null, ref?: string | null) {
   const path = worktreePath ?? "";
   const branch = ref ?? "";
-  const entry = useBranchPr(path, branch);
-  const head = usePublishedHead(path, branch, entry).data;
-  const pr = entry.link?.pr ?? null;
-  entry.reviewThreads = useReview(path, branch, pr, entry.fetchedAt, entry.snapshot?.headSha);
-  const actions = useActions(path, branch, entry);
-  const writes = useCheckWrites(path, branch, entry);
+  const base = useBranchPr(path, branch);
+  const head = usePublishedHead(path, branch, base).data;
+  const reviewThreads = useReview(
+    path,
+    branch,
+    base.link?.pr ?? null,
+    base.fetchedAt,
+    base.snapshot?.headSha
+  );
+  const { projected, ...actions } = useActions(path, branch, base);
+  const { projected: checksState, ...writes } = useCheckWrites(path, branch, base);
+  const entry: WorktreePrEntry = {
+    ...base,
+    ...projected,
+    ...checksState,
+    reviewThreads,
+    awaitingHead: head && base.snapshot && head !== base.snapshot.headSha ? head : base.awaitingHead,
+  };
   const checks = viewChecks(entry);
-
-  if (head && entry.snapshot && head !== entry.snapshot.headSha) entry.awaitingHead = head;
 
   return {
     entry,

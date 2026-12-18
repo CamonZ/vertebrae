@@ -1,26 +1,23 @@
+import { useUIStore } from "../stores/uiStore";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { useComposerDraftStore } from "../stores/composerDraftStore";
 import { isCurrentProjectScopeGeneration, useProjectScopeGeneration } from "../stores/projectSelection";
 import { steerLocalChatTurn } from "./localChatTurnDelivery";
-
 import type { PermissionMode } from "../bindings";
 import type { ChatSession } from "../stores/chatStore";
 import { lookupChat, useChatStore } from "../stores/chatStore";
 import { reasoningEffortsForModel, speedTiersForModel } from "../utils/localChatDefaults";
 import { releaseStandby, sessionLaunchKey, standBy } from "./localChatLaunch";
 import { useLocalChat } from "./useLocalChat";
-
 import { useChatCatalog, useChatPreferences } from "../query/localChatHarnesses";
-
 import { chatView } from "./localChatView";
 /** How long a draft's launch settings hold still before a session stands by. */
 const STANDBY_SETTLE_MS = 250;
 
 export function useChatSession(sessionId: string) {
-  const inputValue = useComposerDraftStore((state) => state.bySession[sessionId] ?? "");
+  const inputValue = useUIStore((state) => state.chatViews.drafts[sessionId] ?? "");
   const setInputValue = useCallback(
     (text: string) => {
-      useComposerDraftStore.getState().setDraft(sessionId, text);
+      useUIStore.getState().setDraft(sessionId, text);
     },
     [sessionId]
   );
@@ -289,7 +286,7 @@ function useChatSteering(
           steeringRequest.current === request &&
           matchesChat() &&
           (!active || active.turnId === turnId || active.turnId === deliveredTurn) &&
-          useComposerDraftStore.getState().bySession[sessionId] === inputValue
+          useUIStore.getState().chatViews.drafts[sessionId] === inputValue
         ) {
           setInputValue("");
         }

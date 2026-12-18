@@ -1,7 +1,7 @@
 import { expect, it } from "vitest";
 import { executeBackgroundTask } from "./execute";
 import { preparePatches } from "../components/thread/toolChange/preparePatches";
-import { prepareProviderReplay } from "../stores/prepareProviderReplay";
+import { prepareProviderReplay } from "../chat/replay";
 import type { BackgroundTask } from "./types";
 
 const timestamp = "2026-11-03T12:00:00Z";

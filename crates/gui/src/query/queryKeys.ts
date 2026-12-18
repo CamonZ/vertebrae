@@ -33,6 +33,7 @@ export const queryKeys = {
       ...queryKeys.connection(scope?.connection_id ?? null),
       scope?.project_id ?? null,
     ] as const,
+  executionLogs:(scope:ProjectScope|null,id?:string)=>[...queryKeys.project(scope),"executionLogs",...(id?[id]:[])] as const,
   savedProjects: (connectionId: string | null) =>
     ["sacrum", connectionId, "savedProjects"] as const,
   currentProject: (scope: ProjectScope | null) =>

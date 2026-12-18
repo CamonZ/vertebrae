@@ -6,7 +6,7 @@ import type {
   PublishedPr,
   WorktreeGithub,
 } from "../bindings";
-import type { BranchLink, LinkedPr } from "../stores/prLinks";
+import type { BranchLink, LinkedPr } from "./prLinks";
 
 export const CHECKS_STALE_AFTER_MS = 10 * 60_000;
 export const WRITE_PENDING_MAX_MS = 3 * 60_000;

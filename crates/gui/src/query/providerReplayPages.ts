@@ -1,10 +1,10 @@
 import { commands, type LoadLocalChatSessionReplayOutput as Page } from "../bindings";
-import type { ChatSession } from "../stores/chatStore";
+import type { ChatSession } from "../chat/chatSession";
 import {
   isValidReplayPage,
   providerReplayErrorMessage,
-  type ReplayPageResult,
-} from "../stores/providerReplay";
+  replayEventId,
+} from "../chat/replay";
 import { replaySpeedTier } from "../utils/localChatSpeedTier";
 
 type Lookup = () => ChatSession | undefined;
@@ -13,26 +13,6 @@ type Result =
   | { status: "error"; error: string };
 const changed = "Provider transcript changed while refreshing; retry the replay.";
 const repeated = "Provider transcript returned a repeated page cursor.";
-
-export function pageResult(page: Page): ReplayPageResult {
-  return {
-    cacheKey: page.cache_key,
-    events: page.events,
-    nextCursor: page.next_cursor,
-    hasMore: page.has_more,
-  };
-}
-
-export function replayEventId(line: string | undefined): string | undefined {
-  if (!line) return undefined;
-  try {
-    const row: unknown = JSON.parse(line);
-    if (row && typeof row === "object" && "event_id" in row && typeof row.event_id === "string")
-      return row.event_id;
-  } catch {
-    return undefined;
-  }
-}
 
 async function read(session: ChatSession, cursor: string | null): Promise<Result> {
   if (!session.providerResumeId) {

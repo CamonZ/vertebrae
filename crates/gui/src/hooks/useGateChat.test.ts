@@ -1,5 +1,5 @@
 import {listPersistedLocalChatSessions} from "../query/localChatPersistence";
-import { EMPTY_WORKSPACE } from "../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepExecution, TaskRun } from "../bindings";
 import { commands } from "../bindings";
@@ -10,7 +10,7 @@ import {
 } from "../utils/gateChat";
 import type { HumanInputGateContext } from "../utils/humanInputGate";
 import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { refreshGateChat, resolveGateInChat } from "./useGateChat";
 import {
   currentActiveTurnLocalId,

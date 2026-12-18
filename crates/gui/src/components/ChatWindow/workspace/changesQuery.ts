@@ -8,7 +8,7 @@ import type {
   ReviewStoryPr,
   ScoreTarget,
 } from "../../../bindings";
-import type { ChangesSource } from "../../../stores/chatSideColumnStore";
+import type { ChangesSource } from "../../../stores/panels";
 import type { PublishedPrRead } from "../../../query/githubPrView";
 
 /** What Changes loads: a chosen comparison, or a linked PR's own changes. */

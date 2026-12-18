@@ -1,7 +1,7 @@
 import { act, fireEvent, render, screen } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { InProcessWorker } from "../../../background/inProcessWorker.test.helpers";
-import { useUIStore } from "../../../stores/uiStore";
+import { usePreferencesStore } from "../../../stores/preferencesStore";
 import { DEFAULT_DIFF_PREFERENCES } from "../../../utils/codeAppearance";
 import PatchFiles from "./PatchFiles";
 
@@ -23,7 +23,7 @@ const PATCH = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n";
 describe("PatchFiles", () => {
   beforeEach(() => {
     diffOptions.length = 0;
-    useUIStore.setState({
+    usePreferencesStore.setState({
       theme: "dark",
       codeThemeDark: "pierre-dark",
       codeThemeLight: "pierre-light",
@@ -53,7 +53,7 @@ describe("PatchFiles", () => {
     render(<PatchFiles patch={PATCH} />);
 
     act(() =>
-      useUIStore.setState({
+      usePreferencesStore.setState({
         codeThemeDark: "one-dark-pro",
         codeThemeLight: "one-light",
         theme: "light",
@@ -70,7 +70,7 @@ describe("PatchFiles", () => {
     render(<PatchFiles patch={PATCH} />);
 
     act(() =>
-      useUIStore.getState().setDiffPreferences({
+      usePreferencesStore.getState().setDiffPreferences({
         diffStyle: "split",
         diffIndicators: "classic",
         overflow: "wrap",

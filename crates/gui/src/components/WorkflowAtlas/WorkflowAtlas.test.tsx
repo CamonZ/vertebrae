@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import {
   act,
   fireEvent,
@@ -13,9 +14,6 @@ import type {
   PipelineSummary,
   PipelineWorkflow,
 } from "../../bindings";
-import { usePanelLayoutStore } from "../../stores/panelLayoutStore";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
-import { useFactoryFilterStore } from "../../stores/factoryFilterStore";
 import { GlobalEntityPanelHost } from "../GlobalEntityPanelHost";
 import { WorkflowAtlas } from "./WorkflowAtlas";
 import { chooseDropdownValue } from "../../test/dropdown";
@@ -47,9 +45,9 @@ vi.mock("../../hooks/usePipelineSummary", () => ({
 }));
 
 beforeEach(() => {
-  usePanelLayoutStore.getState().reset();
-  useEntityPanelStore.getState().reset();
-  useFactoryFilterStore.getState().setFactoryName("Factory A");
+  useUIStore.getState().resetPanelLayout();
+  useUIStore.getState().resetEntityPanel();
+  useUIStore.getState().setFactoryName("Factory A");
   vi.mocked(invoke).mockResolvedValue(null);
 });
 
@@ -252,8 +250,8 @@ function openFactoryCard(name: string) {
 
 afterEach(() => {
   vi.clearAllMocks();
-  useEntityPanelStore.getState().reset();
-  useFactoryFilterStore.getState().reset();
+  useUIStore.getState().resetEntityPanel();
+  useUIStore.getState().resetFactoryFilter();
 });
 
 function renderAtlasWithEntityHost() {
@@ -345,7 +343,7 @@ describe("WorkflowAtlas", () => {
   });
 
   it("lists factory cards at the root without view toggles or layout work", async () => {
-    useFactoryFilterStore.getState().reset();
+    useUIStore.getState().resetFactoryFilter();
     mockSummary.mockReturnValue({
       summary: OVERVIEW_FIXTURE,
       isLoading: false,
@@ -436,7 +434,7 @@ describe("WorkflowAtlas", () => {
   });
 
   it("caps long step strips with the remaining count", () => {
-    useFactoryFilterStore.getState().reset();
+    useUIStore.getState().resetFactoryFilter();
     const steps = Array.from({ length: 20 }, (_, i) =>
       makeStep(`l${i}`, "wf-long", i)
     );
@@ -456,7 +454,7 @@ describe("WorkflowAtlas", () => {
   });
 
   it("opens a factory or a single workflow from the factories page", async () => {
-    useFactoryFilterStore.getState().reset();
+    useUIStore.getState().resetFactoryFilter();
     mockSummary.mockReturnValue({
       summary: OVERVIEW_FIXTURE,
       isLoading: false,
@@ -527,7 +525,7 @@ describe("WorkflowAtlas", () => {
   });
 
   it("filters factory cards by factory or workflow name", async () => {
-    useFactoryFilterStore.getState().reset();
+    useUIStore.getState().resetFactoryFilter();
     mockSummary.mockReturnValue({
       summary: OVERVIEW_FIXTURE,
       isLoading: false,
@@ -573,7 +571,7 @@ describe("WorkflowAtlas", () => {
   });
 
   it("selects No Factory as an exact null workflow scope", async () => {
-    useFactoryFilterStore.getState().reset();
+    useUIStore.getState().resetFactoryFilter();
     mockSummary.mockReturnValue({
       summary: OVERVIEW_FIXTURE,
       isLoading: false,
@@ -590,7 +588,7 @@ describe("WorkflowAtlas", () => {
   });
 
   it("reveals an outside workflow without losing the filtered canvas", async () => {
-    useFactoryFilterStore.getState().reset();
+    useUIStore.getState().resetFactoryFilter();
     mockSummary.mockReturnValue({
       summary: OVERVIEW_FIXTURE,
       isLoading: false,
@@ -610,7 +608,7 @@ describe("WorkflowAtlas", () => {
     // The outside workflow joins the canvas at step level.
     await waitFor(() => expect(regionNames()).toEqual(["Review"]));
     expect(stationNames().sort()).toEqual(["Build", "Unnamed workflow"]);
-    expect(useFactoryFilterStore.getState().factoryName).toBe("Factory A");
+    expect(useUIStore.getState().project.factoryName).toBe("Factory A");
   });
 
   it("draws a factory as workflow stations from where its work starts", async () => {
@@ -692,10 +690,10 @@ describe("WorkflowAtlas", () => {
     // without the inspector; choosing a step from the list opens it too.
     fireEvent.click(partByTestId("workflow-station-Review"));
     await waitFor(() => expect(regionNames()).toEqual(["Review"]));
-    expect(useEntityPanelStore.getState().selection).toMatchObject({
+    expect(useUIStore.getState().project.selection).toMatchObject({
       type: "workflow",
     });
-    useEntityPanelStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
     toggleSteps("Review");
     await waitFor(() => expect(regionNames()).toEqual([]));
     const station = partByTestId("workflow-station-Review");
@@ -704,7 +702,7 @@ describe("WorkflowAtlas", () => {
       { key: "Enter" }
     );
     await waitFor(() => expect(regionNames()).toEqual(["Review"]));
-    expect(useEntityPanelStore.getState().selection).toBeNull();
+    expect(useUIStore.getState().project.selection).toBeNull();
     fireEvent.click(screen.getByTestId("atlas-step-row-Plan"));
     await waitFor(() =>
       expect(regionNames().sort()).toEqual(["Build", "Review"])
@@ -712,7 +710,7 @@ describe("WorkflowAtlas", () => {
   });
 
   it("keeps workflow and step inspectors to the left of normal chat", async () => {
-    usePanelLayoutStore.getState().setChatLayout({
+    useUIStore.getState().setChatLayout({
       isPresent: true,
       renderedWidth: 432,
       isMaximized: false,
@@ -758,7 +756,7 @@ describe("WorkflowAtlas", () => {
       error: null,
     });
 
-    useFactoryFilterStore.getState().reset();
+    useUIStore.getState().resetFactoryFilter();
     render(<WorkflowAtlas />);
     expect(stationNames()).toHaveLength(0);
 
@@ -782,7 +780,7 @@ describe("WorkflowAtlas — BOARD view", () => {
   });
 
   it("offers Board only while a factory is selected", async () => {
-    useFactoryFilterStore.getState().reset();
+    useUIStore.getState().resetFactoryFilter();
     render(<WorkflowAtlas />);
 
     expect(screen.getByLabelText("Starting workflow")).toBeInTheDocument();
@@ -790,7 +788,7 @@ describe("WorkflowAtlas — BOARD view", () => {
       screen.queryByRole("radio", { name: "Board" })
     ).not.toBeInTheDocument();
 
-    act(() => useFactoryFilterStore.getState().setFactoryName("Factory A"));
+    act(() => useUIStore.getState().setFactoryName("Factory A"));
 
     expect(screen.getByRole("radio", { name: "Board" })).toBeInTheDocument();
   });
@@ -817,7 +815,7 @@ describe("WorkflowAtlas — BOARD view", () => {
     render(<WorkflowAtlas />);
     fireEvent.click(screen.getByRole("radio", { name: "Board" }));
 
-    act(() => useFactoryFilterStore.getState().setFactoryName("Factory B"));
+    act(() => useUIStore.getState().setFactoryName("Factory B"));
 
     expect(screen.getByTestId("kanban-board-stub")).toHaveTextContent(
       "Factory B"
@@ -828,7 +826,7 @@ describe("WorkflowAtlas — BOARD view", () => {
     render(<WorkflowAtlas />);
     fireEvent.click(screen.getByRole("radio", { name: "Board" }));
 
-    act(() => useFactoryFilterStore.getState().setFactoryName(null));
+    act(() => useUIStore.getState().setFactoryName(null));
 
     expect(await screen.findByTestId("factories-page")).toBeInTheDocument();
     expect(screen.queryByTestId("kanban-board-stub")).not.toBeInTheDocument();

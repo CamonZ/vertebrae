@@ -1,5 +1,5 @@
+import { useUIStore } from "../../stores/uiStore";
 import { withBuiltinProviders } from "../../test/localChatCatalog";
-import { useProviderSettingsStore } from "../../stores/providerSettingsStore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { render, screen, waitFor, within } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
@@ -107,7 +107,7 @@ function mount(section: ConfigSection) {
   return router;
 }
 beforeEach(() => {
-  useProviderSettingsStore.setState({ revision: 0 });
+  useUIStore.setState({ chrome: { ...useUIStore.getState().chrome, revision: 0 } });
   vi.clearAllMocks();
   vi.mocked(commands.getSharedSettings).mockResolvedValue({
     status: "ok",
@@ -224,7 +224,7 @@ describe("shared configuration forms", () => {
           ...connection,
         },
       });
-      expect(useProviderSettingsStore.getState().revision).toBe(1);
+      expect(useUIStore.getState().chrome.revision).toBe(1);
     });
     expect(screen.getByLabelText("Argument 2")).toHaveValue("--name=two words");
     await user.click(screen.getByRole("button", { name: "Remove argument 1" }));
@@ -607,14 +607,14 @@ describe("shared configuration forms", () => {
     });
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(await screen.findByRole("alert")).toHaveTextContent("Save failed");
-    expect(useProviderSettingsStore.getState().revision).toBe(0);
+    expect(useUIStore.getState().chrome.revision).toBe(0);
     await user.click(screen.getByRole("button", { name: "Save changes" }));
     expect(
       await screen.findByText(
         "Settings saved. Applies to new sessions and requests."
       )
     ).toBeVisible();
-    expect(useProviderSettingsStore.getState().revision).toBe(1);
+    expect(useUIStore.getState().chrome.revision).toBe(1);
     expect(
       screen.queryByText(/Saved provider changes take effect after restarting/)
     ).not.toBeInTheDocument();

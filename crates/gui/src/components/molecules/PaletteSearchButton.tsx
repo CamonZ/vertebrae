@@ -1,5 +1,5 @@
+import { useUIStore } from "../../stores/uiStore";
 import type { PaletteScope } from "../CommandPalette/paletteModel";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
 
 interface PaletteSearchButtonProps {
   /** Visible label, e.g. "Search tasks". */
@@ -23,7 +23,7 @@ export function PaletteSearchButton({
   className,
   "data-testid": testId,
 }: PaletteSearchButtonProps) {
-  const openPalette = useCommandPaletteStore((state) => state.openPalette);
+  const openPalette = useUIStore((state) => state.openPalette);
   return (
     <button
       type="button"

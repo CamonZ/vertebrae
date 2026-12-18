@@ -7,7 +7,7 @@ import { useBranchPr } from "../query/githubPrQueries";
 import { projectIdLookupByPath, savedProjectsOptions } from "../query/savedProjects";
 import { retainedProjectScopes } from "../query/retainedProject";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
-import { chatBranchOf, chatPrLinkOf } from "../stores/prLinks";
+import { chatBranchOf, chatPrLinkOf } from "../query/prLinks";
 import { useSelectedProjectScope } from "../stores/projectSelection";
 import { isTaskDone } from "../utils/runState";
 

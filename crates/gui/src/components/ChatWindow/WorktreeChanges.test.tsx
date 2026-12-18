@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import {
   act,
   fireEvent,
@@ -9,7 +10,6 @@ import {
 import { useState } from "react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WorktreeChanges } from "./WorktreeChanges";
-import { useChatSideColumnStore } from "../../stores/chatSideColumnStore";
 import { useWorktreeWatch } from "./workspace/useWorktreeWatch";
 import {
   commands,
@@ -17,7 +17,6 @@ import {
   type WorktreeChanges as Changes,
 } from "../../bindings";
 import { useDocumentStore } from "./workspace/documentStore";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
 import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
 import {
   SelectionDiscussionContext,
@@ -292,24 +291,21 @@ function selectComparison(control: HTMLElement, value: string) {
 /** The Changes scope's entries in the open palette. */
 function changesEntries() {
   return (
-    useCommandPaletteStore
-      .getState()
-      .contexts.find((scope) => scope.id === "changes")?.items ?? []
+    paletteContexts().find((scope) => scope.id === "changes")?.items ?? []
   );
 }
 
 /** What the app's ⌘K does with focus at `from`. */
 function openPaletteAt(from: Element) {
   const { contexts, initial } = focusedPaletteScopes(from);
-  act(() => useCommandPaletteStore.getState().openPalette(initial, contexts));
+  act(() => useUIStore.getState().openPalette(initial, contexts));
 }
 
 /** ⌘K from `from`, then run the Changes palette command labelled `label`. */
 async function runChangesCommand(from: HTMLElement, label: string) {
   openPaletteAt(from);
-  const palette = useCommandPaletteStore.getState();
-  expect(palette.open).toBe(true);
-  expect(palette.scope).toBe("changes");
+  const palette = useUIStore.getState();
+  expect(palette.overlay).toMatchObject({kind:"command_palette",scope:"changes"});
   const item = changesEntries().find((entry) => entry.label === label);
   if (!item) throw new Error(`Missing Changes command: ${label}`);
   await act(async () => {
@@ -325,7 +321,7 @@ it("opens the changed-file list and wraps keyboard jumps without capturing edito
   editor.focus();
   expect(fireEvent.keyDown(editor, { key: "/" })).toBe(true);
   expect(fireEvent.keyDown(editor, { key: "v" })).toBe(true);
-  expect(useCommandPaletteStore.getState().open).toBe(false);
+  expect(useUIStore.getState().overlay.kind).not.toBe("command_palette");
   expect(editor).toHaveFocus();
 
   fireEvent.click(screen.getByRole("button", { name: "Hide files" }));
@@ -387,7 +383,7 @@ it("hides and shows the file list from the Changes palette", async () => {
   // Hidden, the palette offers only the way back.
   openPaletteAt(changes);
   const labels = changesEntries().map((item) => item.label);
-  act(() => useCommandPaletteStore.getState().closePalette());
+  act(() => useUIStore.getState().closePalette());
   expect(labels).not.toContain("Hide file list");
 
   await runChangesCommand(changes, "Show file list");
@@ -1397,7 +1393,7 @@ describe("Changes keyboard focus", () => {
 });
 
 describe("Changes palette and viewed files", () => {
-  afterEach(() => useCommandPaletteStore.getState().closePalette());
+  afterEach(() => useUIStore.getState().closePalette());
 
   it("opens the palette's Changes scope: / leads with files, ⌘K with commands", async () => {
     load.mockResolvedValue({ status: "ok", data: modified });
@@ -1407,13 +1403,13 @@ describe("Changes palette and viewed files", () => {
     });
 
     expect(fireEvent.keyDown(row, { key: "/" })).toBe(false);
-    let palette = useCommandPaletteStore.getState();
-    expect(palette.scope).toBe("changes");
+    let palette = useUIStore.getState();
+    expect(palette.overlay).toMatchObject({kind:"command_palette",scope:"changes"});
     expect(changesEntries()[0].label).toBe("src/app.ts");
     palette.closePalette();
 
     openPaletteAt(row);
-    palette = useCommandPaletteStore.getState();
+    palette = useUIStore.getState();
     expect(changesEntries()[0].label).toBe("Choose base");
     expect(changesEntries().map((item) => item.label)).toContain("gone.txt");
   });
@@ -1579,10 +1575,10 @@ it("always shows the line diff with semantic data, without a mode switch", async
 });
 
 describe("restored file outside the comparison", () => {
-  afterEach(() => useChatSideColumnStore.getState().forget("restored-chat"));
+  afterEach(() => useUIStore.getState().forget("restored-chat"));
 
   it("notes a restored file without a diff when other files changed", async () => {
-    useChatSideColumnStore
+    useUIStore
       .getState()
       .saveChanges("restored-chat", "/worktree", { activePath: "README.md" });
     load.mockResolvedValue({ status: "ok", data: modified });
@@ -1595,7 +1591,7 @@ describe("restored file outside the comparison", () => {
   });
 
   it("leaves an empty comparison to the empty state alone", async () => {
-    useChatSideColumnStore
+    useUIStore
       .getState()
       .saveChanges("restored-chat", "/worktree", { activePath: "README.md" });
     render(
@@ -1607,3 +1603,8 @@ describe("restored file outside the comparison", () => {
     expect(screen.queryByText(/has no diff against this baseline/)).toBeNull();
   });
 });
+
+function paletteContexts() {
+  const { overlay } = useUIStore.getState();
+  return overlay.kind === "command_palette" ? overlay.contexts : [];
+}

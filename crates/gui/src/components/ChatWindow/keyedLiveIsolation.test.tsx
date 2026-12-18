@@ -2,7 +2,7 @@ import { act, cleanup, render } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
 import { ChatMessages } from "./ChatMessages";
 import { useChatStore, type ChatMessage } from "../../stores/chatStore";
-import { materializeLiveAssistantMessages } from "../../stores/liveAssistantMessages";
+import { materializeLiveAssistantMessages } from "../../chat/liveAssistantMessages";
 
 const counts = vi.hoisted(() => ({ conversions: 0, rows: 0, threads: 0 }));
 

@@ -5,7 +5,7 @@ import userEvent from "@testing-library/user-event";
 import { TaskRelations } from "./TaskRelations";
 import * as bindingsModule from "../../bindings";
 import type { Task } from "../../bindings";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 
 // Helper to create mock Task with all required fields
 const createMockTask = (id: string, title: string): Task => ({

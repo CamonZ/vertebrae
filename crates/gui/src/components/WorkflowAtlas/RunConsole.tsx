@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 /* ──────────────────────────────────────────────────────────────────
    Workflow Atlas · Run Console — docked glass HUD over the workflow canvas.
 
@@ -34,10 +35,7 @@ import {
 import { useGlassPanel } from "../../hooks/useGlassPanel";
 import { CloseIcon, IconButton, PlayIcon, StopIcon } from "../panels";
 import { Glyph, IdChip } from "../shared/HearthPrimitives";
-import {
-  useEntityPanelStore,
-  useSelectedProjectTaskId,
-} from "../../stores/entityPanelStore";
+import { useSelectedProjectTaskId } from "../../stores/uiSelectors";
 import { useRunConsoleTasks } from "./hooks/useRunConsoleTasks";
 import { useActiveTaskRunsForTasks } from "../../hooks/useTaskRuns";
 import { useTaskLocation } from "../../hooks/useTaskLocation";
@@ -216,7 +214,7 @@ export function RunConsole({ summary, factoryName = null }: RunConsoleProps) {
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState<ConsoleTab>("ready");
   const [query, setQuery] = useState("");
-  const openTask = useEntityPanelStore((state) => state.openTask);
+  const openTask = useUIStore((state) => state.openTask);
   const selectedTaskId = useSelectedProjectTaskId();
   const [now, setNow] = useState(() => Date.now());
 

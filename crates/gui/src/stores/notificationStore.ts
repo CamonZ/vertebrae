@@ -84,12 +84,13 @@ function withReadState(
   held: NotificationMessage,
   notification: Notification
 ): NotificationMessage {
-  const readAt = held.durable?.readAt ?? notification.read_at;
-  if (readAt === (held.durable?.readAt ?? null)) return held;
+  if (!held.durable) return held;
+  const readAt = held.durable.readAt ?? notification.read_at;
+  if (readAt === (held.durable.readAt ?? null)) return held;
   return {
     ...held,
     read: true,
-    durable: { insertedAt: held.durable!.insertedAt, readAt },
+    durable: { insertedAt: held.durable.insertedAt, readAt },
   };
 }
 
@@ -177,7 +178,7 @@ export const useNotificationStore = create<NotificationStore>()((set) => ({
   isPanelOpen: false,
 
   addNotification: (input) => {
-    const id = `notification-${++notificationCounter}`;
+    const id = `notification-${String(++notificationCounter)}`;
     const notification: NotificationMessage = {
       id,
       message: input.message,
@@ -196,10 +197,10 @@ export const useNotificationStore = create<NotificationStore>()((set) => ({
   },
 
   upsertDurableNotifications: (incoming) =>
-    set((state) => mergeDurable(state, incoming, true)),
+    { set((state) => mergeDurable(state, incoming, true)); },
   updateDurableNotifications: (incoming) =>
-    set((state) => mergeDurable(state, incoming, false)),
-  deleteDurableNotification: (id) => set((state) => removeDurable(state, id)),
+    { set((state) => mergeDurable(state, incoming, false)); },
+  deleteDurableNotification: (id) => { set((state) => removeDurable(state, id)); },
 
   resetDurableNotifications: () => {
     partitions.clear();
@@ -348,5 +349,5 @@ export function createNotificationInput(
   entityId: string,
   timestamp?: number
 ): NotificationInput {
-  return { message, type, entity, entityId, timestamp };
+  return { message, type, entity, entityId, ...(timestamp === undefined ? {} : {timestamp}) };
 }

@@ -3,11 +3,11 @@ import type {
   FilePatch,
   ToolPatch,
 } from "../components/thread/toolChange/diffLineMapper";
-import type { ToolAnnotations } from "../stores/toolAnnotations";
+import type { ToolAnnotations } from "../chat/toolAnnotations";
 import type {
   PreparedReplay,
   ReplayPreparation,
-} from "../stores/prepareProviderReplay";
+} from "../chat/replay";
 
 export type BackgroundTask =
   | {

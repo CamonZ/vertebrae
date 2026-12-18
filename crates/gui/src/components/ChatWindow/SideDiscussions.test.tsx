@@ -22,7 +22,7 @@ import { focusedPaletteScopes } from "../CommandPalette/paletteScopes";
 import { SideDiscussions } from "./SideDiscussions";
 import type { SideColumnControls } from "./ChatPaneList";
 import { useChatSideColumn } from "./useChatSideColumn";
-import { useSideColumnView } from "../../stores/chatSideColumnStore";
+import { useSideColumnView } from "../../stores/uiSelectors";
 import {
   EMPTY_DISCUSSION_DRAFT,
   captureCodeSelection,

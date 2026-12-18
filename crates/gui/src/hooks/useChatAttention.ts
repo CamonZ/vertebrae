@@ -1,10 +1,8 @@
+import { useUIStore } from "../stores/uiStore";
 import { useEffect, useState } from "react";
 import { useShallow } from "zustand/react/shallow";
 import { useChatStore, type ChatSession } from "../stores/chatStore";
-import {
-  chatAttentionRecord,
-  useChatAttentionStore,
-} from "../stores/chatAttentionStore";
+import { chatAttentionRecord } from "../stores/uiStore";
 import { localChatActivityStatus } from "../utils/localChatActivity";
 import {
   chatAttentionJumpOrder,
@@ -17,8 +15,8 @@ import {
 const IDLE: ChatAttention = { state: "idle", reason: null, since: null };
 
 function useAttentionRecord(sessionId: string): ChatAttentionRecord {
-  return useChatAttentionStore(
-    useShallow((state) => chatAttentionRecord(state, sessionId))
+  return useUIStore(
+    useShallow((state) => chatAttentionRecord(state.connection, sessionId))
   );
 }
 
@@ -42,10 +40,10 @@ const counted = (session: ChatSession) =>
  * first, then oldest. Its length is the "N need you" count.
  */
 export function useChatsNeedingYou(): readonly string[] {
-  const attention = useChatAttentionStore(
+  const attention = useUIStore(
     useShallow((state) => ({
-      decisions: state.decisions,
-      viewed: state.viewed,
+      decisions: state.connection.decisions,
+      viewed: state.connection.viewed,
     }))
   );
   return useChatStore(
@@ -111,9 +109,9 @@ export function useMarkChatTurnViewed(sessionId: string, shown: boolean) {
       : null;
   });
   const attended = useWindowAttended();
-  const connectionId = useChatAttentionStore((state) => state.connectionId);
+  const connectionId = useUIStore((state) => state.connection.connectionId);
   useEffect(() => {
     if (!connectionId || !turnKey || !shown || !panelOpen || !attended) return;
-    useChatAttentionStore.getState().markTurnViewed(sessionId, turnKey);
+    useUIStore.getState().markTurnViewed(sessionId, turnKey);
   }, [attended, connectionId, panelOpen, sessionId, shown, turnKey]);
 }

@@ -6,7 +6,7 @@ import {
   replaceTaskRunControlsInQueryCache,
   queryClient,
 } from "../../../query";
-import { resetProjectScopedStores } from "../../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../../stores/projectLifecycle";
 import {
   testProjectScope,
   createMockTask,

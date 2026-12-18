@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import {
   act,
@@ -14,10 +15,8 @@ import {
   type KanbanFactoryScope,
 } from "./KanbanBoard";
 import { GlobalEntityPanelHost } from "../GlobalEntityPanelHost";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
 import { NO_FACTORY_SCOPE } from "../../utils/workflowFactory";
 import type { Task, Workflow, WorkflowTransitionDetails } from "../../bindings";
-import { useCommandPaletteStore } from "../../stores/commandPaletteStore";
 import { chooseDropdownValue } from "../../test/dropdown";
 
 /** Mock workflows default to no factory, so the No Factory board shows them. */
@@ -98,7 +97,7 @@ describe("KanbanBoard", () => {
     mockWorkflowsLoading = false;
     mockTasksError = null;
     mockWorkflowsError = null;
-    useEntityPanelStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
   });
 
   describe("loading state", () => {
@@ -538,7 +537,7 @@ describe("KanbanBoard", () => {
 
   describe("search", () => {
     it("opens the command palette scoped to tasks instead of filtering in place", () => {
-      useCommandPaletteStore.setState({ open: false, scope: "all" });
+      useUIStore.getState().closePalette();
       mockWorkflows = [
         createMockWorkflow({ id: "wf-1", kanban_column: "Col" }),
       ];
@@ -549,8 +548,8 @@ describe("KanbanBoard", () => {
 
       fireEvent.click(screen.getByRole("button", { name: "Search tasks" }));
 
-      expect(useCommandPaletteStore.getState()).toMatchObject({
-        open: true,
+      expect(useUIStore.getState().overlay).toMatchObject({
+        kind: "command_palette",
         scope: "tasks",
       });
     });
@@ -670,7 +669,7 @@ describe("KanbanBoard", () => {
       render(<BoardWithEntityHost />);
 
       fireEvent.click(screen.getByText("Open Me"));
-      act(() => useEntityPanelStore.getState().openTask("task-linked"));
+      act(() => useUIStore.getState().openTask("task-linked"));
 
       expect(screen.getAllByTestId("task-detail-panel")).toHaveLength(1);
       expect(screen.getByTestId("detail-task-id")).toHaveTextContent(

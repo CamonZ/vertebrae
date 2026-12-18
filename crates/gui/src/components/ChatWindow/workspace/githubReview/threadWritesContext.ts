@@ -7,7 +7,7 @@ import {
 } from "react";
 import type { GithubPrReviewThreads } from "../../../../bindings";
 import {reviewPort} from "../../../../query/githubReview";
-import type { LinkedPr } from "../../../../stores/prLinks";
+import type { LinkedPr } from "../../../../query/prLinks";
 import {
   EMPTY_SLOT,
   ThreadWrites,

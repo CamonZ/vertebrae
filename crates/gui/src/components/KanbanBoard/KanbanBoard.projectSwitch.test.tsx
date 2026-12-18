@@ -7,7 +7,7 @@ import {
   createMockWorkflow,
 } from "../../test/test-utils";
 import type { TaskFilterOptions } from "../../bindings";
-import { resetProjectScopedStores } from "../../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../../stores/projectSelection";
 import { queryClient, queryKeys } from "../../query";
 import { NO_FACTORY_SCOPE } from "../../utils/workflowFactory";

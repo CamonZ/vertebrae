@@ -1,8 +1,6 @@
+import { useUIStore } from "../../../stores/uiStore";
 import { useState } from "react";
-import {
-  useEntityPanelStore,
-  useSelectedProjectEntitySelection,
-} from "../../../stores/entityPanelStore";
+import { useSelectedProjectEntitySelection } from "../../../stores/uiSelectors";
 import type { DiagramTimeline } from "../../MachineDiagram/flow/compile";
 import type { FlowPresentation } from "../../MachineDiagram/flow/presentation";
 import type { DiagramInteraction } from "../../MachineDiagram/interaction";
@@ -41,7 +39,7 @@ export function useAtlasPresentation(
   pointed: string | null = null
 ) {
   const selection = useSelectedProjectEntitySelection();
-  const edge = useEntityPanelStore((s) => s.hoveredEdgeId);
+  const edge = useUIStore((s) => s.project.hoveredEdgeId);
   const [hover, setHover] = useState<string | null>(null);
   const [focus, setFocus] = useState<string | null>(null);
   const [hoverRail, setHoverRail] = useState<string | null>(null);
@@ -163,7 +161,7 @@ export function useAtlasPresentation(
   // A click selects: a station expands in place and shows its details.
   const activate = (id: string) => {
     const entity = model.selections.get(id);
-    const store = useEntityPanelStore.getState();
+    const store = useUIStore.getState();
     const station = stationOf(id);
     if (station) {
       onOpen?.(station);

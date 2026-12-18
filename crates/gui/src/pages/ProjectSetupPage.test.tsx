@@ -9,7 +9,7 @@ import {
   createMockWorkflow,
 } from "../test/test-utils";
 import { queryClient, queryKeys } from "../query";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 
 const {

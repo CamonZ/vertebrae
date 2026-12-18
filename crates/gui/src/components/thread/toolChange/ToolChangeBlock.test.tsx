@@ -1,5 +1,5 @@
 import type { JsonValue } from "../../../bindings";
-import { createLocalSession } from "../../../stores/openChat";
+import { createLocalSession } from "../../../chat/openChat";
 import { render, screen } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { useChatStore } from "../../../stores/chatStore";

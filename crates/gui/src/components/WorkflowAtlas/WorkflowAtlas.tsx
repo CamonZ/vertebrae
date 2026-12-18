@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 /* ──────────────────────────────────────────────────────────────────
    Workflow Atlas — the canonical workflow-topology surface.
 
@@ -35,17 +36,13 @@ import {
 import { usePipelineSummary } from "../../hooks/usePipelineSummary";
 import { useSteps } from "../../hooks/useStep";
 import type { JsonValue, RouteConfig } from "../../bindings";
-import {
-  useEntityPanelStore,
-  useSelectedProjectEntitySelection,
-} from "../../stores/entityPanelStore";
+import { useSelectedProjectEntitySelection } from "../../stores/uiSelectors";
 import { KindLegend } from "./KindLegend";
 import { RunConsole } from "./RunConsole";
 import {
   factoryEntries,
   type FlowViewOptions,
 } from "./adapter/buildMachineFlow";
-import { useFactoryFilterStore } from "../../stores/factoryFilterStore";
 import "./WorkflowAtlas.css";
 import { useShellHeader } from "../../hooks/useShellHeader";
 
@@ -70,11 +67,11 @@ export function WorkflowAtlas() {
   const { summary, isLoading, error } = usePipelineSummary();
 
   const [view, setView] = useState<AtlasView>("flow");
-  const factoryFilter = useFactoryFilterStore((state) => state.factoryName);
-  const setFactoryFilter = useFactoryFilterStore(
+  const factoryFilter = useUIStore((state) => state.project.factoryName);
+  const setFactoryFilter = useUIStore(
     (state) => state.setFactoryName
   );
-  const lastFactory = useFactoryFilterStore((state) => state.lastFactoryName);
+  const lastFactory = useUIStore((state) => state.project.lastFactoryName);
   const [pickedWorkflow, setPickedWorkflow] = useState<{
     project: number;
     id: string;
@@ -227,7 +224,7 @@ export function WorkflowAtlas() {
       workflowId &&
       !workflows.some((workflow) => workflow.id === workflowId)
     ) {
-      useEntityPanelStore.getState().close();
+      useUIStore.getState().close();
     }
   }, [entitySelection, showFlow, graphWorkflows, scopedSummary]);
 

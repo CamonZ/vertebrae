@@ -1,8 +1,8 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { render, screen, fireEvent, act } from "@testing-library/react";
 import type { SessionLog } from "../bindings";
-import { mergeFetchedSessionLogs } from "../stores/mergeFetchedSessionLogs";
-import { useSessionLogStore } from "../stores";
+import { mergeFetchedSessionLogs } from "../query/mergeFetchedSessionLogs";
+import { sessionLogs } from "../stores";
 import {
   execution,
   executionLogs,
@@ -34,7 +34,7 @@ vi.mock("../bindings", () => ({
 const renderTrace = () => renderWith(listen);
 
 afterEach(() => {
-  useSessionLogStore.getState().reset();
+  sessionLogs.reset();
   vi.clearAllMocks();
   vi.useRealTimers();
 });
@@ -111,8 +111,8 @@ describe("interleaved tool items", () => {
     expectTranscript();
     const liveProjection = project(stream);
 
-    const store = useSessionLogStore.getState();
-    const current = executionLogs(store) ?? [];
+    const store = sessionLogs;
+    const current = executionLogs(store.read()) ?? [];
     for (const logs of [
       mergeFetchedSessionLogs(retained, current, current),
       retained,
@@ -127,7 +127,7 @@ describe("interleaved tool items", () => {
   });
 
   it("renders a clean reload of only the retained rows as A then B", () => {
-    useSessionLogStore.getState().setLogs(execution, retained);
+    sessionLogs.setLogs(execution, retained);
     render(<Trace />);
     fireEvent.click(screen.getByRole("button", { name: /2 calls/ }));
     for (const toggle of screen.getAllByRole("button", {

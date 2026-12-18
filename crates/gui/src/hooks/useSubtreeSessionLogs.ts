@@ -1,31 +1,9 @@
-import { useQuery, skipToken } from "@tanstack/react-query";
+import { useQueries } from "@tanstack/react-query";
 import { queryClient } from "../query/queryClient";
-import {
-  belongsToCurrentConnection,
-  isSelectedProject,
-  useConnectionGeneration,
-  getConnectionGeneration,
-  useSelectedProjectScope,
-} from "../stores/projectSelection";
-import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import {
-  type ProjectScope,
-  type SessionLog,
-  type StepExecution,
-} from "../bindings";
-import {
-  logPartitionKey,
-  type SessionLogState,
-  selectSessionLogBucketsForExecutionIds,
-  type ExecutionLogBucket,
-} from "../stores/sessionLogStore";
+import { belongsToCurrentConnection, useSelectedProjectScope } from "../stores/projectSelection";
+import type { ProjectScope, SessionLog, StepExecution } from "../bindings";
+import { executionHistory, type ExecutionLogBucket } from "../query/sessionLogs";
 import { errorMessage } from "../query/commandResult";
-import {
-  fetchExecutionLogs,
-  observeExecutionLogs,
-} from "../query/executionLogs";
-import { useScopedSessionLogs } from "./useScopedSessionLogs";
-
 export interface UseSubtreeSessionLogsResult {
   /** Map: execution_id -> SessionLog[] */
   logsByExecutionId: Record<string, SessionLog[]>;
@@ -36,100 +14,41 @@ export interface UseSubtreeSessionLogsResult {
   refetch: () => void;
 }
 
-/**
- * Seeds fetched history into the same store that receives live log events.
- * Reconcile by identity, preserving updates received while a fetch is in flight;
- * row counts cannot establish whether a live bucket contains the fetched history.
- */
+export function useExecutionBuckets(ids: readonly string[], scope: ProjectScope | null, fetch: boolean) {
+  return useQueries(
+    {
+      queries: ids.map((id) => ({
+        ...executionHistory(scope, id),
+        enabled: fetch && (!scope || belongsToCurrentConnection(scope)),
+      })),
+      combine: (results) => {
+        const logBucketsByExecutionId: Record<string, ExecutionLogBucket> = {};
+        const logsByExecutionId: Record<string, SessionLog[]> = {};
+        results.forEach(({ data }, index) => {
+          const id = ids[index];
+          if (data && id) {
+            logBucketsByExecutionId[id] = data;
+            logsByExecutionId[id] = data.logs;
+          }
+        });
+        const failure = results.find((row) => row.error);
+        return {
+          logsByExecutionId,
+          logBucketsByExecutionId,
+          isLoading: results.some((row) => row.isFetching),
+          error: failure ? errorMessage(failure.error) : null,
+          refetch: () => Promise.all(results.map((row) => row.refetch())),
+        };
+      },
+    },
+    queryClient
+  );
+}
 export function useSubtreeSessionLogs(
   executions: readonly StepExecution[],
   owner?: ProjectScope | null
 ): UseSubtreeSessionLogsResult {
   const selected = useSelectedProjectScope();
-  const scope = owner ?? selected;
-  const generation = useConnectionGeneration();
-  const background = !!scope && !isSelectedProject(scope);
-  const [isLoading, setIsLoading] = useState(false);
-  const [error, setError] = useState<string | null>(null);
-  const fetchSeqRef = useRef(0);
-
-  const idsKey = executions
-    .map((e) => e.id)
-    .filter((id): id is string => !!id)
-    .sort()
-    .join("|");
-  const ids = useMemo(() => (idsKey ? idsKey.split("|") : []), [idsKey]);
-
-  const fetchAll = useCallback(async () => {
-    const seq = ++fetchSeqRef.current;
-    if (ids.length === 0 || (scope && !belongsToCurrentConnection(scope))) {
-      setError(null);
-      setIsLoading(false);
-      return;
-    }
-    setIsLoading(true);
-    setError(null);
-    const isCurrent = () =>
-      seq === fetchSeqRef.current && getConnectionGeneration() === generation;
-    try {
-      const results = await Promise.allSettled(
-        ids.map((id) => fetchExecutionLogs(scope, id, isCurrent))
-      );
-      const failed = results.find((result) => result.status === "rejected");
-      if (failed?.status === "rejected") throw failed.reason;
-    } catch (error) {
-      if (isCurrent()) setError(errorMessage(error));
-    } finally {
-      if (isCurrent()) setIsLoading(false);
-    }
-  }, [ids, scope, generation]);
-
-  useEffect(() => {
-    const fetchSequence = fetchSeqRef;
-    void fetchAll();
-    const stop =
-      scope && observeExecutionLogs({ scope, ids, refetch: fetchAll });
-    return () => {
-      stop?.();
-      ++fetchSequence.current;
-    };
-  }, [fetchAll, scope, ids]);
-
-  const active = useScopedSessionLogs(background ? [] : ids);
-  const retained = useQuery<SessionLogState>(
-    {
-      queryKey: logPartitionKey(background ? scope : null),
-      queryFn: skipToken,
-    },
-    queryClient
-  );
-  const logBucketsByExecutionId = useMemo(
-    () =>
-      background
-        ? selectSessionLogBucketsForExecutionIds(
-            retained.data?.logsByExecutionId ?? {},
-            ids
-          )
-        : active,
-    [active, background, ids, retained.data]
-  );
-
-  const mergedLogsByExecutionId = useMemo(
-    () =>
-      Object.fromEntries(
-        Object.entries(logBucketsByExecutionId).map(([id, bucket]) => [
-          id,
-          bucket.logs,
-        ])
-      ),
-    [logBucketsByExecutionId]
-  );
-
-  return {
-    logsByExecutionId: mergedLogsByExecutionId,
-    logBucketsByExecutionId,
-    isLoading,
-    error,
-    refetch: fetchAll,
-  };
+  const ids = [...new Set(executions.flatMap((e) => (e.id ? [e.id] : [])))].sort();
+  return useExecutionBuckets(ids, owner ?? selected, true);
 }

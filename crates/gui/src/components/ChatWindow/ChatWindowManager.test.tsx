@@ -1,6 +1,7 @@
+import { useUIStore } from "../../stores/uiStore";
 import { readSessions } from "../../query/localChatSessionQueries";
 import { StrictMode } from "react";
-import { EMPTY_WORKSPACE } from "../../stores/chatWorkspace";
+import { EMPTY_WORKSPACE } from "../../chat/chatWorkspace";
 import { describe, it, expect, afterEach, beforeEach, vi } from "vitest";
 import { clickPaneControl } from "../../test/paneControls";
 import { endPanelMotion } from "../../test/panelMotion";
@@ -33,16 +34,13 @@ const { savedProjects } = vi.hoisted(() => {
   ];
   return { savedProjects };
 });
-
 import { ChatWindowManager } from "./ChatWindowManager";
 import { useChatStore } from "../../stores/chatStore";
 import { useProjectScopeStore } from "../../stores/projectSelection";
 import {
   applyBackgroundUpdate,
   EMPTY_BACKGROUND_WORK,
-} from "../../stores/backgroundWork";
-import { usePanelFocusStore } from "../../stores/panelFocusStore";
-import { usePanelLayoutStore } from "../../stores/panelLayoutStore";
+} from "../../chat/backgroundWork";
 import type { ChatSession } from "../../stores/chatStore";
 import {
   clearPersistedLocalChatSessions,
@@ -53,8 +51,7 @@ import { HISTORY_WIDTH_STORAGE_KEY } from "../../hooks/useChatHistoryPanelLayout
 import { commands, events, type LocalChatProjectHistory } from "../../bindings";
 import { queryClient } from "../../query";
 import { useNotificationStore } from "../../stores/notificationStore";
-import { useShellStore } from "../../stores/shellStore";
-import { selectProjectScope } from "../../stores/projectScopedStores";
+import { selectProjectScope } from "../../stores/projectLifecycle";
 
 const DEFAULT_TURN_SETTINGS = {
   speed_tier: null,
@@ -330,9 +327,9 @@ describe("ChatWindowManager", () => {
       paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
       panelOpen: false,
     });
-    usePanelFocusStore.getState().reset();
-    usePanelLayoutStore.getState().reset();
-    useShellStore.setState({ chatPanelPresentation: "compact" });
+    useUIStore.getState().resetPanelFocus();
+    useUIStore.getState().resetPanelLayout();
+    useUIStore.getState().setChatPanelPresentation("compact");
   });
 
   it("does not render when panel is closed", () => {
@@ -641,7 +638,7 @@ describe("ChatWindowManager", () => {
     // The session label is the header title; tabs were removed.
     expect(screen.getByText("New Chat")).toBeInTheDocument();
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
-    expect(usePanelLayoutStore.getState().chat).toEqual({
+    expect(useUIStore.getState().chrome.chat).toEqual({
       isPresent: true,
       renderedWidth: 384,
       isMaximized: false,
@@ -669,7 +666,7 @@ describe("ChatWindowManager", () => {
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
     expect(panel).toHaveAttribute("data-maximized", "true");
     expectChatWidth(1146);
-    expect(usePanelLayoutStore.getState().chat).toEqual({
+    expect(useUIStore.getState().chrome.chat).toEqual({
       isPresent: true,
       renderedWidth: 1146,
       isMaximized: true,
@@ -692,7 +689,7 @@ describe("ChatWindowManager", () => {
 
     // openRunInChat: expand, then open the panel, before the panel mounts.
     act(() => {
-      useShellStore.getState().setChatPanelPresentation("expanded");
+      useUIStore.getState().setChatPanelPresentation("expanded");
       useChatStore.setState({ panelOpen: true });
     });
 
@@ -700,7 +697,7 @@ describe("ChatWindowManager", () => {
       "data-maximized",
       "true"
     );
-    expect(useShellStore.getState().chatPanelPresentation).toBe("expanded");
+    expect(useUIStore.getState().chrome.chatPanelPresentation).toBe("expanded");
   });
 
   it("toggles the wide project chat view from the header control", async () => {
@@ -1232,7 +1229,7 @@ describe("ChatWindowManager", () => {
     const restingLeft = panel.style.left;
 
     act(() => {
-      usePanelLayoutStore.getState().setPanelReach("task-detail", 466);
+      useUIStore.getState().setPanelReach("task-detail", 466);
     });
 
     expect(panel.style.left).toBe(restingLeft);
@@ -1240,7 +1237,7 @@ describe("ChatWindowManager", () => {
     expectChatWidth(680);
 
     act(() => {
-      usePanelLayoutStore.getState().clearPanelReach("task-detail");
+      useUIStore.getState().clearPanelReach("task-detail");
     });
 
     expect(panel.style.left).toBe(restingLeft);
@@ -3062,20 +3059,20 @@ describe("ChatWindowManager", () => {
 
     // The column holds the chat expanded (69c30538): ⌘\\ collapsing the chat
     // closes it, since a compact chat never shows the column.
-    expect(useShellStore.getState().chatPanelPresentation).toBe("expanded");
+    expect(useUIStore.getState().chrome.chatPanelPresentation).toBe("expanded");
     fireEvent.keyDown(window, { key: "\\", metaKey: true });
-    expect(useShellStore.getState().chatPanelPresentation).toBe("compact");
+    expect(useUIStore.getState().chrome.chatPanelPresentation).toBe("compact");
     endPanelMotion();
     expect(sideColumn()).toBeNull();
 
     // Reopens on its last section, expanding the chat again.
     key({ key: "B", code: "KeyB" });
     expect(selectedTab()).toHaveTextContent("Discussions");
-    expect(useShellStore.getState().chatPanelPresentation).toBe("expanded");
+    expect(useUIStore.getState().chrome.chatPanelPresentation).toBe("expanded");
     key({ key: "B", code: "KeyB" });
     endPanelMotion();
     expect(sideColumn()).toBeNull();
-    expect(useShellStore.getState().chatPanelPresentation).toBe("compact");
+    expect(useUIStore.getState().chrome.chatPanelPresentation).toBe("compact");
   });
 
   it("does not prevent app shortcuts when chat pane shortcuts cannot run", () => {
@@ -4044,7 +4041,7 @@ describe("ChatWindowManager", () => {
 
     render(<ChatWindowManager />);
     // Registered itself and became the focused panel.
-    expect(usePanelFocusStore.getState().stack).toContain("chat");
+    expect(useUIStore.getState().chrome.stack).toContain("chat");
 
     await user.keyboard("{Escape}");
     expect(useChatStore.getState().panelOpen).toBe(false);
@@ -4074,7 +4071,7 @@ describe("ChatWindowManager", () => {
     expect(
       screen.queryByRole("complementary", { name: "Side column" })
     ).toBeNull();
-    expect(useShellStore.getState().chatPanelPresentation).toBe("compact");
+    expect(useUIStore.getState().chrome.chatPanelPresentation).toBe("compact");
     expect(useChatStore.getState().panelOpen).toBe(true);
 
     await user.keyboard("{Escape}");
@@ -4127,7 +4124,7 @@ describe("ChatWindowManager", () => {
     // The exit animation finishing on the panel root unmounts it.
     fireEvent.animationEnd(panel);
     expect(screen.queryByTestId("chat-window-manager")).not.toBeInTheDocument();
-    expect(usePanelLayoutStore.getState().chat.isPresent).toBe(false);
+    expect(useUIStore.getState().chrome.chat.isPresent).toBe(false);
   });
 
   it("keeps wide geometry published until the exit animation completes", () => {
@@ -4147,7 +4144,7 @@ describe("ChatWindowManager", () => {
 
     expect(panel).toHaveAttribute("data-maximized", "true");
     expectChatWidth(1146);
-    expect(usePanelLayoutStore.getState().chat).toEqual({
+    expect(useUIStore.getState().chrome.chat).toEqual({
       isPresent: true,
       renderedWidth: 1146,
       isMaximized: true,
@@ -4155,7 +4152,7 @@ describe("ChatWindowManager", () => {
 
     fireEvent.animationEnd(panel);
 
-    expect(usePanelLayoutStore.getState().chat).toEqual({
+    expect(useUIStore.getState().chrome.chat).toEqual({
       isPresent: false,
       renderedWidth: 0,
       isMaximized: false,
@@ -4173,14 +4170,14 @@ describe("ChatWindowManager", () => {
 
     render(<ChatWindowManager />);
     const panel = screen.getByTestId("chat-window-manager");
-    expect(usePanelLayoutStore.getState().panelReach).toEqual({ chat: 390 });
+    expect(useUIStore.getState().chrome.panelReach).toEqual({ chat: 390 });
 
     act(() => {
       useChatStore.setState({ panelOpen: false });
     });
 
     expect(panel).toHaveClass("is-closing");
-    expect(usePanelLayoutStore.getState().panelReach).toEqual({ chat: 0 });
+    expect(useUIStore.getState().chrome.panelReach).toEqual({ chat: 0 });
   });
 
   it("drags the sidebar beyond 400px and restores its width and chats with Cmd+B", async () => {

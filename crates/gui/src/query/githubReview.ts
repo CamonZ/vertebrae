@@ -1,8 +1,8 @@
 import { queryOptions, useQuery } from "@tanstack/react-query";
 import { useEffect } from "react";
 import { commands, type GithubThreadWrite } from "../bindings";
-import { isSameLinkedPr, type LinkedPr } from "../stores/prLinks";
-import { noticeNewThreads } from "../stores/reviewThreadNotices";
+import { isSameLinkedPr, type LinkedPr } from "./prLinks";
+import { noticeNewThreads } from "../chat/reviewThreadNotices";
 import { github, githubFailureOf, settleGithubCommand } from "./githubCommand";
 import { branchLink } from "./githubPrQueries";
 import { queryClient } from "./queryClient";

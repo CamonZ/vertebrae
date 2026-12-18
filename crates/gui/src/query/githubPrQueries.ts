@@ -18,7 +18,7 @@ import {
   linkedPrFrom,
   prHead,
   type BranchLink,
-} from "../stores/prLinks";
+} from "./prLinks";
 import { github, GithubCommandError, githubFailureOf } from "./githubCommand";
 import {
   IDLE_PR_ENTRY,
@@ -88,7 +88,8 @@ async function remoteRead(request: GithubPrPollRequest) {
 }
 
 function selectPull(remote: GithubRemotePoll, request: GithubPrPollRequest) {
-  const pull = remote.pullRequests.find((p) => request.numbers.includes(p.number))?.result;
+  const numbers = new Set(request.numbers);
+  const pull = remote.pullRequests.find((p) => numbers.has(p.number))?.result;
   if (pull?.status === "failed" && pull.failure.kind !== "not_found")
     throw new GithubCommandError(pull.failure);
   if (!pull && remote.openPrs.status === "failed") throw new GithubCommandError(remote.openPrs.failure);

@@ -1,3 +1,4 @@
+import { useUIStore } from "../../stores/uiStore";
 import { useMemo } from "react";
 import { useQueries } from "@tanstack/react-query";
 import { useShallow } from "zustand/react/shallow";
@@ -5,15 +6,12 @@ import type { Task, TaskRun } from "../../bindings";
 import { taskDetailQueryOptions } from "../../hooks/useTask";
 import { queryClient, taskRunsQueryOptions } from "../../query";
 import { useChatStore, type ChatSession } from "../../stores/chatStore";
-import {
-  chatAttentionRecord,
-  useChatAttentionStore,
-} from "../../stores/chatAttentionStore";
+import { chatAttentionRecord } from "../../stores/uiStore";
 import {
   isRunPane,
   type ChatPane,
   type RunChatPane,
-} from "../../stores/chatWorkspace";
+} from "../../chat/chatWorkspace";
 import { useSelectedProjectScope } from "../../stores/projectSelection";
 import {
   chatAttentionJumpOrder,
@@ -62,10 +60,10 @@ function localStatus(
  * all states unchanged does not re-render the strip (TSSTORE-002).
  */
 function useLocalChatStatuses(order: readonly ChatPane[]) {
-  const attention = useChatAttentionStore(
+  const attention = useUIStore(
     useShallow((state) => ({
-      decisions: state.decisions,
-      viewed: state.viewed,
+      decisions: state.connection.decisions,
+      viewed: state.connection.viewed,
     }))
   );
   const select = useMemo(() => {

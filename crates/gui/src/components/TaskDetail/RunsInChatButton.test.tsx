@@ -1,8 +1,8 @@
+import { useUIStore } from "../../stores/uiStore";
 import { describe, it, expect, vi, beforeEach } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import { RunsInChatButton } from "./RunsInChatButton";
 import type { ExecutionRollups } from "../../utils";
-import { useEntityPanelStore } from "../../stores/entityPanelStore";
 
 const mocks = vi.hoisted(() => ({
   resolveTaskRunTarget: vi.fn(),
@@ -35,7 +35,7 @@ describe("RunsInChatButton", () => {
   beforeEach(() => {
     mocks.resolveTaskRunTarget.mockReset();
     mocks.openRunInChat.mockReset();
-    useEntityPanelStore.getState().reset();
+    useUIStore.getState().resetEntityPanel();
     rollups = { ...emptyRollups, totalRuns: 10, totalAttempts: 104 };
   });
 
@@ -65,7 +65,7 @@ describe("RunsInChatButton", () => {
       taskId: "task-42",
       runId: "run-7",
     });
-    useEntityPanelStore.getState().openTask("task-42");
+    useUIStore.getState().openTask("task-42");
     render(<RunsInChatButton taskId="task-42" />);
 
     fireEvent.click(screen.getByTestId("task-detail-runs-in-chat"));
@@ -77,7 +77,7 @@ describe("RunsInChatButton", () => {
       })
     );
     expect(mocks.resolveTaskRunTarget).toHaveBeenCalledWith("task-42", []);
-    expect(useEntityPanelStore.getState().selection).toBeNull();
+    expect(useUIStore.getState().project.selection).toBeNull();
   });
 
   it("reports when there is no run to open", async () => {

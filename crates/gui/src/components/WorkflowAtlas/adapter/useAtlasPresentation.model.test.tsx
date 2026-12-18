@@ -1,8 +1,8 @@
+import { useUIStore } from "../../../stores/uiStore";
 import { act, cleanup, renderHook } from "@testing-library/react";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { afterEach, expect, it } from "vitest";
-import { useEntityPanelStore } from "../../../stores/entityPanelStore";
 import { compileFlowOrThrow } from "../../MachineDiagram/flow/compile";
 import { buildMachineFlow, machineId } from "./buildMachineFlow";
 import { fixture } from "./machineFlow.fixture";
@@ -10,7 +10,7 @@ import { useAtlasPresentation } from "./useAtlasPresentation";
 
 afterEach(() => {
   cleanup();
-  useEntityPanelStore.getState().reset();
+  useUIStore.getState().resetEntityPanel();
 });
 
 it("model oracle: pointer/focus/selection/edge precedence and reset across generated event sequences", () => {
@@ -20,7 +20,7 @@ it("model oracle: pointer/focus/selection/edge precedence and reset across gener
   const ids = [...model.selections.keys()];
   return hegel.test(
     (tc) => {
-      useEntityPanelStore.getState().reset();
+      useUIStore.getState().resetEntityPanel();
       const hook = renderHook(() => useAtlasPresentation(model, diagram));
       let hover: string | null = null;
       let focus: string | null = null;
@@ -63,7 +63,7 @@ it("model oracle: pointer/focus/selection/edge precedence and reset across gener
               case 5:
                 selected = null;
                 edge = null;
-                useEntityPanelStore.getState().close();
+                useUIStore.getState().close();
                 break;
               case 6:
                 edge =
@@ -75,11 +75,11 @@ it("model oracle: pointer/focus/selection/edge precedence and reset across gener
                       })
                     )
                   ].id;
-                useEntityPanelStore.getState().setHoveredEdge(edge);
+                useUIStore.getState().setHoveredEdge(edge);
                 break;
               case 7:
                 edge = null;
-                useEntityPanelStore.getState().setHoveredEdge(null);
+                useUIStore.getState().setHoveredEdge(null);
                 break;
             }
           });
@@ -138,13 +138,13 @@ it("removed hover/focus IDs stay retired on reintroduction; out-of-scope global 
   act(() => {
     hook.result.current.interaction.onHoverPart!(id);
     hook.result.current.interaction.onFocusPart!(id);
-    useEntityPanelStore.getState().openStep("elsewhere", "other");
+    useUIStore.getState().openStep("elsewhere", "other");
   });
   hook.rerender({ current: empty });
   hook.rerender({ current: model });
   expect([...hook.result.current.presentation.rails!]).toEqual([]);
   expect([...hook.result.current.presentation.selected!]).toEqual([]);
-  expect(useEntityPanelStore.getState().selection).toEqual({
+  expect(useUIStore.getState().project.selection).toEqual({
     type: "step",
     stepId: "elsewhere",
     workflowId: "other",

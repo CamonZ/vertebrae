@@ -15,8 +15,8 @@ vi.mock("../bindings", () => ({
 import { useSubtreeExecutions } from "./useSubtreeExecutions";
 import { createMockTask } from "../test/test-utils";
 import type { StepExecution, Task } from "../bindings";
-import { useSessionLogStore } from "../stores/sessionLogStore";
-import { resetProjectScopedStores } from "../stores/projectScopedStores";
+import { sessionLogs } from "../query/sessionLogs";
+import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import {
   queryClient,
@@ -205,7 +205,7 @@ describe("useSubtreeExecutions", () => {
     const settledRenderCount = renderCount;
 
     act(() => {
-      useSessionLogStore.getState().appendLog("unrelated-execution", {
+      sessionLogs.appendLog("unrelated-execution", {
         id: "unrelated-log",
         step_execution_id: "unrelated-execution",
         content: "{}",
@@ -216,7 +216,7 @@ describe("useSubtreeExecutions", () => {
     expect(renderCount).toBe(settledRenderCount);
 
     act(() => {
-      useSessionLogStore.getState().appendLog("epic-e1", {
+      sessionLogs.appendLog("epic-e1", {
         id: "selected-log",
         step_execution_id: "epic-e1",
         content: "{}",
