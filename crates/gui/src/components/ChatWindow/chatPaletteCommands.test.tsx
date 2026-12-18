@@ -225,3 +225,16 @@ describe("palette keys match the ⌘⇧/ sheet", () => {
     }
   });
 });
+
+it("offers the same move action only for eligible chat panes", () => {
+  const moveChat: PaletteItem = { id: "chat-move", scope: "chat", label: "Move to project", run: vi.fn() };
+  const action = chatPaneItems(pane({ moveChat })).find(
+    (item) => item.label === "Move to project"
+  );
+  expect(action?.access).toBeUndefined();
+  void action?.run();
+  expect(moveChat.run).toHaveBeenCalledOnce();
+  expect(chatPaneItems(pane()).map((item) => item.label)).not.toContain(
+    "Move to project"
+  );
+});

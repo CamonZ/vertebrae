@@ -4,11 +4,13 @@ type PaletteSearchProps = Omit<
   ComponentPropsWithRef<"input">,
   "className" | "onChange"
 > & {
+  command?: string | undefined;
   value: string;
   onQueryChange: (query: string) => void;
 };
 
 export function PaletteSearch({
+  command,
   value,
   onQueryChange,
   ...inputProps
@@ -26,6 +28,7 @@ export function PaletteSearch({
         <circle cx="11" cy="11" r="6.5" />
         <path d="m16 16 4 4" />
       </svg>
+      {command && <span className="cmdk-command">{command}</span>}
       <input
         {...inputProps}
         className="cmdk-input"

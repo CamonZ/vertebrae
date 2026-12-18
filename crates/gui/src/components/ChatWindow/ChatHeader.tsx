@@ -42,6 +42,7 @@ interface ChatHeaderProps {
   /** The chat has background work to list. */
   backgroundAvailable?: boolean;
   backgroundRunning?: number;
+  onMoveChat?: () => void;
   onClearMessages: () => void;
   onStopGeneration: () => void;
   onTitleSave?: (title: string) => void | Promise<void>;
@@ -226,6 +227,7 @@ export function ChatHeader({
   changesAvailable = false,
   backgroundAvailable = false,
   backgroundRunning = 0,
+  onMoveChat,
   onClearMessages,
   onStopGeneration,
   onTitleSave,
@@ -517,6 +519,21 @@ export function ChatHeader({
       ),
     },
     {
+      key: "move",
+      title: "Move to project…",
+      ariaLabel: "Move to project…",
+      onClick: () => onMoveChat?.(),
+      show: !!onMoveChat,
+      disabled: isClosing,
+      menu: true,
+      icon: (
+        <SvgIcon size="h-3.5 w-3.5">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+            d="M3 19V5h6l2 2h10v12H3m5-6h8m-3-3 3 3-3 3" />
+        </SvgIcon>
+      ),
+    },
+    {
       key: "clear",
       title: "Clear messages",
       ariaLabel: "Clear messages",
@@ -636,15 +653,30 @@ export function ChatHeader({
               )}
             </>
           )}
-          <span
-            className="hc-project-badge"
-            data-testid="local-chat-project-context"
-            role="note"
-            aria-label={`Project: ${projectLabel}`}
-            title={`Project: ${projectLabel}`}
-          >
-            {projectLabel}
-          </span>
+          {onMoveChat ? (
+            // The project is shown where it can be changed (UX-10).
+            <button
+              type="button"
+              className="hc-project-badge hc-project-badge-action"
+              data-testid="local-chat-project-context"
+              aria-label={`Project: ${projectLabel}. Move to another project`}
+              title={`Project: ${projectLabel} · Move to another project`}
+              disabled={isClosing}
+              onClick={onMoveChat}
+            >
+              {projectLabel}
+            </button>
+          ) : (
+            <span
+              className="hc-project-badge"
+              data-testid="local-chat-project-context"
+              role="note"
+              aria-label={`Project: ${projectLabel}`}
+              title={`Project: ${projectLabel}`}
+            >
+              {projectLabel}
+            </span>
+          )}
           {entity && (
             <IdChip
               id={entity.id}

@@ -203,3 +203,25 @@ it("remembers and clears the preferred model", () => {
   clearLastUsedLocalChatModelId();
   expect(loadLastUsedLocalChatModelId()).toBeNull();
 });
+
+it.each(["recovery", "event"])("retries an offline edit in the corrected project after %s", async (source) => {
+  const save = vi.spyOn(commands, "saveLocalChatSessionIndex");
+  save.mockRejectedValueOnce(new Error("offline"));
+  const edited = chat("moved", { label: "offline edit" });
+  expect(await persistLocalChatSession(edited)).toBe(false);
+
+  const corrected = row(edited.id, { projectPath: "/b" });
+  if (source === "event") {
+    applyCatalogEntries([{ id: edited.id, session: corrected }]);
+  } else {
+    vi.spyOn(commands, "recoverLocalChatSessionIndex").mockResolvedValue(ok([corrected]));
+    await refreshLocalChatSessionIndex(() => true);
+  }
+
+  await retryCatalogSave();
+  expect(latestPersisted("/a")).toBeUndefined();
+  expect(latestPersisted("/b")).toMatchObject({ label: edited.label, id: edited.id });
+  expect(save.mock.calls.at(-1)?.[0].sessions).toEqual([
+    { ...save.mock.calls.at(0)?.[0].sessions.at(0), projectPath: "/b" },
+  ]);
+});

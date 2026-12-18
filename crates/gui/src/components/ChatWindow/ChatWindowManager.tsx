@@ -1,3 +1,4 @@
+import { useShallow } from "zustand/react/shallow";
 import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
 import { moveChatArea } from "./chatAreas";
 import { getProjectScopeGeneration } from "../../stores/projectSelection";
@@ -9,7 +10,11 @@ import {
   useRef,
   useState,
 } from "react";
-import { isRunPane, useChatStore } from "../../stores/chatStore";
+import {
+  isRunPane,
+  useChatStore,
+  type ChatSession,
+} from "../../stores/chatStore";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
 import {
   PANEL_SLIDE_MS,
@@ -193,6 +198,15 @@ export function ChatWindowManager({
     projectGroupingWarning,
     projectLabelsByPath,
   } = useLocalChatHistory(isMaximized);
+  const sessionPaths = useChatStore(
+    useShallow((state) =>
+      sessionList.map((id) => {
+        // A listed pane can outlive its session record while it closes.
+        const sessions: Partial<Record<string, ChatSession>> = state.sessions;
+        return sessions[id]?.projectPath;
+      })
+    )
+  );
   const projectLabelBySessionId = useMemo(() => {
     const labels = new Map<string, string>();
     for (const group of allLocalSessionGroups) {
@@ -200,14 +214,13 @@ export function ChatWindowManager({
         labels.set(session.id, group.label);
       }
     }
-    for (const session of Object.values(useChatStore.getState().sessions)) {
-      if (labels.has(session.id)) continue;
-      const path = normalizeProjectPath(session.projectPath);
+    sessionList.forEach((id, index) => {
+      const path = normalizeProjectPath(sessionPaths[index]);
       const label = path ? projectLabelsByPath.get(path) : undefined;
-      if (label) labels.set(session.id, label);
-    }
+      if (label) labels.set(id, label);
+    });
     return labels;
-  }, [allLocalSessionGroups, sessionList, projectLabelsByPath]);
+  }, [allLocalSessionGroups, sessionList, sessionPaths, projectLabelsByPath]);
 
   const [revealSession, setRevealSession] = useState<{
     sessionId: string;

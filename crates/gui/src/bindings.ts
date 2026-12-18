@@ -1250,6 +1250,14 @@ async deliverLocalChatCatalogOutbox() : Promise<Result<null, CommandError>> {
     else return { status: "error", error: e  as any };
 }
 },
+async moveLocalChat(chatId: string, sourcePath: string, destinationId: string, mutationId: string) : Promise<Result<LocalChatSessionIndexEntry[], CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("move_local_chat", { chatId, sourcePath, destinationId, mutationId }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Write the reconciliation diagnostic `chat-catalog-<scope>.expected.json` on
  * demand for external verification (for example `scripts/verify_chat_catalog.py`).

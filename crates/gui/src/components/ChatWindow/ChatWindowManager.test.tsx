@@ -1536,7 +1536,7 @@ describe("ChatWindowManager", () => {
 
     render(<ChatWindowManager />);
 
-    const badge = await screen.findByRole("note", { name: "Project: alpha" });
+    const badge = await screen.findByRole("button", { name: /^Project: alpha/ });
     expect(useChatStore.getState().sessions).toMatchObject({
       [chat]: { messages: [] },
     });
@@ -1552,7 +1552,7 @@ describe("ChatWindowManager", () => {
       await waitFor(() => {
         expect(projectLookup.mock.calls.length).toBeGreaterThan(lookups);
       });
-      expect(screen.getByRole("note", { name: "Project: alpha" })).toBe(badge);
+      expect(screen.getByRole("button", { name: /^Project: alpha/ })).toBe(badge);
     }
   });
 

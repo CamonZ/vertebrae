@@ -1,4 +1,4 @@
-import { newestSession } from "../utils/localChatCatalog";
+import { newestSession, projectPathMatches } from "../utils/localChatCatalog";
 import {
   discussedChatIds,
   latestPersisted,
@@ -206,7 +206,10 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
 
     openGateSession: (gate, projectPath) => {
       const match = (session: ChatSession) => !!session.gate && isSameGate(session.gate, gate);
-      const runtime = Object.values(get().sessions).find(match);
+      const runtime = Object.values(get().sessions).find(
+        (session) => match(session) && projectPathMatches(session.projectPath, projectPath)
+      );
+
       if (runtime) {
         const previous = runtime.gate;
         dispatch(runtime.id, { domain: "gate", kind: "attach", gate, refresh: true });
@@ -217,7 +220,7 @@ export function openChat({ get, set, lookup, dispatch, hydrateProviderMessagesIn
         return { sessionId: runtime.id, created: false, gateChanged };
       }
 
-      const saved = latestPersisted(undefined, match);
+      const saved = latestPersisted(projectPath, match);
       const source = saved ? hydrateLocalSession(saved) : createLocalSession(gateChatLabel(gate.step_name), projectPath);
       const session = { ...source, gate, projectPath: source.projectPath ?? projectPath ?? null };
       void persistLocalChatSession(session);

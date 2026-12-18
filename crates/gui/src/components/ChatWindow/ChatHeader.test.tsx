@@ -469,3 +469,27 @@ describe("ChatHeader", () => {
     ).not.toBeNull();
   });
 });
+
+it("offers the project move from the pane menu when a root chat can move", () => {
+  const onMoveChat = vi.fn();
+  renderHeader({ onMoveChat });
+  openPaneMenu();
+  fireEvent.click(menuItem("Move to project…"));
+  expect(onMoveChat).toHaveBeenCalledOnce();
+});
+
+it("opens the project move from the project chip, where the project is shown", () => {
+  const onMoveChat = vi.fn();
+  renderHeader({ onMoveChat, projectLabel: "harbor" });
+  fireEvent.click(
+    screen.getByRole("button", {
+      name: "Project: harbor. Move to another project",
+    })
+  );
+  expect(onMoveChat).toHaveBeenCalledOnce();
+});
+
+it("keeps the project chip read-only when the chat cannot move", () => {
+  renderHeader({ projectLabel: "harbor" });
+  expect(screen.getByTestId("local-chat-project-context").tagName).toBe("SPAN");
+});

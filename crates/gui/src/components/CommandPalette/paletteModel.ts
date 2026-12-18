@@ -28,6 +28,16 @@ export const CONTEXT_SCOPE_LABEL: Record<ContextScopeId, string> = {
 type PaletteAccess = { key: string } | "palette-only";
 
 export interface PaletteItem {
+  /**
+   * The command takes one choice before it runs. Choosing the row opens the
+   * choices in place; `placeholder`, `heading`, and `verb` describe them.
+   */
+  argument?: {
+    placeholder: string;
+    heading: string;
+    verb: string;
+    load: () => Promise<PaletteItem[]>;
+  };
   id: string;
   scope: Exclude<PaletteScope, "all">;
   label: string;

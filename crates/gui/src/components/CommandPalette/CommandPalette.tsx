@@ -1,3 +1,4 @@
+import { useCommandOptions } from "./useCommandOptions";
 import {useSessionSummaries} from "../../query/localChatSessionQueries";
 import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
 import { getProjectScopeGeneration } from "../../stores/projectSelection";
@@ -218,7 +219,7 @@ function PaletteDialog({
 }) {
   const scopes = useMemo(() => scopeTabs(contexts), [contexts]);
   const navigate = useNavigate();
-  const [query, setQuery] = useState("");
+  const [query, setQuery] = useState(contexts[0]?.initialQuery ?? "");
   const [scope, setScope] = useState<PaletteScope>(initialScope);
   const [activeIndex, setActiveIndex] = useState(0);
   const inputRef = useRef<HTMLInputElement>(null);
@@ -444,7 +445,8 @@ function PaletteDialog({
     workflows,
   ]);
 
-  const groups = useMemo(() => {
+  const options = useCommandOptions(contexts, scope, query, close);
+  const normalGroups = useMemo(() => {
     const order = [...contexts.map((context) => context.id), ...GROUP_ORDER];
     const customPercent = Number(
       /^(?:(?:reading )?text size|font size)\s+(\d{2,3})%?$/i.exec(
@@ -478,11 +480,14 @@ function PaletteDialog({
       .filter((group) => group.items.length > 0);
   }, [contexts, items, query, scope, setTextSize]);
 
-  const flat = useMemo(() => groups.flatMap((group) => group.items), [groups]);
+  const groups = options.command
+    ? [{ id: options.command.scope, items: options.matches }]
+    : normalGroups;
+  const flat = groups.flatMap((group) => group.items);
 
   useEffect(() => {
-    setActiveIndex(0);
-  }, [query, scope]);
+    setActiveIndex(options.command && !options.value.trim() ? -1 : 0);
+  }, [query, scope, options.command, options.value]);
 
   useEffect(() => {
     listRef.current
@@ -492,20 +497,46 @@ function PaletteDialog({
 
   // Focus goes back where ⌘K was pressed first, so an entry acts on the
   // row or field the user was on, as its key would.
-  const runItem = useCallback(
-    (item: PaletteItem | undefined) => {
-      if (!item) return;
+  const runItem = (item: PaletteItem | undefined) => {
+    if (!item || options.busy) return;
+    if (item.argument) {
+      setQuery(item.label + " ");
+      inputRef.current?.focus();
+    } else if (options.command) {
+      void options.execute(item);
+    } else {
       close();
       void item.run();
-    },
-    [close]
-  );
+    }
+  };
+
+  // While a command takes its argument, Backspace on an empty argument
+  // returns to the command list and Tab completes the active choice; with the
+  // scope tabs hidden, Tab never switches scope.
+  const onCommandKey = (event: React.KeyboardEvent): boolean => {
+    const command = options.command;
+    if (!command) return false;
+    if (event.key === "Backspace" && !options.value) {
+      setQuery(command.label);
+    } else if (event.key === "Tab") {
+      // `at` would wrap -1 (nothing chosen yet) to the last choice.
+      const selected = activeIndex >= 0 ? flat.at(activeIndex) : undefined;
+      if (selected && !event.shiftKey) {
+        setQuery(command.label + " " + selected.label);
+      }
+    } else {
+      return false;
+    }
+    event.preventDefault();
+    return true;
+  };
 
   const onKeyDown = (event: React.KeyboardEvent) => {
     if (scope === "chats" && chatsTree.onKeyDown(event)) {
       event.preventDefault();
       return;
     }
+    if (onCommandKey(event)) return;
     if (event.key === "Escape") {
       event.preventDefault();
       close();
@@ -514,7 +545,7 @@ function PaletteDialog({
       setActiveIndex((index) => wrapIndex(index, 1, flat.length));
     } else if (event.key === "ArrowUp") {
       event.preventDefault();
-      setActiveIndex((index) => wrapIndex(index, -1, flat.length));
+      setActiveIndex((index) => wrapIndex(Math.max(index, 0), -1, flat.length));
     } else if (event.key === "Enter") {
       event.preventDefault();
       runItem(flat[activeIndex]);
@@ -557,16 +588,30 @@ function PaletteDialog({
       >
         <PaletteSearch
           ref={inputRef}
-          placeholder={placeholder}
-          value={query}
-          onQueryChange={setQuery}
+          command={options.command?.label}
+          placeholder={options.command?.argument?.placeholder ?? placeholder}
+          value={options.value}
+          onQueryChange={(value) => {
+            setQuery(
+              options.command ? options.command.label + " " + value : value
+            );
+          }}
           aria-haspopup={inTree ? "tree" : "listbox"}
           aria-controls={inTree ? CHATS_TREE_ID : "command-palette-list"}
           aria-activedescendant={activeId}
-          aria-label="Search commands"
+          aria-label={
+            options.command?.argument?.placeholder ?? "Search commands"
+          }
           data-testid="command-palette-input"
         />
-        <div className="cmdk-scopes" role="tablist" aria-label="Palette scope">
+        {/* A command taking its argument owns the list; scopes would only
+            switch away from it, and Tab completes instead. */}
+        <div
+          className="cmdk-scopes"
+          role="tablist"
+          aria-label="Palette scope"
+          hidden={!!options.command}
+        >
           {scopes.map((entry) => (
             <button
               key={entry.id}
@@ -594,7 +639,12 @@ function PaletteDialog({
             role="listbox"
             aria-label="Results"
           >
-            {flat.length === 0 ? (
+            {options.busy || options.message ? (
+              <div className="cmdk-empty" role="status">
+                {options.busy ? "Working…" : options.message}
+              </div>
+            ) : null}
+            {flat.length === 0 && !options.message ? (
               <div className="cmdk-empty" role="status">
                 No matches
               </div>
@@ -603,10 +653,14 @@ function PaletteDialog({
                 <div
                   key={group.id}
                   role="group"
-                  aria-label={SCOPE_HEADINGS[group.id]}
+                  aria-label={
+                    options.command?.argument?.heading ??
+                    SCOPE_HEADINGS[group.id]
+                  }
                 >
                   <div className="cmdk-heading" aria-hidden="true">
-                    {SCOPE_HEADINGS[group.id]}
+                    {options.command?.argument?.heading ??
+                      SCOPE_HEADINGS[group.id]}
                   </div>
                   {group.items.map((item) => {
                     index += 1;
@@ -622,7 +676,10 @@ function PaletteDialog({
                         onMouseMove={() => setActiveIndex(itemIndex)}
                         onClick={() => runItem(item)}
                       >
-                        <span className="cmdk-label">{item.label}</span>
+                        <span className="cmdk-label">
+                          {item.label}
+                          {item.argument && "…"}
+                        </span>
                         {item.hint && (
                           <span className="cmdk-hint">{item.hint}</span>
                         )}
@@ -649,12 +706,18 @@ function PaletteDialog({
               <kbd className="cmdk-kbd">→</kbd> collapse · expand
             </span>
           )}
-          <span>
-            <kbd className="cmdk-kbd">↵</kbd> open
-          </span>
-          <span>
-            <kbd className="cmdk-kbd">tab</kbd> scope
-          </span>
+          {(!options.command || flat[activeIndex]) && (
+            <>
+              <span>
+                <kbd className="cmdk-kbd">↵</kbd>{" "}
+                {options.command?.argument?.verb ?? "open"}
+              </span>
+              <span>
+                <kbd className="cmdk-kbd">tab</kbd>{" "}
+                {options.command ? "complete" : "scope"}
+              </span>
+            </>
+          )}
           <span>
             <kbd className="cmdk-kbd">esc</kbd> close
           </span>

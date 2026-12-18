@@ -176,6 +176,7 @@ export function useChatSession(sessionId: string) {
     setInputValue,
     handleSend,
     handleStartSession,
+    closeLocalChatSession,
     handleClearMessages,
     handleStopGeneration,
     handleTitleSave,

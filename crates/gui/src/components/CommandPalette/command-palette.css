@@ -43,6 +43,11 @@
   font-size: var(--text-content);
   outline: none;
 }
+.cmdk-command {
+  margin-left: var(--s-2);
+  color: var(--fg);
+  font-weight: 500;
+}
 .cmdk-input::placeholder {
   color: var(--fg-mute);
 }
@@ -51,6 +56,13 @@
   gap: var(--s-1);
   padding: 0 var(--s-3) var(--s-2);
   border-bottom: 1px solid color-mix(in oklch, var(--fg) 8%, transparent);
+}
+.cmdk-scopes[hidden] {
+  display: none;
+}
+/* Without the scope row, the list keeps the same divider under the search. */
+.cmdk-scopes[hidden] + .cmdk-list {
+  border-top: 1px solid color-mix(in oklch, var(--fg) 8%, transparent);
 }
 .cmdk-scope {
   padding: 3px var(--s-2);

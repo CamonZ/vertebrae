@@ -284,9 +284,77 @@ pub(super) async fn deliver(
     result
 }
 
+/// The guarded write mutation for one entity kind. Chat acks also return the
+/// owning project, so a chat Sacrum holds under another project is detected.
+fn delivery_query(kind: super::EntityKind) -> String {
+    format!(
+        "mutation {operation}($p:Uuid4!,$m:Uuid4!,$c:{scalar}!,$r:Int!,$n:Uuid4!,$v:Json!){{{mutation}(projectId:$p,installationId:$m,{field}:$c,expectedRevision:$r,mutationId:$n,payload:$v){{status entry{{id:{field} {owner}revision payload}}}}}}",
+        owner = if matches!(kind, super::EntityKind::Chat) { "projectId " } else { "" },
+        operation = kind.mutation_operation(),
+        scalar = kind.scalar(),
+        mutation = kind.mutation(),
+        field = kind.field(),
+    )
+}
+
+/// Turns an acknowledgement into an outcome for this project. `None` means
+/// Sacrum holds the chat under another project: the entry is observed there
+/// and delivery to this project stops.
+fn ack_outcome(
+    store: &mut DurableCatalog,
+    project: &str,
+    id: &EntityKey,
+    expected_revision: u64,
+    ack: Ack,
+) -> Result<Option<Outcome>, CommandError> {
+    let owner = ack.entry.as_ref().and_then(|row| row.project.clone());
+    let entry = ack
+        .entry
+        .map(|entry| entry.into_entry(id.kind()))
+        .transpose()?;
+    if entry
+        .as_ref()
+        .is_some_and(|entry| entry.id != *id || entry.revision < expected_revision)
+    {
+        return Err(error());
+    }
+    if let Some(owner) = owner.filter(|owner| owner != project) {
+        let _ = store.observe(&owner, entry);
+        return Ok(None);
+    }
+    Ok(Some(match ack.status {
+        AckStatus::Accepted => Outcome::Accepted(entry.ok_or_else(error)?),
+        AckStatus::Conflict => Outcome::Conflict(entry),
+    }))
+}
+
+/// Logs the record's state after one delivery attempt.
+fn log_attempt(record: &super::Record, project: &str, id: &EntityKey) {
+    let kind = id.kind();
+    if let Some(code) = record.rejection_code() {
+        tracing::warn!(
+            project_id = project,
+            entity_id = %id,
+            kind = kind.field(),
+            code = code.as_str(),
+            "chat_catalog_rejected"
+        );
+        return;
+    }
+    if record.is_conflicted() {
+        tracing::info!(entity_id = %id, kind = kind.field(), "chat_catalog_conflict");
+    }
+    tracing::info!(
+        chat_id = %id,
+        revision = record.remote.revision,
+        pending = record.is_pending(),
+        imported = record.is_import_only(),
+        "chat_catalog_ack"
+    );
+}
+
 #[expect(
     clippy::expect_used,
-    clippy::too_many_lines,
     reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
 )]
 async fn deliver_entries(
@@ -298,13 +366,7 @@ async fn deliver_entries(
     let mut sent = 0;
     for id in pending_order(store.catalog(), project) {
         let kind = id.kind();
-        let query = format!(
-            "mutation {operation}($p:Uuid4!,$m:Uuid4!,$c:{scalar}!,$r:Int!,$n:Uuid4!,$v:Json!){{{mutation}(projectId:$p,installationId:$m,{field}:$c,expectedRevision:$r,mutationId:$n,payload:$v){{status entry{{id:{field} revision payload}}}}}}",
-            operation = kind.mutation_operation(),
-            scalar = kind.scalar(),
-            mutation = kind.mutation(),
-            field = kind.field(),
-        );
+        let query = delivery_query(kind);
 
         for _ in 0..DELIVERY_ATTEMPTS {
             let Some(record) = store.catalog().record(project, &id) else {
@@ -338,19 +400,10 @@ async fn deliver_entries(
                 .await;
 
             let outcome = match response {
-                Ok(ack) => {
-                    let entry = ack.entry.map(|entry| entry.into_entry(kind)).transpose()?;
-                    if entry
-                        .as_ref()
-                        .is_some_and(|entry| entry.id != id || entry.revision < expected_revision)
-                    {
-                        return Err(error());
-                    }
-                    match ack.status {
-                        AckStatus::Accepted => Outcome::Accepted(entry.ok_or_else(error)?),
-                        AckStatus::Conflict => Outcome::Conflict(entry),
-                    }
-                }
+                Ok(ack) => match ack_outcome(store, project, &id, expected_revision, ack)? {
+                    Some(outcome) => outcome,
+                    None => break,
+                },
                 Err(failure) => Outcome::Rejected(rejection_code(&failure).ok_or_else(error)?),
             };
 
@@ -365,26 +418,7 @@ async fn deliver_entries(
                 .catalog()
                 .record(project, &id)
                 .expect("sent record retained");
-            if let Some(code) = record.rejection_code() {
-                tracing::warn!(
-                    project_id = project,
-                    entity_id = %id,
-                    kind = kind.field(),
-                    code = code.as_str(),
-                    "chat_catalog_rejected"
-                );
-            } else {
-                if record.is_conflicted() {
-                    tracing::info!(entity_id = %id, kind = kind.field(), "chat_catalog_conflict");
-                }
-                tracing::info!(
-                    chat_id = %id,
-                    revision = record.remote.revision,
-                    pending = record.is_pending(),
-                    imported = record.is_import_only(),
-                    "chat_catalog_ack"
-                );
-            }
+            log_attempt(record, project, &id);
 
             if matches!(control, AttemptControl::Stop) {
                 break;

@@ -22,6 +22,8 @@ mod delivery;
 mod entity;
 mod history;
 mod migration;
+mod relocation;
+pub use relocation::*;
 mod projection;
 mod reconciliation;
 mod review_anchors;
@@ -681,6 +683,10 @@ fn apply_local_projection(
     for session in local {
         let id = key(project_id, &session.id);
         let chat = EntityKey::chat(&session.id);
+        if catalog.other_chat_owner(project_id, &chat).is_some() {
+            continue;
+        }
+
         let inventory = migration::inventory_annotations(root, &session.id)
             .unwrap_or_else(|_| migration::AnnotationInventory::unavailable());
         changed = changed.or(update(&mut catalog.annotations, id.clone(), inventory));
