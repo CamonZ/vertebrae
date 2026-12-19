@@ -22,6 +22,28 @@ pub struct HarnessStartups {
     pub codex_endpoints: Arc<CodexEndpointCache>,
 }
 
+impl HarnessStartups {
+    pub fn prewarm_codex_app_server(
+        &self,
+        capabilities: &crate::capabilities::DaemonCapabilities,
+    ) -> Option<tokio::task::JoinHandle<()>> {
+        let codex = capabilities.provider_binaries.openai.clone()?;
+        let factory = vertebrae_harness::HarnessRuntimeFactory::new(
+            vertebrae_harness::HarnessFactoryConfig {
+                codex: vertebrae_harness::CodexSettings {
+                    executable: vertebrae_harness::ExecutableState::Configured(codex),
+                    endpoints: Arc::clone(&self.codex_endpoints),
+                },
+                search_path: Some(capabilities.shell_path.clone().into()),
+                ..Default::default()
+            },
+        );
+        Some(tokio::spawn(async move {
+            factory.prewarm_codex_app_server().await;
+        }))
+    }
+}
+
 /// Provider processes allowed to initialize at the same time.
 const CONCURRENT_STARTUPS: usize = 4;
 

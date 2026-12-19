@@ -86,10 +86,64 @@ fn main() {
     }
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn build_startup_capabilities(
+    projects: &[ProjectEntry],
+    typesafe_api_key: Option<String>,
+    typesafe_api_key_secret: Option<String>,
+    typesafe_url: Option<String>,
+    provider_profiles: std::collections::BTreeMap<
+        vertebrae_core::ProviderId,
+        vertebrae_core::ProviderProfile,
+    >,
+) -> Arc<DaemonCapabilities> {
+    let shell_path = resolve_shell_path();
+    tracing::info!(shell_path = %shell_path, "Resolved user shell PATH");
+
+    // Best-effort: resolve binaries for every known provider so each step
+    // can pick the right one. A missing binary only fails the steps that
+    // request that provider; the daemon stays up for the others.
+    let (provider_binaries, provider_diagnostics) =
+        resolve_all_provider_binaries_with_diagnostics(&shell_path);
+    let typesafe_factory_config =
+        HarnessFactoryConfig::from_environment_with_typesafe_configured_settings(
+            typesafe_api_key,
+            typesafe_url,
+        );
+    tracing::info!(
+        anthropic_binary = ?provider_binaries.anthropic,
+        openai_binary = ?provider_binaries.openai,
+        "Resolved provider CLI binaries"
+    );
+
+    let compatibility_working_dir = projects
+        .first()
+        .map(|project| PathBuf::from(&project.path))
+        .or_else(|| std::env::current_dir().ok())
+        .unwrap_or_else(|| PathBuf::from("."));
+    let capabilities = Arc::new(
+        DaemonCapabilities::new(
+            shell_path,
+            provider_binaries,
+            provider_diagnostics,
+            &compatibility_working_dir,
+        )
+        .with_typesafe_settings(
+            typesafe_factory_config
+                .typesafe
+                .credential
+                .inline()
+                .cloned(),
+            typesafe_factory_config.typesafe.base_url,
+            typesafe_factory_config.typesafe.url,
+        )
+        .with_provider_profiles(provider_profiles)
+        .with_typesafe_api_key_secret(typesafe_api_key_secret)
+        .with_provider_config_path(vertebrae_sacrum_client::config_path()),
+    );
+    capabilities.log_startup_diagnostics();
+    capabilities
+}
+
 async fn run() -> Result<(), Box<dyn std::error::Error>> {
     let cli = DaemonCli::parse();
     if let Some(DaemonCommand::Enroll(args)) = cli.command {
@@ -122,49 +176,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
         "Starting vtb-daemon"
     );
 
-    let shell_path = resolve_shell_path();
-    tracing::info!(shell_path = %shell_path, "Resolved user shell PATH");
-
-    // Best-effort: resolve binaries for every known provider so each step
-    // can pick the right one. A missing binary only fails the steps that
-    // request that provider; the daemon stays up for the others.
-    let (provider_binaries, provider_diagnostics) =
-        resolve_all_provider_binaries_with_diagnostics(&shell_path);
-    let typesafe_factory_config =
-        HarnessFactoryConfig::from_environment_with_typesafe_configured_settings(
-            typesafe_api_key,
-            typesafe_url,
-        );
-    tracing::info!(
-        anthropic_binary = ?provider_binaries.anthropic,
-        openai_binary = ?provider_binaries.openai,
-        "Resolved provider CLI binaries"
+    let capabilities = build_startup_capabilities(
+        &projects,
+        typesafe_api_key,
+        typesafe_api_key_secret,
+        typesafe_url,
+        provider_profiles,
     );
-
-    let compatibility_working_dir = projects
-        .first()
-        .map(|project| PathBuf::from(&project.path))
-        .or_else(|| std::env::current_dir().ok())
-        .unwrap_or_else(|| PathBuf::from("."));
-    let capabilities = Arc::new(
-        DaemonCapabilities::new(
-            shell_path,
-            provider_binaries,
-            provider_diagnostics,
-            &compatibility_working_dir,
-            typesafe_factory_config
-                .typesafe
-                .credential
-                .inline()
-                .cloned(),
-            typesafe_factory_config.typesafe.base_url,
-            typesafe_factory_config.typesafe.url,
-        )
-        .with_provider_profiles(provider_profiles)
-        .with_typesafe_api_key_secret(typesafe_api_key_secret)
-        .with_provider_config_path(vertebrae_sacrum_client::config_path()),
-    );
-    capabilities.log_startup_diagnostics();
 
     let mut identity = daemon_identity.ok_or(
         "vtb-daemon requires standalone enrollment; run `vtb-daemon enroll` before starting it",
@@ -172,6 +190,15 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
 
     let shutdown = wait_for_shutdown_signal();
     tokio::pin!(shutdown);
+    run_daemon_loop(&mut identity, &projects, &capabilities, &mut shutdown).await
+}
+
+async fn run_daemon_loop(
+    identity: &mut DaemonIdentity,
+    projects: &[ProjectEntry],
+    capabilities: &Arc<DaemonCapabilities>,
+    shutdown: &mut (impl std::future::Future<Output = ()> + Unpin),
+) -> Result<(), Box<dyn std::error::Error>> {
     loop {
         let reason = if credential_status(
             &identity.refresh_token_expires_at,
@@ -188,11 +215,11 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
                 capabilities.clone(),
             );
             let signal = daemon_config.reenrollment.clone();
-            match run_supervisor(daemon_config, &projects, &signal, &mut shutdown).await? {
+            match run_supervisor(daemon_config, projects, &signal, &mut *shutdown).await? {
                 SupervisorExit::Shutdown => return Ok(()),
                 SupervisorExit::Stopped => {
                     if let Some(rejected) = signal.rejected_identity() {
-                        identity = rejected;
+                        *identity = rejected;
                     }
                     signal
                         .get()
@@ -215,13 +242,13 @@ async fn run() -> Result<(), Box<dyn std::error::Error>> {
             "Daemon re-enrollment required; not connecting. {}",
             reenrollment_instructions(&identity.endpoint, &identity.daemon_id)
         );
-        match wait_for_reenrollment(&identity, &mut shutdown).await {
+        match wait_for_reenrollment(identity, &mut *shutdown).await {
             Some(reenrolled) => {
                 tracing::info!(
                     daemon_id = %reenrolled.daemon_id,
                     "Daemon re-enrolled; connecting with the new credential"
                 );
-                identity = reenrolled;
+                *identity = reenrolled;
             }
             None => return Ok(()),
         }
@@ -375,34 +402,42 @@ async fn enroll(args: EnrollArgs) -> Result<(), Box<dyn std::error::Error>> {
 /// Wait for either SIGTERM or SIGINT (Ctrl+C).
 ///
 /// On Unix, listens for both signals. On other platforms, only Ctrl+C.
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 async fn wait_for_shutdown_signal() {
     #[cfg(unix)]
     {
         use tokio::signal::unix::{SignalKind, signal};
-        let mut sigterm =
-            signal(SignalKind::terminate()).expect("failed to install SIGTERM handler");
-        let mut sigint = signal(SignalKind::interrupt()).expect("failed to install SIGINT handler");
+        let sigterm = signal(SignalKind::terminate());
+        let sigint = signal(SignalKind::interrupt());
 
-        tokio::select! {
-            _ = sigterm.recv() => {
-                tracing::info!("Received SIGTERM");
+        match (sigterm, sigint) {
+            (Ok(mut sigterm), Ok(mut sigint)) => {
+                tokio::select! {
+                    _ = sigterm.recv() => tracing::info!("Received SIGTERM"),
+                    _ = sigint.recv() => tracing::info!("Received SIGINT"),
+                }
             }
-            _ = sigint.recv() => {
-                tracing::info!("Received SIGINT");
+            (term_res, int_res) => {
+                tracing::error!(
+                    sigterm_err = ?term_res.err(),
+                    sigint_err = ?int_res.err(),
+                    "Failed to install Unix signal handlers; falling back to Ctrl+C"
+                );
+                if let Err(error) = tokio::signal::ctrl_c().await {
+                    tracing::error!(%error, "Failed to listen for Ctrl+C");
+                } else {
+                    tracing::info!("Received Ctrl+C");
+                }
             }
         }
     }
 
     #[cfg(not(unix))]
     {
-        tokio::signal::ctrl_c()
-            .await
-            .expect("failed to install Ctrl+C handler");
-        tracing::info!("Received Ctrl+C");
+        if let Err(error) = tokio::signal::ctrl_c().await {
+            tracing::error!(%error, "Failed to install Ctrl+C handler");
+        } else {
+            tracing::info!("Received Ctrl+C");
+        }
     }
 }
 

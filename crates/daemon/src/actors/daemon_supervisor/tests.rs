@@ -820,3 +820,65 @@ proptest::proptest! {
 async fn rejected_refresh_invalidates_all_existing_http_clients() {
     concurrent_refresh_wave(4, 4, true).await;
 }
+
+#[test]
+fn daemon_step_pure_transitions_cover_join_reconnect_renewal_and_shutdown() {
+    let mut model = DaemonModel::new("daemon-1".into(), "tok-1".into(), "ref-1".into());
+    assert_eq!(model.join_ref(), Some("ref-1"));
+
+    // JoinConfirmed -> Connected, starts credential check + telemetry.
+    assert_eq!(
+        daemon_step(&mut model, DaemonEvent::JoinConfirmed),
+        vec![
+            DaemonEffect::StartCredentialCheck {
+                rejected_token: None
+            },
+            DaemonEffect::StartTelemetry,
+        ]
+    );
+    assert_eq!(model.phase, ConnectionPhase::Connected);
+    // TelemetryFailed resets telemetry_active so PublishHeartbeat is suppressed.
+    assert!(daemon_step(&mut model, DaemonEvent::TelemetryFailed).is_empty());
+    assert!(daemon_step(&mut model, DaemonEvent::PublishHeartbeat).is_empty());
+    // Duplicate CheckCredential while renewal_in_flight is absorbed.
+    assert!(daemon_step(&mut model, DaemonEvent::CheckCredential).is_empty());
+    daemon_step(&mut model, DaemonEvent::CredentialCheckComplete);
+
+    // ConnectionLost begins backoff reconnect; duplicates absorbed.
+    assert_eq!(
+        daemon_step(&mut model, DaemonEvent::ConnectionLost),
+        vec![DaemonEffect::StartReconnect {
+            delay: INITIAL_RECONNECT_DELAY,
+            abort_existing: false,
+        }]
+    );
+    assert_eq!(model.phase, ConnectionPhase::Reconnecting);
+    assert!(daemon_step(&mut model, DaemonEvent::ConnectionLost).is_empty());
+
+    // CredentialRenewed adopts token and restarts reconnect with initial delay.
+    assert_eq!(
+        daemon_step(
+            &mut model,
+            DaemonEvent::CredentialRenewed {
+                daemon_id: "daemon-1".into(),
+                access_token: "tok-2".into(),
+            },
+        ),
+        vec![
+            DaemonEffect::AdoptCredential,
+            DaemonEffect::StartReconnect {
+                delay: INITIAL_RECONNECT_DELAY,
+                abort_existing: true,
+            },
+        ]
+    );
+    assert_eq!(model.access_token, "tok-2");
+
+    // Shutdown transitions to ShuttingDown and ignores further ConnectionLost.
+    assert_eq!(
+        daemon_step(&mut model, DaemonEvent::Shutdown),
+        vec![DaemonEffect::Shutdown]
+    );
+    assert_eq!(model.phase, ConnectionPhase::ShuttingDown);
+    assert!(daemon_step(&mut model, DaemonEvent::ConnectionLost).is_empty());
+}

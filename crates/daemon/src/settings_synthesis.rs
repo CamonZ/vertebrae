@@ -32,7 +32,7 @@ impl SyntheticSettings {
         let script_path = dir.path().join(HOOK_SCRIPT_FILENAME);
         write_executable_file(&script_path, DENY_HOOK_SCRIPT)?;
 
-        let settings_json = build_settings_json(&script_path);
+        let settings_json = build_settings_json(&script_path)?;
         std::fs::write(dir.path().join(SETTINGS_FILENAME), settings_json.as_bytes())?;
 
         Ok(Self { dir })
@@ -50,11 +50,7 @@ impl SyntheticSettings {
 /// Layers two independent defenses: `permissions.deny` blocks the common
 /// forms statically, and the PreToolUse hook catches wrapped/chained variants
 /// (`sh -c '...'`, `foo && vtb transition-to ...`) with an actionable reason.
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn build_settings_json(hook_script: &Path) -> String {
+fn build_settings_json(hook_script: &Path) -> std::io::Result<String> {
     let settings = json!({
         "permissions": {
             "deny": SELF_TRANSITION_DENY_TOOLS
@@ -73,7 +69,7 @@ fn build_settings_json(hook_script: &Path) -> String {
             ]
         }
     });
-    serde_json::to_string_pretty(&settings).expect("settings JSON is always serializable")
+    serde_json::to_string_pretty(&settings).map_err(std::io::Error::other)
 }
 
 fn write_executable_file(path: &Path, contents: &str) -> std::io::Result<()> {

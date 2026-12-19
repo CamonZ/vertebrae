@@ -160,12 +160,11 @@ pub struct SacrumCredentialRenewer {
 }
 
 impl Default for SacrumCredentialRenewer {
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn default() -> Self {
-        Self::new().expect("default renewal client must have valid settings")
+        Self::new().unwrap_or_else(|_| Self {
+            client: reqwest::Client::new(),
+            config_path: None,
+        })
     }
 }
 

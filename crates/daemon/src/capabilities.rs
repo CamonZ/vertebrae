@@ -86,72 +86,24 @@ fn redacted_base_url(base_url: &Option<String>) -> Option<String> {
 impl DaemonCapabilities {
     /// Build the process-lifetime snapshot after shell PATH and provider
     /// discovery have completed.
-    #[expect(
-        clippy::too_many_arguments,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub fn new(
         shell_path: String,
         provider_binaries: ProviderBinaries,
         provider_diagnostics: ProviderDiscoveryDiagnostics,
         working_dir: &Path,
-        typesafe_api_key: Option<String>,
-        typesafe_base_url: Option<String>,
-        typesafe_url: Option<String>,
     ) -> Self {
-        let installed_skills = vertebrae_installer::installed_skills_dir();
-        let (installed_skills_roots, installed_skills_diagnostic) = match installed_skills {
-            Ok(path) => (vec![path], None),
-            Err(error) => (Vec::new(), Some(error.to_string())),
-        };
-
-        let harnesses = [
-            (
-                StepHarness::Claude,
-                HarnessCapability {
-                    executable: provider_binaries.anthropic.clone(),
-                    discovery_diagnostic: provider_diagnostics.anthropic.clone(),
-                },
-            ),
-            (
-                StepHarness::Codex,
-                HarnessCapability {
-                    executable: provider_binaries.openai.clone(),
-                    discovery_diagnostic: provider_diagnostics.openai.clone(),
-                },
-            ),
-            (
-                StepHarness::Typesafe,
-                HarnessCapability {
-                    executable: None,
-                    discovery_diagnostic: None,
-                },
-            ),
-            (
-                StepHarness::Acp,
-                HarnessCapability {
-                    executable: None,
-                    discovery_diagnostic: None,
-                },
-            ),
-        ]
-        .into_iter()
-        .collect();
-
-        let claude_plugin_dir = match provider_binaries.anthropic.as_deref() {
-            Some(binary) => {
-                vertebrae_installer::resolve_claude_plugin_dir(binary, working_dir, &shell_path)
-            }
-            None => ClaudePluginDirResolution {
-                plugin_root: None,
-                warning: provider_diagnostics.anthropic.as_ref().map(|diagnostic| {
-                    format!(
-                        "Vertebrae skipped automatic installed-skill loading because {diagnostic}."
-                    )
-                }),
-            },
-        };
+        let (installed_skills_roots, installed_skills_diagnostic) =
+            match vertebrae_installer::installed_skills_dir() {
+                Ok(path) => (vec![path], None),
+                Err(error) => (Vec::new(), Some(error.to_string())),
+            };
+        let harnesses = build_harnesses(&provider_binaries, &provider_diagnostics);
+        let claude_plugin_dir = resolve_claude_plugin_dir(
+            &provider_binaries,
+            &provider_diagnostics,
+            working_dir,
+            &shell_path,
+        );
 
         Self {
             harnesses,
@@ -160,13 +112,25 @@ impl DaemonCapabilities {
             installed_skills_roots,
             installed_skills_diagnostic,
             claude_plugin_dir,
-            typesafe_api_key,
+            typesafe_api_key: None,
             typesafe_api_key_secret: None,
-            typesafe_base_url,
-            typesafe_url,
+            typesafe_base_url: None,
+            typesafe_url: None,
             provider_profiles: BTreeMap::new(),
             provider_config_path: None,
         }
+    }
+
+    pub fn with_typesafe_settings(
+        mut self,
+        api_key: Option<String>,
+        base_url: Option<String>,
+        url: Option<String>,
+    ) -> Self {
+        self.typesafe_api_key = api_key;
+        self.typesafe_base_url = base_url;
+        self.typesafe_url = url;
+        self
     }
 
     pub fn with_typesafe_api_key_secret(mut self, reference: Option<String>) -> Self {
@@ -361,6 +325,63 @@ impl DaemonCapabilities {
 /// Shared pointer used by daemon, project, and step actor configurations.
 pub type SharedDaemonCapabilities = Arc<DaemonCapabilities>;
 
+fn build_harnesses(
+    provider_binaries: &ProviderBinaries,
+    provider_diagnostics: &ProviderDiscoveryDiagnostics,
+) -> HashMap<StepHarness, HarnessCapability> {
+    [
+        (
+            StepHarness::Claude,
+            HarnessCapability {
+                executable: provider_binaries.anthropic.clone(),
+                discovery_diagnostic: provider_diagnostics.anthropic.clone(),
+            },
+        ),
+        (
+            StepHarness::Codex,
+            HarnessCapability {
+                executable: provider_binaries.openai.clone(),
+                discovery_diagnostic: provider_diagnostics.openai.clone(),
+            },
+        ),
+        (
+            StepHarness::Typesafe,
+            HarnessCapability {
+                executable: None,
+                discovery_diagnostic: None,
+            },
+        ),
+        (
+            StepHarness::Acp,
+            HarnessCapability {
+                executable: None,
+                discovery_diagnostic: None,
+            },
+        ),
+    ]
+    .into_iter()
+    .collect()
+}
+
+fn resolve_claude_plugin_dir(
+    provider_binaries: &ProviderBinaries,
+    provider_diagnostics: &ProviderDiscoveryDiagnostics,
+    working_dir: &Path,
+    shell_path: &str,
+) -> ClaudePluginDirResolution {
+    match provider_binaries.anthropic.as_deref() {
+        Some(binary) => {
+            vertebrae_installer::resolve_claude_plugin_dir(binary, working_dir, shell_path)
+        }
+        None => ClaudePluginDirResolution {
+            plugin_root: None,
+            warning: provider_diagnostics.anthropic.as_ref().map(|diagnostic| {
+                format!("Vertebrae skipped automatic installed-skill loading because {diagnostic}.")
+            }),
+        },
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -398,9 +419,6 @@ mod tests {
             ProviderBinaries::default(),
             ProviderDiscoveryDiagnostics::default(),
             temp.path(),
-            None,
-            None,
-            None,
         )
         .with_provider_config_path(Some(path.clone()));
         let id = ProviderId::new("dynamic").unwrap();
@@ -460,9 +478,6 @@ mod tests {
             ProviderBinaries::default(),
             ProviderDiscoveryDiagnostics::default(),
             temp.path(),
-            None,
-            None,
-            None,
         )
         .with_provider_config_path(Some(path));
         let current = caps.latest_provider_metadata().await.unwrap();
@@ -488,9 +503,6 @@ mod tests {
             ProviderBinaries::default(),
             ProviderDiscoveryDiagnostics::default(),
             Path::new("."),
-            None,
-            None,
-            None,
         )
         .with_typesafe_api_key_secret(Some("11111111-1111-4111-8111-111111111111".into()));
         assert!(
@@ -517,9 +529,6 @@ mod tests {
                 openai: Some("Codex CLI not found".to_string()),
             },
             Path::new("/tmp/project"),
-            None,
-            None,
-            None,
         );
 
         assert_eq!(capabilities.harnesses.len(), 4);
@@ -559,6 +568,8 @@ mod tests {
             ProviderBinaries::default(),
             ProviderDiscoveryDiagnostics::default(),
             Path::new("/tmp/project"),
+        )
+        .with_typesafe_settings(
             Some("typesafe-secret".into()),
             Some("https://typesafe.example.test".into()),
             Some("https://user:typesafe-url-secret@example.test/v1/systemone".into()),
@@ -609,10 +620,8 @@ url = "{endpoint}"
             ProviderBinaries::default(),
             ProviderDiscoveryDiagnostics::default(),
             Path::new("/tmp/project"),
-            resolved.typesafe_api_key,
-            None,
-            resolved.typesafe_url,
         )
+        .with_typesafe_settings(resolved.typesafe_api_key, None, resolved.typesafe_url)
         .with_provider_profiles(resolved.provider_profiles);
         let mut factory_config = HarnessFactoryConfig::default();
         capabilities.configure_provider_harnesses(&mut factory_config);
@@ -706,10 +715,8 @@ models = ["jev-staging"]
             ProviderBinaries::default(),
             ProviderDiscoveryDiagnostics::default(),
             Path::new("/tmp/project"),
-            resolved.typesafe_api_key,
-            None,
-            resolved.typesafe_url,
         )
+        .with_typesafe_settings(resolved.typesafe_api_key, None, resolved.typesafe_url)
         .with_provider_profiles(resolved.provider_profiles);
         let debug = format!("{capabilities:?}");
         assert!(!debug.contains("staging-typesafe-key"), "{debug}");
