@@ -402,7 +402,7 @@ async fn widen_chat_for_side_column(client: &fantoccini::Client) {
         client,
         "chat wide enough for a side column beside the transcript",
         r#"
-        const history = document.querySelector("[data-testid=chat-tabs-history][aria-pressed=true]");
+        const history = document.querySelector("[data-testid=local-chat-workspace-history][aria-pressed=true]");
         if (history) { history.click(); return false; }
         const chat = document.querySelector(".chat-with-changes");
         const panel = document.querySelector(".hc-panel");

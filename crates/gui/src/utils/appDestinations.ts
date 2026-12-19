@@ -32,6 +32,14 @@ export const SETTINGS_DESTINATION: AppDestination = {
 const APP_DESTINATIONS = [...RAIL_DESTINATIONS, SETTINGS_DESTINATION];
 const KEY_CODES: Record<string, readonly string[]> = { ",": ["Comma"] };
 
+export function pageDestinationAt(pathname: string): AppDestination | undefined {
+  return APP_DESTINATIONS.find(
+    (destination) =>
+      destination.kind === "page" &&
+      (pathname === destination.route || pathname.startsWith(`${destination.route}/`))
+  );
+}
+
 export const shortcutLabel = ({ key }: AppDestination) => `⌘${key}`;
 export const ariaShortcut = ({ key }: AppDestination) => `Meta+${key}`;
 
@@ -47,6 +55,10 @@ export function openDestination(destination: AppDestination, navigate: NavigateF
     applyChatIntent("show-chat");
     return;
   }
-  applyChatIntent("show-page");
-  void navigate(destination.route);
+  if (window.location.pathname === destination.route) {
+    applyChatIntent("show-page");
+    return;
+  }
+
+  void navigate(destination.route, { state: { chatIntent: "show-page" } });
 }

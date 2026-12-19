@@ -7,7 +7,6 @@ import { TreeNode } from "../components/molecules/TreeNode";
 import { Spinner } from "../components/Spinner";
 import { useExpandedNodes } from "../hooks/useExpandedNodes";
 import { useProjectArtifacts } from "../hooks/useProjectArtifacts";
-import { useShellHeader } from "../hooks/useShellHeader";
 import { useSelectedProjectArtifactId } from "../stores/uiSelectors";
 import { useUIStore } from "../stores/uiStore";
 import {
@@ -173,7 +172,6 @@ function ArtifactsTreeBody(p: {
 }
 
 export function ArtifactsPage() {
-  useShellHeader("Artifacts");
   const { artifacts: allArtifacts, isLoading, error } = useProjectArtifacts();
   const [typeFilter, setTypeFilter] = useState<string | null>(null);
   const typeCounts = useMemo(() => artifactTypeCounts(allArtifacts), [allArtifacts]);

@@ -18,7 +18,7 @@ describe("useChatTabs", () => {
     useChatStore.setState({ sessions: { a: session("a") } });
     queryClient.setQueryData(queryKeys.taskRuns.byTask(getSelectedProjectScope(), "task-1"), [{ id: "run-1", task_id: "task-1", status: "failed" } as TaskRun]);
     const order: ChatPane[] = [{ id: "e-a", sessionId: "a" }, { id: "e-run", kind: "run", taskId: "task-1", runId: "run-1" }];
-    const { result } = renderHook(() => { const tabs = useChatTabs(order, undefined); return { tabs, needingYou: chatsNeedingYou(tabs) }; });
+    const { result } = renderHook(() => { const tabs = useChatTabs(order); return { tabs, needingYou: chatsNeedingYou(tabs) }; });
     expect(result.current.tabs.map((t) => t.id)).toEqual(["e-a", "e-run"]);
     expect(result.current.tabs[1]).toMatchObject({ isRun: true, attention: { state: "error" } });
     expect(result.current.needingYou).toEqual(["e-run"]);

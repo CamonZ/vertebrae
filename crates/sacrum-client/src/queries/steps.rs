@@ -213,14 +213,59 @@ mod tests {
     use super::*;
 
     #[test]
-    fn step_queries_preserve_config_union_and_optional_update_fields() {
-        assert!(STEP_FIELDS.contains("config"));
-        let empty = update_step_query(&vertebrae_core::StepUpdate::default());
-        assert!(!empty.contains("$persistence_options"));
-        let with_opts = vertebrae_core::StepUpdate {
-            persistence_options: Some(None),
-            ..Default::default()
-        };
-        assert!(update_step_query(&with_opts).contains("$persistence_options"));
+    fn step_fragments_select_the_config_union() {
+        for fragment in [STEP_FIELDS, WORKFLOW_EXPORT_STEP_FIELDS] {
+            assert!(fragment.contains("persistence_options"));
+            assert!(fragment.contains("... on LlmInferenceStepConfig"));
+            assert!(fragment.contains(
+                "... on StructuredInferenceStepConfig { version provider model state questions }"
+            ));
+            assert!(fragment.contains("... on ExecuteStepConfig"));
+            assert!(fragment.contains("... on RouteStepConfig { version route_config }"));
+            assert!(
+                fragment
+                    .contains("... on WaitChildrenStepConfig { version output_schema session }")
+            );
+            assert!(fragment.contains(
+                "... on HumanInputStepConfig { version role question artifact output_schema }"
+            ));
+        }
+        assert!(
+            STEP_FIELDS
+                .contains("... on ExecuteStepConfig { version script context output_schema }")
+        );
+        assert!(
+            WORKFLOW_EXPORT_STEP_FIELDS
+                .contains("... on ExecuteStepConfig { version script output_schema }")
+        );
+        assert!(CREATE_STEP.contains("$config: Json"));
+        assert!(CREATE_STEP.contains("config: $config"));
+        assert!(CREATE_STEP.contains("$harness: String!"));
+        assert!(CREATE_STEP.contains("harness: $harness"));
+        assert!(CREATE_STEP.contains("persistence_options: $persistence_options"));
+        assert!(!CREATE_STEP.contains("$prompt"));
+        assert!(!CREATE_STEP.contains("$route_config"));
+        assert!(CREATE_EXECUTE_STEP.contains("config: $config"));
+        assert!(CREATE_EXECUTE_STEP.contains("step_type: $step_type"));
+        assert!(!CREATE_EXECUTE_STEP.contains("harness"));
+    }
+
+    #[test]
+    fn update_step_query_omits_unmodified_nullable_fields() {
+        let query = update_step_query(&vertebrae_core::StepUpdate::new().with_name("x"));
+        assert!(query.contains("name: $name"));
+        assert!(!query.contains("config: $config"));
+        assert!(!query.contains("persistence_options"));
+        assert!(!query.contains("step_type"));
+
+        let query = update_step_query(
+            &vertebrae_core::StepUpdate::new()
+                .with_route_config(Some(serde_json::json!({"version": 1})))
+                .with_persistence_options(None),
+        );
+        assert!(query.contains("$config: Json"));
+        assert!(query.contains("config: $config"));
+        assert!(query.contains("persistence_options: $persistence_options"));
+        assert!(!query.contains("clear_output_schema"));
     }
 }

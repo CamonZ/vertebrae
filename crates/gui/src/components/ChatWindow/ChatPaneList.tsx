@@ -40,8 +40,6 @@ interface ChatPaneListProps {
   registerPaneFind?: RegisterPaneFind;
   /** The active tab's chat; null before any chat opens. */
   shownPane: ChatPane | null;
-  /** The strip is a tablist: the slot is the tabpanel of the active tab. */
-  tabPanels: boolean;
   focusPane: (paneId: string) => void;
   closeChatPanel: () => void;
   startFreshActiveSession: (paneId: string) => Promise<boolean>;
@@ -57,7 +55,6 @@ export const ChatPaneList = memo(function ChatPaneList({
   registerSideColumn,
   registerPaneFind,
   shownPane: pane,
-  tabPanels,
   focusPane,
   closeChatPanel,
   startFreshActiveSession,
@@ -70,9 +67,9 @@ export const ChatPaneList = memo(function ChatPaneList({
       {pane && (
         <ChatPaneSlot
           key={pane.id}
-          id={tabPanels ? chatTabPanelId(pane.id) : undefined}
-          role={tabPanels ? "tabpanel" : undefined}
-          aria-labelledby={tabPanels ? chatTabId(pane.id) : undefined}
+          id={chatTabPanelId(pane.id)}
+          role="tabpanel"
+          aria-labelledby={chatTabId(pane.id)}
           data-pane-id={pane.id}
         >
           {isRunPane(pane) ? (

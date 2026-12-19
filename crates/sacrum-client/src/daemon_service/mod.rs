@@ -1,3 +1,9 @@
+//! Account-authenticated, project-independent daemon fleet management.
+//! Safe fleet metadata is kept separate from the one-time-token
+//! [`DaemonBootstrap`] payloads; ambiguous transport must never be
+//! auto-retried (refresh safe metadata, offer explicit recovery), and
+//! refusal mapping never embeds credential material.
+
 mod types;
 
 pub use types::{
@@ -23,27 +29,32 @@ impl GraphqlClient {
             })
     }
 
-    async fn execute_daemon<T: DeserializeOwned>(
+    async fn execute_read<T: DeserializeOwned>(
         &self,
         query: &str,
         variables: Value,
         field: &str,
-        transport: DaemonTransport,
     ) -> Result<T, DaemonServiceError> {
         self.execute(query, variables, field)
             .await
-            .map_err(|error| map_client_error(error, transport))
+            .map_err(|error| map_client_error(error, DaemonTransport::Read))
+    }
+
+    async fn execute_write<T: DeserializeOwned>(
+        &self,
+        query: &str,
+        variables: Value,
+        field: &str,
+    ) -> Result<T, DaemonServiceError> {
+        self.execute(query, variables, field)
+            .await
+            .map_err(|error| map_client_error(error, DaemonTransport::Write))
     }
 
     pub async fn list_fleet(&self) -> Result<Vec<DaemonSummary>, DaemonServiceError> {
         let query = with_daemon_fields(daemons::LIST_FLEET);
         let response: Vec<DaemonResponse> = self
-            .execute_daemon(
-                &query,
-                serde_json::json!({}),
-                "daemons",
-                DaemonTransport::Read,
-            )
+            .execute_read(&query, serde_json::json!({}), "daemons")
             .await?;
         response
             .into_iter()
@@ -55,12 +66,7 @@ impl GraphqlClient {
         let id = Self::daemon_id(id)?;
         let query = with_daemon_fields(daemons::GET_DAEMON);
         let response: Option<DaemonResponse> = self
-            .execute_daemon(
-                &query,
-                serde_json::json!({ "id": id }),
-                "daemon",
-                DaemonTransport::Read,
-            )
+            .execute_read(&query, serde_json::json!({ "id": id }), "daemon")
             .await?;
         response.map(DaemonResponse::into_summary).transpose()
     }
@@ -75,11 +81,10 @@ impl GraphqlClient {
             &[DAEMON_CREDENTIAL_METADATA_FIELDS],
         );
         let response: Option<DaemonEnrollmentMetadataResponse> = self
-            .execute_daemon(
+            .execute_read(
                 &query,
                 serde_json::json!({ "id": id }),
                 "daemonEnrollmentMetadata",
-                DaemonTransport::Read,
             )
             .await?;
         response
@@ -92,9 +97,12 @@ impl GraphqlClient {
         name: Option<&str>,
     ) -> Result<DaemonBootstrap, DaemonServiceError> {
         let query = with_daemon_fields(daemons::CREATE_DAEMON);
-        let variables = crate::client::Vars::new().opt("name", name).into_value();
+        let mut variables = serde_json::Map::new();
+        if let Some(name) = name {
+            variables.insert("name".to_string(), serde_json::json!(name));
+        }
         let response: DaemonBootstrapResponse = self
-            .execute_daemon(&query, variables, "createDaemon", DaemonTransport::Write)
+            .execute_write(&query, serde_json::Value::Object(variables), "createDaemon")
             .await?;
         response.into_bootstrap()
     }
@@ -105,20 +113,25 @@ impl GraphqlClient {
         name: DaemonRename,
     ) -> Result<DaemonSummary, DaemonServiceError> {
         let id = Self::daemon_id(id)?;
-        let mut vars = crate::client::Vars::new().set("id", id);
-
-        vars = match name {
-            DaemonRename::Unchanged => vars,
-            DaemonRename::Clear => vars.set("name", Value::Null),
-            DaemonRename::Set(value) => vars.set("name", value),
-        };
-
-        self.daemon_mutation_with_variables(
-            daemons::RENAME_DAEMON,
-            "renameDaemon",
-            vars.into_value(),
-        )
-        .await
+        let query = with_daemon_fields(daemons::RENAME_DAEMON);
+        let mut variables = serde_json::Map::new();
+        variables.insert("id".to_string(), serde_json::json!(id));
+        match name {
+            DaemonRename::Unchanged => {}
+            DaemonRename::Clear => {
+                variables.insert("name".to_string(), serde_json::Value::Null);
+            }
+            DaemonRename::Set(value) => {
+                variables.insert("name".to_string(), serde_json::json!(value));
+            }
+        }
+        let response: Option<DaemonResponse> = self
+            .execute_write(&query, serde_json::Value::Object(variables), "renameDaemon")
+            .await?;
+        response
+            .map(DaemonResponse::into_summary)
+            .transpose()?
+            .ok_or(DaemonServiceError::Refused(DaemonRefusal::NotFound))
     }
 
     pub async fn set_max_concurrency(
@@ -170,11 +183,10 @@ impl GraphqlClient {
         let id = Self::daemon_id(id)?;
         let query = with_daemon_fields(daemons::ROTATE_DAEMON_CREDENTIALS);
         let response: DaemonBootstrapResponse = self
-            .execute_daemon(
+            .execute_write(
                 &query,
                 serde_json::json!({ "id": id }),
                 "rotateDaemonCredentials",
-                DaemonTransport::Write,
             )
             .await?;
         response.into_bootstrap()
@@ -198,9 +210,7 @@ impl GraphqlClient {
         variables: Value,
     ) -> Result<DaemonSummary, DaemonServiceError> {
         let query = with_daemon_fields(document);
-        let response: Option<DaemonResponse> = self
-            .execute_daemon(&query, variables, field, DaemonTransport::Write)
-            .await?;
+        let response: Option<DaemonResponse> = self.execute_write(&query, variables, field).await?;
         response
             .map(DaemonResponse::into_summary)
             .transpose()?

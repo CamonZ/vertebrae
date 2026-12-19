@@ -154,6 +154,44 @@ export function HeaderActionButtons({ actions }: { actions: HeaderAction[] }) {
   );
 }
 
+const HISTORY_ICON_D = "M4 6h16M4 12h16M4 18h10";
+const EXPAND_ICON_D = "M4 9V4h5M4 4l6 6m10-1V4h-5m5 0-6 6M4 15v5h5m-5 0 6-6m10 1v5h-5m5 0-6-6";
+const COLLAPSE_ICON_D = "M9 9H4V4m0 5 5-5m6 5h5V4m0 5-5-5M9 15H4v5m0-5 5 5m6-5h5v5m0-5-5 5";
+
+export function useWorkspaceActions(): HeaderAction[] {
+  const chrome = useContext(WorkspaceChromeContext);
+  if (!chrome) return [];
+
+  const { expanded, historyVisible, onToggleExpanded, onToggleHistory } = chrome;
+  const expandLabel = expanded ? "Collapse chat workspace" : "Expand chat workspace";
+
+  return [
+    {
+      key: "workspaceHistory",
+      title: `Chat history (${shortcutText(CHAT_HISTORY_SHORTCUT)})`,
+      ariaLabel: "Chat history",
+      onClick: onToggleHistory,
+      show: true,
+      ...(expanded ? { pressed: historyVisible } : {}),
+      menu: !expanded,
+      menuLabel: "Chat history",
+      testId: "local-chat-workspace-history",
+      icon: strokeIcon(HISTORY_ICON_D),
+    },
+    {
+      key: "workspaceExpand",
+      title: `${expandLabel} (${shortcutText(WORKSPACE_SHORTCUTS.toggleExpanded)})`,
+      ariaLabel: expandLabel,
+      onClick: onToggleExpanded,
+      show: true,
+      menu: !expanded,
+      menuLabel: expandLabel,
+      testId: "local-chat-workspace-expand",
+      icon: strokeIcon(expanded ? COLLAPSE_ICON_D : EXPAND_ICON_D),
+    },
+  ];
+}
+
 export function PaneControls({ leading = [], ...props }: PaneControlProps & { leading?: HeaderAction[] }) {
   return <HeaderActionButtons actions={[...leading, ...buildPaneActions(props)]} />;
 }
@@ -253,7 +291,7 @@ export function ChatHeader({
   );
 
   const discussions = useDiscussionSummary();
-  const chrome = useContext(WorkspaceChromeContext);
+  const workspaceActions = useWorkspaceActions();
   const columnOpen = sideSection !== null;
 
   const sectionAction = (
@@ -314,8 +352,7 @@ export function ChatHeader({
       testId: "local-chat-view-background",
       icon: <SvgIcon size="h-3.5 w-3.5"><circle cx="12" cy="12" r="8" /><path d="M12 8v4l2.5 2.5" /></SvgIcon>,
     }),
-    { key: "workspaceHistory", title: `Chat history (${shortcutText(CHAT_HISTORY_SHORTCUT)})`, ariaLabel: "Chat history", onClick: () => chrome?.onToggleHistory(), show: !!chrome && !chrome.expanded, menu: true, menuLabel: "Chat history", testId: "local-chat-workspace-history", icon: strokeIcon("M4 6h16M4 12h16M4 18h10") },
-    { key: "workspaceExpand", title: `Expand chat workspace (${shortcutText(WORKSPACE_SHORTCUTS.toggleExpanded)})`, ariaLabel: "Expand chat workspace", onClick: () => chrome?.onToggleExpanded(), show: !!chrome && !chrome.expanded, menu: true, menuLabel: "Expand chat workspace", testId: "local-chat-workspace-expand", icon: strokeIcon("M4 9V4h5M4 4l6 6m10-1V4h-5m5 0-6 6M4 15v5h5m-5 0 6-6m10 1v5h-5m5 0-6-6") },
+    ...workspaceActions,
     { key: "fresh", title: "Start fresh local chat", ariaLabel: "Start fresh local chat", onClick: () => onStartFresh?.(), show: !!onStartFresh, menu: true, menuLabel: "New chat", icon: strokeIcon("M12 5v14m7-7H5") },
     { key: "regenerateTitle", title: "Regenerate chat title", ariaLabel: isTitleRegenerating ? "Regenerating chat title" : "Regenerate chat title", onClick: () => onTitleRegenerate?.(), show: !!onTitleRegenerate, disabled: isTitleRegenerating || isSavingTitle, menu: true, menuLabel: "Regenerate title", menuGroupStart: true, testId: "local-chat-title-regenerate", icon: strokeIcon(REFRESH_ICON_D) },
     { key: "move", title: "Move to project…", ariaLabel: "Move to project…", onClick: () => onMoveChat?.(), show: !!onMoveChat, disabled: isClosing, menu: true, icon: strokeIcon("M3 19V5h6l2 2h10v12H3m5-6h8m-3-3 3 3-3 3") },

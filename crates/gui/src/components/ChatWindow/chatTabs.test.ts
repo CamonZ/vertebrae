@@ -5,7 +5,7 @@ import { presentChatShortcut, WORKSPACE_SHORTCUTS } from "./chatShortcuts";
 import { chatNumberHint, chatTabLabel, chatTabTooltip, inlineTabs, runAttention, type ChatTabModel } from "./chatTabs";
 
 const tab = (id: string, overrides: Partial<ChatTabModel> = {}): ChatTabModel => ({
-  id, title: `Chat ${id}`, attention: { state: "idle", reason: null, since: null }, isRun: false, project: null, ...overrides,
+  id, title: `Chat ${id}`, attention: { state: "idle", reason: null, since: null }, isRun: false, ...overrides,
 });
 
 describe("chatTabs", () => {

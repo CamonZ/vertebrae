@@ -554,20 +554,114 @@ pub const SET_CODE_REFS: &str = r#"
 mod tests {
     use super::*;
 
+    fn compact_graphql(query: &str) -> String {
+        query.split_whitespace().collect::<Vec<_>>().join(" ")
+    }
+
     #[test]
-    fn task_queries_preserve_wire_fragments_and_argument_contracts() {
+    fn task_fields_do_not_request_unused_short_id() {
         assert!(!TASK_FIELDS.contains("short_id"));
-        assert!(TASK_FIELDS.contains("sections {"));
-        assert!(TASK_FIELDS.contains("code_refs {"));
-        assert!(TASK_LIST_FIELDS.contains("id"));
-        assert!(!TASK_LIST_FIELDS.contains("sections {"));
-        assert!(LIST_TASKS.contains("...TaskListFields"));
-        assert!(!LIST_TASKS.contains("...TaskFields"));
-        assert!(CREATE_TASK.contains("$worktree: String"));
+    }
+
+    #[test]
+    fn task_list_fields_include_list_contract_without_detail_associations() {
+        let query = compact_graphql(TASK_LIST_FIELDS);
+
+        for field in [
+            "id",
+            "project_id",
+            "title",
+            "description",
+            "level",
+            "priority",
+            "tags",
+            "workflow_id",
+            "current_step_id",
+            "archived",
+            "parent_id",
+            "completed_at",
+            "updated_at",
+            "runnable",
+            "stoppable",
+            "disabled_reason_code",
+            "active_run",
+        ] {
+            assert!(query.contains(field), "list fragment is missing {field}");
+        }
+
+        for detail_field in [
+            "sections",
+            "code_refs",
+            "worktree",
+            "rejection_reason",
+            "started_at",
+            "inserted_at",
+        ] {
+            assert!(
+                !query.contains(detail_field),
+                "list fragment unexpectedly requests {detail_field}"
+            );
+        }
+    }
+
+    #[test]
+    fn list_tasks_uses_only_the_slim_fragment() {
+        let query = compact_graphql(LIST_TASKS);
+
+        assert!(query.contains("...TaskListFields"));
+        assert!(!query.contains("...TaskFields"));
+    }
+
+    #[test]
+    fn full_task_fragment_remains_detail_complete() {
+        for field in ["description", "sections", "code_refs", "worktree"] {
+            assert!(TASK_FIELDS.contains(field), "full fragment lost {field}");
+        }
+    }
+
+    #[test]
+    fn resolve_short_id_keeps_dedicated_id_only_query() {
+        let query = compact_graphql(RESOLVE_SHORT_ID);
+
+        assert!(query.contains("resolveShortId(project_id: $project_id, prefix: $prefix) { id }"));
+        assert!(!RESOLVE_SHORT_ID.contains("...TaskFields"));
+        assert!(!RESOLVE_SHORT_ID.contains("short_id"));
+    }
+
+    #[test]
+    fn create_task_uses_create_section_input_type() {
+        let query = compact_graphql(CREATE_TASK);
+
+        assert!(query.contains("$sections: [TaskSectionCreateInput!]"));
+    }
+
+    #[test]
+    fn create_task_includes_worktree_input() {
+        let query = compact_graphql(CREATE_TASK);
+
+        assert!(query.contains("$worktree: String"));
+        assert!(query.contains("worktree: $worktree"));
+    }
+
+    #[test]
+    fn sync_dependencies_matches_backend_list_type() {
+        let query = compact_graphql(SYNC_TASK_DEPENDENCIES);
+
+        assert!(query.contains("$depends_on_ids: [Uuid4]!"));
+    }
+
+    #[test]
+    fn update_task_omits_dead_section_inputs() {
         assert!(!UPDATE_TASK.contains("$sections"));
-        assert!(SYNC_TASK_DEPENDENCIES.contains("[Uuid4]!"));
-        assert!(RESOLVE_SHORT_ID.contains("resolveShortId"));
-        assert!(CREATE_SECTION.contains("code_refs"));
-        assert!(UPSERT_SECTION.contains("code_refs"));
+        assert!(!UPDATE_TASK.contains("section_deletions"));
+    }
+
+    #[test]
+    fn section_mutations_return_section_code_refs() {
+        for query in [CREATE_SECTION, UPSERT_SECTION, UPDATE_SECTION] {
+            let query = compact_graphql(query);
+
+            assert!(query.contains("code_refs { id path line_start line_end name description }"));
+        }
     }
 }

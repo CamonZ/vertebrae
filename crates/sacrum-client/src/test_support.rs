@@ -22,34 +22,25 @@ use vertebrae_core::{
 #[derive(Default)]
 struct MockState {
     tasks: HashMap<TaskId, Task>,
+    /// child_id -> parent_id
     parents: HashMap<TaskId, TaskId>,
+    /// task_id -> set of blocker_ids
     dependencies: HashMap<TaskId, HashSet<TaskId>>,
     workflows: HashMap<WorkflowId, Workflow>,
+    /// executions stored by id
     executions: HashMap<StepExecutionId, StepExecution>,
+    /// task runs stored by id
     task_runs: HashMap<TaskRunId, TaskRun>,
+    /// logs stored by id
     logs: HashMap<SessionLogId, SessionLog>,
+    /// steps stored by id
     steps: HashMap<StepId, Step>,
+    /// artifacts stored by id
     artifacts: HashMap<ArtifactId, Artifact>,
     artifact_subjects: HashMap<ArtifactId, (String, String)>,
+    /// next server-assigned section order by task and section type
     next_section_orders: HashMap<(TaskId, SectionType), u32>,
     next_id: u64,
-}
-
-fn make_workflow(id: WorkflowId, name: String) -> Workflow {
-    Workflow {
-        id: Some(id),
-        name,
-        description: None,
-        initial_step: None,
-        metadata: HashMap::new(),
-        order: 0,
-        is_default: false,
-        kanban_column: None,
-        factory_name: None,
-        transitions: Vec::new(),
-        created_at: Some(Utc::now()),
-        updated_at: Some(Utc::now()),
-    }
 }
 
 impl MockState {
@@ -57,80 +48,6 @@ impl MockState {
         self.next_id += 1;
         uuid::Uuid::from_u128(MOCK_ID_BASE | u128::from(self.next_id)).into()
     }
-
-    fn ensure_task(&self, id: TaskId) -> ServiceResult<()> {
-        if !self.tasks.contains_key(&id) {
-            return Err(ServiceError::task_not_found(id));
-        }
-
-        Ok(())
-    }
-
-    fn ensure_unique_logical_name(
-        &self,
-        exclude: Option<ArtifactId>,
-        subject: &(String, String),
-        logical_name: Option<&str>,
-    ) -> ServiceResult<()> {
-        if let Some(logical_name) = logical_name
-            && self.artifacts.iter().any(|(other_id, artifact)| {
-                exclude != Some(*other_id)
-                    && artifact.logical_name.as_deref() == Some(logical_name)
-                    && self.artifact_subjects.get(other_id) == Some(subject)
-            })
-        {
-            return Err(ServiceError::validation_failed(format!(
-                "artifact logical name '{logical_name}' already exists for this subject"
-            )));
-        }
-
-        Ok(())
-    }
-
-    fn task_mut(&mut self, id: TaskId) -> ServiceResult<&mut Task> {
-        self.tasks
-            .get_mut(&id)
-            .ok_or_else(|| ServiceError::task_not_found(id))
-    }
-}
-
-fn resolve_prefix<K: Copy>(
-    ids: impl IntoIterator<Item = vertebrae_core::Id<K>>,
-    prefix: &str,
-    kind: &str,
-) -> ServiceResult<vertebrae_core::Id<K>> {
-    let prefix_lower = prefix.to_lowercase();
-    let matches: Vec<_> = ids
-        .into_iter()
-        .filter(|id| id.to_string().starts_with(&prefix_lower))
-        .collect();
-
-    match matches.as_slice() {
-        [] => Err(ServiceError::validation_failed(format!(
-            "{kind} with prefix '{prefix}' not found"
-        ))),
-        [id] => Ok(*id),
-        _ => Err(ServiceError::validation_failed(format!(
-            "ambiguous prefix '{prefix}': multiple {kind}s match: {}",
-            matches
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-                .join(", ")
-        ))),
-    }
-}
-
-fn find_section_mut<'a>(
-    task: &'a mut Task,
-    section_type: &SectionType,
-    ordinal: u32,
-    missing: &str,
-) -> ServiceResult<&'a mut Section> {
-    task.sections
-        .iter_mut()
-        .find(|s| s.section_type == *section_type && s.order == Some(ordinal))
-        .ok_or_else(|| ServiceError::validation_failed(missing))
 }
 
 type State = Arc<Mutex<MockState>>;
@@ -146,14 +63,37 @@ impl Memory {
     pub(crate) async fn create_task(&self, options: CreateTaskOptions) -> ServiceResult<TaskId> {
         let mut s = self.state.lock().unwrap();
         let id = options.id.unwrap_or_else(|| s.gen_id());
-        let mut task = Task::new(id, options.title, options.level.unwrap_or(Level::Task));
-        task.description = options.description;
-        task.priority = options.priority;
-        task.tags = options.tags;
-        task.worktree = options.worktree;
-        task.workflow_id = options.workflow_id;
-        task.parent_id = options.parent_id;
-        task.dependency_ids = options.depends_on.clone();
+        let task = Task {
+            id,
+            title: options.title.clone(),
+            description: options.description.clone(),
+            level: options.level.clone().unwrap_or(Level::Task),
+            priority: options.priority.clone(),
+            tags: options.tags.clone(),
+            created_at: Some(Utc::now()),
+            updated_at: Some(Utc::now()),
+            started_at: None,
+            completed_at: None,
+            sections: vec![],
+            code_refs: vec![],
+            blockers: vec![],
+            dependents: vec![],
+            children: vec![],
+            archived: false,
+            worktree: options.worktree.clone(),
+            rejection_reason: None,
+            project_id: None,
+            number: None,
+            key: None,
+            workflow_id: options.workflow_id,
+            current_step_id: None,
+            workflow_name: None,
+            step_name: None,
+            step_type: None,
+            run_controls: None,
+            parent_id: options.parent_id,
+            dependency_ids: options.depends_on.clone(),
+        };
         s.tasks.insert(id, task);
 
         if let Some(parent_id) = &options.parent_id {
@@ -183,6 +123,7 @@ impl Memory {
             .cloned()
             .ok_or_else(|| ServiceError::task_not_found(id))?;
 
+        // Populate children from parent relationships
         task.children = s
             .parents
             .iter()
@@ -190,6 +131,7 @@ impl Memory {
             .filter_map(|(c, _)| s.tasks.get(c).cloned())
             .collect();
 
+        // Populate blockers from dependencies
         if let Some(blocker_ids) = s.dependencies.get(&id) {
             task.blockers = blocker_ids
                 .iter()
@@ -197,6 +139,7 @@ impl Memory {
                 .collect();
         }
 
+        // Populate dependents (tasks that depend on this one)
         task.dependents = s
             .dependencies
             .iter()
@@ -209,18 +152,17 @@ impl Memory {
 
     pub(crate) async fn resolve_task_id(&self, prefix: &str) -> ServiceResult<TaskId> {
         let s = self.state.lock().unwrap();
-        let matches: Vec<TaskId> = s
+        let matches: Vec<&TaskId> = s
             .tasks
             .keys()
             .filter(|id| id.to_string().starts_with(prefix))
-            .copied()
             .collect();
-
-        match matches.as_slice() {
-            [] => Err(ServiceError::task_not_found(prefix)),
-            [id] => Ok(*id),
+        match matches.len() {
+            0 => Err(ServiceError::task_not_found(prefix)),
+            1 => Ok(*matches[0]),
             _ => Err(ServiceError::validation_failed(format!(
-                "Prefix '{prefix}' matches multiple tasks"
+                "Prefix '{}' matches multiple tasks",
+                prefix
             ))),
         }
     }
@@ -231,8 +173,10 @@ impl Memory {
         options: UpdateTaskOptions,
     ) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        let task = s.task_mut(id)?;
-
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
         if let Some(title) = &options.title {
             task.title = title.clone();
         }
@@ -257,18 +201,28 @@ impl Memory {
         task_id: TaskId,
         step_id: StepId,
     ) -> ServiceResult<()> {
-        self.state
-            .lock()
-            .unwrap()
-            .task_mut(task_id)?
-            .current_step_id = Some(step_id);
+        let mut s = self.state.lock().unwrap();
+        let task = s
+            .tasks
+            .get_mut(&task_id)
+            .ok_or_else(|| ServiceError::task_not_found(task_id))?;
+        task.current_step_id = Some(step_id);
         Ok(())
+    }
+
+    pub(crate) async fn advance_to_step(
+        &self,
+        task_id: TaskId,
+        step_id: StepId,
+    ) -> ServiceResult<()> {
+        self.set_current_step(task_id, step_id).await
     }
 
     pub(crate) async fn delete_task(&self, id: TaskId, cascade: bool) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        s.ensure_task(id)?;
-
+        if !s.tasks.contains_key(&id) {
+            return Err(ServiceError::task_not_found(id));
+        }
         if cascade {
             let children: Vec<TaskId> = s
                 .parents
@@ -282,10 +236,10 @@ impl Memory {
                 s.dependencies.remove(&child_id);
             }
         }
-
         s.tasks.remove(&id);
         s.parents.remove(&id);
         s.dependencies.remove(&id);
+        // Remove from other tasks' dependency sets
         for deps in s.dependencies.values_mut() {
             deps.remove(&id);
         }
@@ -293,7 +247,8 @@ impl Memory {
     }
 
     pub(crate) async fn task_exists(&self, id: TaskId) -> ServiceResult<bool> {
-        Ok(self.state.lock().unwrap().tasks.contains_key(&id))
+        let s = self.state.lock().unwrap();
+        Ok(s.tasks.contains_key(&id))
     }
 
     pub(crate) async fn list_tasks(&self, filter: &TaskFilter) -> ServiceResult<Vec<Task>> {
@@ -329,9 +284,14 @@ impl Memory {
         parent_id: TaskId,
     ) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        s.ensure_task(child_id)?;
-        s.ensure_task(parent_id)?;
+        if !s.tasks.contains_key(&child_id) {
+            return Err(ServiceError::task_not_found(child_id));
+        }
+        if !s.tasks.contains_key(&parent_id) {
+            return Err(ServiceError::task_not_found(parent_id));
+        }
         s.parents.insert(child_id, parent_id);
+        // Also update the task's parent_id field
         if let Some(task) = s.tasks.get_mut(&child_id) {
             task.parent_id = Some(parent_id);
         }
@@ -341,6 +301,7 @@ impl Memory {
     pub(crate) async fn remove_parent(&self, child_id: TaskId) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
         s.parents.remove(&child_id);
+        // Also clear the task's parent_id field
         if let Some(task) = s.tasks.get_mut(&child_id) {
             task.parent_id = None;
         }
@@ -353,12 +314,17 @@ impl Memory {
         depends_on_id: TaskId,
     ) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        s.ensure_task(task_id)?;
-        s.ensure_task(depends_on_id)?;
+        if !s.tasks.contains_key(&task_id) {
+            return Err(ServiceError::task_not_found(task_id));
+        }
+        if !s.tasks.contains_key(&depends_on_id) {
+            return Err(ServiceError::task_not_found(depends_on_id));
+        }
         s.dependencies
             .entry(task_id)
             .or_default()
             .insert(depends_on_id);
+        // Also update the task's dependency_ids field
         if let Some(task) = s.tasks.get_mut(&task_id)
             && !task.dependency_ids.contains(&depends_on_id)
         {
@@ -376,6 +342,7 @@ impl Memory {
         if let Some(deps) = s.dependencies.get_mut(&task_id) {
             deps.remove(&depends_on_id);
         }
+        // Also update the task's dependency_ids field
         if let Some(task) = s.tasks.get_mut(&task_id) {
             task.dependency_ids.retain(|id| *id != depends_on_id);
         }
@@ -384,7 +351,9 @@ impl Memory {
 
     pub(crate) async fn get_blockers(&self, id: TaskId) -> ServiceResult<Vec<BlockerNode>> {
         let s = self.state.lock().unwrap();
-        s.ensure_task(id)?;
+        if !s.tasks.contains_key(&id) {
+            return Err(ServiceError::task_not_found(id));
+        }
         let blockers = s
             .dependencies
             .get(&id)
@@ -423,11 +392,16 @@ impl Memory {
         to_id: TaskId,
     ) -> ServiceResult<Option<Vec<TaskId>>> {
         let s = self.state.lock().unwrap();
-        s.ensure_task(from_id)?;
-        s.ensure_task(to_id)?;
+        if !s.tasks.contains_key(&from_id) {
+            return Err(ServiceError::task_not_found(from_id));
+        }
+        if !s.tasks.contains_key(&to_id) {
+            return Err(ServiceError::task_not_found(to_id));
+        }
         if from_id == to_id {
             return Ok(Some(vec![from_id]));
         }
+        // Simple BFS
         let mut visited = HashSet::new();
         let mut queue = std::collections::VecDeque::new();
         let mut parent_map: HashMap<TaskId, TaskId> = HashMap::new();
@@ -440,6 +414,7 @@ impl Memory {
                         visited.insert(*dep);
                         parent_map.insert(*dep, current);
                         if *dep == to_id {
+                            // Reconstruct path
                             let mut path = vec![to_id];
                             let mut cur = to_id;
                             while let Some(prev) = parent_map.get(&cur) {
@@ -458,7 +433,8 @@ impl Memory {
     }
 
     pub(crate) async fn get_parent(&self, task_id: TaskId) -> ServiceResult<Option<TaskId>> {
-        Ok(self.state.lock().unwrap().parents.get(&task_id).cloned())
+        let s = self.state.lock().unwrap();
+        Ok(s.parents.get(&task_id).cloned())
     }
 
     pub(crate) async fn get_children(&self, task_id: TaskId) -> ServiceResult<Vec<TaskId>> {
@@ -493,24 +469,31 @@ impl Memory {
         mut section: Section,
     ) -> ServiceResult<Section> {
         let mut s = self.state.lock().unwrap();
-        s.ensure_task(id)?;
+        if !s.tasks.contains_key(&id) {
+            return Err(ServiceError::task_not_found(id));
+        }
 
         let key = (id, section.section_type.clone());
-        let next_order = s.next_section_orders.entry(key).or_insert(0);
-        let order = match section.order {
+        let assigned_order = match section.order {
             Some(order) => {
+                let next_order = s.next_section_orders.entry(key).or_insert(0);
                 *next_order = (*next_order).max(order + 1);
-                order
+                Some(order)
             }
             None => {
+                let next_order = s.next_section_orders.entry(key).or_insert(0);
                 let order = *next_order;
                 *next_order += 1;
-                order
+                Some(order)
             }
         };
-        section.order = Some(order);
+        section.order = assigned_order;
 
-        s.task_mut(id)?.sections.push(section.clone());
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
+        task.sections.push(section.clone());
         Ok(section)
     }
 
@@ -520,12 +503,12 @@ impl Memory {
         section_type: SectionType,
         _indices: Option<Vec<usize>>,
     ) -> ServiceResult<()> {
-        self.state
-            .lock()
-            .unwrap()
-            .task_mut(id)?
-            .sections
-            .retain(|s| s.section_type != section_type);
+        let mut s = self.state.lock().unwrap();
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
+        task.sections.retain(|s| s.section_type != section_type);
         Ok(())
     }
 
@@ -537,9 +520,17 @@ impl Memory {
         new_content: &str,
     ) -> ServiceResult<Section> {
         let mut s = self.state.lock().unwrap();
-        let sec = find_section_mut(s.task_mut(id)?, &section_type, ordinal, "Section not found")?;
-        sec.content = new_content.to_string();
-        Ok(sec.clone())
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
+        for sec in &mut task.sections {
+            if sec.section_type == section_type && sec.order == Some(ordinal) {
+                sec.content = new_content.to_string();
+                return Ok(sec.clone());
+            }
+        }
+        Err(ServiceError::validation_failed("Section not found"))
     }
 
     pub(crate) async fn remove_section_by_ordinal(
@@ -549,12 +540,17 @@ impl Memory {
         ordinal: u32,
     ) -> ServiceResult<Section> {
         let mut s = self.state.lock().unwrap();
-        let task = s.task_mut(id)?;
-        let index = task
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
+        let Some(index) = task
             .sections
             .iter()
             .position(|s| s.section_type == section_type && s.order == Some(ordinal))
-            .ok_or_else(|| ServiceError::validation_failed("Section not found"))?;
+        else {
+            return Err(ServiceError::validation_failed("Section not found"));
+        };
         Ok(task.sections.remove(index))
     }
 
@@ -564,14 +560,17 @@ impl Memory {
         section_order: u32,
     ) -> ServiceResult<Section> {
         let mut s = self.state.lock().unwrap();
-        let sec = find_section_mut(
-            s.task_mut(id)?,
-            &SectionType::ChecklistItem,
-            section_order,
-            "Checklist item not found",
-        )?;
-        sec.mark_done();
-        Ok(sec.clone())
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
+        for sec in &mut task.sections {
+            if sec.section_type == SectionType::ChecklistItem && sec.order == Some(section_order) {
+                sec.mark_done();
+                return Ok(sec.clone());
+            }
+        }
+        Err(ServiceError::validation_failed("Checklist item not found"))
     }
 
     pub(crate) async fn toggle_checklist_item_done(
@@ -580,30 +579,32 @@ impl Memory {
         ordinal: u32,
     ) -> ServiceResult<Section> {
         let mut s = self.state.lock().unwrap();
-        let sec = find_section_mut(
-            s.task_mut(id)?,
-            &SectionType::ChecklistItem,
-            ordinal,
-            "Checklist item not found",
-        )?;
-
-        if sec.done.unwrap_or(false) {
-            sec.done = Some(false);
-            sec.done_at = None;
-        } else {
-            sec.mark_done();
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
+        for sec in &mut task.sections {
+            if sec.section_type == SectionType::ChecklistItem && sec.order == Some(ordinal) {
+                let currently_done = sec.done.unwrap_or(false);
+                if currently_done {
+                    sec.done = Some(false);
+                    sec.done_at = None;
+                } else {
+                    sec.mark_done();
+                }
+                return Ok(sec.clone());
+            }
         }
-
-        Ok(sec.clone())
+        Err(ServiceError::validation_failed("Checklist item not found"))
     }
 
     pub(crate) async fn add_code_ref(&self, id: TaskId, code_ref: CodeRef) -> ServiceResult<()> {
-        self.state
-            .lock()
-            .unwrap()
-            .task_mut(id)?
-            .code_refs
-            .push(code_ref);
+        let mut s = self.state.lock().unwrap();
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
+        task.code_refs.push(code_ref);
         Ok(())
     }
 
@@ -613,21 +614,29 @@ impl Memory {
         indices: Option<Vec<usize>>,
     ) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        let task = s.task_mut(id)?;
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
 
-        match indices {
-            Some(mut sorted) => {
-                sorted.sort_by(|a, b| b.cmp(a));
-                for idx in sorted {
-                    if idx < task.code_refs.len() {
-                        task.code_refs.remove(idx);
-                    }
+        if let Some(indices) = indices {
+            // Remove refs at specific indices (in reverse order to preserve indices)
+            let mut sorted_indices = indices;
+            sorted_indices.sort_by(|a, b| b.cmp(a));
+            for idx in sorted_indices {
+                if idx < task.code_refs.len() {
+                    task.code_refs.remove(idx);
                 }
             }
-            None => task.code_refs.clear(),
+        } else {
+            // If no indices specified, remove all refs
+            task.code_refs.clear();
         }
-
         Ok(())
+    }
+
+    pub(crate) async fn append_ref(&self, id: TaskId, code_ref: &CodeRef) -> ServiceResult<()> {
+        self.add_code_ref(id, code_ref.clone()).await
     }
 
     pub(crate) async fn append_section_ref(
@@ -637,12 +646,13 @@ impl Memory {
         code_ref: &CodeRef,
     ) -> ServiceResult<()> {
         let mut s = self.state.lock().unwrap();
-        let task = s.task_mut(id)?;
-
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
         if section_index < task.sections.len() {
             task.sections[section_index].refs.push(code_ref.clone());
         }
-
         Ok(())
     }
 }
@@ -654,12 +664,20 @@ impl Memory {
     ) -> ServiceResult<WorkflowId> {
         let mut s = self.state.lock().unwrap();
         let id = s.gen_id();
-        let mut wf = make_workflow(id, options.name);
-        wf.description = options.description;
-        wf.order = options.order;
-        wf.is_default = options.is_default;
-        wf.kanban_column = options.kanban_column;
-        wf.factory_name = options.factory_name;
+        let wf = Workflow {
+            id: Some(id),
+            name: options.name.clone(),
+            description: options.description.clone(),
+            initial_step: None,
+            metadata: std::collections::HashMap::new(),
+            order: options.order,
+            is_default: options.is_default,
+            kanban_column: options.kanban_column.clone(),
+            factory_name: options.factory_name.clone(),
+            transitions: Vec::new(),
+            created_at: Some(Utc::now()),
+            updated_at: Some(Utc::now()),
+        };
         s.workflows.insert(id, wf);
         Ok(id)
     }
@@ -674,7 +692,29 @@ impl Memory {
 
     pub(crate) async fn resolve_workflow_id(&self, prefix: &str) -> ServiceResult<WorkflowId> {
         let s = self.state.lock().unwrap();
-        resolve_prefix(s.workflows.keys().copied(), prefix, "workflow")
+        let prefix_lower = prefix.to_lowercase();
+        let matches: Vec<WorkflowId> = s
+            .workflows
+            .keys()
+            .filter(|id| id.to_string().starts_with(&prefix_lower))
+            .copied()
+            .collect();
+        match matches.len() {
+            0 => Err(ServiceError::validation_failed(format!(
+                "workflow with prefix '{}' not found",
+                prefix
+            ))),
+            1 => Ok(matches.into_iter().next().unwrap()),
+            _ => Err(ServiceError::validation_failed(format!(
+                "ambiguous prefix '{}': multiple workflows match: {}",
+                prefix,
+                matches
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
+        }
     }
 
     pub(crate) async fn list_workflows(&self) -> ServiceResult<Vec<WorkflowSummary>> {
@@ -700,14 +740,8 @@ impl Memory {
     }
 
     pub(crate) async fn list_workflows_full(&self) -> ServiceResult<Vec<Workflow>> {
-        Ok(self
-            .state
-            .lock()
-            .unwrap()
-            .workflows
-            .values()
-            .cloned()
-            .collect())
+        let s = self.state.lock().unwrap();
+        Ok(s.workflows.values().cloned().collect())
     }
 
     pub(crate) async fn update_workflow(
@@ -738,7 +772,8 @@ impl Memory {
     }
 
     pub(crate) async fn delete_workflow(&self, id: WorkflowId) -> ServiceResult<()> {
-        self.state.lock().unwrap().workflows.remove(&id);
+        let mut s = self.state.lock().unwrap();
+        s.workflows.remove(&id);
         Ok(())
     }
 
@@ -809,20 +844,28 @@ impl Memory {
         })
     }
 
-    pub(crate) async fn list_workflow_transitions_with_names(
+    pub(crate) async fn list_workflow_transitions(
         &self,
         _from_workflow_id: Option<WorkflowId>,
+    ) -> ServiceResult<Vec<WorkflowTransition>> {
+        Ok(vec![])
+    }
+
+    pub(crate) async fn list_workflow_transitions_with_names(
+        &self,
+        from_workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<(
         Vec<WorkflowTransition>,
         std::collections::HashMap<WorkflowId, String>,
     )> {
+        let transitions = self.list_workflow_transitions(from_workflow_id).await?;
         let workflow_names = self
             .list_workflows()
             .await?
             .into_iter()
             .map(|workflow| (workflow.id, workflow.name))
             .collect();
-        Ok((vec![], workflow_names))
+        Ok((transitions, workflow_names))
     }
 
     pub(crate) async fn delete_workflow_transition(
@@ -880,7 +923,8 @@ impl Memory {
         &self,
         id: StepExecutionId,
     ) -> ServiceResult<Option<StepExecution>> {
-        Ok(self.state.lock().unwrap().executions.get(&id).cloned())
+        let s = self.state.lock().unwrap();
+        Ok(s.executions.get(&id).cloned())
     }
 
     pub(crate) async fn list_executions_for_task(
@@ -962,7 +1006,8 @@ impl Memory {
     }
 
     pub(crate) async fn active_run(&self, task_id: TaskId) -> ServiceResult<Option<TaskRun>> {
-        Ok(active_run_for_task(&self.state.lock().unwrap(), task_id))
+        let s = self.state.lock().unwrap();
+        Ok(active_run_for_task(&s, task_id))
     }
 
     pub(crate) async fn task_runs(&self, task_id: TaskId) -> ServiceResult<Vec<TaskRun>> {
@@ -997,6 +1042,7 @@ impl Memory {
             .task_runs
             .values()
             .filter_map(|run| s.tasks.get(&run.task_id).map(|task| (run, task)))
+            // Sacrum joins each run's task to its workflow.
             .filter(|(_, task)| task.workflow_id.is_some() && !task.archived)
             .filter(|(run, task)| {
                 search.is_empty()
@@ -1048,13 +1094,8 @@ impl Memory {
     }
 
     pub(crate) async fn task_run(&self, task_run_id: TaskRunId) -> ServiceResult<Option<TaskRun>> {
-        Ok(self
-            .state
-            .lock()
-            .unwrap()
-            .task_runs
-            .get(&task_run_id)
-            .cloned())
+        let s = self.state.lock().unwrap();
+        Ok(s.task_runs.get(&task_run_id).cloned())
     }
 
     pub(crate) async fn task_run_trace(
@@ -1068,17 +1109,18 @@ impl Memory {
                     && run.root_task_run_id.is_none_or(|id| id == root_task_run_id) => {}
             Some(_) => {
                 return Err(ServiceError::validation_failed(format!(
-                    "task run trace must be requested by root TaskRun ID: {root_task_run_id}"
+                    "task run trace must be requested by root TaskRun ID: {}",
+                    root_task_run_id
                 )));
             }
             None => {
                 return Err(ServiceError::validation_failed(format!(
-                    "task run not found: {root_task_run_id}"
+                    "task run not found: {}",
+                    root_task_run_id
                 )));
             }
         }
-
-        let task_runs: Vec<TaskRun> = s
+        let runs: Vec<TaskRun> = s
             .task_runs
             .values()
             .filter(|run| {
@@ -1086,25 +1128,38 @@ impl Memory {
             })
             .cloned()
             .collect();
-        let run_ids: HashSet<TaskRunId> = task_runs.iter().map(|run| run.id).collect();
+        if runs.is_empty() {
+            return Err(ServiceError::validation_failed(format!(
+                "task run not found: {}",
+                root_task_run_id
+            )));
+        }
+        let run_ids: HashSet<TaskRunId> = runs.iter().map(|run| run.id).collect();
         let step_executions: Vec<StepExecution> = s
             .executions
             .values()
-            .filter(|e| e.task_run_id.is_some_and(|id| run_ids.contains(&id)))
+            .filter(|execution| {
+                execution
+                    .task_run_id
+                    .is_some_and(|id| run_ids.contains(&id))
+            })
             .cloned()
             .collect();
-        let exec_ids: HashSet<StepExecutionId> =
-            step_executions.iter().filter_map(|e| e.id).collect();
-        let session_logs = s
-            .logs
-            .values()
-            .filter(|log| exec_ids.contains(&log.step_execution_id))
-            .cloned()
-            .collect();
+        let session_logs = {
+            let execution_ids: HashSet<StepExecutionId> = step_executions
+                .iter()
+                .filter_map(|execution| execution.id)
+                .collect();
+            s.logs
+                .values()
+                .filter(|log| execution_ids.contains(&log.step_execution_id))
+                .cloned()
+                .collect()
+        };
 
         Ok(TaskRunTrace {
             root_task_run_id,
-            task_runs,
+            task_runs: runs,
             step_executions,
             session_logs,
         })
@@ -1205,7 +1260,9 @@ impl Memory {
         &self,
         _execution_id: StepExecutionId,
     ) -> ServiceResult<vertebrae_core::HumanInputDraft> {
-        unsupported_draft()
+        Err(ServiceError::validation_failed(
+            "human_input drafts are not supported by the mock backend",
+        ))
     }
 
     pub(crate) async fn set_human_input_draft(
@@ -1213,21 +1270,19 @@ impl Memory {
         _execution_id: StepExecutionId,
         _values: serde_json::Map<String, serde_json::Value>,
     ) -> ServiceResult<vertebrae_core::HumanInputDraft> {
-        unsupported_draft()
+        Err(ServiceError::validation_failed(
+            "human_input drafts are not supported by the mock backend",
+        ))
     }
 
     pub(crate) async fn submit_human_input_draft(
         &self,
         _execution_id: StepExecutionId,
     ) -> ServiceResult<vertebrae_core::HumanInputDraft> {
-        unsupported_draft()
+        Err(ServiceError::validation_failed(
+            "human_input drafts are not supported by the mock backend",
+        ))
     }
-}
-
-fn unsupported_draft() -> ServiceResult<vertebrae_core::HumanInputDraft> {
-    Err(ServiceError::validation_failed(
-        "human_input drafts are not supported by the mock backend",
-    ))
 }
 
 impl Memory {
@@ -1243,13 +1298,18 @@ impl Memory {
     }
 
     pub(crate) async fn create_step_with_id(&self, id: StepId, step: &Step) -> ServiceResult<Step> {
-        let mut with_id = step.clone();
-        with_id.id = Some(id);
-        self.create_step(&with_id).await
+        self.steps.created.lock().unwrap().push(step.clone());
+        vertebrae_core::validate_step_config(step)?;
+        let mut s = self.state.lock().unwrap();
+        let mut stored = step.clone();
+        stored.id = Some(id);
+        s.steps.insert(id, stored.clone());
+        Ok(stored)
     }
 
     pub(crate) async fn get_step(&self, id: StepId) -> ServiceResult<Option<Step>> {
-        Ok(self.state.lock().unwrap().steps.get(&id).cloned())
+        let s = self.state.lock().unwrap();
+        Ok(s.steps.get(&id).cloned())
     }
 
     pub(crate) async fn resolve_step_id(
@@ -1258,12 +1318,33 @@ impl Memory {
         workflow_id: Option<WorkflowId>,
     ) -> ServiceResult<StepId> {
         let s = self.state.lock().unwrap();
-        let ids = s
+        let prefix_lower = prefix.to_lowercase();
+        let matches: Vec<StepId> = s
             .steps
             .iter()
-            .filter(|(_, step)| workflow_id.is_none_or(|wf| step.workflow_id == wf))
-            .map(|(id, _)| *id);
-        resolve_prefix(ids, prefix, "step")
+            .filter(|(_, step)| match workflow_id {
+                Some(wf) => step.workflow_id == wf,
+                None => true,
+            })
+            .filter(|(id, _)| id.to_string().starts_with(&prefix_lower))
+            .map(|(id, _)| *id)
+            .collect();
+        match matches.len() {
+            0 => Err(ServiceError::validation_failed(format!(
+                "step with prefix '{}' not found",
+                prefix
+            ))),
+            1 => Ok(matches.into_iter().next().unwrap()),
+            _ => Err(ServiceError::validation_failed(format!(
+                "ambiguous prefix '{}': multiple steps match: {}",
+                prefix,
+                matches
+                    .iter()
+                    .map(ToString::to_string)
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            ))),
+        }
     }
 
     pub(crate) async fn list_steps_for_workflow(
@@ -1321,12 +1402,14 @@ impl Memory {
     }
 
     pub(crate) async fn delete_step(&self, id: StepId) -> ServiceResult<()> {
-        self.state.lock().unwrap().steps.remove(&id);
+        let mut s = self.state.lock().unwrap();
+        s.steps.remove(&id);
         Ok(())
     }
 
     pub(crate) async fn list_all_steps(&self) -> ServiceResult<Vec<Step>> {
-        Ok(self.state.lock().unwrap().steps.values().cloned().collect())
+        let s = self.state.lock().unwrap();
+        Ok(s.steps.values().cloned().collect())
     }
 }
 
@@ -1343,7 +1426,16 @@ impl Memory {
             .clone()
             .zip(input.subject_id.clone())
             .unwrap_or_else(|| ("project".to_string(), "mock-project".to_string()));
-        state.ensure_unique_logical_name(None, &subject, input.logical_name.as_deref())?;
+        if let Some(logical_name) = input.logical_name.as_deref()
+            && state.artifacts.iter().any(|(id, artifact)| {
+                artifact.logical_name.as_deref() == Some(logical_name)
+                    && state.artifact_subjects.get(id) == Some(&subject)
+            })
+        {
+            return Err(ServiceError::validation_failed(format!(
+                "artifact logical name '{logical_name}' already exists for this subject"
+            )));
+        }
         let id = state.gen_id();
         let now = Utc::now();
         let artifact = Artifact {
@@ -1438,12 +1530,16 @@ impl Memory {
             .logical_name
             .as_ref()
             .or(artifact.logical_name.as_ref());
-        if let Some(subject) = subject.as_ref() {
-            state.ensure_unique_logical_name(
-                Some(id),
-                subject,
-                logical_name.map(String::as_str),
-            )?;
+        if let (Some(subject), Some(logical_name)) = (subject.as_ref(), logical_name)
+            && state.artifacts.iter().any(|(other_id, artifact)| {
+                *other_id != id
+                    && artifact.logical_name.as_deref() == Some(logical_name)
+                    && state.artifact_subjects.get(other_id) == Some(subject)
+            })
+        {
+            return Err(ServiceError::validation_failed(format!(
+                "artifact logical name '{logical_name}' already exists for this subject"
+            )));
         }
         let artifact = state
             .artifacts
@@ -1488,13 +1584,27 @@ pub struct MockSeeder {
 }
 
 impl MockSeeder {
+    /// Insert a workflow with a specific ID into the mock state.
     pub fn insert_workflow(&self, id: &str, name: &str) {
         let id: WorkflowId = vertebrae_core::Id::fixture(id);
-        self.state
-            .lock()
-            .unwrap()
-            .workflows
-            .insert(id, make_workflow(id, name.to_string()));
+        let mut s = self.state.lock().unwrap();
+        s.workflows.insert(
+            id,
+            Workflow {
+                id: Some(id),
+                name: name.to_string(),
+                description: None,
+                initial_step: None,
+                metadata: std::collections::HashMap::new(),
+                order: 0,
+                is_default: false,
+                kanban_column: None,
+                factory_name: None,
+                transitions: Vec::new(),
+                created_at: Some(Utc::now()),
+                updated_at: Some(Utc::now()),
+            },
+        );
     }
 }
 
@@ -1506,6 +1616,7 @@ impl Memory {
     ) -> ServiceResult<Notification> {
         validate_notification_message(message)?;
         let mut notifications = self.notifications.lock().unwrap();
+        // Microsecond timestamps, strictly increasing, like Sacrum's history order.
         let now = chrono::SubsecRound::trunc_subsecs(Utc::now(), 6);
         let inserted_at = notifications.last().map_or(now, |last| {
             now.max(last.inserted_at + chrono::Duration::microseconds(1))
@@ -1637,13 +1748,23 @@ impl Memory {
 
         for workflow in &bundle.workflows {
             let workflow_id = state.gen_id();
-            let mut wf = make_workflow(workflow_id, workflow.name.clone());
-            wf.description = workflow.description.clone();
-            wf.order = workflow.display_order;
-            wf.is_default = workflow.is_default;
-            wf.kanban_column = workflow.kanban_column.clone();
-            wf.factory_name = workflow.factory_name.clone();
-            state.workflows.insert(workflow_id, wf);
+            state.workflows.insert(
+                workflow_id,
+                Workflow {
+                    id: Some(workflow_id),
+                    name: workflow.name.clone(),
+                    description: workflow.description.clone(),
+                    initial_step: None,
+                    metadata: Default::default(),
+                    order: workflow.display_order,
+                    is_default: workflow.is_default,
+                    kanban_column: workflow.kanban_column.clone(),
+                    factory_name: workflow.factory_name.clone(),
+                    transitions: Vec::new(),
+                    created_at: Some(Utc::now()),
+                    updated_at: Some(Utc::now()),
+                },
+            );
             workflow_mappings.insert(workflow.workflow_ref.clone(), workflow_id);
 
             for step in &workflow.steps {
@@ -1677,8 +1798,16 @@ impl Memory {
         Ok(vertebrae_core::WorkflowBundleManifest::empty())
     }
 
+    pub(crate) async fn get_task_without_lookups(&self, id: TaskId) -> ServiceResult<Task> {
+        self.get_task(id).await
+    }
+
+    pub(crate) async fn get_task_summary(&self, id: TaskId) -> ServiceResult<Task> {
+        self.get_task(id).await
+    }
+
     pub(crate) async fn get_task_title(&self, id: TaskId) -> ServiceResult<String> {
-        Ok(self.get_task(id).await?.title)
+        Ok(self.get_task_summary(id).await?.title)
     }
 
     pub(crate) async fn get_task_titles(
@@ -1697,6 +1826,24 @@ impl Memory {
         _id: TaskId,
     ) -> ServiceResult<Option<TaskShowBundle>> {
         Ok(None)
+    }
+
+    pub(crate) async fn list_tasks_without_lookups(
+        &self,
+        filter: &TaskFilter,
+    ) -> ServiceResult<Vec<Task>> {
+        self.list_tasks(filter).await
+    }
+
+    pub(crate) async fn list_tasks_with_lookups(
+        &self,
+        filter: &TaskFilter,
+        _workflow_names: Option<&std::collections::HashMap<WorkflowId, String>>,
+        _step_names: Option<&std::collections::HashMap<StepId, String>>,
+        _step_types: Option<&std::collections::HashMap<StepId, StepType>>,
+    ) -> ServiceResult<Vec<Task>> {
+        // Default: ignore the lookups and call list_tasks
+        self.list_tasks(filter).await
     }
 
     pub(crate) async fn sync_dependencies(

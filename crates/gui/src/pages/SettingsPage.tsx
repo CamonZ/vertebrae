@@ -5,7 +5,6 @@ import { Modal } from "../components/molecules/Modal";
 import { SettingsNavTree } from "../components/settings/SettingsNavTree";
 import { SharedConfigSettings, type ConfigSection } from "../components/settings/SharedConfigSettings";
 import { VertebraeModelSettings } from "../components/settings/vertebraeModel/VertebraeModelSettings";
-import { useShellHeader } from "../hooks/useShellHeader";
 import { useGuiUpdateStore, type GuiUpdateInfo, type GuiUpdateState, type LocalBackendUpdateInfo } from "../stores/guiUpdateStore";
 import { useUIStore } from "../stores/uiStore";
 import { adoptLocalBackend, applyApprovedGuiUpdate, applyApprovedLocalBackendUpdate, refreshLocalBackendUpdateState } from "../update";
@@ -134,7 +133,6 @@ export interface SettingsPageProps {
 }
 
 export function SettingsPage({ onApproveUpdate, onApproveLocalBackendUpdate }: SettingsPageProps = {}) {
-  useShellHeader("Settings");
   useLocalBackendProgressListener();
   const settingsContentRef = useRef<HTMLElement>(null);
   const revision = useUIStore((s) => s.chrome.revision);

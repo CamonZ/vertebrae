@@ -5,7 +5,6 @@ import mechanisms from "../components/MachineDiagram/flow/__fixtures__/mechanism
 import burstOptions from "../components/MachineDiagram/flow/__fixtures__/burstOptions.flow.yaml?raw";
 import sessionMigration from "../components/MachineDiagram/flow/__fixtures__/sessionMigration.flow.yaml?raw";
 import { FlowPlayer, parseFlowSpec, useFlowRegistry, useLaidOutFlow, type FlowSpec } from "../components/MachineDiagram";
-import { useShellHeader } from "../hooks/useShellHeader";
 
 const SPECS = [
   ["inline discussions", inlineDiscussions, false],
@@ -49,7 +48,6 @@ function DevFlow({ name, source, autoLayout, onActivate }: {
 }
 
 export function FlowPlayerDevPage() {
-  useShellHeader("Flow player (dev)");
   const [activated, setActivated] = useState<string[]>([]);
   return (
     <div className="flex h-full flex-col gap-6 overflow-auto p-4">

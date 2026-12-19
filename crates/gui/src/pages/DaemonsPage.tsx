@@ -17,7 +17,6 @@ import {
 import { useDaemonFleet } from "../hooks/useDaemonFleet";
 import { useDaemonMutations } from "../hooks/useDaemonMutations";
 import { usePanelExitTransition } from "../hooks/usePanelExitTransition";
-import { useShellHeader } from "../hooks/useShellHeader";
 import { useWebSocketStatus } from "../hooks/useWebSocketStatus";
 import { DaemonFleetList } from "./daemons/DaemonFleetList";
 
@@ -120,7 +119,6 @@ function useDaemonActions(
 }
 
 export function DaemonsPage() {
-  useShellHeader("Daemons");
   const fleet = useDaemonFleet();
   const [search, setSearch] = useState("");
   const [collapsedGroups, setCollapsedGroups] = useState<ReadonlySet<string>>(() => new Set(INITIALLY_COLLAPSED));

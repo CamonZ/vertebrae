@@ -1808,3 +1808,37 @@ async fn pipeline_step_should_not_show_element_with_title_within(
         tokio::time::sleep(poll_interval).await;
     }
 }
+
+/// Beside a page the title bar shows only the side chat's tab; every other
+/// open chat is behind the "+N" menu, so pick from whichever holds it.
+#[when(expr = "I pick the chat {string} from the title bar")]
+async fn pick_chat_from_title_bar(world: &mut GuiWorld, title: String) {
+    let wd = world
+        .webdriver
+        .as_ref()
+        .expect("WebDriver session not initialized")
+        .clone();
+    let client = wd.lock().await;
+
+    let pick_script = r#"
+        const title = arguments[0];
+        const named = (selector) =>
+          [...document.querySelectorAll(selector)].find((node) => node.textContent.includes(title));
+
+        const target = named("[role=tab]") ?? named("[data-testid=chat-tabs-overflow-item]");
+        if (target) { target.click(); return true; }
+
+        const overflow = document.querySelector("[data-testid=chat-tabs-overflow]");
+        if (overflow && overflow.getAttribute("aria-expanded") !== "true") overflow.click();
+        return false;
+    "#;
+
+    gui_acceptance::wait_for_js(
+        &client,
+        &format!("chat '{title}' in the title bar"),
+        pick_script,
+        vec![serde_json::Value::String(title.clone())],
+        std::time::Duration::from_secs(10),
+    )
+    .await;
+}

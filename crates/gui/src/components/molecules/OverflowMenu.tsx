@@ -7,6 +7,8 @@ export interface OverflowMenuItem {
   ariaLabel?: string;
   /** Tooltip text, e.g. to surface a keyboard shortcut. */
   title?: string;
+  /** Keyboard shortcut shown at the end of the row. */
+  shortcut?: string | null;
   onSelect: () => void;
   disabled?: boolean;
   danger?: boolean;
@@ -166,6 +168,11 @@ export function OverflowMenu({
                   {item.icon}
                 </span>
                 <span className="ovf-label">{item.label}</span>
+                {item.shortcut && (
+                  <span className="ovf-shortcut" aria-hidden>
+                    {item.shortcut}
+                  </span>
+                )}
                 {!!item.badge && (
                   <span className="ovf-badge" aria-hidden>
                     {item.badge}

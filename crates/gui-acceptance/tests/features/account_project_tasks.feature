@@ -35,7 +35,7 @@ Feature: Account task events stay with their owning project
     When I configure a gate chat reply that pauses between chunks
     And I click on the element with test id "human-input-gate-resolve"
     Then the GUI should show "Beginning primary review" within 10 seconds
-    When I click on the element with test id "chat-tabs-expand"
+    When I click on the element with test id "local-chat-workspace-expand"
     And I click on the element with test id "topbar-breadcrumb-project"
     And I switch to the second project
     And I release the gate chat reply
@@ -44,11 +44,9 @@ Feature: Account task events stay with their owning project
     And I submit the waiting gate's draft via the CLI
     Then the GUI should show "Gate closed" within 20 seconds
     And the original gate run should complete
-    When I click on the element with test id "chat-tabs-switcher"
-    And I click on the element containing text "Primary gate task"
+    When I pick the chat "Primary gate task" from the title bar
     Then the GUI should show an element with title "Run status: completed" within 10 seconds
-    When I click on the element with test id "chat-tabs-switcher"
-    And I click on the element containing text "Resolve approve"
+    When I pick the chat "Resolve approve" from the title bar
     When I click on the element with test id "topbar-breadcrumb-project"
     And I return to the primary project
     Then the local conversation should show "Beginning primary review and finishing it" exactly once within 10 seconds

@@ -27,7 +27,7 @@ function renderPaneList(count = 1, projectLabelBySessionId?: ReadonlyMap<string,
   const panes: LocalChatPane[] = Array.from({ length: count }, (_, i) => ({ id: `pane-${String(i + 1)}`, sessionId: `session-${String(i + 1)}` }));
   useChatStore.setState({ sessions: Object.fromEntries(panes.map((p) => [p.sessionId, createSession(p.sessionId)])) });
   const focusPane = vi.fn();
-  const props = { shownPane: panes[0], tabPanels: false, focusPane, closeChatPanel: vi.fn(), startFreshActiveSession: vi.fn(), projectLabelBySessionId };
+  const props = { shownPane: panes[0], focusPane, closeChatPanel: vi.fn(), startFreshActiveSession: vi.fn(), projectLabelBySessionId };
   return { ...render(<ChatPaneList {...props} />), props, panes, focusPane };
 }
 
@@ -46,7 +46,7 @@ describe("ChatPaneList", () => {
     act(() => { useChatStore.setState((s) => ({ sessions: { ...s.sessions, "session-1": { ...s.sessions["session-1"], title: "Renamed" } } })); });
     expect(screen.getByTestId("chat-pane")).toHaveAttribute("aria-label", "Renamed");
 
-    rerender(<ChatPaneList {...props} shownPane={panes[1]} tabPanels />);
+    rerender(<ChatPaneList {...props} shownPane={panes[1]} />);
     const slots = document.querySelectorAll(".hc-chat-pane-slot");
     expect(slots).toHaveLength(1);
     expect(slots[0]).toHaveAttribute("role", "tabpanel");

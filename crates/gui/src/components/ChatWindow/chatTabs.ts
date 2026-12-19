@@ -1,7 +1,3 @@
-/**
- * Pure presentation helpers for the chat tab strip (ticket 736f94f3): ids,
- * accessible names, tooltips and which tabs fit inline.
- */
 import type { TaskRunStatus } from "../../bindings";
 import {
   chatAttentionText,
@@ -25,7 +21,6 @@ export interface ChatTabModel {
   /** Local chats: the attention state. Runs: derived from the run status. */
   attention: ChatAttention;
   isRun: boolean;
-  project: string | null;
 }
 
 /** The `⌘⌥N` hint for strip position `index`; ⌘⌥9 is always the last chat. */
@@ -72,4 +67,38 @@ export function inlineTabs(
   if (head.some((tab) => tab.id === activeId)) return head;
   const active = tabs.find((tab) => tab.id === activeId);
   return active ? [...head.slice(0, -1), active] : head;
+}
+
+/** Beside a page only the side chat's own tab shows, and none while it is closed. */
+export function sideChatTabs(
+  tabs: readonly ChatTabModel[],
+  activeId: string | null,
+  panelShown: boolean
+): ChatTabModel[] {
+  return panelShown ? tabs.filter((tab) => tab.id === activeId) : [];
+}
+
+export interface ChatTabSlot {
+  tab: ChatTabModel;
+  leaving: boolean;
+}
+
+/** Tabs that just left the strip stay in their old places while they animate out. */
+export function chatTabSlots(
+  shown: readonly ChatTabModel[],
+  previous: readonly ChatTabModel[],
+  leavingIds: ReadonlySet<string>
+): ChatTabSlot[] {
+  const shownById = new Map(shown.map((tab) => [tab.id, tab]));
+
+  const placed = previous.flatMap((tab): ChatTabSlot[] => {
+    const current = shownById.get(tab.id);
+    if (current) return [{ tab: current, leaving: false }];
+    return leavingIds.has(tab.id) ? [{ tab, leaving: true }] : [];
+  });
+
+  const placedIds = new Set(placed.map((slot) => slot.tab.id));
+  const arrived = shown.filter((tab) => !placedIds.has(tab.id)).map((tab) => ({ tab, leaving: false }));
+
+  return [...placed, ...arrived];
 }

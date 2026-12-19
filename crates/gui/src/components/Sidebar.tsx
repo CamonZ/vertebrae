@@ -20,7 +20,7 @@ import {
   type AppDestination,
   type AppDestinationId,
 } from "../utils/appDestinations";
-import { applyChatIntent, useChatPageShown } from "../utils/chatVisibility";
+import { applyChatIntent, routeChatIntent, useChatPageShown } from "../utils/chatVisibility";
 
 const RAIL_ITEM_CLASS = [
   "group relative flex h-7 w-7 items-center justify-center rounded-[var(--radius-md)]",
@@ -284,8 +284,8 @@ export function Sidebar() {
   useEffect(() => {
     if (previousPathname.current === location.pathname) return;
     previousPathname.current = location.pathname;
-    applyChatIntent("follow-link");
-  }, [location.pathname]);
+    applyChatIntent(routeChatIntent(location.state));
+  }, [location.pathname, location.state]);
 
   // ⌃⌥⌘⇧G toggles the review-gallery icons. Matched on `code`: Option
   // rewrites `key` on macOS.

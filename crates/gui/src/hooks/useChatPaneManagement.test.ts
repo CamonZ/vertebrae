@@ -25,7 +25,7 @@ function seed(order: SessionPane[], layout: Partial<ChatWorkspaceLayout> = {}, e
   });
 }
 
-const renderPaneHook = () => renderHook(() => useChatPaneManagement({ needingYou: chatsNeedingYou(useChatTabs(useChatStore((s) => s.paneLayout.order), undefined)) }));
+const renderPaneHook = () => renderHook(() => useChatPaneManagement({ needingYou: chatsNeedingYou(useChatTabs(useChatStore((s) => s.paneLayout.order))) }));
 const layout = () => useChatStore.getState().paneLayout;
 
 describe("useChatPaneManagement", () => {

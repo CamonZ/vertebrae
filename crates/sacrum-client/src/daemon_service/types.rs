@@ -1,3 +1,7 @@
+//! Domain types, refusal mapping, and wire conversions for daemon fleet
+//! management. Safe metadata is kept separate from one-time
+//! [`DaemonBootstrap`] payloads.
+
 use crate::error::{GraphqlErrorItem, SacrumClientError};
 use chrono::{DateTime, Utc};
 use serde::{Deserialize, Serialize};
@@ -12,6 +16,7 @@ pub enum DaemonStatus {
     Active,
     Revoked,
     Removed,
+    /// Open string set: unknown statuses are preserved verbatim.
     #[serde(untagged)]
     Unknown(String),
 }
@@ -100,6 +105,7 @@ pub struct DaemonEnrollmentMetadata {
     pub credentials: Vec<DaemonCredentialMetadata>,
 }
 
+/// One-time enrollment token: shown once, never logged or persisted.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DaemonBootstrap {
     pub daemon: DaemonSummary,
@@ -107,6 +113,7 @@ pub struct DaemonBootstrap {
     pub expires_at: DateTime<Utc>,
 }
 
+/// Omitted `name` = unchanged, `name: null` = clear; collapsing destroys data.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum DaemonRename {
     Unchanged,
@@ -132,6 +139,7 @@ pub enum DaemonRefusal {
 
 #[derive(Debug, Error)]
 pub enum DaemonServiceError {
+    /// The request may have been applied; never auto-retry.
     #[error(
         "network ambiguity: the daemon operation may have been applied; refresh the fleet before retrying ({0})"
     )]
@@ -211,6 +219,8 @@ fn http_never_dispatched(error: &reqwest::Error) -> bool {
     error.is_connect() || error.is_request()
 }
 
+/// Classify from structured GraphQL items only. Formatted Display strings
+/// append path/extensions and must not be used to recover categories.
 fn classify_graphql_items(items: &[GraphqlErrorItem]) -> Option<DaemonServiceError> {
     if items.is_empty() {
         return None;
@@ -448,59 +458,128 @@ mod wire_tests {
     use super::*;
 
     #[test]
-    fn daemon_wire_responses_decode_and_keep_credentials_separated() {
+    fn daemon_response_reads_snake_case_keys() {
         let daemon: DaemonResponse = serde_json::from_str(
             r#"{
                 "id": "33333333-3333-3333-3333-333333333333",
-                "status": "quarantined_by_future_policy",
+                "status": "pending",
+                "name": null,
+                "display_name": "33333333",
+                "enrolled_at": null,
+                "removed_at": null,
+                "inserted_at": "2026-09-05T10:00:00.123456Z",
+                "updated_at": "2026-09-05T10:00:00.123456Z"
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(daemon.display_name, "33333333");
+        assert_eq!(daemon.name, None);
+        assert_eq!(daemon.enrolled_at, None);
+        assert_eq!(
+            daemon.inserted_at.as_deref(),
+            Some("2026-09-05T10:00:00.123456Z")
+        );
+    }
+
+    #[test]
+    fn daemon_response_reads_enrolled_named_daemons() {
+        let daemon: DaemonResponse = serde_json::from_str(
+            r#"{
+                "id": "33333333-3333-3333-3333-333333333333",
+                "status": "active",
                 "name": "Farm bot",
                 "display_name": "Farm bot",
                 "enrolled_at": "2026-09-05T11:00:00Z",
-                "future_field": { "anything": true }
+                "removed_at": null,
+                "inserted_at": null,
+                "updated_at": null
             }"#,
         )
         .unwrap();
         assert_eq!(daemon.display_name, "Farm bot");
-        assert_eq!(daemon.status, "quarantined_by_future_policy");
+        assert_eq!(daemon.enrolled_at.as_deref(), Some("2026-09-05T11:00:00Z"));
+    }
 
-        let err = serde_json::from_str::<DaemonResponse>(
-            r#"{ "id": "33333333-3333-3333-3333-333333333333", "status": "pending" }"#,
+    #[test]
+    fn daemon_response_requires_a_display_name() {
+        let error = serde_json::from_str::<DaemonResponse>(
+            r#"{
+                "id": "33333333-3333-3333-3333-333333333333",
+                "status": "pending"
+            }"#,
         )
-        .unwrap_err();
-        assert!(err.to_string().contains("display_name"));
+        .expect_err("missing display_name must not decode");
+        assert!(error.to_string().contains("display_name"));
+    }
 
+    #[test]
+    fn daemon_response_ignores_unknown_future_fields_and_statuses() {
+        let daemon: DaemonResponse = serde_json::from_str(
+            r#"{
+                "id": "33333333-3333-3333-3333-333333333333",
+                "status": "quarantined_by_future_policy",
+                "display_name": "fallback",
+                "future_field": {"anything": true}
+            }"#,
+        )
+        .unwrap();
+        assert_eq!(daemon.status, "quarantined_by_future_policy");
+    }
+
+    #[test]
+    fn credential_metadata_projects_only_safe_audit_fields() {
         let metadata: DaemonEnrollmentMetadataResponse = serde_json::from_str(
             r#"{
                 "daemon_id": "33333333-3333-3333-3333-333333333333",
                 "status": "active",
                 "enrolled_at": "2026-09-05T11:00:00Z",
-                "credentials": [{
-                    "id": "44444444-4444-4444-4444-444444444444",
-                    "credential_kind": "bootstrap",
-                    "status": "consumed",
-                    "expires_at": "2026-09-12T11:00:00Z"
-                }]
+                "credentials": [
+                    {
+                        "id": "44444444-4444-4444-4444-444444444444",
+                        "credential_kind": "bootstrap",
+                        "status": "consumed",
+                        "expires_at": "2026-09-12T11:00:00Z",
+                        "consumed_at": "2026-09-05T11:30:00Z",
+                        "revoked_at": null,
+                        "inserted_at": null,
+                        "updated_at": null
+                    }
+                ]
             }"#,
         )
         .unwrap();
-        let meta_json = serde_json::to_value(&metadata).unwrap().to_string();
-        assert!(!meta_json.contains("token"));
-        assert!(!meta_json.contains("hash"));
+        assert_eq!(metadata.daemon_id, "33333333-3333-3333-3333-333333333333");
+        assert_eq!(metadata.credentials.len(), 1);
+        assert_eq!(metadata.credentials[0].credential_kind, "bootstrap");
+        assert_eq!(metadata.credentials[0].expires_at, "2026-09-12T11:00:00Z");
+        let body = serde_json::to_value(&metadata).unwrap().to_string();
+        assert!(
+            !body.contains("token"),
+            "metadata projection must stay token-free"
+        );
+        assert!(
+            !body.contains("hash"),
+            "metadata projection must stay hash-free"
+        );
+    }
 
+    #[test]
+    fn bootstrap_response_separates_token_material_from_safe_metadata() {
         let bootstrap: DaemonBootstrapResponse = serde_json::from_str(
             r#"{
-                "daemon": { "id": "33333333-3333-3333-3333-333333333333", "status": "pending", "display_name": "33333333" },
+                "daemon": {
+                    "id": "33333333-3333-3333-3333-333333333333",
+                    "status": "pending",
+                    "display_name": "33333333"
+                },
                 "enrollment_token": "dtoken_dummy_one_time_value",
                 "expires_at": "2026-09-05T12:00:00Z"
             }"#,
         )
         .unwrap();
         assert_eq!(bootstrap.enrollment_token, "dtoken_dummy_one_time_value");
-        assert!(
-            !serde_json::to_value(&bootstrap.daemon)
-                .unwrap()
-                .to_string()
-                .contains("token")
-        );
+        assert_eq!(bootstrap.daemon.status, "pending");
+        let safe = serde_json::to_value(&bootstrap.daemon).unwrap();
+        assert!(!safe.to_string().contains("token"));
     }
 }

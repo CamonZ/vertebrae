@@ -121,6 +121,10 @@ fn map_import_client_error(error: SacrumClientError) -> ServiceError {
     }
 }
 
+#[expect(
+    clippy::too_many_lines,
+    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
+)]
 fn validate_import_response(
     bundle: &WorkflowBundleManifest,
     response: WorkflowBundleImportResponse,
@@ -131,13 +135,98 @@ fn validate_import_response(
         .map(|workflow| workflow.workflow_ref.as_str())
         .collect();
 
+    if response.workflow_mappings.len() != expected_workflows.len() {
+        return Err(protocol_error(format!(
+            "expected {} workflow mappings, received {}",
+            expected_workflows.len(),
+            response.workflow_mappings.len()
+        )));
+    }
+
     let mut seen_ids = HashSet::new();
-    let workflow_mappings = validate_workflow_mappings(
-        &expected_workflows,
-        response.workflow_mappings,
-        &mut seen_ids,
-    )?;
-    let step_mappings = validate_step_mappings(bundle, response.step_mappings, &mut seen_ids)?;
+    let mut workflow_mappings = BTreeMap::new();
+    for (workflow_ref, id) in response.workflow_mappings {
+        if !expected_workflows.contains(workflow_ref.as_str()) {
+            return Err(protocol_error(format!(
+                "unexpected workflow mapping for ref {workflow_ref:?}"
+            )));
+        }
+        let id = parse_generated_id("workflow", workflow_ref.as_str(), &id, &mut seen_ids)?;
+        workflow_mappings.insert(workflow_ref, id);
+    }
+
+    for workflow_ref in &expected_workflows {
+        if !workflow_mappings.contains_key(*workflow_ref) {
+            return Err(protocol_error(format!(
+                "missing workflow mapping for ref {workflow_ref:?}"
+            )));
+        }
+    }
+
+    let expected_steps: BTreeMap<WorkflowRef, BTreeSet<&str>> = bundle
+        .workflows
+        .iter()
+        .map(|workflow| {
+            (
+                workflow.workflow_ref.clone(),
+                workflow
+                    .steps
+                    .iter()
+                    .map(|step| step.step_ref.as_str())
+                    .collect(),
+            )
+        })
+        .collect();
+
+    if response.step_mappings.len() != expected_steps.len() {
+        return Err(protocol_error(format!(
+            "expected step mappings for {} workflows, received {}",
+            expected_steps.len(),
+            response.step_mappings.len()
+        )));
+    }
+
+    let mut step_mappings = BTreeMap::new();
+    for (workflow_ref, mappings) in response.step_mappings {
+        let Some(expected_refs) = expected_steps.get(&workflow_ref) else {
+            return Err(protocol_error(format!(
+                "unexpected step mappings for workflow ref {workflow_ref:?}"
+            )));
+        };
+
+        if mappings.len() != expected_refs.len() {
+            return Err(protocol_error(format!(
+                "expected {} step mappings for workflow {workflow_ref:?}, received {}",
+                expected_refs.len(),
+                mappings.len()
+            )));
+        }
+
+        for (step_ref, id) in mappings {
+            if !expected_refs.contains(step_ref.as_str()) {
+                return Err(protocol_error(format!(
+                    "unexpected step mapping for ref {workflow_ref:?}/{step_ref:?}"
+                )));
+            }
+
+            let id = parse_generated_id(
+                "step",
+                &format!("{workflow_ref}/{step_ref}"),
+                &id,
+                &mut seen_ids,
+            )?;
+            step_mappings.insert(StepAddress::new(workflow_ref.clone(), step_ref), id);
+        }
+
+        for step_ref in expected_refs {
+            let address = StepAddress::new(workflow_ref.clone(), (*step_ref).to_string());
+            if !step_mappings.contains_key(&address) {
+                return Err(protocol_error(format!(
+                    "missing step mapping for ref {workflow_ref:?}/{step_ref:?}"
+                )));
+            }
+        }
+    }
 
     validate_count(
         "workflow",
@@ -161,113 +250,6 @@ fn validate_import_response(
         step_mappings,
         warnings: Vec::new(),
     })
-}
-
-fn validate_workflow_mappings(
-    expected_workflows: &BTreeSet<&str>,
-    raw_mappings: BTreeMap<WorkflowRef, String>,
-    seen_ids: &mut HashSet<String>,
-) -> ServiceResult<BTreeMap<WorkflowRef, vertebrae_core::WorkflowId>> {
-    if raw_mappings.len() != expected_workflows.len() {
-        return Err(protocol_error(format!(
-            "expected {} workflow mappings, received {}",
-            expected_workflows.len(),
-            raw_mappings.len()
-        )));
-    }
-
-    let mut workflow_mappings = BTreeMap::new();
-
-    for (workflow_ref, id) in raw_mappings {
-        if !expected_workflows.contains(workflow_ref.as_str()) {
-            return Err(protocol_error(format!(
-                "unexpected workflow mapping for ref {workflow_ref:?}"
-            )));
-        }
-
-        let id = parse_generated_id("workflow", workflow_ref.as_str(), &id, seen_ids)?;
-        workflow_mappings.insert(workflow_ref, id);
-    }
-
-    for workflow_ref in expected_workflows {
-        if !workflow_mappings.contains_key(*workflow_ref) {
-            return Err(protocol_error(format!(
-                "missing workflow mapping for ref {workflow_ref:?}"
-            )));
-        }
-    }
-
-    Ok(workflow_mappings)
-}
-
-fn validate_step_mappings(
-    bundle: &WorkflowBundleManifest,
-    raw_mappings: BTreeMap<WorkflowRef, BTreeMap<String, String>>,
-    seen_ids: &mut HashSet<String>,
-) -> ServiceResult<BTreeMap<StepAddress, vertebrae_core::StepId>> {
-    let expected_steps: BTreeMap<WorkflowRef, BTreeSet<&str>> = bundle
-        .workflows
-        .iter()
-        .map(|workflow| {
-            (
-                workflow.workflow_ref.clone(),
-                workflow
-                    .steps
-                    .iter()
-                    .map(|step| step.step_ref.as_str())
-                    .collect(),
-            )
-        })
-        .collect();
-
-    if raw_mappings.len() != expected_steps.len() {
-        return Err(protocol_error(format!(
-            "expected step mappings for {} workflows, received {}",
-            expected_steps.len(),
-            raw_mappings.len()
-        )));
-    }
-
-    let mut step_mappings = BTreeMap::new();
-
-    for (workflow_ref, mappings) in raw_mappings {
-        let Some(expected_refs) = expected_steps.get(&workflow_ref) else {
-            return Err(protocol_error(format!(
-                "unexpected step mappings for workflow ref {workflow_ref:?}"
-            )));
-        };
-
-        if mappings.len() != expected_refs.len() {
-            return Err(protocol_error(format!(
-                "expected {} step mappings for workflow {workflow_ref:?}, received {}",
-                expected_refs.len(),
-                mappings.len()
-            )));
-        }
-
-        for (step_ref, id) in mappings {
-            if !expected_refs.contains(step_ref.as_str()) {
-                return Err(protocol_error(format!(
-                    "unexpected step mapping for ref {workflow_ref:?}/{step_ref:?}"
-                )));
-            }
-
-            let id =
-                parse_generated_id("step", &format!("{workflow_ref}/{step_ref}"), &id, seen_ids)?;
-            step_mappings.insert(StepAddress::new(workflow_ref.clone(), step_ref), id);
-        }
-
-        for step_ref in expected_refs {
-            let address = StepAddress::new(workflow_ref.clone(), (*step_ref).to_string());
-            if !step_mappings.contains_key(&address) {
-                return Err(protocol_error(format!(
-                    "missing step mapping for ref {workflow_ref:?}/{step_ref:?}"
-                )));
-            }
-        }
-    }
-
-    Ok(step_mappings)
 }
 
 fn parse_generated_id<K>(
@@ -317,35 +299,48 @@ fn protocol_error(message: String) -> ServiceError {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_harness::MockGql;
-    use serde_json::{Value, json};
-    use vertebrae_core::{StepHarness, StepManifest, StepType, WorkflowManifest};
+    use crate::GraphqlClient;
+    use crate::config::SacrumConfig;
+    use serde_json::Value;
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, ResponseTemplate};
 
-    const WF_A: &str = "11111111-1111-1111-1111-111111111111";
-    const WF_B: &str = "22222222-2222-2222-2222-222222222222";
-    const STEP_A: &str = "33333333-3333-3333-3333-333333333333";
-    const STEP_B: &str = "44444444-4444-4444-4444-444444444444";
+    const WORKFLOW_A_ID: &str = "11111111-1111-1111-1111-111111111111";
+    const WORKFLOW_B_ID: &str = "22222222-2222-2222-2222-222222222222";
+    const STEP_A_ID: &str = "33333333-3333-3333-3333-333333333333";
+    const STEP_B_ID: &str = "44444444-4444-4444-4444-444444444444";
 
-    fn two_workflow_bundle() -> WorkflowBundleManifest {
+    fn service(server_url: &str) -> GraphqlClient {
+        GraphqlClient::new(SacrumConfig::new(
+            server_url.to_string(),
+            "test-token".to_string(),
+            vertebrae_core::fixture_id("test-project"),
+        ))
+    }
+
+    fn bundle_with_repeated_step_refs() -> WorkflowBundleManifest {
         let mut bundle = WorkflowBundleManifest::empty();
-        let mut first = WorkflowManifest::new("first", "First");
-        first.steps.push(StepManifest::new("review", "Review"));
-        let mut second = WorkflowManifest::new("second", "Second");
-        let mut exec = StepManifest::new("review", "Review");
-        exec.step_type = StepType::Execute;
-        exec.config =
-            Some(json!({ "version": 1, "script": "1", "output_schema": { "type": "object" } }));
-        second.steps.push(exec);
+        let mut first = vertebrae_core::WorkflowManifest::new("first", "First");
+        first
+            .steps
+            .push(vertebrae_core::StepManifest::new("review", "Review"));
+        let mut second = vertebrae_core::WorkflowManifest::new("second", "Second");
+        second
+            .steps
+            .push(vertebrae_core::StepManifest::new("review", "Review"));
         bundle.workflows = vec![first, second];
         bundle
     }
 
-    fn valid_response() -> Value {
+    fn import_data() -> Value {
         json!({
-            "workflowMappings": { "first": WF_A, "second": WF_B },
+            "workflowMappings": {
+                "first": WORKFLOW_A_ID,
+                "second": WORKFLOW_B_ID
+            },
             "stepMappings": {
-                "first": { "review": STEP_A },
-                "second": { "review": STEP_B }
+                "first": {"review": STEP_A_ID},
+                "second": {"review": STEP_B_ID}
             },
             "workflowCount": 2,
             "stepCount": 2,
@@ -354,65 +349,315 @@ mod tests {
         })
     }
 
-    #[tokio::test]
-    async fn import_sends_json_scalar_qualifies_refs_and_handles_execute_null_harness() {
-        let gql = MockGql::start().await;
-        gql.mock_ok(
-            "ImportWorkflowBundle",
-            "importWorkflowBundle",
-            valid_response(),
-        )
-        .await;
-
-        let bundle = two_workflow_bundle();
-        let result = gql.client().import_workflow_bundle(bundle).await.unwrap();
-
-        assert_eq!(result.workflow_mappings["first"].to_string(), WF_A);
-        assert_eq!(
-            result.step_mappings[&StepAddress::new("first", "review")].to_string(),
-            STEP_A
-        );
-        assert_eq!(
-            result.step_mappings[&StepAddress::new("second", "review")].to_string(),
-            STEP_B
-        );
-
-        let reqs = gql.requests().await;
-        assert_eq!(reqs.len(), 1);
-        let sent: Value =
-            serde_json::from_str(reqs[0]["variables"]["bundle"].as_str().unwrap()).unwrap();
-        assert_eq!(
-            sent["workflows"][0]["steps"][0]["harness"],
-            json!(StepHarness::Claude)
-        );
-        assert_eq!(sent["workflows"][1]["steps"][0]["harness"], Value::Null);
+    fn fixture_import_data() -> Value {
+        json!({
+            "workflowMappings": {
+                "build": WORKFLOW_A_ID,
+                "review": WORKFLOW_B_ID
+            },
+            "stepMappings": {
+                "build": {
+                    "finish": STEP_A_ID,
+                    "route": "55555555-5555-5555-5555-555555555555",
+                    "start": "66666666-6666-6666-6666-666666666666",
+                    "wait": "99999999-9999-9999-9999-999999999999",
+                    "input": "aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa",
+                    "pause": "bbbbbbbb-bbbb-bbbb-bbbb-bbbbbbbbbbbb"
+                },
+                "review": {
+                    "done": "77777777-7777-7777-7777-777777777777",
+                    "review": "88888888-8888-8888-8888-888888888888",
+                    "classify": "cccccccc-cccc-cccc-cccc-cccccccccccc"
+                }
+            },
+            "workflowCount": 2,
+            "stepCount": 9,
+            "stepEdgeCount": 9,
+            "workflowEdgeCount": 2
+        })
     }
 
     #[tokio::test]
-    async fn import_rejects_local_invalid_bundle_graphql_errors_and_bad_mappings() {
-        let gql = MockGql::start().await;
-        let mut bad = WorkflowBundleManifest::empty();
-        bad.workflows.push(WorkflowManifest::new("dup", "A"));
-        bad.workflows.push(WorkflowManifest::new("dup", "B"));
-        assert!(gql.client().import_workflow_bundle(bad).await.is_err());
-        assert!(gql.requests().await.is_empty());
+    async fn sends_one_json_scalar_mutation_and_preserves_bundle_fields() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"importWorkflowBundle": fixture_import_data()}
+            })))
+            .mount(&server)
+            .await;
 
-        let bundle = two_workflow_bundle();
-        let mut dup_id = valid_response();
-        dup_id["stepMappings"]["second"]["review"] = json!(STEP_A);
-        let parsed: WorkflowBundleImportResponse = serde_json::from_value(dup_id).unwrap();
-        assert!(validate_import_response(&bundle, parsed).is_err());
+        let mut bundle: WorkflowBundleManifest = serde_json::from_str(include_str!(
+            "../../../core/tests/fixtures/workflow_bundle.json"
+        ))
+        .unwrap();
+        for (step, harness) in bundle.workflows[0].steps.iter_mut().zip([
+            vertebrae_core::StepHarness::Acp,
+            vertebrae_core::StepHarness::Codex,
+            vertebrae_core::StepHarness::Typesafe,
+        ]) {
+            step.harness = Some(harness);
+        }
+        bundle.validate().unwrap();
 
-        let mut wrong_count = valid_response();
-        wrong_count["stepCount"] = json!(99);
-        let parsed: WorkflowBundleImportResponse = serde_json::from_value(wrong_count).unwrap();
-        assert!(validate_import_response(&bundle, parsed).is_err());
+        let service = service(&server.uri());
+        let result = service
+            .import_workflow_bundle(bundle.clone())
+            .await
+            .unwrap();
+        assert_eq!(result.workflow_mappings["build"].to_string(), WORKFLOW_A_ID);
 
-        gql.mock_raw(
-            "ImportWorkflowBundle",
-            json!({ "data": { "importWorkflowBundle": valid_response() }, "errors": [{ "message": "boom" }] }),
-        )
-        .await;
-        assert!(gql.client().import_workflow_bundle(bundle).await.is_err());
+        let requests = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        let request: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        let query = request["query"].as_str().unwrap();
+        assert!(query.contains("mutation ImportWorkflowBundle"));
+        assert!(query.contains("$bundle: Json!"));
+        assert!(query.contains("importWorkflowBundle"));
+        assert!(query.contains("projectId: $project_id"));
+        assert!(query.contains("workflowMappings"));
+        assert!(!query.contains("createWorkflow"));
+        assert!(!query.contains("createWorkflowStep"));
+        assert_eq!(
+            request["variables"]["project_id"],
+            vertebrae_core::fixture_id("test-project")
+        );
+
+        let encoded = request["variables"]["bundle"].as_str().unwrap();
+        let sent_bundle: Value = serde_json::from_str(encoded).unwrap();
+        let mut expected_bundle = bundle;
+        for workflow in &mut expected_bundle.workflows {
+            for step in &mut workflow.steps {
+                if step.harness.is_none() {
+                    step.harness = Some(default_import_harness(
+                        &step.step_type,
+                        step.config.as_ref(),
+                    ));
+                }
+            }
+        }
+        let original_bundle = serde_json::to_value(expected_bundle).unwrap();
+        assert_eq!(sent_bundle, original_bundle);
+        for workflow in sent_bundle["workflows"].as_array().unwrap() {
+            for step in workflow["steps"].as_array().unwrap() {
+                assert!(step["harness"].is_string());
+            }
+        }
+        assert_eq!(
+            sent_bundle["workflows"][1]["steps"][2]["harness"],
+            "typesafe"
+        );
+        assert_eq!(
+            sent_bundle["workflows"][0]["steps"][2]["config"]["prompt"],
+            ""
+        );
+        assert_eq!(
+            sent_bundle["workflows"][0]["steps"][0]["config"],
+            Value::Null
+        );
+        assert!(sent_bundle["workflows"][0]["metadata"].is_object());
+        assert!(sent_bundle["workflows"][0]["steps"][1]["config"]["route_config"].is_object());
+        for (index, harness) in ["acp", "codex", "typesafe"].into_iter().enumerate() {
+            assert_eq!(
+                sent_bundle["workflows"][0]["steps"][index]["harness"],
+                harness
+            );
+        }
+    }
+
+    #[tokio::test]
+    async fn imports_execute_steps_with_explicit_null_harness() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"importWorkflowBundle": import_data()}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+        let mut bundle = bundle_with_repeated_step_refs();
+        let config = json!({
+            "version": 1, "script": "#{ ok: true }",
+            "output_schema": {"type": "object"}
+        });
+        let step = &mut bundle.workflows[0].steps[0];
+        step.step_type = StepType::Execute;
+        step.harness = None;
+        step.config = Some(config.clone());
+        service(&server.uri())
+            .import_workflow_bundle(bundle)
+            .await
+            .unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        let request: Value = serde_json::from_slice(&requests[0].body).unwrap();
+        let sent: Value =
+            serde_json::from_str(request["variables"]["bundle"].as_str().unwrap()).unwrap();
+        let step = &sent["workflows"][0]["steps"][0];
+        assert_eq!(step.get("harness"), Some(&Value::Null));
+        assert_eq!(step["config"], config);
+        assert_eq!(sent["workflows"][1]["steps"][0]["harness"], "claude");
+    }
+
+    #[tokio::test]
+    async fn qualifies_repeated_local_step_refs_by_workflow() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"importWorkflowBundle": import_data()}
+            })))
+            .mount(&server)
+            .await;
+
+        let result = service(&server.uri())
+            .import_workflow_bundle(bundle_with_repeated_step_refs())
+            .await
+            .unwrap();
+
+        assert_eq!(
+            result.step_mappings[&StepAddress::new("first", "review")].to_string(),
+            STEP_A_ID
+        );
+        assert_eq!(
+            result.step_mappings[&StepAddress::new("second", "review")].to_string(),
+            STEP_B_ID
+        );
+    }
+
+    #[test]
+    fn rejects_missing_duplicate_and_unexpected_mappings() {
+        let bundle = bundle_with_repeated_step_refs();
+        let missing = WorkflowBundleImportResponse {
+            workflow_mappings: BTreeMap::from([(String::from("first"), WORKFLOW_A_ID.into())]),
+            step_mappings: BTreeMap::from([(
+                String::from("first"),
+                BTreeMap::from([(String::from("review"), STEP_A_ID.into())]),
+            )]),
+            id_mappings: None,
+            workflow_count: None,
+            step_count: None,
+            step_edge_count: None,
+            workflow_edge_count: None,
+        };
+        assert!(validate_import_response(&bundle, missing).is_err());
+
+        let duplicate = WorkflowBundleImportResponse {
+            workflow_mappings: BTreeMap::from([
+                (String::from("first"), WORKFLOW_A_ID.into()),
+                (String::from("second"), WORKFLOW_A_ID.into()),
+            ]),
+            step_mappings: BTreeMap::from([
+                (
+                    String::from("first"),
+                    BTreeMap::from([(String::from("review"), STEP_A_ID.into())]),
+                ),
+                (
+                    String::from("second"),
+                    BTreeMap::from([(String::from("review"), STEP_B_ID.into())]),
+                ),
+            ]),
+            id_mappings: None,
+            workflow_count: None,
+            step_count: None,
+            step_edge_count: None,
+            workflow_edge_count: None,
+        };
+        assert!(validate_import_response(&bundle, duplicate).is_err());
+
+        let unexpected = WorkflowBundleImportResponse {
+            workflow_mappings: BTreeMap::from([
+                (String::from("first"), WORKFLOW_A_ID.into()),
+                (String::from("second"), WORKFLOW_B_ID.into()),
+            ]),
+            step_mappings: BTreeMap::from([
+                (
+                    String::from("first"),
+                    BTreeMap::from([(String::from("unexpected"), STEP_A_ID.into())]),
+                ),
+                (
+                    String::from("second"),
+                    BTreeMap::from([(String::from("review"), STEP_B_ID.into())]),
+                ),
+            ]),
+            id_mappings: None,
+            workflow_count: None,
+            step_count: None,
+            step_edge_count: None,
+            workflow_edge_count: None,
+        };
+        assert!(validate_import_response(&bundle, unexpected).is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_graphql_errors_without_treating_partial_data_as_success() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"importWorkflowBundle": import_data()},
+                "errors": [{"message": "validation failed", "path": ["importWorkflowBundle"]}]
+            })))
+            .mount(&server)
+            .await;
+
+        let error = service(&server.uri())
+            .import_workflow_bundle(bundle_with_repeated_step_refs())
+            .await
+            .expect_err("GraphQL errors must not be accepted with partial data");
+        assert!(error.to_string().contains("validation failed"));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_bundle_locally_without_sending_a_request() {
+        let server = MockServer::start().await;
+        let mut bundle = WorkflowBundleManifest::empty();
+        let mut workflow = vertebrae_core::WorkflowManifest::new("workflow", "Workflow");
+        let mut step = vertebrae_core::StepManifest::new("finish", "Finish");
+        step.step_type = vertebrae_core::StepType::Finish;
+        step.config = Some(json!({"version": 1}));
+        workflow.steps.push(step);
+        bundle.workflows.push(workflow);
+
+        let error = service(&server.uri())
+            .import_workflow_bundle(bundle)
+            .await
+            .expect_err("unsupported schema versions must fail before transport");
+        assert!(error.to_string().contains("config"));
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn returns_transport_failures_without_retrying() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(503).set_body_string("temporarily unavailable"))
+            .mount(&server)
+            .await;
+
+        let error = service(&server.uri())
+            .import_workflow_bundle(bundle_with_repeated_step_refs())
+            .await
+            .expect_err("transport failures must be returned");
+        assert!(error.to_string().contains("503"));
+        assert!(matches!(error, ServiceError::ApiError { status: 503, .. }));
+        assert_eq!(server.received_requests().await.unwrap().len(), 1);
+    }
+
+    #[test]
+    fn classifies_transport_errors_as_uncertain_network_failures() {
+        let request_error = reqwest::Client::new()
+            .get("not a URL")
+            .build()
+            .expect_err("invalid URL should fail before any request");
+        let error = map_import_client_error(SacrumClientError::HttpError(request_error));
+
+        assert!(
+            matches!(error, ServiceError::NetworkError(message) if message.contains("uncertain"))
+        );
     }
 }
