@@ -74,11 +74,9 @@ test("surface refinements of the shared menu still win over the component layer"
   assert.equal(valuesOf(tasksScopeMenu)["z-index"], "80");
 
   const { rules } = cascade;
-  const switcher = rules.find(
-    (rule) => rule.selector === ".hc-panel .hc-tabs .ovf:has(.hc-tabs-switcher) .ovf-menu"
-  );
+  const scopeMenu = rules.find((rule) => rule.selector === ".tasks-v2 .scope-secondary .ovf-menu");
   const shared = rules.find((rule) => rule.selector === ".ovf-menu");
-  assert.equal(switcher.layer, "hearth.surfaces");
+  assert.equal(scopeMenu.layer, "hearth.surfaces");
   assert.equal(shared.layer, "hearth.components");
 });
 

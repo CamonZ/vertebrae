@@ -1,16 +1,13 @@
+import { useLocation } from "react-router-dom";
 import { useUIStore } from "../stores/uiStore";
 import { useCurrentProject } from "../hooks/useCurrentProject";
 import { NotificationsTrigger } from "./Notifications";
 import { ProjectSwitcher } from "./ProjectSwitcher/ProjectSwitcher";
+import { TitleBarChatTabs } from "./ChatWindow";
 import { useChatPageShown } from "../utils/chatVisibility";
+import { pageDestinationAt } from "../utils/appDestinations";
 import appIcon from "../assets/app-icon.png";
 
-/**
- * On macOS the window uses an overlay title bar (tauri.conf.json
- * `titleBarStyle: Overlay`), so the traffic-light controls float over the
- * top-left of our custom header. Reserve room for them so the brand mark
- * doesn't sit underneath. Other platforms have no overlay controls.
- */
 const IS_MACOS =
   typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
 
@@ -28,81 +25,57 @@ function BrandMark() {
   );
 }
 
-function Breadcrumb({
-  project,
-  projectPath,
-  page,
-}: {
-  project: string | null;
-  projectPath: string | null;
-  page: string;
-}) {
+function PageName({ label }: { label: string }) {
   return (
     <span
-      data-testid="topbar-breadcrumb"
-      className="pointer-events-none flex min-w-0 items-center text-[var(--color-fg-faint)]"
+      data-testid="topbar-page"
+      className="pointer-events-none flex shrink-0 items-center text-[var(--color-fg-faint)]"
     >
-      <ProjectSwitcher name={project} path={projectPath} />
-      {project && (
-        <span aria-hidden className="mx-1.5 text-[var(--color-fg-ghost)]">
-          ›
-        </span>
-      )}
-      <span
-        data-testid="topbar-breadcrumb-page"
-        className="truncate pl-0.5 font-sans text-content font-medium text-[var(--color-fg)]"
-      >
-        {page}
+      <span aria-hidden className="mx-1.5 text-[var(--color-fg-ghost)]">
+        ›
       </span>
-    </span>
-  );
-}
-
-// Retained for future use (e.g. a command palette). Not currently rendered in
-// the topbar.
-export function CommandKChip() {
-  return (
-    <span
-      aria-hidden
-      data-testid="topbar-kbd"
-      className="hidden items-center gap-1 text-[var(--color-fg-faint)] sm:inline-flex"
-    >
-      <kbd className="rounded-[var(--radius-xs)] border border-[var(--color-line-strong)] bg-[var(--color-bg-2)] px-[5px] py-px font-mono text-meta text-[var(--color-fg-mute)]">
-        ⌘
-      </kbd>
-      <kbd className="rounded-[var(--radius-xs)] border border-[var(--color-line-strong)] bg-[var(--color-bg-2)] px-[5px] py-px font-mono text-meta text-[var(--color-fg-mute)]">
-        K
-      </kbd>
+      <span className="font-sans text-content font-medium text-[var(--color-fg)]">
+        {label}
+      </span>
     </span>
   );
 }
 
 export function Header() {
   const project = useCurrentProject();
-  const pageTitle = useUIStore((s) => s.chrome.pageTitle);
   const headerActions = useUIStore((s) => s.chrome.headerActions);
   const chatShown = useChatPageShown();
+  const { pathname } = useLocation();
+  const page = chatShown ? undefined : pageDestinationAt(pathname);
 
   return (
     <header
       role="banner"
       data-tauri-drag-region
       className={[
-        "titlebar relative flex h-[38px] shrink-0 items-center gap-4",
+        "titlebar relative flex h-[38px] shrink-0 items-center gap-3",
         "bg-[var(--surface-chrome)] pr-4",
         IS_MACOS ? "pl-[78px]" : "pl-4",
         "font-sans text-meta text-[var(--color-fg-mute)]",
       ].join(" ")}
     >
       <BrandMark />
-      <Breadcrumb
-        project={project.name}
-        projectPath={project.path}
-        page={chatShown ? "Chat" : pageTitle || "Vertebrae"}
+      <span className="flex shrink-0 items-center pl-1">
+        <span className="flex min-w-0 max-w-64 items-center">
+          <ProjectSwitcher name={project.name} path={project.path} />
+        </span>
+        {page && <PageName label={page.label} />}
+      </span>
+      <TitleBarChatTabs />
+      <span
+        data-tauri-drag-region
+        data-testid="topbar-drag-gap"
+        aria-hidden
+        className="w-12 shrink-0 self-stretch"
       />
       <div
         data-testid="topbar-activity"
-        className="titlebar-button ml-auto flex items-center gap-3"
+        className="titlebar-button flex shrink-0 items-center gap-3"
       >
         {!chatShown && headerActions}
         <NotificationsTrigger />

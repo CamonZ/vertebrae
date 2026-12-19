@@ -1,9 +1,11 @@
+import { required } from "../test/required";
 import { useUIStore } from "../stores/uiStore";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { act } from "@testing-library/react";
 import { render, screen } from "../test/test-utils";
 import { Header } from "./Header";
-import { useChatStore } from "../stores/chatStore";
+import { useChatStore, type ChatSession } from "../stores/chatStore";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 
 type ShellState = ReturnType<typeof useUIStore.getState>["chrome"];
 
@@ -13,68 +15,98 @@ function setShell(state: Partial<ShellState>) {
   });
 }
 
+function openChats(ids: string[]) {
+  const sessions = Object.fromEntries(ids.map((id) => [id, {
+    id, label: id, title: `Chat ${id}`, messages: [], status: "open",
+    harness: "claude", backendSessionId: null, providerResumeId: null,
+  } as ChatSession]));
+  const order = ids.map((id) => ({ id: `pane-${id}`, sessionId: id }));
+
+  act(() => {
+    useChatStore.setState({ sessions, paneLayout: { order, activeId: order[0]?.id ?? null } });
+  });
+}
+
 vi.mock("../hooks/useCurrentProject", () => ({
   useCurrentProject: () => ({ name: "sacrum", path: "/code/sacrum" }),
 }));
 
-afterEach(() => {
-  // useShellHeader normally clears these on unmount; reset by hand since we
-  // poke the store directly here. Wrapped in act so any still-mounted Header
-  // re-render is flushed without a warning.
-  setShell({
-    pageTitle: "",
-    headerActions: null,
-    chatPanelPresentation: "compact",
-  });
+function showChatPage() {
+  setShell({ chatPanelPresentation: "expanded" });
   act(() => {
-    useChatStore.setState({ panelOpen: false });
+    useChatStore.setState({ panelOpen: true });
+  });
+}
+
+afterEach(() => {
+  window.history.pushState({}, "", "/");
+  setShell({ headerActions: null, chatPanelPresentation: "compact" });
+  act(() => {
+    useChatStore.setState({ panelOpen: false, sessions: {}, paneLayout: EMPTY_WORKSPACE });
   });
 });
 
-describe("Header (Hearth v2 AppTopBar)", () => {
+const following = (a: Element, b: Element) =>
+  (a.compareDocumentPosition(b) & Node.DOCUMENT_POSITION_FOLLOWING) !== 0;
+
+describe("Header (title bar)", () => {
   it("renders the app icon as the brand mark", () => {
     render(<Header />);
 
     const brand = screen.getByTestId("topbar-brand");
     expect(brand.tagName).toBe("IMG");
     expect(brand).toHaveAttribute("alt", "Vertebrae");
-
-    expect(screen.queryByTestId("topbar-brand-ember")).not.toBeInTheDocument();
   });
 
-  it("renders the project › page breadcrumb from the store + current project", () => {
-    setShell({ pageTitle: "Tasks" });
-    render(<Header />);
-
-    expect(screen.getByTestId("topbar-breadcrumb-project").textContent).toBe(
-      "sacrum"
-    );
-    const page = screen.getByTestId("topbar-breadcrumb-page");
-    expect(page.textContent).toBe("Tasks");
-  });
-
-  it("names the chat, not the page beneath it, while the full-window chat is shown", () => {
-    setShell({
-      pageTitle: "Tasks",
-      chatPanelPresentation: "expanded",
-      headerActions: <span data-testid="page-action">3 running</span>,
-    });
+  it("lays out icon, project and page, the side chat's tab, drag gap, then actions beside a page", () => {
+    window.history.pushState({}, "", "/artifacts");
+    openChats(["a", "b"]);
     act(() => {
       useChatStore.setState({ panelOpen: true });
     });
     render(<Header />);
 
-    expect(screen.getByTestId("topbar-breadcrumb-page").textContent).toBe(
-      "Chat"
-    );
-    expect(screen.queryByTestId("page-action")).not.toBeInTheDocument();
+    const sequence = [
+      screen.getByTestId("topbar-brand"),
+      screen.getByTestId("topbar-breadcrumb-project"),
+      screen.getByTestId("topbar-page"),
+      screen.getByRole("tablist", { name: "Open chats" }),
+      screen.getByTestId("topbar-drag-gap"),
+      screen.getByTestId("topbar-activity"),
+    ];
+    sequence.slice(1).forEach((node, index) => { expect(following(required(sequence[index]), node)).toBe(true); });
+
+    expect(screen.getByTestId("topbar-page")).toHaveTextContent("Artifacts");
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Chat a"]);
+    expect(screen.getByRole("button", { name: "1 more open chat" })).toBeVisible();
   });
 
-  it("falls back to the Vertebrae page name when no page title is set", () => {
+  it("shows every tab and no page name on the chat page", () => {
+    window.history.pushState({}, "", "/artifacts");
+    openChats(["a", "b"]);
+    showChatPage();
     render(<Header />);
-    expect(screen.getByTestId("topbar-breadcrumb-page").textContent).toBe(
-      "Vertebrae"
-    );
+
+    expect(screen.getAllByRole("tab").map((tab) => tab.textContent)).toEqual(["Chat a", "Chat b"]);
+    expect(screen.queryByTestId("topbar-page")).toBeNull();
+  });
+
+  it("keeps the window draggable from its own surface and the gap before the actions", () => {
+    render(<Header />);
+
+    expect(screen.getByRole("banner")).toHaveAttribute("data-tauri-drag-region");
+    expect(screen.getByTestId("topbar-drag-gap")).toHaveAttribute("data-tauri-drag-region");
+    expect(screen.getByTestId("topbar-drag-gap")).toHaveClass("shrink-0");
+  });
+
+  it("hides page actions, but not the tabs, while the full-window chat is shown", () => {
+    openChats(["a"]);
+    setShell({ headerActions: <span data-testid="page-action">3 running</span> });
+    showChatPage();
+    render(<Header />);
+
+    expect(screen.queryByTestId("page-action")).not.toBeInTheDocument();
+    expect(screen.getByRole("tab", { name: /^Chat a/ })).toBeVisible();
   });
 
   it("renders page-contributed headerActions inside the activity slot", () => {
@@ -87,27 +119,5 @@ describe("Header (Hearth v2 AppTopBar)", () => {
     const action = screen.getByTestId("page-action");
     expect(action.textContent).toBe("3 running");
     expect(activity).toContainElement(action);
-  });
-
-  it("no longer renders the WebSocket connection indicator in the topbar", () => {
-    render(<Header />);
-    expect(
-      screen.queryByRole("status", { name: /websocket/i })
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId("connection-status-dot")
-    ).not.toBeInTheDocument();
-  });
-
-  it("does not render the ⌘K command chip in the activity slot", () => {
-    render(<Header />);
-    expect(screen.queryByTestId("topbar-kbd")).not.toBeInTheDocument();
-  });
-
-  it("is a 38px full-width banner over the rail", () => {
-    render(<Header />);
-    const banner = screen.getByRole("banner");
-    expect(banner).toContainElement(screen.getByTestId("topbar-brand"));
-    expect(banner).toContainElement(screen.getByTestId("topbar-activity"));
   });
 });

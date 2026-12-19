@@ -16,6 +16,7 @@
 @import "./pages/tasks.css" layer(hearth.surfaces);
 @import "./components/entity-panels.css" layer(hearth.surfaces);
 @import "./components/ChatWindow/chat-panel.css" layer(hearth.surfaces);
+@import "./components/ChatWindow/title-bar-tabs.css" layer(hearth.surfaces);
 @import "./components/floating-panel-chrome.css" layer(hearth.surfaces);
 @import "./components/WorkflowAtlas/graph.css" layer(hearth.surfaces);
 @import "./components/CommandPalette/command-palette.css" layer(hearth.surfaces);

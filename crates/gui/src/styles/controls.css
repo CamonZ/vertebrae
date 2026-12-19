@@ -757,6 +757,12 @@ select.ctl.ctl-field {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.ovf-shortcut {
+  flex-shrink: 0;
+  color: var(--fg-mute);
+  font-family: var(--mono);
+  font-size: var(--text-meta);
+}
 .ovf-badge {
   min-width: 16px;
   padding: 0 4px;

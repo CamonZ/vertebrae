@@ -106,7 +106,6 @@ type ChatViews = SideColumnState & {
 type Chrome = PanelLayoutState &
   PanelFocusState & {
     revision: number;
-    pageTitle: string;
     headerActions: ReactNode;
     chatPanelPresentation: ChatPanelPresentation;
     sideColumnExpandedFor: string | null;
@@ -137,7 +136,6 @@ const initial: {
     ...emptyLayout,
     stack: [],
     revision: 0,
-    pageTitle: "",
     headerActions: null,
     chatPanelPresentation: "compact",
     sideColumnExpandedFor: null,
@@ -201,7 +199,6 @@ export const useUIStore = create(
         }); },
       resetFactoryFilter: () => { project(emptyFactory); },
       changed: () => { chrome({ revision: get().chrome.revision + 1 }); },
-      setPageTitle: (pageTitle: string) => { chrome({ pageTitle }); },
       setHeaderActions: (headerActions: ReactNode) => { chrome({ headerActions }); },
       setChatPanelPresentation: (chatPanelPresentation: ChatPanelPresentation) =>
         { chrome({

@@ -29,6 +29,14 @@ export const CHAT_ATTENTION: Readonly<Record<ChatAttentionState, ChatAttentionPr
   closed: { label: "Closed", tone: "hollow", needsUser: false },
 };
 
+const ATTENTION_ORDER: readonly ChatAttentionState[] = ["blocked", "error", "needs-you", "your-turn", "running", "closed", "idle"];
+
+export const chatAttentionRank = (state: ChatAttentionState): number => ATTENTION_ORDER.indexOf(state);
+
+export function byAttention<T extends { attention: ChatAttention }>(chats: readonly T[]): T[] {
+  return [...chats].sort((a, b) => chatAttentionRank(a.attention.state) - chatAttentionRank(b.attention.state));
+}
+
 export const NEEDS_YOU_REASON = "Asked you something";
 
 export const chatAttentionText = (attention: ChatAttention): string => {

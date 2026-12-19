@@ -3,6 +3,7 @@
  * capacity, roving-tabindex keyboard focus, and pointer drag to reorder.
  */
 import {
+  useEffect,
   useLayoutEffect,
   useRef,
   useState,
@@ -12,12 +13,12 @@ import {
   type PointerEvent as ReactPointerEvent,
   type RefObject,
 } from "react";
-import type { ChatTabModel } from "./chatTabs";
+import { chatTabSlots, type ChatTabModel, type ChatTabSlot } from "./chatTabs";
 
 /** Tabs narrower than this go to the overflow menu. */
-const MIN_TAB_WIDTH = 112;
+const MIN_TAB_WIDTH = 140;
 /** Room kept beside the tabs for the "+N" menu and the new-chat button. */
-const TAB_CONTROLS_WIDTH = 88;
+const TAB_CONTROLS_WIDTH = 64;
 /** Pointer travel before a press on a tab becomes a drag. */
 const DRAG_THRESHOLD = 4;
 
@@ -47,6 +48,37 @@ export function useTabCapacity(tabCount: number): {
       ? Math.floor((width - TAB_CONTROLS_WIDTH) / MIN_TAB_WIDTH)
       : tabCount;
   return { tabAreaRef, capacity };
+}
+
+const TAB_EXIT_MS = 180;
+
+interface TabExit {
+  seen: readonly ChatTabModel[];
+  order: readonly ChatTabModel[];
+  leavingIds: ReadonlySet<string>;
+}
+
+const sameIds = (a: readonly ChatTabModel[], b: readonly ChatTabModel[]) =>
+  a.length === b.length && a.every((tab, index) => tab.id === b[index]?.id);
+
+/** Keeps tabs that leave the strip on screen for one exit animation. */
+export function useTabExit(shown: readonly ChatTabModel[]): ChatTabSlot[] {
+  const [exit, setExit] = useState<TabExit>({ seen: shown, order: shown, leavingIds: new Set() });
+
+  if (!sameIds(exit.seen, shown)) {
+    const shownIds = new Set(shown.map((tab) => tab.id));
+    const leavingIds = new Set(exit.seen.filter((tab) => !shownIds.has(tab.id)).map((tab) => tab.id));
+    setExit({ seen: shown, order: exit.seen, leavingIds });
+  }
+
+  useEffect(() => {
+    if (exit.leavingIds.size === 0) return;
+    const timer = setTimeout(() => { setExit((current) => ({ ...current, leavingIds: new Set() })); }, TAB_EXIT_MS);
+    return () => { clearTimeout(timer); };
+  }, [exit.leavingIds]);
+
+  if (exit.leavingIds.size === 0) return shown.map((tab) => ({ tab, leaving: false }));
+  return chatTabSlots(shown, exit.order, exit.leavingIds);
 }
 
 interface TabFocusOptions {

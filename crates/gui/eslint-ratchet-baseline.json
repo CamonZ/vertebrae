@@ -151,9 +151,6 @@
       "@typescript-eslint/no-unsafe-call": 1,
       "@typescript-eslint/no-unsafe-member-access": 1
     },
-    "src/components/ChatWindow/ChatTabStrip.tsx": {
-      "max-lines": 1
-    },
     "src/components/ChatWindow/ChatWindow.diffReview.test.tsx": {
       "@typescript-eslint/unbound-method": 1
     },

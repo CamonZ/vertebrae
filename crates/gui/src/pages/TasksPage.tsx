@@ -154,7 +154,7 @@ export function TasksPage() {
       <LiveCount running={counts.running} />
     </div>
   ), [counts.running]);
-  useShellHeader("Tasks", headerActions);
+  useShellHeader(headerActions);
 
   return (
     <div className="tasks-v2 flex min-h-0 flex-1">

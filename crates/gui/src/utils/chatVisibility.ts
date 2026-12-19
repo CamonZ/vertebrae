@@ -1,5 +1,5 @@
 import { useUIStore, type ChatPanelPresentation } from "../stores/uiStore";
-import { commands } from "../bindings";
+import { commands, type AssociationWorktree } from "../bindings";
 import { useChatStore } from "../stores/chatStore";
 import { getProjectScopeGeneration } from "../stores/projectSelection";
 import { loadMainChatWorktree } from "./chatAssociation/defaultWorktree";
@@ -10,19 +10,28 @@ export interface ChatView {
   presentation: ChatPanelPresentation;
 }
 
-export type ChatIntent = "show-page" | "show-chat" | "toggle-side-chat" | "follow-link";
+export type ChatIntent = "show-page" | "show-chat" | "toggle-side-chat" | "follow-link" | "reveal-chat";
+
+const CHAT_VIEW_TRANSITIONS: Record<ChatIntent, (view: ChatView) => ChatView> = {
+  "show-page": (view) => (view.panelOpen ? { panelOpen: false, presentation: "suspended" } : view),
+  "show-chat": () => ({ panelOpen: true, presentation: "expanded" }),
+  "toggle-side-chat": (view) => (view.panelOpen ? { ...view, panelOpen: false } : { panelOpen: true, presentation: "compact" }),
+  "follow-link": (view) => (view.panelOpen && view.presentation === "expanded" ? { panelOpen: true, presentation: "compact" } : view),
+  "reveal-chat": (view) => (view.panelOpen ? view : { panelOpen: true, presentation: "compact" }),
+};
+
+const CHAT_INTENTS = new Set<unknown>(Object.keys(CHAT_VIEW_TRANSITIONS));
+
+const isChatIntent = (value: unknown): value is ChatIntent => CHAT_INTENTS.has(value);
+
+/** The intent a navigation carries in its state, applied together with the route change. */
+export function routeChatIntent(state: unknown): ChatIntent {
+  const intent = typeof state === "object" && state !== null && "chatIntent" in state ? state.chatIntent : undefined;
+  return isChatIntent(intent) ? intent : "follow-link";
+}
 
 export function nextChatView(view: ChatView, intent: ChatIntent): ChatView {
-  switch (intent) {
-    case "show-page":
-      return view.panelOpen ? { panelOpen: false, presentation: "suspended" } : view;
-    case "show-chat":
-      return { panelOpen: true, presentation: "expanded" };
-    case "toggle-side-chat":
-      return view.panelOpen ? { ...view, panelOpen: false } : { panelOpen: true, presentation: "compact" };
-    case "follow-link":
-      return view.panelOpen && view.presentation === "expanded" ? { panelOpen: true, presentation: "compact" } : view;
-  }
+  return CHAT_VIEW_TRANSITIONS[intent](view);
 }
 
 export function useChatPageShown() {
@@ -34,8 +43,8 @@ export function useChatPageShown() {
 export const settledChatView = (view: ChatView): ChatView =>
   view.panelOpen && view.presentation === "suspended" ? { panelOpen: true, presentation: "compact" } : view;
 
-export const opensWithoutSession = (before: ChatView, after: ChatView) =>
-  !before.panelOpen && after.panelOpen && before.presentation !== "suspended";
+export const opensWithoutSession = (before: ChatView, after: ChatView, intent: ChatIntent) =>
+  intent !== "reveal-chat" && !before.panelOpen && after.panelOpen && before.presentation !== "suspended";
 
 let openRequest = 0;
 
@@ -44,12 +53,14 @@ export function applyChatIntent(intent: ChatIntent) {
   const shell = useUIStore.getState();
   const before = { panelOpen: chat.panelOpen, presentation: shell.chrome.chatPanelPresentation };
   const after = nextChatView(before, intent);
+
   if (after.presentation !== before.presentation) shell.setChatPanelPresentation(after.presentation);
   if (after.panelOpen !== before.panelOpen) {
     openRequest += 1;
     chat.setPanelOpen(after.panelOpen);
   }
-  if (opensWithoutSession(before, after)) void resumeOrStartProjectChat(openRequest);
+
+  if (opensWithoutSession(before, after, intent)) void resumeOrStartProjectChat(openRequest);
 }
 
 const isCurrentOpen = (request: number) => request === openRequest && useChatStore.getState().panelOpen;
@@ -61,6 +72,28 @@ async function loadCurrentProjectPath(): Promise<string | null> {
   } catch {
     return null;
   }
+}
+
+export interface FreshChatTarget {
+  projectPath: string | null;
+  mainWorktree: AssociationWorktree | null;
+}
+
+export async function loadFreshChatTarget(): Promise<FreshChatTarget | null> {
+  const generation = getProjectScopeGeneration();
+  const projectPath = await loadCurrentProjectPath();
+  const mainWorktree = await loadMainChatWorktree(projectPath);
+
+  return generation === getProjectScopeGeneration() ? { projectPath, mainWorktree } : null;
+}
+
+export async function openFreshChat(): Promise<FreshChatTarget | null> {
+  const target = await loadFreshChatTarget();
+  if (!target) return null;
+
+  useChatStore.getState().startFreshSessionInNewTab("New Chat", target.projectPath, target.mainWorktree);
+  applyChatIntent("reveal-chat");
+  return target;
 }
 
 async function resumeOrStartProjectChat(request: number) {

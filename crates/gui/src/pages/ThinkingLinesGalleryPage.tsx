@@ -8,7 +8,6 @@ import {
   type ThinkingLineMode,
   type ThinkingLineStats,
 } from "../components/ThinkingLine";
-import { useShellHeader } from "../hooks/useShellHeader";
 
 const THEMES = ["dark", "light", "system"] as const;
 const HEIGHTS = [12, 20, 32, 48] as const;
@@ -56,7 +55,6 @@ function ChipGroup<T extends string | number>({
 }
 
 export function ThinkingLinesGalleryPage() {
-  useShellHeader("Thinking lines gallery");
   const theme = usePreferencesStore((s) => s.theme);
   const setTheme = usePreferencesStore((s) => s.setTheme);
   const accent = usePreferencesStore((s) => s.accent);

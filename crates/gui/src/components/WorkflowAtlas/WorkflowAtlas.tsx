@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JsonValue, PipelineSummary, PipelineWorkflow, RouteConfig } from "../../bindings";
 import { usePipelineSummary } from "../../hooks/usePipelineSummary";
-import { useShellHeader } from "../../hooks/useShellHeader";
 import { useSteps } from "../../hooks/useStep";
 import { useProjectScopeGeneration } from "../../stores/projectSelection";
 import { useSelectedProjectEntitySelection } from "../../stores/uiSelectors";
@@ -164,7 +163,6 @@ function useAtlasScopeState(summary: PipelineSummary | null, projectGeneration: 
 }
 
 export function WorkflowAtlas() {
-  useShellHeader("Atlas");
   const projectGeneration = useProjectScopeGeneration();
   const { summary, isLoading, error } = usePipelineSummary();
   const st = useAtlasScopeState(summary, projectGeneration);

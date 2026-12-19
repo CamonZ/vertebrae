@@ -30,7 +30,7 @@ import { isActiveRunStatus, runStatusLabel } from "../../../utils/runState";
 import { IdentityBadge } from "../../shared/EntityId";
 import { EventLog, Thread, runToThreads } from "../../thread";
 import type { Thread as ThreadModel } from "../../thread/types";
-import { PaneControls, SvgIcon, type HeaderAction } from "../ChatHeader";
+import { PaneControls, SvgIcon, useWorkspaceActions, type HeaderAction } from "../ChatHeader";
 import { HumanInputGate } from "./HumanInputGate";
 import { RunScrollAnchor } from "./RunScrollAnchor";
 import { usePaneFind } from "../usePaneFind";
@@ -203,6 +203,7 @@ export const RunPaneWindow = memo(function RunPaneWindow({
     ? `${focused?.label ?? "Subagent"} · ${task?.title ?? taskId.slice(0, 8)}`
     : (task?.title ?? taskId.slice(0, 8));
   const error = runsError ?? traceError;
+  const workspaceActions = useWorkspaceActions();
 
   const leading: HeaderAction[] = [
     {
@@ -220,6 +221,7 @@ export const RunPaneWindow = memo(function RunPaneWindow({
         </SvgIcon>
       ),
     },
+    ...workspaceActions,
   ];
 
   const mode = showTimestamps ? "timed" : "bare";

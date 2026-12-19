@@ -373,10 +373,9 @@ pub async fn click_pane_action(client: &Client, css: &str, description: &str) {
     click_when_ready(client, fantoccini::Locator::Css(css), description).await;
 }
 
-/// Chat history toggle: on the expanded workspace's tab strip, or in the
-/// compact pane's overflow menu. Pass to [`click_pane_action`].
-pub const CHAT_HISTORY_ACTION: &str =
-    "[data-testid='chat-tabs-history'], [data-testid='local-chat-workspace-history']";
+/// Chat history toggle: in the expanded pane header, or in the compact
+/// pane's overflow menu. Pass to [`click_pane_action`].
+pub const CHAT_HISTORY_ACTION: &str = "[data-testid='local-chat-workspace-history']";
 
 /// Expand the compact chat panel into the workspace; a no-op when it is
 /// already expanded. The compact panel keeps Expand in its overflow menu.

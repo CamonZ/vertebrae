@@ -116,8 +116,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn daemon_queries_stay_account_scoped_and_token_free_for_metadata() {
-        for op in [
+    fn operations_are_account_scoped_and_project_independent() {
+        for operation in [
             LIST_FLEET,
             GET_DAEMON,
             GET_DAEMON_ENROLLMENT_METADATA,
@@ -129,12 +129,68 @@ mod tests {
             UNREGISTER_DAEMON,
             ROTATE_DAEMON_CREDENTIALS,
         ] {
-            assert!(!op.contains("project_id"));
+            assert!(
+                !operation.contains("project"),
+                "daemon operations must not reference a project scope: {operation}"
+            );
         }
-        assert!(!DAEMON_CREDENTIAL_METADATA_FIELDS.contains("token"));
-        assert!(!DAEMON_CREDENTIAL_METADATA_FIELDS.contains("hash"));
+    }
+
+    #[test]
+    fn operations_use_owner_management_field_names() {
         assert!(LIST_FLEET.contains("query ListDaemonFleet"));
+        assert!(LIST_FLEET.contains("daemons { ...DaemonFields }"));
+        assert!(GET_DAEMON.contains("query GetDaemon($id: Uuid4!)"));
+        assert!(GET_DAEMON.contains("daemon(id: $id)"));
+        assert!(GET_DAEMON_ENROLLMENT_METADATA.contains("daemonEnrollmentMetadata(id: $id)"));
+        assert!(
+            GET_DAEMON_ENROLLMENT_METADATA
+                .contains("credentials { ...DaemonCredentialMetadataFields }")
+        );
+        assert!(!DAEMON_FIELDS.contains("removed_at"));
+        for field in [
+            "daemon_version",
+            "os",
+            "architecture",
+            "host",
+            "started_at",
+            "last_seen_at",
+            "report_version",
+            "capabilities",
+            "connection_status",
+            "health",
+            "health_reason",
+        ] {
+            assert!(
+                DAEMON_FIELDS.contains(field),
+                "missing daemon field {field}"
+            );
+        }
         assert!(CREATE_DAEMON.contains("mutation CreateDaemon($name: String)"));
+        assert!(CREATE_DAEMON.contains("createDaemon(name: $name)"));
+        assert!(CREATE_DAEMON.contains("enrollment_token"));
         assert!(RENAME_DAEMON.contains("mutation RenameDaemon($id: Uuid4!, $name: String)"));
+        assert!(RENAME_DAEMON.contains("renameDaemon(id: $id, name: $name)"));
+        assert!(SET_DAEMON_MAX_CONCURRENCY.contains("setDaemonMaxConcurrency"));
+        assert!(CLEAR_DAEMON_MAX_CONCURRENCY.contains("clearDaemonMaxConcurrency"));
+        assert!(REVOKE_DAEMON.contains("revokeDaemon(id: $id)"));
+        assert!(UNREGISTER_DAEMON.contains("unregisterDaemon(id: $id)"));
+        assert!(ROTATE_DAEMON_CREDENTIALS.contains("rotateDaemonCredentials(id: $id)"));
+    }
+
+    #[test]
+    fn safe_metadata_fragment_selects_no_credential_material() {
+        for fragment in [DAEMON_FIELDS, DAEMON_CREDENTIAL_METADATA_FIELDS] {
+            assert!(
+                !fragment.contains("token"),
+                "safe projections must not select tokens"
+            );
+            assert!(
+                !fragment.contains("hash"),
+                "safe projections must not select token hashes"
+            );
+        }
+        assert!(CREATE_DAEMON.contains("enrollment_token"));
+        assert!(ROTATE_DAEMON_CREDENTIALS.contains("enrollment_token"));
     }
 }

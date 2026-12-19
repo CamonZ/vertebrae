@@ -17,18 +17,17 @@ const seed = (ids: string[]) => {
   return ids.map((id): ChatPane => ({ id: `e-${id}`, sessionId: id }));
 };
 
-type Handlers = Pick<ChatTabStripProps, "onEnterChat" | "onClose" | "onMoveBefore" | "onFreshChat" | "onToggleExpanded" | "onToggleHistory" | "onNextNeedingYou">;
+type Handlers = Pick<ChatTabStripProps, "onEnterChat" | "onClose" | "onMoveBefore" | "onFreshChat" | "onNextNeedingYou">;
 const handlers = (): Handlers => ({
-  onEnterChat: vi.fn(), onClose: vi.fn(), onMoveBefore: vi.fn(), onFreshChat: vi.fn(),
-  onToggleExpanded: vi.fn(), onToggleHistory: vi.fn(), onNextNeedingYou: vi.fn(),
+  onEnterChat: vi.fn(), onClose: vi.fn(), onMoveBefore: vi.fn(), onFreshChat: vi.fn(), onNextNeedingYou: vi.fn(),
 });
 
 function Strip({ initial, props = {}, spies = handlers() }: { initial: ChatPane[]; props?: Partial<ChatTabStripProps>; spies?: Handlers }) {
   const [order, setOrder] = useState(initial);
   const [activeId, setActiveId] = useState(initial[0]?.id ?? null);
-  const tabs = useChatTabs(order, undefined);
+  const tabs = useChatTabs(order);
   return (
-    <ChatTabStrip tabs={tabs} activeId={activeId} expanded needingYou={[]} historyVisible onSelect={setActiveId} {...spies}
+    <ChatTabStrip tabs={tabs} activeId={activeId} needingYou={[]} panelShown allTabs onSelect={setActiveId} {...spies}
       onClose={(id) => { spies.onClose(id); setOrder((c) => c.filter((p) => p.id !== id)); }}
       onMoveBefore={(id, beforeId) => { spies.onMoveBefore(id, beforeId); setOrder((c) => moveEntryBefore({ order: c, activeId }, id, beforeId).order); }}
       {...props} />
@@ -78,9 +77,30 @@ describe("ChatTabStrip", () => {
     act(() => { closeBtn.focus(); }); expect(closeBtn).toHaveAccessibleDescription(/^Close chat/);
     fireEvent.click(closeBtn);
     expect(tabs()).toHaveLength(1);
-    expect(screen.getByRole("tablist")).toHaveAttribute("data-single");
+    expect(required(tabs()[0])).toBeVisible();
+    expect(required(tabs()[0])).toHaveAttribute("tabindex", "0");
+    expect(screen.queryByRole("button", { name: "Close Chat a" })).toBeNull();
     fireEvent.keyDown(required(tabs()[0]), { key: "Delete" });
     expect(spies.onClose).toHaveBeenCalledTimes(2);
+  });
+
+  it("points the selected tab at its panel only while the chat is shown", () => {
+    const { rerender } = render(<Strip initial={seed(["a", "b"])} props={{ panelShown: false }} />);
+    expect(required(tabs()[0])).not.toHaveAttribute("aria-controls");
+
+    rerender(<Strip initial={seed(["a", "b"])} props={{ panelShown: true }} />);
+    expect(required(tabs()[0])).toHaveAttribute("aria-controls", "chat-tabpanel-e-a");
+  });
+
+  it("keeps the strip's empty space a window drag region and the tabs out of it", () => {
+    render(<Strip initial={seed(["a", "b"])} />);
+    expect(screen.getByTestId("chat-tab-strip")).toHaveAttribute("data-tauri-drag-region");
+    expect(screen.getByRole("tablist").parentElement).toHaveAttribute("data-tauri-drag-region");
+    expect(screen.getByRole("tablist")).not.toHaveAttribute("data-tauri-drag-region");
+    for (const tab of tabs()) {
+      expect(tab).not.toHaveAttribute("data-tauri-drag-region");
+      expect(tab.closest(".hc-tab")).not.toHaveAttribute("data-tauri-drag-region");
+    }
   });
 
   it("reorders by dragging, swallows post-drag click only, and treats short press as click", () => {
@@ -114,7 +134,7 @@ describe("ChatTabStrip", () => {
 
   describe("overflow", () => {
     let widthSpy: ReturnType<typeof vi.spyOn>;
-    beforeEach(() => { widthSpy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(88 + 112 * 2); });
+    beforeEach(() => { widthSpy = vi.spyOn(HTMLElement.prototype, "clientWidth", "get").mockReturnValue(64 + 140 * 2); });
     afterEach(() => widthSpy.mockRestore());
 
     it("moves excess tabs to +N menu, marks needingYou, keeps active inline, and drops before first hidden", () => {
@@ -139,14 +159,67 @@ describe("ChatTabStrip", () => {
     });
   });
 
-  it("handles status counter, live announcements, strip controls, and compact switcher", () => {
+  it("beside a page shows only the side chat's tab, lists the rest under +N, and does not reorder", () => {
     const spies = handlers();
-    const { rerender } = render(<Strip initial={seed(["a", "b"])} spies={spies} props={{ needingYou: ["e-a", "e-b"] }} />);
+    const { rerender } = render(<Strip initial={seed(["a", "b", "c"])} spies={spies} props={{ allTabs: false, activeId: "e-b" }} />);
+
+    expect(tabs().map((t) => t.getAttribute("data-entry-id"))).toEqual(["e-b"]);
+    layoutTabs();
+    fireEvent.pointerDown(required(tabs()[0]), { button: 0, clientX: 10, pointerId: 1 });
+    fireEvent.pointerMove(screen.getByRole("tablist"), { clientX: 200, pointerId: 1 });
+    fireEvent.pointerUp(screen.getByRole("tablist"), { clientX: 200, pointerId: 1 });
+    expect(spies.onMoveBefore).not.toHaveBeenCalled();
+
+    fireEvent.click(screen.getByRole("button", { name: "2 more open chats" }));
+    fireEvent.click(screen.getByRole("menuitem", { name: /^Chat c/ }));
+    expect(spies.onEnterChat).toHaveBeenCalledWith("e-c");
+
+    rerender(<Strip initial={seed(["a", "b", "c"])} spies={spies} props={{ allTabs: false, panelShown: false }} />);
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "3 open chats" })).toHaveTextContent("3 chats");
+    expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();
+  });
+
+  it("lists hidden chats most urgent first with their shortcut, and colours +N by the most urgent", () => {
+    const panes = seed(["a", "b", "c", "d"]);
+    useChatStore.setState((s) => ({ sessions: { ...s.sessions, d: { ...required(s.sessions.d), lifecycle: "error" } } }));
+    render(<Strip initial={panes} props={{ allTabs: false, needingYou: ["e-d"] }} />);
+
+    const trigger = screen.getByRole("button", { name: "3 more open chats, 1 need you" });
+    expect(screen.getByTestId("chat-tabs-overflow-dot")).toHaveAttribute("data-attention", "error");
+    expect(screen.getByTestId("chat-tabs-overflow-dot")).toHaveAttribute("data-tone", "err");
+    expect(trigger).toHaveAttribute("title", expect.stringMatching(/^More open chats · next needing you /));
+
+    fireEvent.click(trigger);
+    const rows = screen.getAllByRole("menuitem");
+    expect(rows.map((row) => row.getAttribute("aria-label")?.split(",")[0])).toEqual(["Chat d", "Chat b", "Chat c"]);
+    expect(rows.map((row) => row.textContent.slice(-1))).toEqual(["4", "2", "3"]);
+  });
+
+  it("keeps tabs that leave the strip for one exit animation, outside the tablist's tabs", () => {
+    vi.useFakeTimers();
+    const initial = seed(["a", "b", "c"]);
+    const { rerender } = render(<Strip initial={initial} />);
+    expect(screen.queryAllByTestId("chat-tab-leaving")).toHaveLength(0);
+
+    rerender(<Strip initial={initial} props={{ allTabs: false }} />);
+    expect(tabs().map((t) => t.getAttribute("data-entry-id"))).toEqual(["e-a"]);
+    expect(screen.getAllByTestId("chat-tab-leaving").map((ghost) => ghost.textContent)).toEqual(["Chat b", "Chat c"]);
+    expect(screen.getAllByTestId("chat-tab-leaving").every((ghost) => ghost.getAttribute("aria-hidden") === "true")).toBe(true);
+
+    act(() => { vi.advanceTimersByTime(180); });
+    expect(screen.queryAllByTestId("chat-tab-leaving")).toHaveLength(0);
+    vi.useRealTimers();
+  });
+
+  it("handles the status counter, live announcements, and the new-chat button", () => {
+    const spies = handlers();
+    render(<Strip initial={seed(["a", "b"])} spies={spies} props={{ needingYou: ["e-a", "e-b"] }} />);
     fireEvent.click(screen.getByRole("button", { name: "2 chats need you; go to the next" }));
     expect(spies.onNextNeedingYou).toHaveBeenCalledTimes(1);
 
     const setLifecycle = (lifecycle: ChatSession["lifecycle"]) => { act(() => { useChatStore.setState((s) => ({
-      sessions: { ...s.sessions, b: { ...s.sessions.b, lifecycle } },
+      sessions: { ...s.sessions, b: { ...required(s.sessions.b), lifecycle } },
     })); }); };
     const live = screen.getByTestId("chat-tabs-live");
     setLifecycle("error");
@@ -156,22 +229,13 @@ describe("ChatTabStrip", () => {
     expect(live.firstElementChild).not.toBe(first);
 
     fireEvent.click(screen.getByRole("button", { name: "New chat" }));
-    fireEvent.click(screen.getByRole("button", { name: "Chat history" }));
-    fireEvent.click(screen.getByRole("button", { name: "Collapse chat workspace" }));
     expect(spies.onFreshChat).toHaveBeenCalledTimes(1);
-    expect(spies.onToggleHistory).toHaveBeenCalledTimes(1);
-    expect(spies.onToggleExpanded).toHaveBeenCalledTimes(1);
+  });
 
-    rerender(<Strip initial={seed(["a", "b"])} spies={spies} props={{ expanded: false }} />);
-    expect(screen.queryByRole("tablist")).toBeNull();
-    const switcher = screen.getByRole("button", { name: /^Switch chat: Chat a/ });
-    expect(switcher).not.toHaveTextContent("Chat a");
-    fireEvent.click(switcher);
-    fireEvent.click(screen.getByRole("menuitemcheckbox", { name: /^Chat b/ }));
-    expect(spies.onEnterChat).toHaveBeenCalledWith("e-b");
-
-    rerender(<Strip initial={seed(["a"])} props={{ expanded: false }} />);
-    expect(screen.getByTestId("chat-tab-strip")).toHaveAttribute("data-empty");
-    expect(screen.queryByTestId("chat-tabs-switcher")).toBeNull();
+  it("offers only the new-chat button when no chat is open", () => {
+    render(<Strip initial={[]} />);
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
+    expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();
+    expect(screen.queryByTestId("chat-tabs-need-you")).toBeNull();
   });
 });

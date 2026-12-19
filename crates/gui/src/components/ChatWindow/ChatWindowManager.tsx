@@ -2,9 +2,7 @@ import { phaseOf } from "../../chat/sessionPhase";
 import { usePreferencesStore } from "../../stores/preferencesStore";
 import { useUIStore } from "../../stores/uiStore";
 import { useShallow } from "zustand/react/shallow";
-import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
 import { moveChatArea } from "./chatAreas";
-import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { isRunPane, useChatStore, type ChatSession } from "../../stores/chatStore";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
@@ -21,7 +19,6 @@ import { useChatPaneManagement } from "../../hooks/useChatPaneManagement";
 import { CHAT_PANEL_ID, SIDE_PANEL_INSET_PX } from "../../stores/panels";
 import { normalizeProjectPath } from "../../utils/localChatPersistence";
 import { ChatPaneList, type SideColumnControls } from "./ChatPaneList";
-import { ChatTabStrip } from "./ChatTabStrip";
 import { chatsNeedingYou, useChatTabs } from "./useChatTabs";
 import { ChatResizeHandle } from "./ChatResizeHandle";
 import { ChatHistoryResizeHandle } from "./ChatHistoryResizeHandle";
@@ -29,7 +26,7 @@ import { LocalChatMiniPanel, type LocalChatSessionActivity } from "./LocalChatMi
 import { ChatShortcutHints } from "./ChatShortcutHints";
 import { scrollToSpawn, type SpawnOutlineItem } from "./sessionListUtils";
 import { useHistorySidebarModel } from "./useHistorySidebarModel";
-import { settledChatView } from "../../utils/chatVisibility";
+import { loadFreshChatTarget, openFreshChat as openFreshChatTab, settledChatView } from "../../utils/chatVisibility";
 import { useNotificationStore } from "../../stores/notificationStore";
 
 const EXIT_MS = 180;
@@ -119,10 +116,8 @@ export function ChatWindowManager({
       deleteLocalSession: s.deleteLocalSession,
       startFreshSession: s.startFreshSession,
       bindPaneToSession: s.bindPaneToSession,
-      startFreshSessionInNewTab: s.startFreshSessionInNewTab,
       focusPane: s.focusPane,
       openRunPane: s.openRunPane,
-      moveChatBefore: s.moveChatBefore,
     }))
   );
   const thinkingIndicatorStyle = usePreferencesStore((s) => s.thinkingIndicatorStyle);
@@ -163,7 +158,7 @@ export function ChatWindowManager({
     [history, sessionList, sessionPaths]
   );
 
-  const tabs = useChatTabs(workspaceOrder, projectLabelBySessionId);
+  const tabs = useChatTabs(workspaceOrder);
   const needingYou = useMemo(() => chatsNeedingYou(tabs), [tabs]);
   const panes = useChatPaneManagement({ needingYou });
   const { shownPane } = panes;
@@ -189,35 +184,27 @@ export function ChatWindowManager({
     chatActions.togglePanel();
   }, [layout, chatActions]);
 
-  const loadFreshChatTarget = useCallback(
-    async (paneId: string | null) => {
-      const generation = getProjectScopeGeneration();
-      const projectPath = await history.loadCurrentProjectPath();
-      const mainWorktree = await loadMainChatWorktree(projectPath);
-      if (generation !== getProjectScopeGeneration()) return null;
-      if (paneId !== null && !useChatStore.getState().paneLayout.order.some((p) => p.id === paneId)) return null;
-      history.commitCurrentProjectPath(projectPath);
-      return { projectPath, mainWorktree };
-    },
-    [history]
-  );
+  const { commitCurrentProjectPath } = history;
 
   const startFreshActiveSession = useCallback(
     async (paneId: string) => {
-      const target = await loadFreshChatTarget(paneId);
-      if (!target) return false;
+      const target = await loadFreshChatTarget();
+      if (!target || !useChatStore.getState().paneLayout.order.some((p) => p.id === paneId)) return false;
+
+      commitCurrentProjectPath(target.projectPath);
       const sessionId = chatActions.startFreshSession("New Chat", target.projectPath, target.mainWorktree);
       return chatActions.bindPaneToSession(paneId, sessionId);
     },
-    [chatActions, loadFreshChatTarget]
+    [chatActions, commitCurrentProjectPath]
   );
 
   const openFreshChat = useCallback(async () => {
-    const target = await loadFreshChatTarget(null);
+    const target = await openFreshChatTab();
     if (!target) return false;
-    chatActions.startFreshSessionInNewTab("New Chat", target.projectPath, target.mainWorktree);
+
+    commitCurrentProjectPath(target.projectPath);
     return true;
-  }, [chatActions, loadFreshChatTarget]);
+  }, [commitCurrentProjectPath]);
 
   const toggleHistorySelector = useCallback(() => {
     setHistoryVisible(true);
@@ -357,8 +344,8 @@ export function ChatWindowManager({
   const getWorkspaceCommands = useCallback(() => workspaceCommands.current, []);
 
   const workspaceChrome = useMemo(
-    () => ({ expanded: layout.isMaximized, onToggleExpanded: layout.toggleMaximized, onToggleHistory: toggleHistoryVisibility }),
-    [layout.isMaximized, layout.toggleMaximized, toggleHistoryVisibility]
+    () => ({ expanded: layout.isMaximized, historyVisible, onToggleExpanded: layout.toggleMaximized, onToggleHistory: toggleHistoryVisibility }),
+    [layout.isMaximized, historyVisible, layout.toggleMaximized, toggleHistoryVisibility]
   );
 
   const shouldHandleChatPanelEscape = useCallback(() => {
@@ -452,28 +439,12 @@ export function ChatWindowManager({
             <ChatHistoryResizeHandle historyWidth={effectiveHistoryWidth} maxWidth={historyMaxWidth} onResize={resizeHistoryWidth} />
           )}
           <div className="hc-workspace">
-            <ChatTabStrip
-              tabs={tabs}
-              activeId={shownPaneId}
-              expanded={layout.isMaximized}
-              needingYou={needingYou}
-              historyVisible={historyVisible}
-              onSelect={chatActions.focusPane}
-              onEnterChat={panes.activatePane}
-              onClose={panes.closePane}
-              onMoveBefore={chatActions.moveChatBefore}
-              onFreshChat={() => void openFreshChat()}
-              onToggleExpanded={layout.toggleMaximized}
-              onToggleHistory={toggleHistoryVisibility}
-              onNextNeedingYou={() => panes.focusNeedingYou(1)}
-            />
             <WorkspaceCommandsContext.Provider value={getWorkspaceCommands}>
               <WorkspaceChromeContext.Provider value={workspaceChrome}>
                 <ChatPaneList
                   registerSideColumn={registerSideColumn}
                   registerPaneFind={registerPaneFind}
                   shownPane={shownPane}
-                  tabPanels={layout.isMaximized}
                   focusPane={chatActions.focusPane}
                   closeChatPanel={closeChatPanel}
                   startFreshActiveSession={startFreshActiveSession}

@@ -22,14 +22,12 @@ import { runAttention, type ChatTabModel } from "./chatTabs";
 
 interface LocalChatStatus {
   id: string;
-  sessionId: string;
   title: string;
   attention: ChatAttention;
 }
 
 const sameStatus = (a: LocalChatStatus, b: LocalChatStatus) =>
   a.id === b.id &&
-  a.sessionId === b.sessionId &&
   a.title === b.title &&
   a.attention.state === b.attention.state &&
   a.attention.reason === b.attention.reason &&
@@ -44,7 +42,6 @@ function localStatus(
   return [
     {
       id: pane.id,
-      sessionId: session.id,
       title: session.title?.trim() || session.label,
       attention: deriveChatAttention(
         session,
@@ -129,13 +126,10 @@ function useRunEntries(order: readonly ChatPane[]) {
 }
 
 /**
- * Every open chat as the tab strip, switcher and counter read it, in strip
+ * Every open chat as the title-bar tabs and counter read them, in tab
  * order. Runs carry their run status, so a failed run needs the user too.
  */
-export function useChatTabs(
-  order: readonly ChatPane[],
-  projectLabelBySessionId: ReadonlyMap<string, string> | undefined
-): ChatTabModel[] {
+export function useChatTabs(order: readonly ChatPane[]): ChatTabModel[] {
   const locals = useLocalChatStatuses(order);
   const runs = useRunEntries(order);
   return useMemo(() => {
@@ -149,7 +143,6 @@ export function useChatTabs(
             title: task?.title ?? pane.taskId.slice(0, 8),
             attention: runAttention(run?.status),
             isRun: true,
-            project: null,
           },
         ];
       }
@@ -161,11 +154,10 @@ export function useChatTabs(
           title: status.title,
           attention: status.attention,
           isRun: false,
-          project: projectLabelBySessionId?.get(status.sessionId) ?? null,
         },
       ];
     });
-  }, [order, locals, runs, projectLabelBySessionId]);
+  }, [order, locals, runs]);
 }
 
 /**

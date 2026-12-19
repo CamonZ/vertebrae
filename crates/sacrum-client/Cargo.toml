@@ -33,7 +33,6 @@ wiremock = "0.6"
 uuid = { version = "1", features = ["v4", "serde"] }
 serial_test = "3"
 tempfile = "3"
-proptest = { version = "1", default-features = false, features = ["std"] }
 
 [lints]
 workspace = true

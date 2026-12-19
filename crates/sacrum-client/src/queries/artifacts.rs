@@ -69,25 +69,24 @@ mod tests {
 
     #[test]
     fn operations_and_variables_are_project_scoped() {
-        let required = [
-            (LIST_ARTIFACTS, "query ListArtifacts"),
-            (LIST_ARTIFACTS, "$project_id: Uuid4!"),
-            (LIST_TASK_ARTIFACTS, "query ListTaskArtifacts"),
-            (LIST_TASK_ARTIFACTS, "$task_id: Uuid4!"),
-            (CREATE_ARTIFACT, "mutation CreateArtifact"),
-            (CREATE_ARTIFACT, "$metadata: Json"),
-            (UPDATE_ARTIFACT, "mutation UpdateArtifact"),
-            (UPDATE_ARTIFACT, "$metadata: Json"),
-            (GET_ARTIFACT_BY_LOGICAL_NAME, "artifactByLogicalName"),
-            (GET_ARTIFACT_BY_LOGICAL_NAME, "$project_id: Uuid4!"),
-            (DELETE_ARTIFACT, "mutation DeleteArtifact"),
-        ];
-
-        for (doc, needle) in required {
-            assert!(doc.contains(needle), "missing {needle}");
-        }
-
+        assert!(LIST_ARTIFACTS.contains("query ListArtifacts"));
+        assert!(LIST_ARTIFACTS.contains("$project_id: Uuid4!"));
+        assert!(LIST_TASK_ARTIFACTS.contains("query ListTaskArtifacts"));
+        assert!(LIST_TASK_ARTIFACTS.contains("$task_id: Uuid4!"));
         assert!(!LIST_TASK_ARTIFACTS.contains("$limit"));
         assert!(!LIST_TASK_ARTIFACTS.contains("$offset"));
+        assert!(LIST_TASK_ARTIFACTS.contains("task(id: $task_id)"));
+        assert!(LIST_TASK_ARTIFACTS.contains("artifacts"));
+        assert!(CREATE_ARTIFACT.contains("mutation CreateArtifact"));
+        assert!(CREATE_ARTIFACT.contains("$subject_type: String"));
+        assert!(CREATE_ARTIFACT.contains("$subject_id: Uuid4"));
+        assert!(CREATE_ARTIFACT.contains("$logical_name: String"));
+        assert!(CREATE_ARTIFACT.contains("$metadata: Json"));
+        assert!(UPDATE_ARTIFACT.contains("mutation UpdateArtifact"));
+        assert!(UPDATE_ARTIFACT.contains("$subject_type: String"));
+        assert!(UPDATE_ARTIFACT.contains("$metadata: Json"));
+        assert!(GET_ARTIFACT_BY_LOGICAL_NAME.contains("artifactByLogicalName"));
+        assert!(GET_ARTIFACT_BY_LOGICAL_NAME.contains("$project_id: Uuid4!"));
+        assert!(DELETE_ARTIFACT.contains("mutation DeleteArtifact"));
     }
 }

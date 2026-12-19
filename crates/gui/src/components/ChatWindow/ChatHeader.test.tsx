@@ -126,11 +126,19 @@ describe("ChatHeader", () => {
     rerender(<ChatHeader {...props} changesAvailable={false} />);
     openPaneMenu(); expect(screen.queryByRole("menuitem", { name: "Discussions" })).toBeNull();
 
-    const chrome = { expanded: false, onToggleExpanded: vi.fn(), onToggleHistory: vi.fn() };
+    const chrome = { expanded: false, historyVisible: true, onToggleExpanded: vi.fn(), onToggleHistory: vi.fn() };
     rerender(<WorkspaceChromeContext.Provider value={chrome}><ChatHeader {...props} /></WorkspaceChromeContext.Provider>);
     openPaneMenu(); fireEvent.click(menuItem("Chat history")); expect(chrome.onToggleHistory).toHaveBeenCalledTimes(1);
     openPaneMenu(); fireEvent.click(menuItem("Expand chat workspace")); expect(chrome.onToggleExpanded).toHaveBeenCalledTimes(1);
+
     rerender(<WorkspaceChromeContext.Provider value={{ ...chrome, expanded: true }}><ChatHeader {...props} /></WorkspaceChromeContext.Provider>);
     openPaneMenu(); expect(screen.queryByRole("menuitem", { name: "Chat history" })).toBeNull();
+    fireEvent.keyDown(screen.getByRole("menu"), { key: "Escape" });
+    expect(screen.getByRole("button", { name: "Chat history" })).toHaveAttribute("aria-pressed", "true");
+    fireEvent.click(screen.getByRole("button", { name: "Collapse chat workspace" }));
+    expect(chrome.onToggleExpanded).toHaveBeenCalledTimes(2);
+
+    rerender(<WorkspaceChromeContext.Provider value={{ ...chrome, expanded: true, historyVisible: false }}><ChatHeader {...props} /></WorkspaceChromeContext.Provider>);
+    expect(screen.getByRole("button", { name: "Chat history" })).toHaveAttribute("aria-pressed", "false");
   });
 });

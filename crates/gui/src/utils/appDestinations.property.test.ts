@@ -1,7 +1,7 @@
 import { expect, test } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { destinationForShortcut, RAIL_DESTINATIONS, SETTINGS_DESTINATION } from "./appDestinations";
+import { destinationForShortcut, pageDestinationAt, RAIL_DESTINATIONS, SETTINGS_DESTINATION } from "./appDestinations";
 
 const CODES = [
   ...["1", "2", "3", "4", "5", "6", "9", "0"].flatMap((d) => [`Digit${d}`, `Numpad${d}`]),
@@ -40,4 +40,21 @@ test("rail slots and bare Command shortcuts match the slot table", () => {
     const bare = event.metaKey && !event.ctrlKey && !event.altKey && !event.shiftKey;
     expect(destinationForShortcut(event)?.id).toBe(bare ? EXPECTED[event.code.replace(/^(Digit|Numpad)/, "")] : undefined);
   });
+});
+
+const PAGES = [...RAIL_DESTINATIONS, SETTINGS_DESTINATION].flatMap((destination) =>
+  destination.kind === "page" ? [destination] : []
+);
+
+test("a path names the page whose route it is or sits under, and nothing else", () => {
+  hegel.test((tc) => {
+    const page = tc.draw(gs.sampledFrom(PAGES));
+    const rest = tc.draw(gs.sampledFrom(["", "/", "/abc", "/abc/def"]));
+    const suffix = tc.draw(gs.sampledFrom(["x", "-x", "s"]));
+
+    expect(pageDestinationAt(`${page.route}${rest}`)).toBe(page);
+    expect(pageDestinationAt(`${page.route}${suffix}`)).toBeUndefined();
+  });
+
+  expect(pageDestinationAt("/")).toBeUndefined();
 });

@@ -1,15 +1,16 @@
+use crate::client::{GraphqlClient, with_fragments};
+use crate::queries::notifications;
+
 use chrono::SecondsFormat;
 use serde::Deserialize;
-use serde_json::json;
+use serde_json::{Map, Value, json};
+
 use vertebrae_core::NotificationId;
 use vertebrae_core::error::{ServiceError, ServiceResult};
 use vertebrae_core::notification_service::{
     NOTIFICATION_BATCH_MAX, Notification, NotificationPage, NotificationPageQuery,
     NotificationSeverity, validate_notification_message,
 };
-
-use crate::client::{GraphqlClient, Vars};
-use crate::queries::notifications;
 
 #[derive(Debug, Deserialize)]
 struct NotificationPageResponse {
@@ -18,6 +19,10 @@ struct NotificationPageResponse {
 }
 
 impl GraphqlClient {
+    fn notification_project_id(&self) -> ServiceResult<String> {
+        Self::validated_id(self.project_id(), "active project id")
+    }
+
     pub async fn publish_notification(
         &self,
         message: &str,
@@ -25,21 +30,21 @@ impl GraphqlClient {
     ) -> ServiceResult<Notification> {
         in_memory!(self, publish_notification(message, severity));
         validate_notification_message(message)?;
-
-        let project_id = self.active_project_id()?;
-
-        Ok(self
-            .execute_with_fragments(
+        let project_id = self.notification_project_id()?;
+        self.execute(
+            &with_fragments(
                 notifications::PUBLISH_NOTIFICATION,
                 &[notifications::NOTIFICATION_FIELDS],
-                json!({
-                    "project_id": project_id,
-                    "message": message,
-                    "severity": severity.as_str(),
-                }),
-                "publishNotification",
-            )
-            .await?)
+            ),
+            json!({
+                "project_id": project_id,
+                "message": message,
+                "severity": severity.as_str(),
+            }),
+            "publishNotification",
+        )
+        .await
+        .map_err(ServiceError::from)
     }
 
     pub async fn list_notifications(
@@ -47,7 +52,6 @@ impl GraphqlClient {
         query: NotificationPageQuery,
     ) -> ServiceResult<NotificationPage> {
         in_memory!(self, list_notifications(query));
-
         if let Some(limit) = query.limit
             && !(1..=NOTIFICATION_BATCH_MAX).contains(&limit)
         {
@@ -55,32 +59,36 @@ impl GraphqlClient {
                 "notification page limit must be between 1 and {NOTIFICATION_BATCH_MAX}, got {limit}"
             )));
         }
-
-        let mut vars = Vars::new()
-            .set("project_id", self.active_project_id()?)
-            .set("unread_only", query.unread_only)
-            .opt("limit", query.limit);
-
+        let mut variables = Map::new();
+        variables.insert("project_id".into(), json!(self.notification_project_id()?));
+        variables.insert("unread_only".into(), json!(query.unread_only));
+        // Omitted rather than null: Sacrum treats an explicit null cursor
+        // argument as supplied.
         if let Some(cursor) = query.after {
-            vars = vars
-                .set(
-                    "after_inserted_at",
+            variables.insert(
+                "after_inserted_at".into(),
+                json!(
                     cursor
                         .inserted_at
-                        .to_rfc3339_opts(SecondsFormat::Micros, true),
-                )
-                .set("after_id", cursor.id);
+                        .to_rfc3339_opts(SecondsFormat::Micros, true)
+                ),
+            );
+            variables.insert("after_id".into(), json!(cursor.id));
         }
-
+        if let Some(limit) = query.limit {
+            variables.insert("limit".into(), json!(limit));
+        }
         let page: NotificationPageResponse = self
-            .execute_with_fragments(
-                notifications::LIST_NOTIFICATIONS,
-                &[notifications::NOTIFICATION_FIELDS],
-                vars.into_value(),
+            .execute(
+                &with_fragments(
+                    notifications::LIST_NOTIFICATIONS,
+                    &[notifications::NOTIFICATION_FIELDS],
+                ),
+                Value::Object(variables),
                 "projectNotifications",
             )
-            .await?;
-
+            .await
+            .map_err(ServiceError::from)?;
         Ok(NotificationPage {
             notifications: page.notifications,
             has_more: page.has_more,
@@ -92,150 +100,246 @@ impl GraphqlClient {
         ids: &[NotificationId],
     ) -> ServiceResult<Vec<Notification>> {
         in_memory!(self, mark_notifications_read(ids));
-
         if ids.is_empty() || ids.len() > NOTIFICATION_BATCH_MAX {
             return Err(ServiceError::InvalidInput(format!(
                 "mark read takes between 1 and {NOTIFICATION_BATCH_MAX} notification IDs, got {}",
                 ids.len()
             )));
         }
-
-        Ok(self
-            .execute_with_fragments(
+        self.execute(
+            &with_fragments(
                 notifications::MARK_NOTIFICATIONS_READ,
                 &[notifications::NOTIFICATION_FIELDS],
-                json!({ "ids": ids }),
-                "markNotificationsRead",
-            )
-            .await?)
+            ),
+            json!({ "ids": ids }),
+            "markNotificationsRead",
+        )
+        .await
+        .map_err(ServiceError::from)
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::test_harness::MockGql;
-    use serde_json::Value;
+    use crate::config::SacrumConfig;
+    use chrono::{TimeZone, Utc};
     use vertebrae_core::notification_service::NotificationCursor;
-    use vertebrae_core::{Id, fixture_id as fid};
+    use wiremock::matchers::{method, path};
+    use wiremock::{Mock, MockServer, Request, ResponseTemplate};
+
+    const PROJECT_ID: &str = "22222222-2222-4222-8222-222222222222";
+    const NOTIFICATION_ID: &str = "0aec77c7-319d-449d-a3b3-d6d8cdb6ffad";
+    const MESSAGE: &str =
+        "Task [Ship *it*](vtb://task/3f1d9f6e-5c1b-4f8e-9f55-0b6f0c7d2a11) has completed.";
+
+    fn service(server: &MockServer) -> GraphqlClient {
+        GraphqlClient::new(SacrumConfig::new(
+            server.uri(),
+            "test-token".into(),
+            PROJECT_ID.into(),
+        ))
+    }
 
     fn notification_json(read_at: Value) -> Value {
         json!({
-            "id": fid("notif-1"),
-            "project_id": fid("test-project"),
-            "message": "Build failed",
-            "severity": "error",
+            "id": NOTIFICATION_ID,
+            "project_id": PROJECT_ID,
+            "message": MESSAGE,
+            "severity": "success",
+            "inserted_at": "2026-10-14T20:37:02.698001Z",
             "read_at": read_at,
-            "inserted_at": "2026-12-13T10:00:01.000007Z",
-            "updated_at": "2026-12-13T10:00:01.000007Z",
         })
     }
 
-    #[tokio::test]
-    async fn validation_rejects_bad_inputs_before_http() {
-        let gql = MockGql::start().await;
+    async fn respond(server: &MockServer, field: &str, data: Value) {
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({"data": {field: data}})))
+            .mount(server)
+            .await;
+    }
 
-        assert!(
-            gql.client()
-                .publish_notification("   ", NotificationSeverity::Info)
-                .await
-                .is_err()
-        );
-        assert!(
-            gql.client()
-                .list_notifications(NotificationPageQuery {
-                    limit: Some(0),
-                    ..Default::default()
-                })
-                .await
-                .is_err()
-        );
-        assert!(
-            gql.client()
-                .list_notifications(NotificationPageQuery {
-                    limit: Some(NOTIFICATION_BATCH_MAX + 1),
-                    ..Default::default()
-                })
-                .await
-                .is_err()
-        );
-        assert!(gql.client().mark_notifications_read(&[]).await.is_err());
-
-        let too_many = vec![Id::fixture("n"); NOTIFICATION_BATCH_MAX + 1];
-        assert!(
-            gql.client()
-                .mark_notifications_read(&too_many)
-                .await
-                .is_err()
-        );
-        assert!(gql.requests().await.is_empty());
+    async fn sent_variables(server: &MockServer) -> Value {
+        let requests: Vec<Request> = server.received_requests().await.unwrap();
+        assert_eq!(requests.len(), 1);
+        requests[0].body_json::<Value>().unwrap()["variables"].clone()
     }
 
     #[tokio::test]
-    async fn publish_list_paging_and_mark_read_contracts() {
-        let gql = MockGql::start().await;
-
-        gql.mock_ok(
-            "PublishNotification",
+    async fn publish_sends_the_active_project_and_returns_the_notification() {
+        let server = MockServer::start().await;
+        respond(
+            &server,
             "publishNotification",
             notification_json(Value::Null),
         )
         .await;
-        let published = gql
-            .client()
-            .publish_notification("Build failed", NotificationSeverity::Error)
+
+        let published = service(&server)
+            .publish_notification(MESSAGE, NotificationSeverity::Success)
             .await
             .unwrap();
-        assert_eq!(published.severity, NotificationSeverity::Error);
 
-        gql.mock_ok(
-            "ProjectNotifications",
+        assert_eq!(
+            sent_variables(&server).await,
+            json!({"project_id": PROJECT_ID, "message": MESSAGE, "severity": "success"})
+        );
+        assert_eq!(published.id.to_string(), NOTIFICATION_ID);
+        assert_eq!(published.message, MESSAGE);
+        assert_eq!(published.severity, NotificationSeverity::Success);
+        assert_eq!(
+            published.inserted_at,
+            Utc.with_ymd_and_hms(2026, 10, 14, 20, 37, 2).unwrap()
+                + chrono::Duration::microseconds(698_001)
+        );
+        assert_eq!(published.read_at, None);
+    }
+
+    #[tokio::test]
+    async fn publish_rejects_invalid_messages_before_any_request() {
+        let server = MockServer::start().await;
+        let service = service(&server);
+
+        for message in [String::from("  "), "a".repeat(4097)] {
+            let error = service
+                .publish_notification(&message, NotificationSeverity::Info)
+                .await
+                .unwrap_err();
+            assert!(matches!(error, ServiceError::InvalidInput(_)), "{error:?}");
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn publish_surfaces_a_foreign_project_as_invalid_input() {
+        let server = MockServer::start().await;
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": {"publishNotification": null},
+                "errors": [{"message": "project_id: does not exist", "path": ["publishNotification"]}]
+            })))
+            .mount(&server)
+            .await;
+
+        let error = service(&server)
+            .publish_notification(MESSAGE, NotificationSeverity::Info)
+            .await
+            .unwrap_err();
+
+        assert!(
+            matches!(&error, ServiceError::InvalidInput(message) if message.contains("does not exist")),
+            "{error:?}"
+        );
+    }
+
+    #[tokio::test]
+    async fn the_first_page_omits_the_cursor_and_limit() {
+        let server = MockServer::start().await;
+        respond(
+            &server,
             "projectNotifications",
-            json!({ "notifications": [notification_json(Value::Null)], "has_more": true }),
+            json!({"has_more": true, "notifications": [notification_json(Value::Null)]}),
         )
         .await;
-        let first = gql
-            .client()
+
+        let page = service(&server)
             .list_notifications(NotificationPageQuery::default())
             .await
             .unwrap();
-        assert!(first.has_more);
 
-        let ts = chrono::DateTime::parse_from_rfc3339("2026-12-13T10:00:01.000007Z")
-            .unwrap()
-            .with_timezone(&chrono::Utc);
-        gql.client()
+        assert_eq!(
+            sent_variables(&server).await,
+            json!({"project_id": PROJECT_ID, "unread_only": false})
+        );
+        assert!(page.has_more);
+        assert_eq!(page.notifications.len(), 1);
+    }
+
+    #[tokio::test]
+    async fn a_later_page_sends_the_cursor_with_microseconds() {
+        let server = MockServer::start().await;
+        respond(
+            &server,
+            "projectNotifications",
+            json!({"has_more": false, "notifications": [notification_json(json!("2026-10-14T21:00:00.000000Z"))]}),
+        )
+        .await;
+        let inserted_at = Utc.with_ymd_and_hms(2026, 10, 14, 20, 37, 2).unwrap();
+
+        let page = service(&server)
             .list_notifications(NotificationPageQuery {
-                unread_only: true,
                 after: Some(NotificationCursor {
-                    inserted_at: ts,
-                    id: Id::fixture("notif-1"),
+                    inserted_at,
+                    id: NOTIFICATION_ID.parse().unwrap(),
                 }),
-                limit: Some(25),
+                limit: Some(200),
+                unread_only: true,
             })
             .await
             .unwrap();
 
-        gql.mock_ok(
-            "MarkNotificationsRead",
+        assert_eq!(
+            sent_variables(&server).await,
+            json!({
+                "project_id": PROJECT_ID,
+                "unread_only": true,
+                "after_inserted_at": "2026-10-14T20:37:02.000000Z",
+                "after_id": NOTIFICATION_ID,
+                "limit": 200,
+            })
+        );
+        assert!(!page.has_more);
+        assert!(page.notifications[0].read_at.is_some());
+    }
+
+    #[tokio::test]
+    async fn out_of_range_limits_and_id_counts_fail_before_any_request() {
+        let server = MockServer::start().await;
+        let service = service(&server);
+
+        for limit in [0, 201] {
+            let error = service
+                .list_notifications(NotificationPageQuery {
+                    limit: Some(limit),
+                    ..Default::default()
+                })
+                .await
+                .unwrap_err();
+            assert!(matches!(error, ServiceError::InvalidInput(_)), "{error:?}");
+        }
+        let too_many = vec![NOTIFICATION_ID.parse().unwrap(); 201];
+        for ids in [&[][..], &too_many[..]] {
+            let error = service.mark_notifications_read(ids).await.unwrap_err();
+            assert!(matches!(error, ServiceError::InvalidInput(_)), "{error:?}");
+        }
+        assert!(server.received_requests().await.unwrap().is_empty());
+    }
+
+    #[tokio::test]
+    async fn mark_read_returns_the_read_notifications() {
+        let server = MockServer::start().await;
+        respond(
+            &server,
             "markNotificationsRead",
-            json!([notification_json(json!("2026-12-13T10:05:00Z"))]),
+            json!([notification_json(json!("2026-10-14T21:00:00Z"))]),
         )
         .await;
-        let read = gql
-            .client()
-            .mark_notifications_read(&[Id::fixture("notif-1")])
+
+        let read = service(&server)
+            .mark_notifications_read(&[NOTIFICATION_ID.parse().unwrap()])
             .await
             .unwrap();
-        assert!(read[0].read_at.is_some());
 
-        let reqs = gql.requests().await;
-        assert!(reqs[1]["variables"].get("after_inserted_at").is_none());
-        assert!(reqs[1]["variables"].get("limit").is_none());
         assert_eq!(
-            reqs[2]["variables"]["after_inserted_at"],
-            json!("2026-12-13T10:00:01.000007Z")
+            sent_variables(&server).await,
+            json!({"ids": [NOTIFICATION_ID]})
         );
-        assert_eq!(reqs[2]["variables"]["limit"], json!(25));
+        assert_eq!(read.len(), 1);
+        assert_eq!(
+            read[0].read_at,
+            Some(Utc.with_ymd_and_hms(2026, 10, 14, 21, 0, 0).unwrap())
+        );
     }
 }
