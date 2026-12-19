@@ -40,10 +40,6 @@ pub(super) fn module() -> Module {
     module
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn parse_iso8601(value: Dynamic) -> Result<i64, HostError> {
     let value = string_argument(value, "Timestamp")?;
     if value.len() > MAX_TIMESTAMP_BYTES {
@@ -65,8 +61,9 @@ fn parse_iso8601(value: Dynamic) -> Result<i64, HostError> {
         }
     }
 
-    if let Ok(date) = NaiveDate::parse_from_str(&value, "%Y-%m-%d") {
-        let midnight = date.and_hms_opt(0, 0, 0).expect("midnight is always valid");
+    if let Ok(date) = NaiveDate::parse_from_str(&value, "%Y-%m-%d")
+        && let Some(midnight) = date.and_hms_opt(0, 0, 0)
+    {
         return Ok(DateTime::<Utc>::from_naive_utc_and_offset(midnight, Utc).timestamp_millis());
     }
 

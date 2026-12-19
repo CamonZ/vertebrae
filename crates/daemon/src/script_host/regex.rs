@@ -69,10 +69,6 @@ fn captures(text: Dynamic, pattern: Dynamic) -> Result<Dynamic, HostError> {
         .into())
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn replace_all(
     text: Dynamic,
     pattern: Dynamic,
@@ -96,7 +92,9 @@ fn replace_all(
     let mut output = String::with_capacity(text.len().min(MAX_OUTPUT_BYTES));
     let mut copied_to = 0;
     for captures in regex.captures_iter(&text) {
-        let matched = captures.get(0).expect("every capture set has group zero");
+        let Some(matched) = captures.get(0) else {
+            continue;
+        };
         append_bounded(&mut output, &text[copied_to..matched.start()])?;
         let mut expansion = String::new();
         captures.expand(&replacement, &mut expansion);

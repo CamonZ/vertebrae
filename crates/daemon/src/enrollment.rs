@@ -63,12 +63,10 @@ pub struct DaemonEnrollmentClient {
 }
 
 impl Default for DaemonEnrollmentClient {
-    #[expect(
-        clippy::expect_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn default() -> Self {
-        Self::new().expect("default enrollment client must have valid settings")
+        Self::new().unwrap_or_else(|_| Self {
+            client: reqwest::Client::new(),
+        })
     }
 }
 
@@ -82,10 +80,6 @@ impl DaemonEnrollmentClient {
         Ok(Self { client })
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub async fn exchange(
         &self,
         endpoint: &str,
@@ -114,74 +108,89 @@ impl DaemonEnrollmentClient {
                     EnrollmentError::Transport(error.to_string())
                 }
             })?;
-        let status = response.status();
-        if status == reqwest::StatusCode::UNAUTHORIZED {
-            return Err(EnrollmentError::InvalidCredentials);
-        }
-        if status == reqwest::StatusCode::BAD_REQUEST {
-            return Err(EnrollmentError::HttpStatus(status.as_u16()));
-        }
-        if status == reqwest::StatusCode::SERVICE_UNAVAILABLE || status.is_server_error() {
-            return Err(EnrollmentError::Unavailable);
-        }
-        if !status.is_success() {
-            return Err(EnrollmentError::HttpStatus(status.as_u16()));
-        }
+        check_exchange_status(response.status())?;
+        let body = read_bounded_body(response).await?;
+        parse_exchange_response(&body, daemon_id)
+    }
+}
 
-        if response
-            .content_length()
-            .is_some_and(|length| length > MAX_RESPONSE_BODY_BYTES as u64)
-        {
+fn check_exchange_status(status: reqwest::StatusCode) -> Result<(), EnrollmentError> {
+    if status == reqwest::StatusCode::UNAUTHORIZED {
+        return Err(EnrollmentError::InvalidCredentials);
+    }
+    if status == reqwest::StatusCode::BAD_REQUEST {
+        return Err(EnrollmentError::HttpStatus(status.as_u16()));
+    }
+    if status == reqwest::StatusCode::SERVICE_UNAVAILABLE || status.is_server_error() {
+        return Err(EnrollmentError::Unavailable);
+    }
+    if !status.is_success() {
+        return Err(EnrollmentError::HttpStatus(status.as_u16()));
+    }
+    Ok(())
+}
+
+async fn read_bounded_body(response: reqwest::Response) -> Result<Vec<u8>, EnrollmentError> {
+    if response
+        .content_length()
+        .is_some_and(|length| length > MAX_RESPONSE_BODY_BYTES as u64)
+    {
+        return Err(EnrollmentError::MalformedResponse(
+            "response exceeded the 16 KiB limit".to_string(),
+        ));
+    }
+    let mut body = Vec::new();
+    let mut stream = response.bytes_stream();
+    while let Some(chunk) = stream.next().await {
+        let chunk = chunk.map_err(|error| EnrollmentError::Transport(error.to_string()))?;
+        if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BODY_BYTES {
             return Err(EnrollmentError::MalformedResponse(
                 "response exceeded the 16 KiB limit".to_string(),
             ));
         }
-        let mut body = Vec::new();
-        let mut stream = response.bytes_stream();
-        while let Some(chunk) = stream.next().await {
-            let chunk = chunk.map_err(|error| EnrollmentError::Transport(error.to_string()))?;
-            if body.len().saturating_add(chunk.len()) > MAX_RESPONSE_BODY_BYTES {
-                return Err(EnrollmentError::MalformedResponse(
-                    "response exceeded the 16 KiB limit".to_string(),
-                ));
-            }
-            body.extend_from_slice(&chunk);
-        }
-        let response: ExchangeResponse = serde_json::from_slice(&body)
-            .map_err(|_| EnrollmentError::MalformedResponse("invalid token pair JSON".into()))?;
-        if response.daemon_id != daemon_id {
-            return Err(EnrollmentError::MalformedResponse(
-                "response daemon ID did not match the requested identity".to_string(),
-            ));
-        }
-        if [&response.access_token, &response.refresh_token]
-            .iter()
-            .any(|token| token.is_empty() || token.len() > 512)
-        {
-            return Err(EnrollmentError::MalformedResponse(
-                "response token pair was invalid".to_string(),
-            ));
-        }
-        if [
-            &response.access_token_expires_at,
-            &response.refresh_token_expires_at,
-        ]
-        .iter()
-        .any(|expiry| chrono::DateTime::parse_from_rfc3339(expiry).is_err())
-        {
-            return Err(EnrollmentError::MalformedResponse(
-                "response expiry was not RFC 3339".to_string(),
-            ));
-        }
-
-        Ok(EnrollmentResult {
-            daemon_id: response.daemon_id,
-            access_token: response.access_token,
-            refresh_token: response.refresh_token,
-            refresh_token_expires_at: response.refresh_token_expires_at,
-            access_token_expires_at: response.access_token_expires_at,
-        })
+        body.extend_from_slice(&chunk);
     }
+    Ok(body)
+}
+
+fn parse_exchange_response(
+    body: &[u8],
+    daemon_id: &str,
+) -> Result<EnrollmentResult, EnrollmentError> {
+    let response: ExchangeResponse = serde_json::from_slice(body)
+        .map_err(|_| EnrollmentError::MalformedResponse("invalid token pair JSON".into()))?;
+    if response.daemon_id != daemon_id {
+        return Err(EnrollmentError::MalformedResponse(
+            "response daemon ID did not match the requested identity".to_string(),
+        ));
+    }
+    if [&response.access_token, &response.refresh_token]
+        .iter()
+        .any(|token| token.is_empty() || token.len() > 512)
+    {
+        return Err(EnrollmentError::MalformedResponse(
+            "response token pair was invalid".to_string(),
+        ));
+    }
+    if [
+        &response.access_token_expires_at,
+        &response.refresh_token_expires_at,
+    ]
+    .iter()
+    .any(|expiry| chrono::DateTime::parse_from_rfc3339(expiry).is_err())
+    {
+        return Err(EnrollmentError::MalformedResponse(
+            "response expiry was not RFC 3339".to_string(),
+        ));
+    }
+
+    Ok(EnrollmentResult {
+        daemon_id: response.daemon_id,
+        access_token: response.access_token,
+        refresh_token: response.refresh_token,
+        refresh_token_expires_at: response.refresh_token_expires_at,
+        access_token_expires_at: response.access_token_expires_at,
+    })
 }
 
 pub fn validate_daemon_id(daemon_id: &str) -> Result<(), EnrollmentError> {

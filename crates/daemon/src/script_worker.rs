@@ -453,10 +453,46 @@ fn runtime_context(
         .ok_or_else(|| "execute requires a resolved context JSON object".into())
 }
 
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn build_script_engine(
+    cancellation: &Arc<AtomicBool>,
+    register_host: impl FnOnce(&mut Engine),
+    progress: impl Fn() + 'static,
+) -> Engine {
+    let mut engine = Engine::new();
+    engine
+        .set_module_resolver(rhai::module_resolvers::DummyModuleResolver::new())
+        .set_fail_on_invalid_map_property(true)
+        .disable_symbol("eval")
+        .disable_symbol("import")
+        .on_print(|_| {})
+        .on_debug(|_, _, _| {});
+    let progress_cancel = Arc::clone(cancellation);
+    engine.on_progress(move |_| {
+        progress();
+        progress_cancel
+            .load(Ordering::Relaxed)
+            .then(|| "Cancelled".into())
+    });
+    register_host(&mut engine);
+    engine
+}
+
+fn build_script_scope(config: &ExecuteConfig) -> Result<Scope<'static>, String> {
+    let context = runtime_context(config)?;
+    let mut scope = Scope::new();
+    // Bind the server's canonical namespaces as typed values. Context strings
+    // are data; no rendering, source interpolation, or mutable server lookup.
+    for namespace in SCRIPT_CONTEXT_NAMESPACES {
+        let Some(value) = context.get(namespace) else {
+            return Err(format!("execute context.{namespace} is missing"));
+        };
+        let value = json_to_rhai(value, &format!("/context/{namespace}"))
+            .map_err(|error| format!("Invalid Rhai context.{namespace}: {error}"))?;
+        scope.push_dynamic(namespace, value);
+    }
+    Ok(scope)
+}
+
 fn evaluate_with(
     config: ExecuteConfig,
     cancellation: Arc<AtomicBool>,
@@ -478,44 +514,11 @@ fn evaluate_with(
         Ok(schema) => schema,
         Err(error) => return step_result_for_schema_error(error),
     };
-    let mut engine = Engine::new();
-    engine
-        .set_module_resolver(rhai::module_resolvers::DummyModuleResolver::new())
-        .set_fail_on_invalid_map_property(true)
-        .disable_symbol("eval")
-        .disable_symbol("import")
-        .on_print(|_| {})
-        .on_debug(|_, _, _| {});
-    let progress_cancel = Arc::clone(&cancellation);
-    engine.on_progress(move |_| {
-        progress();
-        progress_cancel
-            .load(Ordering::Relaxed)
-            .then(|| "Cancelled".into())
-    });
-    register_host(&mut engine);
-    let context = match runtime_context(&config) {
-        Ok(context) => context,
+    let engine = build_script_engine(&cancellation, register_host, progress);
+    let mut scope = match build_script_scope(&config) {
+        Ok(scope) => scope,
         Err(error) => return StepResult::failed(None, error),
     };
-    let mut scope = Scope::new();
-    // Bind the server's canonical namespaces as typed values. Context strings
-    // are data; no rendering, source interpolation, or mutable server lookup.
-    for namespace in SCRIPT_CONTEXT_NAMESPACES {
-        let Some(value) = context.get(namespace) else {
-            return StepResult::failed(None, format!("execute context.{namespace} is missing"));
-        };
-        let value = match json_to_rhai(value, &format!("/context/{namespace}")) {
-            Ok(value) => value,
-            Err(error) => {
-                return StepResult::failed(
-                    None,
-                    format!("Invalid Rhai context.{namespace}: {error}"),
-                );
-            }
-        };
-        scope.push_dynamic(namespace, value);
-    }
     if let Some(error) = check_interruption() {
         return StepResult::failed(None, error);
     }
@@ -553,22 +556,21 @@ fn evaluate_with(
 /// Convert the context without serde's unsigned-to-float
 /// fallback. Rhai integers are signed 64-bit; reject larger JSON integers
 /// with their JSON pointer rather than persisting a rounded successful result.
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 pub(crate) fn json_to_rhai(value: &serde_json::Value, path: &str) -> Result<Dynamic, String> {
     use serde_json::Value;
 
     Ok(match value {
         Value::Null => Dynamic::UNIT,
         Value::Bool(value) => Dynamic::from_bool(*value),
-        Value::Number(value) if value.is_f64() => {
-            Dynamic::from_float(value.as_f64().expect("JSON float"))
+        Value::Number(value) => {
+            if let Some(float) = value.is_f64().then(|| value.as_f64()).flatten() {
+                Dynamic::from_float(float)
+            } else {
+                Dynamic::from_int(value.as_i64().ok_or_else(|| {
+                    format!("{path}: integer {value} is outside Rhai's signed 64-bit integer range")
+                })?)
+            }
         }
-        Value::Number(value) => Dynamic::from_int(value.as_i64().ok_or_else(|| {
-            format!("{path}: integer {value} is outside Rhai's signed 64-bit integer range")
-        })?),
         Value::String(value) => Dynamic::from(value.clone()),
         Value::Array(values) => Dynamic::from_array(
             values

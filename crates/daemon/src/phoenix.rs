@@ -147,10 +147,6 @@ impl PhoenixSocket {
         Self::connect_url(ws_url).await
     }
 
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn connect_url(ws_url: url::Url) -> Result<Self, PhoenixError> {
         let mut safe_url = ws_url.clone();
         safe_url.set_query(None);
@@ -162,19 +158,18 @@ impl PhoenixSocket {
         )
         .await
         .map_err(|_| PhoenixError::ConnectionTimeout)?
-        .map_err(|error| match error {
-            tokio_tungstenite::tungstenite::Error::Http(response)
+        .map_err(|error| {
+            if let tokio_tungstenite::tungstenite::Error::Http(response) = &error {
                 if response.status().as_u16() == 404
-                    || response_has_terminal_daemon_reason(response.body().as_deref()) =>
-            {
-                PhoenixError::StandaloneDaemonNotFound
+                    || response_has_terminal_daemon_reason(response.body().as_deref())
+                {
+                    return PhoenixError::StandaloneDaemonNotFound;
+                }
+                if matches!(response.status().as_u16(), 401 | 403) {
+                    return PhoenixError::AuthenticationRejected;
+                }
             }
-            tokio_tungstenite::tungstenite::Error::Http(response)
-                if matches!(response.status().as_u16(), 401 | 403) =>
-            {
-                PhoenixError::AuthenticationRejected
-            }
-            error => PhoenixError::from(error),
+            PhoenixError::from(error)
         })?;
         let (write, read) = socket.split();
 
@@ -292,13 +287,14 @@ impl PhoenixSocket {
     }
 
     /// Close the WebSocket connection and stop the heartbeat.
-    #[expect(
-        clippy::unwrap_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub async fn close(&self) {
         // Stop heartbeat (sync lock — safe because we only take the handle)
-        if let Some(handle) = self.heartbeat_handle.lock().unwrap().take() {
+        if let Some(handle) = self
+            .heartbeat_handle
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             handle.abort();
         }
 
@@ -402,15 +398,143 @@ pub(crate) fn endpoint_allows_cleartext(url: &url::Url) -> bool {
     }
 }
 
+impl std::fmt::Debug for PhoenixSocket {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("<PhoenixSocket>")
+    }
+}
+
 impl Drop for PhoenixSocket {
-    #[expect(
-        clippy::unwrap_used,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn drop(&mut self) {
-        if let Some(handle) = self.heartbeat_handle.get_mut().unwrap().take() {
+        if let Some(handle) = self
+            .heartbeat_handle
+            .get_mut()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .take()
+        {
             handle.abort();
         }
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ChannelAction {
+    DaemonJoinConfirmed(String),
+    DaemonJoinFailed(String, Option<String>),
+    DaemonMessageAcknowledged,
+    DaemonChannelInterrupted,
+    NonProjectTopic,
+    RouteDaemonToProject(String),
+    RejectedDaemonMessage(String),
+    UnknownProject(String),
+}
+
+pub(crate) fn classify_channel_message_with_join_ref<V>(
+    msg: &PhoenixMessage,
+    known_projects: &HashMap<String, V>,
+    daemon_join_message_ref: Option<&str>,
+    authenticated_daemon_id: Option<&str>,
+) -> ChannelAction {
+    let Some(daemon_id) = msg.daemon_id() else {
+        return ChannelAction::NonProjectTopic;
+    };
+    let daemon_id = daemon_id.to_string();
+    if authenticated_daemon_id.is_some_and(|expected| expected != daemon_id) {
+        return ChannelAction::RejectedDaemonMessage(format!(
+            "message received for unauthenticated daemon {daemon_id}"
+        ));
+    }
+    match msg.event.as_str() {
+        "phx_reply"
+            if daemon_join_message_ref.is_some()
+                && msg.msg_ref.as_deref() != daemon_join_message_ref =>
+        {
+            ChannelAction::DaemonMessageAcknowledged
+        }
+        "phx_reply" if msg.payload.get("status").and_then(|v| v.as_str()) == Some("ok") => {
+            ChannelAction::DaemonJoinConfirmed(daemon_id)
+        }
+        "phx_reply" => ChannelAction::DaemonJoinFailed(
+            daemon_id,
+            msg.payload
+                .get("response")
+                .and_then(|r| r.get("reason"))
+                .and_then(|r| r.as_str())
+                .map(str::to_string),
+        ),
+        "phx_error" | "phx_close" => ChannelAction::DaemonChannelInterrupted,
+        "run_step" => classify_project_route(
+            crate::step_dispatch::parse_run_step_payload(&msg.payload).map(|p| p.project_id),
+            "run_step",
+            known_projects,
+        ),
+        "cancel_step" => classify_project_route(
+            crate::step_dispatch::parse_cancel_step_payload(&msg.payload).map(|p| p.project_id),
+            "cancel_step",
+            known_projects,
+        ),
+        _ => ChannelAction::NonProjectTopic,
+    }
+}
+
+fn classify_project_route<V>(
+    parsed: Result<String, String>,
+    event_name: &str,
+    known_projects: &HashMap<String, V>,
+) -> ChannelAction {
+    match parsed {
+        Ok(project_id) if !project_id.is_empty() => {
+            if known_projects.contains_key(&project_id) {
+                ChannelAction::RouteDaemonToProject(project_id)
+            } else {
+                ChannelAction::UnknownProject(project_id)
+            }
+        }
+        Ok(_) => ChannelAction::RejectedDaemonMessage(format!(
+            "{event_name} payload is missing project_id"
+        )),
+        Err(error) => ChannelAction::RejectedDaemonMessage(error),
+    }
+}
+
+#[derive(Debug, PartialEq)]
+pub(crate) enum ChannelRecovery {
+    Reconnect,
+    Stop(String),
+    Reenroll(crate::renewal::ReenrollmentReason),
+}
+
+pub(crate) fn daemon_join_recovery(reason: Option<&str>) -> ChannelRecovery {
+    use crate::renewal::ReenrollmentReason;
+    match reason {
+        Some(reason) if is_terminal_daemon_reason(reason) => {
+            ChannelRecovery::Reenroll(ReenrollmentReason::IdentityRetired)
+        }
+        Some("invalid_credentials") => {
+            ChannelRecovery::Reenroll(ReenrollmentReason::CredentialRejected)
+        }
+        Some("identity_mismatch" | "invalid_registration" | "unsupported_operation") => {
+            ChannelRecovery::Stop(
+                "daemon registration configuration is incompatible with the backend".to_string(),
+            )
+        }
+        _ => ChannelRecovery::Reconnect,
+    }
+}
+
+pub(crate) fn reenrollment_reason_for(
+    error: &PhoenixError,
+) -> Option<crate::renewal::ReenrollmentReason> {
+    use crate::renewal::ReenrollmentReason;
+    match error {
+        PhoenixError::AuthenticationRejected => Some(ReenrollmentReason::CredentialRejected),
+        PhoenixError::StandaloneDaemonNotFound => Some(ReenrollmentReason::IdentityRetired),
+        PhoenixError::WebSocket(_)
+        | PhoenixError::Protocol(_)
+        | PhoenixError::ConnectionTimeout
+        | PhoenixError::ConnectionClosed
+        | PhoenixError::Url(_)
+        | PhoenixError::DaemonChannelNotJoined => None,
     }
 }
 
