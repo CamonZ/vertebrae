@@ -1,3 +1,4 @@
+import { optionalPhase, phaseOf } from "../../chat/chatSession";
 import { act, render } from "@testing-library/react";
 import { useContext, type ComponentProps, type ContextType } from "react";
 import { vi } from "vitest";
@@ -117,13 +118,13 @@ export class FakeBackend {
 
   private close(backendSessionId: string) {
     const session = Object.values(useChatStore.getState().sessions).find(
-      (candidate) => candidate.backendSessionId === backendSessionId
+      (candidate) => phaseOf(candidate).backend === backendSessionId
     );
 
     this.closes.push({
       backendSessionId,
       persisted: !!session && session.id in allPersistedLocalChatSessions(),
-      midTurn: !!session?.activeTurn,
+      midTurn: !!optionalPhase(session)?.turn,
     });
     this.log.push(`close ${session?.id ?? backendSessionId}`);
 

@@ -8,10 +8,10 @@ import type { useChatCatalog } from "../query/localChatHarnesses";
 import type { ChatSession } from "../stores/chatStore";
 type Catalog = ReturnType<typeof useChatCatalog>;
 type Lifecycle = ReturnType<typeof getLocalChatLifecycle>;
-function activity(session: ChatSession | null, lifecycle: Lifecycle, { capabilities }: Catalog) {
-  const activeTurn = session?.activeTurn ?? null;
-  const isWaiting = activeTurn !== null || session?.compactionActive === true;
-  const activityLabel = session?.compactionActive
+function activity(phase: SessionPhase | null, lifecycle: Lifecycle, { capabilities }: Catalog) {
+  const activeTurn = phase?.turn ?? null;
+  const isWaiting = activeTurn !== null || phase?.compacting === true;
+  const activityLabel = phase?.compacting
     ? "Compacting conversation…"
     : activeTurn?.phase === "stopping"
       ? "Stopping…"
@@ -19,7 +19,7 @@ function activity(session: ChatSession | null, lifecycle: Lifecycle, { capabilit
 
   function canStop() {
     return (
-      !!session?.backendSessionId &&
+      !!phase?.backend &&
       lifecycle !== "closing" &&
       activeTurn !== null &&
       (!capabilities.interruptInPlace || !!activeTurn.turnId) &&
@@ -45,7 +45,6 @@ function transcript(session: ChatSession | null, { capabilities, selectedHarness
     assistantLabel: assistant(),
     messages: session?.messages ?? [],
     streamingAssistant: session?.streamingAssistant ?? null,
-    compactionSummary: session?.compactionSummary ?? null,
     threadTotalTokens: session?.threadTotalTokens
   };
 }
@@ -76,16 +75,16 @@ function steeringAllowed(
   session: ChatSession | null,
   canSendMessage: boolean,
   hasPendingUserQuestion: boolean,
-  lifecycle: Lifecycle,
+  phase: SessionPhase | null,
   { selectedProviderId, harnessCatalog }: Catalog
 ) {
   const supports = () => harnessCatalog?.providers.find((p) => p.id === selectedProviderId)?.supports_steering;
+  if (!session || phase?.kind !== "streaming") return false;
   const canSteer =
     canSendMessage &&
     !hasPendingUserQuestion &&
-    lifecycle === "streaming" &&
-    session?.activeTurn?.phase === "active" &&
-    !!session.activeTurn.turnId &&
+    phase.turn.phase === "active" &&
+    !!phase.turn.turnId &&
     (supports() ?? !localChatCapabilities(session.harness).nativeSettings);
   return canSteer;
 }
@@ -119,7 +118,7 @@ function available({ capabilities, harnessCatalog, selectedHarnessInfo }: Catalo
   return selectedHarnessAvailable;
 }
 export function chatView(session: ChatSession | null, isActive: boolean, options: Catalog) {
-  const { lifecycle, isBusy, canQueueMessage } = flags(session);
+  const { phase, lifecycle, isBusy, canQueueMessage, compactionSummary } = flags(session);
   const hasResume = !!session?.providerResumeId;
   const prompt = question(session),
     hasPendingUserQuestion = !!prompt;
@@ -134,7 +133,8 @@ export function chatView(session: ChatSession | null, isActive: boolean, options
     ...label,
     composerPlaceholder: blockingPrompt ?? label.composerPlaceholder,
     ...context(session),
-    ...activity(session, lifecycle, options),
+    ...activity(phase, lifecycle, options),
+    compactionSummary,
     ...transcript(session, options),
     lifecycle,
     isBusy,
@@ -145,7 +145,7 @@ export function chatView(session: ChatSession | null, isActive: boolean, options
     hasPendingUserQuestion,
     selectedHarnessAvailable,
     shouldStartOrResume,
-    canSteer: steeringAllowed(session, canSendMessage, hasPendingUserQuestion, lifecycle, options)
+    canSteer: steeringAllowed(session, canSendMessage, hasPendingUserQuestion, phase, options)
   };
 }
 function blockingQuestion(prompt: string | null, options: Catalog, queue: boolean) {
@@ -153,23 +153,7 @@ function blockingQuestion(prompt: string | null, options: Catalog, queue: boolea
 }
 function flags(session: ChatSession | null) {
   const phase = session ? phaseOf(session) : null;
-  if (!phase || phase.kind === "replaying") return { lifecycle: "idle" as const, isBusy: false, canQueueMessage: false };
-  return activeFlags(phase);
-}
-function activeFlags(phase: Exclude<SessionPhase, { kind: "replaying" }>) {
-  const lifecycle = phase.kind;
-  switch (lifecycle) {
-    case "sending":
-    case "streaming":
-      return { lifecycle, isBusy: true, canQueueMessage: !!phase.backend };
-    case "starting":
-    case "resuming":
-    case "compacting":
-    case "closing":
-      return { lifecycle, isBusy: true, canQueueMessage: false };
-    case "closed":
-    case "idle":
-    case "error":
-      return { lifecycle, isBusy: false, canQueueMessage: false };
-  }
+  const lifecycle = getLocalChatLifecycle(session);
+  const canQueueMessage = !!phase?.backend && (lifecycle === "sending" || lifecycle === "streaming");
+  return { phase, lifecycle, canQueueMessage, isBusy: isLocalChatLifecycleBusy(lifecycle), compactionSummary: phase?.summary ?? null };
 }

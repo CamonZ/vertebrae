@@ -34,7 +34,7 @@ export function chatNumberHint(index: number, count: number): string | null {
   if (!keys) return null;
   const prefix = keys.slice(0, -1).join("");
   if (index === count - 1 && count > 8) return `${prefix}9`;
-  return index < 8 ? `${prefix}${index + 1}` : null;
+  return index < 8 ? `${prefix}${String(index + 1)}` : null;
 }
 
 /** Accessible name: "title, state[: reason][, run, read-only]". */

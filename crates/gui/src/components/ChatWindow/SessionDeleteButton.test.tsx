@@ -1,46 +1,19 @@
-import { describe, it, expect, vi } from "vitest";
-import { render, screen, fireEvent } from "@testing-library/react";
+import { describe, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
 import { SessionDeleteButton } from "./SessionDeleteButton";
 
 describe("SessionDeleteButton", () => {
-  it("renders with the correct aria-label from session label", () => {
-    render(<SessionDeleteButton label="My Chat" onClick={vi.fn()} />);
-    expect(
-      screen.getByRole("button", { name: "Delete local chat My Chat" })
-    ).toBeInTheDocument();
-  });
-
-  it("fires onClick when clicked", () => {
+  it("renders accessible label, title, icon, optional data-mini-delete, and fires onClick", () => {
     const onClick = vi.fn();
-    render(<SessionDeleteButton label="Test" onClick={onClick} />);
-    fireEvent.click(screen.getByRole("button"));
-    expect(onClick).toHaveBeenCalledTimes(1);
-  });
-
-  it("renders the data-mini-delete attribute when dataMiniDelete is true", () => {
-    render(
-      <SessionDeleteButton label="Test" onClick={vi.fn()} dataMiniDelete />
-    );
-    expect(screen.getByRole("button")).toHaveAttribute("data-mini-delete");
-  });
-
-  it("does not render data-mini-delete when dataMiniDelete is omitted", () => {
-    render(<SessionDeleteButton label="Test" onClick={vi.fn()} />);
-    expect(screen.getByRole("button")).not.toHaveAttribute("data-mini-delete");
-  });
-
-  it("renders the trash icon SVG", () => {
-    const { container } = render(
-      <SessionDeleteButton label="Test" onClick={vi.fn()} />
-    );
+    const { container, rerender } = render(<SessionDeleteButton label="My Chat" onClick={onClick} />);
+    const btn = screen.getByRole("button", { name: "Delete local chat My Chat" });
+    expect(btn).toHaveAttribute("title", "Delete local chat My Chat");
+    expect(btn).not.toHaveAttribute("data-mini-delete");
     expect(container.querySelector("svg")).toBeInTheDocument();
-  });
+    fireEvent.click(btn);
+    expect(onClick).toHaveBeenCalledTimes(1);
 
-  it("sets the correct title from session label", () => {
-    render(<SessionDeleteButton label="Project Chat" onClick={vi.fn()} />);
-    expect(screen.getByRole("button")).toHaveAttribute(
-      "title",
-      "Delete local chat Project Chat"
-    );
+    rerender(<SessionDeleteButton label="My Chat" onClick={onClick} dataMiniDelete />);
+    expect(btn).toHaveAttribute("data-mini-delete");
   });
 });

@@ -1,3 +1,4 @@
+import { phaseOf } from "../chat/chatSession";
 /**
  * Drives the bridge goldens (produced from real adapter output by the Rust
  * bridge test) through the event router, the chat store and the panel.
@@ -168,7 +169,7 @@ describe.each([
           item.payload.turn_id === "turn-2");
 
       if (startsSecondTurn) {
-        expect(current().activeTurn ?? null).toBeNull();
+        expect(phaseOf(current()).turn ?? null).toBeNull();
         expect(activeBackgroundWorkCount(current().backgroundWork)).toBe(
           scenario.activeAtSecondTurn
         );
@@ -184,7 +185,7 @@ describe.each([
         expect(isLocalChatLifecycleBusy(getLocalChatLifecycle(current()))).toBe(
           false
         );
-        expect(current().activeTurn ?? null).toBeNull();
+        expect(phaseOf(current()).turn ?? null).toBeNull();
         expect(activeBackgroundWorkCount(current().backgroundWork)).toBe(2);
 
         for (const id of scenario.launched) {

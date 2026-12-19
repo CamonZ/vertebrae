@@ -1,3 +1,4 @@
+import { phaseOf } from "./chatSession";
 import type {
   ChatSession,
   ChatMessage,
@@ -94,7 +95,8 @@ export function sessionCommands({ dispatch, lookup, updateSession, settleFamily 
     beginActiveTurn: (id: string) => {
       const session = lookup(id);
       if (!session) return null;
-      if (session.activeTurn) return session.activeTurn.localId;
+      const { turn } = phaseOf(session);
+      if (turn) return turn.localId;
 
       const localId = `local-turn-${String(Date.now())}-${String(++activeTurnGeneration)}`;
       dispatch(id, { domain: "turn", kind: "begin", localId });

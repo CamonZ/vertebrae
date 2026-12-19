@@ -100,7 +100,7 @@ export function StoryControls({ story: state }: { story: ReviewStoryState }) {
           variant="ghost"
           disabled={!!blocked || busy !== null}
           title="Replace this story with a new one"
-          onClick={() => setAsking("rewriting")}
+          onClick={() => { setAsking("rewriting"); }}
         >
           Write a new story
         </Button>
@@ -124,7 +124,7 @@ export function StoryControls({ story: state }: { story: ReviewStoryState }) {
           >
             Replace story
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setAsking(null)}>
+          <Button size="sm" variant="ghost" onClick={() => { setAsking(null); }}>
             Cancel
           </Button>
         </div>
@@ -146,7 +146,7 @@ export function StoryControls({ story: state }: { story: ReviewStoryState }) {
               : "Keep the story on a ticket, named by its ID"
           }
           onClick={() =>
-            state.ticket ? void state.saveToTicket() : setAsking("saving")
+            { if (state.ticket) void state.saveToTicket(); else setAsking("saving"); }
           }
         >
           Save to ticket
@@ -164,7 +164,7 @@ export function StoryControls({ story: state }: { story: ReviewStoryState }) {
             mono
             autoFocus
             value={ticket}
-            onChange={(event) => setTicket(event.target.value)}
+            onChange={(event) => { setTicket(event.target.value); }}
             onKeyDown={(event) => {
               if (event.key === "Escape") {
                 event.stopPropagation();
@@ -180,7 +180,7 @@ export function StoryControls({ story: state }: { story: ReviewStoryState }) {
           >
             Save
           </Button>
-          <Button size="sm" variant="ghost" onClick={() => setAsking(null)}>
+          <Button size="sm" variant="ghost" onClick={() => { setAsking(null); }}>
             Cancel
           </Button>
         </form>

@@ -1,3 +1,4 @@
+import { phaseOf, sessionLifecycle } from "../chat/chatSession";
 import {hasOlder} from "../chat/replay";
 import { deleteChatTree, providerThreadSessionId } from "../query/deleteChatTree";
 import { reduceSession, settleChild, type SessionEvent } from "../chat/sessionReducer";
@@ -61,15 +62,14 @@ function spawnOutlineMetadataPatch(state: ChatStoreState, id: string, previous: 
 }
 
 export function getLocalChatLifecycle(session: ChatSession | null | undefined): LocalChatLifecycle {
-  return session?.lifecycle ?? "idle";
+  return session ? sessionLifecycle(session) : "idle";
 }
 
 export function buildBackendSessionIdIndex(sessions: Record<string, ChatSession>): Record<string, string> {
   const index: Record<string, string> = {};
   for (const session of Object.values(sessions)) {
-    if (session.backendSessionId) {
-      index[session.backendSessionId] = session.id;
-    }
+    const { backend } = phaseOf(session);
+    if (backend) index[backend] = session.id;
   }
   return index;
 }
@@ -112,7 +112,8 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
   function revisions(state: ChatStoreState, session: ChatSession, next: ChatSession) {
     const sessionId = session.id;
     const outlineChanged = next.messages !== session.messages || next.providerResumeId !== session.providerResumeId;
-    const activityChanged = next.activeTurn !== session.activeTurn || next.compactionActive !== session.compactionActive;
+    const before = phaseOf(session), after = phaseOf(next);
+    const activityChanged = after.turn !== before.turn || after.compacting !== before.compacting;
 
     return {
       ...(activityChanged && {
@@ -124,7 +125,7 @@ export const useChatStore = create<ChatStore>((set, get, { subscribe }) => {
 
   function needsActivitySave(previous: ChatSession, next: ChatSession) {
     const activity = previous.activityStatus ?? localChatActivityStatus(previous);
-    const changed = activity !== next.activityStatus || previous.lifecycle !== next.lifecycle;
+    const changed = activity !== next.activityStatus || phaseOf(previous).kind !== phaseOf(next).kind;
     return changed && Boolean(loadPersistedLocalChatSession(previous.id));
   }
 

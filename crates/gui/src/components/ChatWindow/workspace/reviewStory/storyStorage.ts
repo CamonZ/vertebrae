@@ -13,7 +13,7 @@ import { parseReviewStory, type ReviewStory } from "./reviewStory";
  */
 
 export const prKey = (pr: ReviewStoryPr) =>
-  `${pr.owner}/${pr.repo}#${pr.number}`.toLowerCase();
+  `${pr.owner}/${pr.repo}#${String(pr.number)}`.toLowerCase();
 
 /** The PR's story kept here: the one for `head`, else its newest. */
 export async function loadLocalStory(

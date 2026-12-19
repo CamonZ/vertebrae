@@ -1,11 +1,14 @@
+import { required } from "../../../test/required";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, expect, it, vi } from "vitest";
-import { commands, type WorktreeChanges } from "../../../bindings";
+import { commands as commandBindings, type WorktreeChanges } from "../../../bindings";
 import type { ChangesQuery } from "./changesQuery";
 import {
   useWorktreeChangesLoad,
   type ChangesRefresh,
 } from "./useWorktreeChangesLoad";
+
+const commands = vi.mocked(commandBindings);
 
 vi.mock("../../../bindings", () => ({
   commands: { loadWorktreeChanges: vi.fn(), loadPrChanges: vi.fn() },
@@ -45,7 +48,7 @@ const PATCH = (line: string) =>
   `diff --git a/x b/x\n--- a/x\n+++ b/x\n@@ -1 +1 @@\n-old\n+${line}\n`;
 
 it("keeps the shown changes through a background refresh that loads the same diff", async () => {
-  const load = vi.mocked(commands.loadWorktreeChanges);
+  const load = commands.loadWorktreeChanges;
   const loaded = vi.fn();
   load.mockImplementation(async () => ({
     status: "ok",
@@ -57,11 +60,11 @@ it("keeps the shown changes through a background refresh that loads the same dif
       useWorktreeChangesLoad("/worktree", QUERY, refresh, loaded),
     { initialProps: { count: 0, background: false } }
   );
-  await waitFor(() => expect(hook.result.current.state.status).toBe("ready"));
+  await waitFor(() => { expect(hook.result.current.state.status).toBe("ready"); });
   const shown = hook.result.current;
 
   hook.rerender({ count: 1, background: true });
-  await waitFor(() => expect(load).toHaveBeenCalledTimes(2));
+  await waitFor(() => { expect(load).toHaveBeenCalledTimes(2); });
   await act(async () => {});
 
   expect(hook.result.current.state).toBe(shown.state);
@@ -74,11 +77,11 @@ it("keeps the shown changes through a background refresh that loads the same dif
   }));
   hook.rerender({ count: 2, background: true });
   await waitFor(() =>
-    expect(hook.result.current.generation).toBe(shown.generation + 1)
+    { expect(hook.result.current.generation).toBe(shown.generation + 1); }
   );
 
   const { state } = hook.result.current;
-  expect(state.status === "ready" && state.data.files[1].patch).toBe(
+  expect(state.status === "ready" && required(state.data.files[1]).patch).toBe(
     PATCH("edited")
   );
   expect(loaded).toHaveBeenCalledTimes(2);

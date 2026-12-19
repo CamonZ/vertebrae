@@ -16,7 +16,7 @@ const lines = (start: number, end: number) =>
   Array.from({ length: end - start + 1 }, (_, i) => start + i);
 
 it("places open lines, asks to push changed ones, and says why when the check could not run", () =>
-  hegel.test(
+  { hegel.test(
     (tc) => {
       const failed = tc.draw(gs.booleans());
       const status = tc.draw(
@@ -49,7 +49,7 @@ it("places open lines, asks to push changed ones, and says why when the check co
       }
     },
     { testCases: 200 }
-  ));
+  ); });
 
 it("says different things for an unpublished line and an unfetched PR head", () => {
   const unpublished = unplacedReason({ kind: "unpublished" }, 7);

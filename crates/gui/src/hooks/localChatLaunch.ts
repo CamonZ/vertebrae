@@ -1,3 +1,4 @@
+import { optionalPhase, phaseOf } from "../chat/chatSession";
 import { useUIStore } from "../stores/uiStore";
 import { commands } from "../bindings";
 import type { CreateLocalChatSessionInput, PermissionMode } from "../bindings";
@@ -97,7 +98,7 @@ export function sessionLaunchKey(session: ChatSession): string {
 export async function standBy(sessionId: string): Promise<void> {
   const session = useChatStore.getState().sessions[sessionId];
   // A gate chat binds its waiting execution when it starts.
-  if (!session || session.gate || session.backendSessionId) return;
+  if (!session || session.gate || phaseOf(session).backend) return;
   const standbys = useUIStore.getState();
   const launch = sessionLaunchKey(session);
   const held = standbys.connection.reserved[sessionId];
@@ -138,7 +139,7 @@ export async function standBy(sessionId: string): Promise<void> {
   } else if (
     stands &&
     reserved() === undefined &&
-    useChatStore.getState().sessions[sessionId]?.backendSessionId !==
+    optionalPhase(useChatStore.getState().sessions[sessionId])?.backend !==
       backendSessionId
   ) {
     // Released, or its project left, while it started.

@@ -85,7 +85,7 @@ export function useGithubWritesValue(
       return null;
     const number = pr.number;
 
-    const scope = `${threads.repo}#${number}`;
+    const scope = `${threads.repo}#${String(number)}`;
     return {
       store,
       scope,

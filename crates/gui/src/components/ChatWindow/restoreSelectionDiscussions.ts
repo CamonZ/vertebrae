@@ -1,3 +1,4 @@
+import { phaseOf } from "../../chat/sessionPhase";
 import { commands, type ReviewThread } from "../../bindings";
 import { errorMessage } from "../../query/commandResult";
 import type { ChatSession } from "../../stores/chatStore";
@@ -60,7 +61,7 @@ export function findDiscussionSession(
   return [...sessions].find(
     (session) =>
       matchesDiscussion(session, scope, threadId) &&
-      (session.backendSessionId || session.providerResumeId)
+      (phaseOf(session).backend || session.providerResumeId)
   );
 }
 

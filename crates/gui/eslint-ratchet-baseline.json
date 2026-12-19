@@ -99,18 +99,10 @@
       "@typescript-eslint/restrict-template-expressions": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/components/ChatWindow/AskUserQuestion.integration.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
     "src/components/ChatWindow/BackgroundActivityPanel.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-floating-promises": 4,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/no-non-null-assertion": 1
+      "@typescript-eslint/no-floating-promises": 2
     },
     "src/components/ChatWindow/BackgroundActivityPanel.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-confusing-void-expression": 9,
       "complexity": 2,
       "@typescript-eslint/unbound-method": 1,
       "max-lines": 1
@@ -119,215 +111,90 @@
       "@typescript-eslint/no-misused-promises": 1
     },
     "src/components/ChatWindow/ChatAssociation.tsx": {
-      "@typescript-eslint/no-misused-promises": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/ChatWindow/ChatComposer.test.tsx": {
-      "max-lines": 1,
-      "@typescript-eslint/no-unsafe-member-access": 1,
-      "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/no-confusing-void-expression": 11,
-      "@typescript-eslint/no-non-null-assertion": 3,
-      "@typescript-eslint/restrict-template-expressions": 4
+      "@typescript-eslint/no-misused-promises": 1
     },
     "src/components/ChatWindow/ChatComposer.tsx": {
       "complexity": 3,
       "@typescript-eslint/no-unnecessary-condition": 5,
       "@typescript-eslint/no-invalid-void-type": 2,
-      "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/restrict-template-expressions": 3
-    },
-    "src/components/ChatWindow/ChatHeader.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
       "max-lines": 1
     },
     "src/components/ChatWindow/ChatHeader.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 3,
       "complexity": 1,
-      "max-lines": 1,
-      "@typescript-eslint/restrict-template-expressions": 2
-    },
-    "src/components/ChatWindow/ChatHistoryResizeHandle.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 3
+      "max-lines": 1
     },
     "src/components/ChatWindow/ChatMessages.scroll.test.tsx": {
       "@typescript-eslint/no-floating-promises": 13,
       "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "max-lines": 1,
       "complexity": 1,
-      "max-depth": 2,
-      "@typescript-eslint/no-non-null-assertion": 1
+      "max-depth": 2
     },
     "src/components/ChatWindow/ChatMessages.test.tsx": {
       "@typescript-eslint/no-deprecated": 1,
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-non-null-assertion": 6,
-      "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "complexity": 1,
-      "max-depth": 5,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/unbound-method": 4,
-      "@typescript-eslint/no-floating-promises": 4,
-      "@typescript-eslint/require-await": 5
-    },
-    "src/components/ChatWindow/ChatMessages.transcriptCursor.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 14
+      "@typescript-eslint/restrict-template-expressions": 1,
+      "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/ChatMessages.tsx": {
-      "@typescript-eslint/no-unnecessary-condition": 2,
+      "@typescript-eslint/no-unnecessary-condition": 1,
       "complexity": 3,
-      "@typescript-eslint/restrict-template-expressions": 2,
       "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 4,
       "@typescript-eslint/use-unknown-in-catch-callback-variable": 1
-    },
-    "src/components/ChatWindow/ChatPaneList.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-unsafe-assignment": 2,
-      "@typescript-eslint/no-confusing-void-expression": 1
     },
     "src/components/ChatWindow/ChatPaneList.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/components/ChatWindow/ChatQueue.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 2
-    },
-    "src/components/ChatWindow/ChatShortcutHints.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
-    "src/components/ChatWindow/ChatShortcutHints.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1
-    },
     "src/components/ChatWindow/ChatSideColumn.tsx": {
       "@typescript-eslint/unbound-method": 2,
-      "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "complexity": 1
     },
     "src/components/ChatWindow/ChatTabStrip.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "@typescript-eslint/no-non-null-assertion": 5,
       "@typescript-eslint/no-unsafe-call": 1,
-      "@typescript-eslint/no-unsafe-member-access": 1,
-      "max-lines": 1
+      "@typescript-eslint/no-unsafe-member-access": 1
     },
     "src/components/ChatWindow/ChatTabStrip.tsx": {
-      "max-lines": 1,
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-confusing-void-expression": 7,
-      "@typescript-eslint/no-unnecessary-condition": 1
+      "max-lines": 1
     },
     "src/components/ChatWindow/ChatWindow.diffReview.test.tsx": {
-      "@typescript-eslint/no-unnecessary-condition": 9,
-      "@typescript-eslint/require-await": 10,
-      "max-lines": 1,
-      "@typescript-eslint/unbound-method": 16,
-      "@typescript-eslint/no-non-null-assertion": 15,
-      "@typescript-eslint/no-confusing-void-expression": 45,
-      "complexity": 1,
-      "max-depth": 3,
-      "@typescript-eslint/no-unnecessary-type-conversion": 1,
-      "@typescript-eslint/no-floating-promises": 4,
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-unsafe-assignment": 1
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/ChatWindow.test.tsx": {
-      "max-lines": 1,
-      "@typescript-eslint/unbound-method": 53,
-      "@typescript-eslint/no-unnecessary-condition": 3,
-      "@typescript-eslint/no-confusing-void-expression": 39,
-      "@typescript-eslint/no-non-null-assertion": 4,
-      "@typescript-eslint/no-unsafe-assignment": 12,
-      "@typescript-eslint/require-await": 11,
-      "@typescript-eslint/no-unsafe-call": 1,
-      "@typescript-eslint/no-unsafe-member-access": 1,
-      "@typescript-eslint/no-floating-promises": 1,
-      "@typescript-eslint/no-unnecessary-type-assertion": 1
+      "@typescript-eslint/unbound-method": 4,
+      "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/ChatWindow.tsx": {
-      "complexity": 3,
-      "@typescript-eslint/no-unnecessary-condition": 4,
-      "@typescript-eslint/no-confusing-void-expression": 10,
-      "@typescript-eslint/restrict-template-expressions": 3,
+      "complexity": 1,
+      "@typescript-eslint/no-unnecessary-condition": 2,
       "max-lines": 1,
       "@typescript-eslint/no-misused-promises": 1
     },
     "src/components/ChatWindow/ChatWindowManager.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 13,
-      "@typescript-eslint/no-floating-promises": 21,
-      "@typescript-eslint/unbound-method": 42,
-      "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 34,
-      "@typescript-eslint/require-await": 11,
-      "@typescript-eslint/no-non-null-assertion": 14,
-      "@typescript-eslint/no-unnecessary-condition": 1
+      "@typescript-eslint/unbound-method": 4
     },
     "src/components/ChatWindow/ChatWindowManager.tsx": {
       "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 6,
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 5,
-      "@typescript-eslint/no-non-null-assertion": 2,
-      "@typescript-eslint/no-floating-promises": 1,
-      "@typescript-eslint/no-meaningless-void-operator": 1
+      "max-lines": 1
     },
     "src/components/ChatWindow/CommentHighlightMarkers.test.tsx": {
-      "@typescript-eslint/no-floating-promises": 4,
-      "@typescript-eslint/restrict-template-expressions": 5
+      "@typescript-eslint/no-floating-promises": 4
     },
     "src/components/ChatWindow/CommentHighlightMarkers.tsx": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/restrict-template-expressions": 2
-    },
-    "src/components/ChatWindow/ContextRing.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/ChatWindow/ConversationAssociations.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/ConversationAssociations.tsx": {
       "complexity": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/FloatingChatLauncher.test.tsx": {
-      "@typescript-eslint/no-unsafe-return": 2,
-      "@typescript-eslint/no-confusing-void-expression": 10,
-      "@typescript-eslint/no-non-null-assertion": 4,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "max-lines": 1
-    },
-    "src/components/ChatWindow/FloatingChatLauncher.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/restrict-template-expressions": 2
-    },
-    "src/components/ChatWindow/GateChatStatusBar.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1
+      "@typescript-eslint/no-unsafe-return": 2
     },
     "src/components/ChatWindow/GateSteering.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
       "@typescript-eslint/no-floating-promises": 1
     },
     "src/components/ChatWindow/GithubPr.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/restrict-template-expressions": 2
+      "complexity": 1
     },
     "src/components/ChatWindow/GithubThreadWrites.test.tsx": {
-      "@typescript-eslint/require-await": 46,
-      "@typescript-eslint/no-confusing-void-expression": 22,
-      "complexity": 1,
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-non-null-assertion": 13,
-      "max-lines": 1,
-      "@typescript-eslint/unbound-method": 18,
-      "@typescript-eslint/no-unsafe-assignment": 1,
-      "@typescript-eslint/no-unsafe-return": 1,
-      "@typescript-eslint/no-unsafe-member-access": 3,
-      "@typescript-eslint/no-floating-promises": 1
+      "@typescript-eslint/require-await": 6
     },
     "src/components/ChatWindow/LiveAssistantText.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1
@@ -336,278 +203,127 @@
       "@typescript-eslint/unbound-method": 2
     },
     "src/components/ChatWindow/LocalChatMiniPanel.runs.property.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 8,
-      "@typescript-eslint/unbound-method": 6,
-      "@typescript-eslint/restrict-template-expressions": 5,
+      "@typescript-eslint/unbound-method": 3,
       "@typescript-eslint/require-await": 1
     },
-    "src/components/ChatWindow/LocalChatMiniPanel.test.tsx": {
-      "complexity": 2,
-      "@typescript-eslint/restrict-template-expressions": 11,
-      "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 3,
-      "@typescript-eslint/require-await": 1,
-      "max-depth": 1,
-      "@typescript-eslint/no-floating-promises": 1
-    },
     "src/components/ChatWindow/LocalChatMiniPanel.tsx": {
-      "complexity": 4,
+      "complexity": 3,
       "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-confusing-void-expression": 7,
-      "max-lines": 1,
-      "@typescript-eslint/no-floating-promises": 1,
-      "@typescript-eslint/no-non-null-assertion": 1
+      "max-lines": 1
     },
     "src/components/ChatWindow/PaneFindBar.tsx": {
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "@typescript-eslint/restrict-template-expressions": 2
+      "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/PermissionRequestTurn.test.tsx": {
-      "@typescript-eslint/unbound-method": 6
+      "@typescript-eslint/unbound-method": 2
     },
     "src/components/ChatWindow/PermissionRequestTurn.tsx": {
       "complexity": 2,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/SelectionDiscussionContext.test.tsx": {
-      "@typescript-eslint/require-await": 79,
-      "@typescript-eslint/no-non-null-assertion": 40,
-      "@typescript-eslint/no-confusing-void-expression": 120,
-      "@typescript-eslint/restrict-template-expressions": 7,
-      "@typescript-eslint/unbound-method": 183,
-      "max-lines": 1,
-      "@typescript-eslint/no-unsafe-assignment": 10,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "complexity": 1,
-      "max-depth": 12,
-      "@typescript-eslint/no-unnecessary-type-assertion": 4,
-      "@typescript-eslint/await-thenable": 2,
-      "@typescript-eslint/no-invalid-void-type": 1,
-      "@typescript-eslint/no-unsafe-member-access": 2
+      "@typescript-eslint/require-await": 2,
+      "@typescript-eslint/unbound-method": 11,
+      "max-lines": 1
     },
     "src/components/ChatWindow/SelectionDiscussionContext.tsx": {
       "@typescript-eslint/unbound-method": 3,
-      "@typescript-eslint/no-confusing-void-expression": 9,
-      "@typescript-eslint/no-redundant-type-constituents": 1,
-      "complexity": 3,
-      "@typescript-eslint/no-unnecessary-condition": 4,
+      "complexity": 1,
       "max-lines": 1
     },
     "src/components/ChatWindow/SelectionDiscussionThread.tsx": {
       "@typescript-eslint/unbound-method": 3,
-      "@typescript-eslint/no-confusing-void-expression": 7,
       "complexity": 1,
-      "max-lines": 1,
-      "@typescript-eslint/restrict-template-expressions": 1
+      "max-lines": 1
     },
     "src/components/ChatWindow/SentComments.test.tsx": {
       "@typescript-eslint/no-unsafe-call": 1,
       "@typescript-eslint/no-unsafe-member-access": 1,
-      "@typescript-eslint/no-unnecessary-type-assertion": 1,
-      "@typescript-eslint/no-non-null-assertion": 2
-    },
-    "src/components/ChatWindow/SentComments.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2
+      "@typescript-eslint/no-unnecessary-type-assertion": 1
     },
     "src/components/ChatWindow/SessionGroupList.tsx": {
       "@typescript-eslint/no-non-null-assertion": 1
     },
     "src/components/ChatWindow/SideDiscussions.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 6,
       "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/no-confusing-void-expression": 8,
       "@typescript-eslint/unbound-method": 1,
-      "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-floating-promises": 3
+      "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/SideDiscussions.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 11,
       "complexity": 2,
       "@typescript-eslint/unbound-method": 2,
-      "@typescript-eslint/restrict-template-expressions": 2,
       "max-lines": 1
     },
     "src/components/ChatWindow/ThinkingIndicator.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/no-unnecessary-condition": 3
+      "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/components/ChatWindow/ThinkingIndicator.tsx": {
       "complexity": 1
     },
-    "src/components/ChatWindow/TranscriptCommentCard.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3
-    },
     "src/components/ChatWindow/UserQuestionTurn.test.tsx": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "max-lines": 1
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/UserQuestionTurn.tsx": {
       "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 5,
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-confusing-void-expression": 2
-    },
-    "src/components/ChatWindow/WorktreeChanges.bands.model.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-redundant-type-constituents": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/unbound-method": 7,
-      "max-lines": 1
+      "@typescript-eslint/no-unnecessary-condition": 5
     },
     "src/components/ChatWindow/WorktreeChanges.hunkWalk.model.test.tsx": {
       "@typescript-eslint/no-extraneous-class": 1,
-      "@typescript-eslint/restrict-template-expressions": 9,
-      "@typescript-eslint/unbound-method": 3,
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 3,
-      "@typescript-eslint/no-confusing-void-expression": 7,
-      "max-lines": 1,
-      "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/no-non-null-assertion": 2
-    },
-    "src/components/ChatWindow/WorktreeChanges.prAssociation.test.tsx": {
-      "@typescript-eslint/unbound-method": 4,
-      "@typescript-eslint/no-confusing-void-expression": 6
+      "@typescript-eslint/unbound-method": 2
     },
     "src/components/ChatWindow/WorktreeChanges.prView.model.test.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "@typescript-eslint/unbound-method": 12,
+      "@typescript-eslint/unbound-method": 1,
       "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "max-lines": 1
+      "@typescript-eslint/restrict-template-expressions": 1
     },
     "src/components/ChatWindow/WorktreeChanges.reviewRail.test.tsx": {
-      "@typescript-eslint/unbound-method": 10,
-      "@typescript-eslint/no-confusing-void-expression": 7,
-      "@typescript-eslint/require-await": 9,
-      "@typescript-eslint/no-non-null-assertion": 2,
-      "max-lines": 1
+      "@typescript-eslint/unbound-method": 4,
+      "@typescript-eslint/require-await": 7
     },
     "src/components/ChatWindow/WorktreeChanges.sourceModel.property.test.tsx": {
-      "@typescript-eslint/unbound-method": 6,
-      "@typescript-eslint/restrict-template-expressions": 6,
-      "@typescript-eslint/no-confusing-void-expression": 6,
+      "@typescript-eslint/unbound-method": 2,
       "complexity": 1,
       "@typescript-eslint/no-unnecessary-condition": 6,
-      "@typescript-eslint/no-non-null-assertion": 4,
-      "max-lines": 1,
       "@typescript-eslint/require-await": 3
     },
     "src/components/ChatWindow/WorktreeChanges.test.tsx": {
-      "@typescript-eslint/unbound-method": 19,
-      "@typescript-eslint/no-confusing-void-expression": 41,
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/require-await": 11,
-      "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-condition": 5,
-      "@typescript-eslint/no-non-null-assertion": 2,
-      "@typescript-eslint/no-floating-promises": 6
+      "@typescript-eslint/unbound-method": 7
     },
     "src/components/ChatWindow/WorktreeChanges.tsx": {
-      "complexity": 2,
+      "complexity": 1,
       "@typescript-eslint/unbound-method": 5,
-      "@typescript-eslint/no-confusing-void-expression": 20,
       "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-condition": 16,
       "@typescript-eslint/restrict-template-expressions": 1
     },
     "src/components/ChatWindow/assistantTextComments.property.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-non-null-assertion": 12,
-      "@typescript-eslint/no-unnecessary-type-assertion": 6
-    },
-    "src/components/ChatWindow/assistantTextComments.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 4,
-      "@typescript-eslint/no-unnecessary-type-assertion": 1,
-      "max-lines": 1
+      "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/components/ChatWindow/assistantTextComments.ts": {
       "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/restrict-template-expressions": 8,
-      "max-lines": 1
-    },
-    "src/components/ChatWindow/backgroundActivity.ts": {
-      "@typescript-eslint/restrict-template-expressions": 3
-    },
-    "src/components/ChatWindow/chatAreas.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "@typescript-eslint/no-confusing-void-expression": 2
-    },
-    "src/components/ChatWindow/chatMessagesToThread.test.ts": {
-      "@typescript-eslint/no-unnecessary-type-assertion": 8,
       "max-lines": 1
     },
     "src/components/ChatWindow/chatMessagesToThread.ts": {
-      "@typescript-eslint/no-non-null-assertion": 1,
       "complexity": 1,
-      "@typescript-eslint/restrict-template-expressions": 5,
-      "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/no-unnecessary-type-assertion": 1
-    },
-    "src/components/ChatWindow/chatPaletteCommands.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/no-non-null-assertion": 3,
-      "@typescript-eslint/no-floating-promises": 2
+      "max-lines": 1
     },
     "src/components/ChatWindow/chatPaletteCommands.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 5,
       "@typescript-eslint/unbound-method": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/components/ChatWindow/chatShortcuts.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
     "src/components/ChatWindow/chatShortcuts.ts": {
       "@typescript-eslint/no-deprecated": 1,
-      "@typescript-eslint/restrict-template-expressions": 1,
       "max-lines": 1
     },
-    "src/components/ChatWindow/chatTabs.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
-    "src/components/ChatWindow/chatTabs.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1
-    },
-    "src/components/ChatWindow/commentCardPlacement.property.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
     "src/components/ChatWindow/commentHighlight.property.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/no-non-null-assertion": 5,
-      "@typescript-eslint/restrict-template-expressions": 2
+      "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/commentHighlight.ts": {
       "@typescript-eslint/no-deprecated": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/components/ChatWindow/discussionList.property.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 2,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/ChatWindow/discussionTurns.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1
-    },
-    "src/components/ChatWindow/keyedLiveIsolation.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-confusing-void-expression": 7
-    },
     "src/components/ChatWindow/restoreSelectionDiscussions.test.ts": {
-      "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/restoreSelectionDiscussions.ts": {
       "complexity": 2
@@ -615,100 +331,62 @@
     "src/components/ChatWindow/reviewAnchors.ts": {
       "complexity": 1
     },
-    "src/components/ChatWindow/run/HumanInputGate.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "max-lines": 1
-    },
     "src/components/ChatWindow/run/HumanInputGate.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 3,
       "complexity": 1,
       "@typescript-eslint/no-unnecessary-condition": 2,
       "@typescript-eslint/no-unnecessary-type-assertion": 2,
       "max-lines": 1
     },
     "src/components/ChatWindow/run/RunChatPane.test.tsx": {
-      "@typescript-eslint/require-await": 3,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "max-lines": 1
+      "@typescript-eslint/require-await": 3
     },
     "src/components/ChatWindow/run/RunChatPane.tsx": {
       "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3,
       "max-lines": 1
     },
     "src/components/ChatWindow/run/RunHistoryRow.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 3
+      "@typescript-eslint/no-confusing-void-expression": 1
     },
     "src/components/ChatWindow/run/runThreads.ts": {
       "@typescript-eslint/no-unnecessary-condition": 4,
       "max-depth": 2
     },
-    "src/components/ChatWindow/selectionDiscussionPositions.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 4
-    },
     "src/components/ChatWindow/selectionDiscussions.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 5,
-      "@typescript-eslint/restrict-template-expressions": 5,
       "@typescript-eslint/no-unsafe-assignment": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "complexity": 1,
-      "max-lines": 1
+      "complexity": 1
     },
     "src/components/ChatWindow/selectionDiscussions.ts": {
-      "complexity": 3,
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/ChatWindow/sentCommentSet.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 6,
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/no-non-null-assertion": 4
+      "complexity": 2,
+      "max-lines": 1
     },
     "src/components/ChatWindow/sentCommentSet.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "complexity": 3,
-      "@typescript-eslint/no-non-null-assertion": 2
-    },
-    "src/components/ChatWindow/sessionListUtils.test.ts": {
-      "max-lines": 1
+      "complexity": 3
     },
     "src/components/ChatWindow/sessionListUtils.ts": {
       "complexity": 3,
-      "@typescript-eslint/restrict-template-expressions": 6,
+      "@typescript-eslint/restrict-template-expressions": 3,
       "max-lines": 1
     },
-    "src/components/ChatWindow/transcriptLines.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 6
-    },
     "src/components/ChatWindow/transcriptLines.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 6,
+      "@typescript-eslint/no-unnecessary-condition": 1,
       "complexity": 1,
       "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 1,
       "max-depth": 1
     },
     "src/components/ChatWindow/useChatSideColumn.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 1,
       "@typescript-eslint/unbound-method": 1,
       "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3,
       "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/components/ChatWindow/useChatSideColumn.ts": {
-      "@typescript-eslint/unbound-method": 3,
-      "@typescript-eslint/no-confusing-void-expression": 4
+      "@typescript-eslint/unbound-method": 3
     },
     "src/components/ChatWindow/useChatTabStripInput.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 2,
       "complexity": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/useCommentCardAnchor.ts": {
-      "@typescript-eslint/restrict-template-expressions": 8,
       "complexity": 2,
-      "@typescript-eslint/no-confusing-void-expression": 4,
       "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/components/ChatWindow/useGithubDiscussionActions.ts": {
@@ -721,80 +399,44 @@
     "src/components/ChatWindow/useInlineScrollFollow.test.tsx": {
       "@typescript-eslint/no-floating-promises": 3
     },
-    "src/components/ChatWindow/usePaneFind.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
     "src/components/ChatWindow/useScrollFollow.ts": {
       "complexity": 1
     },
     "src/components/ChatWindow/useSelectionDiscussionCatalog.ts": {
-      "@typescript-eslint/no-redundant-type-constituents": 1,
-      "@typescript-eslint/unbound-method": 2,
-      "complexity": 2,
+      "complexity": 1,
       "max-lines": 1
-    },
-    "src/components/ChatWindow/useTranscriptCursor.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 8,
-      "@typescript-eslint/no-non-null-assertion": 3
     },
     "src/components/ChatWindow/useTranscriptCursor.ts": {
       "complexity": 2,
-      "@typescript-eslint/restrict-template-expressions": 4,
       "@typescript-eslint/no-unnecessary-condition": 1,
       "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-boolean-literal-compare": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/no-unnecessary-boolean-literal-compare": 1
     },
     "src/components/ChatWindow/workspace/AllChangesView.github.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 5,
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/no-non-null-assertion": 14,
-      "@typescript-eslint/require-await": 16,
-      "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-condition": 2
+      "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/workspace/AllChangesView.semantic.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-confusing-void-expression": 4,
       "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/require-await": 5,
-      "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 2
-    },
-    "src/components/ChatWindow/workspace/AllChangesView.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 2,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "complexity": 1,
-      "max-lines": 1,
-      "max-depth": 2
+      "@typescript-eslint/require-await": 3
     },
     "src/components/ChatWindow/workspace/AllChangesView.tsx": {
-      "complexity": 5,
-      "@typescript-eslint/unbound-method": 22,
-      "@typescript-eslint/no-confusing-void-expression": 7,
-      "@typescript-eslint/no-unnecessary-condition": 4,
-      "max-lines": 1,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-non-null-assertion": 1
+      "complexity": 3,
+      "max-lines": 1
     },
     "src/components/ChatWindow/workspace/ChangedFilesList.tsx": {
       "@typescript-eslint/unbound-method": 1,
       "@typescript-eslint/no-unnecessary-condition": 1,
       "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2,
       "@typescript-eslint/no-non-null-assertion": 1
     },
     "src/components/ChatWindow/workspace/ChangesFilesHeader.tsx": {
-      "@typescript-eslint/unbound-method": 2,
-      "@typescript-eslint/no-confusing-void-expression": 3
+      "@typescript-eslint/unbound-method": 2
     },
     "src/components/ChatWindow/workspace/ChangesNotices.tsx": {
       "complexity": 1
     },
     "src/components/ChatWindow/workspace/ChangesSummary.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "complexity": 1
     },
     "src/components/ChatWindow/workspace/ComparisonControls.tsx": {
       "@typescript-eslint/unbound-method": 2
@@ -803,116 +445,78 @@
       "complexity": 2,
       "@typescript-eslint/unbound-method": 1,
       "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-confusing-void-expression": 6
+      "@typescript-eslint/no-confusing-void-expression": 1
     },
     "src/components/ChatWindow/workspace/DocumentEditor.discussions.test.tsx": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/require-await": 2
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/DocumentEditor.tsx": {
       "complexity": 2,
-      "@typescript-eslint/restrict-template-expressions": 1,
       "@typescript-eslint/unbound-method": 3,
-      "@typescript-eslint/no-confusing-void-expression": 2,
       "@typescript-eslint/no-unnecessary-condition": 1
-    },
-    "src/components/ChatWindow/workspace/DocumentPane.tsx": {
-      "@typescript-eslint/switch-exhaustiveness-check": 1,
-      "complexity": 1,
-      "@typescript-eslint/unbound-method": 6,
-      "@typescript-eslint/no-unnecessary-condition": 4,
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "@typescript-eslint/no-confusing-void-expression": 3
     },
     "src/components/ChatWindow/workspace/FilesTree.test.tsx": {
       "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/workspace/FilesTree.tsx": {
       "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-confusing-void-expression": 5,
       "complexity": 1
     },
     "src/components/ChatWindow/workspace/HistoricalDocument.tsx": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/OpenDocumentTabs.tsx": {
-      "@typescript-eslint/unbound-method": 3,
-      "@typescript-eslint/no-confusing-void-expression": 2
+      "@typescript-eslint/unbound-method": 3
     },
     "src/components/ChatWindow/workspace/OpenInExternalEditor.test.tsx": {
-      "@typescript-eslint/unbound-method": 13,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/unbound-method": 4
     },
     "src/components/ChatWindow/workspace/OpenInExternalEditor.tsx": {
       "complexity": 1
     },
     "src/components/ChatWindow/workspace/PrAssociationBar.test.tsx": {
       "@typescript-eslint/unbound-method": 4,
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "@typescript-eslint/require-await": 3,
-      "@typescript-eslint/no-confusing-void-expression": 6,
-      "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 1
+      "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/workspace/PrAssociationBar.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 4,
       "complexity": 2,
-      "@typescript-eslint/no-confusing-void-expression": 9,
       "@typescript-eslint/unbound-method": 1,
       "max-lines": 1
     },
     "src/components/ChatWindow/workspace/PrCandidateList.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "complexity": 1
     },
     "src/components/ChatWindow/workspace/PrChecks.test.tsx": {
       "@typescript-eslint/unbound-method": 3,
-      "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "max-lines": 1
+      "@typescript-eslint/require-await": 2
     },
     "src/components/ChatWindow/workspace/PrChecks.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 5,
-      "complexity": 2,
-      "@typescript-eslint/restrict-template-expressions": 2,
+      "complexity": 1,
       "max-lines": 1
-    },
-    "src/components/ChatWindow/workspace/PrFailure.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2
     },
     "src/components/ChatWindow/workspace/SemanticLabel.tsx": {
       "complexity": 1,
       "@typescript-eslint/unbound-method": 5,
-      "@typescript-eslint/no-confusing-void-expression": 3,
       "@typescript-eslint/no-unnecessary-condition": 1,
       "@typescript-eslint/restrict-template-expressions": 1
     },
     "src/components/ChatWindow/workspace/SourceEvidence.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2,
       "complexity": 1,
       "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-confusing-void-expression": 4
+      "@typescript-eslint/no-confusing-void-expression": 2
     },
     "src/components/ChatWindow/workspace/SourceEvidenceCode.tsx": {
       "complexity": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/workspace/TurnDocument.test.tsx": {
-      "@typescript-eslint/unbound-method": 15,
-      "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/no-confusing-void-expression": 5
+      "@typescript-eslint/unbound-method": 6,
+      "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/workspace/TurnDocument.tsx": {
       "complexity": 1,
-      "@typescript-eslint/unbound-method": 2,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/unbound-method": 2
     },
     "src/components/ChatWindow/workspace/UnsavedChangesDialog.tsx": {
       "@typescript-eslint/unbound-method": 3,
@@ -923,50 +527,24 @@
     },
     "src/components/ChatWindow/workspace/changesKeys.ts": {
       "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 4,
       "@typescript-eslint/unbound-method": 2
     },
     "src/components/ChatWindow/workspace/changesPalette.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 12,
       "complexity": 2,
       "@typescript-eslint/unbound-method": 5,
-      "@typescript-eslint/restrict-template-expressions": 3,
       "max-lines": 1
-    },
-    "src/components/ChatWindow/workspace/changesQuery.property.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-non-null-assertion": 6
-    },
-    "src/components/ChatWindow/workspace/changesQuery.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1
     },
     "src/components/ChatWindow/workspace/comparisonScores.model.test.tsx": {
       "@typescript-eslint/no-extraneous-class": 1,
-      "@typescript-eslint/unbound-method": 5,
-      "@typescript-eslint/no-confusing-void-expression": 9,
-      "@typescript-eslint/require-await": 5,
+      "@typescript-eslint/unbound-method": 4,
+      "@typescript-eslint/require-await": 4,
       "@typescript-eslint/no-floating-promises": 2
     },
-    "src/components/ChatWindow/workspace/comparisonScores.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/ChatWindow/workspace/diffReview.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-confusing-void-expression": 10,
-      "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 3,
-      "@typescript-eslint/no-unsafe-assignment": 1,
-      "@typescript-eslint/require-await": 1
-    },
     "src/components/ChatWindow/workspace/documentModes.property.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/unbound-method": 2
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/documentStore.test.ts": {
       "@typescript-eslint/unbound-method": 2,
-      "@typescript-eslint/no-confusing-void-expression": 5,
       "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/workspace/documentStore.ts": {
@@ -974,178 +552,85 @@
       "@typescript-eslint/no-dynamic-delete": 1,
       "max-lines": 1
     },
-    "src/components/ChatWindow/workspace/functionHeads.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-non-null-assertion": 5
-    },
-    "src/components/ChatWindow/workspace/functionHeads.ts": {
-      "@typescript-eslint/restrict-template-expressions": 6
-    },
     "src/components/ChatWindow/workspace/githubReview/DiscussionGithub.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/restrict-template-expressions": 8,
+      "@typescript-eslint/restrict-template-expressions": 1,
       "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2,
       "complexity": 1,
       "max-lines": 1
     },
-    "src/components/ChatWindow/workspace/githubReview/GithubThreadCard.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
     "src/components/ChatWindow/workspace/githubReview/GithubThreadCard.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 6,
-      "complexity": 3,
-      "@typescript-eslint/unbound-method": 11,
-      "@typescript-eslint/no-unnecessary-condition": 5,
-      "@typescript-eslint/no-confusing-void-expression": 8,
-      "max-lines": 1
-    },
-    "src/components/ChatWindow/workspace/githubReview/GithubWriteControls.tsx": {
-      "@typescript-eslint/unbound-method": 4,
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "complexity": 2,
-      "@typescript-eslint/no-unnecessary-condition": 4,
+      "complexity": 1,
       "max-lines": 1
     },
     "src/components/ChatWindow/workspace/githubReview/ReviewRail.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 2,
       "@typescript-eslint/no-unnecessary-condition": 2,
       "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/githubReview/SelectionGithub.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2
+      "complexity": 1
     },
     "src/components/ChatWindow/workspace/githubReview/diffAnnotations.ts": {
       "complexity": 2,
-      "@typescript-eslint/restrict-template-expressions": 2,
       "max-depth": 2
     },
     "src/components/ChatWindow/workspace/githubReview/githubDiscussion.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "complexity": 2,
-      "@typescript-eslint/no-non-null-assertion": 4
+      "complexity": 1
     },
     "src/components/ChatWindow/workspace/githubReview/githubDiscussion.ts": {
       "complexity": 2
-    },
-    "src/components/ChatWindow/workspace/githubReview/includeThreads.property.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/restrict-template-expressions": 1
     },
     "src/components/ChatWindow/workspace/githubReview/includeThreads.ts": {
       "complexity": 1
     },
     "src/components/ChatWindow/workspace/githubReview/markers.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2
-    },
-    "src/components/ChatWindow/workspace/githubReview/model.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 7,
-      "@typescript-eslint/no-confusing-void-expression": 8,
-      "@typescript-eslint/no-non-null-assertion": 9,
-      "max-lines": 1
-    },
-    "src/components/ChatWindow/workspace/githubReview/model.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 10
+      "complexity": 1
     },
     "src/components/ChatWindow/workspace/githubReview/model.ts": {
       "complexity": 3,
-      "@typescript-eslint/restrict-template-expressions": 15,
       "@typescript-eslint/no-unnecessary-condition": 1,
       "max-lines": 1,
       "@typescript-eslint/no-non-null-assertion": 2
     },
     "src/components/ChatWindow/workspace/githubReview/threadWrites.model.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 2,
       "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "complexity": 4,
-      "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 3,
-      "@typescript-eslint/no-unsafe-assignment": 1,
-      "max-depth": 1
+      "complexity": 4
     },
     "src/components/ChatWindow/workspace/githubReview/threadWrites.ts": {
-      "@typescript-eslint/switch-exhaustiveness-check": 1,
-      "complexity": 2,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
-    "src/components/ChatWindow/workspace/githubReview/threadWritesContext.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1
+      "complexity": 1,
+      "max-lines": 1
     },
     "src/components/ChatWindow/workspace/githubReview/useGithubPlacement.ts": {
       "complexity": 1
     },
     "src/components/ChatWindow/workspace/githubReview/usePlaceOnPr.property.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
       "complexity": 1
     },
     "src/components/ChatWindow/workspace/githubReview/usePlaceOnPr.test.ts": {
-      "@typescript-eslint/require-await": 4,
-      "@typescript-eslint/no-confusing-void-expression": 4
-    },
-    "src/components/ChatWindow/workspace/githubReview/usePlaceOnPr.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/restrict-template-expressions": 2
-    },
-    "src/components/ChatWindow/workspace/githubReview/useReviewController.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 10,
-      "@typescript-eslint/no-confusing-void-expression": 5
-    },
-    "src/components/ChatWindow/workspace/githubReview/useReviewController.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 2
+      "@typescript-eslint/require-await": 4
     },
     "src/components/ChatWindow/workspace/githubReview/useWorktreeReview.ts": {
-      "@typescript-eslint/unbound-method": 3,
-      "@typescript-eslint/no-confusing-void-expression": 2
+      "@typescript-eslint/unbound-method": 3
     },
     "src/components/ChatWindow/workspace/hunkWalk/HunkRead.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/restrict-template-expressions": 4
+      "complexity": 1
     },
     "src/components/ChatWindow/workspace/hunkWalk/HunkWalk.tsx": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/restrict-template-expressions": 2
-    },
-    "src/components/ChatWindow/workspace/hunkWalk/reviewedSteps.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 5,
-      "@typescript-eslint/no-confusing-void-expression": 2
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/hunkWalk/reviewedSteps.ts": {
       "@typescript-eslint/no-unnecessary-type-assertion": 1,
       "@typescript-eslint/no-dynamic-delete": 1,
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/hunkWalk/useHunkWalk.ts": {
       "complexity": 1,
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-non-null-assertion": 5,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/ChatWindow/workspace/hunkWalk/walkSteps.golden.test.ts": {
       "@typescript-eslint/no-unsafe-assignment": 1
     },
-    "src/components/ChatWindow/workspace/hunkWalk/walkSteps.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 10,
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
-    "src/components/ChatWindow/workspace/hunkWalk/walkSteps.ts": {
-      "@typescript-eslint/restrict-template-expressions": 5
-    },
     "src/components/ChatWindow/workspace/hydrateChange.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 10,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/workspace/hydrateChange.ts": {
@@ -1153,24 +638,14 @@
       "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/workspace/localLines.property.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-non-null-assertion": 2,
       "max-depth": 1
     },
-    "src/components/ChatWindow/workspace/prChecksView.property.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 8,
-      "complexity": 1,
-      "@typescript-eslint/restrict-template-expressions": 5,
-      "max-lines": 1
-    },
     "src/components/ChatWindow/workspace/prChecksView.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/restrict-template-expressions": 6
+      "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/workspace/relatedSymbols.ts": {
       "@typescript-eslint/unbound-method": 1,
       "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1,
       "@typescript-eslint/no-unsafe-argument": 1,
       "@typescript-eslint/no-unsafe-assignment": 1,
       "@typescript-eslint/no-unsafe-call": 1,
@@ -1184,7 +659,7 @@
       "@typescript-eslint/switch-exhaustiveness-check": 1
     },
     "src/components/ChatWindow/workspace/resolveTurnSource.test.ts": {
-      "@typescript-eslint/unbound-method": 8,
+      "@typescript-eslint/unbound-method": 5,
       "@typescript-eslint/no-unsafe-assignment": 1
     },
     "src/components/ChatWindow/workspace/resolveTurnSource.ts": {
@@ -1195,126 +670,64 @@
     },
     "src/components/ChatWindow/workspace/reviewStory/StoryControls.tsx": {
       "complexity": 1,
-      "@typescript-eslint/unbound-method": 4,
-      "@typescript-eslint/no-confusing-void-expression": 5
+      "@typescript-eslint/unbound-method": 4
     },
     "src/components/ChatWindow/workspace/reviewStory/StoryProgressNote.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/switch-exhaustiveness-check": 2,
-      "@typescript-eslint/no-confusing-void-expression": 2
-    },
-    "src/components/ChatWindow/workspace/reviewStory/StoryQueue.property.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/restrict-template-expressions": 9,
-      "@typescript-eslint/no-non-null-assertion": 4
+      "@typescript-eslint/switch-exhaustiveness-check": 2
     },
     "src/components/ChatWindow/workspace/reviewStory/StoryQueue.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 6,
-      "@typescript-eslint/no-unnecessary-condition": 6,
-      "@typescript-eslint/no-confusing-void-expression": 2
+      "@typescript-eslint/restrict-template-expressions": 1,
+      "@typescript-eslint/no-unnecessary-condition": 6
     },
     "src/components/ChatWindow/workspace/reviewStory/StoryStepLead.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 4
-    },
-    "src/components/ChatWindow/workspace/reviewStory/reviewStory.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 12,
-      "@typescript-eslint/no-confusing-void-expression": 5,
-      "@typescript-eslint/no-non-null-assertion": 5,
-      "max-lines": 1
+      "@typescript-eslint/restrict-template-expressions": 1
     },
     "src/components/ChatWindow/workspace/reviewStory/reviewStory.ts": {
       "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/restrict-template-expressions": 4,
       "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2,
       "max-lines": 1,
       "complexity": 1
     },
-    "src/components/ChatWindow/workspace/reviewStory/storyStorage.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1
-    },
     "src/components/ChatWindow/workspace/reviewStory/storyWalkOrder.model.test.tsx": {
       "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/restrict-template-expressions": 5,
-      "@typescript-eslint/no-non-null-assertion": 7,
       "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1,
       "max-depth": 3
     },
     "src/components/ChatWindow/workspace/reviewStory/useReviewStory.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/require-await": 9,
-      "@typescript-eslint/unbound-method": 10,
-      "@typescript-eslint/no-confusing-void-expression": 47,
-      "@typescript-eslint/no-non-null-assertion": 2,
-      "max-lines": 1
+      "@typescript-eslint/require-await": 7,
+      "@typescript-eslint/unbound-method": 2
     },
     "src/components/ChatWindow/workspace/reviewStory/useReviewStory.ts": {
       "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/no-non-null-assertion": 9,
       "max-lines": 1
     },
     "src/components/ChatWindow/workspace/reviewStory/useStoryWalk.ts": {
       "@typescript-eslint/unbound-method": 1
     },
-    "src/components/ChatWindow/workspace/scopeSignals.model.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
     "src/components/ChatWindow/workspace/scopeSignals.ts": {
       "complexity": 1
     },
     "src/components/ChatWindow/workspace/scoreStream.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 5,
-      "@typescript-eslint/no-confusing-void-expression": 1,
       "complexity": 1,
       "max-depth": 6
     },
     "src/components/ChatWindow/workspace/semanticFacts.ts": {
       "complexity": 2
     },
-    "src/components/ChatWindow/workspace/semanticHunks.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "max-lines": 1
-    },
     "src/components/ChatWindow/workspace/semanticHunks.ts": {
-      "@typescript-eslint/switch-exhaustiveness-check": 1,
       "complexity": 4,
-      "@typescript-eslint/restrict-template-expressions": 5,
       "max-lines": 1
-    },
-    "src/components/ChatWindow/workspace/sidebarResize.property.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/ChatWindow/workspace/signals/ScopeSignals.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2
     },
     "src/components/ChatWindow/workspace/signals/SignalChip.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 6,
-      "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/no-unnecessary-type-assertion": 3,
-      "@typescript-eslint/restrict-template-expressions": 1
+      "@typescript-eslint/require-await": 1
     },
     "src/components/ChatWindow/workspace/signals/SignalChip.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 9,
       "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/restrict-template-expressions": 1,
       "max-lines": 1,
       "complexity": 1
     },
-    "src/components/ChatWindow/workspace/signals/digDeeper.property.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/restrict-template-expressions": 6
-    },
     "src/components/ChatWindow/workspace/sourceRoute.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "complexity": 1,
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
-    "src/components/ChatWindow/workspace/sourceRoute.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1
+      "complexity": 1
     },
     "src/components/ChatWindow/workspace/sourceRoute.ts": {
       "complexity": 1
@@ -1322,52 +735,23 @@
     "src/components/ChatWindow/workspace/useChangeFiles.ts": {
       "complexity": 1,
       "@typescript-eslint/no-non-null-assertion": 2,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/ChatWindow/workspace/useChangeGaps.ts": {
       "@typescript-eslint/unbound-method": 1,
-      "complexity": 2,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/ChatWindow/workspace/useChangesCursorOverlay.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
-    "src/components/ChatWindow/workspace/useChangesCursorOverlay.ts": {
-      "complexity": 3,
-      "@typescript-eslint/no-unnecessary-condition": 5,
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/restrict-template-expressions": 14,
-      "@typescript-eslint/no-confusing-void-expression": 5,
-      "max-depth": 2,
-      "max-lines": 1
+      "complexity": 2
     },
     "src/components/ChatWindow/workspace/useFullFileDiscussion.tsx": {
       "complexity": 2,
-      "@typescript-eslint/no-confusing-void-expression": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/components/ChatWindow/workspace/useSemanticMode.ts": {
-      "@typescript-eslint/unbound-method": 1
-    },
-    "src/components/ChatWindow/workspace/useSidebarResize.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 16,
-      "@typescript-eslint/no-non-null-assertion": 3
-    },
     "src/components/ChatWindow/workspace/useSidebarResize.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 5,
       "@typescript-eslint/no-unnecessary-condition": 1,
       "complexity": 1
     },
-    "src/components/ChatWindow/workspace/useViewedPaths.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
     "src/components/ChatWindow/workspace/useWorktreeChangesLoad.test.ts": {
       "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/no-confusing-void-expression": 3
+      "@typescript-eslint/require-await": 2
     },
     "src/components/ChatWindow/workspace/useWorktreeChangesLoad.ts": {
       "complexity": 1,
@@ -1376,7 +760,6 @@
     },
     "src/components/ChatWindow/workspace/useWorktreeWatch.test.ts": {
       "@typescript-eslint/unbound-method": 2,
-      "@typescript-eslint/no-confusing-void-expression": 9,
       "@typescript-eslint/require-await": 2
     },
     "src/components/ChatWindow/workspace/useWorktreeWatch.ts": {
@@ -1387,7 +770,6 @@
     },
     "src/components/ChatWindow/worktreePreparation.test.tsx": {
       "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/no-confusing-void-expression": 6,
       "@typescript-eslint/no-extraneous-class": 2
     },
     "src/components/CommandPalette/ChatsTree.tsx": {
@@ -3408,7 +2790,6 @@
       "max-lines": 1
     },
     "src/components/thread/toolChange/InlinePatchView.tsx": {
-      "@typescript-eslint/unbound-method": 5,
       "@typescript-eslint/restrict-template-expressions": 1,
       "@typescript-eslint/no-unnecessary-condition": 1,
       "complexity": 1,
@@ -3421,7 +2802,6 @@
     },
     "src/components/thread/toolChange/PatchFiles.tsx": {
       "complexity": 1,
-      "@typescript-eslint/unbound-method": 4,
       "@typescript-eslint/no-confusing-void-expression": 2,
       "@typescript-eslint/restrict-template-expressions": 1
     },
@@ -3570,7 +2950,7 @@
     },
     "src/hooks/localChatLaunch.ts": {
       "complexity": 2,
-      "@typescript-eslint/no-unnecessary-condition": 3,
+      "@typescript-eslint/no-unnecessary-condition": 2,
       "@typescript-eslint/restrict-template-expressions": 1
     },
     "src/hooks/localChatPublication.test.ts": {
@@ -3607,7 +2987,7 @@
     "src/hooks/useChatAssociation.ts": {
       "complexity": 4,
       "@typescript-eslint/no-base-to-string": 1,
-      "@typescript-eslint/no-unnecessary-condition": 20,
+      "@typescript-eslint/no-unnecessary-condition": 17,
       "@typescript-eslint/no-confusing-void-expression": 3,
       "max-depth": 2,
       "max-lines": 1
@@ -3655,8 +3035,7 @@
       "complexity": 1
     },
     "src/hooks/useChatPaneManagement.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 3,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/hooks/useChatPanelLayout.test.ts": {
       "@typescript-eslint/no-confusing-void-expression": 22,
@@ -3733,7 +3112,7 @@
       "max-lines": 1
     },
     "src/hooks/useGateChat.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 7,
+      "@typescript-eslint/no-unnecessary-condition": 4,
       "@typescript-eslint/no-unnecessary-boolean-literal-compare": 1,
       "complexity": 1
     },
@@ -3749,7 +3128,7 @@
       "@typescript-eslint/no-confusing-void-expression": 4
     },
     "src/hooks/useGateSteering.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 5,
+      "@typescript-eslint/no-unnecessary-condition": 4,
       "@typescript-eslint/no-confusing-void-expression": 1
     },
     "src/hooks/useGlassPanel.test.tsx": {
@@ -4192,7 +3571,6 @@
       "@typescript-eslint/restrict-template-expressions": 1
     },
     "src/utils/focusTrace.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 1,
       "@typescript-eslint/restrict-template-expressions": 2,
       "@typescript-eslint/no-confusing-void-expression": 3,
       "complexity": 1,

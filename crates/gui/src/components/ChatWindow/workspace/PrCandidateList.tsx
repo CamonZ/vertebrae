@@ -47,7 +47,7 @@ function CandidateRow({
 }) {
   const meta = candidateMeta(pr, repo);
   const description = [
-    `#${pr.number} ${pr.title}`,
+    `#${String(pr.number)} ${pr.title}`,
     PR_STATE_LABEL[pr.state],
     ...meta.map((item) => item.text),
   ].join(", ");
@@ -139,7 +139,7 @@ export function PrCandidateList({
           repo={repo}
           isTabStop={pr.number === tabStop}
           busy={busy}
-          onFocus={() => setActive(pr.number)}
+          onFocus={() => { setActive(pr.number); }}
           onLink={onLink}
         />
       ))}

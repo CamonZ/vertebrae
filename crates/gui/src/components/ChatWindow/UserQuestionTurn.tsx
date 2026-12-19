@@ -195,7 +195,7 @@ export function UserQuestionTurn({
         <div className="space-y-5">
           {message.questions.map((question, questionIndex) => (
             <fieldset
-              key={`${question.question}-${questionIndex}`}
+              key={`${question.question}-${String(questionIndex)}`}
               disabled={!isActionable || submission === "submitting"}
               className="space-y-3"
             >
@@ -216,14 +216,14 @@ export function UserQuestionTurn({
                       <input
                         type={question.multi_select ? "checkbox" : "radio"}
                         className="sr-only"
-                        name={`${message.requestId}-${questionIndex}`}
+                        name={`${message.requestId}-${String(questionIndex)}`}
                         checked={checked}
                         onChange={() =>
-                          updateSelection(
+                          { updateSelection(
                             questionIndex,
                             option.label,
                             question.multi_select
-                          )
+                          ); }
                         }
                       />
                       <span>
@@ -245,11 +245,11 @@ export function UserQuestionTurn({
                   type="text"
                   value={freeText[questionIndex] ?? ""}
                   onChange={(event) =>
-                    updateFreeText(
+                    { updateFreeText(
                       questionIndex,
                       event.target.value,
                       question.multi_select
-                    )
+                    ); }
                   }
                   className="needs-you-field mt-1"
                 />

@@ -14,7 +14,7 @@ const PHASES: Record<
   },
   rejected: {
     state: "failed",
-    label: (attempt) => `Rejected · attempt ${attempt}`,
+    label: (attempt) => `Rejected · attempt ${String(attempt)}`,
     detail: "The review rejected the previous answer. Revise it here.",
   },
   under_review: {

@@ -76,9 +76,8 @@ it("clears the transcript, draft, spawn index and persisted resume state togethe
   const cleared = {
     messages: [],
     streamingAssistant: null,
-    backendSessionId: null,
+    phase: { kind: "idle", backend: null, turn: null },
     providerResumeId: null,
-    lifecycle: "idle",
   };
   expect(session(id)).toMatchObject(cleared);
   resetRuntime();

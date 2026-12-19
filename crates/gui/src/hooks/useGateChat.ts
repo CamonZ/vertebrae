@@ -1,3 +1,4 @@
+import { optionalPhase, phaseOf } from "../chat/chatSession";
 import { useCallback } from "react";
 import { commands, type LocalChatGateBinding } from "../bindings";
 import {
@@ -17,8 +18,6 @@ import { normalizeProjectPath } from "../utils/localChatCatalog";
 import { readGateDraft } from "./useHumanInputDraft";
 import type { HumanInputGateContext } from "../utils/humanInputGate";
 import {
-  currentActiveTurnLocalId,
-  currentBackendSessionId,
   doSendMessage,
   doStartSession,
 } from "./useLocalChat";
@@ -86,59 +85,30 @@ export async function refreshGateChat(
     if (!(await whenSessionIdle(sessionId))) return;
     if (pendingGateRefreshes.get(sessionId) !== gate.execution_id) return;
     const store = useChatStore.getState();
-    const backendSessionId = store.sessions[sessionId]?.backendSessionId;
+    const backendSessionId = optionalPhase(store.sessions[sessionId])?.backend;
     if (!backendSessionId) {
       store.setGateChatBinding(sessionId, gate);
       return;
     }
-    await doSendMessage(
-      backendSessionId,
-      sessionId,
-      "",
-      {
-        addMessage: store.addMessage,
-        setSessionLifecycle: store.setSessionLifecycle,
-        markStreamingIfSending: store.markStreamingIfSending,
-        beginActiveTurn: store.beginActiveTurn,
-        settleActiveTurn: store.settleActiveTurn,
-        setBackendSessionId: store.setBackendSessionId,
-        getActiveTurnLocalId: currentActiveTurnLocalId,
-        getBackendSessionId: currentBackendSessionId,
+    await doSendMessage(backendSessionId, sessionId, "", {
+      addUserMessage: false,
+      deliver: async () => {
+        const result = await commands.refreshLocalChatSessionGate(
+          backendSessionId,
+          gate
+        );
+        if (result.status === "ok") {
+          useChatStore.getState().setGateChatBinding(sessionId, gate);
+          if (result.data !== false) showGateEvaluationCard(sessionId, gate);
+        }
+        return result;
       },
-      {
-        addUserMessage: false,
-        deliver: async () => {
-          const result = await commands.refreshLocalChatSessionGate(
-            backendSessionId,
-            gate
-          );
-          if (result.status === "ok") {
-            useChatStore.getState().setGateChatBinding(sessionId, gate);
-            if (result.data !== false) showGateEvaluationCard(sessionId, gate);
-          }
-          return result;
-        },
-      }
-    );
+    });
   } finally {
     if (pendingGateRefreshes.get(sessionId) === gate.execution_id) {
       pendingGateRefreshes.delete(sessionId);
     }
   }
-}
-
-function turnDeps() {
-  const store = useChatStore.getState();
-  return {
-    addMessage: store.addMessage,
-    setSessionLifecycle: store.setSessionLifecycle,
-    markStreamingIfSending: store.markStreamingIfSending,
-    beginActiveTurn: store.beginActiveTurn,
-    settleActiveTurn: store.settleActiveTurn,
-    setBackendSessionId: store.setBackendSessionId,
-    getActiveTurnLocalId: currentActiveTurnLocalId,
-    getBackendSessionId: currentBackendSessionId,
-  };
 }
 
 /**
@@ -152,17 +122,11 @@ export async function sendGateHiddenTurn(
 ): Promise<boolean> {
   if (!(await whenSessionIdle(sessionId))) return false;
   const backendSessionId =
-    useChatStore.getState().sessions[sessionId]?.backendSessionId;
+    optionalPhase(useChatStore.getState().sessions[sessionId])?.backend;
   if (!backendSessionId) return false;
-  await doSendMessage(
-    backendSessionId,
-    sessionId,
-    hiddenTurn(text),
-    turnDeps(),
-    {
-      addUserMessage: false,
-    }
-  );
+  await doSendMessage(backendSessionId, sessionId, hiddenTurn(text), {
+    addUserMessage: false,
+  });
   return true;
 }
 
@@ -231,7 +195,7 @@ export async function resolveGateInChat(
   // chat that starts from the durable draft, so nothing is asked twice.
   const recovering =
     draft !== null &&
-    !session.backendSessionId &&
+    !phaseOf(session).backend &&
     (session.messages.length > 0 ||
       (session.messageCount ?? 0) > 0 ||
       !!session.providerResumeId) &&
@@ -245,9 +209,7 @@ export async function resolveGateInChat(
     if (!session) return sessionId;
   }
 
-  const store = useChatStore.getState();
-
-  if (session.backendSessionId) {
+  if (phaseOf(session).backend) {
     // Delivered once the chat is idle; Resolve itself returns at once.
     if (gateChanged) void refreshGateChat(sessionId, gate);
     return sessionId;
@@ -263,23 +225,13 @@ export async function resolveGateInChat(
   await doStartSession(
     session,
     sessionId,
-    {
-      setBackendSessionId: store.setBackendSessionId,
-      addMessage: store.addMessage,
-      setSessionTitleCandidate: store.setSessionTitleCandidate,
-      setSessionLifecycle: store.setSessionLifecycle,
-      beginActiveTurn: store.beginActiveTurn,
-      settleActiveTurn: store.settleActiveTurn,
-      getActiveTurnLocalId: currentActiveTurnLocalId,
-      getBackendSessionId: currentBackendSessionId,
-    },
     recovering ? GATE_CHAT_RECOVERY_KICKOFF : GATE_CHAT_KICKOFF,
     { addUserMessage: false }
   );
   if (generation !== getConnectionGeneration()) return null;
   const settledSession = useChatStore.getState().sessions[sessionId];
   if (
-    settledSession?.backendSessionId &&
+    optionalPhase(settledSession)?.backend &&
     getLocalChatLifecycle(settledSession) !== "error"
   ) {
     showGateEvaluationCard(sessionId, gate);

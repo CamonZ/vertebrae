@@ -85,7 +85,7 @@ export function useWorktreeReview({
   // until then each file's hunks. A thread elsewhere is read from the rail.
   const [reported, setReported] = useState<LineShown | null>(null);
   const onLinesShown = useCallback(
-    (shown: LineShown) => setReported(() => shown),
+    (shown: LineShown) => { setReported(() => shown); },
     []
   );
   const hunkShown = useMemo<LineShown>(() => {
@@ -213,7 +213,7 @@ export function useWorktreeReview({
     rail: controller.rail,
     railRef,
     showRail,
-    closeRail: () => setReviewOpen(false),
+    closeRail: () => { setReviewOpen(false); },
     revealThread,
     revealDiscussion,
     stepThreads,

@@ -1,5 +1,6 @@
+import { optionalPhase } from "../chat/chatSession";
 import { commands, type LocalChatSessionError, type Result } from "../bindings";
-import { useChatStore, lookupChat, type ChatSession, type ChatStore, type LocalChatLifecycle } from "../stores/chatStore";
+import { useChatStore, lookupChat, type ChatSession, type LocalChatLifecycle } from "../stores/chatStore";
 import { phaseOf, type PhaseEvent } from "../chat/sessionPhase";
 import { getConnectionGeneration, getProjectScopeGeneration } from "../stores/projectSelection";
 import { localChatCapabilities } from "../components/ChatWindow/chatHelpers";
@@ -20,14 +21,9 @@ import { inferSessionTitleInBackground } from "./localChatTitles";
 const now = () => new Date().toISOString();
 const store = useChatStore.getState;
 const send = (id: string, event: PhaseEvent) => store().dispatch(id, event);
-export const currentBackendSessionId = (id: string) => lookupChat(id)?.backendSessionId ?? null;
-export const currentActiveTurnLocalId = (id: string) => lookupChat(id)?.activeTurn?.localId ?? null;
+export const currentBackendSessionId = (id: string) => optionalPhase(lookupChat(id))?.backend ?? null;
+export const currentActiveTurnLocalId = (id: string) => optionalPhase(lookupChat(id))?.turn?.localId ?? null;
 
-// Gate and pane callers still pass their legacy action bundle. Only the close disposition varies.
-type LegacyActions = Partial<ChatStore> & {
-  getBackendSessionId?: typeof currentBackendSessionId;
-  getActiveTurnLocalId?: typeof currentActiveTurnLocalId;
-};
 type Delivery = () => Promise<Result<boolean | null, LocalChatSessionError>>;
 type Options = { addUserMessage?: boolean; deliver?: Delivery };
 type Attempt = { backend: string; localId: string };
@@ -58,7 +54,6 @@ function missingHistory(s: ChatSession) {
 export async function doStartSession(
   session: ChatSession,
   id: string,
-  _legacy?: LegacyActions,
   prompt?: string,
   options: Options = {}
 ) {
@@ -67,7 +62,7 @@ export async function doStartSession(
     const generation = getConnectionGeneration();
     await recovery;
     const latest = lookupChat(id);
-    if (!latest || latest.backendSessionId || generation !== getConnectionGeneration()) return false;
+    if (!latest || phaseOf(latest).backend || generation !== getConnectionGeneration()) return false;
     session = latest;
   }
   if (missingHistory(session)) {
@@ -115,7 +110,7 @@ export function localChatTurnSettings(s: ChatSession) {
     permission_mode: sessionPermissionMode(s)
   };
 }
-export async function doSendMessage(backend: string, id: string, content: string, _legacy?: LegacyActions, options: Options = {}) {
+export async function doSendMessage(backend: string, id: string, content: string, options: Options = {}) {
   const session = lookupChat(id);
   if (!session) return false;
   const attempt = begin(id, backend, "sending", content, options.addUserMessage !== false);
@@ -134,9 +129,10 @@ export async function deliverLocalChatTurn(id: string, content: string) {
   const s = lookupChat(id);
   if (!s) return false;
   const options = { addUserMessage: false };
-  return s.backendSessionId
-    ? doSendMessage(s.backendSessionId, id, content, undefined, options)
-    : doStartSession(s, id, undefined, content, options);
+  const { backend } = phaseOf(s);
+  return backend
+    ? doSendMessage(backend, id, content, options)
+    : doStartSession(s, id, content, options);
 }
 function ready(s: ChatSession, resume: boolean) {
   const p = phaseOf(s);
@@ -189,36 +185,40 @@ type CloseOptions = {
   interruptTurnId?: string | null | undefined;
   markClosed?: boolean;
 };
-export async function doCloseSession(backend: string, id: string | null, legacy?: LegacyActions, options: CloseOptions = {}) {
+export async function doCloseSession(backend: string, id: string | null, options: CloseOptions = {}) {
   flushPendingLocalChatText();
   const owns = (key: string | null): key is string => !!key && currentBackendSessionId(key) === backend;
   if (owns(id)) send(id, { domain: "session", kind: "closing" });
   try {
     const result = await commands.closeLocalChatSession(backend);
     if (result.status === "error" && !isSessionNotFoundError(result.error)) throw new Error(commandErrorMessage(result.error));
-    if (owns(id)) finishClose(id, legacy, options);
+    if (owns(id)) finishClose(id, options);
     return true;
   } catch (error) {
     if (owns(id)) restoreClose(id, error, options);
     return false;
   }
 }
-function finishClose(id: string, legacy: LegacyActions | undefined, options: CloseOptions) {
-  const closed = options.markClosed ?? legacy?.markSessionClosed === store().markSessionClosed;
-  if (closed) store().markSessionClosed(id);
+function finishClose(id: string, options: CloseOptions) {
+  if (options.markClosed) store().markSessionClosed(id);
   else
     send(id, { domain: "session", kind: "sessionClosed", closed: false, interrupt: !!options.preserveInterrupted, timestamp: now() });
 }
 function restoreClose(id: string, error: unknown, options: CloseOptions) {
   const expected = options.expectedActiveTurnLocalId;
   if (!expected) {
-    store().setSessionLifecycle(id, "error", commandErrorMessage(error));
+    store().dispatch(id, { domain: "activity", kind: "phase", phase: { lifecycle: "error", lifecycleError: commandErrorMessage(error) } });
     return;
   }
   const turn = currentActiveTurnLocalId(id);
-  if (!turn) store().setSessionLifecycle(id, "idle");
+  if (!turn) store().dispatch(id, { domain: "activity", kind: "phase", phase: { lifecycle: "idle", lifecycleError: null } });
   else if (turn === expected) {
     store().restoreActiveTurn(id, expected);
-    store().setSessionLifecycle(id, options.failureLifecycle ?? "streaming");
+    const lifecycle = options.failureLifecycle ?? "streaming";
+    store().dispatch(id, {
+      domain: "activity",
+      kind: "phase",
+      phase: lifecycle === "error" ? { lifecycle: "error", lifecycleError: commandErrorMessage(error) } : { lifecycle, lifecycleError: null }
+    });
   }
 }

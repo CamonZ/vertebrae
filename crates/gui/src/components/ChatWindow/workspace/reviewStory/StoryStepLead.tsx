@@ -5,6 +5,22 @@ import type { StoryWalk } from "./reviewStory";
 const CHANGED =
   "Changed since the story was written: the why may be out of date.";
 
+function ChapterSummary({
+  chapter,
+}: {
+  chapter: StoryWalk["chapters"][number];
+}) {
+  if (chapter.kind !== "story") {
+    return <p className="review-story-summary">{chapter.summary}</p>;
+  }
+  if (!chapter.summary) return null;
+  return (
+    <div className="review-story-summary review-story-prose">
+      <MarkdownContent text={chapter.summary} />
+    </div>
+  );
+}
+
 /**
  * What the story says around the walk's step, above it: the PR's
  * explanation (markdown, open on the walk's first step only), then the step's
@@ -24,11 +40,11 @@ export function StoryStepLead({
   first: boolean;
 }) {
   const place = walk.byStep.get(step.id);
-  if (!place) return null;
-  const chapter = walk.chapters[place.chapter];
+  const chapter = place ? walk.chapters.at(place.chapter) : undefined;
+  if (!place || !chapter) return null;
   const { position } = place;
   const told = walk.chapters.filter((c) => c.number).length;
-  const where = chapter.number ? `Chapter ${chapter.number} of ${told}` : null;
+  const where = chapter.number ? `Chapter ${String(chapter.number)} of ${String(told)}` : null;
   const opening = position === 0;
   return (
     <div className="review-story-lead">
@@ -48,7 +64,7 @@ export function StoryStepLead({
       <details
         // Remounted per chapter and on leaving its first step: the summary
         // opens as the chapter starts, then stays out of the way.
-        key={`${place.chapter}:${opening}`}
+        key={`${String(place.chapter)}:${opening}`}
         className="review-story-chapter"
         data-kind={chapter.kind}
         open={opening || undefined}
@@ -60,15 +76,7 @@ export function StoryStepLead({
             hunk {position + 1} of {chapter.entries.length}
           </span>
         </summary>
-        {chapter.kind !== "story" ? (
-          <p className="review-story-summary">{chapter.summary}</p>
-        ) : (
-          chapter.summary && (
-            <div className="review-story-summary review-story-prose">
-              <MarkdownContent text={chapter.summary} />
-            </div>
-          )
-        )}
+        <ChapterSummary chapter={chapter} />
       </details>
     </div>
   );

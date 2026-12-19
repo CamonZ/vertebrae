@@ -34,7 +34,7 @@ export function ContextRing({
   // Near-empty usage is a static track with a centre dot: a sliver arc at the
   // top of a ring reads as a loading spinner.
   const empty = pct < 1;
-  const summary = `Context ${pct}% · ${formatTokenCount(usage.used)} of ${formatTokenCount(usage.max)} tokens`;
+  const summary = `Context ${String(pct)}% · ${formatTokenCount(usage.used)} of ${formatTokenCount(usage.max)} tokens`;
 
   useEffect(() => {
     if (!open) return;
@@ -69,7 +69,7 @@ export function ContextRing({
           aria-expanded={open}
           aria-controls={open ? popoverId : undefined}
           data-testid="chat-context-ring"
-          onClick={() => setOpen((value) => !value)}
+          onClick={() => { setOpen((value) => !value); }}
         >
           <svg
             viewBox="0 0 16 16"

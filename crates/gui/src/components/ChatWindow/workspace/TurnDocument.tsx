@@ -122,7 +122,7 @@ export function TurnDocument({
             <button
               type="button"
               className="evidence-action"
-              onClick={() => setRetry((value) => value + 1)}
+              onClick={() => { setRetry((value) => value + 1); }}
             >
               Retry
             </button>

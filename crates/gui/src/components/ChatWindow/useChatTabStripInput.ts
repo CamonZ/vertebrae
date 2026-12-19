@@ -36,11 +36,11 @@ export function useTabCapacity(tabCount: number): {
   useLayoutEffect(() => {
     const node = tabAreaRef.current;
     if (!node) return;
-    const measure = () => setWidth(node.clientWidth);
+    const measure = () => { setWidth(node.clientWidth); };
     measure();
     const observer = new ResizeObserver(measure);
     observer.observe(node);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); };
   }, []);
   const capacity =
     width > 0

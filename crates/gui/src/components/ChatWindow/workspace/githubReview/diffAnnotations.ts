@@ -47,12 +47,12 @@ export function withGithubAnnotations(
   if (extra.length === 0) return [...annotations];
   const merged = new Map(
     annotations.map((annotation) => [
-      `${annotation.side}:${annotation.lineNumber}`,
+      `${annotation.side}:${String(annotation.lineNumber)}`,
       annotation,
     ])
   );
   for (const { side, lineNumber, metadata } of extra) {
-    const key = `${side}:${lineNumber}`;
+    const key = `${side}:${String(lineNumber)}`;
     const existing = merged.get(key);
     merged.set(key, {
       side,

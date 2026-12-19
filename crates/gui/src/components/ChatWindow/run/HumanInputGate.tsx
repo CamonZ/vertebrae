@@ -42,7 +42,7 @@ function Disclosure({
         type="button"
         data-testid={`${testIdBase}-toggle`}
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={() => { setOpen((v) => !v); }}
         className="flex items-center gap-1 t-label text-[var(--color-fg-mute)] hover:text-[var(--color-fg-soft)]"
       >
         <span aria-hidden="true">{open ? "▾" : "▸"}</span>
@@ -156,7 +156,7 @@ export function HumanInputGate({
             type="button"
             data-testid="human-input-gate-resolve"
             onClick={() =>
-              onResolve ? onResolve(context) : void resolveGateInChat(context)
+              { if (onResolve) onResolve(context); else void resolveGateInChat(context); }
             }
             disabled={!resolvable}
             className="cursor-pointer flex shrink-0 items-center gap-1.5 rounded-md bg-[var(--color-info)] px-2.5 py-1.5 text-secondary font-medium text-white transition-colors hover:bg-[var(--color-info)]/90 disabled:cursor-not-allowed disabled:opacity-50"
@@ -187,7 +187,7 @@ export function HumanInputGate({
               type="button"
               data-testid="human-input-gate-answer-directly"
               aria-expanded={answering}
-              onClick={() => setAnswering((open) => !open)}
+              onClick={() => { setAnswering((open) => !open); }}
               className="cursor-pointer flex shrink-0 items-center gap-1.5 rounded-md border border-[var(--color-info)]/60 px-2.5 py-1.5 text-secondary font-medium text-[var(--color-info)] transition-colors hover:bg-[var(--color-info)]/10"
               title="Answer this gate in a form, without a chat"
             >

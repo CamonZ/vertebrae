@@ -104,11 +104,11 @@ export function ChatHistoryResizeHandle({
       aria-valuenow={effectiveWidth}
       aria-valuemin={MIN_HISTORY_WIDTH}
       aria-valuemax={effectiveMaxWidth}
-      aria-valuetext={`${effectiveWidth}px; arrow keys adjust by ${HISTORY_RESIZE_STEP}px`}
+      aria-valuetext={`${String(effectiveWidth)}px; arrow keys adjust by ${String(HISTORY_RESIZE_STEP)}px`}
       tabIndex={0}
       data-testid="chat-history-resize-handle"
       data-resizing={isDragging || undefined}
-      style={{ left: `${Math.max(0, effectiveWidth - 4)}px` }}
+      style={{ left: `${String(Math.max(0, effectiveWidth - 4))}px` }}
       onMouseDown={(event) => {
         if (event.button !== 0) return;
         event.preventDefault();

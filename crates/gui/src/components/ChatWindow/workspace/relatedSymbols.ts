@@ -54,7 +54,7 @@ export function useRelatedSymbols(
       return { links, incomplete: key !== undefined && result?.key === key };
     const locations = new Map<
       SymbolEdit,
-      Partial<Record<Side, SourceLocation>>
+      Record<Side, SourceLocation | undefined>
     >();
     for (const symbol of graph.symbols) {
       for (const edit of symbol.edits) {
@@ -94,8 +94,9 @@ export function useRelatedSymbols(
       side: Side,
       detail: string
     ) => {
-      const source = graph.symbols[from];
-      const target = graph.symbols[to];
+      const source = graph.symbols.at(from);
+      const target = graph.symbols.at(to);
+      if (!source || !target) return;
       const destination = (at: Side) =>
         target.edits.map((edit) => locations.get(edit)?.[at]).find(Boolean);
       const location =
@@ -121,8 +122,9 @@ export function useRelatedSymbols(
       add(to, from, "Called by", side, detail);
     }
     for (const symbol of graph.symbols) {
-      const [target, base] = symbol.edits;
-      if (!base) continue;
+      const target = symbol.edits.at(0);
+      const base = symbol.edits.at(1);
+      if (!target || !base) continue;
       const from = locations.get(base)?.old;
       const to = locations.get(target)?.new;
       if (!from || !to) continue;

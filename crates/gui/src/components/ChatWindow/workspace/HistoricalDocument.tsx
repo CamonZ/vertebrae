@@ -92,7 +92,7 @@ export function HistoricalDocument({
               type="button"
               aria-pressed={view === value}
               title={CHANGES_COMMANDS[value]}
-              onClick={() => onViewChange(value)}
+              onClick={() => { onViewChange(value); }}
             >
               {value === "diff" ? "Diff" : "File"}
             </button>

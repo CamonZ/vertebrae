@@ -25,5 +25,5 @@ export function collapseTurns(messages: readonly ChatMessage[]): CollapsedTurns 
 }
 
 export function earlierTurnsLabel(count: number): string {
-  return `${count} earlier ${count === 1 ? "turn" : "turns"}`;
+  return `${String(count)} earlier ${count === 1 ? "turn" : "turns"}`;
 }

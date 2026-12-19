@@ -40,7 +40,7 @@ export function OpenDocumentTabs({
             className="changes-tab"
             aria-current={currentDocument === path ? "page" : undefined}
             title={path}
-            onClick={() => onActivate(path)}
+            onClick={() => { onActivate(path); }}
           >
             {path.slice(path.lastIndexOf("/") + 1)}
             {dirty.has(path) && (
@@ -54,7 +54,7 @@ export function OpenDocumentTabs({
             type="button"
             className="changes-tab-close"
             aria-label={`Close ${path}`}
-            onClick={() => onClose(path)}
+            onClick={() => { onClose(path); }}
           >
             ×
           </button>

@@ -39,7 +39,7 @@ export function useSidebarResize(
   // window resizes follow the layout immediately.
   const [motion, setMotion] = useState<ResizeMotion | null>(null);
   const motionTimer = useRef<number | undefined>(undefined);
-  useEffect(() => () => window.clearTimeout(motionTimer.current), []);
+  useEffect(() => () => { window.clearTimeout(motionTimer.current); }, []);
 
   const startMotion = (next: ResizeMotion) => {
     window.clearTimeout(motionTimer.current);
@@ -47,7 +47,7 @@ export function useSidebarResize(
   };
   const settleMotion = (afterMs: number) => {
     window.clearTimeout(motionTimer.current);
-    motionTimer.current = window.setTimeout(() => setMotion(null), afterMs);
+    motionTimer.current = window.setTimeout(() => { setMotion(null); }, afterMs);
   };
   const easeTo = (value: number) => {
     startMotion("ease");
@@ -158,7 +158,7 @@ export function useSidebarResize(
 
   /** Grow (1) or shrink (-1) by a tenth of the available width. */
   const resizeBy = (direction: -1 | 1) =>
-    easeTo(clamp(width + direction * Math.round(available * 0.1)));
+    { easeTo(clamp(width + direction * Math.round(available * 0.1))); };
 
   /** Step through ⅓, ½ and ⅔ of the available width, then wrap. */
   const cycleWidth = () => {
@@ -208,9 +208,9 @@ export function resizeFromRegionKey(
     return;
   const apply =
     event.key === "ArrowLeft"
-      ? () => resize.resizeBy(1)
+      ? () => { resize.resizeBy(1); }
       : event.key === "ArrowRight"
-        ? () => resize.resizeBy(-1)
+        ? () => { resize.resizeBy(-1); }
         : event.code === "Equal"
           ? resize.cycleWidth
           : null;

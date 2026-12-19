@@ -62,7 +62,7 @@ export function ScopeSignalRow({
               {title} <code>{scope.name}</code>
             </>
           ) : (
-            `${title} ${scope.start}–${scope.end}`
+            `${title} ${String(scope.start)}–${String(scope.end)}`
           )
         }
       />

@@ -66,17 +66,17 @@ function copy(text: string) {
 /** What a row's keys do; the palette offers the same for the focused row. */
 function threadActions(thread: SelectionThread, discussion: DiscussionValue) {
   return {
-    reply: () => discussion.reopen(thread.id, { focus: true, inPlace: true }),
+    reply: () => { discussion.reopen(thread.id, { focus: true, inPlace: true }); },
     // Not in place: the thread opens at its anchor in Changes.
     showCode: showsInChanges(threadPlace(thread))
-      ? () => discussion.reopen(thread.id, { focus: true })
+      ? () => { discussion.reopen(thread.id, { focus: true }); }
       : null,
-    copy: () => copy(thread.git.original.code),
+    copy: () => { copy(thread.git.original.code); },
     /** Fold (true) or unfold (false); null when it already is. */
     fold: (folded: boolean) =>
       discussion.collapsed.has(thread.id) === folded
         ? null
-        : () => discussion.toggleCollapsed(thread.id),
+        : () => { discussion.toggleCollapsed(thread.id); },
   };
 }
 
@@ -99,13 +99,13 @@ function discussionItems(
           keyed(
             "next",
             move,
-            () => stepRow(list, ROW_SELECTOR, row, 1),
+            () => { stepRow(list, ROW_SELECTOR, row, 1); },
             "Next discussion"
           ),
           keyed(
             "previous",
             move,
-            () => stepRow(list, ROW_SELECTOR, row, -1),
+            () => { stepRow(list, ROW_SELECTOR, row, -1); },
             "Previous discussion"
           ),
         ]
@@ -167,7 +167,7 @@ export function SideDiscussions() {
       : []
   );
   if (!discussion) return null;
-  const returnTo = (id: string) => focusRow(listRef.current, id);
+  const returnTo = (id: string) => { focusRow(listRef.current, id); };
   const groups = discussionList(discussion.threads);
   const empty = discussion.threads.length === 0;
 
@@ -196,7 +196,7 @@ export function SideDiscussions() {
       event.preventDefault();
       action();
     };
-    if (plain && step) run(() => stepRow(list, ROW_SELECTOR, target, step));
+    if (plain && step) run(() => { stepRow(list, ROW_SELECTOR, target, step); });
     else if (plain && event.key === "Enter") run(actions.reply);
     else if (plain && event.key.toLowerCase() === DISCUSSION_OPEN_KEY)
       run(actions.showCode);
@@ -214,7 +214,7 @@ export function SideDiscussions() {
       tabIndex={-1}
       {...{ [CHAT_AREA_ATTRIBUTE]: "discussions" }}
       onKeyDown={onKeyDown}
-      onFocus={(event) => enterFirstRow(event, `[${ROW_ATTRIBUTE}]`)}
+      onFocus={(event) => { enterFirstRow(event, `[${ROW_ATTRIBUTE}]`); }}
     >
       {discussion.anchorError && (
         <p role="alert" className="side-discussions-alert">
@@ -274,7 +274,7 @@ function DiscussionGroup({
     <div
       className="side-discussions-group"
       role="group"
-      aria-label={`${title}, ${threads.length}`}
+      aria-label={`${title}, ${String(threads.length)}`}
     >
       <h3 className="side-discussions-heading" title={description}>
         {title} <span className="changes-files-count">{threads.length}</span>
@@ -334,7 +334,7 @@ function DiscussionRow({
         <MiniThread
           thread={thread}
           discussion={discussion}
-          onClosed={() => onClosed(thread.id)}
+          onClosed={() => { onClosed(thread.id); }}
           code={
             thread.status.kind === "inline" && (
               <CodeUnderDiscussion anchor={thread.anchor} />
@@ -355,7 +355,7 @@ function DiscussionRow({
           className="side-discussion-row"
           data-private={github ? "" : undefined}
           {...{ [ROW_ATTRIBUTE]: thread.id }}
-          aria-label={`Discussion on ${label}${github ? `, reads ${reads === 1 ? "a GitHub thread" : `${reads} GitHub threads`}` : ""}${notice ? `, ${notice.label}` : ""}`}
+          aria-label={`Discussion on ${label}${github ? `, reads ${reads === 1 ? "a GitHub thread" : `${String(reads)} GitHub threads`}` : ""}${notice ? `, ${notice.label}` : ""}`}
           aria-keyshortcuts={
             showsInChanges(place)
               ? `Enter ${DISCUSSION_OPEN_KEY} Meta+C`
@@ -367,7 +367,7 @@ function DiscussionRow({
               : `Open discussion (↵) · copy ${detached ? "original " : ""}code (⌘C)`
           }
           onClick={() =>
-            discussion.reopen(thread.id, { focus: true, inPlace: true })
+            { discussion.reopen(thread.id, { focus: true, inPlace: true }); }
           }
         >
           {github && <LockGlyph />}

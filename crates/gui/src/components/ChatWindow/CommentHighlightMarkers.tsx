@@ -78,7 +78,7 @@ export function CommentHighlightMarkers({
       setLayout({ active: geometry(activeId), hovered: geometry(hoveredId) });
     };
     let frame = requestAnimationFrame(measure);
-    if (!activeId && !hoveredId) return () => cancelAnimationFrame(frame);
+    if (!activeId && !hoveredId) return () => { cancelAnimationFrame(frame); };
     const observer = new ResizeObserver(() => {
       cancelAnimationFrame(frame);
       frame = requestAnimationFrame(measure);
@@ -110,14 +110,14 @@ export function CommentHighlightMarkers({
           data-testid="comment-hover-marker"
           // Pointer-only: the composer chips carry the same action for keys.
           tabIndex={-1}
-          aria-label={`Open comment ${number}`}
-          title={`Comment ${number} · click to open`}
+          aria-label={`Open comment ${String(number)}`}
+          title={`Comment ${String(number)} · click to open`}
           style={{
             top: hovered.top + hovered.lineHeight / 2,
             left: hovered.rail,
           }}
-          onMouseDown={(event) => event.preventDefault()}
-          onClick={() => onOpen(hoveredId)}
+          onMouseDown={(event) => { event.preventDefault(); }}
+          onClick={() => { onOpen(hoveredId); }}
         >
           <span className="comment-hover-marker-number" aria-hidden="true">
             {number}

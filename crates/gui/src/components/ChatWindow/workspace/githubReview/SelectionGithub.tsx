@@ -20,7 +20,7 @@ import { unplacedReason, usePlaceOnPr, type PlaceQuery } from "./usePlaceOnPr";
 
 /** A selection's comment write on the PR `scope`, kept per side, file and lines. */
 export const selectionSlot = (scope: string, anchor: CodeSelection) =>
-  `selection:${scope}:${anchor.side}:${anchor.path}:${anchor.startLine}-${anchor.endLine}`;
+  `selection:${scope}:${anchor.side}:${anchor.path}:${String(anchor.startLine)}-${String(anchor.endLine)}`;
 
 export interface SelectionGithub {
   /** The Comment on GitHub button; null with nowhere to post. */
@@ -113,7 +113,7 @@ export function useSelectionGithub(
     place && text && !busy && !settled
       ? () => {
           const { store } = writes;
-          const port = writes.port(() => onPosted());
+          const port = writes.port(() => { onPosted(); });
           store.open(key, text);
           store.edit(key, text);
           // A post that may have landed is checked on GitHub before it is
@@ -134,7 +134,7 @@ export function useSelectionGithub(
   const title =
     published.kind !== "published"
       ? unplacedReason(published, writes.pr.number)
-      : `Post to PR #${writes.pr.number}, ${rangeLabel(published.place)} · visible to everyone on the PR${
+      : `Post to PR #${String(writes.pr.number)}, ${rangeLabel(published.place)} · visible to everyone on the PR${
           writes.viewer ? ` as ${writes.viewer}` : ""
         }`;
   return {
@@ -166,10 +166,10 @@ export function useSelectionGithub(
     busy,
     held: failed?.kind === "ambiguous",
     target: place
-      ? `#${writes.pr.number} ${rangeLabel(place)}${
+      ? `#${String(writes.pr.number)} ${rangeLabel(place)}${
           writes.viewer ? ` as ${writes.viewer}` : ""
         }`
       : null,
-    reset: () => writes.store.forget(key),
+    reset: () => { writes.store.forget(key); },
   };
 }

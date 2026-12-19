@@ -144,7 +144,7 @@ export function storyHunks(
   scopeOf: ScopeOf
 ): StoryHunk[] {
   return steps.map((step, i) => ({
-    id: `h${i + 1}`,
+    id: `h${String(i + 1)}`,
     walkId: step.id,
     path: step.path,
     scope: scopeOf(step),
@@ -174,7 +174,7 @@ export function storyFromDraft(
   scopeOf: ScopeOf,
   about: Pick<ReviewStory, "pr" | "base" | "head" | "model">
 ): Drafted {
-  const byId = new Map(steps.map((step, i) => [`h${i + 1}`, step]));
+  const byId = new Map(steps.map((step, i) => [`h${String(i + 1)}`, step]));
   const used = new Set<string>();
   let dropped = 0;
   const chapters = draft.chapters.flatMap((chapter): StoryChapter[] => {
@@ -217,7 +217,7 @@ export function amendStory(
   scopeOf: ScopeOf,
   at: Pick<ReviewStory, "base" | "head">
 ): Drafted {
-  const byId = new Map(steps.map((step, i) => [`h${i + 1}`, step]));
+  const byId = new Map(steps.map((step, i) => [`h${String(i + 1)}`, step]));
   const added: StoryRef[][] = [
     ...story.chapters.map(() => []),
     ...amendment.chapters.map(() => []),
@@ -329,7 +329,7 @@ export function storyWalk(
     step.path === ref.path && step.fingerprint === ref.hash;
   // Identical hunks in different declarations: each ref's own first.
   refs.forEach((ref, i) =>
-    claim(i, (step) => exact(ref)(step) && scope(step) === ref.scope, false)
+    { claim(i, (step) => exact(ref)(step) && scope(step) === ref.scope, false); }
   );
   refs.forEach((ref, i) => {
     if (!taken.has(i)) claim(i, exact(ref), false);
@@ -373,9 +373,9 @@ export function storyWalk(
     );
   const byStep = new Map<string, StoryPlace>();
   shown.forEach((chapter, c) =>
-    chapter.entries.forEach((entry, position) =>
+    { chapter.entries.forEach((entry, position) =>
       byStep.set(entry.step.id, { chapter: c, position, entry })
-    )
+    ); }
   );
   let at = 0;
   const live = {
@@ -402,7 +402,7 @@ export function storyWalk(
 
 /** `count` and `one`, made plural past one: "1 hunk", "3 hunks". */
 export const plural = (count: number, one: string) =>
-  `${count} ${count === 1 ? one : `${one}s`}`;
+  `${String(count)} ${count === 1 ? one : `${one}s`}`;
 
 const isText = (value: unknown): value is string => typeof value === "string";
 const isRecord = (value: unknown): value is Record<string, unknown> =>

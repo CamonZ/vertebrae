@@ -1,3 +1,5 @@
+import { phaseOf, phaseActivity, runtimePhase } from "./chatSession";
+export { phaseOf } from "./chatSession";
 import type { ChatSession, ActiveChatTurn, ChatCompactionSummary, ChatMessage, SessionPhase } from "./chatSession";
 import { reduceRuntime } from "./sessionRuntime";
 import { reduceMetadata } from "./sessionMetadata";
@@ -34,37 +36,6 @@ export type PhaseEvent = { domain: "session"; childThread?: string } & (
   | { kind: "text"; text: string; partial: boolean; turnId: string | null; timestamp: string }
 );
 
-// Old snapshots and persisted rows have no runtime state. Read them only at ingress.
-export function phaseOf(s: ChatSession): SessionPhase {
-  if (s.phase) return s.phase;
-  return fromSnapshot(s);
-}
-function fromSnapshot(s: ChatSession): SessionPhase {
-  const kind = s.lifecycle ?? "idle";
-  const base = {
-    backend: s.backendSessionId,
-    turn: s.activeTurn ?? null,
-    compacting: !!s.compactionActive,
-    summary: s.compactionSummary ?? null
-  };
-  if (kind === "error") return { ...base, kind, error: s.lifecycleError ?? "Chat session failed" };
-  if (kind === "closed") return { kind, backend: null, turn: null, compacting: false, summary: null };
-  if (kind === "idle" && s.providerReplay?.kind === "loading_initial")
-    return { ...base, kind: "replaying", generation: s.providerReplay.generation };
-  return { ...base, kind };
-}
-
-export function projectCompatFields(p: SessionPhase) {
-  return {
-    backendSessionId: p.backend,
-    lifecycle: p.kind === "replaying" ? ("idle" as const) : p.kind,
-    lifecycleError: p.kind === "error" ? p.error : null,
-    activeTurn: p.turn,
-    compactionActive: p.compacting,
-    compactionSummary: p.summary
-  };
-}
-
 function change(s: ChatSession, phase: SessionPhase): ChatSession {
   return { ...s, phase };
 }
@@ -76,15 +47,14 @@ function begin(s: ChatSession, p: SessionPhase, e: Extract<PhaseEvent, { kind: "
   if (e.mode === "sending" && p.backend !== e.backend) return s;
   const turn: ActiveChatTurn | null = e.text !== null ? { phase: "starting", localId: e.localId, turnId: null } : null;
   const next = reduceRuntime(s, { domain: "runtime", kind: "backend", id: e.backend });
-  const phase: SessionPhase = {
-    kind: e.mode,
+  const phase = runtimePhase({
     turn,
     backend: e.backend,
     compacting: false,
     summary: null,
     delivery: p.delivery,
     command: e.localId
-  };
+  }, e.mode);
   const started = { ...next, phase, providerChildrenStopped: false, streamingAssistant: null };
   return e.echo && e.text ? appendMessage(started, { kind: "user", text: e.text, timestamp: e.timestamp }) : started;
 }
@@ -93,7 +63,7 @@ function reply(s: ChatSession, p: SessionPhase, e: Extract<PhaseEvent, { kind: "
   if (p.command !== e.localId || p.backend !== e.backend || p.kind === "closing") return s;
   if (e.kind === "sendAccepted") {
     const turn = e.streaming ? p.turn : null;
-    return change(s, { ...p, kind: e.streaming ? "streaming" : "idle", turn, command: undefined });
+    return change(s, runtimePhase({ ...p, turn, command: undefined }, e.streaming ? "streaming" : "idle"));
   }
   const next = e.launch ? appendMessage(s, { kind: "error", message: e.error, timestamp: e.timestamp }) : s;
   return change(
@@ -111,7 +81,8 @@ function reply(s: ChatSession, p: SessionPhase, e: Extract<PhaseEvent, { kind: "
 }
 
 function startedKind(p: SessionPhase) {
-  return p.kind === "closing" || p.kind === "starting" || p.kind === "resuming" ? p.kind : "streaming";
+  const kind = phaseActivity(p);
+  return kind === "closing" || kind === "starting" || kind === "resuming" ? kind : "streaming";
 }
 function started(s: ChatSession, p: SessionPhase, turnId: string) {
   if (!turnId || p.kind === "closed") return s;
@@ -119,7 +90,7 @@ function started(s: ChatSession, p: SessionPhase, turnId: string) {
   if (p.routed?.id === turnId) return s;
   const localId = p.turn?.localId ?? turnId;
   const turn: ActiveChatTurn = { localId, turnId, phase: p.turn?.phase === "stopping" ? "stopping" : "active" };
-  return change(s, { ...p, kind: startedKind(p), turn, routed: { id: turnId, settled: false } });
+  return change(s, runtimePhase({ ...p, turn, routed: { id: turnId, settled: false } }, startedKind(p)));
 }
 function child(s: ChatSession, active: boolean, turnId: string | null) {
   return s.providerChild ? reduceMetadata(s, { domain: "metadata", kind: "child", active, turnId }) : s;
@@ -269,7 +240,8 @@ function content(s: ChatSession, e: Extract<Live, { kind: "content" }>) {
 function receiveText(s: ChatSession, e: Extract<Live, { kind: "text" }>) {
   if (!e.partial) return finishAssistant(s, { kind: "final", text: e.text, timestamp: e.timestamp });
   const next = stream(s, { ...e, itemId: null });
-  return change(next, { ...phaseOf(s), kind: startedKind(phaseOf(s)) });
+  const phase = phaseOf(s);
+  return change(next, runtimePhase(phase, startedKind(phase)));
 }
 
 function compaction(s: ChatSession, p: SessionPhase, e: Extract<PhaseEvent, { kind: "compactionChanged" }>) {

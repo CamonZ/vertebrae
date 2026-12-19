@@ -2,7 +2,7 @@ import type { GithubFailure } from "../../../bindings";
 
 function retryWaitText(seconds: number | null): string {
   if (seconds === null || seconds <= 0) return "later";
-  return seconds < 90 ? `in ${seconds}s` : `in ${Math.ceil(seconds / 60)} min`;
+  return seconds < 90 ? `in ${String(seconds)}s` : `in ${String(Math.ceil(seconds / 60))} min`;
 }
 
 export function GhMissingText() {

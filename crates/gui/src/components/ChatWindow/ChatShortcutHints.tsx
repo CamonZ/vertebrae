@@ -175,7 +175,7 @@ export function ChatShortcutHints({ onClose }: ChatShortcutHintsProps) {
                   <div key={`${section.title}:${shortcut.label}`}>
                     <dt>
                       {shortcut.keys.map((key, index) => (
-                        <kbd key={`${key}:${index}`}>{key}</kbd>
+                        <kbd key={`${key}:${String(index)}`}>{key}</kbd>
                       ))}
                     </dt>
                     <dd>{shortcut.label}</dd>

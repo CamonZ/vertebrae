@@ -1,3 +1,4 @@
+import { optionalPhase } from "../chat/chatSession";
 import { useEffect, useMemo } from "react";
 import type { GateDraft, GateField, LocalChatGateBinding } from "../bindings";
 import {
@@ -48,7 +49,7 @@ export function useGateSteering(
   );
   const messages = useChatStore((state) => state.sessions[sessionId]?.messages);
   const hasBackendSession = useChatStore(
-    (state) => !!state.sessions[sessionId]?.backendSessionId
+    (state) => !!optionalPhase(state.sessions[sessionId])?.backend
   );
   const resetAt = useChatStore(
     (state) => state.sessions[sessionId]?.gateSteering?.resetAt ?? null

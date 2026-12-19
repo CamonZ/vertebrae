@@ -80,7 +80,7 @@ function scrollDocumentLine(
     host?.querySelector<HTMLElement>(".document-file-scroll") ??
     host?.closest<HTMLElement>(".document-body");
   const file = host?.querySelector(DIFFS_TAG_NAME);
-  const selector = `[data-line="${lineNumber}"]`;
+  const selector = `[data-line="${String(lineNumber)}"]`;
   const row =
     file?.shadowRoot?.querySelector(selector) ?? file?.querySelector(selector);
   if (!row || !viewport) return false;
@@ -161,7 +161,7 @@ export default function DocumentEditor({
   );
 
   const cursorScrollFrame = useRef(0);
-  useEffect(() => () => cancelAnimationFrame(cursorScrollFrame.current), []);
+  useEffect(() => () => { cancelAnimationFrame(cursorScrollFrame.current); }, []);
 
   const discussion = useFullFileDiscussion(
     discussionSource,
@@ -211,7 +211,7 @@ export default function DocumentEditor({
         frame = requestAnimationFrame(scroll);
     };
     scroll();
-    return () => cancelAnimationFrame(frame);
+    return () => { cancelAnimationFrame(frame); };
   }, [view, revealPending, revealLine, revealNonce]);
 
   return (

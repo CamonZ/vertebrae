@@ -20,7 +20,7 @@ function naturalSize(card: HTMLElement): CardSize {
 function fitTextarea(textarea: HTMLTextAreaElement) {
   const borders = textarea.offsetHeight - textarea.clientHeight;
   textarea.style.height = "auto";
-  textarea.style.height = `${textarea.scrollHeight + borders}px`;
+  textarea.style.height = `${String(textarea.scrollHeight + borders)}px`;
 }
 
 interface TranscriptCommentCardProps {
@@ -76,7 +76,7 @@ export function TranscriptCommentCard({
       window.getSelection()?.removeAllRanges();
     };
     document.addEventListener("keydown", onKeyDown, true);
-    return () => document.removeEventListener("keydown", onKeyDown, true);
+    return () => { document.removeEventListener("keydown", onKeyDown, true); };
   }, []);
 
   useLayoutEffect(() => {
@@ -96,7 +96,7 @@ export function TranscriptCommentCard({
     const observer = new ResizeObserver(measure);
     observer.observe(card);
     for (const child of card.children) observer.observe(child);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); };
   }, []);
 
   // Until measured (the layout effect re-renders before paint) the card
@@ -147,7 +147,7 @@ export function TranscriptCommentCard({
         className="chat-comment-textarea"
         placeholder="Add your comment…"
         value={draft}
-        onChange={(event) => onDraftChange(event.target.value)}
+        onChange={(event) => { onDraftChange(event.target.value); }}
         onKeyDown={(event) => {
           if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey))
             return;

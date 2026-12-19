@@ -1,3 +1,4 @@
+import { phaseOf } from "../chat/chatSession";
 import {replayBusy} from "../chat/replay";
 import { useUIStore } from "../stores/uiStore";
 import { useEffect, useRef } from "react";
@@ -35,7 +36,7 @@ export function planTurnAttention(
   const signals = chatTurnSignals(session.messages);
   const turn = signals.completedTurn;
   if (!turn || turn.key in decisions) return { kind: "skip" };
-  if (signals.blocked || session.lifecycle === "error") return { kind: "skip" };
+  if (signals.blocked || phaseOf(session).kind === "error") return { kind: "skip" };
   if (session.gate) return { kind: "skip" };
   if (!live) return viewedTurnKey === turn.key ? { kind: "skip" } : { kind: "lookup", turn };
   // A queued message starts the next turn at once: the user already replied.

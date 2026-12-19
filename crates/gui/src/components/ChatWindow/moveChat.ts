@@ -1,3 +1,4 @@
+import { phaseOf } from "../../chat/sessionPhase";
 import { useUIStore } from "../../stores/uiStore";
 import { homeDir } from "@tauri-apps/api/path";
 import { commands } from "../../bindings";
@@ -44,7 +45,7 @@ async function prepareMove(session: ChatSession, closeRuntime: CloseRuntime) {
   const reason = blocked(session);
   if (reason) return reason;
 
-  if (session.backendSessionId && !(await closeRuntime()))
+  if (phaseOf(session).backend && !(await closeRuntime()))
     return "Could not pause the chat to move it. Try again when it is idle.";
 
   releaseStandby(session.id);
@@ -58,7 +59,7 @@ async function prepareMove(session: ChatSession, closeRuntime: CloseRuntime) {
   if (
     !live ||
     live.projectPath !== session.projectPath ||
-    live.backendSessionId ||
+    phaseOf(live).backend ||
     blocked(live)
   )
     return "The chat changed while you were choosing. Move it again.";
@@ -135,8 +136,8 @@ async function destinations(
           generation !== getConnectionGeneration() ||
           !live ||
           live.projectPath !== session.projectPath ||
-          (live.backendSessionId !== session.backendSessionId &&
-            live.backendSessionId)
+          (phaseOf(live).backend !== phaseOf(session).backend &&
+            phaseOf(live).backend)
         )
           throw new Error("The chat changed while you were choosing. Move it again.");
 

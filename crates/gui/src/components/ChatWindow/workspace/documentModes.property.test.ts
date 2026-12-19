@@ -1,7 +1,8 @@
+import { required } from "../../../test/required";
 import { beforeEach, expect, test, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { commands } from "../../../bindings";
+import { commands as commandBindings } from "../../../bindings";
 import {
   currentText,
   documentOf,
@@ -13,6 +14,8 @@ import {
   useDocumentStore,
 } from "./documentStore";
 
+const commands = vi.mocked(commandBindings);
+
 vi.mock("../../../bindings", () => ({
   commands: {
     readWorktreeFile: vi.fn().mockResolvedValue({
@@ -23,7 +26,7 @@ vi.mock("../../../bindings", () => ({
   },
 }));
 
-beforeEach(() => useDocumentStore.setState({ workspaces: {} }));
+beforeEach(() => { useDocumentStore.setState({ workspaces: {} }); });
 
 test("generated mode switches preserve owned draft contents and dirty state", () =>
   hegel.testAsync(async (tc) => {
@@ -45,7 +48,7 @@ test("generated mode switches preserve owned draft contents and dirty state", ()
         setDraft("/fixture", "file", contents);
       }
 
-      const document = documentOf("/fixture", "file")!;
+      const document = required(documentOf("/fixture", "file"));
       expect(currentText(document)).toBe(contents);
       expect(isDirty(document)).toBe(contents !== "disk");
     }
@@ -61,7 +64,7 @@ test("late baseline reads cannot replace a newer commit", async () => {
   >((done) => {
     resolve = done;
   });
-  vi.mocked(commands.readWorktreeBaselineFile)
+  commands.readWorktreeBaselineFile
     .mockReturnValueOnce(old)
     .mockResolvedValueOnce({
       status: "ok",

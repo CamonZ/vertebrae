@@ -25,7 +25,7 @@ export function ChatQueue({
           size="sm"
           aria-expanded={expanded}
           aria-controls={listId}
-          onClick={() => setExpanded(!expanded)}
+          onClick={() => { setExpanded(!expanded); }}
         >
           {messages.length} queued{session.queuePaused ? " · Paused" : ""}
         </Button>
@@ -47,7 +47,7 @@ export function ChatQueue({
           <Button onClick={() => void flushNextQueuedMessage(session.id, true)}>
             Resume queue
           </Button>
-          <Button onClick={() => clear(session.id)}>Discard queue</Button>
+          <Button onClick={() => { clear(session.id); }}>Discard queue</Button>
         </div>
       )}
     </div>

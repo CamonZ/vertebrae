@@ -1,4 +1,5 @@
-import { phaseOf, projectCompatFields, reducePhase, type PhaseEvent, replayPhase } from "./sessionPhase";
+import { phaseActivity, runtimePhase } from "./chatSession";
+import { phaseOf, reducePhase, type PhaseEvent, replayPhase } from "./sessionPhase";
 import { reduceHistory, type HistoryEvent, reduceMetadata, type MetadataEvent } from "./sessionMetadata";
 import { reduceRuntime, type RuntimeEvent } from "./sessionRuntime";
 import { localChatActivityStatus } from "../utils/localChatActivity";
@@ -68,7 +69,9 @@ export type SessionEvent =
 function withTurn(s: ChatSession, turn: ActiveChatTurn | null): ChatSession {
   const p = phaseOf(s);
   if (p.kind === "closed") return s;
-  return { ...s, phase: { ...p, turn, command: turn ? p.command : undefined } };
+  const state = { ...p, turn, command: turn ? p.command : undefined };
+  if (p.kind === "error" || p.kind === "replaying") return { ...s, phase: { ...p, turn, command: state.command } };
+  return { ...s, phase: runtimePhase(state, p.kind === "unbound" ? p.activity : p.kind) };
 }
 function turn(s: ChatSession, e: TurnEvent): ChatSession {
   const active = phaseOf(s).turn;
@@ -163,12 +166,12 @@ function lifecyclePhase(p: SessionPhase, e: Lifecycle): SessionPhase {
   if (e.lifecycle === "error") return { ...base, kind: "error", error: e.lifecycleError, command: undefined };
   // Gate sends may be acknowledged without ever getting a provider turn id.
   if (e.lifecycle === "idle" && p.turn?.phase === "starting") return { ...base, kind: "idle", turn: null, command: undefined };
-  return { ...base, kind: e.lifecycle };
+  return runtimePhase(base, e.lifecycle);
 }
 function changePhase(session: ChatSession, e: Lifecycle): ChatSession {
   const p = phaseOf(session);
   if (
-    p.kind === e.lifecycle &&
+    phaseActivity(p) === e.lifecycle &&
     (p.kind !== "error" || p.error === e.lifecycleError) &&
     !(clearsCompaction(e.lifecycle) && p.compacting)
   )
@@ -182,7 +185,7 @@ function activity(session: ChatSession, event: ActivityEvent): ChatSession {
     case "phase":
       return changePhase(session, event.phase);
     case "stream":
-      return p.kind === "sending" ? changePhase(session, { lifecycle: "streaming", lifecycleError: null }) : session;
+      return phaseActivity(p) === "sending" ? changePhase(session, { lifecycle: "streaming", lifecycleError: null }) : session;
     case "compaction":
       return p.kind === "closed" || p.compacting === event.active
         ? session
@@ -196,10 +199,9 @@ function runtime(s: ChatSession, event: RuntimeEvent): ChatSession {
   if (event.kind !== "backend" || s === next) return next;
   const p = phaseOf(s);
   const base = p.kind === "closed" ? emptyPhase("idle") : p;
-  return {
-    ...next,
-    phase: { ...base, backend: event.id, turn: null, routed: undefined, steering: undefined, command: undefined, delivery: undefined }
-  };
+  const ownership = { backend: event.id, turn: null, routed: undefined, steering: undefined, command: undefined, delivery: undefined };
+  if (base.kind === "error" || base.kind === "replaying") return { ...next, phase: { ...base, ...ownership } };
+  return { ...next, phase: runtimePhase({ ...base, ...ownership }, base.kind === "unbound" ? base.activity : base.kind) };
 }
 
 function transition(session: ChatSession, event: Exclude<SessionEvent, PhaseEvent | ReplayEvent | HistoryEvent>): ChatSession {
@@ -229,16 +231,16 @@ function unavailable(s: ChatSession, permissions: boolean) {
   const next = answer(s, { kind: "user_question", status: "unavailable" });
   return permissions ? answer(next, { kind: "permission_request", status: "unavailable" }) : next;
 }
-function projectChange(previous: ChatSession, next: ChatSession) {
+function withReplayPhase(previous: ChatSession, next: ChatSession) {
   if (previous === next) return previous;
   const phase = replayPhase(next);
-  return { ...next, phase, ...projectCompatFields(phase) };
+  return next.phase === phase ? next : { ...next, phase };
 }
 
 export function normalizeSessionChange(previous: ChatSession, next: ChatSession): ChatSession {
   if (previous === next) return previous;
 
-  next = projectChange(previous, next);
+  next = withReplayPhase(previous, next);
   const activityStatus = localChatActivityStatus(next);
   if (previous.messages === next.messages) return { ...next, activityStatus };
   return {
@@ -250,8 +252,8 @@ export function normalizeSessionChange(previous: ChatSession, next: ChatSession)
 }
 
 export function reduceSession(session: ChatSession, event: SessionEvent): ChatSession {
-  if (event.domain === "history") return projectChange(session, reduceHistory(session, event));
-  if (event.domain === "replay") return projectChange(session, installReplay(session, event));
+  if (event.domain === "history") return withReplayPhase(session, reduceHistory(session, event));
+  if (event.domain === "replay") return withReplayPhase(session, installReplay(session, event));
   return normalizeSessionChange(
     session,
     event.domain === "session" ? reducePhase(session, event, unavailable) : transition(session, event)

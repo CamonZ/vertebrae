@@ -1,3 +1,4 @@
+import { phaseOf } from "./chatSession";
 import { markBackgroundWorkStale } from "./backgroundWork";
 import type { ChatSession, ChatTitleCandidate, TitleCandidateOptions } from "../stores/chatStore";
 
@@ -32,7 +33,7 @@ function discard(session: ChatSession, force = false): ChatSession {
 }
 
 function withBackend(session: ChatSession, backendSessionId: string | null): ChatSession {
-  const next = { ...session, backendSessionId };
+  const next = { ...session };
   if (next.backgroundWork) next.backgroundWork = markBackgroundWorkStale(next.backgroundWork);
   if (backendSessionId && next.harness === "acp") delete next.tokenUsage;
   return next;
@@ -42,11 +43,6 @@ function close(session: ChatSession): ChatSession {
   return {
     ...discard(withBackend(session, null), true),
     status: "open",
-    lifecycle: "closed",
-    lifecycleError: null,
-    compactionActive: false,
-    compactionSummary: null,
-    activeTurn: null,
     streamingAssistant: null,
   };
 }
@@ -62,7 +58,6 @@ function reset(session: ChatSession, updatedAt: string): ChatSession {
   return {
     ...next,
     updatedAt,
-    lifecycle: "idle",
     messages: [],
     association: null,
     hasUserMessage: false,
@@ -107,7 +102,7 @@ export function reduceRuntime(session: ChatSession, event: RuntimeEvent): ChatSe
   if (event.kind === "pause") return pause(session, event.paused);
 
   if (event.kind === "backend")
-    return session.backendSessionId === event.id ? session : withBackend(session, event.id);
+    return phaseOf(session).backend === event.id ? session : withBackend(session, event.id);
   if (event.kind === "resumeId") return resume(session, event.id);
   if (event.kind === "close") return close(session);
   if (event.kind === "reset") return reset(session, event.timestamp);
@@ -159,7 +154,7 @@ function changeHarness(
   harness: ChatSession["harness"],
   providerId: string | null
 ): ChatSession {
-  if (session.backendSessionId || session.providerResumeId) return session;
+  if (phaseOf(session).backend || session.providerResumeId) return session;
   if (session.harness === harness && (session.providerId ?? null) === providerId) return session;
 
   return {

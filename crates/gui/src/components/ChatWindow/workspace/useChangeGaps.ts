@@ -62,17 +62,17 @@ export interface ChangeGapsInput {
 
 export interface ChangeGaps {
   /** The diff to render for `path`: hydrated with full files once loaded. */
-  fileDiffFor(path: string, fileDiff: FileDiffMetadata): FileDiffMetadata;
+  fileDiffFor: (path: string, fileDiff: FileDiffMetadata) => FileDiffMetadata;
   /** Collapsed-gap state for the cursor; undefined where gaps are not rows. */
-  context(path: string): FileContext | undefined;
+  context: (path: string) => FileContext | undefined;
   /** Show these lines of a gap. */
-  reveal(path: string, gap: number, reveal: GapReveal): void;
+  reveal: (path: string, gap: number, reveal: GapReveal) => void;
   /** Pierre `onPostRender`: apply reveals and mark the cursor gap. */
-  onPostRender(node: HTMLElement, instance: unknown): void;
+  onPostRender: (node: HTMLElement, instance: unknown) => void;
   /** Routes Pierre's expand buttons through {@link ChangeGaps.reveal}. */
-  onClickCapture(event: MouseEvent<HTMLElement>): void;
+  onClickCapture: (event: MouseEvent<HTMLElement>) => void;
   /** The keyboard cursor's gap (or null), drawn on its separator. */
-  markCursor(cursor: GapCursor | null): void;
+  markCursor: (cursor: GapCursor | null) => void;
 }
 
 /**
@@ -207,7 +207,7 @@ export function useChangeGaps({
     if (!cursor || cursor.path !== item.id || !patch) return;
     const { primary } = gapEnds(patch, cursor.gap, cursor.arrival);
     for (const element of root.querySelectorAll(
-      `[data-separator][data-expand-index="${cursor.gap}"]`
+      `[data-separator][data-expand-index="${String(cursor.gap)}"]`
     ))
       element.setAttribute(GAP_CURSOR_ATTRIBUTE, primary === "top" ? "up" : "down");
   }, []);
@@ -239,7 +239,7 @@ export function useChangeGaps({
 
   // Automatic reveals arrive after the diffs render (and change with them).
   useEffect(
-    () => updateReveals({ auto: autoReveals }),
+    () => { updateReveals({ auto: autoReveals }); },
     [autoReveals, updateReveals]
   );
 

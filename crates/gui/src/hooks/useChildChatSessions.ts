@@ -1,3 +1,4 @@
+import { optionalPhase, phaseOf } from "../chat/chatSession";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { commands } from "../bindings";
 import { providerReplayErrorMessage } from "../chat/replay";
@@ -352,8 +353,8 @@ export function useChildChatSessions(
 
           if (
             child &&
-            !selected.backendSessionId &&
-            (!owner?.backendSessionId ||
+            !phaseOf(selected).backend &&
+            (!optionalPhase(owner)?.backend ||
               selected.providerReplay?.kind!=="loaded" ||
               needsAssignment)
           )

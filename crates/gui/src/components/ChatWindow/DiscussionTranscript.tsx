@@ -1,3 +1,4 @@
+import { phaseOf } from "../../chat/sessionPhase";
 import { useRef, type ReactNode, type RefObject } from "react";
 import type { ChatMessage, ChatSession } from "../../stores/chatStore";
 import {
@@ -102,7 +103,7 @@ export function DiscussionTranscript({
               sessionId={session.id}
               messages={messages}
               assistantLabel="Assistant"
-              isActive={!!session.backendSessionId}
+              isActive={!!phaseOf(session).backend}
               streamingAssistant={session.streamingAssistant ?? null}
             />
           </ConversationVtbEntityScopeProvider>

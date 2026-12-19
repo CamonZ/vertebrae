@@ -49,9 +49,9 @@ function backgroundSummary(work: BackgroundWorkState | null | undefined) {
 
   return [
     active > 0
-      ? `${active} background ${active === 1 ? "task" : "tasks"} running`
+      ? `${String(active)} background ${active === 1 ? "task" : "tasks"} running`
       : null,
-    unconfirmed > 0 ? `${unconfirmed} unconfirmed` : null,
+    unconfirmed > 0 ? `${String(unconfirmed)} unconfirmed` : null,
   ]
     .filter(Boolean)
     .join(" · ");
@@ -88,7 +88,7 @@ function rowActions(
 ) {
   const command = commandText(record);
   return {
-    output: hasOutput(record) ? () => toggle(record.workId) : null,
+    output: hasOutput(record) ? () => { toggle(record.workId); } : null,
     copy: command
       ? () =>
           void navigator.clipboard
@@ -156,13 +156,13 @@ function backgroundItems(
           keyed(
             "next",
             move,
-            () => stepRow(section, ROW_SELECTOR, row, 1),
+            () => { stepRow(section, ROW_SELECTOR, row, 1); },
             "Next task"
           ),
           keyed(
             "previous",
             move,
-            () => stepRow(section, ROW_SELECTOR, row, -1),
+            () => { stepRow(section, ROW_SELECTOR, row, -1); },
             "Previous task"
           ),
         ]
@@ -198,11 +198,11 @@ export function BackgroundActivityPanel({
     () => new Set()
   );
   const toggleOutput = (workId: string) =>
-    setExpanded((current) => {
+    { setExpanded((current) => {
       const next = new Set(current);
       if (!next.delete(workId)) next.add(workId);
       return next;
-    });
+    }); };
 
   const sectionRef = useRef<HTMLElement>(null);
   usePaletteScope(sectionRef, (target) =>
@@ -220,8 +220,8 @@ export function BackgroundActivityPanel({
     if (!ticking) return;
 
     setNowMs(now());
-    const timer = window.setInterval(() => setNowMs(now()), 1000);
-    return () => window.clearInterval(timer);
+    const timer = window.setInterval(() => { setNowMs(now()); }, 1000);
+    return () => { window.clearInterval(timer); };
   }, [ticking, now]);
 
   return (
@@ -232,8 +232,8 @@ export function BackgroundActivityPanel({
       aria-label="Background tasks"
       tabIndex={-1}
       {...{ [CHAT_AREA_ATTRIBUTE]: "background" }}
-      onKeyDown={(event) => onListKeyDown(event, rows, toggleOutput)}
-      onFocus={(event) => enterFirstRow(event, ROW_SELECTOR)}
+      onKeyDown={(event) => { onListKeyDown(event, rows, toggleOutput); }}
+      onFocus={(event) => { enterFirstRow(event, ROW_SELECTOR); }}
       className="flex min-h-0 flex-1 flex-col text-secondary text-[var(--color-fg-soft)]"
     >
       {/* The tab already names this section; the header is status only. */}
@@ -276,7 +276,7 @@ export function BackgroundActivityPanel({
               row={row}
               elapsed={elapsedLabel(row, nowMs)}
               expanded={expanded.has(row.workId)}
-              onToggle={() => toggleOutput(row.workId)}
+              onToggle={() => { toggleOutput(row.workId); }}
             />
           ))}
         </ul>

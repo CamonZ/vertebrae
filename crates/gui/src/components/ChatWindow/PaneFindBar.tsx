@@ -79,7 +79,7 @@ export function PaneFindBar({
     let frame = 0;
     const observer = new MutationObserver(() => {
       cancelAnimationFrame(frame);
-      frame = requestAnimationFrame(() => show(indexRef.current, false));
+      frame = requestAnimationFrame(() => { show(indexRef.current, false); });
     });
     observer.observe(container, { childList: true, subtree: true });
     return () => {
@@ -107,7 +107,7 @@ export function PaneFindBar({
         placeholder="Find in conversation"
         aria-label="Find in conversation"
         data-testid="pane-find-input"
-        onChange={(event) => onQueryChange(event.target.value)}
+        onChange={(event) => { onQueryChange(event.target.value); }}
         onKeyDown={(event) => {
           if (event.key === "Escape") {
             event.preventDefault();
@@ -124,7 +124,7 @@ export function PaneFindBar({
         data-testid="pane-find-count"
         aria-live="polite"
       >
-        {activeQuery ? (count ? `${index + 1}/${count}` : "0/0") : ""}
+        {activeQuery ? (count ? `${String(index + 1)}/${String(count)}` : "0/0") : ""}
       </span>
       <button
         type="button"
@@ -132,7 +132,7 @@ export function PaneFindBar({
         aria-label="Previous match"
         title="Previous match (⇧↩)"
         disabled={!count}
-        onClick={() => show(indexRef.current - 1, true)}
+        onClick={() => { show(indexRef.current - 1, true); }}
       >
         ↑
       </button>
@@ -142,7 +142,7 @@ export function PaneFindBar({
         aria-label="Next match"
         title="Next match (↩)"
         disabled={!count}
-        onClick={() => show(indexRef.current + 1, true)}
+        onClick={() => { show(indexRef.current + 1, true); }}
       >
         ↓
       </button>

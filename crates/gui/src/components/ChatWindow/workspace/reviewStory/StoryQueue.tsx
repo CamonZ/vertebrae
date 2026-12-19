@@ -82,7 +82,7 @@ export function StoryQueue({
     chapter,
     number: chapter.number,
     name: chapter.number
-      ? `${chapter.number} · ${chapter.title}`
+      ? `${String(chapter.number)} · ${chapter.title}`
       : chapter.title,
   }));
   const open = named[here];
@@ -125,15 +125,15 @@ export function StoryQueue({
                 (entry) => !walk.reviewed.has(entry.step.id)
               ) ?? chapter.entries[0];
             return (
-              <li key={`${c}:${chapter.title}`} data-kind={chapter.kind}>
+              <li key={`${String(c)}:${chapter.title}`} data-kind={chapter.kind}>
                 <button
                   type="button"
                   className="story-queue-chapter"
                   tabIndex={here === -1 && c === 0 ? 0 : -1}
                   aria-current={c === here ? "true" : undefined}
-                  aria-label={`${name}, ${done} of ${chapter.entries.length} reviewed`}
+                  aria-label={`${name}, ${String(done)} of ${String(chapter.entries.length)} reviewed`}
                   title={plain(chapter.summary) || chapter.title}
-                  onClick={() => next && walk.goToStep(next.step)}
+                  onClick={() => { if (next) walk.goToStep(next.step); }}
                 >
                   <span className="story-queue-number">{number ?? "·"}</span>
                   <span className="story-queue-name">{chapter.title}</span>
@@ -149,7 +149,7 @@ export function StoryQueue({
       {open && (
         <ol ref={hunks} aria-label={open.name} className="story-queue-files">
           {fileRuns(open.chapter.entries).map((run, r) => (
-            <li key={`${r}:${run.path}`}>
+            <li key={`${String(r)}:${run.path}`}>
               <p className="story-queue-file" title={run.path}>
                 {names.get(run.path)}
               </p>
@@ -167,7 +167,7 @@ export function StoryQueue({
                         step.id === walk.step?.id ? "step" : undefined
                       }
                       title={why ? `${step.path}\n${plain(why)}` : step.path}
-                      onClick={() => walk.goToStep(step)}
+                      onClick={() => { walk.goToStep(step); }}
                     >
                       <span className="hunk-walk-queue-mark">
                         {walk.reviewed.has(step.id) && (

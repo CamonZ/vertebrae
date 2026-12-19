@@ -60,8 +60,10 @@ export function stepLines(
   const lines = step.rows
     .map((row) => lineOn(row, side))
     .filter((line): line is number => line !== null);
-  return lines.length
-    ? { start: lines[0], end: lines[lines.length - 1] }
+  const first = lines.at(0);
+  const last = lines.at(-1);
+  return first !== undefined && last !== undefined
+    ? { start: first, end: last }
     : null;
 }
 
@@ -98,8 +100,8 @@ export function stepRange(step: WalkStep): string | null {
   const lines = stepLines(step, "new") ?? stepLines(step, "old");
   if (!lines) return null;
   return lines.start === lines.end
-    ? `L${lines.start}`
-    : `L${lines.start}–${lines.end}`;
+    ? `L${String(lines.start)}`
+    : `L${String(lines.start)}–${String(lines.end)}`;
 }
 
 /**
@@ -135,9 +137,8 @@ export function walkSteps(
       : null;
     if (created && pieces && pieces.length > 0) {
       return pieces.map(({ start }, index) => {
-        const end = pieces[index + 1]
-          ? pieces[index + 1].start - 1
-          : created.newCount;
+        const nextPiece = pieces.at(index + 1);
+        const end = nextPiece ? nextPiece.start - 1 : created.newCount;
         const rows = created.rows.filter(
           (row) =>
             row.newLine !== null && start <= row.newLine && row.newLine <= end
@@ -186,8 +187,9 @@ function step(
   oldStart: number
 ): StepFacts {
   const changed = rows.filter((row) => row.kind !== "context");
-  const first = changed[0] ?? rows[0];
-  const side: DiffSide = first.kind === "del" ? "old" : "new";
+  const first = changed.at(0) ?? rows.at(0);
+  const side: DiffSide = first?.kind === "del" ? "old" : "new";
+  const line = first ? lineOn(first, side) : null;
   const patchText = chunkPatch(patch, {
     rows: [...rows],
     first: 0,
@@ -197,11 +199,14 @@ function step(
   });
   return {
     // Persisted classifier walk ID: path#newStart:oldStart (one-based even on an empty side).
-    id: `${change.path}#${newStart}:${oldStart}`,
+    id: `${change.path}#${String(newStart)}:${String(oldStart)}`,
     path: change.path,
     change: { ...change, patch: patchText },
     rows,
-    anchor: { path: change.path, side, line: lineOn(first, side) ?? undefined },
+    anchor:
+      line === null
+        ? { path: change.path, side }
+        : { path: change.path, side, line },
     added: changed.filter((row) => row.kind === "add").length,
     deleted: changed.filter((row) => row.kind === "del").length,
     fingerprint: fnv1a64(
@@ -226,8 +231,10 @@ export function stepAt(steps: readonly WalkStep[], place: WalkPlace): number {
   let index = first;
   // A step's lines on a side are consecutive: one ending at or below the
   // line holds it, or is the next step below it.
-  for (; index < steps.length && steps[index].path === place.path; index++) {
-    const lines = stepLines(steps[index], side);
+  for (; index < steps.length; index++) {
+    const current = steps.at(index);
+    if (!current || current.path !== place.path) break;
+    const lines = stepLines(current, side);
     if (lines && line <= lines.end) return index;
   }
   return index - 1;

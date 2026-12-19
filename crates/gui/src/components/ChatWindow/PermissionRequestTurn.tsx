@@ -121,7 +121,7 @@ export function PermissionRequestTurn({
       {message.input && (
         <textarea
           value={updatedInput}
-          onChange={(event) => setUpdatedInput(event.target.value)}
+          onChange={(event) => { setUpdatedInput(event.target.value); }}
           disabled={disabled}
           aria-label="Tool input"
           className="needs-you-input"

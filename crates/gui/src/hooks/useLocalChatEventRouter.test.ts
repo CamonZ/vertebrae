@@ -1,3 +1,4 @@
+import { optionalPhase } from "../chat/chatSession";
 import { commands } from "../bindings";
 import { lookupChat } from "../stores/chatStore";
 import { beforeEach, expect, it, vi, afterEach } from "vitest";
@@ -40,7 +41,7 @@ it("routes only the active root turn and rejects late streaming deltas", () => {
   expect(lookupChat(id)?.streamingAssistant).toMatchObject({ text: "answer" });
   expect(route.routeLocalChatSessionEndEvent(end)).toBe(true);
   expect(route.routeLocalChatTextEvent(text)).toBe(false);
-  expect(lookupChat(id)).toMatchObject({ lifecycle: "idle", activeTurn: null, streamingAssistant: null });
+  expect(lookupChat(id)).toMatchObject({ phase: { kind: "idle", turn: null }, streamingAssistant: null });
 });
 it("routes scoped tools and approvals to a child without settling the parent", () => {
   const child = { ...root, is_root: false, thread_id: "child" };
@@ -60,7 +61,7 @@ it("routes scoped tools and approvals to a child without settling the parent", (
   expect(route.routeLocalChatToolResultEvent({ ...tool, is_error: false, result: "done" })).toBe(true);
   expect(route.routeLocalChatSessionEndEvent({ ...end, ...child })).toBe(true);
   expect(lookupChat(id)?.messages).toEqual([]);
-  expect(lookupChat(id)?.activeTurn?.turnId).toBe("turn");
+  expect(optionalPhase(lookupChat(id))?.turn?.turnId).toBe("turn");
   const nested = Object.values(store().sessions).find((s) => s.providerChild);
   expect(nested?.messages.map((m) => m.kind)).toEqual(expect.arrayContaining(["tool_call", "permission_request", "tool_result"]));
 });
@@ -68,18 +69,14 @@ it("routes session metadata and compaction independently of transcript content",
   expect(route.routeLocalChatSessionInitEvent({ ...root, model: "gpt-test", tools: [], provider_resume_id: "thread" })).toBe(true);
   expect(route.routeLocalChatSessionUsageEvent({ ...end, model: "gpt-test", thread_total_tokens: 120 })).toBe(true);
   expect(route.routeLocalChatCompactionEvent({ ...root, state: "completed", trigger: "manual", pre_tokens: 40 })).toBe(true);
-  expect(lookupChat(id)).toMatchObject({
-    providerResumeId: "thread",
-    threadTotalTokens: 120,
-    compactionSummary: { trigger: "manual", preTokens: 40 }
-  });
+  expect(lookupChat(id)).toMatchObject({ phase: { summary: { trigger: "manual", preTokens: 40 } }, providerResumeId: "thread", threadTotalTokens: 120 });
 });
 it("only detaches a failed backend on a matching error", () => {
   const error = { ...root, error: "failed" };
   expect(route.routeLocalChatSessionErrorEvent({ ...error, backend_session_id: "unknown" })).toBe(false);
   expect(route.routeLocalChatSessionErrorEvent({ ...error, turn_id: "old" })).toBe(false);
   expect(route.routeLocalChatSessionErrorEvent(error)).toBe(true);
-  expect(lookupChat(id)).toMatchObject({ lifecycle: "error", backendSessionId: null });
+  expect(lookupChat(id)).toMatchObject({ phase: { kind: "error", backend: null } });
 });
 it("shares registrations and releases a listener resolving after both owners unmount", async () => {
   const stop = vi.fn();
@@ -211,7 +208,7 @@ it("reserves the queue while steering changes into a follow-up turn", async () =
     return Promise.resolve({ status: "ok", data: "next" });
   });
   await route.steerLocalChatTurn(id, "backend", "turn", "redirect");
-  expect(lookupChat(id)?.activeTurn?.turnId).toBe("next");
+  expect(optionalPhase(lookupChat(id))?.turn?.turnId).toBe("next");
   expect(send).not.toHaveBeenCalled();
   route.routeLocalChatSessionEndEvent({ ...end, turn_id: "next" });
   expect(send).toHaveBeenCalledTimes(1);
@@ -235,7 +232,7 @@ it("does not let a stale steering acknowledgement bind to a reused backend", asy
     return Promise.resolve({ status: "ok", data: "late" });
   });
   await route.steerLocalChatTurn(id, "backend", "turn", "redirect");
-  expect(lookupChat(id)?.activeTurn).toBeNull();
+  expect(optionalPhase(lookupChat(id))?.turn).toBeNull();
   expect(route.routeLocalChatTextEvent({ ...text, turn_id: "late" })).toBe(false);
 });
 
@@ -246,7 +243,7 @@ it("retains a newer turn when steering settles after its start event", async () 
     return Promise.resolve({ status: "ok", data: "follow-up" });
   });
   await route.steerLocalChatTurn(id, "backend", "turn", "redirect");
-  expect(lookupChat(id)?.activeTurn?.turnId).toBe("newer");
+  expect(optionalPhase(lookupChat(id))?.turn?.turnId).toBe("newer");
   expect(route.routeLocalChatSessionEndEvent({ ...end, turn_id: "follow-up" })).toBe(false);
   expect(route.routeLocalChatTextEvent({ ...text, turn_id: "newer" })).toBe(true);
 });

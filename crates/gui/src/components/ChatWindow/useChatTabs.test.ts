@@ -7,66 +7,24 @@ import type { ChatPane } from "../../chat/chatWorkspace";
 import { getSelectedProjectScope } from "../../stores/projectSelection";
 import { chatsNeedingYou, useChatTabs } from "./useChatTabs";
 
-const session = (id: string, overrides: Partial<ChatSession> = {}) =>
-  ({
-    id,
-    label: id,
-    title: `Chat ${id}`,
-    messages: [],
-    status: "open",
-    harness: "claude",
-    backendSessionId: null,
-    providerResumeId: null,
-    ...overrides,
-  }) as ChatSession;
-
-const run = (id: string, status: TaskRun["status"]) =>
-  ({ id, task_id: "task-1", status }) as TaskRun;
-
-afterEach(() => {
-  queryClient.clear();
-  useChatStore.setState({ sessions: {} });
+const session = (id: string): ChatSession => ({
+  id, label: id, title: `Chat ${id}`, messages: [], status: "open", harness: "claude", backendSessionId: null, providerResumeId: null,
 });
 
-function renderTabs(order: ChatPane[]) {
-  return renderHook(() => {
-    const tabs = useChatTabs(order, undefined);
-    return { tabs, needingYou: chatsNeedingYou(tabs) };
-  });
-}
+afterEach(() => { queryClient.clear(); useChatStore.setState({ sessions: {} }); });
 
 describe("useChatTabs", () => {
-  it("counts a failed run as needing the user", () => {
+  it("counts failed runs as needing user and preserves tab identity on no-op streaming updates", () => {
     useChatStore.setState({ sessions: { a: session("a") } });
-    queryClient.setQueryData(
-      queryKeys.taskRuns.byTask(getSelectedProjectScope(), "task-1"),
-      [run("run-1", "failed")]
-    );
-    const order: ChatPane[] = [
-      { id: "e-a", sessionId: "a" },
-      { id: "e-run", kind: "run", taskId: "task-1", runId: "run-1" },
-    ];
-
-    const { result } = renderTabs(order);
-
-    expect(result.current.tabs.map((tab) => tab.id)).toEqual(["e-a", "e-run"]);
-    expect(result.current.tabs[1]).toMatchObject({
-      isRun: true,
-      attention: { state: "error" },
-    });
+    queryClient.setQueryData(queryKeys.taskRuns.byTask(getSelectedProjectScope(), "task-1"), [{ id: "run-1", task_id: "task-1", status: "failed" } as TaskRun]);
+    const order: ChatPane[] = [{ id: "e-a", sessionId: "a" }, { id: "e-run", kind: "run", taskId: "task-1", runId: "run-1" }];
+    const { result } = renderHook(() => { const tabs = useChatTabs(order, undefined); return { tabs, needingYou: chatsNeedingYou(tabs) }; });
+    expect(result.current.tabs.map((t) => t.id)).toEqual(["e-a", "e-run"]);
+    expect(result.current.tabs[1]).toMatchObject({ isRun: true, attention: { state: "error" } });
     expect(result.current.needingYou).toEqual(["e-run"]);
-  });
 
-  it("keeps the tabs while streaming leaves every state unchanged", () => {
-    useChatStore.setState({ sessions: { a: session("a") } });
-    const order: ChatPane[] = [{ id: "e-a", sessionId: "a" }];
-    const { result } = renderTabs(order);
     const before = result.current.tabs;
-
-    useChatStore.setState((state) => ({
-      sessions: { a: { ...state.sessions.a, messages: [] } },
-    }));
-
+    useChatStore.setState((s) => ({ sessions: { a: { ...s.sessions.a, messages: [] } } }));
     expect(result.current.tabs).toBe(before);
   });
 });

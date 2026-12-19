@@ -1,3 +1,4 @@
+import { required } from "../../../../test/required";
 import { render, screen, within } from "@testing-library/react";
 import { expect, it } from "vitest";
 import { GithubThreadCard } from "./GithubThreadCard";
@@ -7,7 +8,7 @@ import { buildReviewModel } from "./model";
 it("marks the published lines a local edit changed and names them", () => {
   const published = [540, 541, 542, 543, 544].map((number) => ({
     number,
-    text: number === 542 ? "old call();" : `line ${number}`,
+    text: number === 542 ? "old call();" : `line ${String(number)}`,
     focus: number >= 541 && number <= 543,
   }));
   const model = buildReviewModel(
@@ -25,7 +26,7 @@ it("marks the published lines a local edit changed and names them", () => {
     ],
     false
   );
-  render(<GithubThreadCard placed={model.byThread.get("t1")!} />);
+  render(<GithubThreadCard placed={required(model.byThread.get("t1"))} />);
 
   expect(
     screen.getByText(

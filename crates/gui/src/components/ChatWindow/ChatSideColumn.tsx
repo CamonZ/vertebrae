@@ -97,7 +97,7 @@ export function ChatSideColumn({
                 aria-keyshortcuts={ariaKeyShortcut(
                   SIDE_COLUMN_SHORTCUTS[value]
                 )}
-                onClick={() => onSection(value, true)}
+                onClick={() => { onSection(value, true); }}
               >
                 {SIDE_SECTION_LABEL[value]}
                 {!!count && (

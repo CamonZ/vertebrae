@@ -87,7 +87,7 @@ export function useChatSideColumn({
   /** Close the column; open documents with unsaved edits ask first. */
   const requestClose = useCallback(() => {
     const dirty = changesShown && worktreePath ? dirtyPaths(worktreePath) : [];
-    if (dirty.length) return onDirty(dirty);
+    if (dirty.length) { onDirty(dirty); return; }
     onClose();
     close(sessionId);
   }, [changesShown, worktreePath, onDirty, onClose, close, sessionId]);
@@ -120,7 +120,7 @@ export function useChatSideColumn({
   /** A header toggle: show its section, or close the column showing it. */
   const toggle = useCallback(
     (section: SideSection) =>
-      shownSection === section ? requestClose() : select(section, true),
+      { if (shownSection === section) requestClose(); else select(section, true); },
     [shownSection, requestClose, select]
   );
 
@@ -249,7 +249,7 @@ export function useChatSideColumn({
   useEffect(() => {
     if (!register || !active) return;
     register({ toggle: toggleColumn, toggleSection, leaveExpanded });
-    return () => register(null);
+    return () => { register(null); };
   }, [register, active, toggleColumn, toggleSection, leaveExpanded]);
 
   return {

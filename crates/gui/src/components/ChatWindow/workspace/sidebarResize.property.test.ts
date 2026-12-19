@@ -4,7 +4,7 @@ import * as gs from "@hegeldev/hegel/generators";
 import { clampSidebar, sidebarBounds } from "./useSidebarResize";
 
 test("generated widths and drag deltas stay bounded; temporary shrink and collapse preserve the preferred width", () =>
-  hegel.test((tc) => {
+  { hegel.test((tc) => {
     const container = tc.draw(gs.integers({ minValue: 0, maxValue: 3000 }));
     const width = tc.draw(gs.integers({ minValue: -1000, maxValue: 4000 }));
     const delta = tc.draw(gs.integers({ minValue: -3000, maxValue: 3000 }));
@@ -19,4 +19,4 @@ test("generated widths and drag deltas stay bounded; temporary shrink and collap
     expect(shrunk).toBeLessThanOrEqual(preferred);
     // Neither a collapsed view nor a smaller viewport writes to the preference.
     expect(clampSidebar(preferred, container)).toBe(preferred);
-  }));
+  }); });

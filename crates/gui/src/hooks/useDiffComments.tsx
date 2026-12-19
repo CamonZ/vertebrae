@@ -87,19 +87,19 @@ export interface DiffCommentsApi {
   /** Review is available here (a ChatWindow provides pending comments). */
   enabled: boolean;
   /** Pierre annotations for one file, stable until its comments change. */
-  annotationsFor(path: string): ReviewDiffAnnotation[];
+  annotationsFor: (path: string) => ReviewDiffAnnotation[];
   /** Explicit Comment action: open the composer for the selected lines. */
-  openComposer(path: string, range: SelectedLineRange): void;
+  openComposer: (path: string, range: SelectedLineRange) => void;
   /**
    * The user's line selection (click, drag or shift-click on line numbers) in
    * one file, for Pierre's controlled `selectedLines`; null when none. The
    * selection stays highlighted until the comment is submitted.
    */
-  selectedLinesFor(path: string): SelectedLineRange | null;
+  selectedLinesFor: (path: string) => SelectedLineRange | null;
   /** Pierre's selection-end notification for one file. */
-  onSelectionChange(path: string, range: SelectedLineRange | null): void;
+  onSelectionChange: (path: string, range: SelectedLineRange | null) => void;
   /** Retire a file's transient selection/composer when its body is hidden. */
-  clearInteraction(path: string): void;
+  clearInteraction: (path: string) => void;
   /**
    * Props for the element that owns the keyboard line cursor. Spread them on
    * the diff group; its `ref` is where Esc from the composer returns focus.
@@ -107,12 +107,12 @@ export interface DiffCommentsApi {
   keyboardProps: HTMLAttributes<HTMLDivElement> & {
     ref: RefObject<HTMLDivElement | null>;
   };
-  renderAnnotation(annotation: { metadata: ReviewAnnotation }): ReactNode;
+  renderAnnotation: (annotation: { metadata: ReviewAnnotation }) => ReactNode;
   /**
    * The lines each comment and inline discussion in one file is about, to
    * highlight beside their cards; stable until those change.
    */
-  commentedRangesFor(path: string): readonly CommentedRange[];
+  commentedRangesFor: (path: string) => readonly CommentedRange[];
   /** The keyboard cursor when it rests on a collapsed gap; null otherwise. */
   gapCursor: GapCursor | null;
 }

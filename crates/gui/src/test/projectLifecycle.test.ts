@@ -1,3 +1,4 @@
+import { sessionLifecycle } from "../chat/chatSession";
 import { required } from "../test/required";
 import { useUIStore } from "../stores/uiStore";
 import { taskDetailQueryOptions } from "../hooks/useTask";
@@ -155,7 +156,7 @@ describe("resetProjectScopedStores", () => {
       const current = await queryClient.fetchQuery(taskDetailQueryOptions(first, task.id));
       expect(read).toHaveBeenCalledWith(task.id, first);
       expect(current.title).toBe("while away");
-      expect(required(useChatStore.getState().sessions[id]).lifecycle).toBe("streaming");
+      expect(sessionLifecycle(required(useChatStore.getState().sessions[id]))).toBe("streaming");
     } finally {
       read.mockRestore();
     }

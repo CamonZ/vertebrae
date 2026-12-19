@@ -1,3 +1,4 @@
+import { required } from "../../../../test/required";
 import { act, renderHook } from "@testing-library/react";
 import { describe, expect, it } from "vitest";
 import * as hegel from "@hegeldev/hegel";
@@ -12,7 +13,7 @@ const model = buildReviewModel(
   [at("t1", anchored(13))],
   false
 );
-const placed = model.byThread.get("t1")!;
+const placed = required(model.byThread.get("t1"));
 
 function controller(railCovers: boolean) {
   const pane = { current: document.createElement("div") };
@@ -29,18 +30,18 @@ function controller(railCovers: boolean) {
 describe("choosing a rail entry shown in the diff", () => {
   it("returns focus to the rail entry when the rail stays beside the diff", () => {
     const { result } = controller(false);
-    act(() => result.current.rail.select(placed));
-    expect(result.current.diff!.openThreads.has("t1")).toBe(true);
-    act(() => result.current.diff!.closeThread("t1"));
-    expect(result.current.diff!.focusMarker).toBeNull();
+    act(() => { result.current.rail.select(placed); });
+    expect(required(result.current.diff).openThreads.has("t1")).toBe(true);
+    act(() => { required(result.current.diff).closeThread("t1"); });
+    expect(required(result.current.diff).focusMarker).toBeNull();
   });
 
   it("returns focus to the thread's marker when the rail covered the diff", () => {
     // The covering rail closed when it showed the thread.
     const { result } = controller(true);
-    act(() => result.current.rail.select(placed));
-    act(() => result.current.diff!.closeThread("t1"));
-    expect(result.current.diff!.focusMarker).toBe(
+    act(() => { result.current.rail.select(placed); });
+    act(() => { required(result.current.diff).closeThread("t1"); });
+    expect(required(result.current.diff).focusMarker).toBe(
       markerKey("src/lib.rs", "additions", 13)
     );
   });
@@ -54,7 +55,7 @@ describe("revealing a thread for its private discussion", () => {
    * rail entry's select toggles; a reveal never hides).
    */
   it("shows the thread in the diff or the rail, and never hides it", () =>
-    hegel.test(
+    { hegel.test(
       (tc) => {
         const placement = tc.draw(
           gs.sampledFrom([anchored(13), outdated(9), outdated(null)])
@@ -66,7 +67,7 @@ describe("revealing a thread for its private discussion", () => {
           [at("t1", placement), at("t2", placement)],
           false
         );
-        const target = shownModel.byThread.get("t1")!;
+        const target = required(shownModel.byThread.get("t1"));
         const inDiff = tc.draw(
           gs.arrays(gs.booleans(), { minSize: 1, maxSize: 4 })
         );
@@ -85,15 +86,15 @@ describe("revealing a thread for its private discussion", () => {
           shown[where] = true;
         }
         const { diff, rail } = result.current;
-        expect(diff!.openThreads.has("t1")).toBe(shown.diff);
+        expect(required(diff).openThreads.has("t1")).toBe(shown.diff);
         expect(rail.inline.has("t1")).toBe(shown.rail);
         // An outdated thread opens with its file's other outdated threads.
-        expect(diff!.openThreads.has("t2")).toBe(
+        expect(required(diff).openThreads.has("t2")).toBe(
           shown.diff && target.kind === "outdated"
         );
-        if (shown.diff) expect(diff!.focusThreadId).toBe("t1");
+        if (shown.diff) expect(required(diff).focusThreadId).toBe("t1");
         unmount();
       },
       { testCases: 100 }
-    ));
+    ); });
 });

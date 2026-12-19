@@ -1,3 +1,4 @@
+import { phaseOf } from "../chat/chatSession";
 import {listPersistedLocalChatSessions} from "../query/localChatPersistence";
 import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { beforeEach, describe, expect, it, vi } from "vitest";
@@ -13,8 +14,6 @@ import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
 import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { refreshGateChat, resolveGateInChat } from "./useGateChat";
 import {
-  currentActiveTurnLocalId,
-  currentBackendSessionId,
   doStartSession,
 } from "./useLocalChat";
 
@@ -148,7 +147,7 @@ describe("resolveGateInChat", () => {
     expect(session.messages.some((message) => message.kind === "user")).toBe(
       false
     );
-    expect(session.lifecycle).toBe("streaming");
+    expect(phaseOf(session).kind).toBe("streaming");
     expect(useChatStore.getState().activeSessionId).toBe(sessionId);
   });
 
@@ -197,7 +196,7 @@ describe("resolveGateInChat", () => {
     );
 
     const session = useChatStore.getState().sessions[failed!];
-    expect(session.lifecycle).toBe("error");
+    expect(phaseOf(session).kind).toBe("error");
     expect(
       session.messages.some(
         (message) => message.kind === "gate_evaluation" && message.attempt === 3
@@ -220,7 +219,7 @@ describe("resolveGateInChat", () => {
     expect(mockedCommands.createLocalChatSession).toHaveBeenCalledTimes(1);
     await vi.waitFor(() =>
       expect(mockedCommands.refreshLocalChatSessionGate).toHaveBeenCalledWith(
-        session.backendSessionId,
+        phaseOf(session).backend,
         expect.objectContaining({
           execution_id: "exec-2",
           role: null,
@@ -343,7 +342,7 @@ describe("refreshGateChat", () => {
     const session = useChatStore.getState().sessions[sessionId];
     expect(mockedCommands.refreshLocalChatSessionGate).toHaveBeenCalledTimes(1);
     expect(session.gate?.execution_id).toBe("exec-2");
-    expect(session.lifecycle).toBe("streaming");
+    expect(phaseOf(session).kind).toBe("streaming");
     expect(session.messages.some((message) => message.kind === "user")).toBe(
       false
     );
@@ -380,13 +379,13 @@ describe("refreshGateChat", () => {
     await refreshGateChat(sessionId, revised);
 
     const session = useChatStore.getState().sessions[sessionId];
-    expect(session.lifecycle).toBe("idle");
-    expect(session.activeTurn ?? null).toBeNull();
+    expect(phaseOf(session).kind).toBe("idle");
+    expect(phaseOf(session).turn ?? null).toBeNull();
   });
 
   it("waits for a busy chat to finish its turn, and merges repeats", async () => {
     const sessionId = await resolveGateInChat(context());
-    expect(useChatStore.getState().sessions[sessionId!].lifecycle).toBe(
+    expect(phaseOf(useChatStore.getState().sessions[sessionId!]).kind).toBe(
       "streaming"
     );
 
@@ -461,21 +460,7 @@ describe("starting a gate chat", () => {
     });
     mockedCommands.createLocalChatSession.mockClear();
     const session = useChatStore.getState().sessions[sessionId];
-    await doStartSession(
-      session,
-      sessionId,
-      {
-        setBackendSessionId: store.setBackendSessionId,
-        addMessage: store.addMessage,
-        setSessionTitleCandidate: store.setSessionTitleCandidate,
-        setSessionLifecycle: store.setSessionLifecycle,
-        beginActiveTurn: store.beginActiveTurn,
-        settleActiveTurn: store.settleActiveTurn,
-        getActiveTurnLocalId: currentActiveTurnLocalId,
-        getBackendSessionId: currentBackendSessionId,
-      },
-      "Why was it rejected?"
-    );
+    await doStartSession(session, sessionId, "Why was it rejected?");
     return mockedCommands.createLocalChatSession.mock.calls[0]?.[0];
   }
 

@@ -1,3 +1,4 @@
+import { optionalPhase } from "../chat/chatSession";
 /**
  * Dev-only focus tracer. Records focus moves, programmatic focus()/blur()
  * calls (with stacks), silent activeElement changes (removal, disabling) and
@@ -74,7 +75,7 @@ function describeStoreChange(
       ? Object.keys(next.sessions)
           .filter((id) => next.sessions[id] !== previous.sessions[id])
           .slice(0, 4)
-          .map((id) => `${id.slice(0, 8)}:${next.sessions[id]?.lifecycle ?? "gone"}`)
+          .map((id) => `${id.slice(0, 8)}:${optionalPhase(next.sessions[id])?.kind ?? "gone"}`)
       : [];
   return `${keys.join(",")}${sessions.length ? ` sessions=${sessions.join(" ")}` : ""}`;
 }
