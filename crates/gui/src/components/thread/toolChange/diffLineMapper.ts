@@ -1,253 +1,28 @@
-/**
- * Pure unified-diff line mapping for review comments.
- *
- * A worktree is described by an ordered chain of tool-call patches
- * (`T1..Tn`, each old -> new) and by the All Changes patch (`A`, baseline ->
- * working tree). A comment sits on one line of one patch; this module finds
- * the same line on the other patches by hunk-offset arithmetic. Lines above a
- * hunk keep their number, lines below shift by (added - removed), context lines
- * inside a hunk are mappable and changed lines map only to the patch that
- * changed them. Renames follow `oldPath -> newPath` across the chain.
- *
- * No React or Pierre imports: this module only reads patch text.
- */
-
 export type DiffSide = "old" | "new";
 export type HunkRowKind = "context" | "add" | "del";
 
 export interface HunkRow {
   kind: HunkRowKind;
-  /** Line content without the diff prefix. */
   text: string;
-  /** Number on the old side; null for added rows. */
   oldLine: number | null;
-  /** Number on the new side; null for deleted rows. */
   newLine: number | null;
-  /** The row is followed by a "\ No newline at end of file" marker. */
   noNewline: boolean;
 }
 
 export interface Hunk {
-  /** The `@@ ... @@` header line exactly as written in the patch. */
   header: string;
   oldStart: number;
   newStart: number;
-  /** Old-side line count, counted from the rows. */
   oldCount: number;
-  /** New-side line count, counted from the rows. */
   newCount: number;
   rows: HunkRow[];
 }
 
 export interface FilePatch {
-  /** Path before the change; null when the file is added. */
   oldPath: string | null;
-  /** Path after the change; null when the file is deleted. */
   newPath: string | null;
   hunks: Hunk[];
 }
-
-/** The path a file is known by in review: new path, else old path. */
-export function canonicalPath(file: FilePatch): string {
-  return file.newPath ?? file.oldPath ?? "";
-}
-
-// ---------------------------------------------------------------------------
-// Parsing
-// ---------------------------------------------------------------------------
-
-const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
-
-function unquotePath(raw: string): string {
-  const text = raw.trim();
-  if (!(text.length >= 2 && text.startsWith('"') && text.endsWith('"'))) {
-    return text;
-  }
-  const bytes: number[] = [];
-  const encoder = new TextEncoder();
-  const inner = text.slice(1, -1);
-  for (let i = 0; i < inner.length; i++) {
-    const ch = inner[i];
-    if (ch !== "\\") {
-      bytes.push(...encoder.encode(ch));
-      continue;
-    }
-    const next = inner[i + 1];
-    if (next === undefined) break;
-    if (/[0-7]/.test(next)) {
-      const octal = /^[0-7]{1,3}/.exec(inner.slice(i + 1))![0];
-      bytes.push(parseInt(octal, 8));
-      i += octal.length;
-      continue;
-    }
-    const escapes: Record<string, string> = {
-      t: "\t",
-      n: "\n",
-      r: "\r",
-      '"': '"',
-      "\\": "\\",
-    };
-    bytes.push(...encoder.encode(escapes[next] ?? next));
-    i += 1;
-  }
-  return new TextDecoder().decode(new Uint8Array(bytes));
-}
-
-/** `a/x` or `b/x` or `/dev/null` from a `---`/`+++` line operand. */
-function headerPath(raw: string, prefix: "a/" | "b/"): string | null {
-  // A tab may precede a timestamp in non-Git unified diffs.
-  const operand = unquotePath(raw.split("\t")[0]);
-  if (operand === "/dev/null") return null;
-  return operand.startsWith(prefix) ? operand.slice(prefix.length) : operand;
-}
-
-function gitHeaderPaths(rest: string): { oldPath: string; newPath: string } {
-  if (rest.startsWith('"') || rest.includes(' "')) {
-    const quoted = /^("(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|.+)$/.exec(
-      rest
-    );
-    if (quoted) {
-      return {
-        oldPath: headerPath(quoted[1], "a/") ?? "",
-        newPath: headerPath(quoted[2], "b/") ?? "",
-      };
-    }
-  }
-  // Unquoted: `a/X b/X` is symmetric for the common non-rename case.
-  const half = (rest.length - 3) / 2;
-  if (Number.isInteger(half) && half > 0) {
-    const left = rest.slice(0, half + 2);
-    const right = rest.slice(half + 3);
-    if (
-      left.startsWith("a/") &&
-      right.startsWith("b/") &&
-      left.slice(2) === right.slice(2)
-    ) {
-      return { oldPath: left.slice(2), newPath: right.slice(2) };
-    }
-  }
-  const split = /^a\/(.+) b\/(.+)$/.exec(rest);
-  return split
-    ? { oldPath: split[1], newPath: split[2] }
-    : { oldPath: rest, newPath: rest };
-}
-
-/** Parse a unified (Git-format) patch into per-file hunks. */
-export function parsePatch(patch: string): FilePatch[] {
-  const lines = patch.split("\n");
-  const files: FilePatch[] = [];
-  let current: FilePatch | null = null;
-  // Whether `current` has seen its `---` line, so a second one starts a file.
-  let sawOldHeader = false;
-
-  let i = 0;
-  while (i < lines.length) {
-    const line = lines[i];
-    if (line.startsWith("diff --git ")) {
-      const { oldPath, newPath } = gitHeaderPaths(line.slice(11));
-      current = { oldPath, newPath, hunks: [] };
-      files.push(current);
-      sawOldHeader = false;
-      i++;
-      continue;
-    }
-    if (current && !sawOldHeader && line.startsWith("rename from ")) {
-      current.oldPath = unquotePath(line.slice(12));
-      i++;
-      continue;
-    }
-    if (current && !sawOldHeader && line.startsWith("rename to ")) {
-      current.newPath = unquotePath(line.slice(10));
-      i++;
-      continue;
-    }
-    if (line.startsWith("--- ")) {
-      if (!current || sawOldHeader || current.hunks.length > 0) {
-        current = { oldPath: null, newPath: null, hunks: [] };
-        files.push(current);
-      }
-      sawOldHeader = true;
-      current.oldPath = headerPath(line.slice(4), "a/");
-      i++;
-      continue;
-    }
-    if (current && line.startsWith("+++ ")) {
-      current.newPath = headerPath(line.slice(4), "b/");
-      i++;
-      continue;
-    }
-    const header = HUNK_HEADER.exec(line);
-    if (!current || !header) {
-      i++;
-      continue;
-    }
-
-    const oldStart = Number(header[1]);
-    const newStart = Number(header[3]);
-    let oldRemaining = header[2] === undefined ? 1 : Number(header[2]);
-    let newRemaining = header[4] === undefined ? 1 : Number(header[4]);
-    const hunk: Hunk = {
-      header: line,
-      oldStart,
-      newStart,
-      oldCount: 0,
-      newCount: 0,
-      rows: [],
-    };
-    let oldLine = oldStart;
-    let newLine = newStart;
-    // A zero-length range names the line *before* the gap.
-    if (oldRemaining === 0) oldLine += 1;
-    if (newRemaining === 0) newLine += 1;
-    i++;
-    while (i < lines.length && (oldRemaining > 0 || newRemaining > 0)) {
-      const body = lines[i];
-      const sign = body[0];
-      if (sign === "\\") {
-        const last = hunk.rows[hunk.rows.length - 1];
-        if (last) last.noNewline = true;
-        i++;
-        continue;
-      }
-      let kind: HunkRowKind;
-      if (sign === "+") kind = "add";
-      else if (sign === "-") kind = "del";
-      else kind = "context";
-      const text =
-        sign === " " || sign === "+" || sign === "-" ? body.slice(1) : body;
-      const row: HunkRow = {
-        kind,
-        text,
-        oldLine: kind === "add" ? null : oldLine,
-        newLine: kind === "del" ? null : newLine,
-        noNewline: false,
-      };
-      if (kind !== "add") {
-        oldLine++;
-        oldRemaining--;
-        hunk.oldCount++;
-      }
-      if (kind !== "del") {
-        newLine++;
-        newRemaining--;
-        hunk.newCount++;
-      }
-      hunk.rows.push(row);
-      i++;
-    }
-    while (i < lines.length && lines[i].startsWith("\\")) {
-      const last = hunk.rows[hunk.rows.length - 1];
-      if (last) last.noNewline = true;
-      i++;
-    }
-    current.hunks.push(hunk);
-  }
-  return files;
-}
-
-// ---------------------------------------------------------------------------
-// Row lookup
-// ---------------------------------------------------------------------------
 
 export interface RowLocation {
   hunk: Hunk;
@@ -256,235 +31,271 @@ export interface RowLocation {
   row: HunkRow;
 }
 
-/** The hunk row carrying `line` on `side`, if the patch shows that line. */
-export function findRow(
-  file: FilePatch,
-  side: DiffSide,
-  line: number
-): RowLocation | null {
-  for (let hunkIndex = 0; hunkIndex < file.hunks.length; hunkIndex++) {
-    const hunk = file.hunks[hunkIndex];
-    for (let rowIndex = 0; rowIndex < hunk.rows.length; rowIndex++) {
-      const row = hunk.rows[rowIndex];
-      if ((side === "old" ? row.oldLine : row.newLine) === line) {
-        return { hunk, hunkIndex, rowIndex, row };
-      }
-    }
-  }
-  return null;
+export type Shift = { kind: "same"; line: number } | { kind: "changed" };
+export interface ToolPatch { id: string; files: readonly FilePatch[]; }
+export type Unmapped = "removed" | "added";
+export type Shifted = { ok: true; path: string; line: number } | { ok: false; reason: Unmapped };
+export interface RowTarget { file: FilePatch; patchIndex: number; location: RowLocation; }
+export interface LineSpan { side: DiffSide; startLine: number; endLine: number; }
+export interface SelectionPoint { side: "additions" | "deletions"; line: number; }
+export interface SpanChunk { rows: HunkRow[]; first: number; last: number; oldStart: number; newStart: number; }
+
+export function canonicalPath(file: FilePatch): string {
+  return file.newPath ?? file.oldPath ?? "";
 }
 
-/** The number a row has on `side`, or null when it has none there. */
+const HUNK_HEADER = /^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@/;
+const ESCAPES: Record<string, string> = { t: "\t", n: "\n", r: "\r", '"': '"', "\\": "\\" };
+
+function decodeEscape(inner: string, pos: number, encoder: TextEncoder, bytes: number[]): number {
+  const next = inner.at(pos);
+  if (next === undefined) return 0;
+  const octal = /^[0-7]{1,3}/.exec(inner.slice(pos))?.at(0);
+  if (octal) { bytes.push(parseInt(octal, 8)); return octal.length; }
+  bytes.push(...encoder.encode(ESCAPES[next] ?? next));
+  return 1;
+}
+
+function unquotePath(raw: string): string {
+  const text = raw.trim();
+  if (text.length < 2 || !text.startsWith('"') || !text.endsWith('"')) return text;
+  const bytes: number[] = [];
+  const encoder = new TextEncoder();
+  const inner = text.slice(1, -1);
+  for (let i = 0; i < inner.length; i++) {
+    const ch = inner.at(i) ?? "";
+    if (ch !== "\\") { bytes.push(...encoder.encode(ch)); continue; }
+    const consumed = decodeEscape(inner, i + 1, encoder, bytes);
+    if (consumed === 0) break;
+    i += consumed;
+  }
+  return new TextDecoder().decode(new Uint8Array(bytes));
+}
+
+function headerPath(raw: string, prefix: "a/" | "b/"): string | null {
+  const operand = unquotePath(raw.split("\t").at(0) ?? "");
+  if (operand === "/dev/null") return null;
+  return operand.startsWith(prefix) ? operand.slice(prefix.length) : operand;
+}
+
+function symmetricGitPath(rest: string): string | null {
+  const half = (rest.length - 3) / 2;
+  if (!Number.isInteger(half) || half <= 0) return null;
+  const left = rest.slice(0, half + 2);
+  const right = rest.slice(half + 3);
+  return left.startsWith("a/") && right.startsWith("b/") && left.slice(2) === right.slice(2)
+    ? left.slice(2)
+    : null;
+}
+
+function gitHeaderPaths(rest: string): { oldPath: string; newPath: string } {
+  if (rest.startsWith('"') || rest.includes(' "')) {
+    const m = /^("(?:[^"\\]|\\.)*"|\S+) ("(?:[^"\\]|\\.)*"|.+)$/.exec(rest);
+    const left = m?.at(1);
+    const right = m?.at(2);
+    if (left && right) return { oldPath: headerPath(left, "a/") ?? "", newPath: headerPath(right, "b/") ?? "" };
+  }
+  const sym = symmetricGitPath(rest);
+  if (sym !== null) return { oldPath: sym, newPath: sym };
+  const split = /^a\/(.+) b\/(.+)$/.exec(rest);
+  const a = split?.at(1);
+  const b = split?.at(2);
+  return a && b ? { oldPath: a, newPath: b } : { oldPath: rest, newPath: rest };
+}
+
+function markLastNoNewline(hunk: Hunk): void {
+  const last = hunk.rows.at(-1);
+  if (last) last.noNewline = true;
+}
+
+function parseHunkRow(body: string, oldLine: number, newLine: number): HunkRow {
+  const sign = body.at(0);
+  const kind: HunkRowKind = sign === "+" ? "add" : sign === "-" ? "del" : "context";
+  const text = sign === " " || sign === "+" || sign === "-" ? body.slice(1) : body;
+  return { kind, text, oldLine: kind === "add" ? null : oldLine, newLine: kind === "del" ? null : newLine, noNewline: false };
+}
+
+function parseHunk(lines: readonly string[], startIdx: number, header: RegExpExecArray): { hunk: Hunk; nextIdx: number } {
+  const oldStart = Number(header.at(1));
+  const newStart = Number(header.at(3));
+  let oldRem = header.at(2) === undefined ? 1 : Number(header.at(2));
+  let newRem = header.at(4) === undefined ? 1 : Number(header.at(4));
+  const hunk: Hunk = { header: lines.at(startIdx) ?? "", oldStart, newStart, oldCount: 0, newCount: 0, rows: [] };
+  let oldLine = oldRem === 0 ? oldStart + 1 : oldStart;
+  let newLine = newRem === 0 ? newStart + 1 : newStart;
+  let i = startIdx + 1;
+  while (i < lines.length && (oldRem > 0 || newRem > 0)) {
+    const body = lines.at(i++) ?? "";
+    if (body.startsWith("\\")) { markLastNoNewline(hunk); continue; }
+    const row = parseHunkRow(body, oldLine, newLine);
+    if (row.kind !== "add") { oldLine++; oldRem--; hunk.oldCount++; }
+    if (row.kind !== "del") { newLine++; newRem--; hunk.newCount++; }
+    hunk.rows.push(row);
+  }
+  while (i < lines.length && (lines.at(i) ?? "").startsWith("\\")) { markLastNoNewline(hunk); i++; }
+  return { hunk, nextIdx: i };
+}
+
+function applyFileHeader(
+  line: string,
+  state: { current: FilePatch | null; sawOldHeader: boolean; files: FilePatch[] }
+): boolean {
+  if (line.startsWith("diff --git ")) {
+    state.current = { ...gitHeaderPaths(line.slice(11)), hunks: [] };
+    state.files.push(state.current);
+    state.sawOldHeader = false;
+    return true;
+  }
+  if (state.current && !state.sawOldHeader && line.startsWith("rename from ")) {
+    state.current.oldPath = unquotePath(line.slice(12));
+    return true;
+  }
+  if (state.current && !state.sawOldHeader && line.startsWith("rename to ")) {
+    state.current.newPath = unquotePath(line.slice(10));
+    return true;
+  }
+  if (line.startsWith("--- ")) {
+    if (!state.current || state.sawOldHeader || state.current.hunks.length > 0) {
+      state.current = { oldPath: null, newPath: null, hunks: [] };
+      state.files.push(state.current);
+    }
+    state.sawOldHeader = true;
+    state.current.oldPath = headerPath(line.slice(4), "a/");
+    return true;
+  }
+  if (state.current && line.startsWith("+++ ")) {
+    state.current.newPath = headerPath(line.slice(4), "b/");
+    return true;
+  }
+  return false;
+}
+
+export function parsePatch(patch: string): FilePatch[] {
+  const lines = patch.split("\n");
+  const state = { current: null as FilePatch | null, sawOldHeader: false, files: [] as FilePatch[] };
+  for (let i = 0; i < lines.length; ) {
+    const line = lines.at(i) ?? "";
+    if (applyFileHeader(line, state)) { i++; continue; }
+    const header = HUNK_HEADER.exec(line);
+    if (!state.current || !header) { i++; continue; }
+    const { hunk, nextIdx } = parseHunk(lines, i, header);
+    state.current.hunks.push(hunk);
+    i = nextIdx;
+  }
+  return state.files;
+}
+
 export function rowLine(row: HunkRow, side: DiffSide): number | null {
   return side === "old" ? row.oldLine : row.newLine;
 }
 
-// ---------------------------------------------------------------------------
-// Single-patch line shifting
-// ---------------------------------------------------------------------------
-
-/** Result of moving a line across one patch. */
-export type Shift = { kind: "same"; line: number } | { kind: "changed" };
-
-/** First line number a hunk occupies on a side (a gap starts after `start`). */
-function spanStart(start: number, count: number): number {
-  return count === 0 ? start + 1 : start;
+export function findRow(file: FilePatch, side: DiffSide, line: number): RowLocation | null {
+  for (const [hunkIndex, hunk] of file.hunks.entries()) {
+    for (const [rowIndex, row] of hunk.rows.entries()) {
+      if (rowLine(row, side) === line) return { hunk, hunkIndex, rowIndex, row };
+    }
+  }
+  return null;
 }
 
-/**
- * Move an old-side line to the new side of one file patch. `undefined` means
- * the patch does not touch the file, so the line is unchanged. A deleted file
- * changes every line.
- */
-export function shiftOldToNew(
-  file: FilePatch | undefined,
-  line: number
-): Shift {
+const spanStart = (start: number, count: number): number => (count === 0 ? start + 1 : start);
+
+function hunkBounds(hunk: Hunk, side: DiffSide): { first: number; end: number } {
+  const start = side === "old" ? hunk.oldStart : hunk.newStart;
+  const count = side === "old" ? hunk.oldCount : hunk.newCount;
+  const first = spanStart(start, count);
+  return { first, end: first + count };
+}
+
+function shiftSide(file: FilePatch | undefined, line: number, from: DiffSide): Shift {
   if (!file) return { kind: "same", line };
-  if (file.newPath === null) return { kind: "changed" };
+  const to: DiffSide = from === "old" ? "new" : "old";
+  if ((to === "new" ? file.newPath : file.oldPath) === null) return { kind: "changed" };
   let delta = 0;
   for (const hunk of file.hunks) {
-    const oldFirst = spanStart(hunk.oldStart, hunk.oldCount);
-    const oldEnd = oldFirst + hunk.oldCount;
-    if (line < oldFirst) return { kind: "same", line: line + delta };
-    if (line < oldEnd) {
-      const row = hunk.rows.find((candidate) => candidate.oldLine === line);
-      return row && row.newLine !== null
-        ? { kind: "same", line: row.newLine }
-        : { kind: "changed" };
+    const src = hunkBounds(hunk, from);
+    if (line < src.first) return { kind: "same", line: line + delta };
+    if (line < src.end) {
+      const row = hunk.rows.find((c) => rowLine(c, from) === line);
+      const mapped = row ? rowLine(row, to) : null;
+      return mapped !== null ? { kind: "same", line: mapped } : { kind: "changed" };
     }
-    delta = spanStart(hunk.newStart, hunk.newCount) + hunk.newCount - oldEnd;
+    delta = hunkBounds(hunk, to).end - src.end;
   }
   return { kind: "same", line: line + delta };
 }
 
-/** Move a new-side line to the old side of one file patch. */
-export function shiftNewToOld(
-  file: FilePatch | undefined,
-  line: number
-): Shift {
-  if (!file) return { kind: "same", line };
-  if (file.oldPath === null) return { kind: "changed" };
-  let delta = 0;
-  for (const hunk of file.hunks) {
-    const newFirst = spanStart(hunk.newStart, hunk.newCount);
-    const newEnd = newFirst + hunk.newCount;
-    if (line < newFirst) return { kind: "same", line: line + delta };
-    if (line < newEnd) {
-      const row = hunk.rows.find((candidate) => candidate.newLine === line);
-      return row && row.oldLine !== null
-        ? { kind: "same", line: row.oldLine }
-        : { kind: "changed" };
-    }
-    delta = spanStart(hunk.oldStart, hunk.oldCount) + hunk.oldCount - newEnd;
-  }
-  return { kind: "same", line: line + delta };
-}
+export const shiftOldToNew = (file: FilePatch | undefined, line: number): Shift => shiftSide(file, line, "old");
+export const shiftNewToOld = (file: FilePatch | undefined, line: number): Shift => shiftSide(file, line, "new");
 
-// ---------------------------------------------------------------------------
-// Chains of tool-call patches
-// ---------------------------------------------------------------------------
+const fileByPath = (files: readonly FilePatch[], path: string, side: DiffSide): FilePatch | undefined =>
+  files.find((f) => (side === "old" ? f.oldPath : f.newPath) === path);
 
-/** One recorded tool-call patch; chains are ordered oldest first. */
-export interface ToolPatch {
-  id: string;
-  files: readonly FilePatch[];
-}
-
-function fileByOldPath(
-  files: readonly FilePatch[],
-  path: string
-): FilePatch | undefined {
-  return files.find((file) => file.oldPath === path);
-}
-
-function fileByNewPath(
-  files: readonly FilePatch[],
-  path: string
-): FilePatch | undefined {
-  return files.find((file) => file.newPath === path);
-}
-
-export type Unmapped = "removed" | "added";
-
-export type Shifted =
-  | { ok: true; path: string; line: number }
-  | { ok: false; reason: Unmapped };
-
-/**
- * Carry an old-side coordinate forward through `chain[from..]`: the result is
- * the same line after the last patch, or `removed` when some patch deleted it.
- */
-export function shiftForward(
-  chain: readonly ToolPatch[],
-  from: number,
-  path: string,
-  line: number
-): Shifted {
-  let currentPath = path;
-  let currentLine = line;
-  for (let index = from; index < chain.length; index++) {
-    const file = fileByOldPath(chain[index].files, currentPath);
-    const shifted = shiftOldToNew(file, currentLine);
+export function shiftForward(chain: readonly ToolPatch[], from: number, path: string, line: number): Shifted {
+  let curPath = path;
+  let curLine = line;
+  for (const patch of chain.slice(from)) {
+    const file = fileByPath(patch.files, curPath, "old");
+    const shifted = shiftOldToNew(file, curLine);
     if (shifted.kind === "changed") return { ok: false, reason: "removed" };
-    currentLine = shifted.line;
-    if (file?.newPath) currentPath = file.newPath;
+    curLine = shifted.line;
+    if (file?.newPath) curPath = file.newPath;
   }
-  return { ok: true, path: currentPath, line: currentLine };
+  return { ok: true, path: curPath, line: curLine };
 }
 
-/**
- * Carry a new-side coordinate backward through `chain[0..before)`, newest
- * first: the result is the same line before the first patch, or `added` when
- * some earlier patch created it.
- */
-export function shiftBackward(
-  chain: readonly ToolPatch[],
-  before: number,
-  path: string,
-  line: number
-): Shifted {
-  let currentPath = path;
-  let currentLine = line;
-  for (let index = before - 1; index >= 0; index--) {
-    const file = fileByNewPath(chain[index].files, currentPath);
-    const shifted = shiftNewToOld(file, currentLine);
+export function shiftBackward(chain: readonly ToolPatch[], before: number, path: string, line: number): Shifted {
+  let curPath = path;
+  let curLine = line;
+  for (const patch of chain.slice(0, before).reverse()) {
+    const file = fileByPath(patch.files, curPath, "new");
+    const shifted = shiftNewToOld(file, curLine);
     if (shifted.kind === "changed") return { ok: false, reason: "added" };
-    currentLine = shifted.line;
-    if (file?.oldPath) currentPath = file.oldPath;
+    curLine = shifted.line;
+    if (file?.oldPath) curPath = file.oldPath;
   }
-  return { ok: true, path: currentPath, line: currentLine };
+  return { ok: true, path: curPath, line: curLine };
 }
 
-/** A hunk row located inside a particular file patch. */
-export interface RowTarget {
-  file: FilePatch;
-  /** Index into the chain; -1 for a row of the All Changes patch. */
-  patchIndex: number;
-  location: RowLocation;
-}
-
-/**
- * The tool call that added a final (working tree) line, newest first. Null
- * when no call in the chain added it.
- */
-function findAdder(
+function findProducer(
   chain: readonly ToolPatch[],
   path: string,
-  line: number
+  line: number,
+  side: DiffSide
 ): { index: number; path: string; line: number } | null {
-  let currentPath = path;
-  let currentLine = line;
-  for (let index = chain.length - 1; index >= 0; index--) {
-    const file = fileByNewPath(chain[index].files, currentPath);
-    const shifted = shiftNewToOld(file, currentLine);
-    if (shifted.kind === "changed") {
-      return { index, path: currentPath, line: currentLine };
-    }
-    currentLine = shifted.line;
-    if (file?.oldPath) currentPath = file.oldPath;
+  let curPath = path;
+  let curLine = line;
+  const indices = chain.map((_, i) => i);
+  if (side === "new") indices.reverse();
+  for (const i of indices) {
+    const patch = chain.at(i);
+    if (!patch) continue;
+    const file = fileByPath(patch.files, curPath, side);
+    const shifted = shiftSide(file, curLine, side);
+    if (shifted.kind === "changed") return { index: i, path: curPath, line: curLine };
+    curLine = shifted.line;
+    const nextPath = side === "new" ? file?.oldPath : file?.newPath;
+    if (nextPath) curPath = nextPath;
   }
   return null;
 }
 
-/**
- * The tool call that removed a baseline line, oldest first. Null when no call
- * in the chain removed it.
- */
-function findRemover(
-  chain: readonly ToolPatch[],
+function matchTarget(
+  files: readonly FilePatch[],
   path: string,
-  line: number
-): { index: number; path: string; line: number } | null {
-  let currentPath = path;
-  let currentLine = line;
-  for (let index = 0; index < chain.length; index++) {
-    const file = fileByOldPath(chain[index].files, currentPath);
-    const shifted = shiftOldToNew(file, currentLine);
-    if (shifted.kind === "changed") {
-      return { index, path: currentPath, line: currentLine };
-    }
-    currentLine = shifted.line;
-    if (file?.newPath) currentPath = file.newPath;
-  }
-  return null;
+  side: DiffSide,
+  line: number,
+  expectedText: string,
+  patchIndex: number,
+  requiredKind?: HunkRowKind
+): RowTarget | null {
+  const target = fileByPath(files, path, side);
+  const location = target && findRow(target, side, line);
+  if (!target || !location || location.row.text !== expectedText) return null;
+  if (requiredKind && location.row.kind !== requiredKind) return null;
+  return { file: target, patchIndex, location };
 }
 
-// ---------------------------------------------------------------------------
-// Landing rules
-// ---------------------------------------------------------------------------
-
-/**
- * Where a row of tool call `index` lands in the All Changes patch.
- *
- * - add / context rows carry their new-side number forward through the later
- *   calls and land on the same new-side line of All Changes;
- * - deleted rows carry their old-side number back to the baseline and land on
- *   the same deleted row of All Changes.
- *
- * Null when a later call removed the line, an earlier call added it, All
- * Changes does not show it, or its text differs (a moved baseline).
- */
 export function projectToolRowToWorktree(
   chain: readonly ToolPatch[],
   index: number,
@@ -494,116 +305,42 @@ export function projectToolRowToWorktree(
 ): RowTarget | null {
   if (row.kind === "del") {
     if (file.oldPath === null || row.oldLine === null) return null;
-    const baseline = shiftBackward(chain, index, file.oldPath, row.oldLine);
-    if (!baseline.ok) return null;
-    const target = fileByOldPath(worktree, baseline.path);
-    const location = target && findRow(target, "old", baseline.line);
-    if (!target || !location) return null;
-    if (location.row.kind !== "del" || location.row.text !== row.text) {
-      return null;
-    }
-    return { file: target, patchIndex: -1, location };
+    const base = shiftBackward(chain, index, file.oldPath, row.oldLine);
+    return base.ok ? matchTarget(worktree, base.path, "old", base.line, row.text, -1, "del") : null;
   }
   if (file.newPath === null || row.newLine === null) return null;
   const final = shiftForward(chain, index + 1, file.newPath, row.newLine);
-  if (!final.ok) return null;
-  const target = fileByNewPath(worktree, final.path);
-  const location = target && findRow(target, "new", final.line);
-  if (!target || !location || location.row.text !== row.text) return null;
-  return { file: target, patchIndex: -1, location };
+  return final.ok ? matchTarget(worktree, final.path, "new", final.line, row.text, -1) : null;
 }
 
-/**
- * Where a row of the All Changes patch lands in the single tool call that
- * produced it: added rows go to the call that added the line, deleted rows to
- * the call that removed it. Context rows have no producing call.
- */
 export function projectWorktreeRowToToolCall(
   chain: readonly ToolPatch[],
   file: FilePatch,
   row: HunkRow
 ): RowTarget | null {
-  if (row.kind === "add") {
-    if (file.newPath === null || row.newLine === null) return null;
-    const adder = findAdder(chain, file.newPath, row.newLine);
-    if (!adder) return null;
-    const target = fileByNewPath(chain[adder.index].files, adder.path);
-    const location = target && findRow(target, "new", adder.line);
-    if (!target || !location) return null;
-    if (location.row.kind !== "add" || location.row.text !== row.text) {
-      return null;
-    }
-    return { file: target, patchIndex: adder.index, location };
-  }
-  if (row.kind === "del") {
-    if (file.oldPath === null || row.oldLine === null) return null;
-    const remover = findRemover(chain, file.oldPath, row.oldLine);
-    if (!remover) return null;
-    const target = fileByOldPath(chain[remover.index].files, remover.path);
-    const location = target && findRow(target, "old", remover.line);
-    if (!target || !location) return null;
-    if (location.row.kind !== "del" || location.row.text !== row.text) {
-      return null;
-    }
-    return { file: target, patchIndex: remover.index, location };
-  }
-  return null;
+  if (row.kind === "context") return null;
+  const side: DiffSide = row.kind === "add" ? "new" : "old";
+  const path = side === "new" ? file.newPath : file.oldPath;
+  const line = rowLine(row, side);
+  if (path === null || line === null) return null;
+  const prod = findProducer(chain, path, line, side);
+  const patch = prod ? chain.at(prod.index) : undefined;
+  return prod && patch ? matchTarget(patch.files, prod.path, side, prod.line, row.text, prod.index, row.kind) : null;
 }
 
-// ---------------------------------------------------------------------------
-// Selections and hunk capture
-// ---------------------------------------------------------------------------
-
-/** A comment's line span on one side of a file in one patch. */
-export interface LineSpan {
-  side: DiffSide;
-  startLine: number;
-  endLine: number;
-}
-
-/** A selection endpoint as Pierre reports it. */
-export interface SelectionPoint {
-  side: "additions" | "deletions";
-  line: number;
-}
-
-/**
- * Resolve a gutter selection to a commentable span of one file patch. The two
- * endpoints are put in patch order (a reversed drag is the same selection).
- * The side follows the later row (deleted rows are old side, everything else
- * new side), and the span is clamped to that row's hunk: endpoints on the
- * other side or in an earlier hunk start the span at the first row of the
- * range that has a number on the chosen side. An endpoint outside the patch
- * is ignored; null only when neither endpoint is a row of the patch.
- */
-export function resolveSelection(
-  file: FilePatch,
-  start: SelectionPoint,
-  end: SelectionPoint
-): LineSpan | null {
-  const locate = (point: SelectionPoint) =>
-    findRow(file, point.side === "deletions" ? "old" : "new", point.line);
-  const found = [locate(start), locate(end)].filter(
-    (location): location is RowLocation => location !== null
-  );
-  if (found.length === 0) return null;
+export function resolveSelection(file: FilePatch, start: SelectionPoint, end: SelectionPoint): LineSpan | null {
+  const locate = (p: SelectionPoint) => findRow(file, p.side === "deletions" ? "old" : "new", p.line);
+  const found = [locate(start), locate(end)].filter((l): l is RowLocation => l !== null);
   found.sort((a, b) => a.hunkIndex - b.hunkIndex || a.rowIndex - b.rowIndex);
-  const first = found[0];
-  const last = found[found.length - 1];
-
+  const first = found.at(0);
+  const last = found.at(-1);
+  if (!first || !last) return null;
   const side: DiffSide = last.row.kind === "del" ? "old" : "new";
   const endLine = rowLine(last.row, side);
   if (endLine === null) return null;
   const from = first.hunkIndex === last.hunkIndex ? first.rowIndex : 0;
-  let startLine = endLine;
-  for (let index = from; index <= last.rowIndex; index++) {
-    const line = rowLine(last.hunk.rows[index], side);
-    if (line !== null) {
-      startLine = line;
-      break;
-    }
-  }
-  return { side, startLine, endLine };
+  const firstLine = last.hunk.rows.slice(from, last.rowIndex + 1).map((r) => rowLine(r, side)).find((n): n is number => n !== null);
+  return { side, startLine: firstLine ?? endLine, endLine };
 }
 
 function rowText(row: HunkRow): string {
@@ -611,92 +348,49 @@ function rowText(row: HunkRow): string {
   return `${sign}${row.text}${row.noNewline ? "\n\\ No newline at end of file" : ""}`;
 }
 
-/**
- * The diff hunk text from its `@@` header through the last commented row.
- * Null when `endLine` is not a row of the patch.
- */
-export function captureHunk(
-  file: FilePatch,
-  side: DiffSide,
-  endLine: number
-): string | null {
-  const location = findRow(file, side, endLine);
-  if (!location) return null;
-  const rows = location.hunk.rows.slice(0, location.rowIndex + 1);
-  return [location.hunk.header, ...rows.map(rowText)].join("\n");
+export function captureHunk(file: FilePatch, side: DiffSide, endLine: number): string | null {
+  const loc = findRow(file, side, endLine);
+  if (!loc) return null;
+  return [loc.hunk.header, ...loc.hunk.rows.slice(0, loc.rowIndex + 1).map(rowText)].join("\n");
 }
 
-/** Rows of `file` on `side` for each line of the span, when all are shown. */
 export function spanRows(file: FilePatch, span: LineSpan): HunkRow[] | null {
   const rows: HunkRow[] = [];
   for (let line = span.startLine; line <= span.endLine; line++) {
-    const location = findRow(file, span.side, line);
-    if (!location) return null;
-    rows.push(location.row);
+    const loc = findRow(file, span.side, line);
+    if (!loc) return null;
+    rows.push(loc.row);
   }
   return rows;
 }
 
-/** A span's rows with the rows around it in its hunk. */
-export interface SpanChunk {
-  rows: HunkRow[];
-  /** The span's first and last row in `rows`. */
-  first: number;
-  last: number;
-  /** The old and new line `rows` start at. */
-  oldStart: number;
-  newStart: number;
-}
-
-/**
- * The span's hunk rows with up to `context` rows of the same hunk on each
- * side. Null when the span is not all in one hunk of `file`.
- */
-export function spanChunk(
-  file: FilePatch,
-  span: LineSpan,
-  context: number
-): SpanChunk | null {
+export function spanChunk(file: FilePatch, span: LineSpan, context: number): SpanChunk | null {
   const start = findRow(file, span.side, span.startLine);
   const end = findRow(file, span.side, span.endLine);
-  if (
-    !start ||
-    !end ||
-    start.hunkIndex !== end.hunkIndex ||
-    end.rowIndex < start.rowIndex
-  )
-    return null;
+  if (!start || !end || start.hunkIndex !== end.hunkIndex || end.rowIndex < start.rowIndex) return null;
   const { hunk } = start;
   const from = Math.max(0, start.rowIndex - context);
   const to = Math.min(hunk.rows.length, end.rowIndex + 1 + context);
   const before = hunk.rows.slice(0, from);
-  // A hunk's empty side names the line before it; its rows start after.
-  const first = (start: number, count: number) => (count ? start : start + 1);
   return {
     rows: hunk.rows.slice(from, to),
     first: start.rowIndex - from,
     last: end.rowIndex - from,
-    oldStart:
-      first(hunk.oldStart, hunk.oldCount) +
-      before.filter((row) => row.kind !== "add").length,
-    newStart:
-      first(hunk.newStart, hunk.newCount) +
-      before.filter((row) => row.kind !== "del").length,
+    oldStart: spanStart(hunk.oldStart, hunk.oldCount) + before.filter((r) => r.kind !== "add").length,
+    newStart: spanStart(hunk.newStart, hunk.newCount) + before.filter((r) => r.kind !== "del").length,
   };
 }
 
-/** A one-hunk patch of `file` holding only `chunk`'s rows. */
 export function chunkPatch(file: FilePatch, chunk: SpanChunk): string {
-  const oldCount = chunk.rows.filter((row) => row.kind !== "add").length;
-  const newCount = chunk.rows.filter((row) => row.kind !== "del").length;
-  // An empty side names the line before it, as git writes it.
-  const start = (line: number, count: number) => (count ? line : line - 1);
+  const oldCount = chunk.rows.filter((r) => r.kind !== "add").length;
+  const newCount = chunk.rows.filter((r) => r.kind !== "del").length;
+  const start = (line: number, count: number) => String(count ? line : line - 1);
   const path = canonicalPath(file);
   return [
     `diff --git a/${file.oldPath ?? path} b/${file.newPath ?? path}`,
     `--- ${file.oldPath === null ? "/dev/null" : `a/${file.oldPath}`}`,
     `+++ ${file.newPath === null ? "/dev/null" : `b/${file.newPath}`}`,
-    `@@ -${start(chunk.oldStart, oldCount)},${oldCount} +${start(chunk.newStart, newCount)},${newCount} @@`,
+    `@@ -${start(chunk.oldStart, oldCount)},${String(oldCount)} +${start(chunk.newStart, newCount)},${String(newCount)} @@`,
     ...chunk.rows.map(rowText),
     "",
   ].join("\n");

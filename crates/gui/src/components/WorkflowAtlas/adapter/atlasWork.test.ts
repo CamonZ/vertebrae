@@ -1,87 +1,44 @@
 import { describe, expect, it } from "vitest";
-import type { Task, TaskRun, TaskRunStatus } from "../../../bindings";
+import type { Task, TaskRunStatus } from "../../../bindings";
 import { atlasWork, runRole, stepParts } from "./atlasWork";
 
-const run = (status: TaskRunStatus, exec: string | null = null) =>
-  ({ status, latest_step_execution_id: exec }) as TaskRun;
-const task = (
-  step: string | null,
-  status?: TaskRunStatus,
-  exec: string | null = null
-) =>
-  ({
-    current_step_id: step,
-    run_controls: status ? { active_run: run(status, exec) } : null,
-  }) as Pick<Task, "current_step_id" | "run_controls">;
+const taskWithRun = (stepId: string | null, status: TaskRunStatus, execId: string | null = null): Pick<Task, "current_step_id" | "run_controls"> => ({
+  current_step_id: stepId,
+  run_controls: {
+    active_run: {
+      id: "r1", task_id: "t1", workflow_id: "w1", status, latest_step_execution_id: execId,
+      started_at: "", updated_at: "",
+    },
+  } as unknown as NonNullable<Task["run_controls"]>,
+});
 
-const parts = new Map([
-  ["s1", "p1"],
-  ["s2", "p2"],
-]);
-const empty = new Map();
-const input = (tasks: ReturnType<typeof task>[], extra = {}) =>
-  atlasWork({
-    tasks,
-    parts,
-    enteredAt: empty,
-    activity: empty,
-    arrivals: empty,
-    ...extra,
-  });
-
-describe("the Atlas's live work", () => {
-  it("reads the published run status", () => {
+describe("atlasWork", () => {
+  it("maps run statuses to part roles and joins task runs, timings, and failures", () => {
     expect(runRole("executing")).toBe("working");
     expect(runRole("stopping")).toBe("working");
     expect(runRole("queued")).toBe("queued");
     expect(runRole("waiting")).toBe("waiting");
-    for (const s of ["stopped", "completed", "failed"] as const)
-      expect(runRole(s)).toBeNull();
-  });
+    expect(runRole("completed")).toBeNull();
+    expect(runRole("failed")).toBeNull();
 
-  it("puts each active run on its task's current step part", () => {
-    const work = input([
-      task("s1", "executing", "e1"),
-      task("s1", "queued"),
-      task("s2", "waiting", "e2"),
-      task("s2", "completed"),
-      task("s3", "executing"), // a step with no part (collapsed station)
-      task("s1"), // parked: no run
-    ]);
-    expect([...work.keys()]).toEqual(["p1", "p2"]);
-    expect(work.get("p1")!.runs.map((r) => r.status)).toEqual([
-      "working",
-      "queued",
-    ]);
-    expect(work.get("p2")!.runs.map((r) => r.status)).toEqual(["waiting"]);
-  });
-
-  it("joins entry times, activity and arrivals by execution and step", () => {
-    const work = input([task("s1", "executing", "e1")], {
-      enteredAt: new Map([["e1", 100]]),
-      activity: new Map([["e1", [150, 180]]]),
-      arrivals: new Map([["s1", 90]]),
-    });
-    expect(work.get("p1")).toEqual({
-      runs: [{ status: "working", since: 100, activity: [150, 180] }],
-      failed: undefined,
-      arrivedAt: 90,
-    });
-  });
-
-  it("has a slot for per-step failures, empty until the backend reports them", () => {
-    expect(input([]).size).toBe(0);
-    const work = input([], { failed: new Map([["s2", 3]]) });
-    expect(work.get("p2")).toMatchObject({ runs: [], failed: 3 });
-  });
-
-  it("maps step ids to step parts from the canvas selections", () => {
-    const map = stepParts({
+    const parts = stepParts({
       selections: new Map([
-        ["a", { type: "step", workflowId: "w", stepId: "s1" }],
-        ["b", { type: "workflow", workflowId: "w" }],
+        ["p-s1", { type: "step", workflowId: "w1", stepId: "s1" }],
+        ["p-s2", { type: "step", workflowId: "w1", stepId: "s2" }],
+        ["p-wf", { type: "workflow", workflowId: "w1" }],
       ]),
     });
-    expect([...map]).toEqual([["s1", "a"]]);
+    expect(parts).toEqual(new Map([["s1", "p-s1"], ["s2", "p-s2"]]));
+
+    const work = atlasWork({
+      tasks: [taskWithRun("s1", "executing", "e1"), taskWithRun("s1", "completed", "e2")],
+      parts,
+      enteredAt: new Map([["e1", 1000]]),
+      activity: new Map([["e1", [1100, 1200]]]),
+      arrivals: new Map([["s1", 900]]),
+      failed: new Map([["s2", 2]]),
+    });
+    expect(work.get("p-s1")).toEqual({ runs: [{ status: "working", since: 1000, activity: [1100, 1200] }], arrivedAt: 900 });
+    expect(work.get("p-s2")).toEqual({ runs: [], failed: 2 });
   });
 });

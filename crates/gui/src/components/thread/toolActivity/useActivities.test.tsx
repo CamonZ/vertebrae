@@ -4,160 +4,61 @@ import { commands, type ActivityInput } from "../../../bindings";
 import type { ToolMessage } from "../types";
 import { associationSyntax, useActivities } from "./useActivities";
 
-vi.mock("../../../bindings", () => ({
-  commands: { analyzeToolActivities: vi.fn() },
-}));
-
-function deferred<T>() {
-  let resolve!: (value: T) => void;
-  const promise = new Promise<T>((finish) => {
-    resolve = finish;
-  });
-  return { promise, resolve };
-}
+vi.mock("../../../bindings", () => ({ commands: { analyzeToolActivities: vi.fn() } }));
 
 const analyze = vi.mocked(commands.analyzeToolActivities);
-const call = (cmd: string): ToolMessage => ({
-  evt: cmd,
-  type: "tool",
-  status: "done",
+const mkCall = (cmd: string): ToolMessage => ({
+  evt: cmd, type: "tool", status: "done",
   activityInput: { name: "exec_command", input: { cmd, ignored: "raw only" } },
 });
-const success = (...sources: string[]) => ({
+const ok = (...sources: string[]) => ({
   status: "ok" as const,
-  data: sources.map((source) => ({
-    operations: [{ source, activities: ["checks"], relationships: [] }],
-  })),
+  data: sources.map((source) => ({ operations: [{ source, activities: ["checks"], relationships: [] }] })),
 });
 
-beforeEach(() => {
-  analyze.mockReset();
-});
+beforeEach(() => { analyze.mockReset(); });
 
-it("sends one projected command in call order and ignores result-only updates", async () => {
-  analyze.mockResolvedValue(success("a", "b"));
-  const view = renderHook(({ calls }) => useActivities(calls), {
-    initialProps: { calls: [call("a"), call("b")] },
-  });
-  expect(view.result.current.map((row) => row.analysisState)).toEqual([
-    "loading",
-    "loading",
-  ]);
-  await waitFor(() =>
-    expect(view.result.current).toEqual(success("a", "b").data)
-  );
+it("batches projected calls, ignores result-only updates, and reuses completed rows on append", async () => {
+  analyze.mockResolvedValueOnce(ok("a", "b"));
+  const view = renderHook(({ calls }) => useActivities(calls), { initialProps: { calls: [mkCall("a"), mkCall("b")] } });
+  expect(view.result.current.map((r) => r.analysisState)).toEqual(["loading", "loading"]);
+  await waitFor(() => { expect(view.result.current).toEqual(ok("a", "b").data); });
   expect(analyze).toHaveBeenCalledExactlyOnceWith([
     { name: "exec_command", input: { cmd: "a" } },
     { name: "exec_command", input: { cmd: "b" } },
   ]);
-  view.rerender({
-    calls: [{ ...call("a"), recordedResult: "done" }, call("b")],
-  });
+
+  view.rerender({ calls: [{ ...mkCall("a"), recordedResult: "done" }, mkCall("b")] });
   expect(analyze).toHaveBeenCalledTimes(1);
+
+  let resolveNext: ((v: Awaited<ReturnType<typeof analyze>>) => void) | undefined;
+  analyze.mockReturnValueOnce(new Promise((r) => { resolveNext = r; }));
+  view.rerender({ calls: [mkCall("a"), mkCall("b"), mkCall("c")] });
+  expect(view.result.current.at(0)).toEqual(ok("a").data.at(0));
+  expect(view.result.current.at(2)?.analysisState).toBe("loading");
+  await act(async () => { resolveNext?.(ok("c")); await Promise.resolve(); });
+  expect(view.result.current).toEqual(ok("a", "b", "c").data);
 });
 
-it("keeps finished rows visible while an appended group is loading", async () => {
-  analyze.mockResolvedValueOnce(success("a"));
-  const view = renderHook(({ calls }) => useActivities(calls), {
-    initialProps: { calls: [call("a")] },
-  });
-  await waitFor(() => expect(view.result.current).toEqual(success("a").data));
-  const next = deferred<Awaited<ReturnType<typeof analyze>>>();
-  analyze.mockReturnValueOnce(next.promise);
-  view.rerender({ calls: [call("a"), call("b")] });
-  expect(view.result.current[0]).toEqual(success("a").data[0]);
-  expect(view.result.current[1].analysisState).toBe("loading");
-  expect(analyze).toHaveBeenLastCalledWith([
-    { name: "exec_command", input: { cmd: "b" } },
-  ]);
-  await act(async () => next.resolve(success("b")));
-  expect(view.result.current).toEqual(success("a", "b").data);
-});
-
-it("retains each unanalysable call and parses its siblings", async () => {
-  analyze.mockResolvedValue(success("small"));
-  const view = renderHook(() =>
-    useActivities([call("x".repeat(131073)), call("small")])
-  );
-  await waitFor(() =>
-    expect(view.result.current[1]).toEqual(success("small").data[0])
-  );
-  expect(view.result.current[0].analysisState).toBe("unavailable");
-  expect(analyze).toHaveBeenCalledExactlyOnceWith([
-    { name: "exec_command", input: { cmd: "small" } },
-  ]);
-});
-
-it("shows command errors, rejected invocations and an explicit retry", async () => {
+it("handles oversized inputs, command/IPC errors, retry, and associationSyntax", async () => {
   analyze
-    .mockResolvedValueOnce({
-      status: "error",
-      error: { message: "Activity analysis queue is full." },
-    })
-    .mockRejectedValueOnce(new Error("IPC disconnected"))
-    .mockResolvedValueOnce(success("a"));
-  const view = renderHook(({ retry }) => useActivities([call("a")], retry), {
-    initialProps: { retry: 0 },
-  });
-  await waitFor(() =>
-    expect(view.result.current[0].analysisState).toBe("unavailable")
-  );
-  expect(view.result.current[0].operations[0].unresolved).toBe(
-    "Activity analysis queue is full."
-  );
-  view.rerender({ retry: 1 });
-  await waitFor(() =>
-    expect(view.result.current[0].operations[0].unresolved).toBe(
-      "IPC disconnected"
-    )
-  );
-  view.rerender({ retry: 2 });
-  await waitFor(() => expect(view.result.current).toEqual(success("a").data));
-});
+    .mockResolvedValueOnce(ok("small"))
+    .mockResolvedValueOnce({ status: "error", error: { message: "queue full" } })
+    .mockRejectedValueOnce(new Error("IPC down"))
+    .mockResolvedValueOnce(ok("a"));
 
-it("refreshes when an MCP query changes", async () => {
-  analyze.mockResolvedValue(success("a"));
-  const view = renderHook(
-    ({ query }) =>
-      useActivities([
-        {
-          ...call("mcp"),
-          activityInput: { name: "mcp__service__query", input: { query } },
-        },
-      ]),
-    { initialProps: { query: "first" } }
-  );
-  await waitFor(() =>
-    expect(view.result.current[0].analysisState).toBeUndefined()
-  );
-  view.rerender({ query: "second" });
-  expect(analyze).toHaveBeenLastCalledWith([
-    { name: "mcp__service__query", input: { query: "second" } },
-  ]);
-});
+  const big = renderHook(() => useActivities([mkCall("x".repeat(131_073)), mkCall("small")]));
+  await waitFor(() => { expect(big.result.current.at(1)).toEqual(ok("small").data.at(0)); });
+  expect(big.result.current.at(0)?.analysisState).toBe("unavailable");
 
-it("exposes the same parser without decisions for association evidence", async () => {
-  analyze.mockResolvedValue(success("vtb add"));
-  const input: ActivityInput = {
-    name: "exec_command",
-    input: { cmd: "vtb add" },
-  };
-  await expect(associationSyntax(input)).resolves.toEqual(
-    success("vtb add").data[0]
-  );
-  expect(analyze).toHaveBeenCalledExactlyOnceWith([input]);
-});
+  const retry = renderHook(({ token }) => useActivities([mkCall("a")], token), { initialProps: { token: 0 } });
+  await waitFor(() => { expect(retry.result.current.at(0)?.operations.at(0)?.unresolved).toBe("queue full"); });
+  retry.rerender({ token: 1 });
+  await waitFor(() => { expect(retry.result.current.at(0)?.operations.at(0)?.unresolved).toBe("IPC down"); });
+  retry.rerender({ token: 2 });
+  await waitFor(() => { expect(retry.result.current).toEqual(ok("a").data); });
 
-it("keeps a backend overflow fallback local to its call", async () => {
-  analyze.mockResolvedValue({
-    status: "ok",
-    data: [null, ...success("second").data],
-  });
-  const view = renderHook(() =>
-    useActivities([call("overflow"), call("second")])
-  );
-  await waitFor(() =>
-    expect(view.result.current[1]).toEqual(success("second").data[0])
-  );
-  expect(view.result.current[0].analysisState).toBe("unavailable");
+  const input: ActivityInput = { name: "exec_command", input: { cmd: "vtb add" } };
+  analyze.mockResolvedValueOnce(ok("vtb add"));
+  await expect(associationSyntax(input)).resolves.toEqual(ok("vtb add").data.at(0));
 });

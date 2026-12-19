@@ -11,7 +11,7 @@ import { atlasWork, stepParts } from "./atlasWork";
 import type { AtlasMachineFlow } from "./buildMachineFlow";
 
 /** A stable `combine`, so the list only changes when a query's data does. */
-const dataOf = (results: readonly { data?: StepExecution[] }[]) =>
+const dataOf = (results: readonly { data: StepExecution[] | undefined }[]) =>
   results.map((r) => r.data);
 
 const time = (iso: string | null | undefined) => {

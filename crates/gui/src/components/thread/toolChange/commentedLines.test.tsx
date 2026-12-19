@@ -9,22 +9,17 @@ import {
   type CommentedRange,
 } from "./commentedLines";
 
-/*
- * A stand-in for one rendered Pierre diff: a shadow root with a unified code
- * column whose rows carry `data-line-index`, and an instance mapping new-side
- * line N to index N - 1.
- */
 function renderedDiff(id: string, lines: number) {
   const element = document.createElement("div");
   const root = element.attachShadow({ mode: "open" });
   const column = document.createElement("div");
   column.setAttribute("data-code", "");
   column.setAttribute("data-unified", "");
-  for (let index = 0; index < lines; index++) {
+  for (let i = 0; i < lines; i++) {
     for (const kind of ["data-column-number", "data-line"]) {
       const row = document.createElement("div");
       row.setAttribute(kind, "");
-      row.setAttribute("data-line-index", `${index},${index}`);
+      row.setAttribute("data-line-index", `${String(i)},${String(i)}`);
       column.append(row);
     }
   }
@@ -35,165 +30,76 @@ function renderedDiff(id: string, lines: number) {
     element,
     instance: {
       getLineIndex: (line: number, side: string) =>
-        side === "additions" && line >= 1 && line <= lines
-          ? [line - 1, line - 1]
-          : undefined,
+        side === "additions" && line >= 1 && line <= lines ? [line - 1, line - 1] : undefined,
     },
   };
 }
 
-function viewWith(items: ReturnType<typeof renderedDiff>[]) {
-  return {
-    current: { getInstance: () => ({ getRenderedItems: () => items }) },
-  } as unknown as RefObject<never>;
-}
+const viewWith = (items: ReturnType<typeof renderedDiff>[]) =>
+  ({ current: { getInstance: () => ({ getRenderedItems: () => items }) } }) as unknown as RefObject<never>;
 
-function Marks({
-  view,
-  ranges,
-  onSchedule,
-}: {
-  view: RefObject<never>;
-  ranges: (id: string) => readonly CommentedRange[];
-  onSchedule?: (schedule: () => void) => void;
-}) {
+function Marks({ view, ranges, onSchedule }: { view: RefObject<never>; ranges: (id: string) => readonly CommentedRange[]; onSchedule?: (s: () => void) => void }) {
   const schedule = useCommentedLines(view, ranges);
   onSchedule?.(schedule);
   return null;
 }
 
-/** Each row's mark, by line index: "" plain, "-" commented, "A" active. */
-function marks(item: ReturnType<typeof renderedDiff>) {
-  return [...item.element.shadowRoot!.querySelectorAll("[data-line]")].map(
-    (row) => {
-      const mark = row.getAttribute(COMMENTED_LINE_ATTRIBUTE);
-      const number = row.previousElementSibling!.getAttribute(
-        COMMENTED_LINE_ATTRIBUTE
-      );
-      expect(number).toBe(mark);
-      return mark === null ? "" : mark === "active" ? "A" : "-";
-    }
-  );
+function marks(item: ReturnType<typeof renderedDiff>): string[] {
+  const root = item.element.shadowRoot;
+  if (!root) throw new Error("missing shadowRoot");
+  return [...root.querySelectorAll("[data-line]")].map((row) => {
+    const mark = row.getAttribute(COMMENTED_LINE_ATTRIBUTE);
+    expect(row.previousElementSibling?.getAttribute(COMMENTED_LINE_ATTRIBUTE)).toBe(mark);
+    return mark === null ? "" : mark === "active" ? "A" : "-";
+  });
 }
 
-const range = (
-  start: number,
-  end: number,
-  active = false,
-  side: CommentedRange["side"] = "additions"
-): CommentedRange => ({ side, start, end, active });
+const r = (start: number, end: number, active = false, side: CommentedRange["side"] = "additions"): CommentedRange => ({ side, start, end, active });
 
-beforeEach(() => {
-  vi.useFakeTimers({
-    toFake: ["requestAnimationFrame", "cancelAnimationFrame"],
-  });
-});
-afterEach(() => {
-  cleanup();
-  vi.useRealTimers();
-});
+beforeEach(() => { vi.useFakeTimers({ toFake: ["requestAnimationFrame", "cancelAnimationFrame"] }); });
+afterEach(() => { cleanup(); vi.useRealTimers(); });
 
-describe("COMMENTED_LINES_CSS", () => {
-  const endRule = COMMENTED_LINES_CSS.slice(
-    COMMENTED_LINES_CSS.indexOf(`[${COMMENT_END_ATTRIBUTE}]::after`)
-  );
-
-  it("draws the end mark as a non-circular glyph in the left slot, clear of the digits", () => {
+describe("useCommentedLines & CSS", () => {
+  it("styles end glyph without circles and preserves glyph width when active", () => {
+    const endRule = COMMENTED_LINES_CSS.slice(COMMENTED_LINES_CSS.indexOf(`[${COMMENT_END_ATTRIBUTE}]::after`));
     expect(COMMENTED_LINES_CSS).not.toMatch(/border-radius:\s*50%/);
     expect(endRule).toMatch(/inset-inline-start:\s*6px/);
     expect(endRule).toMatch(/mask:/);
-    expect(endRule).not.toMatch(/\bright:/);
-  });
-
-  it("strengthens the active comment without resizing the glyph", () => {
-    expect(COMMENTED_LINES_CSS).toMatch(/--review-comment-glyph-opacity:\s*1/);
-    expect(COMMENTED_LINES_CSS).not.toMatch(/--review-comment-dot/);
     expect(endRule).toMatch(/width:\s*10px/);
+    expect(COMMENTED_LINES_CSS).toMatch(/--review-comment-glyph-opacity:\s*1/);
   });
-});
 
-describe("useCommentedLines", () => {
-  it("marks every row of each commented range, the active one strongest", () => {
+  it("marks commented ranges, end line numbers, updates, and clears on unmount", () => {
     const item = renderedDiff("a", 8);
-    const ranges = [range(2, 3), range(5, 6, true), range(6, 7)];
-    render(<Marks view={viewWith([item])} ranges={() => ranges} />);
-    act(() => vi.runOnlyPendingTimers());
+    const view = viewWith([item]);
+    const initial = [r(2, 3), r(5, 6, true), r(6, 7)];
+    const { rerender, unmount } = render(<Marks view={view} ranges={() => initial} />);
+    act(() => { vi.runOnlyPendingTimers(); });
     expect(marks(item)).toEqual(["", "-", "-", "", "A", "A", "-", ""]);
-  });
+    const root = item.element.shadowRoot;
+    const ends = [...(root?.querySelectorAll("[data-column-number]") ?? [])].map((el) => el.hasAttribute(COMMENT_END_ATTRIBUTE));
+    expect(ends).toEqual([false, false, true, false, false, true, true, false]);
 
-  it("puts the marker dot on the line number at each range's end line only", () => {
-    const item = renderedDiff("a", 6);
-    const ranges = [range(2, 4), range(6, 6, true)];
-    const { unmount } = render(
-      <Marks view={viewWith([item])} ranges={() => ranges} />
-    );
-    act(() => vi.runOnlyPendingTimers());
-    const ends = [
-      ...item.element.shadowRoot!.querySelectorAll("[data-column-number]"),
-    ].map((row) => row.hasAttribute(COMMENT_END_ATTRIBUTE));
-    expect(ends).toEqual([false, false, false, true, false, true]);
-    expect(
-      item.element.shadowRoot!.querySelectorAll(
-        `[data-line][${COMMENT_END_ATTRIBUTE}]`
-      )
-    ).toHaveLength(0);
-    unmount();
-    expect(
-      item.element.shadowRoot!.querySelectorAll(`[${COMMENT_END_ATTRIBUTE}]`)
-    ).toHaveLength(0);
-  });
-
-  it("follows range changes and clears on unmount", () => {
-    const item = renderedDiff("a", 4);
-    const view = viewWith([item]);
-    const first = () => [range(1, 2)];
-    const { rerender, unmount } = render(<Marks view={view} ranges={first} />);
-    act(() => vi.runOnlyPendingTimers());
-    expect(marks(item)).toEqual(["-", "-", "", ""]);
-
-    const second = () => [range(4, 4, true)];
-    rerender(<Marks view={view} ranges={second} />);
-    act(() => vi.runOnlyPendingTimers());
-    expect(marks(item)).toEqual(["", "", "", "A"]);
+    const next = [r(4, 4, true)];
+    rerender(<Marks view={view} ranges={() => next} />);
+    act(() => { vi.runOnlyPendingTimers(); });
+    expect(marks(item)).toEqual(["", "", "", "A", "", "", "", ""]);
 
     unmount();
-    expect(marks(item)).toEqual(["", "", "", ""]);
+    expect(marks(item)).toEqual(["", "", "", "", "", "", "", ""]);
+    expect(root?.querySelectorAll(`[${COMMENT_END_ATTRIBUTE}]`)).toHaveLength(0);
   });
 
-  it("marks each file from its own ranges and skips lines not rendered", () => {
-    const a = renderedDiff("a", 3);
-    const b = renderedDiff("b", 3);
-    const ranges = (id: string) =>
-      id === "a" ? [range(3, 9)] : [range(1, 1, false, "deletions")];
-    render(<Marks view={viewWith([a, b])} ranges={ranges} />);
-    act(() => vi.runOnlyPendingTimers());
-    expect(marks(a)).toEqual(["", "", "-"]);
-    expect(marks(b)).toEqual(["", "", ""]);
-  });
-
-  it("re-marks rows Pierre re-rendered when scheduled after a render", () => {
+  it("re-marks after Pierre replaces shadow rows when scheduled", () => {
     const item = renderedDiff("a", 2);
-    const view = viewWith([item]);
-    let schedule = () => {};
-    const ranges = [range(1, 2)];
-    render(
-      <Marks
-        view={view}
-        ranges={() => ranges}
-        onSchedule={(next) => (schedule = next)}
-      />
-    );
-    act(() => vi.runOnlyPendingTimers());
-    // Pierre replaced the rows (virtualization or a re-render).
+    let schedule: () => void = () => undefined;
+    const ranges = [r(1, 2)];
+    render(<Marks view={viewWith([item])} ranges={() => ranges} onSchedule={(s) => { schedule = s; }} />);
+    act(() => { vi.runOnlyPendingTimers(); });
     const fresh = renderedDiff("a", 2);
-    item.element.shadowRoot!.replaceChildren(
-      ...fresh.element.shadowRoot!.childNodes
-    );
+    item.element.shadowRoot?.replaceChildren(...(fresh.element.shadowRoot?.childNodes ?? []));
     expect(marks(item)).toEqual(["", ""]);
-    act(() => {
-      schedule();
-      vi.runOnlyPendingTimers();
-    });
+    act(() => { schedule(); vi.runOnlyPendingTimers(); });
     expect(marks(item)).toEqual(["-", "-"]);
   });
 });

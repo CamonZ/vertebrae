@@ -1,113 +1,118 @@
 import { PanelCode } from "../../shared/PanelCode";
 
+interface RhaiFormatState {
+  result: string;
+  depth: number;
+  parens: number;
+  quote: "'" | '"' | "`" | null;
+  lineComment: boolean;
+  blockComment: boolean;
+  escaped: boolean;
+  lineHasContent: boolean;
+}
+
+function append(st: RhaiFormatState, value: string): void {
+  if (!st.lineHasContent && value !== "\n") st.result += "  ".repeat(Math.max(st.depth, 0));
+  st.result += value;
+  if (value === "\n") st.lineHasContent = false;
+  else if (value.trim()) st.lineHasContent = true;
+}
+
+function newline(st: RhaiFormatState): void {
+  st.result = st.result.replace(/[ \t]+$/g, "");
+  if (st.result && !st.result.endsWith("\n")) st.result += "\n";
+  st.lineHasContent = false;
+}
+
+function stepQuoteChar(st: RhaiFormatState, ch: string): void {
+  st.result += ch;
+  if (ch.endsWith("\n")) st.lineHasContent = false;
+  else if (ch.trim()) st.lineHasContent = true;
+  if (st.escaped) st.escaped = false;
+  else if (ch === "\\") st.escaped = true;
+  else if (ch === st.quote) st.quote = null;
+}
+
+function stepWhitespaceOrChar(st: RhaiFormatState, ch: string): void {
+  if (ch === "\n") newline(st);
+  else if (/\s/.test(ch)) { if (st.lineHasContent && !st.result.endsWith(" ")) st.result += " "; }
+  else append(st, ch);
+}
+
+function stepBraceOrSpace(st: RhaiFormatState, ch: string): void {
+  if (ch === "{") {
+    if (!st.result.trimEnd().endsWith("#") && st.lineHasContent && !/\s$/.test(st.result)) append(st, " ");
+    append(st, ch);
+    st.depth++;
+    newline(st);
+  } else if (ch === "}") {
+    newline(st);
+    st.depth = Math.max(0, st.depth - 1);
+    append(st, ch);
+  } else if (ch === ";" && st.parens === 0) {
+    append(st, ch);
+    newline(st);
+  } else {
+    stepWhitespaceOrChar(st, ch);
+  }
+}
+
+function stepCodeChar(st: RhaiFormatState, ch: string, next: string | undefined): boolean {
+  if (ch === "/" && (next === "/" || next === "*")) {
+    append(st, ch + next);
+    if (next === "/") st.lineComment = true;
+    else st.blockComment = true;
+    return true;
+  }
+  if (ch === '"' || ch === "'" || ch === "`") {
+    st.quote = ch;
+    append(st, ch);
+  } else if (ch === "(") {
+    st.parens++;
+    append(st, ch);
+  } else if (ch === ")") {
+    st.parens = Math.max(0, st.parens - 1);
+    append(st, ch);
+  } else {
+    stepBraceOrSpace(st, ch);
+  }
+  return false;
+}
+
+function stepToken(st: RhaiFormatState, ch: string, next: string | undefined): boolean {
+  if (st.quote) { stepQuoteChar(st, ch); return false; }
+  if (st.lineComment) {
+    if (ch === "\n") { st.lineComment = false; newline(st); } else append(st, ch);
+    return false;
+  }
+  if (st.blockComment) {
+    append(st, ch);
+    if (ch === "*" && next === "/") { append(st, "/"); st.blockComment = false; return true; }
+    return false;
+  }
+  return stepCodeChar(st, ch, next);
+}
+
 /** Format block layout and indentation while preserving Rhai tokens and literals. */
+// eslint-disable-next-line react-refresh/only-export-components
 export function formatRhaiScript(source: string): string {
   const input = source.replace(/\r\n?/g, "\n").trim();
   if (!input) return "";
-
-  let result = "";
-  let depth = 0;
-  let parens = 0;
-  let quote: "'" | '"' | "`" | null = null;
-  let lineComment = false;
-  let blockComment = false;
-  let escaped = false;
-  let lineHasContent = false;
-
-  const indent = () => "  ".repeat(Math.max(depth, 0));
-  const append = (value: string) => {
-    if (!lineHasContent && value !== "\n") result += indent();
-    result += value;
-    if (value === "\n") lineHasContent = false;
-    else if (value.trim()) lineHasContent = true;
+  const st: RhaiFormatState = {
+    result: "", depth: 0, parens: 0, quote: null,
+    lineComment: false, blockComment: false, escaped: false, lineHasContent: false,
   };
-  const appendRaw = (value: string) => {
-    result += value;
-    if (value.endsWith("\n")) lineHasContent = false;
-    else if (value.trim()) lineHasContent = true;
-  };
-  const newline = () => {
-    result = result.replace(/[ \t]+$/g, "");
-    if (result && !result.endsWith("\n")) result += "\n";
-    lineHasContent = false;
-  };
-
-  for (let index = 0; index < input.length; index++) {
-    const char = input[index];
-    const next = input[index + 1];
-
-    if (quote) {
-      appendRaw(char);
-      if (escaped) escaped = false;
-      else if (char === "\\") escaped = true;
-      else if (char === quote) quote = null;
-      continue;
-    }
-    if (lineComment) {
-      if (char === "\n") {
-        lineComment = false;
-        newline();
-      } else append(char);
-      continue;
-    }
-    if (blockComment) {
-      append(char);
-      if (char === "*" && next === "/") {
-        append("/");
-        index++;
-        blockComment = false;
-      }
-      continue;
-    }
-
-    if ((char === "/" && next === "/") || (char === "/" && next === "*")) {
-      append(char + next);
-      index++;
-      if (next === "/") lineComment = true;
-      else blockComment = true;
-    } else if (char === '"' || char === "'" || char === "`") {
-      quote = char;
-      append(char);
-    } else if (char === "(") {
-      parens++;
-      append(char);
-    } else if (char === ")") {
-      parens = Math.max(0, parens - 1);
-      append(char);
-    } else if (char === "{") {
-      if (result.trimEnd().endsWith("#")) append(char);
-      else {
-        if (lineHasContent && !/[\s]$/.test(result)) append(" ");
-        append(char);
-      }
-      depth++;
-      newline();
-    } else if (char === "}") {
-      newline();
-      depth = Math.max(0, depth - 1);
-      append(char);
-    } else if (char === ";" && parens === 0) {
-      append(char);
-      newline();
-    } else if (char === "\n") {
-      newline();
-    } else if (/\s/.test(char)) {
-      if (lineHasContent && !result.endsWith(" ")) result += " ";
-    } else append(char);
+  for (let i = 0; i < input.length; i++) {
+    if (stepToken(st, input[i] ?? "", input[i + 1])) i++;
   }
-
-  return result.trim();
+  return st.result.trim();
 }
 
 /** Read-only formatting never enters the editor or saved source. */
 export function RhaiScript({ source }: { source: string }) {
   return (
     <div data-testid="rhai-script-highlighted">
-      <PanelCode
-        source={formatRhaiScript(source)}
-        language="rhai"
-        label="Rhai script"
-      />
+      <PanelCode source={formatRhaiScript(source)} language="rhai" label="Rhai script" />
     </div>
   );
 }

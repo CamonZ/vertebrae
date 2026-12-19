@@ -5,31 +5,22 @@ export type ActivityAnalysis = ParsedActivity & {
   analysisState?: "loading" | "unavailable";
 };
 
+const baseOperation = {
+  source: "Tool invocation",
+  activities: [] as string[],
+  relationships: [] as string[],
+};
+
 export const fallbackAnalysis: ActivityAnalysis = {
   analysisState: "unavailable",
-  operations: [
-    {
-      source: "Tool invocation",
-      activities: [],
-      relationships: [],
-      unresolved: "Activity unavailable; inspect raw call",
-    },
-  ],
+  operations: [{ ...baseOperation, unresolved: "Activity unavailable; inspect raw call" }],
 };
 
 export function unavailableAnalysis(reason: string): ActivityAnalysis {
-  return {
-    ...fallbackAnalysis,
-    operations: [{ ...fallbackAnalysis.operations[0], unresolved: reason }],
-  };
+  return { analysisState: "unavailable", operations: [{ ...baseOperation, unresolved: reason }] };
 }
+
 export const loadingAnalysis: ActivityAnalysis = {
-  ...fallbackAnalysis,
   analysisState: "loading",
-  operations: [
-    {
-      ...fallbackAnalysis.operations[0],
-      unresolved: "Analyzing tool activity",
-    },
-  ],
+  operations: [{ ...baseOperation, unresolved: "Analyzing tool activity" }],
 };

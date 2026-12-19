@@ -1909,120 +1909,24 @@
       "@typescript-eslint/no-unnecessary-condition": 2,
       "@typescript-eslint/no-confusing-void-expression": 1
     },
-    "src/components/TaskDetail/AcceptanceCriteria.test.tsx": {
-      "max-lines": 1,
-      "@typescript-eslint/unbound-method": 1
-    },
-    "src/components/TaskDetail/AcceptanceCriteria.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 6,
-      "@typescript-eslint/no-misused-promises": 1
-    },
     "src/components/TaskDetail/CodeRefsSummary.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/no-misused-promises": 1
-    },
-    "src/components/TaskDetail/ConversationLogViewer.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 3
-    },
-    "src/components/TaskDetail/ConversationLogViewer.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/TaskDetail/InlineEditField.test.tsx": {
-      "max-lines": 1,
-      "@typescript-eslint/require-await": 3
+      "complexity": 1
     },
     "src/components/TaskDetail/InlineEditField.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/no-floating-promises": 1,
-      "@typescript-eslint/no-misused-promises": 1
-    },
-    "src/components/TaskDetail/RunsInChatButton.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/TaskDetail/SpecSection.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/switch-exhaustiveness-check": 1
-    },
-    "src/components/TaskDetail/TaskCodeRefs.test.tsx": {
-      "@typescript-eslint/unbound-method": 7,
-      "@typescript-eslint/require-await": 1
+      "complexity": 1
     },
     "src/components/TaskDetail/TaskCodeRefs.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 5,
-      "complexity": 1,
-      "@typescript-eslint/no-floating-promises": 1,
-      "@typescript-eslint/no-confusing-void-expression": 10,
-      "@typescript-eslint/no-misused-promises": 3,
-      "max-lines": 1
-    },
-    "src/components/TaskDetail/TaskDetailPanel.integration.test.tsx": {
-      "@typescript-eslint/require-await": 3,
-      "@typescript-eslint/unbound-method": 4,
-      "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-condition": 2
+      "complexity": 1
     },
     "src/components/TaskDetail/TaskDetailPanel.test.tsx": {
-      "@typescript-eslint/no-unsafe-return": 1,
-      "@typescript-eslint/require-await": 10,
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "max-lines": 1,
-      "@typescript-eslint/unbound-method": 20,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/no-unnecessary-condition": 4
+      "max-lines": 1
     },
     "src/components/TaskDetail/TaskDetailPanel.tsx": {
       "complexity": 2,
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "max-lines": 1,
-      "@typescript-eslint/no-floating-promises": 3,
-      "@typescript-eslint/no-confusing-void-expression": 10,
-      "@typescript-eslint/no-unnecessary-type-assertion": 1,
-      "@typescript-eslint/no-misused-promises": 6
-    },
-    "src/components/TaskDetail/TaskRelations.test.tsx": {
-      "@typescript-eslint/unbound-method": 20,
-      "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/no-non-null-assertion": 11,
-      "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-condition": 5,
-      "@typescript-eslint/no-confusing-void-expression": 2
-    },
-    "src/components/TaskDetail/TaskRelations.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 10,
-      "max-lines": 1,
-      "@typescript-eslint/no-misused-promises": 3
-    },
-    "src/components/TaskDetail/TaskSections.test.tsx": {
-      "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/unbound-method": 9
-    },
-    "src/components/TaskDetail/TaskSections.tsx": {
-      "@typescript-eslint/switch-exhaustiveness-check": 1,
-      "@typescript-eslint/no-unnecessary-condition": 3,
-      "@typescript-eslint/no-misused-promises": 4,
-      "max-lines": 1,
-      "@typescript-eslint/no-confusing-void-expression": 3
-    },
-    "src/components/TaskDetail/conversation/EventGlyph.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 3
+      "max-lines": 1
     },
     "src/components/TaskDetail/conversation/EventGlyph.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "max-lines": 1
-    },
-    "src/components/TaskDetail/conversation/EventRenderer.test.tsx": {
-      "max-lines": 1
-    },
-    "src/components/TaskDetail/conversation/EventRenderer.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 10,
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "max-lines": 1,
-      "@typescript-eslint/switch-exhaustiveness-check": 1
+      "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/TaskList/RunStateBadge.tsx": {
       "@typescript-eslint/no-confusing-void-expression": 2
@@ -2091,34 +1995,10 @@
     "src/components/WorkflowAtlas/EdgeLabel.tsx": {
       "@typescript-eslint/restrict-template-expressions": 1
     },
-    "src/components/WorkflowAtlas/FactoriesPage.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-non-null-assertion": 5,
-      "@typescript-eslint/no-confusing-void-expression": 6
-    },
-    "src/components/WorkflowAtlas/FollowRun.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 1
-    },
     "src/components/WorkflowAtlas/FollowRun.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 6,
-      "complexity": 2,
-      "@typescript-eslint/no-unnecessary-condition": 4
-    },
-    "src/components/WorkflowAtlas/FollowRunMarker.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2
-    },
-    "src/components/WorkflowAtlas/RunConsole.test.tsx": {
-      "@typescript-eslint/require-await": 2
-    },
-    "src/components/WorkflowAtlas/RunConsole.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 10,
-      "complexity": 1,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "max-lines": 1,
-      "@typescript-eslint/no-misused-promises": 3
+      "complexity": 2
     },
     "src/components/WorkflowAtlas/ScopedMachineGraph.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 3,
       "complexity": 1
     },
     "src/components/WorkflowAtlas/StepStrip.test.tsx": {
@@ -2127,168 +2007,31 @@
     "src/components/WorkflowAtlas/StepStrip.tsx": {
       "@typescript-eslint/restrict-template-expressions": 2
     },
-    "src/components/WorkflowAtlas/WorkflowAtlas.machine.test.tsx": {
-      "@typescript-eslint/no-unsafe-return": 2,
-      "@typescript-eslint/require-await": 6,
-      "@typescript-eslint/no-non-null-assertion": 29,
-      "@typescript-eslint/no-confusing-void-expression": 25,
-      "@typescript-eslint/restrict-template-expressions": 7,
-      "max-lines": 1,
-      "@typescript-eslint/no-unsafe-member-access": 1
-    },
-    "src/components/WorkflowAtlas/WorkflowAtlas.test.tsx": {
-      "@typescript-eslint/no-unsafe-return": 1,
-      "@typescript-eslint/no-non-null-assertion": 7,
-      "max-lines": 1,
-      "@typescript-eslint/require-await": 5,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-confusing-void-expression": 20
-    },
     "src/components/WorkflowAtlas/WorkflowAtlas.tsx": {
       "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 6,
-      "@typescript-eslint/no-unnecessary-condition": 4,
-      "max-lines": 1
+      "@typescript-eslint/no-unnecessary-condition": 2
     },
     "src/components/WorkflowAtlas/WorkflowIndex.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 5,
       "complexity": 1
-    },
-    "src/components/WorkflowAtlas/adapter/AtlasMachineScene.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 11,
-      "@typescript-eslint/no-non-null-assertion": 15,
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "max-lines": 1
-    },
-    "src/components/WorkflowAtlas/adapter/TaskRunMotion.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-floating-promises": 1
-    },
-    "src/components/WorkflowAtlas/adapter/TaskRunMotion.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/restrict-template-expressions": 3
-    },
-    "src/components/WorkflowAtlas/adapter/atlasWork.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 2
     },
     "src/components/WorkflowAtlas/adapter/atlasWork.ts": {
-      "@typescript-eslint/switch-exhaustiveness-check": 1,
       "complexity": 1
-    },
-    "src/components/WorkflowAtlas/adapter/buildAtlasModel.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 20,
-      "max-lines": 1
     },
     "src/components/WorkflowAtlas/adapter/buildAtlasModel.ts": {
-      "complexity": 2,
-      "@typescript-eslint/switch-exhaustiveness-check": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1
-    },
-    "src/components/WorkflowAtlas/adapter/buildMachineFlow.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 17,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "max-lines": 1
-    },
-    "src/components/WorkflowAtlas/adapter/buildMachineFlow.ts": {
-      "@typescript-eslint/restrict-template-expressions": 7,
-      "@typescript-eslint/no-non-null-assertion": 12,
-      "complexity": 2,
-      "max-depth": 4,
-      "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-unsafe-argument": 1
-    },
-    "src/components/WorkflowAtlas/adapter/flowView.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-non-null-assertion": 8
-    },
-    "src/components/WorkflowAtlas/adapter/taskRunMotionModel.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
       "complexity": 1
     },
-    "src/components/WorkflowAtlas/adapter/useAtlasMachineFlow.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/no-non-null-assertion": 3
-    },
-    "src/components/WorkflowAtlas/adapter/useAtlasPresentation.model.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 5,
+    "src/components/WorkflowAtlas/adapter/buildMachineFlow.ts": {
       "complexity": 1,
-      "@typescript-eslint/no-non-null-assertion": 31,
-      "@typescript-eslint/no-unnecessary-condition": 10,
-      "max-depth": 2
+      "max-lines": 1
     },
     "src/components/WorkflowAtlas/adapter/useAtlasPresentation.ts": {
-      "complexity": 1,
-      "@typescript-eslint/no-non-null-assertion": 3,
-      "@typescript-eslint/no-confusing-void-expression": 4
+      "complexity": 1
     },
     "src/components/WorkflowAtlas/followState.ts": {
       "complexity": 1
     },
-    "src/components/WorkflowAtlas/hooks/usePanZoom.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 9,
-      "@typescript-eslint/no-confusing-void-expression": 2
-    },
     "src/components/WorkflowAtlas/hooks/usePanZoom.ts": {
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/restrict-template-expressions": 3
-    },
-    "src/components/WorkflowAtlas/hooks/useRunConsoleTasks.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/no-unsafe-return": 1
-    },
-    "src/components/WorkflowAtlas/hooks/useRunConsoleTasks.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/WorkflowAtlas/inspector/AcpStepProviderFields.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 2
-    },
-    "src/components/WorkflowAtlas/inspector/Inspector.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 16,
-      "@typescript-eslint/unbound-method": 22,
-      "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 5,
-      "@typescript-eslint/no-unsafe-assignment": 7,
-      "@typescript-eslint/no-unnecessary-type-assertion": 1
-    },
-    "src/components/WorkflowAtlas/inspector/RhaiScript.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 2
-    },
-    "src/components/WorkflowAtlas/inspector/StepInspector.tsx": {
-      "complexity": 4,
-      "@typescript-eslint/no-unnecessary-condition": 5,
-      "@typescript-eslint/no-confusing-void-expression": 17,
-      "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-type-assertion": 1,
-      "@typescript-eslint/no-misused-promises": 1,
-      "@typescript-eslint/restrict-plus-operands": 1,
-      "@typescript-eslint/no-non-null-assertion": 3
-    },
-    "src/components/WorkflowAtlas/inspector/StructuredInferenceQuestions.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 3
-    },
-    "src/components/WorkflowAtlas/inspector/WorkflowInspector.tsx": {
-      "complexity": 2,
-      "@typescript-eslint/no-confusing-void-expression": 11,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-misused-promises": 2,
-      "max-lines": 1
-    },
-    "src/components/WorkflowAtlas/inspector/routeSessions.ts": {
-      "@typescript-eslint/restrict-template-expressions": 2
-    },
-    "src/components/WorkflowAtlas/runConsoleData.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 8
-    },
-    "src/components/WorkflowAtlas/runConsoleData.ts": {
-      "@typescript-eslint/restrict-template-expressions": 5
+      "complexity": 1
     },
     "src/components/WorkflowPipeline/stepTypeStyling.ts": {
       "@typescript-eslint/no-unnecessary-condition": 1
@@ -2616,24 +2359,10 @@
       "@typescript-eslint/unbound-method": 2
     },
     "src/components/shared/MarkdownContent.test.tsx": {
-      "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 17,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/no-floating-promises": 1,
-      "@typescript-eslint/restrict-template-expressions": 2
+      "max-lines": 1
     },
     "src/components/shared/MarkdownContent.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "complexity": 7,
-      "max-lines": 1,
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-deprecated": 1,
-      "@typescript-eslint/no-misused-spread": 1,
-      "@typescript-eslint/use-unknown-in-catch-callback-variable": 1,
-      "@typescript-eslint/no-base-to-string": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "max-depth": 2,
-      "@typescript-eslint/no-unsafe-assignment": 1
+      "max-lines": 1
     },
     "src/components/shared/MarkdownFileReferences.tsx": {
       "@typescript-eslint/no-unnecessary-condition": 1,
@@ -2682,220 +2411,72 @@
     },
     "src/components/thread/EventRow.tsx": {
       "complexity": 5,
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2,
+      "@typescript-eslint/no-unnecessary-condition": 1,
       "max-lines": 1
     },
     "src/components/thread/Thread.tsx": {
-      "@typescript-eslint/no-unnecessary-condition": 7,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "complexity": 1,
-      "@typescript-eslint/restrict-plus-operands": 2
+      "complexity": 1
     },
     "src/components/thread/agentProseMarkdown.test.tsx": {
-      "@typescript-eslint/no-misused-spread": 2,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/thread/completedMarkdownStability.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 5
+      "@typescript-eslint/no-misused-spread": 1
     },
     "src/components/thread/find.ts": {
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 2
-    },
-    "src/components/thread/normalize.test.ts": {
-      "@typescript-eslint/no-base-to-string": 1,
-      "@typescript-eslint/no-unnecessary-type-assertion": 11,
-      "max-lines": 1,
-      "@typescript-eslint/no-non-null-assertion": 5
+      "complexity": 1
     },
     "src/components/thread/normalize.ts": {
-      "@typescript-eslint/no-redundant-type-constituents": 3,
-      "@typescript-eslint/switch-exhaustiveness-check": 3,
-      "@typescript-eslint/restrict-template-expressions": 13,
-      "complexity": 7,
-      "@typescript-eslint/no-base-to-string": 1,
-      "max-lines": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "@typescript-eslint/no-unnecessary-type-assertion": 1,
-      "@typescript-eslint/no-non-null-assertion": 2,
-      "@typescript-eslint/no-unsafe-assignment": 1
-    },
-    "src/components/thread/toolActivity/ToolActivityGroup.property.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 1,
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "max-depth": 1
-    },
-    "src/components/thread/toolActivity/ToolActivityGroup.test.tsx": {
-      "@typescript-eslint/unbound-method": 2,
-      "@typescript-eslint/require-await": 2,
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "max-lines": 1,
-      "@typescript-eslint/no-unsafe-assignment": 1,
-      "@typescript-eslint/no-unsafe-return": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/thread/toolActivity/ToolActivityGroup.tsx": {
-      "complexity": 2,
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-confusing-void-expression": 4,
+      "complexity": 5,
       "max-lines": 1
     },
+    "src/components/thread/toolActivity/ToolActivityGroup.test.tsx": {
+      "@typescript-eslint/unbound-method": 2
+    },
+    "src/components/thread/toolActivity/ToolActivityGroup.tsx": {
+      "complexity": 2
+    },
     "src/components/thread/toolActivity/grouping.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-confusing-void-expression": 5
+      "@typescript-eslint/no-confusing-void-expression": 2
     },
     "src/components/thread/toolActivity/grouping.ts": {
       "@typescript-eslint/restrict-template-expressions": 1
     },
-    "src/components/thread/toolActivity/useActivities.property.test.tsx": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/require-await": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
-    },
     "src/components/thread/toolActivity/useActivities.test.tsx": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-confusing-void-expression": 9,
-      "@typescript-eslint/require-await": 1
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/thread/toolActivity/useActivities.ts": {
-      "complexity": 1,
-      "@typescript-eslint/no-unsafe-assignment": 1,
-      "@typescript-eslint/no-unsafe-return": 1
+      "complexity": 1
     },
     "src/components/thread/toolActivity/useDecisionActivities.test.tsx": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-confusing-void-expression": 7,
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/require-await": 2
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/thread/toolActivity/useDecisionActivities.ts": {
       "max-depth": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/no-unsafe-assignment": 1
+      "@typescript-eslint/no-unnecessary-condition": 1
     },
     "src/components/thread/toolChange/DiffCommentThread.test.tsx": {
-      "@typescript-eslint/unbound-method": 1,
-      "@typescript-eslint/no-floating-promises": 1,
-      "@typescript-eslint/no-non-null-assertion": 1
+      "@typescript-eslint/unbound-method": 1
     },
     "src/components/thread/toolChange/DiffCommentThread.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "@typescript-eslint/no-unnecessary-condition": 1,
-      "@typescript-eslint/unbound-method": 10,
-      "complexity": 2,
-      "max-lines": 1
+      "complexity": 2
     },
     "src/components/thread/toolChange/InlinePatchView.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 1,
       "@typescript-eslint/no-unnecessary-condition": 1,
-      "complexity": 1,
-      "@typescript-eslint/no-non-null-assertion": 2
-    },
-    "src/components/thread/toolChange/PatchFiles.test.tsx": {
-      "@typescript-eslint/no-unsafe-assignment": 1,
-      "@typescript-eslint/no-floating-promises": 1,
-      "@typescript-eslint/no-confusing-void-expression": 1
+      "complexity": 1
     },
     "src/components/thread/toolChange/PatchFiles.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/restrict-template-expressions": 1
-    },
-    "src/components/thread/toolChange/ResizableDiffViewport.test.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 6,
-      "@typescript-eslint/restrict-template-expressions": 7,
-      "@typescript-eslint/no-floating-promises": 1
-    },
-    "src/components/thread/toolChange/ResizableDiffViewport.tsx": {
-      "@typescript-eslint/no-confusing-void-expression": 2,
-      "@typescript-eslint/no-unnecessary-condition": 2
-    },
-    "src/components/thread/toolChange/ToolChangeBlock.review.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 2
-    },
-    "src/components/thread/toolChange/ToolChangeBlock.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "@typescript-eslint/no-unnecessary-type-assertion": 1
+      "complexity": 1
     },
     "src/components/thread/toolChange/ToolChangeBlock.tsx": {
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 1
-    },
-    "src/components/thread/toolChange/commentedLines.test.tsx": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-non-null-assertion": 7,
-      "@typescript-eslint/no-floating-promises": 6
-    },
-    "src/components/thread/toolChange/diffComments.property.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 5,
-      "complexity": 2,
-      "@typescript-eslint/restrict-template-expressions": 6,
-      "@typescript-eslint/no-unnecessary-condition": 4,
-      "@typescript-eslint/no-unnecessary-type-assertion": 1,
-      "@typescript-eslint/no-non-null-assertion": 10,
-      "max-depth": 1
-    },
-    "src/components/thread/toolChange/diffComments.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 1,
-      "@typescript-eslint/no-non-null-assertion": 3,
-      "max-lines": 1
+      "complexity": 1
     },
     "src/components/thread/toolChange/diffComments.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 4,
-      "complexity": 1,
-      "max-depth": 2
-    },
-    "src/components/thread/toolChange/diffCursor.test.ts": {
-      "@typescript-eslint/no-non-null-assertion": 3
-    },
-    "src/components/thread/toolChange/diffCursor.ts": {
-      "complexity": 1,
-      "@typescript-eslint/no-unnecessary-condition": 3,
-      "max-lines": 1
-    },
-    "src/components/thread/toolChange/diffGaps.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 3,
-      "@typescript-eslint/no-non-null-assertion": 2
-    },
-    "src/components/thread/toolChange/diffLineMapper.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 26,
-      "@typescript-eslint/no-confusing-void-expression": 6,
-      "complexity": 1,
-      "@typescript-eslint/no-non-null-assertion": 23,
-      "max-depth": 4,
-      "@typescript-eslint/no-unnecessary-condition": 2,
-      "max-lines": 1
-    },
-    "src/components/thread/toolChange/diffLineMapper.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-non-null-assertion": 3,
-      "max-lines": 1
-    },
-    "src/components/thread/toolChange/diffLineMapper.ts": {
-      "@typescript-eslint/no-unnecessary-condition": 5,
-      "@typescript-eslint/no-non-null-assertion": 1,
-      "complexity": 4,
-      "max-depth": 1,
-      "max-lines": 1,
-      "@typescript-eslint/restrict-template-expressions": 4
-    },
-    "src/components/thread/toolChange/diffPatchBuilder.test.helpers.ts": {
-      "@typescript-eslint/restrict-template-expressions": 4,
-      "complexity": 1,
       "@typescript-eslint/no-unnecessary-condition": 1
     },
-    "src/components/thread/toolChange/diffScenario.test.helpers.ts": {
-      "@typescript-eslint/restrict-template-expressions": 2,
-      "@typescript-eslint/no-non-null-assertion": 2
+    "src/components/thread/toolChange/diffCursor.ts": {
+      "complexity": 1
     },
-    "src/components/thread/toolChange/diffSelection.property.test.ts": {
-      "@typescript-eslint/no-confusing-void-expression": 3,
-      "@typescript-eslint/no-non-null-assertion": 11
+    "src/components/thread/toolChange/diffLineMapper.ts": {
+      "complexity": 3,
+      "max-lines": 1
     },
     "src/components/thread/toolChange/diffWorkerPool.test.ts": {
       "@typescript-eslint/no-extraneous-class": 1
@@ -2904,16 +2485,10 @@
       "@typescript-eslint/no-confusing-void-expression": 1
     },
     "src/components/thread/toolChange/lineMarks.ts": {
-      "complexity": 1,
-      "max-depth": 4
+      "complexity": 1
     },
     "src/components/thread/toolChange/useWorktreeDelta.ts": {
       "@typescript-eslint/no-confusing-void-expression": 1
-    },
-    "src/components/thread/toolChange/worktreeDelta.property.test.ts": {
-      "@typescript-eslint/restrict-template-expressions": 10,
-      "@typescript-eslint/no-confusing-void-expression": 4,
-      "@typescript-eslint/no-non-null-assertion": 2
     },
     "src/components/thread/toolChange/worktreeDelta.ts": {
       "complexity": 1

@@ -55,11 +55,15 @@ export function fixture(): {
     step("pause", "stop", 6),
     step("done", "finish", 7),
   ]);
-  a.workflow_steps[2].transitions_to = ["choose", "llm"];
-  a.workflow_steps[2].transition_sessions = {
-    llm: { mode: "resume", step_id: "typed" },
-  };
-  a.workflow_steps[3].transitions_to = ["llm", "choose", "done", "approve"];
+  const scriptStep = a.workflow_steps.at(2);
+  const chooseStep = a.workflow_steps.at(3);
+  if (scriptStep) {
+    scriptStep.transitions_to = ["choose", "llm"];
+    scriptStep.transition_sessions = { llm: { mode: "resume", step_id: "typed" } };
+  }
+  if (chooseStep) {
+    chooseStep.transitions_to = ["llm", "choose", "done", "approve"];
+  }
   const b = workflow("b", [
     step("start", "execute", 0),
     step("end", "finish", 1),

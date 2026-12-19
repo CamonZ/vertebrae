@@ -1,9 +1,3 @@
-/**
- * Pure comment-level logic for diff review: where a pending diff comment is
- * shown (its home patch and every projected location), capturing a comment
- * from a gutter selection, and marking All Changes comments outdated when
- * their patch changes. Line arithmetic lives in `diffLineMapper`.
- */
 import type { ComparisonSnapshot } from "../../../bindings";
 import type {
   DiffCommentHome,
@@ -27,7 +21,6 @@ import {
 } from "./diffLineMapper";
 import { parseWorktreeDelta } from "./worktreeDelta";
 
-/** The All Changes patch as last loaded, parsed. */
 export interface WorktreeSnapshot {
   wholeBranch: boolean;
   comparisonIdentity?: string;
@@ -35,113 +28,65 @@ export interface WorktreeSnapshot {
   files: readonly FilePatch[];
 }
 
-/** Where comments and discussions on the worktree's Changes live. */
-export function worktreeHome(
-  worktree:
-    | Pick<WorktreeSnapshot, "wholeBranch" | "comparisonIdentity">
-    | null
-    | undefined
-): DiffCommentHome {
-  return {
-    kind: "worktree",
-    wholeBranch: worktree?.wholeBranch ?? false,
-    comparisonIdentity: worktree?.comparisonIdentity,
-  };
-}
-
 export type ReviewSurface =
   | { kind: "worktree" }
   | { kind: "tool_call"; toolUseId: string };
 
-/** One place a comment is drawn. */
 export interface Placement {
   commentId: string;
   surface: ReviewSurface;
-  /** The file's canonical path in the surface's patch. */
   path: string;
   side: DiffSide;
   startLine: number;
-  /** The annotation is drawn after this line; 0 for a file-level comment. */
   endLine: number;
-  /** The comment lives here (rather than being projected from elsewhere). */
   home: boolean;
 }
 
-export function parseWorktreeSnapshot(
-  wholeBranch: boolean,
-  patches: readonly string[]
-): WorktreeSnapshot {
+export function worktreeHome(
+  worktree: Pick<WorktreeSnapshot, "wholeBranch" | "comparisonIdentity"> | null | undefined
+): DiffCommentHome {
   return {
-    wholeBranch,
-    files: patches.flatMap((patch) => (patch ? parsePatch(patch) : [])),
+    kind: "worktree",
+    wholeBranch: worktree?.wholeBranch ?? false,
+    ...(worktree?.comparisonIdentity !== undefined
+      ? { comparisonIdentity: worktree.comparisonIdentity }
+      : {}),
   };
 }
 
-/**
- * Recorded worktree patches in the order they were recorded. Entries without
- * a usable patch are skipped.
- */
-export function buildToolChain(
-  annotations: ToolAnnotations | undefined
-): ToolPatch[] {
-  const entries: Array<{
-    id: string;
-    at: number;
-    order: number;
-    patch: string;
-  }> = [];
+export function parseWorktreeSnapshot(wholeBranch: boolean, patches: readonly string[]): WorktreeSnapshot {
+  return { wholeBranch, files: patches.flatMap((p) => (p ? parsePatch(p) : [])) };
+}
+
+export function buildToolChain(annotations: ToolAnnotations | undefined): ToolPatch[] {
+  const entries: { id: string; at: number; order: number; patch: string }[] = [];
   let order = 0;
   for (const [id, byKind] of Object.entries(annotations ?? {})) {
-    const annotation = byKind.worktree_delta;
-    const delta = annotation && parseWorktreeDelta(annotation.payload);
-    if (!annotation || !delta || delta.patch.trim().length === 0) continue;
-    const at = Date.parse(annotation.recorded_at);
-    entries.push({
-      id,
-      at: Number.isNaN(at) ? 0 : at,
-      order: order++,
-      patch: delta.patch,
-    });
+    const ann = new Map(Object.entries(byKind)).get("worktree_delta");
+    const delta = ann ? parseWorktreeDelta(ann.payload) : null;
+    if (!ann || !delta || delta.patch.trim().length === 0) continue;
+    const at = Date.parse(ann.recorded_at);
+    entries.push({ id, at: Number.isNaN(at) ? 0 : at, order: order++, patch: delta.patch });
   }
   entries.sort((a, b) => a.at - b.at || a.order - b.order);
   return entries.map(({ id, patch }) => ({ id, files: parsePatch(patch) }));
 }
 
-/** Split sorted-or-not line numbers into runs of consecutive lines. */
-function runsOf(lines: readonly number[]): Array<[number, number]> {
-  const sorted = [...new Set(lines)].sort((a, b) => a - b);
-  const runs: Array<[number, number]> = [];
-  for (const line of sorted) {
-    const last = runs[runs.length - 1];
+function runsOf(lines: readonly number[]): [number, number][] {
+  const runs: [number, number][] = [];
+  for (const line of [...new Set(lines)].sort((a, b) => a - b)) {
+    const last = runs.at(-1);
     if (last && line === last[1] + 1) last[1] = line;
     else runs.push([line, line]);
   }
   return runs;
 }
 
-function fileFor(
-  files: readonly FilePatch[],
-  path: string
-): FilePatch | undefined {
-  return files.find((file) => canonicalPath(file) === path);
-}
+const fileFor = (files: readonly FilePatch[], path: string): FilePatch | undefined =>
+  files.find((f) => canonicalPath(f) === path);
 
-function span(comment: PendingDiffComment): LineSpan {
-  return {
-    side: comment.side,
-    startLine: comment.startLine,
-    endLine: comment.endLine,
-  };
-}
-
-function homePlacement(
-  comment: PendingDiffComment,
-  surface: ReviewSurface,
-  file: FilePatch
-): Placement {
-  // Outdated comments stay at their last known lines, or at file level when
-  // those lines are gone.
-  const shown = spanRows(file, span(comment)) !== null;
+function homePlacement(comment: PendingDiffComment, surface: ReviewSurface, file: FilePatch): Placement {
+  const shown = spanRows(file, { side: comment.side, startLine: comment.startLine, endLine: comment.endLine }) !== null;
   return {
     commentId: comment.id,
     surface,
@@ -153,92 +98,105 @@ function homePlacement(
   };
 }
 
-/**
- * Every place the pending diff comments are drawn.
- *
- * A comment is always drawn on its home patch (when that patch is loaded). A
- * tool-call comment is also drawn on All Changes where its line exists; an
- * All Changes comment is also drawn on the one tool call that produced each
- * of its lines. Outdated All Changes comments are not projected.
- */
+function pushProjected(
+  out: Placement[],
+  comment: PendingDiffComment,
+  surface: ReviewSurface,
+  target: FilePatch,
+  lines: readonly number[]
+): void {
+  for (const [startLine, endLine] of runsOf(lines)) {
+    out.push({ commentId: comment.id, surface, path: canonicalPath(target), side: comment.side, startLine, endLine, home: false });
+  }
+}
+
+function collectToolCallTargets(
+  comment: PendingDiffComment,
+  index: number,
+  file: FilePatch,
+  chain: readonly ToolPatch[],
+  worktree: WorktreeSnapshot
+): Map<FilePatch, number[]> {
+  const landed = new Map<FilePatch, number[]>();
+  for (let line = comment.startLine; line <= comment.endLine; line++) {
+    const row = findRow(file, comment.side, line)?.row;
+    const target = row && projectToolRowToWorktree(chain, index, file, row, worktree.files);
+    const num = target ? rowLine(target.location.row, comment.side) : null;
+    if (target && num !== null) landed.set(target.file, [...(landed.get(target.file) ?? []), num]);
+  }
+  return landed;
+}
+
+function projectFromToolCall(
+  comment: PendingDiffComment,
+  toolUseId: string,
+  chain: readonly ToolPatch[],
+  worktree: WorktreeSnapshot | null,
+  out: Placement[]
+): void {
+  const index = chain.findIndex((p) => p.id === toolUseId);
+  const patch = index >= 0 ? chain.at(index) : undefined;
+  const file = patch ? fileFor(patch.files, comment.path) : undefined;
+  if (!file) return;
+  out.push(homePlacement(comment, { kind: "tool_call", toolUseId }, file));
+  if (!worktree) return;
+  for (const [target, lines] of collectToolCallTargets(comment, index, file, chain, worktree)) {
+    pushProjected(out, comment, { kind: "worktree" }, target, lines);
+  }
+}
+
+function collectWorktreeTargets(
+  comment: PendingDiffComment,
+  file: FilePatch,
+  chain: readonly ToolPatch[]
+): Map<string, { file: FilePatch; lines: number[] }> {
+  const landed = new Map<string, { file: FilePatch; lines: number[] }>();
+  for (let line = comment.startLine; line <= comment.endLine; line++) {
+    const row = findRow(file, comment.side, line)?.row;
+    const target = row && projectWorktreeRowToToolCall(chain, file, row);
+    const num = target ? rowLine(target.location.row, comment.side) : null;
+    const patch = target ? chain.at(target.patchIndex) : undefined;
+    if (target && num !== null && patch) {
+      const entry = landed.get(patch.id) ?? { file: target.file, lines: [] };
+      entry.lines.push(num);
+      landed.set(patch.id, entry);
+    }
+  }
+  return landed;
+}
+
+function projectFromWorktree(
+  comment: PendingDiffComment,
+  chain: readonly ToolPatch[],
+  worktree: WorktreeSnapshot | null,
+  out: Placement[]
+): void {
+  const file = worktree ? fileFor(worktree.files, comment.path) : undefined;
+  if (!file) return;
+  out.push(homePlacement(comment, { kind: "worktree" }, file));
+  if (comment.outdated) return;
+  for (const [toolUseId, { file: target, lines }] of collectWorktreeTargets(comment, file, chain)) {
+    pushProjected(out, comment, { kind: "tool_call", toolUseId }, target, lines);
+  }
+}
+
 export function computePlacements(
   comments: readonly PendingComment[],
   chain: readonly ToolPatch[],
   worktree: WorktreeSnapshot | null
 ): Placement[] {
-  const placements: Placement[] = [];
+  const out: Placement[] = [];
   for (const comment of comments) {
     if (comment.kind !== "diff") continue;
     if (comment.home.kind === "tool_call") {
-      const toolUseId = comment.home.toolUseId;
-      const index = chain.findIndex((patch) => patch.id === toolUseId);
-      const file = index >= 0 && fileFor(chain[index].files, comment.path);
-      if (!file) continue;
-      placements.push(
-        homePlacement(comment, { kind: "tool_call", toolUseId }, file)
-      );
-      if (!worktree) continue;
-      const landed = new Map<FilePatch, number[]>();
-      for (let line = comment.startLine; line <= comment.endLine; line++) {
-        const row = findRow(file, comment.side, line)?.row;
-        const target =
-          row &&
-          projectToolRowToWorktree(chain, index, file, row, worktree.files);
-        const number = target && rowLine(target.location.row, comment.side);
-        if (target && number != null) {
-          landed.set(target.file, [...(landed.get(target.file) ?? []), number]);
-        }
-      }
-      for (const [target, lines] of landed) {
-        for (const [startLine, endLine] of runsOf(lines)) {
-          placements.push({
-            commentId: comment.id,
-            surface: { kind: "worktree" },
-            path: canonicalPath(target),
-            side: comment.side,
-            startLine,
-            endLine,
-            home: false,
-          });
-        }
-      }
-      continue;
-    }
-
-    const file = worktree && fileFor(worktree.files, comment.path);
-    if (!worktree || !file) continue;
-    placements.push(homePlacement(comment, { kind: "worktree" }, file));
-    if (comment.outdated) continue;
-    const landed = new Map<string, { file: FilePatch; lines: number[] }>();
-    for (let line = comment.startLine; line <= comment.endLine; line++) {
-      const row = findRow(file, comment.side, line)?.row;
-      const target = row && projectWorktreeRowToToolCall(chain, file, row);
-      const number = target && rowLine(target.location.row, comment.side);
-      if (target && number != null) {
-        const toolUseId = chain[target.patchIndex].id;
-        const entry = landed.get(toolUseId) ?? { file: target.file, lines: [] };
-        entry.lines.push(number);
-        landed.set(toolUseId, entry);
-      }
-    }
-    for (const [toolUseId, { file: target, lines }] of landed) {
-      for (const [startLine, endLine] of runsOf(lines)) {
-        placements.push({
-          commentId: comment.id,
-          surface: { kind: "tool_call", toolUseId },
-          path: canonicalPath(target),
-          side: comment.side,
-          startLine,
-          endLine,
-          home: false,
-        });
-      }
+      projectFromToolCall(comment, comment.home.toolUseId, chain, worktree, out);
+    } else {
+      projectFromWorktree(comment, chain, worktree, out);
     }
   }
-  return placements;
+  return out;
 }
 
-/** Build a pending comment from a resolved selection; null if no row matches. */
 export function createDiffComment(input: {
   id: string;
   body: string;
@@ -262,25 +220,15 @@ export function createDiffComment(input: {
   };
 }
 
-/**
- * Re-evaluate All Changes comments against a freshly loaded patch (refresh,
- * baseline toggle, or HEAD moving). The hunk is rebuilt for the comment's
- * stored lines; if it differs from the captured one the comment is outdated.
- * Returns the same array when nothing changed.
- */
 export function reconcileWorktreeComments(
   comments: readonly PendingComment[],
   worktree: WorktreeSnapshot
 ): readonly PendingComment[] {
   let changed = false;
   const next = comments.map((comment) => {
-    if (comment.kind !== "diff" || comment.home.kind !== "worktree") {
-      return comment;
-    }
+    if (comment.kind !== "diff" || comment.home.kind !== "worktree") return comment;
     const file = fileFor(worktree.files, comment.path);
-    const rebuilt = file
-      ? captureHunk(file, comment.side, comment.endLine)
-      : null;
+    const rebuilt = file ? captureHunk(file, comment.side, comment.endLine) : null;
     const outdated =
       rebuilt !== comment.hunk ||
       (comment.home.comparisonIdentity !== undefined &&

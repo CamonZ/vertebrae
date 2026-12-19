@@ -1,253 +1,134 @@
-/* ──────────────────────────────────────────────────────────────────
-   Session directives: route decisions read from Sacrum's opaque
-   route_config, and step transitions read from the pipeline summary.
-
-   A route rule or the default decision may carry
-   `session: {mode: "new" | "resume" | "fork", step_id?}` choosing how its
-   llm_inference destination enters a provider conversation; `step_id` names
-   the step whose conversation is resumed or forked and defaults to the
-   destination. A decision without one starts a new conversation. An
-   inter_workflow decision must name `step_id`, a step of the route's own
-   workflow, because its destination is chosen at route time. A non-route
-   step's transition may carry the same directive, and a wait_children step's
-   config may carry `{mode: "fork", step_id}` that every child run enters
-   with. The inspector and the Atlas only display these; Sacrum validates
-   them.
-   ────────────────────────────────────────────────────────────────── */
-import type {
-  JsonValue,
-  SessionDirective as TransitionSession,
-} from "../../../bindings";
+import type { JsonValue, SessionDirective as TransitionSession } from "../../../bindings";
 
 export type SessionMode = "new" | "resume" | "fork";
 
 export interface SessionDirective {
   mode: SessionMode;
-  /** The step whose conversation is resumed or forked; null = destination. */
   stepId: string | null;
 }
 
 export interface RouteDecision {
   key: string;
-  /** Rule id, or "default". */
   label: string;
-  /** Intra-workflow destination step, when the transition is intra_workflow. */
   targetStepId: string | null;
-  /** Destination workflow, when the transition is inter_workflow. */
   targetWorkflowId: string | null;
   session: SessionDirective | null;
 }
 
+export interface SessionEntry {
+  key: string;
+  fromStepId: string;
+  decision: RouteDecision;
+  role: "destination" | "source";
+}
+
 type JsonObject = { [key: string]: JsonValue | undefined };
+const asObj = (v: JsonValue | undefined): JsonObject | null =>
+  v !== null && typeof v === "object" && !Array.isArray(v) ? (v as JsonObject) : null;
+const asStr = (v: JsonValue | undefined): string | null =>
+  typeof v === "string" && v.length > 0 ? v : null;
 
-function asObject(value: JsonValue | undefined): JsonObject | null {
-  return value !== null && typeof value === "object" && !Array.isArray(value)
-    ? (value as JsonObject)
-    : null;
+function sessionDirective(v: JsonValue | undefined): SessionDirective | null {
+  const s = asObj(v);
+  const mode = asStr(s?.mode);
+  return mode === "new" || mode === "resume" || mode === "fork" ? { mode, stepId: asStr(s?.step_id) } : null;
 }
 
-function asString(value: JsonValue | undefined): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-function sessionDirective(
-  value: JsonValue | undefined
-): SessionDirective | null {
-  const session = asObject(value);
-  const mode = asString(session?.mode);
-  if (mode !== "new" && mode !== "resume" && mode !== "fork") return null;
-  return { mode, stepId: asString(session?.step_id) };
-}
-
-function decision(
-  value: JsonValue | undefined,
-  key: string,
-  label: string
-): RouteDecision | null {
-  const object = asObject(value);
-  if (!object) return null;
-  const transition = asObject(object.transition);
-  const type = asString(transition?.type);
+function decision(v: JsonValue | undefined, key: string, label: string): RouteDecision | null {
+  const obj = asObj(v);
+  if (!obj) return null;
+  const tr = asObj(obj.transition);
+  const type = asStr(tr?.type);
   return {
-    key,
-    label,
-    targetStepId:
-      type === "intra_workflow" ? asString(transition?.step_id) : null,
-    targetWorkflowId:
-      type === "inter_workflow" ? asString(transition?.workflow_id) : null,
-    session: sessionDirective(object.session),
+    key, label,
+    targetStepId: type === "intra_workflow" ? asStr(tr?.step_id) : null,
+    targetWorkflowId: type === "inter_workflow" ? asStr(tr?.workflow_id) : null,
+    session: sessionDirective(obj.session),
   };
 }
 
-/** Every rule, in order, then the default decision when one is set. */
-export function routeDecisions(
-  routeConfig: JsonValue | null | undefined
-): RouteDecision[] {
-  const config = asObject(routeConfig ?? undefined);
-  if (!config) return [];
-  const rules = Array.isArray(config.rules) ? config.rules : [];
-  const decisions = rules.map((rule, index) =>
-    decision(rule, `rule-${index}`, asString(asObject(rule)?.id) ?? `#${index}`)
-  );
-  decisions.push(decision(config.default, "default", "default"));
-  return decisions.filter((entry): entry is RouteDecision => entry !== null);
+export function routeDecisions(routeConfig: JsonValue | null | undefined): RouteDecision[] {
+  const cfg = asObj(routeConfig ?? undefined);
+  if (!cfg) return [];
+  const rules = Array.isArray(cfg.rules) ? cfg.rules : [];
+  const out = rules.map((r, i) => decision(r, `rule-${String(i)}`, asStr(asObj(r)?.id) ?? `#${String(i)}`));
+  out.push(decision(cfg.default, "default", "default"));
+  return out.filter((e): e is RouteDecision => e !== null);
 }
 
-/** The step whose conversation a directive continues: its step_id, else the destination. */
 export function sessionSourceStepId(entry: RouteDecision): string | null {
   return entry.session?.stepId ?? entry.targetStepId;
 }
 
-export interface SessionEntry {
-  key: string;
-  /** The route step deciding, or the step whose transition carries the directive. */
-  fromStepId: string;
-  decision: RouteDecision;
-  /** `destination`: the decision enters this step; `source`: it continues this step's conversation elsewhere. */
-  role: "destination" | "source";
+function pushEntry(entries: SessionEntry[], stepId: string, fromStepId: string, d: RouteDecision): void {
+  if (d.targetStepId === stepId) {
+    entries.push({ key: `${fromStepId}:${d.key}:destination`, fromStepId, decision: d, role: "destination" });
+  } else if (d.session?.stepId === stepId) {
+    entries.push({ key: `${fromStepId}:${d.key}:source`, fromStepId, decision: d, role: "source" });
+  }
 }
 
-/**
- * The route decisions that enter `stepId`, and those that resume or fork
- * `stepId`'s conversation into another step.
- */
 export function sessionEntriesFor(
   stepId: string,
-  routes: { routeStepId: string; routeConfig: JsonValue | null | undefined }[]
+  routes: { routeStepId: string; routeConfig: JsonValue | null | undefined }[],
 ): SessionEntry[] {
   const entries: SessionEntry[] = [];
   for (const { routeStepId, routeConfig } of routes) {
-    for (const entry of routeDecisions(routeConfig)) {
-      if (entry.targetStepId === stepId) {
-        entries.push({
-          key: `${routeStepId}:${entry.key}:destination`,
-          fromStepId: routeStepId,
-          decision: entry,
-          role: "destination",
-        });
-      } else if (entry.session?.stepId === stepId) {
-        entries.push({
-          key: `${routeStepId}:${entry.key}:source`,
-          fromStepId: routeStepId,
-          decision: entry,
-          role: "source",
-        });
-      }
-    }
+    for (const d of routeDecisions(routeConfig)) pushEntry(entries, stepId, routeStepId, d);
   }
   return entries;
 }
 
-/**
- * The transitions whose session directive enters `stepId`, and those that
- * resume or fork `stepId`'s conversation into another step. Each is shaped as
- * a decision labelled `transition`.
- */
 export function transitionSessionEntriesFor(
   stepId: string,
-  steps: {
-    stepId: string;
-    transitionSessions: Partial<Record<string, TransitionSession>>;
-  }[]
+  steps: { stepId: string; transitionSessions: Partial<Record<string, TransitionSession>> }[],
 ): SessionEntry[] {
   const entries: SessionEntry[] = [];
   for (const { stepId: fromStepId, transitionSessions } of steps) {
-    for (const [target, session] of Object.entries(transitionSessions)) {
-      if (!session) continue;
-      const decision: RouteDecision = {
-        key: `transition-${target}`,
-        label: "transition",
-        targetStepId: target,
-        targetWorkflowId: null,
-        session: { mode: session.mode, stepId: session.step_id ?? null },
-      };
-      if (target === stepId) {
-        entries.push({
-          key: `${fromStepId}:${decision.key}:destination`,
-          fromStepId,
-          decision,
-          role: "destination",
-        });
-      } else if (session.step_id === stepId) {
-        entries.push({
-          key: `${fromStepId}:${decision.key}:source`,
-          fromStepId,
-          decision,
-          role: "source",
-        });
-      }
+    for (const [target, s] of Object.entries(transitionSessions)) {
+      if (!s) continue;
+      pushEntry(entries, stepId, fromStepId, {
+        key: `transition-${target}`, label: "transition", targetStepId: target, targetWorkflowId: null,
+        session: { mode: s.mode, stepId: s.step_id ?? null },
+      });
     }
   }
   return entries;
 }
 
-/**
- * The wait_children steps whose children fork `stepId`'s conversation, each
- * shaped as a decision labelled `children` with no destination step.
- */
 export function childSessionEntriesFor(
   stepId: string,
-  waits: { waitStepId: string; session: TransitionSession | null }[]
+  waits: { waitStepId: string; session: TransitionSession | null }[],
 ): SessionEntry[] {
   return waits.flatMap(({ waitStepId, session }) =>
     session?.step_id === stepId
-      ? [
-          {
-            key: `${waitStepId}:children:source`,
-            fromStepId: waitStepId,
-            decision: {
-              key: "children",
-              label: "children",
-              targetStepId: null,
-              targetWorkflowId: null,
-              session: { mode: session.mode, stepId: session.step_id ?? null },
-            },
-            role: "source" as const,
+      ? [{
+          key: `${waitStepId}:children:source`, fromStepId: waitStepId, role: "source" as const,
+          decision: {
+            key: "children", label: "children", targetStepId: null, targetWorkflowId: null,
+            session: { mode: session.mode, stepId: session.step_id ?? null },
           },
-        ]
-      : []
+        }]
+      : [],
   );
 }
 
-/**
- * Edge labels for a route step's intra-workflow transitions, keyed by target
- * step id: each decision taking that edge as `<rule> · <mode>` (`new` when
- * the decision has no directive), joined when several share the edge.
- */
-export function routeTransitionLabels(
-  routeConfig: JsonValue | null | undefined
-): Map<string, string> {
+export function routeTransitionLabels(routeConfig: JsonValue | null | undefined): Map<string, string> {
   const byTarget = new Map<string, string[]>();
-  for (const entry of routeDecisions(routeConfig)) {
-    if (!entry.targetStepId) continue;
-    const labels = byTarget.get(entry.targetStepId) ?? [];
-    labels.push(`${entry.label} · ${entry.session?.mode ?? "new"}`);
-    byTarget.set(entry.targetStepId, labels);
+  for (const e of routeDecisions(routeConfig)) {
+    if (!e.targetStepId) continue;
+    byTarget.set(e.targetStepId, [...(byTarget.get(e.targetStepId) ?? []), `${e.label} · ${e.session?.mode ?? "new"}`]);
   }
-  return new Map(
-    [...byTarget].map(([target, labels]) => [target, labels.join(", ")])
-  );
+  return new Map([...byTarget].map(([t, ls]) => [t, ls.join(", ")]));
 }
 
-/**
- * Edge labels for a non-route step's transitions, keyed by target step id:
- * the directive's mode, plus ` · <step>` when it continues the conversation of
- * a step other than the destination. Transitions without a directive have no
- * label.
- */
 export function transitionSessionLabels(
   sessions: Partial<Record<string, TransitionSession>> | null | undefined,
-  stepName: (id: string) => string
+  stepName: (id: string) => string,
 ): Map<string, string> {
   const labels = new Map<string, string>();
-  for (const [target, session] of Object.entries(sessions ?? {})) {
-    if (!session) continue;
-    labels.set(
-      target,
-      session.step_id && session.step_id !== target
-        ? `${session.mode} · ${stepName(session.step_id)}`
-        : session.mode
-    );
+  for (const [target, s] of Object.entries(sessions ?? {})) {
+    if (s) labels.set(target, s.step_id && s.step_id !== target ? `${s.mode} · ${stepName(s.step_id)}` : s.mode);
   }
   return labels;
 }

@@ -1,8 +1,3 @@
-/**
- * Validation and summarisation of the opaque `worktree_delta` annotation
- * payload recorded by the backend (see `local_chat/worktree_delta`).
- */
-
 export type ChangeStatus = "added" | "modified" | "deleted" | "renamed";
 
 export type MarkerReason =
@@ -17,7 +12,6 @@ export interface ChangedFile {
   oldPath?: string;
   status: ChangeStatus;
   marker?: MarkerReason;
-  /** Hunk-derived counts; absent when the patch does not cover this file. */
   additions?: number;
   deletions?: number;
 }
@@ -46,14 +40,15 @@ export const MARKER_TEXT: Record<MarkerReason, string> = {
   unreadable: "File unreadable — diff not shown",
 };
 
-function isRecord(v: unknown): v is Record<string, unknown> {
-  return typeof v === "object" && v !== null && !Array.isArray(v);
+const isRecord = (v: unknown): v is Record<string, unknown> =>
+  typeof v === "object" && v !== null && !Array.isArray(v);
+
+function tallyLine(cur: { additions: number; deletions: number }, line: string): void {
+  if (line.startsWith("+")) cur.additions += 1;
+  else if (line.startsWith("-")) cur.deletions += 1;
 }
 
-/** Per-file +/- counts keyed by new path; headers and hunk markers excluded. */
-export function countPatchLines(
-  patch: string
-): Map<string, { additions: number; deletions: number }> {
+export function countPatchLines(patch: string): Map<string, { additions: number; deletions: number }> {
   const counts = new Map<string, { additions: number; deletions: number }>();
   let current: { additions: number; deletions: number } | null = null;
   let inHunk = false;
@@ -61,61 +56,52 @@ export function countPatchLines(
     if (line.startsWith("diff --git ")) {
       current = { additions: 0, deletions: 0 };
       inHunk = false;
-      const m = /^diff --git a\/(.+) b\/(.+)$/.exec(line);
-      if (m) counts.set(m[2], current);
-      continue;
-    }
-    if (!current) continue;
-    if (line.startsWith("@@")) {
+      const newPath = /^diff --git a\/(.+) b\/(.+)$/.exec(line)?.at(2);
+      if (newPath) counts.set(newPath, current);
+    } else if (current && line.startsWith("@@")) {
       inHunk = true;
-    } else if (inHunk) {
-      if (line.startsWith("+")) current.additions += 1;
-      else if (line.startsWith("-")) current.deletions += 1;
+    } else if (current && inHunk) {
+      tallyLine(current, line);
     }
   }
   return counts;
 }
 
-/**
- * Validate an annotation payload. Returns null when it is not a usable
- * worktree delta, and null when nothing changed (no files, no patch).
- */
+function parseMarker(raw: unknown): MarkerReason | null | undefined {
+  if (raw === undefined || raw === null) return undefined;
+  if (!isRecord(raw)) return null;
+  const reason = raw.reason;
+  return typeof reason === "string" && MARKERS.includes(reason) ? (reason as MarkerReason) : null;
+}
+
+function parseChangedFile(
+  raw: unknown,
+  counts: Map<string, { additions: number; deletions: number }>
+): ChangedFile | null {
+  if (!isRecord(raw) || typeof raw.path !== "string" || !raw.path) return null;
+  if (typeof raw.status !== "string" || !STATUSES.includes(raw.status)) return null;
+  const marker = parseMarker(raw.marker);
+  if (marker === null) return null;
+  const c = marker === undefined ? counts.get(raw.path) : undefined;
+  return {
+    path: raw.path,
+    status: raw.status as ChangeStatus,
+    ...(typeof raw.old_path === "string" && raw.old_path ? { oldPath: raw.old_path } : {}),
+    ...(marker !== undefined ? { marker } : {}),
+    ...(c ? { additions: c.additions, deletions: c.deletions } : {}),
+  };
+}
+
 export function parseWorktreeDelta(payload: unknown): WorktreeDelta | null {
   if (!isRecord(payload) || !Array.isArray(payload.files)) return null;
   const patch = typeof payload.patch === "string" ? payload.patch : "";
   const counts = countPatchLines(patch);
   const files: ChangedFile[] = [];
   for (const raw of payload.files) {
-    if (!isRecord(raw)) return null;
-    if (typeof raw.path !== "string" || raw.path.length === 0) return null;
-    if (typeof raw.status !== "string" || !STATUSES.includes(raw.status)) {
-      return null;
-    }
-    const file: ChangedFile = {
-      path: raw.path,
-      status: raw.status as ChangeStatus,
-    };
-    if (typeof raw.old_path === "string" && raw.old_path.length > 0) {
-      file.oldPath = raw.old_path;
-    }
-    if (raw.marker !== undefined && raw.marker !== null) {
-      if (!isRecord(raw.marker)) return null;
-      const reason = raw.marker.reason;
-      if (typeof reason !== "string" || !MARKERS.includes(reason)) return null;
-      file.marker = reason as MarkerReason;
-    }
-    const c = counts.get(file.path);
-    if (c && !file.marker) {
-      file.additions = c.additions;
-      file.deletions = c.deletions;
-    }
+    const file = parseChangedFile(raw, counts);
+    if (!file) return null;
     files.push(file);
   }
   if (files.length === 0 && patch.trim().length === 0) return null;
-  return {
-    patch,
-    files,
-    aggregate: payload.aggregate === true,
-    overlapping: payload.overlapping === true,
-  };
+  return { patch, files, aggregate: payload.aggregate === true, overlapping: payload.overlapping === true };
 }

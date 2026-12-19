@@ -39,43 +39,36 @@ describe("RunsInChatButton", () => {
     rollups = { ...emptyRollups, totalRuns: 10, totalAttempts: 104 };
   });
 
-  it("renders the live subtree run/attempt counts", () => {
-    render(<RunsInChatButton taskId="task-1" />);
+  it("renders pluralized live subtree counts and disables when empty", () => {
+    const { rerender } = render(<RunsInChatButton taskId="task-1" />);
     expect(screen.getByTestId("task-detail-runs-in-chat")).toHaveTextContent(
-      "Open in chat · 10 subtree runs · 104 executions"
+      "Open in chat · 10 subtree runs · 104 executions",
     );
-  });
 
-  it("pluralizes a single run and a single attempt", () => {
     rollups = { ...emptyRollups, totalRuns: 1, totalAttempts: 1 };
-    render(<RunsInChatButton taskId="task-1" />);
+    rerender(<RunsInChatButton taskId="task-1" />);
     expect(screen.getByTestId("task-detail-runs-in-chat")).toHaveTextContent(
-      "1 subtree run · 1 execution"
+      "1 subtree run · 1 execution",
     );
-  });
 
-  it("is disabled when the subtree has no runs", () => {
     rollups = emptyRollups;
-    render(<RunsInChatButton taskId="task-1" />);
+    rerender(<RunsInChatButton taskId="task-1" />);
     expect(screen.getByTestId("task-detail-runs-in-chat")).toBeDisabled();
   });
 
-  it("opens the resolved run in the chat and closes the detail panel", async () => {
-    mocks.resolveTaskRunTarget.mockResolvedValue({
-      taskId: "task-42",
-      runId: "run-7",
-    });
+  it("opens the resolved run in chat and closes the detail panel", async () => {
+    mocks.resolveTaskRunTarget.mockResolvedValue({ taskId: "task-42", runId: "run-7" });
     useUIStore.getState().openTask("task-42");
     render(<RunsInChatButton taskId="task-42" />);
 
     fireEvent.click(screen.getByTestId("task-detail-runs-in-chat"));
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mocks.openRunInChat).toHaveBeenCalledWith({
         taskId: "task-42",
         runId: "run-7",
-      })
-    );
+      });
+    });
     expect(mocks.resolveTaskRunTarget).toHaveBeenCalledWith("task-42", []);
     expect(useUIStore.getState().project.selection).toBeNull();
   });
@@ -86,9 +79,7 @@ describe("RunsInChatButton", () => {
 
     fireEvent.click(screen.getByTestId("task-detail-runs-in-chat"));
 
-    expect(await screen.findByRole("alert")).toHaveTextContent(
-      "No runs to open yet."
-    );
+    expect(await screen.findByRole("alert")).toHaveTextContent("No runs to open yet.");
     expect(mocks.openRunInChat).not.toHaveBeenCalled();
   });
 });

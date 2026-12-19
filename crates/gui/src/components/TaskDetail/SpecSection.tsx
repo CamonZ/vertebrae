@@ -1,22 +1,29 @@
 import { useMemo } from "react";
-import type { Section } from "../../bindings";
+import type { Section, SectionType } from "../../bindings";
 import { InlineEditField } from "./InlineEditField";
 import { Text } from "../atoms/Text";
 
 interface SpecSectionProps {
   description: string | null;
   sections: Section[];
-  onDescriptionChange?: (value: string) => Promise<void>;
+  onDescriptionChange?: ((value: string) => Promise<void>) | undefined;
 }
 
-/** Subsection eyebrow ("Goal", "Description", …). */
+const LIST_SECTIONS: ReadonlyArray<[SectionType, string]> = [
+  ["constraint", "Constraints"],
+  ["context", "Context"],
+  ["current_behavior", "Current Behavior"],
+  ["desired_behavior", "Desired Behavior"],
+];
+
+const TRAILING_SECTIONS: ReadonlyArray<[SectionType, string]> = [
+  ["anti_pattern", "Anti Patterns"],
+  ["failure_test", "Negative Tests"],
+];
+
 function SubLabel({ children }: { children: string }) {
   return (
-    <Text
-      variant="eyebrow"
-      color="faint"
-      as="h4"
-    >
+    <Text variant="eyebrow" color="faint" as="h4">
       {children}
     </Text>
   );
@@ -31,7 +38,7 @@ function SectionList({ label, items }: { label: string; items: Section[] }) {
       <ul className="space-y-1">
         {items.map((item, i) => (
           <li
-            key={`${item.type}-${item.order ?? i}`}
+            key={`${item.type}-${String(item.order ?? i)}`}
             className="flex items-start gap-2 text-content text-[var(--color-fg-soft)]"
           >
             <span className="mt-1.5 h-1.5 w-1.5 flex-shrink-0 rounded-full bg-[var(--color-fg-faint)]" />
@@ -54,7 +61,7 @@ function ChecklistItems({ items }: { items: Section[] }) {
           const done = item.done === true;
           return (
             <li
-              key={`${item.type}-${item.order ?? i}`}
+              key={`${item.type}-${String(item.order ?? i)}`}
               className="flex items-start gap-2 text-content text-[var(--color-fg-soft)]"
             >
               <span
@@ -65,25 +72,11 @@ function ChecklistItems({ items }: { items: Section[] }) {
                 }`}
                 aria-hidden="true"
               >
-                <svg
-                  className="h-3 w-3"
-                  fill="none"
-                  stroke="currentColor"
-                  viewBox="0 0 24 24"
-                >
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2.5}
-                    d="M5 13l4 4L19 7"
-                  />
+                <svg className="h-3 w-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                  <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2.5} d="M5 13l4 4L19 7" />
                 </svg>
               </span>
-              <span
-                className={
-                  done ? "text-[var(--color-fg-mute)] line-through" : undefined
-                }
-              >
+              <span className={done ? "text-[var(--color-fg-mute)] line-through" : undefined}>
                 {item.content}
               </span>
             </li>
@@ -99,64 +92,26 @@ export function SpecSection({
   sections,
   onDescriptionChange,
 }: SpecSectionProps) {
-  const grouped = useMemo(() => {
-    const result = {
-      goals: [] as Section[],
-      constraints: [] as Section[],
-      context: [] as Section[],
-      currentBehavior: [] as Section[],
-      desiredBehavior: [] as Section[],
-      checklistItems: [] as Section[],
-      antiPatterns: [] as Section[],
-      failureTests: [] as Section[],
-    };
+  const byType = useMemo(() => {
+    const map = new Map<SectionType, Section[]>();
     for (const s of sections) {
-      switch (s.type) {
-        case "goal":
-          result.goals.push(s);
-          break;
-        case "constraint":
-          result.constraints.push(s);
-          break;
-        case "context":
-          result.context.push(s);
-          break;
-        case "current_behavior":
-          result.currentBehavior.push(s);
-          break;
-        case "desired_behavior":
-          result.desiredBehavior.push(s);
-          break;
-        case "checklist_item":
-          result.checklistItems.push(s);
-          break;
-        case "anti_pattern":
-          result.antiPatterns.push(s);
-          break;
-        case "failure_test":
-          result.failureTests.push(s);
-          break;
-      }
+      const list = map.get(s.type);
+      if (list) list.push(s);
+      else map.set(s.type, [s]);
     }
-    return result;
+    return map;
   }, [sections]);
 
-  // Always render — description is always shown (editable when callback provided)
+  const goals = byType.get("goal") ?? [];
 
-  // No horizontal padding here: the accordion body already insets content to
-  // var(--s-5), which lines the subtitles up with the header chevron (per the
-  // reference `.t-sublbl`, flush with the accordion body's left edge). No top
-  // padding either — the header's own bottom padding sets the gap to the first
-  // subtitle. Vertical rhythm: var(--s-4) (16px) between subsections,
-  // var(--s-1h) (6px) label→prose.
   return (
     <div className="space-y-4 pb-2" data-testid="spec-section">
-      {grouped.goals.length > 0 && (
+      {goals.length > 0 && (
         <div className="space-y-1.5">
           <SubLabel>Goal</SubLabel>
-          {grouped.goals.map((goal, i) => (
+          {goals.map((goal, i) => (
             <p
-              key={`goal-${goal.order ?? i}`}
+              key={`goal-${String(goal.order ?? i)}`}
               className="text-content text-[var(--color-fg)] leading-relaxed"
             >
               {goal.content}
@@ -174,8 +129,6 @@ export function SpecSection({
             multiline
             rows={3}
             onSave={onDescriptionChange}
-            // Render flush prose (no padded click-box) so the editable
-            // description lines up with the Goal body and the subtitle above it.
             displayPadding="p-0"
             renderDisplay={(v) => (
               <p className="t-prose whitespace-pre-wrap text-[var(--color-fg-soft)]">
@@ -194,13 +147,13 @@ export function SpecSection({
         )}
       </div>
 
-      <SectionList label="Constraints" items={grouped.constraints} />
-      <SectionList label="Context" items={grouped.context} />
-      <SectionList label="Current Behavior" items={grouped.currentBehavior} />
-      <SectionList label="Desired Behavior" items={grouped.desiredBehavior} />
-      <ChecklistItems items={grouped.checklistItems} />
-      <SectionList label="Anti Patterns" items={grouped.antiPatterns} />
-      <SectionList label="Negative Tests" items={grouped.failureTests} />
+      {LIST_SECTIONS.map(([type, label]) => (
+        <SectionList key={type} label={label} items={byType.get(type) ?? []} />
+      ))}
+      <ChecklistItems items={byType.get("checklist_item") ?? []} />
+      {TRAILING_SECTIONS.map(([type, label]) => (
+        <SectionList key={type} label={label} items={byType.get(type) ?? []} />
+      ))}
     </div>
   );
 }

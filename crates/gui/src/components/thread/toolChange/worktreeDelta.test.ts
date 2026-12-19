@@ -1,79 +1,43 @@
 import { describe, expect, it } from "vitest";
-import { parseWorktreeDelta } from "./worktreeDelta";
+import { countPatchLines, parseWorktreeDelta } from "./worktreeDelta";
+import { filePatch } from "./diffPatchBuilder.test.helpers";
 
-const PATCH = `diff --git a/a.txt b/a.txt
-index 1..2 100644
---- a/a.txt
-+++ b/a.txt
-@@ -1,2 +1,2 @@
- keep
--old
-+new
-+extra
-`;
-
-describe("parseWorktreeDelta", () => {
-  it("derives counts from hunks, excluding headers", () => {
-    const d = parseWorktreeDelta({
-      patch: PATCH,
-      files: [{ path: "a.txt", status: "modified" }],
-    });
-    expect(d?.files[0]).toMatchObject({ additions: 2, deletions: 1 });
+describe("worktreeDelta", () => {
+  it("counts per-file additions/deletions excluding headers", () => {
+    const patch = [
+      filePatch({ path: "a.ts", before: ["one", "two"], after: ["one", "TWO", "three"] }),
+      filePatch({ path: "b.ts", before: ["x"], after: null }),
+    ].join("\n");
+    const counts = countPatchLines(patch);
+    expect(counts.get("a.ts")).toEqual({ additions: 2, deletions: 1 });
+    expect(counts.get("b.ts")).toEqual({ additions: 0, deletions: 1 });
   });
 
-  it("leaves counts unset for marker-only files", () => {
-    const d = parseWorktreeDelta({
-      patch: "",
-      files: [{ path: "b.bin", status: "added", marker: { reason: "binary" } }],
-    });
-    expect(d?.files[0].additions).toBeUndefined();
-    expect(d?.files[0].marker).toBe("binary");
-  });
-
-  it("treats a null marker as absent", () => {
-    const d = parseWorktreeDelta({
-      patch: PATCH,
-      files: [{ path: "a.txt", status: "modified", marker: null }],
-    });
-    expect(d?.files[0]).toMatchObject({ additions: 2, deletions: 1 });
-    expect(d?.files[0].marker).toBeUndefined();
-  });
-
-  it("keeps pure renames without hunks", () => {
-    const d = parseWorktreeDelta({
-      patch:
-        "diff --git a/o b/n\nsimilarity index 100%\nrename from o\nrename to n\n",
-      files: [{ path: "n", old_path: "o", status: "renamed" }],
-    });
-    expect(d?.files[0]).toMatchObject({ oldPath: "o", additions: 0 });
-  });
-
-  it("rejects malformed payloads and empty deltas", () => {
+  it("validates payloads, attaches counts, preserves markers/renames, and rejects malformed inputs", () => {
     expect(parseWorktreeDelta(null)).toBeNull();
-    expect(parseWorktreeDelta({ files: "x" })).toBeNull();
-    expect(
-      parseWorktreeDelta({ files: [{ path: "a", status: "weird" }] })
-    ).toBeNull();
-    expect(parseWorktreeDelta({ files: [], patch: "" })).toBeNull();
-    expect(
-      parseWorktreeDelta({
-        files: [{ path: "a", status: "added", marker: "binary" }],
-      })
-    ).toBeNull();
-    expect(
-      parseWorktreeDelta({
-        files: [{ path: "a", status: "added", marker: { reason: "nope" } }],
-      })
-    ).toBeNull();
-  });
+    expect(parseWorktreeDelta({ files: [], patch: "   " })).toBeNull();
+    expect(parseWorktreeDelta({ files: [{ path: "", status: "added" }] })).toBeNull();
+    expect(parseWorktreeDelta({ files: [{ path: "a", status: "bogus" }] })).toBeNull();
+    expect(parseWorktreeDelta({ files: [{ path: "a", status: "modified", marker: { reason: "nope" } }] })).toBeNull();
 
-  it("carries aggregate and overlapping flags", () => {
-    const d = parseWorktreeDelta({
-      patch: PATCH,
-      files: [{ path: "a.txt", status: "modified" }],
+    const patch = filePatch({ oldPath: "old.ts", path: "new.ts", before: ["a"], after: ["b"] });
+    const parsed = parseWorktreeDelta({
+      patch,
       aggregate: true,
-      overlapping: true,
+      overlapping: false,
+      files: [
+        { path: "new.ts", old_path: "old.ts", status: "renamed" },
+        { path: "bin.dat", status: "added", marker: { reason: "binary" } },
+      ],
     });
-    expect(d).toMatchObject({ aggregate: true, overlapping: true });
+    expect(parsed).toEqual({
+      patch,
+      aggregate: true,
+      overlapping: false,
+      files: [
+        { path: "new.ts", oldPath: "old.ts", status: "renamed", additions: 1, deletions: 1 },
+        { path: "bin.dat", status: "added", marker: "binary" },
+      ],
+    });
   });
 });

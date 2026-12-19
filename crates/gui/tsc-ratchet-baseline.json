@@ -44,7 +44,7 @@
       "tsc": 2
     },
     "src/components/ChatWindow/ChatMessages.tsx": {
-      "tsc": 3
+      "tsc": 2
     },
     "src/components/ChatWindow/ChatPaneList.test.tsx": {
       "tsc": 5
@@ -718,45 +718,6 @@
     "src/components/Notifications/NotificationsPanel.tsx": {
       "tsc": 1
     },
-    "src/components/TaskDetail/AcceptanceCriteria.test.tsx": {
-      "tsc": 3
-    },
-    "src/components/TaskDetail/ConversationLogViewer.tsx": {
-      "tsc": 1
-    },
-    "src/components/TaskDetail/DependenciesSummary.test.tsx": {
-      "tsc": 1
-    },
-    "src/components/TaskDetail/DependenciesSummary.tsx": {
-      "tsc": 4
-    },
-    "src/components/TaskDetail/TaskCodeRefs.tsx": {
-      "tsc": 2
-    },
-    "src/components/TaskDetail/TaskDetailPanel.integration.test.tsx": {
-      "tsc": 1
-    },
-    "src/components/TaskDetail/TaskDetailPanel.test.tsx": {
-      "tsc": 1
-    },
-    "src/components/TaskDetail/TaskDetailPanel.tsx": {
-      "tsc": 3
-    },
-    "src/components/TaskDetail/TaskRelations.test.tsx": {
-      "tsc": 8
-    },
-    "src/components/TaskDetail/TaskRelations.tsx": {
-      "tsc": 5
-    },
-    "src/components/TaskDetail/TaskSections.test.tsx": {
-      "tsc": 4
-    },
-    "src/components/TaskDetail/TaskSections.tsx": {
-      "tsc": 1
-    },
-    "src/components/TaskDetail/conversation/EventGlyph.tsx": {
-      "tsc": 1
-    },
     "src/components/TaskList/TaskFilters.tsx": {
       "tsc": 2
     },
@@ -785,90 +746,6 @@
       "tsc": 27
     },
     "src/components/ThinkingLine/renderer.ts": {
-      "tsc": 3
-    },
-    "src/components/WorkflowAtlas/FollowRun.test.tsx": {
-      "tsc": 2
-    },
-    "src/components/WorkflowAtlas/FollowRun.tsx": {
-      "tsc": 2
-    },
-    "src/components/WorkflowAtlas/RunConsole.test.tsx": {
-      "tsc": 2
-    },
-    "src/components/WorkflowAtlas/ScopedMachineGraph.tsx": {
-      "tsc": 5
-    },
-    "src/components/WorkflowAtlas/WorkflowAtlas.machine.test.tsx": {
-      "tsc": 39
-    },
-    "src/components/WorkflowAtlas/WorkflowAtlas.test.tsx": {
-      "tsc": 2
-    },
-    "src/components/WorkflowAtlas/WorkflowAtlas.tsx": {
-      "tsc": 1
-    },
-    "src/components/WorkflowAtlas/WorkflowIndex.tsx": {
-      "tsc": 1
-    },
-    "src/components/WorkflowAtlas/adapter/AtlasMachineScene.test.tsx": {
-      "tsc": 18
-    },
-    "src/components/WorkflowAtlas/adapter/TaskRunMotion.test.tsx": {
-      "tsc": 3
-    },
-    "src/components/WorkflowAtlas/adapter/atlasWork.ts": {
-      "tsc": 2
-    },
-    "src/components/WorkflowAtlas/adapter/buildAtlasModel.test.ts": {
-      "tsc": 3
-    },
-    "src/components/WorkflowAtlas/adapter/buildMachineFlow.test.tsx": {
-      "tsc": 41
-    },
-    "src/components/WorkflowAtlas/adapter/buildMachineFlow.ts": {
-      "tsc": 11
-    },
-    "src/components/WorkflowAtlas/adapter/flowView.test.ts": {
-      "tsc": 2
-    },
-    "src/components/WorkflowAtlas/adapter/machineFlow.fixture.ts": {
-      "tsc": 3
-    },
-    "src/components/WorkflowAtlas/adapter/taskRunMotionModel.ts": {
-      "tsc": 13
-    },
-    "src/components/WorkflowAtlas/adapter/useAtlasMachineFlow.test.ts": {
-      "tsc": 13
-    },
-    "src/components/WorkflowAtlas/adapter/useAtlasMachineFlow.ts": {
-      "tsc": 1
-    },
-    "src/components/WorkflowAtlas/adapter/useAtlasPresentation.model.test.tsx": {
-      "tsc": 18
-    },
-    "src/components/WorkflowAtlas/adapter/useAtlasPresentation.ts": {
-      "tsc": 3
-    },
-    "src/components/WorkflowAtlas/adapter/useAtlasWork.ts": {
-      "tsc": 1
-    },
-    "src/components/WorkflowAtlas/hooks/useRunConsoleTasks.test.ts": {
-      "tsc": 3
-    },
-    "src/components/WorkflowAtlas/inspector/Inspector.test.tsx": {
-      "tsc": 5
-    },
-    "src/components/WorkflowAtlas/inspector/RhaiScript.tsx": {
-      "tsc": 5
-    },
-    "src/components/WorkflowAtlas/inspector/StepInspector.tsx": {
-      "tsc": 7
-    },
-    "src/components/WorkflowAtlas/inspector/StructuredInferenceQuestions.tsx": {
-      "tsc": 2
-    },
-    "src/components/WorkflowAtlas/inspector/WorkflowInspector.tsx": {
       "tsc": 3
     },
     "src/components/atoms/NumberInput.tsx": {
@@ -967,12 +844,6 @@
     "src/components/shared/HearthPrimitives.tsx": {
       "tsc": 4
     },
-    "src/components/shared/MarkdownContent.test.tsx": {
-      "tsc": 7
-    },
-    "src/components/shared/MarkdownContent.tsx": {
-      "tsc": 15
-    },
     "src/components/shared/MarkdownFileReferences.tsx": {
       "tsc": 2
     },
@@ -984,120 +855,6 @@
     },
     "src/components/shared/vtbEntityLinkTarget.ts": {
       "tsc": 3
-    },
-    "src/components/thread/EventRow.tsx": {
-      "tsc": 15
-    },
-    "src/components/thread/Thread.tsx": {
-      "tsc": 5
-    },
-    "src/components/thread/completedMarkdownStability.test.tsx": {
-      "tsc": 2
-    },
-    "src/components/thread/inlineCodeStyles.test.ts": {
-      "tsc": 6
-    },
-    "src/components/thread/normalize.test.ts": {
-      "tsc": 65
-    },
-    "src/components/thread/normalize.ts": {
-      "tsc": 26
-    },
-    "src/components/thread/toolActivity/ToolActivityGroup.property.test.tsx": {
-      "tsc": 9
-    },
-    "src/components/thread/toolActivity/ToolActivityGroup.test.tsx": {
-      "tsc": 3
-    },
-    "src/components/thread/toolActivity/ToolActivityGroup.tsx": {
-      "tsc": 1
-    },
-    "src/components/thread/toolActivity/grouping.property.test.ts": {
-      "tsc": 5
-    },
-    "src/components/thread/toolActivity/types.ts": {
-      "tsc": 2
-    },
-    "src/components/thread/toolActivity/useActivities.property.test.tsx": {
-      "tsc": 5
-    },
-    "src/components/thread/toolActivity/useActivities.test.tsx": {
-      "tsc": 9
-    },
-    "src/components/thread/toolActivity/useActivities.ts": {
-      "tsc": 3
-    },
-    "src/components/thread/toolActivity/useDecisionActivities.test.tsx": {
-      "tsc": 21
-    },
-    "src/components/thread/toolActivity/useDecisionActivities.ts": {
-      "tsc": 1
-    },
-    "src/components/thread/toolChange/DiffCommentThread.test.tsx": {
-      "tsc": 3
-    },
-    "src/components/thread/toolChange/DiffCommentThread.tsx": {
-      "tsc": 2
-    },
-    "src/components/thread/toolChange/InlinePatchView.tsx": {
-      "tsc": 2
-    },
-    "src/components/thread/toolChange/PatchFiles.tsx": {
-      "tsc": 3
-    },
-    "src/components/thread/toolChange/ToolChangeBlock.review.test.tsx": {
-      "tsc": 2
-    },
-    "src/components/thread/toolChange/ToolChangeBlock.tsx": {
-      "tsc": 2
-    },
-    "src/components/thread/toolChange/diffComments.property.test.ts": {
-      "tsc": 9
-    },
-    "src/components/thread/toolChange/diffComments.test.ts": {
-      "tsc": 8
-    },
-    "src/components/thread/toolChange/diffComments.ts": {
-      "tsc": 3
-    },
-    "src/components/thread/toolChange/diffCursor.test.ts": {
-      "tsc": 51
-    },
-    "src/components/thread/toolChange/diffCursor.ts": {
-      "tsc": 4
-    },
-    "src/components/thread/toolChange/diffGaps.test.ts": {
-      "tsc": 22
-    },
-    "src/components/thread/toolChange/diffGaps.ts": {
-      "tsc": 2
-    },
-    "src/components/thread/toolChange/diffLineMapper.property.test.ts": {
-      "tsc": 25
-    },
-    "src/components/thread/toolChange/diffLineMapper.test.ts": {
-      "tsc": 59
-    },
-    "src/components/thread/toolChange/diffLineMapper.ts": {
-      "tsc": 41
-    },
-    "src/components/thread/toolChange/diffPatchBuilder.test.helpers.ts": {
-      "tsc": 17
-    },
-    "src/components/thread/toolChange/diffScenario.test.helpers.ts": {
-      "tsc": 2
-    },
-    "src/components/thread/toolChange/diffSelection.property.test.ts": {
-      "tsc": 1
-    },
-    "src/components/thread/toolChange/worktreeDelta.property.test.ts": {
-      "tsc": 1
-    },
-    "src/components/thread/toolChange/worktreeDelta.test.ts": {
-      "tsc": 3
-    },
-    "src/components/thread/toolChange/worktreeDelta.ts": {
-      "tsc": 1
     },
     "src/focusHalo.test.ts": {
       "tsc": 4
