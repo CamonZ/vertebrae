@@ -1,50 +1,29 @@
-import { useUIStore } from "../../stores/uiStore";
-/* ──────────────────────────────────────────────────────────────────
-   Workflow Atlas — the canonical workflow-topology surface.
-
-   The root lists factories (`FactoriesPage`); nothing is laid out there.
-
-   FLOW view  — one canvas per factory (`ScopedMachineGraph`): each workflow
-                is a station, in handoff order from where the factory's work
-                starts ("Starts here") on the left. Opening a station (or a
-                stub naming a workflow outside the factory) shows its steps
-                in place; the list beside the canvas shows and hides them.
-                A single workflow opened from the root draws its steps.
-                Follow run traces a TaskRun's recorded attempts, showing the
-                steps of each workflow it passes through.
-   BOARD view — the factory's Kanban board (`KanbanBoard`).
-   ────────────────────────────────────────────────────────────────── */
 import { useCallback, useEffect, useMemo, useState } from "react";
-import { FactoriesPage } from "./FactoriesPage";
-import { ScopedMachineGraph } from "./ScopedMachineGraph";
-import type { PanZoomTransform } from "./hooks/usePanZoom";
+import type { JsonValue, PipelineSummary, PipelineWorkflow, RouteConfig } from "../../bindings";
+import { usePipelineSummary } from "../../hooks/usePipelineSummary";
+import { useShellHeader } from "../../hooks/useShellHeader";
+import { useSteps } from "../../hooks/useStep";
 import { useProjectScopeGeneration } from "../../stores/projectSelection";
-import { Dropdown } from "../molecules/Dropdown";
-import { SearchInput } from "../molecules/SearchInput";
-import {
-  SegmentedControl,
-  type SegmentedOption,
-} from "../molecules/SegmentedControl";
-import { FactoryFilter } from "../FactoryFilter";
-import { KanbanBoard } from "../KanbanBoard";
+import { useSelectedProjectEntitySelection } from "../../stores/uiSelectors";
+import { useUIStore } from "../../stores/uiStore";
 import {
   factoryScopeExists,
   filterByFactory,
   isNoFactoryScope,
   type FactoryFilterValue,
 } from "../../utils/workflowFactory";
-import { usePipelineSummary } from "../../hooks/usePipelineSummary";
-import { useSteps } from "../../hooks/useStep";
-import type { JsonValue, RouteConfig } from "../../bindings";
-import { useSelectedProjectEntitySelection } from "../../stores/uiSelectors";
+import { FactoryFilter } from "../FactoryFilter";
+import { KanbanBoard } from "../KanbanBoard";
+import { Dropdown } from "../molecules/Dropdown";
+import { SearchInput } from "../molecules/SearchInput";
+import { SegmentedControl, type SegmentedOption } from "../molecules/SegmentedControl";
+import { factoryEntries, type FlowViewOptions } from "./adapter/buildMachineFlow";
+import { FactoriesPage } from "./FactoriesPage";
+import type { PanZoomTransform } from "./hooks/usePanZoom";
 import { KindLegend } from "./KindLegend";
 import { RunConsole } from "./RunConsole";
-import {
-  factoryEntries,
-  type FlowViewOptions,
-} from "./adapter/buildMachineFlow";
+import { ScopedMachineGraph } from "./ScopedMachineGraph";
 import "./WorkflowAtlas.css";
-import { useShellHeader } from "../../hooks/useShellHeader";
 
 export type AtlasView = "flow" | "board";
 
@@ -53,7 +32,6 @@ const VIEW_OPTIONS: ReadonlyArray<SegmentedOption<AtlasView>> = [
   { value: "board", label: "Board" },
 ];
 
-/** Per-scope id lists (canvas workflows, expanded workflows). */
 type ScopedIds = Record<string, string[]>;
 
 const withId = (ids: ScopedIds, scope: string, id: string): ScopedIds => {
@@ -61,323 +39,222 @@ const withId = (ids: ScopedIds, scope: string, id: string): ScopedIds => {
   return current.includes(id) ? ids : { ...ids, [scope]: [...current, id] };
 };
 
-export function WorkflowAtlas() {
-  useShellHeader("Atlas");
-  const projectGeneration = useProjectScopeGeneration();
-  const { summary, isLoading, error } = usePipelineSummary();
-
-  const [view, setView] = useState<AtlasView>("flow");
-  const factoryFilter = useUIStore((state) => state.project.factoryName);
-  const setFactoryFilter = useUIStore(
-    (state) => state.setFactoryName
+function useRouteConfigs(graphWorkflows: readonly PipelineWorkflow[], flowView: FlowViewOptions | undefined) {
+  const routeStepIds = useMemo(
+    () =>
+      graphWorkflows
+        .filter((wf) => !flowView || flowView.expanded.has(wf.id))
+        .flatMap((wf) => wf.workflow_steps.filter((s) => s.step_type === "route").map((s) => s.id)),
+    [graphWorkflows, flowView],
   );
-  const lastFactory = useUIStore((state) => state.project.lastFactoryName);
-  const [pickedWorkflow, setPickedWorkflow] = useState<{
-    project: number;
-    id: string;
-  } | null>(null);
+  const routeSteps = useSteps(routeStepIds);
+  const key = JSON.stringify(
+    routeSteps.map((s) => (s?.step_type === "route" ? ((s.config as RouteConfig | null)?.route_config ?? null) : null)),
+  );
+  return useMemo(() => {
+    const configs = JSON.parse(key) as (JsonValue | null)[];
+    return new Map(routeStepIds.map((id, i) => [id, configs[i] ?? null]));
+  }, [key, routeStepIds]);
+}
+
+function AtlasHeader({
+  scopeLabel, pageTitle, showBoard, showFlow, onRootPage, query, setQuery,
+  rootWorkflow, summary, factoryFilter, view, setView, closeScope, openFactory, onPickWorkflow,
+}: {
+  scopeLabel: string | null;
+  pageTitle: string;
+  showBoard: boolean;
+  showFlow: boolean;
+  onRootPage: boolean;
+  query: string;
+  setQuery: (text: string) => void;
+  rootWorkflow: PipelineWorkflow | undefined;
+  summary: PipelineSummary | null;
+  factoryFilter: FactoryFilterValue;
+  view: AtlasView;
+  setView: (v: AtlasView) => void;
+  closeScope: () => void;
+  openFactory: (scope: FactoryFilterValue) => void;
+  onPickWorkflow: (id: string) => void;
+}) {
+  return (
+    <header className="uv-head">
+      <div className="uv-name">
+        {scopeLabel && (
+          <nav className="crumb uv-crumb" aria-label="Breadcrumb">
+            <button type="button" className="uv-crumb-back" onClick={closeScope}>Factories</button>
+            <span aria-hidden="true">/</span>
+            <span className="uv-crumb-current" aria-current="page">{scopeLabel}</span>
+          </nav>
+        )}
+        <h1>{pageTitle}</h1>
+      </div>
+      <div className="uv-controls">
+        <div className="uv-search">
+          {!showBoard && (
+            <SearchInput
+              value={query}
+              onChange={setQuery}
+              placeholder={showFlow ? "Find a step or workflow…" : "Find a factory or workflow…"}
+            />
+          )}
+        </div>
+        {showFlow && rootWorkflow && summary && (
+          <Dropdown
+            aria-label="Starting workflow"
+            searchPlaceholder="Search workflows…"
+            value={rootWorkflow.id}
+            options={[
+              { value: "", label: "Choose a workflow" },
+              ...summary.workflows.map((wf) => ({ value: wf.id, label: wf.name || "Unnamed workflow" })),
+            ]}
+            onChange={onPickWorkflow}
+          />
+        )}
+        {summary && !onRootPage && (
+          <FactoryFilter id="atlas-factory-filter" workflows={summary.workflows} value={factoryFilter} onChange={openFactory} />
+        )}
+        {factoryFilter !== null && (
+          <SegmentedControl<AtlasView> ariaLabel="Workflow view" options={VIEW_OPTIONS} value={view} onChange={setView} />
+        )}
+      </div>
+    </header>
+  );
+}
+
+function useAtlasScopeState(summary: PipelineSummary | null, projectGeneration: number) {
+  const [view, setView] = useState<AtlasView>("flow");
+  const factoryFilter = useUIStore((s) => s.project.factoryName);
+  const setFactoryFilter = useUIStore((s) => s.setFactoryName);
+  const lastFactory = useUIStore((s) => s.project.lastFactoryName);
+  const [pickedWorkflow, setPickedWorkflow] = useState<{ project: number; id: string } | null>(null);
   const rootWorkflow =
     factoryFilter === null && pickedWorkflow?.project === projectGeneration
-      ? summary?.workflows.find((workflow) => workflow.id === pickedWorkflow.id)
+      ? summary?.workflows.find((wf) => wf.id === pickedWorkflow.id)
       : undefined;
-  const scopeKey = JSON.stringify([
-    projectGeneration,
-    factoryFilter,
-    rootWorkflow?.id,
-  ]);
-  // Per scope: workflows from outside brought onto the canvas, and the
-  // workflows drawn at step level.
+  const scopeKey = JSON.stringify([projectGeneration, factoryFilter, rootWorkflow?.id]);
   const [extras, setExtras] = useState<ScopedIds>({});
   const [expanded, setExpanded] = useState<ScopedIds>({});
-  const showSteps = useCallback(
-    (workflowId: string) => {
-      setExtras((current) => withId(current, scopeKey, workflowId));
-      setExpanded((current) => withId(current, scopeKey, workflowId));
-    },
-    [scopeKey]
-  );
-  const toggleSteps = useCallback(
-    (workflowId: string) =>
-      setExpanded((current) => {
-        const ids = current[scopeKey] ?? [];
-        return ids.includes(workflowId)
-          ? { ...current, [scopeKey]: ids.filter((id) => id !== workflowId) }
-          : withId(current, scopeKey, workflowId);
-      }),
-    [scopeKey]
-  );
-  const cameras = useMemo(
-    () => new Map<string, { current: PanZoomTransform | null }>(),
-    [projectGeneration]
-  );
-  // Factory search and step search have separate meanings. Restore each
-  // scope's query on return instead of applying one scope's text to another.
   const [queries, setQueries] = useState<Record<string, string>>({});
-  const query = queries[scopeKey] ?? "";
-  const setQuery = (text: string) =>
-    setQueries((current) => ({ ...current, [scopeKey]: text }));
-  const entitySelection = useSelectedProjectEntitySelection();
-
-  // The root lists factories; views only apply inside one, or to a single
-  // workflow opened from the root (always drawn at step level).
-  const onRootPage =
-    summary !== null && factoryFilter === null && !rootWorkflow;
-  const showBoard = view === "board" && factoryFilter !== null;
-  const showFlow = !showBoard && (factoryFilter !== null || !!rootWorkflow);
-  const openRootWorkflow = (id: string) =>
-    setPickedWorkflow({ project: projectGeneration, id });
-  // Entering a factory closes any single workflow, so leaving it returns to
-  // the factories page rather than to that workflow.
-  const openFactory = (scope: FactoryFilterValue) => {
-    setPickedWorkflow(null);
-    setFactoryFilter(scope);
-  };
-
-  const factoryWorkflows = useMemo(
-    () =>
-      summary && factoryFilter !== null
-        ? filterByFactory(summary.workflows, factoryFilter)
-        : null,
-    [summary, factoryFilter]
-  );
-  const scopedSummary = useMemo(
-    () =>
-      summary && factoryWorkflows
-        ? { ...summary, workflows: factoryWorkflows }
-        : summary,
-    [summary, factoryWorkflows]
-  );
-  // The canvas: the starting workflow or the factory's workflows, plus any
-  // brought on from outside, in project order.
-  const extraIds = extras[scopeKey];
-  const graphWorkflows = useMemo(() => {
-    if (!showFlow || !summary) return [];
-    const starting = rootWorkflow ? [rootWorkflow] : (factoryWorkflows ?? []);
-    const ids = new Set([...starting.map((wf) => wf.id), ...(extraIds ?? [])]);
-    return summary.workflows.filter((workflow) => ids.has(workflow.id));
-  }, [showFlow, summary, rootWorkflow, factoryWorkflows, extraIds]);
-  // A factory draws stations; a single workflow draws its steps.
-  const expandedIds = expanded[scopeKey];
-  const flowView = useMemo<FlowViewOptions | undefined>(
-    () =>
-      summary && factoryWorkflows
-        ? {
-            expanded: new Set(expandedIds ?? []),
-            entries: factoryEntries(factoryWorkflows, summary.workflows),
-          }
-        : undefined,
-    [summary, factoryWorkflows, expandedIds]
-  );
+  const cameras = useMemo(() => new Map<string, { current: PanZoomTransform | null }>(), [projectGeneration]);
   const graphCamera = useMemo(() => {
     const saved = cameras.get(scopeKey) ?? { current: null };
     cameras.set(scopeKey, saved);
     return saved;
   }, [cameras, scopeKey]);
 
-  // If a realtime update removes the selected factory from the project, return
-  // to the factories page instead of leaving a value with no option.
-  useEffect(() => {
-    if (
-      factoryFilter !== null &&
-      summary &&
-      !factoryScopeExists(summary.workflows, factoryFilter)
-    ) {
-      setFactoryFilter(null);
-    }
-  }, [factoryFilter, setFactoryFilter, summary]);
+  const showSteps = useCallback((wfId: string) => {
+    setExtras((c) => withId(c, scopeKey, wfId));
+    setExpanded((c) => withId(c, scopeKey, wfId));
+  }, [scopeKey]);
+  const toggleSteps = useCallback((wfId: string) => {
+    setExpanded((c) => {
+      const ids = c[scopeKey] ?? [];
+      return ids.includes(wfId) ? { ...c, [scopeKey]: ids.filter((id) => id !== wfId) } : withId(c, scopeKey, wfId);
+    });
+  }, [scopeKey]);
 
-  // Route configs label the edges leaving route steps with their decisions.
-  // PipelineSummary carries no step config, so read the route steps drawn at
-  // step level through the shared per-step cache (realtime updates refresh it).
-  const routeStepIds = useMemo(
+  return {
+    view, setView, factoryFilter, setFactoryFilter, lastFactory,
+    pickedWorkflow, setPickedWorkflow, rootWorkflow, scopeKey,
+    extras, expanded, query: queries[scopeKey] ?? "",
+    setQuery: (text: string) => { setQueries((c) => ({ ...c, [scopeKey]: text })); },
+    graphCamera, showSteps, toggleSteps,
+  };
+}
+
+export function WorkflowAtlas() {
+  useShellHeader("Atlas");
+  const projectGeneration = useProjectScopeGeneration();
+  const { summary, isLoading, error } = usePipelineSummary();
+  const st = useAtlasScopeState(summary, projectGeneration);
+  const entitySelection = useSelectedProjectEntitySelection();
+
+  const onRootPage = summary !== null && st.factoryFilter === null && !st.rootWorkflow;
+  const showBoard = st.view === "board" && st.factoryFilter !== null;
+  const showFlow = !showBoard && (st.factoryFilter !== null || Boolean(st.rootWorkflow));
+  const openFactory = (scope: FactoryFilterValue) => { st.setPickedWorkflow(null); st.setFactoryFilter(scope); };
+
+  const factoryWorkflows = useMemo(
+    () => (summary && st.factoryFilter !== null ? filterByFactory(summary.workflows, st.factoryFilter) : null),
+    [summary, st.factoryFilter],
+  );
+  const scopedSummary = useMemo(
+    () => (summary && factoryWorkflows ? { ...summary, workflows: factoryWorkflows } : summary),
+    [summary, factoryWorkflows],
+  );
+  const extraIds = st.extras[st.scopeKey];
+  const graphWorkflows = useMemo(() => {
+    if (!showFlow || !summary) return [];
+    const starting = st.rootWorkflow ? [st.rootWorkflow] : (factoryWorkflows ?? []);
+    const ids = new Set([...starting.map((wf) => wf.id), ...(extraIds ?? [])]);
+    return summary.workflows.filter((wf) => ids.has(wf.id));
+  }, [showFlow, summary, st.rootWorkflow, factoryWorkflows, extraIds]);
+
+  const expandedIds = st.expanded[st.scopeKey];
+  const flowView = useMemo<FlowViewOptions | undefined>(
     () =>
-      graphWorkflows
-        .filter((wf) => !flowView || flowView.expanded.has(wf.id))
-        .flatMap((workflow) =>
-          workflow.workflow_steps
-            .filter((step) => step.step_type === "route")
-            .map((step) => step.id)
-        ),
-    [graphWorkflows, flowView]
+      summary && factoryWorkflows
+        ? { expanded: new Set(expandedIds ?? []), entries: factoryEntries(factoryWorkflows, summary.workflows) }
+        : undefined,
+    [summary, factoryWorkflows, expandedIds],
   );
-  const routeSteps = useSteps(routeStepIds);
-  const routeConfigsKey = JSON.stringify(
-    routeSteps.map((step) =>
-      step?.step_type === "route"
-        ? ((step.config as RouteConfig | null)?.route_config ?? null)
-        : null
-    )
-  );
-  const routeConfigs = useMemo(() => {
-    const configs = JSON.parse(routeConfigsKey) as (JsonValue | null)[];
-    return new Map(routeStepIds.map((id, index) => [id, configs[index]]));
-  }, [routeConfigsKey, routeStepIds]);
+  const routeConfigs = useRouteConfigs(graphWorkflows, flowView);
 
-  // A selection from another factory should not remain open beside a scoped
-  // canvas. The global host owns the panel, so close through the shared store.
+  useEffect(() => {
+    if (st.factoryFilter !== null && summary && !factoryScopeExists(summary.workflows, st.factoryFilter)) {
+      st.setFactoryFilter(null);
+    }
+  }, [st, summary]);
+
   useEffect(() => {
     if (!entitySelection || entitySelection.type === "task") return;
     const workflows = showFlow ? graphWorkflows : scopedSummary?.workflows;
-    if (!workflows) return;
-    const workflowId = entitySelection.workflowId;
-    if (
-      workflowId &&
-      !workflows.some((workflow) => workflow.id === workflowId)
-    ) {
+    if (workflows && entitySelection.workflowId && !workflows.some((wf) => wf.id === entitySelection.workflowId)) {
       useUIStore.getState().close();
     }
   }, [entitySelection, showFlow, graphWorkflows, scopedSummary]);
 
   const readySummary = isLoading || error ? null : summary;
-  const factoryLabel =
-    factoryFilter === null
-      ? null
-      : isNoFactoryScope(factoryFilter)
-        ? "No Factory"
-        : factoryFilter;
-  const scopeLabel =
-    factoryLabel ??
-    (rootWorkflow ? rootWorkflow.name || "Unnamed workflow" : null);
-  const pageTitle =
-    onRootPage || !scopeLabel ? "Workflow factories" : scopeLabel;
-  const closeScope = () =>
-    factoryFilter !== null ? setFactoryFilter(null) : setPickedWorkflow(null);
+  const factoryLabel = st.factoryFilter === null ? null : isNoFactoryScope(st.factoryFilter) ? "No Factory" : st.factoryFilter;
+  const scopeLabel = factoryLabel ?? (st.rootWorkflow ? st.rootWorkflow.name || "Unnamed workflow" : null);
+  const pageTitle = onRootPage || !scopeLabel ? "Workflow factories" : scopeLabel;
 
   return (
     <main className="uv-main">
-      <header className="uv-head">
-        <div className="uv-name">
-          {scopeLabel && (
-            <nav className="crumb uv-crumb" aria-label="Breadcrumb">
-              <button
-                type="button"
-                className="uv-crumb-back"
-                onClick={closeScope}
-              >
-                Factories
-              </button>
-              <span aria-hidden="true">/</span>
-              <span className="uv-crumb-current" aria-current="page">
-                {scopeLabel}
-              </span>
-            </nav>
-          )}
-          <h1>{pageTitle}</h1>
-        </div>
-        <div className="uv-controls">
-          {/* This box highlights matches on the canvas; finding and opening a
-              workflow, factory or task goes through ⌘K ("/" opens it scoped
-              to workflows here). The board's search button opens ⌘K too. */}
-          <div className="uv-search">
-            {!showBoard && (
-              <SearchInput
-                value={query}
-                onChange={setQuery}
-                placeholder={
-                  showFlow
-                    ? "Find a step or workflow…"
-                    : "Find a factory or workflow…"
-                }
-              />
-            )}
-          </div>
-          {/* Before a canvas is open, the factories page offers this choice. */}
-          {showFlow && rootWorkflow && summary && (
-            <Dropdown
-              aria-label="Starting workflow"
-              searchPlaceholder="Search workflows…"
-              value={rootWorkflow.id}
-              options={[
-                { value: "", label: "Choose a workflow" },
-                ...summary.workflows.map((workflow) => ({
-                  value: workflow.id,
-                  label: workflow.name || "Unnamed workflow",
-                })),
-              ]}
-              onChange={(id) =>
-                setPickedWorkflow(
-                  id ? { project: projectGeneration, id } : null
-                )
-              }
-            />
-          )}
-          {/* The factories page is itself the factory picker; the dropdown
-              waits for the workflows its options come from. */}
-          {summary && !onRootPage && (
-            <FactoryFilter
-              id="atlas-factory-filter"
-              workflows={summary?.workflows ?? []}
-              value={factoryFilter}
-              onChange={openFactory}
-            />
-          )}
-          {factoryFilter !== null && (
-            <SegmentedControl<AtlasView>
-              ariaLabel="Workflow view"
-              options={VIEW_OPTIONS}
-              value={view}
-              onChange={setView}
-            />
-          )}
-        </div>
-      </header>
-
+      <AtlasHeader
+        scopeLabel={scopeLabel} pageTitle={pageTitle} showBoard={showBoard} showFlow={showFlow}
+        onRootPage={onRootPage} query={st.query} setQuery={st.setQuery} rootWorkflow={st.rootWorkflow}
+        summary={summary} factoryFilter={st.factoryFilter} view={st.view} setView={st.setView}
+        closeScope={() => { if (st.factoryFilter !== null) st.setFactoryFilter(null); else st.setPickedWorkflow(null); }}
+        openFactory={openFactory}
+        onPickWorkflow={(id) => { st.setPickedWorkflow(id ? { project: projectGeneration, id } : null); }}
+      />
       <div className="uv-canvas">
-        {isLoading && (
-          <div className="uv-loading">
-            <div className="sp" />
-            Loading workflows…
-          </div>
-        )}
-
+        {isLoading && <div className="uv-loading"><div className="sp" />Loading workflows…</div>}
         {error && <div className="uv-empty">{error}</div>}
-
         {onRootPage && readySummary && (
           <FactoriesPage
-            summary={readySummary}
-            query={query}
-            recentFactory={lastFactory}
+            summary={readySummary} query={st.query} recentFactory={st.lastFactory}
             onOpenFactory={openFactory}
-            onOpenWorkflow={openRootWorkflow}
+            onOpenWorkflow={(id) => { st.setPickedWorkflow({ project: projectGeneration, id }); }}
           />
         )}
-
-        {showFlow && readySummary && graphWorkflows.length === 0 && (
-          <div className="uv-empty">No workflows to draw</div>
-        )}
-
+        {showFlow && readySummary && graphWorkflows.length === 0 && <div className="uv-empty">No workflows to draw</div>}
         {showFlow && readySummary && graphWorkflows.length > 0 && (
           <ScopedMachineGraph
-            key={scopeKey}
-            cameraSnapshot={graphCamera}
-            summary={readySummary}
-            routeConfigs={routeConfigs}
-            workflows={graphWorkflows}
-            scope={scopeKey}
-            query={query}
-            onOpen={showSteps}
-            flowView={flowView}
-            onToggle={flowView ? toggleSteps : undefined}
+            key={st.scopeKey} cameraSnapshot={st.graphCamera} summary={readySummary}
+            routeConfigs={routeConfigs} workflows={graphWorkflows} scope={st.scopeKey}
+            query={st.query} onOpen={st.showSteps}
+            {...(flowView !== undefined ? { flowView, onToggle: st.toggleSteps } : {})}
           />
         )}
-
-        {showBoard && (
-          <div className="uv-kanban" data-no-pan>
-            <KanbanBoard factoryName={factoryFilter} />
-          </div>
+        {showBoard && st.factoryFilter !== null && (
+          <div className="uv-kanban" data-no-pan><KanbanBoard factoryName={st.factoryFilter} /></div>
         )}
-
-        {/* Run Console — docked over the canvas so it persists across view
-            changes. Reads the live task list; its surfaces carry `data-no-pan`
-            so dragging them never pans the world. */}
-        {!onRootPage && (
-          <RunConsole summary={scopedSummary} factoryName={factoryFilter} />
-        )}
+        {!onRootPage && <RunConsole summary={scopedSummary} factoryName={st.factoryFilter} />}
       </div>
-
       {showFlow && <KindLegend />}
-
-      {/* The global entity host renders the one workflow/step inspector. */}
     </main>
   );
 }

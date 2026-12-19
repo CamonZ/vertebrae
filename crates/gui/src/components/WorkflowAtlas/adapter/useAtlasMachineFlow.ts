@@ -39,6 +39,6 @@ export function useAtlasMachineFlow(
   );
   // One region per workflow: each workflow is laid out (and cached) on its
   // own, so a workflow edit relays out only that workflow and the handoffs.
-  const layout = useLaidOutFlow(spec, { registry, composite: true });
+  const layout = useLaidOutFlow(spec, { ...(registry !== undefined ? { registry } : {}), composite: true });
   return { ...adapted, spec, layout };
 }

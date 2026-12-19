@@ -16,7 +16,9 @@ export function runRole(status: TaskRunStatus): PartRun["status"] | null {
       return "queued";
     case "waiting":
       return "waiting";
-    default:
+    case "stopped":
+    case "completed":
+    case "failed":
       return null;
   }
 }
@@ -49,33 +51,36 @@ export interface AtlasWorkInput {
   readonly failed?: ReadonlyMap<string, number>;
 }
 
-/** Live work by part id; parts with no active run are absent. */
-export function atlasWork(input: AtlasWorkInput): Map<string, PartWork> {
+function collectPartRuns(input: AtlasWorkInput): Map<string, PartRun[]> {
   const runs = new Map<string, PartRun[]>();
   for (const task of input.tasks) {
     const run = task.run_controls?.active_run;
-    const stepId = task.current_step_id;
     const role = run ? runRole(run.status) : null;
-    const partId = stepId ? input.parts.get(stepId) : undefined;
+    const partId = task.current_step_id ? input.parts.get(task.current_step_id) : undefined;
     if (!run || !role || !partId) continue;
     const exec = run.latest_step_execution_id;
+    const since = exec ? input.enteredAt.get(exec) : undefined;
+    const activity = exec ? input.activity.get(exec) : undefined;
     const list = runs.get(partId) ?? [];
-    list.push({
-      status: role,
-      since: exec ? input.enteredAt.get(exec) : undefined,
-      activity: exec ? input.activity.get(exec) : undefined,
-    });
+    list.push({ status: role, ...(since !== undefined ? { since } : {}), ...(activity !== undefined ? { activity } : {}) });
     runs.set(partId, list);
   }
+  return runs;
+}
+
+/** Live work by part id; parts with no active run are absent. */
+export function atlasWork(input: AtlasWorkInput): Map<string, PartWork> {
+  const runs = collectPartRuns(input);
   const work = new Map<string, PartWork>();
   for (const [stepId, partId] of input.parts) {
     const list = runs.get(partId);
-    // A step with only failures still shows them once they are reported.
-    if (!list && !input.failed?.get(stepId)) continue;
+    const failed = input.failed?.get(stepId);
+    if (!list && !failed) continue;
+    const arrivedAt = input.arrivals.get(stepId);
     work.set(partId, {
       runs: list ?? [],
-      failed: input.failed?.get(stepId),
-      arrivedAt: input.arrivals.get(stepId),
+      ...(failed !== undefined ? { failed } : {}),
+      ...(arrivedAt !== undefined ? { arrivedAt } : {}),
     });
   }
   return work;

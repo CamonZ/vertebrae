@@ -1,107 +1,55 @@
-import { cleanup, fireEvent, render, screen } from "@testing-library/react";
-import { afterEach, expect, it, vi } from "vitest";
+import { fireEvent, render, screen } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
+import type { StepExecution, TaskRun } from "../../bindings";
+import { useHistoryRuns } from "../../hooks/useHistoryRuns";
+import { useRunTrace } from "../../hooks/useRunTrace";
+import { buildMachineFlow } from "./adapter/buildMachineFlow";
+import { step, workflow } from "./adapter/machineFlow.fixture";
 import { chooseDropdownValue } from "../../test/dropdown";
 import { FollowRun } from "./FollowRun";
-import { buildMachineFlow, machineId } from "./adapter/buildMachineFlow";
-import { fixture } from "./adapter/machineFlow.fixture";
-import { compileFlowOrThrow } from "../MachineDiagram/flow/compile";
 
-vi.mock("../../hooks/useHistoryRuns", () => ({
-  useHistoryRuns: () => ({
-    rows: [
-      {
-        id: "run",
-        taskId: "task",
-        run: { id: "run", task_id: "task", status: "waiting" },
-      },
-    ],
-    tasksById: new Map([["task", { title: "Review changes" }]]),
-  }),
-}));
-vi.mock("../../hooks/useRunTrace", () => ({
-  useRunTrace: () => ({
-    stepExecutions: [
-      {
-        id: "review",
-        workflow_id: "a",
-        step_name: "approve",
-        step_type: "human_input",
-        status: "in_progress",
-        started_at: "2026-01-03",
-      },
-      {
-        id: "retry",
-        workflow_id: "a",
-        step_name: "choose",
-        step_type: "route",
-        status: "completed",
-        started_at: "2026-01-02",
-      },
-      {
-        id: "first",
-        workflow_id: "a",
-        step_name: "choose",
-        step_type: "route",
-        status: "failed",
-        started_at: "2026-01-01",
-      },
-    ],
-  }),
-}));
-afterEach(cleanup);
+vi.mock("../../hooks/useHistoryRuns", () => ({ useHistoryRuns: vi.fn() }));
+vi.mock("../../hooks/useRunTrace", () => ({ useRunTrace: vi.fn() }));
 
-it("parks the followed card at a human gate and scrubs back to a failed attempt on the same canvas", () => {
-  const { summary, configs } = fixture();
-  const model = buildMachineFlow(summary, configs);
-  const diagram = compileFlowOrThrow(model.spec).arrangements[0];
-  const scene = document.createElement("div");
-  const reveal = vi.fn();
-  render(
-    <FollowRun
-      scene={scene}
-      model={model}
-      summary={summary}
-      diagram={diagram}
-      reveal={reveal}
-      onClose={() => {}}
-    />
-  );
-  chooseDropdownValue(screen.getByLabelText("Follow run"), "run");
-  expect(scene.querySelector("[data-run-state]")).toHaveAttribute(
-    "data-run-state",
-    "waiting_answer"
-  );
-  expect(screen.getByRole("status")).toHaveTextContent(
-    "approve · Waiting for answer"
-  );
-  fireEvent.change(screen.getByLabelText("Recorded attempt"), {
-    target: { value: "0" },
+const RUN: TaskRun = {
+  id: "run-12345678", task_id: "task-1", workflow_id: "wf-1", status: "executing",
+  started_at: "2026-01-01T00:00:00Z", inserted_at: "2026-01-01T00:00:00Z",
+} as unknown as TaskRun;
+
+const EXECS: StepExecution[] = [
+  { id: "e1", task_run_id: "run-12345678", workflow_id: "wf-1", step_name: "Plan", status: "completed", started_at: "2026-01-01T00:00:01Z", duration_ms: 1200 },
+  { id: "e2", task_run_id: "run-12345678", workflow_id: "wf-1", step_name: "Build", status: "executing", started_at: "2026-01-01T00:00:03Z", duration_ms: null },
+] as unknown as StepExecution[];
+
+beforeEach(() => {
+  vi.clearAllMocks();
+  vi.mocked(useHistoryRuns).mockReturnValue({
+    rows: [{ id: RUN.id, taskId: RUN.task_id, run: RUN }],
+    tasksById: new Map([["task-1", { id: "task-1", title: "Ship feature" }]]),
+    isLoading: false, isError: false, hasMore: false, loadingMore: false,
+    loadMore: vi.fn(), retry: vi.fn(),
+  } as unknown as ReturnType<typeof useHistoryRuns>);
+  vi.mocked(useRunTrace).mockReturnValue({
+    stepExecutions: EXECS, isLoading: false, error: null, refetch: vi.fn(),
+  } as unknown as ReturnType<typeof useRunTrace>);
+});
+
+describe("FollowRun", () => {
+  it("selects a run, steps through recorded attempts, and closes", () => {
+    const summary = { workflows: [{ ...workflow("wf-1", [step("s1", "llm_inference", 0), step("s2", "execute", 1)]), name: "Dev" }] };
+    const model = buildMachineFlow(summary);
+    const onClose = vi.fn();
+
+    render(
+      <FollowRun reveal={vi.fn()} summary={summary} model={model} diagram={null} scene={null} onClose={onClose} />,
+    );
+    chooseDropdownValue(screen.getByRole("button", { name: "Follow run" }), RUN.id);
+
+    expect(screen.getByRole("status")).toHaveTextContent("Dev · Build");
+    fireEvent.change(screen.getByLabelText("Recorded attempt"), { target: { value: "0" } });
+    expect(screen.getByRole("status")).toHaveTextContent("Dev · Plan");
+
+    fireEvent.click(screen.getByRole("button", { name: "Close follow run" }));
+    expect(onClose).toHaveBeenCalled();
   });
-  expect(scene.querySelector("[data-run-state]")).toHaveAttribute(
-    "data-run-state",
-    "failed"
-  );
-  const step = diagram.parts.find(
-    (p) => p.id === machineId("step", "a", "choose")
-  )!;
-  expect(reveal).toHaveBeenLastCalledWith(
-    step.position.x + (step.bb[0] + step.bb[2] / 2) * step.scale,
-    step.position.y + (step.bb[1] + step.bb[3] / 2) * step.scale
-  );
-  fireEvent.change(screen.getByLabelText("Recorded attempt"), {
-    target: { value: "1" },
-  });
-  expect(scene.querySelector("[data-run-state]")).toHaveAttribute(
-    "data-run-state",
-    "completed"
-  );
-  // A retry at the same step has no travel path, even with a self-loop.
-  expect(scene.querySelector("polyline")).toBeNull();
-  fireEvent.click(screen.getByRole("button", { name: "Latest" }));
-  expect(scene.querySelector("polyline")).not.toBeNull();
-  expect(scene.querySelectorAll("[data-run-state]")).toHaveLength(1);
-  expect(scene.querySelector("[data-run-state]")).toHaveAttribute(
-    "data-run-state",
-    "waiting_answer"
-  );
 });

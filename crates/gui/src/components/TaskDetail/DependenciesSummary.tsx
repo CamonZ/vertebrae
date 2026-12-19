@@ -7,9 +7,16 @@ interface DependenciesSummaryProps {
   parentId: string | null;
   dependsOnIds: string[];
   dependentIds: string[];
-  onTaskSelect?: (taskId: string) => void;
-  getTaskLevel?: (taskId: string) => Level | null;
+  onTaskSelect?: ((taskId: string) => void) | undefined;
+  getTaskLevel?: ((taskId: string) => Level | null) | undefined;
 }
+
+const ICONS = {
+  parent: "M5 10l7-7m0 0l7 7m-7-7v18",
+  blockedBy:
+    "M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636",
+  blocking: "M13 7l5 5m0 0l-5 5m5-5H6",
+} as const;
 
 function TaskLink({
   taskId,
@@ -18,21 +25,19 @@ function TaskLink({
 }: {
   taskId: string;
   level: Level | null;
-  onClick?: (taskId: string) => void;
+  onClick?: ((taskId: string) => void) | undefined;
 }) {
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLSpanElement>) => {
-    if (event.key === "Enter" || event.key === " ") {
-      event.preventDefault();
-      onClick?.(taskId);
-    }
-  };
-
   return (
     <span
       role="button"
       tabIndex={0}
       onClick={() => onClick?.(taskId)}
-      onKeyDown={handleKeyDown}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          onClick?.(taskId);
+        }
+      }}
       data-testid="dependencies-summary-link"
       className="inline-flex items-center gap-1.5 rounded-[var(--radius-sm)] px-2 py-0.5 transition-colors cursor-pointer"
     >
@@ -49,23 +54,25 @@ function TaskLink({
 
 function RelationRow({
   label,
-  icon,
+  iconPath,
   taskIds,
   onTaskSelect,
   getTaskLevel,
 }: {
   label: string;
-  icon: React.ReactNode;
+  iconPath: string;
   taskIds: string[];
-  onTaskSelect?: (taskId: string) => void;
-  getTaskLevel?: (taskId: string) => Level | null;
+  onTaskSelect?: ((taskId: string) => void) | undefined;
+  getTaskLevel?: ((taskId: string) => Level | null) | undefined;
 }) {
   if (taskIds.length === 0) return null;
 
   return (
     <div className="flex items-start gap-2 py-1.5">
       <span className="mt-0.5 flex-shrink-0 text-[var(--color-fg-mute)]">
-        {icon}
+        <svg className="h-3.5 w-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d={iconPath} />
+        </svg>
       </span>
       <div className="min-w-0">
         <Text variant="eyebrow" color="tertiary">
@@ -93,10 +100,7 @@ export function DependenciesSummary({
   onTaskSelect,
   getTaskLevel,
 }: DependenciesSummaryProps) {
-  const hasAnyRelation =
-    parentId !== null || dependsOnIds.length > 0 || dependentIds.length > 0;
-
-  if (!hasAnyRelation) {
+  if (parentId === null && dependsOnIds.length === 0 && dependentIds.length === 0) {
     return (
       <div className="px-4 py-3">
         <p className="text-content text-[var(--color-fg-mute)] italic">
@@ -111,21 +115,7 @@ export function DependenciesSummary({
       {parentId && (
         <RelationRow
           label="Parent"
-          icon={
-            <svg
-              className="h-3.5 w-3.5"
-              fill="none"
-              stroke="currentColor"
-              viewBox="0 0 24 24"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={1.5}
-                d="M5 10l7-7m0 0l7 7m-7-7v18"
-              />
-            </svg>
-          }
+          iconPath={ICONS.parent}
           taskIds={[parentId]}
           onTaskSelect={onTaskSelect}
           getTaskLevel={getTaskLevel}
@@ -133,42 +123,14 @@ export function DependenciesSummary({
       )}
       <RelationRow
         label="Blocked by"
-        icon={
-          <svg
-            className="h-3.5 w-3.5"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={1.5}
-              d="M18.364 18.364A9 9 0 005.636 5.636m12.728 12.728A9 9 0 015.636 5.636m12.728 12.728L5.636 5.636"
-            />
-          </svg>
-        }
+        iconPath={ICONS.blockedBy}
         taskIds={dependsOnIds}
         onTaskSelect={onTaskSelect}
         getTaskLevel={getTaskLevel}
       />
       <RelationRow
         label="Blocking"
-        icon={
-          <svg
-            className="h-3.5 w-3.5"
-            fill="none"
-            stroke="currentColor"
-            viewBox="0 0 24 24"
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              strokeWidth={1.5}
-              d="M13 7l5 5m0 0l-5 5m5-5H6"
-            />
-          </svg>
-        }
+        iconPath={ICONS.blocking}
         taskIds={dependentIds}
         onTaskSelect={onTaskSelect}
         getTaskLevel={getTaskLevel}

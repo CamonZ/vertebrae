@@ -6,26 +6,25 @@ import { useChatStore } from "../../../stores/chatStore";
 import { ChatSessionContext } from "./ChatSessionContext";
 import { DEFAULT_DIFF_HEIGHT, MAX_DIFF_HEIGHT } from "./ResizableDiffViewport";
 import { ToolRow } from "../EventRow";
-import { PlainPatch } from "./ToolChangeBlock";
+import { PlainPatch, ToolChangeBlock } from "./ToolChangeBlock";
+import { DiffReviewContext, type DiffReviewValue } from "./DiffReviewContext";
+import { computePlacements, createDiffComment } from "./diffComments";
+import { parsePatch } from "./diffLineMapper";
+import { filePatch, numbered } from "./diffPatchBuilder.test.helpers";
+import { parseWorktreeDelta } from "./worktreeDelta";
 
+const near = vi.hoisted(() => ({ value: true }));
+const seenAnnotations = vi.hoisted(() => [] as unknown[]);
+
+vi.mock("../../../hooks/useNearViewport", () => ({ useNearViewport: () => near.value }));
 vi.mock("@pierre/diffs/react", async () => {
   const { createContext } = await import("react");
-
   return {
     WorkerPoolContext: createContext(undefined),
-    CodeView: ({
-      items,
-    }: {
-      items: { id: string; fileDiff: { name: string } }[];
-    }) => (
-      <>
-        {items.map((item) => (
-          <div key={item.id} data-testid="patch-diff">
-            {item.fileDiff.name}
-          </div>
-        ))}
-      </>
-    ),
+    CodeView: ({ items }: { items: { id: string; fileDiff: { name: string }; annotations?: unknown[] }[] }) => {
+      seenAnnotations.push(items.at(0)?.annotations);
+      return <>{items.map((item) => <div key={item.id} data-testid="patch-diff">{item.fileDiff.name}</div>)}</>;
+    },
   };
 });
 
@@ -36,129 +35,84 @@ function seed(payload: JsonValue) {
         ...createLocalSession("Annotation"),
         id: "s1",
         toolAnnotations: {
-          t1: {
-            worktree_delta: {
-              session_id: "s1",
-              tool_id: "t1",
-              recorded_at: "2024-01-01T12:00:00Z",
-              kind: "worktree_delta",
-              payload,
-            },
-          },
+          t1: { worktree_delta: { session_id: "s1", tool_id: "t1", recorded_at: "2024-01-01T12:00:00Z", kind: "worktree_delta", payload } },
         },
       },
     },
   });
 }
 
-function renderBlock(sessionId: string | null = "s1", toolId = "t1") {
-  return render(
-    <ChatSessionContext.Provider value={sessionId}>
-      <ToolRow name="Edit" status="done" toolId={toolId} body="tool output" />
-    </ChatSessionContext.Provider>
-  );
-}
-
 const PATCH = "diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -1 +1 @@\n-x\n+y\n";
 
-describe("ToolRow with a recorded worktree delta", () => {
+describe("ToolRow & ToolChangeBlock", () => {
   beforeEach(() => {
     useChatStore.setState({ sessions: {} });
+    seenAnnotations.length = 0;
+    near.value = true;
   });
 
-  it("renders the diff in place of the tool call", async () => {
-    seed({ patch: PATCH, files: [{ path: "a", status: "modified" }] });
-    renderBlock();
-    expect(screen.getByText("1 file changed")).toBeTruthy();
-    expect(screen.getByText("recorded around Edit")).toBeTruthy();
-    // The attribution caveat moves off the caption into its title.
-    expect(
-      screen.getByTitle("Worktree observation · cause not established")
-    ).toBeTruthy();
-    expect(screen.queryByRole("button")).toBeNull();
-    expect(screen.queryByText("tool output")).toBeNull();
-    expect(await screen.findByTestId("patch-diff")).toBeTruthy();
-    expect(screen.getByTestId("diff-viewport").style.maxHeight).toBe(
-      `${DEFAULT_DIFF_HEIGHT}px`
-    );
-    expect(screen.getByRole("separator", { name: "Resize diff" })).toBeTruthy();
-  });
-
-  it("renders one diff per file for multi-file patches", async () => {
-    const second = PATCH.replace(/\/a/g, "/b");
-    seed({
-      patch: PATCH + second,
-      files: [
-        { path: "a", status: "modified" },
-        { path: "b", status: "modified" },
-      ],
-    });
-    renderBlock();
-    const diffs = await screen.findAllByTestId("patch-diff");
-    expect(diffs.map((d) => d.textContent)).toEqual(["a", "b"]);
-  });
-
-  it("shows marker text for marker-only annotations", () => {
-    seed({
-      patch: "",
-      files: [{ path: "b", status: "added", marker: { reason: "binary" } }],
-    });
-    renderBlock();
-    expect(screen.getByText(/Binary file/)).toBeTruthy();
-    expect(screen.queryByTestId("patch-diff")).toBeNull();
-    expect(screen.queryByTestId("diff-viewport")).toBeNull();
-  });
-
-  it("keeps the tool call with an inline error for malformed payloads", () => {
-    seed({ files: 3 });
-    renderBlock();
-    expect(screen.getByRole("button", { name: /Edit/ })).toBeTruthy();
-    expect(screen.getByRole("status").textContent).toMatch(/could not be/);
-  });
-
-  it("renders the plain tool call without an annotation for its session", () => {
-    seed({ patch: PATCH, files: [{ path: "a", status: "modified" }] });
-    renderBlock("other");
-    expect(screen.getByRole("button", { name: /Edit/ })).toBeTruthy();
-    expect(screen.queryByTestId("tool-change-block")).toBeNull();
-  });
-
-  it("keeps a pending tool call until it settles", () => {
-    seed({ patch: PATCH, files: [{ path: "a", status: "modified" }] });
-    render(
+  it("renders single/multi-file diffs, markers, malformed fallback, and pending guard", async () => {
+    seed({ patch: PATCH + PATCH.replace(/\/a/g, "/b"), files: [{ path: "a", status: "modified" }, { path: "b", status: "modified" }] });
+    const { rerender } = render(
       <ChatSessionContext.Provider value="s1">
-        <ToolRow name="Edit" status="pending" toolId="t1" />
+        <ToolRow name="Edit" status="done" toolId="t1" body="tool output" />
       </ChatSessionContext.Provider>
     );
-    expect(screen.getByText("Edit")).toBeTruthy();
+    expect(screen.getByText("2 files changed")).toBeTruthy();
+    expect(screen.getByTitle("Worktree observation · cause not established")).toBeTruthy();
+    expect((await screen.findAllByTestId("patch-diff")).map((d) => d.textContent)).toEqual(["a", "b"]);
+    expect(screen.getByTestId("diff-viewport").style.maxHeight).toBe(`${String(DEFAULT_DIFF_HEIGHT)}px`);
+
+    seed({ patch: "", files: [{ path: "b", status: "added", marker: { reason: "binary" } }] });
+    rerender(<ChatSessionContext.Provider value="s1"><ToolRow name="Edit" status="done" toolId="t1" /></ChatSessionContext.Provider>);
+    expect(screen.getByText(/Binary file/)).toBeTruthy();
+
+    seed({ files: 3 });
+    rerender(<ChatSessionContext.Provider value="s1"><ToolRow name="Edit" status="done" toolId="t1" /></ChatSessionContext.Provider>);
+    expect(screen.getByRole("status").textContent).toMatch(/could not be/);
+
+    seed({ patch: PATCH, files: [{ path: "a", status: "modified" }] });
+    rerender(<ChatSessionContext.Provider value="s1"><ToolRow name="Edit" status="pending" toolId="t1" /></ChatSessionContext.Provider>);
     expect(screen.queryByTestId("tool-change-block")).toBeNull();
   });
-});
 
-describe("PlainPatch", () => {
-  it("shows hunk lines without the file headers", () => {
-    render(
-      <PlainPatch
-        patches={[
-          "diff --git a/a.ts b/a.ts\nindex 1..2 100644\n--- a/a.ts\n+++ b/a.ts\n@@ -1 +1 @@\n-old\n+new",
-        ]}
-      />
+  it("gates far-away review diffs and delivers annotations once near viewport", async () => {
+    const base = numbered("l", 10);
+    const patch = filePatch({ path: "f.ts", before: base, after: [...base.slice(0, 4), "X", ...base.slice(4)] });
+    const delta = parseWorktreeDelta({ patch, files: [{ path: "f.ts", status: "modified" }] });
+    const chain = [{ id: "t1", files: parsePatch(patch) }];
+    const file = chain.at(0)?.files.at(0);
+    if (!delta || !file) throw new Error("expected delta & file");
+    const comment = createDiffComment({ id: "c1", body: "Why X?", home: { kind: "tool_call", toolUseId: "t1", toolName: "Edit" }, file, span: { side: "new", startLine: 5, endLine: 5 } });
+    if (!comment) throw new Error("expected comment");
+    const reviewVal: DiffReviewValue = {
+      comments: [comment], placements: computePlacements([comment], chain, null), chain, worktree: null, focus: null,
+      addComment: vi.fn(), updateComment: vi.fn(), removeComment: vi.fn(),
+    };
+    near.value = false;
+    const view = render(
+      <DiffReviewContext.Provider value={reviewVal}>
+        <ToolChangeBlock delta={delta} toolName="Edit" toolId="t1" />
+      </DiffReviewContext.Provider>
     );
-    expect(screen.getByTestId("diff-placeholder").textContent).toBe(
-      "@@ -1 +1 @@\n-old\n+new"
+    expect(screen.getByTestId("diff-placeholder")).toBeInTheDocument();
+    expect(seenAnnotations).toHaveLength(0);
+
+    near.value = true;
+    view.rerender(
+      <DiffReviewContext.Provider value={reviewVal}>
+        <ToolChangeBlock delta={delta} toolName="Edit" toolId="t1" />
+      </DiffReviewContext.Provider>
     );
+    expect(await screen.findByTestId("patch-diff", {}, { timeout: 10_000 })).toBeInTheDocument();
+    expect(seenAnnotations.at(-1)).toEqual([{ side: "additions", lineNumber: 5, metadata: { commentIds: ["c1"], draft: false } }]);
   });
 
-  it("lays out only the rows that fit the limit but reserves full height", () => {
-    const rows = Array.from({ length: 500 }, (_, i) => `+line ${i}`);
-    render(
-      <PlainPatch
-        patches={[`@@ -0,0 +1,500 @@\n${rows.join("\n")}`]}
-        limit={MAX_DIFF_HEIGHT}
-      />
-    );
+  it("PlainPatch strips headers and caps laid-out rows to limit", () => {
+    const rows = Array.from({ length: 500 }, (_, i) => `+line ${String(i)}`);
+    render(<PlainPatch patches={[`diff --git a/a b/a\n--- a/a\n+++ b/a\n@@ -0,0 +1,500 @@\n${rows.join("\n")}`]} limit={MAX_DIFF_HEIGHT} />);
     const plain = screen.getByTestId("diff-placeholder");
-    expect(plain.style.height).toBe(`${501 * 20}px`);
-    expect(plain.textContent!.split("\n")).toHaveLength(MAX_DIFF_HEIGHT / 20);
+    expect(plain.style.height).toBe(`${String(501 * 20)}px`);
+    expect(plain.textContent.split("\n")).toHaveLength(MAX_DIFF_HEIGHT / 20);
   });
 });

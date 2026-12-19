@@ -1,73 +1,61 @@
-/**
- * Test-only unified diff writer mirroring the production patch format
- * (`worktree_delta/patch.rs`): Git headers, 3 lines of context and real
- * `@@ -a,b +c,d @@` headers.
- */
-
 type Op = { tag: "eq" | "del" | "add"; text: string };
 
-/** Line diff by longest common subsequence. */
-export function diffOps(a: readonly string[], b: readonly string[]): Op[] {
-  const n = a.length;
-  const m = b.length;
-  const table: number[][] = Array.from({ length: n + 1 }, () =>
-    new Array<number>(m + 1).fill(0)
-  );
-  for (let i = n - 1; i >= 0; i--) {
-    for (let j = m - 1; j >= 0; j--) {
-      table[i][j] =
-        a[i] === b[j]
-          ? table[i + 1][j + 1] + 1
-          : Math.max(table[i + 1][j], table[i][j + 1]);
+function lcsTable(a: readonly string[], b: readonly string[]): number[][] {
+  const table: number[][] = Array.from({ length: a.length + 1 }, () => new Array<number>(b.length + 1).fill(0));
+  const cell = (r: number, c: number) => table.at(r)?.at(c) ?? 0;
+  for (let i = a.length - 1; i >= 0; i--) {
+    const row = table.at(i);
+    if (!row) continue;
+    for (let j = b.length - 1; j >= 0; j--) {
+      row[j] = a.at(i) === b.at(j) ? cell(i + 1, j + 1) + 1 : Math.max(cell(i + 1, j), cell(i, j + 1));
     }
   }
+  return table;
+}
+
+export function diffOps(a: readonly string[], b: readonly string[]): Op[] {
+  const table = lcsTable(a, b);
+  const cell = (r: number, c: number) => table.at(r)?.at(c) ?? 0;
   const ops: Op[] = [];
   let i = 0;
   let j = 0;
-  while (i < n && j < m) {
-    if (a[i] === b[j]) {
-      ops.push({ tag: "eq", text: a[i] });
-      i++;
-      j++;
-    } else if (table[i + 1][j] >= table[i][j + 1]) {
-      ops.push({ tag: "del", text: a[i++] });
-    } else {
-      ops.push({ tag: "add", text: b[j++] });
-    }
+  while (i < a.length && j < b.length) {
+    const ai = a.at(i) ?? "";
+    const bj = b.at(j) ?? "";
+    if (ai === bj) { ops.push({ tag: "eq", text: ai }); i++; j++; }
+    else if (cell(i + 1, j) >= cell(i, j + 1)) { ops.push({ tag: "del", text: ai }); i++; }
+    else { ops.push({ tag: "add", text: bj }); j++; }
   }
-  while (i < n) ops.push({ tag: "del", text: a[i++] });
-  while (j < m) ops.push({ tag: "add", text: b[j++] });
+  ops.push(...a.slice(i).map((text): Op => ({ tag: "del", text })));
+  ops.push(...b.slice(j).map((text): Op => ({ tag: "add", text })));
   return ops;
 }
 
-function range(start0: number, count: number): string {
+const range = (start0: number, count: number): string => {
   const start = count === 0 ? start0 : start0 + 1;
-  return count === 1 ? `${start}` : `${start},${count}`;
-}
+  return count === 1 ? String(start) : `${String(start)},${String(count)}`;
+};
 
-/** Hunk text (headers and rows) for the difference between two line lists. */
-export function hunksFor(
-  a: readonly string[],
-  b: readonly string[],
-  context = 3
-): string {
-  const ops = diffOps(a, b);
-  const changed = ops
-    .map((op, index) => (op.tag === "eq" ? -1 : index))
-    .filter((index) => index >= 0);
-  if (changed.length === 0) return "";
-
-  const groups: Array<[number, number]> = [];
-  for (const index of changed) {
-    const from = Math.max(0, index - context);
-    const to = Math.min(ops.length - 1, index + context);
-    const last = groups[groups.length - 1];
+function hunkRanges(ops: readonly Op[], context: number): [number, number][] {
+  const groups: [number, number][] = [];
+  ops.forEach((op, idx) => {
+    if (op.tag === "eq") return;
+    const from = Math.max(0, idx - context);
+    const to = Math.min(ops.length - 1, idx + context);
+    const last = groups.at(-1);
     if (last && from <= last[1] + 1) last[1] = Math.max(last[1], to);
     else groups.push([from, to]);
-  }
+  });
+  return groups;
+}
 
-  // Old/new line counts consumed before each op index.
-  const before: Array<[number, number]> = [];
+const OP_SIGN: Record<Op["tag"], string> = { eq: " ", del: "-", add: "+" };
+
+export function hunksFor(a: readonly string[], b: readonly string[], context = 3): string {
+  const ops = diffOps(a, b);
+  const groups = hunkRanges(ops, context);
+  if (groups.length === 0) return "";
+  const before: [number, number][] = [];
   let o = 0;
   let nw = 0;
   for (const op of ops) {
@@ -75,25 +63,18 @@ export function hunksFor(
     if (op.tag !== "add") o++;
     if (op.tag !== "del") nw++;
   }
-
   const out: string[] = [];
   for (const [from, to] of groups) {
     const slice = ops.slice(from, to + 1);
+    const [bo, bn] = before.at(from) ?? [0, 0];
     const oldCount = slice.filter((op) => op.tag !== "add").length;
     const newCount = slice.filter((op) => op.tag !== "del").length;
-    out.push(
-      `@@ -${range(before[from][0], oldCount)} +${range(before[from][1], newCount)} @@`
-    );
-    for (const op of slice) {
-      out.push(
-        `${op.tag === "eq" ? " " : op.tag === "del" ? "-" : "+"}${op.text}`
-      );
-    }
+    out.push(`@@ -${range(bo, oldCount)} +${range(bn, newCount)} @@`);
+    for (const op of slice) out.push(`${OP_SIGN[op.tag]}${op.text}`);
   }
   return out.join("\n");
 }
 
-/** A Git-format patch for one file; `null` content means the file is absent. */
 export function filePatch(options: {
   oldPath?: string;
   path: string;
@@ -106,25 +87,12 @@ export function filePatch(options: {
   const lines = [`diff --git a/${oldPath} b/${path}`];
   if (before === null) lines.push("new file mode 100644");
   else if (after === null) lines.push("deleted file mode 100644");
-  else if (oldPath !== path) {
-    lines.push(
-      "similarity index 100%",
-      `rename from ${oldPath}`,
-      `rename to ${path}`
-    );
-  }
+  else if (oldPath !== path) lines.push("similarity index 100%", `rename from ${oldPath}`, `rename to ${path}`);
   const body = hunksFor(before ?? [], after ?? [], context);
-  if (body) {
-    lines.push(
-      `--- ${before === null ? "/dev/null" : `a/${oldPath}`}`,
-      `+++ ${after === null ? "/dev/null" : `b/${path}`}`,
-      body
-    );
-  }
+  if (body) lines.push(`--- ${before === null ? "/dev/null" : `a/${oldPath}`}`, `+++ ${after === null ? "/dev/null" : `b/${path}`}`, body);
   return `${lines.join("\n")}\n`;
 }
 
-/** `[prefix1, prefix2, ...]` lines named `prefix1..prefixN`. */
 export function numbered(prefix: string, count: number): string[] {
-  return Array.from({ length: count }, (_, i) => `${prefix}${i + 1}`);
+  return Array.from({ length: count }, (_, i) => `${prefix}${String(i + 1)}`);
 }

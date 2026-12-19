@@ -21,47 +21,29 @@ export function AcpStepProviderFields({
     void commands
       .getSharedSettings()
       .then((result) => {
-        if (active && result.status === "ok")
-          setProfiles(result.data.acp_providers ?? []);
+        if (active && result.status === "ok") setProfiles(result.data.acp_providers ?? []);
       })
-      .catch(() => {
-        // A remote daemon can have different providers. IDs remain editable.
-      });
+      .catch(() => undefined);
     return () => {
       active = false;
     };
   }, []);
-  const models =
-    profiles.find((profile) => profile.id === provider)?.models ?? [];
+  const models = profiles.find((p) => p.id === provider)?.models ?? [];
   return (
     <>
       <label>
         ACP provider
-        <input
-          value={provider}
-          list={`${id}-providers`}
-          onChange={(event) => onProvider(event.target.value)}
-        />
+        <input value={provider} list={`${id}-providers`} onChange={(e) => { onProvider(e.target.value); }} />
       </label>
       <datalist id={`${id}-providers`}>
-        {profiles.map((profile) => (
-          <option key={profile.id} value={profile.id}>
-            {profile.name}
-          </option>
-        ))}
+        {profiles.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
       </datalist>
       <label>
         Model
-        <input
-          value={model}
-          list={`${id}-models`}
-          onChange={(event) => onModel(event.target.value)}
-        />
+        <input value={model} list={`${id}-models`} onChange={(e) => { onModel(e.target.value); }} />
       </label>
       <datalist id={`${id}-models`}>
-        {models.map((modelId) => (
-          <option key={modelId} value={modelId} />
-        ))}
+        {models.map((modelId) => <option key={modelId} value={modelId} />)}
       </datalist>
     </>
   );

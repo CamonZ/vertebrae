@@ -1,5 +1,4 @@
-import { useEffect, useRef, useState } from "react";
-import type { KeyboardEvent, PointerEvent, ReactNode } from "react";
+import { useEffect, useRef, useState, type KeyboardEvent, type PointerEvent, type ReactNode } from "react";
 import { InlineResizeHandle } from "../../shared/InlineResizeHandle";
 import { useNearViewport } from "../../../hooks/useNearViewport";
 
@@ -11,24 +10,13 @@ const KEY_STEP = 24;
 const clamp = (value: number) =>
   Math.min(MAX_DIFF_HEIGHT, Math.max(MIN_DIFF_HEIGHT, Math.round(value)));
 
-/**
- * Scrollable inline diff container with a bottom drag handle. The height is a
- * ceiling, so short diffs stay content-sized while long ones scroll inside.
- *
- * With a `placeholder`, the children only render while the viewport is near
- * the visible area; elsewhere the cheap placeholder stands in. Once the
- * children have rendered, the placeholder keeps their last height so content
- * around it does not shift when a diff leaves the visible area.
- */
 export function ResizableDiffViewport({
   children,
   placeholder,
   virtualized = false,
 }: {
   children: ReactNode | ((limit: number) => ReactNode);
-  /** The child renderer owns the inline scroll root. */
   virtualized?: boolean;
-  /** Receives the current height ceiling so it lays out no more than fits. */
   placeholder?: (limit: number) => ReactNode;
 }): ReactNode {
   const [limit, setLimit] = useState(DEFAULT_DIFF_HEIGHT);
@@ -42,17 +30,19 @@ export function ResizableDiffViewport({
   useEffect(() => {
     const viewport = viewportRef.current;
     if (gated || !viewport || typeof ResizeObserver === "undefined") return;
-    const observer = new ResizeObserver(() =>
-      setRenderedHeight(viewport.getBoundingClientRect().height)
-    );
+    const observer = new ResizeObserver(() => {
+      setRenderedHeight(viewport.getBoundingClientRect().height);
+    });
     observer.observe(viewport);
-    return () => observer.disconnect();
+    return () => { observer.disconnect(); };
   }, [gated]);
 
   const onPointerDown = (event: PointerEvent<HTMLSpanElement>) => {
     if (event.button !== 0) return;
     event.preventDefault();
-    event.currentTarget.setPointerCapture?.(event.pointerId);
+    if (typeof event.currentTarget.setPointerCapture === "function") {
+      event.currentTarget.setPointerCapture(event.pointerId);
+    }
     const rendered = viewportRef.current?.getBoundingClientRect().height;
     drag.current = { startY: event.clientY, base: rendered || limit };
     setResizing(true);
@@ -64,44 +54,31 @@ export function ResizableDiffViewport({
   const endDrag = (event: PointerEvent<HTMLSpanElement>) => {
     if (!drag.current) return;
     drag.current = null;
-    event.currentTarget.releasePointerCapture?.(event.pointerId);
+    if (typeof event.currentTarget.releasePointerCapture === "function") {
+      event.currentTarget.releasePointerCapture(event.pointerId);
+    }
     setResizing(false);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLSpanElement>) => {
-    const delta =
-      event.key === "ArrowDown"
-        ? KEY_STEP
-        : event.key === "ArrowUp"
-          ? -KEY_STEP
-          : null;
-    if (delta == null) return;
+    const delta = event.key === "ArrowDown" ? KEY_STEP : event.key === "ArrowUp" ? -KEY_STEP : null;
+    if (delta === null) return;
     event.preventDefault();
-    setLimit((value) => clamp(value + delta));
+    setLimit((v) => clamp(v + delta));
   };
 
-  let content: ReactNode;
-  if (gated) {
-    content = placeholder(limit);
-  } else if (typeof children === "function") {
-    content = children(limit);
-  } else {
-    content = children;
-  }
-
-  const viewportClassName = virtualized ? "evdiff-frame" : "evdiff-scroll";
-  const placeholderHeight =
-    gated && renderedHeight ? renderedHeight : undefined;
+  const content = gated
+    ? placeholder(limit)
+    : typeof children === "function"
+      ? children(limit)
+      : children;
 
   return (
     <div className="evdiff">
       <div
         ref={viewportRef}
-        className={viewportClassName}
+        className={virtualized ? "evdiff-frame" : "evdiff-scroll"}
         data-testid="diff-viewport"
-        style={{
-          maxHeight: limit,
-          height: placeholderHeight,
-        }}
+        style={{ maxHeight: limit, ...(gated && renderedHeight ? { height: renderedHeight } : {}) }}
       >
         {content}
       </div>

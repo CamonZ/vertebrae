@@ -1,5 +1,4 @@
-import { useMemo } from "react";
-import type { ReactNode } from "react";
+import { useMemo, type ReactNode } from "react";
 import { FileDiff, WorkerPoolContext } from "@pierre/diffs/react";
 import { usePierreDiffOptions } from "../../../hooks/useCodeAppearance";
 import { useDiffComments } from "../../../hooks/useDiffComments";
@@ -10,21 +9,13 @@ import { preparePatches } from "./preparePatches";
 import { InlinePatchView } from "./InlinePatchView";
 import { PlainPatch } from "./PlainPatch";
 
-const NO_REVIEW_FILES: ReturnType<
-  typeof preparePatches
->[number]["reviewFiles"] = [];
+const NO_REVIEW_FILES: ReturnType<typeof preparePatches>[number]["reviewFiles"] = [];
 
-/** The recorded tool call a patch belongs to; enables line comments. */
 export interface PatchReview {
   toolUseId: string;
   toolName?: string;
 }
 
-/**
- * Render every file diff in a Git patch. Pierre's `PatchDiff` throws unless
- * the patch holds exactly one file, so split it and render each file. Loaded
- * lazily so Pierre stays out of the main chunk.
- */
 export default function PatchFiles({
   patch,
   review,
@@ -32,7 +23,6 @@ export default function PatchFiles({
 }: {
   patch: string;
   review?: PatchReview;
-  /** Supplied by the inline frame; CodeView owns scrolling within this ceiling. */
   maxHeight?: number;
 }): ReactNode {
   const options = usePierreDiffOptions();
@@ -43,8 +33,9 @@ export default function PatchFiles({
   );
 
   const prepared = useBackgroundTask(task, preparePatches);
-  const files = prepared.value?.[0]?.files;
-  const patchFiles = prepared.value?.[0]?.reviewFiles ?? NO_REVIEW_FILES;
+  const first = prepared.value?.at(0);
+  const files = first?.files;
+  const patchFiles = first?.reviewFiles ?? NO_REVIEW_FILES;
 
   const comments = useDiffComments(
     { kind: "tool_call", toolUseId: review?.toolUseId ?? "" },
@@ -60,15 +51,9 @@ export default function PatchFiles({
           ? {
               ...options,
               enableGutterUtility: true,
-              onGutterUtilityClick: (
-                range: Parameters<typeof openComposer>[1]
-              ) => openComposer(file.name, range),
-              // Click, drag or shift-click line numbers to select a range,
-              // then choose an explicit action for that selection.
+              onGutterUtilityClick: (range: Parameters<typeof openComposer>[1]) => { openComposer(file.name, range); },
               enableLineSelection: true,
-              onLineSelectionEnd: (
-                range: Parameters<typeof openComposer>[1] | null
-              ) => onSelectionChange(file.name, range),
+              onLineSelectionEnd: (range: Parameters<typeof openComposer>[1] | null) => { onSelectionChange(file.name, range); },
             }
           : options
       ),
@@ -76,23 +61,17 @@ export default function PatchFiles({
   );
 
   if (prepared.pending) {
-    return <PlainPatch patches={[patch]} limit={maxHeight} />;
+    return <PlainPatch patches={[patch]} {...(maxHeight !== undefined ? { limit: maxHeight } : {})} />;
   }
-
   if (prepared.error) {
     return (
       <div role="alert">
         Diff preparation failed: {prepared.error}{" "}
-        <button type="button" onClick={prepared.retry}>
-          Retry
-        </button>
+        <button type="button" onClick={prepared.retry}>Retry</button>
       </div>
     );
   }
-
-  if (!files) {
-    return <div className="evtool-sum">Diff could not be displayed</div>;
-  }
+  if (!files) return <div className="evtool-sum">Diff could not be displayed</div>;
 
   if (maxHeight !== undefined) {
     return (
@@ -101,7 +80,7 @@ export default function PatchFiles({
           files={files}
           comments={comments}
           reviewing={reviewing}
-          toolUseId={review?.toolUseId}
+          {...(review?.toolUseId !== undefined ? { toolUseId: review.toolUseId } : {})}
           maxHeight={maxHeight}
         />
       </WorkerPoolContext.Provider>
@@ -111,20 +90,23 @@ export default function PatchFiles({
   return (
     <WorkerPoolContext.Provider value={diffWorkerPool}>
       <div {...comments.keyboardProps}>
-        {files.map((file, i) => (
-          <FileDiff
-            key={`${i}:${file.prevName ?? ""}>${file.name}`}
-            fileDiff={file}
-            options={fileOptions[i]}
-            {...(reviewing
-              ? {
-                  lineAnnotations: comments.annotationsFor(file.name),
-                  selectedLines: selectedLinesFor(file.name),
-                  renderAnnotation: comments.renderAnnotation,
-                }
-              : {})}
-          />
-        ))}
+        {files.map((file, i) => {
+          const opts = fileOptions.at(i);
+          return (
+            <FileDiff
+              key={`${String(i)}:${file.prevName ?? ""}>${file.name}`}
+              fileDiff={file}
+              {...(opts !== undefined ? { options: opts } : {})}
+              {...(reviewing
+                ? {
+                    lineAnnotations: comments.annotationsFor(file.name),
+                    selectedLines: selectedLinesFor(file.name),
+                    renderAnnotation: comments.renderAnnotation,
+                  }
+                : {})}
+            />
+          );
+        })}
       </div>
     </WorkerPoolContext.Provider>
   );

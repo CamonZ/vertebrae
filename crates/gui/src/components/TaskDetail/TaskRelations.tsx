@@ -1,74 +1,42 @@
 "use client";
 
-
 import type { ProjectScope } from "../../bindings";
-import { useState, useEffect, useMemo, useCallback } from "react";
+import { useState, useEffect, useMemo, useCallback, type ReactNode } from "react";
 import { commands } from "../../bindings";
 import { useQuery } from "@tanstack/react-query";
 import { taskListOptions } from "../../query/taskListOptions";
 import { errorMessage, queryClient } from "../../query";
-import { NavigableReference, ScanIdentifier } from '../shared/EntityId';
-import { Badge } from '../atoms/Badge';
+import { NavigableReference, ScanIdentifier } from "../shared/EntityId";
+import { Badge } from "../atoms/Badge";
 
 interface TaskRelationsProps {
   scope: ProjectScope;
-  taskId?: string;
+  taskId?: string | undefined;
   parentId: string | null;
   childrenIds: string[];
   dependsOnIds: string[];
   dependentIds: string[];
-  onTaskSelect?: (taskId: string) => void;
-  onRelationshipChange?: () => void;
+  onTaskSelect?: ((taskId: string) => void) | undefined;
+  onRelationshipChange?: (() => void) | undefined;
 }
 
-const pickerInputClasses =
-  'w-full rounded-[var(--radius-sm)] border border-[var(--color-line)] bg-[var(--color-bg-1)] px-3 py-2 text-content text-[var(--color-fg)] placeholder-[var(--color-fg-faint)]';
+const PICKER_INPUT = "w-full rounded-[var(--radius-sm)] border border-[var(--color-line)] bg-[var(--color-bg-1)] px-3 py-2 text-content text-[var(--color-fg)] placeholder-[var(--color-fg-faint)]";
+const EDITABLE_ROW = "cursor-pointer rounded-[var(--radius-sm)] p-2 hover:bg-[var(--color-bg-2)] transition-colors";
+const ICON_BTN = "p-1.5 rounded-[var(--radius-sm)] text-[var(--color-fg-mute)] transition-colors cursor-pointer";
 
-const cancelButtonClasses =
-  'p-1.5 rounded-[var(--radius-sm)] text-[var(--color-fg-mute)] hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)] transition-colors cursor-pointer';
+const Icon = ({ d, className = "h-4 w-4", strokeWidth = 2 }: { d: string; className?: string; strokeWidth?: number }) => (
+  <svg className={className} fill="none" stroke="currentColor" viewBox="0 0 24 24">
+    <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={strokeWidth} d={d} />
+  </svg>
+);
 
-const editableRowClasses =
-  'cursor-pointer rounded-[var(--radius-sm)] p-2 hover:bg-[var(--color-bg-2)] transition-colors';
-
-interface RelationSectionProps {
-  title: string;
-  icon: React.ReactNode;
-  taskIds: string[];
-  emptyMessage: string;
-  onTaskSelect?: (taskId: string) => void;
-}
-
-/**
- * Task option for pickers
- */
-interface TaskOption {
-  id: string;
-  title: string;
-}
-
-/**
- * Clickable task ID link
- */
-function TaskLink({
-  taskId,
-  onClick,
-}: {
-  taskId: string;
-  onClick?: (taskId: string) => void;
-}) {
-  const handleKeyDown = (event: React.KeyboardEvent<HTMLSpanElement>) => {
-    if (event.key === 'Enter' || event.key === ' ') {
-      event.preventDefault();
-      onClick?.(taskId);
-    }
-  };
-
+function TaskLink({ taskId, onClick }: { taskId: string; onClick?: ((taskId: string) => void) | undefined }) {
   return (
     <span
       role="button"
       tabIndex={0}
       onClick={() => onClick?.(taskId)}
-      onKeyDown={handleKeyDown}
+      onKeyDown={(e) => { if (e.key === "Enter" || e.key === " ") { e.preventDefault(); onClick?.(taskId); } }}
       className="inline-flex items-center rounded-[var(--radius-sm)] bg-[var(--color-bg-2)] px-2 py-1 font-mono text-secondary text-[var(--color-fg-soft)] transition-colors hover:bg-[var(--color-accent-wash)] hover:text-[var(--color-accent)] cursor-pointer"
       title={`View task ${taskId}`}
     >
@@ -77,16 +45,19 @@ function TaskLink({
   );
 }
 
-/**
- * Section for displaying a group of related tasks (read-only)
- */
 function RelationSection({
   title,
   icon,
   taskIds,
   emptyMessage,
   onTaskSelect,
-}: RelationSectionProps) {
+}: {
+  title: string;
+  icon: ReactNode;
+  taskIds: string[];
+  emptyMessage: string;
+  onTaskSelect?: ((taskId: string) => void) | undefined;
+}) {
   return (
     <div className="border-b border-[var(--color-line)] pb-3 last:border-b-0 last:pb-0">
       <div className="mb-2 flex items-center gap-2">
@@ -96,9 +67,7 @@ function RelationSection({
       </div>
       {taskIds.length > 0 ? (
         <div className="flex flex-wrap gap-2">
-          {taskIds.map((id) => (
-            <TaskLink key={id} taskId={id} onClick={onTaskSelect} />
-          ))}
+          {taskIds.map((id) => <TaskLink key={id} taskId={id} onClick={onTaskSelect} />)}
         </div>
       ) : (
         <p className="text-content text-[var(--color-fg-mute)]">{emptyMessage}</p>
@@ -107,253 +76,104 @@ function RelationSection({
   );
 }
 
-/**
- * Hook to fetch available tasks
- */
-function useAvailableTasks(taskId: string, scope: ProjectScope) {
-  const { data: tasks, isLoading, error } = useQuery(taskListOptions(scope), queryClient);
-  const availableTasks = useMemo<TaskOption[]>(
-    () => tasks?.filter((task) => task.id !== taskId) ?? [],
-    [taskId, tasks]
-  );
-
-  return { availableTasks, isLoading, error: error && errorMessage(error) };
-}
-
-/**
- * Parent Picker Component - follows inline edit patterns
- */
-function ParentPicker({
+function TaskPickerShell({
   scope,
   taskId,
-  currentParentId,
-  onParentChange,
-  onCancel,
-  onRemove,
+  actions,
+  renderList,
 }: {
   scope: ProjectScope;
   taskId: string;
-  currentParentId: string | null;
-  onParentChange: (parentId: string) => void;
-  onCancel: () => void;
-  onRemove: () => void;
+  actions: ReactNode;
+  renderList: (tasks: Array<{ id: string; title: string }>) => ReactNode;
 }) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const { availableTasks, isLoading, error } = useAvailableTasks(taskId, scope);
-
-  const filteredTasks = useMemo(() => {
-    return availableTasks.filter(
-      (task) =>
-        task.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        task.id.toLowerCase().includes(searchQuery.toLowerCase())
+  const [query, setQuery] = useState("");
+  const { data: tasks, isLoading, error } = useQuery(taskListOptions(scope), queryClient);
+  const filtered = useMemo(() => {
+    const q = query.toLowerCase();
+    return (tasks ?? []).filter(
+      (t) => t.id !== taskId && (t.title.toLowerCase().includes(q) || t.id.toLowerCase().includes(q)),
     );
-  }, [availableTasks, searchQuery]);
+  }, [tasks, taskId, query]);
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-start gap-2">
-        {/* Warning dot indicator */}
-        <span className="mt-2.5 h-2 w-2 flex-shrink-0 rounded-full bg-[var(--color-warn)]" />
-
-        <div className="flex-1 min-w-0 space-y-2">
-          <input
-            type="text"
-            placeholder="Search tasks..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            autoFocus
-            className={pickerInputClasses}
-          />
-
-          {error && (
-            <div className="rounded-[var(--radius-sm)] bg-[var(--color-err-wash)] p-2 text-secondary text-[var(--color-err)]">{error}</div>
-          )}
-
-          {isLoading ? (
-            <div className="text-center text-secondary text-[var(--color-fg-mute)] py-4">Loading tasks...</div>
-          ) : filteredTasks.length === 0 ? (
-            <div className="text-center text-secondary text-[var(--color-fg-mute)] py-4">No tasks found</div>
-          ) : (
-            <div className="max-h-48 overflow-y-auto space-y-1 rounded-[var(--radius-sm)] border border-[var(--color-line)] bg-[var(--color-bg-2)] p-1">
-              {filteredTasks.map((task) => (
-                <button
-                  key={task.id}
-                  type="button"
-                  onClick={() => onParentChange(task.id)}
-                  className="block w-full rounded-[var(--radius-sm)] px-3 py-2 text-left text-content text-[var(--color-fg)] hover:bg-[var(--color-accent-wash)] hover:text-[var(--color-accent)] transition-colors cursor-pointer"
-                >
-                  <ScanIdentifier
-                    id={task.id}
-                    kind="task"
-                    className="text-meta"
-                    testId="parent-picker-task-id"
-                  />
-                  <div className="truncate">{task.title}</div>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-
-        {/* Action buttons */}
-        <div className="flex-shrink-0 flex items-center gap-1 mt-1.5">
-          <button
-            type="button"
-            onClick={onCancel}
-            className={cancelButtonClasses}
-            title="Cancel (Esc)"
-            aria-label="Cancel"
-          >
-            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-          {currentParentId && (
-            <button
-              type="button"
-              onClick={onRemove}
-              className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-fg-mute)] hover:bg-[var(--color-err-wash)] hover:text-[var(--color-err)] transition-colors cursor-pointer"
-              title="Remove parent"
-              aria-label="Remove parent"
-            >
-              <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-              </svg>
-            </button>
-          )}
-        </div>
+    <div className="flex items-start gap-2">
+      <span className="mt-2.5 h-2 w-2 flex-shrink-0 rounded-full bg-[var(--color-warn)]" />
+      <div className="flex-1 min-w-0 space-y-2">
+        <input type="text" placeholder="Search tasks..." value={query} onChange={(e) => { setQuery(e.target.value); }} autoFocus className={PICKER_INPUT} />
+        {error && <div className="rounded-[var(--radius-sm)] bg-[var(--color-err-wash)] p-2 text-secondary text-[var(--color-err)]">{errorMessage(error)}</div>}
+        {isLoading ? (
+          <div className="text-center text-secondary text-[var(--color-fg-mute)] py-4">Loading tasks...</div>
+        ) : filtered.length === 0 ? (
+          <div className="text-center text-secondary text-[var(--color-fg-mute)] py-4">No tasks found</div>
+        ) : (
+          <div className="max-h-48 overflow-y-auto space-y-1 rounded-[var(--radius-sm)] border border-[var(--color-line)] bg-[var(--color-bg-2)] p-1">
+            {renderList(filtered)}
+          </div>
+        )}
       </div>
+      <div className="flex-shrink-0 flex items-center gap-1 mt-1.5">{actions}</div>
     </div>
   );
 }
 
-/**
- * Dependency Picker Component - follows inline edit patterns
- */
+const CancelButton = ({ onClick }: { onClick: () => void }) => (
+  <button type="button" onClick={onClick} className={`${ICON_BTN} hover:bg-[var(--color-bg-2)] hover:text-[var(--color-fg)]`} title="Cancel (Esc)" aria-label="Cancel">
+    <Icon d="M6 18L18 6M6 6l12 12" />
+  </button>
+);
+
 function DependencyPicker({
   scope,
   taskId,
   currentDependencies,
-  onDependenciesChange,
+  onSave,
   onCancel,
 }: {
   scope: ProjectScope;
   taskId: string;
   currentDependencies: string[];
-  onDependenciesChange: (dependencyIds: string[]) => void;
+  onSave: (dependencyIds: string[]) => void;
   onCancel: () => void;
 }) {
-  const [searchQuery, setSearchQuery] = useState('');
-  const [selectedDeps, setSelectedDeps] = useState<string[]>(currentDependencies);
-  const { availableTasks, isLoading, error } = useAvailableTasks(taskId, scope);
-
-  const filteredTasks = useMemo(() => {
-    return availableTasks.filter(
-      (task) =>
-        task.title.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        task.id.toLowerCase().includes(searchQuery.toLowerCase())
-    );
-  }, [availableTasks, searchQuery]);
-
-  const toggleDependency = useCallback((depTaskId: string) => {
-    setSelectedDeps((prev) =>
-      prev.includes(depTaskId) ? prev.filter((id) => id !== depTaskId) : [...prev, depTaskId]
-    );
-  }, []);
-
-  const hasChanges = useMemo(() => {
-    if (selectedDeps.length !== currentDependencies.length) return true;
-    return !selectedDeps.every((id) => currentDependencies.includes(id));
-  }, [selectedDeps, currentDependencies]);
+  const [selected, setSelected] = useState<string[]>(currentDependencies);
+  const hasChanges =
+    selected.length !== currentDependencies.length || !selected.every((id) => currentDependencies.includes(id));
 
   return (
-    <div className="space-y-2">
-      <div className="flex items-start gap-2">
-        {/* Warning dot indicator */}
-        <span className="mt-2.5 h-2 w-2 flex-shrink-0 rounded-full bg-[var(--color-warn)]" />
-
-        <div className="flex-1 min-w-0 space-y-2">
-          <input
-            type="text"
-            placeholder="Search tasks..."
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            autoFocus
-            className={pickerInputClasses}
-          />
-
-          {error && (
-            <div className="rounded-[var(--radius-sm)] bg-[var(--color-err-wash)] p-2 text-secondary text-[var(--color-err)]">{error}</div>
-          )}
-
-          {isLoading ? (
-            <div className="text-center text-secondary text-[var(--color-fg-mute)] py-4">Loading tasks...</div>
-          ) : filteredTasks.length === 0 ? (
-            <div className="text-center text-secondary text-[var(--color-fg-mute)] py-4">No tasks found</div>
-          ) : (
-            <div className="max-h-48 overflow-y-auto space-y-1 rounded-[var(--radius-sm)] border border-[var(--color-line)] bg-[var(--color-bg-2)] p-1">
-              {filteredTasks.map((task) => (
-                <label
-                  key={task.id}
-                  className="flex items-start gap-2 rounded-[var(--radius-sm)] px-3 py-2 cursor-pointer hover:bg-[var(--color-accent-wash)] transition-colors"
-                >
-                  <input
-                    type="checkbox"
-                    checked={selectedDeps.includes(task.id)}
-                    onChange={() => toggleDependency(task.id)}
-                    className="mt-0.5 rounded-[var(--radius-xs)] border-[var(--color-line)] cursor-pointer"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <ScanIdentifier
-                      id={task.id}
-                      kind="task"
-                      className="text-meta"
-                      testId="dependency-picker-task-id"
-                    />
-                    <div className="truncate text-content text-[var(--color-fg)]">{task.title}</div>
-                  </div>
-                </label>
-              ))}
+    <TaskPickerShell
+      scope={scope}
+      taskId={taskId}
+      actions={
+        <>
+          <button type="button" onClick={() => { onSave(selected); }} disabled={!hasChanges} className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-warn)] hover:bg-[var(--color-warn-wash)] transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed" title="Save changes" aria-label="Save">
+            <Icon d="M5 13l4 4L19 7" />
+          </button>
+          <CancelButton onClick={onCancel} />
+        </>
+      }
+      renderList={(tasks) =>
+        tasks.map((task) => (
+          <label key={task.id} className="flex items-start gap-2 rounded-[var(--radius-sm)] px-3 py-2 cursor-pointer hover:bg-[var(--color-accent-wash)] transition-colors">
+            <input
+              type="checkbox"
+              checked={selected.includes(task.id)}
+              onChange={() => {
+                setSelected((prev) => (prev.includes(task.id) ? prev.filter((id) => id !== task.id) : [...prev, task.id]));
+              }}
+              className="mt-0.5 rounded-[var(--radius-xs)] border-[var(--color-line)] cursor-pointer"
+            />
+            <div className="flex-1 min-w-0">
+              <ScanIdentifier id={task.id} kind="task" className="text-meta" testId="dependency-picker-task-id" />
+              <div className="truncate text-content text-[var(--color-fg)]">{task.title}</div>
             </div>
-          )}
-        </div>
-
-        {/* Action buttons */}
-        <div className="flex-shrink-0 flex items-center gap-1 mt-1.5">
-          <button
-            type="button"
-            onClick={() => onDependenciesChange(selectedDeps)}
-            disabled={!hasChanges}
-            className="p-1.5 rounded-[var(--radius-sm)] text-[var(--color-warn)] hover:bg-[var(--color-warn-wash)] transition-colors disabled:opacity-50 cursor-pointer disabled:cursor-not-allowed"
-            title="Save changes"
-            aria-label="Save"
-          >
-            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" />
-            </svg>
-          </button>
-          <button
-            type="button"
-            onClick={onCancel}
-            className={cancelButtonClasses}
-            title="Cancel (Esc)"
-            aria-label="Cancel"
-          >
-            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
-          </button>
-        </div>
-      </div>
-    </div>
+          </label>
+        ))
+      }
+    />
   );
 }
 
-/**
- * TaskRelations displays the hierarchical and dependency relationships of a task.
- * Shows parent, children, blockers (depends_on), and dependents (blocks).
- * Includes editing UI for parent and dependencies following inline edit patterns.
- */
 export function TaskRelations({
   scope,
   taskId,
@@ -364,111 +184,37 @@ export function TaskRelations({
   onTaskSelect,
   onRelationshipChange,
 }: TaskRelationsProps) {
-  const [isEditingParent, setIsEditingParent] = useState(false);
-  const [isEditingDeps, setIsEditingDeps] = useState(false);
+  const [editing, setEditing] = useState<"parent" | "deps" | null>(null);
   const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const handleParentChange = useCallback(
-    async (newParentId: string) => {
-      if (!taskId) return;
-
+  const runMutation = useCallback(
+    async (
+      op: () => Promise<{ status: "ok"; data: unknown } | { status: "error"; error: { message: string } }>,
+      fallbackError: string,
+    ) => {
       setIsSaving(true);
       setError(null);
-
       try {
-        const result = await commands.setParent(
-          scope,
-          taskId,
-          newParentId
-        );
-        if (result.status === "error") {
-          setError(result.error.message);
-          return;
-        }
-        setIsEditingParent(false);
+        const result = await op();
+        if (result.status === "error") { setError(result.error.message); return; }
+        setEditing(null);
         onRelationshipChange?.();
       } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to update parent"
-        );
+        setError(err instanceof Error ? err.message : fallbackError);
       } finally {
         setIsSaving(false);
       }
     },
-    [scope, taskId, onRelationshipChange]
+    [onRelationshipChange],
   );
 
-  const handleRemoveParent = useCallback(async () => {
-    if (!taskId) return;
-
-    setIsSaving(true);
-    setError(null);
-
-    try {
-      const result = await commands.removeParent(
-        scope,
-        taskId
-      );
-      if (result.status === "error") {
-        setError(result.error.message);
-        return;
-      }
-      setIsEditingParent(false);
-      onRelationshipChange?.();
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Failed to remove parent");
-    } finally {
-      setIsSaving(false);
-    }
-  }, [scope, taskId, onRelationshipChange]);
-
-  const handleDependenciesChange = useCallback(
-    async (newDependencyIds: string[]) => {
-      if (!taskId) return;
-
-      setIsSaving(true);
-      setError(null);
-
-      try {
-        const result = await commands.syncDependencies(
-          scope,
-          taskId,
-          newDependencyIds
-        );
-        if (result.status === "error") {
-          setError(result.error.message);
-          setIsSaving(false);
-          return;
-        }
-
-        setIsEditingDeps(false);
-        onRelationshipChange?.();
-      } catch (err) {
-        setError(
-          err instanceof Error ? err.message : "Failed to update dependencies"
-        );
-      } finally {
-        setIsSaving(false);
-      }
-    },
-    [scope, taskId, onRelationshipChange]
-  );
-
-  // Handle keyboard escape
   useEffect(() => {
-    const handleKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        if (isEditingParent) setIsEditingParent(false);
-        if (isEditingDeps) setIsEditingDeps(false);
-      }
-    };
-
-    if (isEditingParent || isEditingDeps) {
-      document.addEventListener('keydown', handleKeyDown);
-      return () => document.removeEventListener('keydown', handleKeyDown);
-    }
-  }, [isEditingParent, isEditingDeps]);
+    if (!editing) return;
+    const onKeyDown = (e: KeyboardEvent) => { if (e.key === "Escape") setEditing(null); };
+    document.addEventListener("keydown", onKeyDown);
+    return () => { document.removeEventListener("keydown", onKeyDown); };
+  }, [editing]);
 
   if (!taskId) {
     return <div className="p-4 text-secondary text-[var(--color-fg-mute)]">No task selected</div>;
@@ -476,7 +222,6 @@ export function TaskRelations({
 
   return (
     <div className="space-y-4 p-4">
-      {/* Error message */}
       {error && (
         <div className="rounded-[var(--radius-sm)] bg-[var(--color-err-wash)] p-3 text-secondary text-[var(--color-err)]">
           <div className="font-medium">Error:</div>
@@ -484,81 +229,73 @@ export function TaskRelations({
         </div>
       )}
 
-      {/* Parent */}
       <div className="border-b border-[var(--color-line)] pb-3">
         <div className="mb-2 flex items-center gap-2">
-          <svg className="h-4 w-4 text-[var(--color-fg-mute)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 10l7-7m0 0l7 7m-7-7v18" />
-          </svg>
+          <Icon d="M5 10l7-7m0 0l7 7m-7-7v18" className="h-4 w-4 text-[var(--color-fg-mute)]" />
           <span className="text-content font-medium text-[var(--color-fg)]">Parent</span>
         </div>
-
-        {isEditingParent ? (
-          <ParentPicker
+        {editing === "parent" ? (
+          <TaskPickerShell
             scope={scope}
             taskId={taskId}
-            currentParentId={parentId}
-            onParentChange={handleParentChange}
-            onCancel={() => setIsEditingParent(false)}
-            onRemove={handleRemoveParent}
+            actions={
+              <>
+                <CancelButton onClick={() => { setEditing(null); }} />
+                {parentId && (
+                  <button
+                    type="button"
+                    onClick={() => { void runMutation(() => commands.removeParent(scope, taskId), "Failed to remove parent"); }}
+                    className={`${ICON_BTN} hover:bg-[var(--color-err-wash)] hover:text-[var(--color-err)]`}
+                    title="Remove parent"
+                    aria-label="Remove parent"
+                  >
+                    <Icon d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" strokeWidth={1.5} />
+                  </button>
+                )}
+              </>
+            }
+            renderList={(tasks) =>
+              tasks.map((task) => (
+                <button
+                  key={task.id}
+                  type="button"
+                  onClick={() => { void runMutation(() => commands.setParent(scope, taskId, task.id), "Failed to update parent"); }}
+                  className="block w-full rounded-[var(--radius-sm)] px-3 py-2 text-left text-content text-[var(--color-fg)] hover:bg-[var(--color-accent-wash)] hover:text-[var(--color-accent)] transition-colors cursor-pointer"
+                >
+                  <ScanIdentifier id={task.id} kind="task" className="text-meta" testId="parent-picker-task-id" />
+                  <div className="truncate">{task.title}</div>
+                </button>
+              ))
+            }
           />
         ) : (
-          <div
-            onClick={() => !isSaving && setIsEditingParent(true)}
-            className={editableRowClasses}
-            title="Click to edit"
-          >
-            {parentId ? (
-              <TaskLink taskId={parentId} onClick={onTaskSelect} />
-            ) : (
-              <p className="text-content text-[var(--color-fg-mute)] italic">No parent (root task)</p>
-            )}
+          <div onClick={() => { if (!isSaving) setEditing("parent"); }} className={EDITABLE_ROW} title="Click to edit">
+            {parentId ? <TaskLink taskId={parentId} onClick={onTaskSelect} /> : <p className="text-content text-[var(--color-fg-mute)] italic">No parent (root task)</p>}
           </div>
         )}
       </div>
 
-      {/* Children (read-only) */}
-      <RelationSection
-        title="Children"
-        icon={
-          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M19 14l-7 7m0 0l-7-7m7 7V3" />
-          </svg>
-        }
-        taskIds={childrenIds}
-        emptyMessage="No child tasks"
-        onTaskSelect={onTaskSelect}
-      />
+      <RelationSection title="Children" icon={<Icon d="M19 14l-7 7m0 0l-7-7m7 7V3" />} taskIds={childrenIds} emptyMessage="No child tasks" onTaskSelect={onTaskSelect} />
 
-      {/* Blocked by (depends_on) */}
       <div className="border-b border-[var(--color-line)] pb-3 last:border-b-0 last:pb-0">
         <div className="mb-2 flex items-center gap-2">
-          <svg className="h-4 w-4 text-[var(--color-warn)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" />
-          </svg>
+          <Icon d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" className="h-4 w-4 text-[var(--color-warn)]" />
           <span className="text-content font-medium text-[var(--color-fg)]">Blocked By</span>
           <Badge count={dependsOnIds.length} intent="neutral" bordered />
         </div>
-
-        {isEditingDeps ? (
+        {editing === "deps" ? (
           <DependencyPicker
             scope={scope}
             taskId={taskId}
             currentDependencies={dependsOnIds}
-            onDependenciesChange={handleDependenciesChange}
-            onCancel={() => setIsEditingDeps(false)}
+            onSave={(ids) => { void runMutation(() => commands.syncDependencies(scope, taskId, ids), "Failed to update dependencies"); }}
+            onCancel={() => { setEditing(null); }}
           />
         ) : (
-          <div
-            onClick={() => !isSaving && setIsEditingDeps(true)}
-            className={editableRowClasses}
-            title="Click to edit"
-          >
+          <div onClick={() => { if (!isSaving) setEditing("deps"); }} className={EDITABLE_ROW} title="Click to edit">
             {dependsOnIds.length > 0 ? (
               <div className="flex flex-wrap gap-2">
-                {dependsOnIds.map((id) => (
-                  <TaskLink key={id} taskId={id} onClick={onTaskSelect} />
-                ))}
+                {dependsOnIds.map((id) => <TaskLink key={id} taskId={id} onClick={onTaskSelect} />)}
               </div>
             ) : (
               <p className="text-content text-[var(--color-fg-mute)] italic">No blockers</p>
@@ -567,18 +304,7 @@ export function TaskRelations({
         )}
       </div>
 
-      {/* Blocks (dependents - read-only) */}
-      <RelationSection
-        title="Blocks"
-        icon={
-          <svg className="h-4 w-4 text-[var(--color-info)]" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" />
-          </svg>
-        }
-        taskIds={dependentIds}
-        emptyMessage="No dependent tasks"
-        onTaskSelect={onTaskSelect}
-      />
+      <RelationSection title="Blocks" icon={<Icon d="M13 7h8m0 0v8m0-8l-8 8-4-4-6 6" className="h-4 w-4 text-[var(--color-info)]" />} taskIds={dependentIds} emptyMessage="No dependent tasks" onTaskSelect={onTaskSelect} />
     </div>
   );
 }
