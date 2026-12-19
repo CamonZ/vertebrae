@@ -33,7 +33,7 @@ export function useRunChatDeepLink() {
     const link = parseRunChatHash(location.hash);
     if (!link) return;
 
-    navigate(
+    void navigate(
       { pathname: location.pathname, search: location.search, hash: "" },
       { replace: true }
     );

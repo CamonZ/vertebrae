@@ -1,4 +1,4 @@
-import { useQueries, useQuery } from "@tanstack/react-query";
+import { skipToken, useQueries, useQuery } from "@tanstack/react-query";
 import { commands, type Step } from "../bindings";
 import { errorMessage, queryClient, queryKeys, unwrapCommand } from "../query";
 import {
@@ -6,6 +6,18 @@ import {
   useProjectQueryTarget,
   type ProjectTarget,
 } from "../query/projectTarget";
+
+function enabledQueryState<T>(
+  enabled: boolean,
+  query: { data: T | undefined; isLoading: boolean; error: unknown }
+) {
+  if (!enabled) return { data: null, isLoading: false, error: null };
+  return {
+    data: query.data ?? null,
+    isLoading: query.isLoading,
+    error: query.error ? errorMessage(query.error) : null,
+  };
+}
 
 export function useStep(
   stepId: string | null | undefined,
@@ -16,8 +28,10 @@ export function useStep(
   const enabled = Boolean(stepId) && canQuery;
   const query = useQuery({
     queryKey,
-    queryFn: () => unwrapCommand(commands.getStep(stepId!, scope)),
-    enabled,
+    queryFn:
+      stepId && canQuery
+        ? () => unwrapCommand(commands.getStep(stepId, scope))
+        : skipToken,
   });
 
   const applyUpdate = (data: Step) => {
@@ -26,10 +40,11 @@ export function useStep(
     }
   };
 
+  const state = enabledQueryState(enabled, query);
   return {
-    step: enabled ? (query.data ?? null) : null,
-    isLoading: enabled && query.isLoading,
-    error: enabled && query.error ? errorMessage(query.error) : null,
+    step: state.data,
+    isLoading: state.isLoading,
+    error: state.error,
     refetch: () => {
       if (enabled) void query.refetch();
     },

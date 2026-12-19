@@ -37,7 +37,10 @@ function observe(
   listener: Listener
 ): () => void {
   let byMargin = observers.get(root);
-  if (!byMargin) observers.set(root, (byMargin = new Map()));
+  if (!byMargin) {
+    byMargin = new Map<number, RootObserver>();
+    observers.set(root, byMargin);
+  }
   let entry = byMargin.get(margin);
   if (!entry) {
     const listeners = new Map<Element, Listener>();
@@ -46,7 +49,7 @@ function observe(
         for (const change of changes)
           listeners.get(change.target)?.(change.isIntersecting);
       },
-      { root, rootMargin: `${margin}px 0px` }
+      { root, rootMargin: `${String(margin)}px 0px` }
     );
     byMargin.set(margin, (entry = { observer, listeners }));
   }
@@ -94,7 +97,10 @@ export function useNearViewport(ref: RefObject<Element | null>): boolean {
     let dwell: ReturnType<typeof setTimeout> | undefined;
     const stopNear = observe(root, NEAR_VIEWPORT_MARGIN_PX, element, (hit) => {
       clearTimeout(dwell);
-      if (hit) dwell = setTimeout(() => setNear(true), NEAR_VIEWPORT_DWELL_MS);
+      if (hit)
+        dwell = setTimeout(() => {
+          setNear(true);
+        }, NEAR_VIEWPORT_DWELL_MS);
     });
     const stopFar = observe(root, FAR_VIEWPORT_MARGIN_PX, element, (hit) => {
       if (!hit) setNear(false);

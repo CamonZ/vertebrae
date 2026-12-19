@@ -2,7 +2,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { createElement, type ReactNode } from "react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
-import { commands, type Task } from "../bindings";
+import type { Task } from "../bindings";
 import {
   queryClient,
   queryKeys,
@@ -18,6 +18,11 @@ import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useTaskLocation } from "./useTaskLocation";
 
+const { mockGetStep, mockListWorkflows } = vi.hoisted(() => ({
+  mockGetStep: vi.fn(),
+  mockListWorkflows: vi.fn(),
+}));
+
 vi.mock("../bindings", async () => {
   const actual =
     await vi.importActual<typeof import("../bindings")>("../bindings");
@@ -25,8 +30,8 @@ vi.mock("../bindings", async () => {
     ...actual,
     commands: {
       ...actual.commands,
-      getStep: vi.fn(),
-      listWorkflows: vi.fn(),
+      getStep: mockGetStep,
+      listWorkflows: mockListWorkflows,
     },
   };
 });
@@ -38,8 +43,8 @@ describe("useTaskLocation", () => {
   beforeEach(() => {
     resetProjectScopedStores();
     queryClient.clear();
-    vi.mocked(commands.getStep).mockReset();
-    vi.mocked(commands.listWorkflows).mockReset();
+    mockGetStep.mockReset();
+    mockListWorkflows.mockReset();
   });
 
   it("reflects Step and Workflow renames without refetching the Task", async () => {
@@ -66,9 +71,9 @@ describe("useTaskLocation", () => {
     upsertWorkflowInQueryCache(workflow, generation);
 
     const { result } = renderHook(() => useTaskLocation(task), { wrapper });
-    await waitFor(() =>
-      expect(result.current.workflowName).toBe("Before workflow")
-    );
+    await waitFor(() => {
+      expect(result.current.workflowName).toBe("Before workflow");
+    });
 
     act(() => {
       upsertStepInQueryCache(
@@ -89,8 +94,8 @@ describe("useTaskLocation", () => {
         stepType: "llm_inference",
       });
     });
-    expect(commands.getStep).not.toHaveBeenCalled();
-    expect(commands.listWorkflows).not.toHaveBeenCalled();
+    expect(mockGetStep).not.toHaveBeenCalled();
+    expect(mockListWorkflows).not.toHaveBeenCalled();
   });
 
   it("derives a null Task.workflow_id through the resolved Step workflow", () => {

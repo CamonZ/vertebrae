@@ -46,10 +46,11 @@ export function useChatCatalogSync() {
       running = true;
 
       try {
+        const hasPendingRequest = () => requested;
         do {
           requested = false;
           await recoverCatalog(isCurrent);
-        } while (requested && isCurrent());
+        } while (hasPendingRequest() && isCurrent());
       } catch {
         // Provider data and backend error bodies must never enter diagnostics.
         console.warn("[ChatCatalogSync] recovery_failed");
@@ -101,7 +102,9 @@ export function useChatCatalogSync() {
       disposed = true;
 
       for (const subscription of subscriptions) {
-        void subscription.then((unlisten) => unlisten());
+        void subscription.then((unlisten) => {
+          unlisten();
+        });
       }
     };
   }, [generation]);

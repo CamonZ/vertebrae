@@ -63,7 +63,9 @@ export function useGlassPanel({
   useEffect(() => {
     if (!isOpen) return;
     open(id);
-    return () => close(id);
+    return () => {
+      close(id);
+    };
   }, [id, isOpen, open, close]);
 
   useEffect(() => {
@@ -81,15 +83,19 @@ export function useGlassPanel({
       // A floating card that claims Escape (the transcript comment card) gets
       // it wherever focus is; this listener runs before the card's own.
       if (document.querySelector(ESCAPE_CLAIM_SELECTOR)) return;
-      if (guardRef.current && guardRef.current() === false) return;
+      if (guardRef.current && !guardRef.current()) return;
       event.preventDefault();
       onCloseRef.current();
     };
     window.addEventListener("keydown", onKeyDown, true);
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    return () => {
+      window.removeEventListener("keydown", onKeyDown, true);
+    };
   }, [id, isOpen, isFocused]);
 
-  const focusThis = useCallback(() => focus(id), [focus, id]);
+  const focusThis = useCallback(() => {
+    focus(id);
+  }, [focus, id]);
 
   return {
     isFocused,

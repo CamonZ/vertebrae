@@ -1,5 +1,4 @@
 const ACTIONABLE_REFERENCE_SELECTOR = "[data-actionable-reference]";
-
 const MAX_CLICK_MOVEMENT_PX = 6;
 
 interface PendingPress {
@@ -13,89 +12,50 @@ interface PendingPress {
   recoveryTimer: number | null;
 }
 
+const isActionableRef = (el: unknown): el is HTMLElement =>
+  el instanceof HTMLElement && el.matches(ACTIONABLE_REFERENCE_SELECTOR);
+
 function referenceFromEvent(event: MouseEvent): HTMLElement | null {
   for (const target of event.composedPath()) {
-    if (
-      target instanceof HTMLElement &&
-      target.matches(ACTIONABLE_REFERENCE_SELECTOR)
-    ) {
-      return target;
-    }
+    if (isActionableRef(target)) return target;
   }
-
-  return (
-    document
-      .elementsFromPoint(event.clientX, event.clientY)
-      .find(
-        (element): element is HTMLElement =>
-          element instanceof HTMLElement &&
-          element.matches(ACTIONABLE_REFERENCE_SELECTOR)
-      ) ?? null
-  );
+  return document.elementsFromPoint(event.clientX, event.clientY).find(isActionableRef) ?? null;
 }
 
 function referenceKey(reference: HTMLElement): string {
-  if (reference.dataset.actionableReference === "file") {
-    if (reference.dataset.fileReferenceId)
-      return `file:${reference.dataset.fileReferenceId}`;
-    return [
-      "file",
-      reference.dataset.filePath ?? "",
-      reference.dataset.fileLine ?? "",
-      reference.dataset.fileColumn ?? "",
-    ].join(":");
+  const { actionableReference, fileReferenceId, filePath, fileLine, fileColumn, externalUrl, vtbEntityType, vtbEntityId } =
+    reference.dataset;
+  if (actionableReference === "file") {
+    return fileReferenceId ? `file:${fileReferenceId}` : ["file", filePath ?? "", fileLine ?? "", fileColumn ?? ""].join(":");
   }
-
-  if (reference.dataset.actionableReference === "external-url") {
-    return `external-url:${reference.dataset.externalUrl ?? ""}`;
-  }
-
-  return [
-    "entity",
-    reference.dataset.vtbEntityType ?? "",
-    reference.dataset.vtbEntityId ?? "",
-  ].join(":");
+  if (actionableReference === "external-url") return `external-url:${externalUrl ?? ""}`;
+  return ["entity", vtbEntityType ?? "", vtbEntityId ?? ""].join(":");
 }
 
-function movementFromStart(press: PendingPress, event: MouseEvent): number {
-  return Math.hypot(event.clientX - press.startX, event.clientY - press.startY);
-}
+const movementFromStart = (press: PendingPress, event: MouseEvent): number =>
+  Math.hypot(event.clientX - press.startX, event.clientY - press.startY);
 
-function clearRecoveryTimer(press: PendingPress): void {
-  if (press.recoveryTimer === null) return;
-  window.clearTimeout(press.recoveryTimer);
-  press.recoveryTimer = null;
-}
+const isUnmodifiedPrimary = (event: MouseEvent): boolean =>
+  event.button === 0 && !event.metaKey && !event.altKey && !event.ctrlKey && !event.shiftKey;
 
-/**
- * WebKit can occasionally deliver a complete primary mouse press to an
- * actionable reference without synthesizing the final click. Recover only
- * clean, stationary presses and route them through the element's existing
- * click handler after the native click window has passed.
- */
+const canRecoverPress = (press: PendingPress, event: PointerEvent, releasedKey: string): boolean =>
+  isUnmodifiedPrimary(event) &&
+  !press.dragged &&
+  press.maxMovement <= MAX_CLICK_MOVEMENT_PX &&
+  releasedKey === press.referenceKey;
+
 export function installActionableReferenceClickRecovery(): () => void {
   let pendingPress: PendingPress | null = null;
 
   const clearPendingPress = () => {
     if (!pendingPress) return;
-    clearRecoveryTimer(pendingPress);
+    if (pendingPress.recoveryTimer !== null) window.clearTimeout(pendingPress.recoveryTimer);
     pendingPress = null;
   };
 
   const onPointerDown = (event: PointerEvent) => {
     clearPendingPress();
-    if (
-      event.pointerType !== "mouse" ||
-      !event.isPrimary ||
-      event.button !== 0 ||
-      event.metaKey ||
-      event.altKey ||
-      event.ctrlKey ||
-      event.shiftKey
-    ) {
-      return;
-    }
-
+    if (event.pointerType !== "mouse" || !event.isPrimary || !isUnmodifiedPrimary(event)) return;
     const reference = referenceFromEvent(event);
     if (!reference) return;
     pendingPress = {
@@ -112,10 +72,7 @@ export function installActionableReferenceClickRecovery(): () => void {
 
   const onPointerMove = (event: PointerEvent) => {
     if (!pendingPress || event.pointerId !== pendingPress.pointerId) return;
-    pendingPress.maxMovement = Math.max(
-      pendingPress.maxMovement,
-      movementFromStart(pendingPress, event)
-    );
+    pendingPress.maxMovement = Math.max(pendingPress.maxMovement, movementFromStart(pendingPress, event));
   };
 
   const onDragStart = () => {
@@ -123,58 +80,31 @@ export function installActionableReferenceClickRecovery(): () => void {
   };
 
   const onPointerCancel = (event: PointerEvent) => {
-    if (!pendingPress || event.pointerId !== pendingPress.pointerId) return;
-    clearPendingPress();
+    if (pendingPress && event.pointerId === pendingPress.pointerId) clearPendingPress();
   };
 
   const onPointerUp = (event: PointerEvent) => {
     const press = pendingPress;
     if (!press || event.pointerId !== press.pointerId) return;
-
-    press.maxMovement = Math.max(
-      press.maxMovement,
-      movementFromStart(press, event)
-    );
-    const releasedReference = referenceFromEvent(event);
-    const releasedKey = releasedReference
-      ? referenceKey(releasedReference)
-      : "none";
-    const canRecover =
-      event.button === 0 &&
-      !event.metaKey &&
-      !event.altKey &&
-      !event.ctrlKey &&
-      !event.shiftKey &&
-      !press.dragged &&
-      press.maxMovement <= MAX_CLICK_MOVEMENT_PX &&
-      releasedKey === press.referenceKey;
-
-    if (!canRecover) {
+    press.maxMovement = Math.max(press.maxMovement, movementFromStart(press, event));
+    const released = referenceFromEvent(event);
+    if (!canRecoverPress(press, event, released ? referenceKey(released) : "none")) {
       clearPendingPress();
       return;
     }
-
-    const recoveryTarget = releasedReference ?? press.reference;
+    const target = released ?? press.reference;
     press.recoveryTimer = window.setTimeout(() => {
       if (pendingPress !== press) return;
       pendingPress = null;
       press.recoveryTimer = null;
-      if (!recoveryTarget.isConnected) return;
-      recoveryTarget.click();
+      if (target.isConnected) target.click();
     }, 0);
   };
 
   const onClick = (event: MouseEvent) => {
-    const press = pendingPress;
-    if (!press) return;
-    const clickedReference = referenceFromEvent(event);
-    if (
-      !clickedReference ||
-      referenceKey(clickedReference) !== press.referenceKey
-    ) {
-      return;
-    }
-    clearPendingPress();
+    if (!pendingPress) return;
+    const clicked = referenceFromEvent(event);
+    if (clicked && referenceKey(clicked) === pendingPress.referenceKey) clearPendingPress();
   };
 
   window.addEventListener("pointerdown", onPointerDown, true);

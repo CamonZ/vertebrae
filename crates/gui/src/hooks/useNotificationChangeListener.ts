@@ -30,6 +30,19 @@ export const NOTIFICATION_RECOVERY_REWIND_MS = 5_000;
 /** Sorts before every real ID at the same timestamp. */
 const NIL_UUID = "00000000-0000-0000-0000-000000000000";
 
+function initialHistoryCursor() {
+  const newest = newestDurableNotification(
+    useNotificationStore.getState().notifications
+  );
+  if (!newest) return null;
+  return {
+    insertedAt: new Date(
+      Date.parse(newest.insertedAt) - NOTIFICATION_RECOVERY_REWIND_MS
+    ).toISOString(),
+    id: NIL_UUID,
+  };
+}
+
 /**
  * Load durable notification history into the store for `generation`.
  *
@@ -39,16 +52,8 @@ const NIL_UUID = "00000000-0000-0000-0000-000000000000";
  * switch are dropped.
  */
 async function readNotificationHistory(generation: number) {
-  const newest = newestDurableNotification(
-    useNotificationStore.getState().notifications
-  );
-  const unreadOnly = newest === null;
-  let after = newest && {
-    insertedAt: new Date(
-      Date.parse(newest.insertedAt) - NOTIFICATION_RECOVERY_REWIND_MS
-    ).toISOString(),
-    id: NIL_UUID,
-  };
+  let after = initialHistoryCursor();
+  const unreadOnly = after === null;
 
   for (;;) {
     const result = await commands.listProjectNotifications(
@@ -68,28 +73,30 @@ async function readNotificationHistory(generation: number) {
 
     const { notifications, has_more } = result.data;
     useNotificationStore.getState().upsertDurableNotifications(notifications);
-    const last = notifications[notifications.length - 1];
+    const last = notifications.at(-1);
     if (!has_more || !last) return;
     after = { insertedAt: last.inserted_at, id: last.id };
   }
 }
 
 // A reconnect during the initial read needs a fresh cursor after that read lands.
-const historyReads = new Map<number, {again:boolean, done:Promise<void>}>();
+const historyReads = new Map<number, { again: boolean; done: Promise<void> }>();
 export function loadNotificationHistory(generation: number): Promise<void> {
   const active = historyReads.get(generation);
   if (active) {
     active.again = true;
     return active.done;
   }
-  const read = {again:false, done:Promise.resolve()};
-  historyReads.set(generation,read);
+  const read = { again: false, done: Promise.resolve() };
+  const shouldRepeat = () =>
+    read.again && isCurrentProjectScopeGeneration(generation);
+  historyReads.set(generation, read);
   read.done = (async () => {
     try {
       do {
         read.again = false;
         await readNotificationHistory(generation);
-      } while (read.again && isCurrentProjectScopeGeneration(generation));
+      } while (shouldRepeat());
     } catch (error) {
       console.warn("Could not load notification history", error);
     } finally {

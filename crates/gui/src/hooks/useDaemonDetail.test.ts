@@ -4,14 +4,15 @@ import { createElement, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "../query";
 
-const mockGetSacrumConnectionIdentity = vi.fn();
-const mockGetDaemon = vi.fn();
+const { mockGetSacrumConnectionIdentity, mockGetDaemon } = vi.hoisted(() => ({
+  mockGetSacrumConnectionIdentity: vi.fn(),
+  mockGetDaemon: vi.fn(),
+}));
 
 vi.mock("../bindings", () => ({
   commands: {
-    getSacrumConnectionIdentity: (...args: unknown[]) =>
-      mockGetSacrumConnectionIdentity(...args),
-    getDaemon: (...args: unknown[]) => mockGetDaemon(...args),
+    getSacrumConnectionIdentity: mockGetSacrumConnectionIdentity,
+    getDaemon: mockGetDaemon,
   },
 }));
 
@@ -59,7 +60,9 @@ describe("useDaemonDetail", () => {
       wrapper,
     });
 
-    await waitFor(() => expect(result.current.data).toEqual(daemon));
+    await waitFor(() => {
+      expect(result.current.data).toEqual(daemon);
+    });
     expect(mockGetDaemon).toHaveBeenCalledWith("identity-a", daemon.id);
     expect(mockGetDaemon).toHaveBeenCalledTimes(1);
     expect(result.current.connectionId).toBe("identity-a");
@@ -76,7 +79,9 @@ describe("useDaemonDetail", () => {
       wrapper,
     });
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
     expect(result.current.data).toBeNull();
     expect(result.current.error).toBeNull();
   });
@@ -88,7 +93,9 @@ describe("useDaemonDetail", () => {
       wrapper,
     });
 
-    await waitFor(() => expect(result.current.data).toEqual(daemon));
+    await waitFor(() => {
+      expect(result.current.data).toEqual(daemon);
+    });
     expect(mockGetDaemon).toHaveBeenCalledTimes(1);
   });
 });

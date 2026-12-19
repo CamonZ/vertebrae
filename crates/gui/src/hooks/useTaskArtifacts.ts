@@ -9,6 +9,20 @@ import {
 
 const NO_ARTIFACTS: Artifact[] = [];
 
+function artifactsQueryState(
+  enabled: boolean,
+  query: { data: Artifact[] | undefined; isLoading: boolean; error: unknown }
+) {
+  if (!enabled) {
+    return { artifacts: NO_ARTIFACTS, isLoading: false, error: null };
+  }
+  return {
+    artifacts: query.data ?? NO_ARTIFACTS,
+    isLoading: query.isLoading,
+    error: query.error ? errorMessage(query.error) : null,
+  };
+}
+
 export function useTaskArtifacts(
   taskId: string | null | undefined,
   target: ProjectTarget = SELECTED_PROJECT_TARGET
@@ -18,21 +32,20 @@ export function useTaskArtifacts(
 
   const query = useQuery({
     queryKey: queryKeys.artifacts.task(scope, taskId ?? ""),
-    queryFn: enabled
-      ? async () => {
-          const artifacts = await unwrapCommand(
-            commands.listTaskArtifacts(taskId!, scope)
-          );
+    queryFn:
+      taskId && canQuery
+        ? async () => {
+            const artifacts = await unwrapCommand(
+              commands.listTaskArtifacts(taskId, scope)
+            );
 
-          return isResultCurrent() ? artifacts : [];
-        }
-      : skipToken,
+            return isResultCurrent() ? artifacts : [];
+          }
+        : skipToken,
   });
 
   return {
-    artifacts: enabled ? (query.data ?? NO_ARTIFACTS) : NO_ARTIFACTS,
-    isLoading: enabled && query.isLoading,
-    error: enabled && query.error ? errorMessage(query.error) : null,
+    ...artifactsQueryState(enabled, query),
     refetch: () => {
       if (enabled) void query.refetch();
     },

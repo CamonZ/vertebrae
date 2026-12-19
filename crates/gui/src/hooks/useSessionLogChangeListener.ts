@@ -21,6 +21,18 @@ export function useSessionLogChangeListener(options: UseSessionLogChangeListener
     sessionLogs.enqueue(scope, { executionId: step_execution_id, operation, log: session_log });
   };
 
-  useRetainedEventListener("sessionLogCreatedEvent", (payload) => enqueue("append", payload), enabled);
-  useRetainedEventListener("sessionLogUpdatedEvent", (payload) => enqueue("upsert", payload), enabled);
+  useRetainedEventListener(
+    "sessionLogCreatedEvent",
+    (payload) => {
+      enqueue("append", payload);
+    },
+    enabled
+  );
+  useRetainedEventListener(
+    "sessionLogUpdatedEvent",
+    (payload) => {
+      enqueue("upsert", payload);
+    },
+    enabled
+  );
 }

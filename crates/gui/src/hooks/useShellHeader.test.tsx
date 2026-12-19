@@ -5,9 +5,9 @@ import { useShellHeader } from "./useShellHeader";
 
 describe("useShellHeader", () => {
   it("sets and clears the header state", () => {
-    const { unmount } = renderHook(() =>
-      useShellHeader("Tasks", <span>live count</span>),
-    );
+    const { unmount } = renderHook(() => {
+      useShellHeader("Tasks", <span>live count</span>);
+    });
     expect(useUIStore.getState().chrome.pageTitle).toBe("Tasks");
     expect(useUIStore.getState().chrome.headerActions).not.toBeNull();
     unmount();

@@ -1,47 +1,37 @@
-import { optionalPhase, phaseOf } from "../chat/chatSession";
 import { useEffect, useMemo, useRef, useState } from "react";
-import { commands } from "../bindings";
+import { commands, type LocalChatHarnessKind } from "../bindings";
+import { optionalPhase, phaseOf } from "../chat/chatSession";
 import { providerReplayErrorMessage } from "../chat/replay";
-import type { LocalChatHarnessKind } from "../bindings";
+import type { SpawnOutlineItem } from "../components/ChatWindow/sessionListUtils";
+import { isLocalChatSessionCleared } from "../query/localChatPersistence";
 import {
   getLocalChatLifecycle,
   isLocalChatLifecycleBusy,
-  useChatStore,
   paneSessionIds,
   providerThreadSessionId,
+  useChatStore,
+  type ChatSession,
 } from "../stores/chatStore";
-import { isLocalChatSessionCleared } from "../query/localChatPersistence";
-import type { SpawnOutlineItem } from "../components/ChatWindow/sessionListUtils";
 
-// Tauri invokes cannot be aborted. Serialize command ownership across close/open
-// and Strict Mode rechecks; a retired queued request never starts native work.
+const sessionById = (sessions: Record<string, ChatSession>, id: string): ChatSession | undefined =>
+  Object.prototype.hasOwnProperty.call(sessions, id) ? sessions[id] : undefined;
+
 let discoveryTail: Promise<unknown> = Promise.resolve();
 function discoverWhenCurrent(
   input: Parameters<typeof commands.discoverLocalChatChildSessions>[0],
   retired: () => boolean
 ) {
-  const result = discoveryTail.then(() =>
-    retired() ? null : commands.discoverLocalChatChildSessions(input)
-  );
-  discoveryTail = result.catch(() => {});
+  const result = discoveryTail.then(() => (retired() ? null : commands.discoverLocalChatChildSessions(input)));
+  discoveryTail = result.catch(() => undefined);
   return result;
 }
 
-// Discovery rows are in ancestor-first order. Suppress a deleted branch even
-// when its deeper IDs have not yet been found by background deletion.
-function visibleChildRows(
-  rows: SpawnOutlineItem[],
-  harness: LocalChatHarnessKind
-) {
+function visibleChildRows(rows: SpawnOutlineItem[], harness: LocalChatHarnessKind): SpawnOutlineItem[] {
   const blocked = new Set<string>();
   const deleted = (thread: string) =>
-    blocked.has(thread) ||
-    isLocalChatSessionCleared(providerThreadSessionId(harness, thread));
+    blocked.has(thread) || isLocalChatSessionCleared(providerThreadSessionId(harness, thread));
   return rows.filter((row) => {
-    if (
-      (row.threadId && deleted(row.threadId)) ||
-      (row.parentThreadId && deleted(row.parentThreadId))
-    ) {
+    if ((row.threadId && deleted(row.threadId)) || (row.parentThreadId && deleted(row.parentThreadId))) {
       if (row.threadId) blocked.add(row.threadId);
       return false;
     }
@@ -49,403 +39,282 @@ function visibleChildRows(
   });
 }
 
-/** Discovers provider-owned child conversations. Refreshes are single-flight;
- * only visible child conversations request transcript replay. */
-export function useChildChatSessions(
-  sessionToken: string,
-  enabled: boolean
-): ReadonlyMap<string, SpawnOutlineItem[]> {
-  const [outlines, setOutlines] = useState<Map<string, SpawnOutlineItem[]>>(
-    () => new Map()
+function collectPollTargets(previousBusy: ReadonlySet<string>) {
+  const state = useChatStore.getState();
+  const selected = new Set(paneSessionIds(state.paneLayout.order));
+  if (state.activeSessionId) selected.add(state.activeSessionId);
+  for (const id of [...selected]) {
+    const owner = sessionById(state.sessions, id)?.providerChild?.ownerSessionId;
+    if (owner) selected.add(owner);
+  }
+  const all = Object.values(state.sessions);
+  const busyIds = new Set(
+    all
+      .filter((s) => s.providerChild?.active === true || isLocalChatLifecycleBusy(getLocalChatLifecycle(s)))
+      .map((s) => s.providerChild?.ownerSessionId ?? s.id)
   );
+  const sessions = all.filter(
+    (s) => s.status === "open" && Boolean(s.providerResumeId) && (selected.has(s.id) || busyIds.has(s.id) || previousBusy.has(s.id))
+  );
+  return { sessions, busyIds, liveAtStart: new Map(all.map((s) => [s.id, s.updatedAt])) };
+}
 
+type VisitFn = (h: LocalChatHarnessKind, id: string, path: string | null | undefined, anc: ReadonlySet<string>) => Promise<SpawnOutlineItem[]>;
+
+function toOutlineRow(
+  harness: LocalChatHarnessKind,
+  resumeId: string,
+  child: { provider_resume_id: string; spawn_tool_call_id: string | null; label: string; is_active: boolean | null }
+): SpawnOutlineItem {
+  return {
+    id: `${harness}:${child.provider_resume_id}`,
+    spawnId: child.spawn_tool_call_id ?? child.provider_resume_id,
+    threadId: child.provider_resume_id,
+    parentThreadId: resumeId,
+    label: child.label,
+    detail: "",
+    ...(child.is_active === null ? {} : { isWorking: child.is_active }),
+    depth: 0,
+  };
+}
+
+const isSkippedChild = (harness: LocalChatHarnessKind, childResumeId: string, lineage: ReadonlySet<string>): boolean =>
+  lineage.has(`${harness}:${childResumeId}`) || isLocalChatSessionCleared(providerThreadSessionId(harness, childResumeId));
+
+async function appendChildRow(
+  rows: SpawnOutlineItem[],
+  ctx: { harness: LocalChatHarnessKind; resumeId: string; projectPath: string | null | undefined; lineage: ReadonlySet<string>; visit: VisitFn; onError: (error: unknown) => void },
+  child: { provider_resume_id: string; spawn_tool_call_id: string | null; label: string; is_active: boolean | null }
+): Promise<void> {
+  if (rows.length >= 2048) throw new Error("Child discovery exceeds its row budget");
+  rows.push(toOutlineRow(ctx.harness, ctx.resumeId, child));
+  try {
+    const nested = await ctx.visit(ctx.harness, child.provider_resume_id, ctx.projectPath, ctx.lineage);
+    if (rows.length + nested.length > 2048) throw new Error("Child discovery exceeds its row budget");
+    rows.push(...nested.map((r) => ({ ...r, depth: (r.depth ?? 0) + 1 })));
+  } catch (error) {
+    ctx.onError(error);
+  }
+}
+
+async function fetchChildRows(
+  harness: LocalChatHarnessKind,
+  resumeId: string,
+  projectPath: string | null | undefined,
+  lineage: ReadonlySet<string>,
+  retired: () => boolean,
+  visit: VisitFn,
+  onError: (error: unknown) => void
+): Promise<SpawnOutlineItem[]> {
+  const result = await discoverWhenCurrent(
+    { session_id: `${harness}:${resumeId}`, harness, provider_resume_id: resumeId, project_path: projectPath ?? null, created_at: null, cursor: null, limit: null },
+    retired
+  );
+  if (retired() || !result) return [];
+  if (result.status === "error") throw new Error(providerReplayErrorMessage(result.error));
+  if (result.data.length > 2048) throw new Error("Child discovery exceeds its row budget");
+  const rows: SpawnOutlineItem[] = [];
+  if (isLocalChatSessionCleared(providerThreadSessionId(harness, resumeId))) return rows;
+  const ctx = { harness, resumeId, projectPath, lineage, visit, onError };
+  for (const child of result.data) {
+    if (!isSkippedChild(harness, child.provider_resume_id, lineage)) await appendChildRow(rows, ctx, child);
+  }
+  return rows;
+}
+
+function createVisitor(retired: () => boolean, onError: (error: unknown) => void): VisitFn {
+  const discovered = new Map<string, Promise<SpawnOutlineItem[]>>();
+  const visit: VisitFn = (harness, resumeId, projectPath, ancestors) => {
+    const key = `${harness}:${resumeId}`;
+    if (ancestors.has(key) || retired() || isLocalChatSessionCleared(providerThreadSessionId(harness, resumeId))) return Promise.resolve([]);
+    const cached = discovered.get(key);
+    if (cached) return cached;
+    if (discovered.size >= 256 || ancestors.size >= 32) return Promise.reject(new Error("Child discovery exceeds its conversation/depth budget"));
+    const pending = fetchChildRows(harness, resumeId, projectPath, new Set([...ancestors, key]), retired, visit, onError);
+    discovered.set(key, pending);
+    return pending;
+  };
+  return visit;
+}
+
+function clearStaleChildActivity(childId: string, liveAtStart: ReadonlyMap<string, string | undefined>): void {
+  const child = sessionById(useChatStore.getState().sessions, childId);
+  if (child?.providerChild?.active === true && liveAtStart.has(childId) && child.updatedAt === liveAtStart.get(childId)) {
+    useChatStore.getState().setProviderChildActivity(childId, false);
+  }
+}
+
+function syncDiscoveredChild(session: ChatSession, row: SpawnOutlineItem, liveAtStart: ReadonlyMap<string, string | undefined>): void {
+  if (!row.threadId) return;
+  const childId = useChatStore.getState().ensureProviderThreadSession({
+    harness: session.harness,
+    providerResumeId: row.threadId,
+    projectPath: session.projectPath ?? null,
+    providerId: session.providerId ?? null,
+    label: row.label,
+    ownerSessionId: session.id,
+    ...(row.parentThreadId ? { providerParentResumeId: row.parentThreadId } : {}),
+  });
+  if (row.isWorking === false) clearStaleChildActivity(childId, liveAtStart);
+}
+
+function mergeOutlines(previous: Map<string, SpawnOutlineItem[]>, next: Map<string, SpawnOutlineItem[]>) {
+  const merged = new Map(previous);
+  for (const [id, rows] of next) {
+    merged.delete(id);
+    merged.set(id, rows);
+  }
+  const sessions = useChatStore.getState().sessions;
+  for (const id of merged.keys()) if (!sessionById(sessions, id)) merged.delete(id);
+  let bytes = 0;
+  let count = 0;
+  for (const [id, rows] of [...merged].reverse()) {
+    const size = JSON.stringify(rows).length * 2;
+    if (count >= 128 || bytes + size > 8 * 1024 * 1024) merged.delete(id);
+    else {
+      bytes += size;
+      count += 1;
+    }
+  }
+  return JSON.stringify([...merged]) === JSON.stringify([...previous]) ? previous : merged;
+}
+
+function shouldRefreshPaneChild(selected: ChatSession, owner: ChatSession | undefined): boolean {
+  if (phaseOf(selected).backend) return false;
+  const needsAssignment = !selected.messages.some((m) => m.kind === "user");
+  return !optionalPhase(owner)?.backend || selected.providerReplay?.kind !== "loaded" || needsAssignment;
+}
+
+function refreshVisibleChildPanes(next: ReadonlyMap<string, SpawnOutlineItem[]>): void {
+  const state = useChatStore.getState();
+  const discovered = new Set([...next.values()].flat().map((r) => r.threadId).filter(Boolean));
+  for (const paneSessionId of paneSessionIds(state.paneLayout.order)) {
+    const selected = sessionById(state.sessions, paneSessionId);
+    if (!selected?.providerResumeId || !discovered.has(selected.providerResumeId)) continue;
+    const ownerId = selected.providerChild?.ownerSessionId;
+    if (shouldRefreshPaneChild(selected, ownerId ? sessionById(state.sessions, ownerId) : undefined)) {
+      state.refreshProviderThreadSession(selected.id);
+    }
+  }
+}
+
+function applyLiveChild(merged: Map<string, SpawnOutlineItem[]>, session: ChatSession): void {
+  const child = session.providerChild;
+  if (!child || !session.providerResumeId) return;
+  const rows = merged.get(child.ownerSessionId) ?? [];
+  const index = rows.findIndex((r) => r.threadId === session.providerResumeId);
+  const existing = index >= 0 ? rows.at(index) : undefined;
+  if (existing) {
+    const isWorking = child.active ?? existing.isWorking;
+    rows[index] = isWorking === undefined ? existing : { ...existing, isWorking };
+  } else {
+    rows.push({ id: session.id, spawnId: session.providerResumeId, threadId: session.providerResumeId, label: session.title || session.label, detail: "", isWorking: child.active === true });
+  }
+  merged.set(child.ownerSessionId, rows);
+}
+
+function mergeLiveChildOutlines(outlines: ReadonlyMap<string, SpawnOutlineItem[]>): Map<string, SpawnOutlineItem[]> {
+  const sessions = useChatStore.getState().sessions;
+  const merged = new Map<string, SpawnOutlineItem[]>();
+  for (const [id, rows] of outlines) {
+    const session = sessionById(sessions, id);
+    if (session) merged.set(id, visibleChildRows(rows, session.harness));
+  }
+  for (const session of Object.values(sessions)) applyLiveChild(merged, session);
+  return merged;
+}
+
+async function pollSessions(
+  sessions: ChatSession[],
+  liveAtStart: ReadonlyMap<string, string | undefined>,
+  retired: () => boolean,
+  onError: (error: unknown) => void
+): Promise<Map<string, SpawnOutlineItem[]>> {
+  const visit = createVisitor(retired, onError);
+  const next = new Map<string, SpawnOutlineItem[]>();
+  for (const session of sessions) {
+    if (retired() || !session.providerResumeId) break;
+    try {
+      const rows = await visit(session.harness, session.providerResumeId, session.projectPath, new Set());
+      const cur = sessionById(useChatStore.getState().sessions, session.id);
+      if (!cur || cur.providerResumeId !== session.providerResumeId || cur.harness !== session.harness || cur.projectPath !== session.projectPath) continue;
+      const visible = visibleChildRows(rows, session.harness);
+      next.set(session.id, visible);
+      for (const row of visible) syncDiscoveredChild(session, row, liveAtStart);
+    } catch (error) {
+      onError(error);
+    }
+  }
+  return next;
+}
+
+function nextPollDelay(failed: boolean, failures: number, busyIds: ReadonlySet<string>, sessions: ChatSession[], next: ReadonlyMap<string, SpawnOutlineItem[]>): number {
+  if (failed) return Math.min(3000 * 2 ** (failures - 1), 30000);
+  const busy = busyIds.size > 0 || sessions.some((s) => isLocalChatLifecycleBusy(getLocalChatLifecycle(s))) || [...next.values()].some((rows) => rows.some((r) => r.isWorking));
+  return busy ? 3000 : 15000;
+}
+
+export function useChildChatSessions(sessionToken: string, enabled: boolean): ReadonlyMap<string, SpawnOutlineItem[]> {
+  const [outlines, setOutlines] = useState<Map<string, SpawnOutlineItem[]>>(() => new Map());
   const previousBusy = useRef(new Set<string>());
-  const wake = useRef<() => void>(() => {});
+  const wake = useRef<() => void>(() => undefined);
   const liveToken = useChatStore(
-    (state) =>
-      Object.values(state.sessions)
-        .map((session) =>
-          session.providerChild
-            ? `${session.id}:${session.providerChild.active}:${session.providerChild.turnId}`
-            : `${session.id}:${session.providerChildrenStopped ?? false}:${getLocalChatLifecycle(session)}:${session.providerResumeId}`
+    (s) =>
+      Object.values(s.sessions)
+        .map((c) =>
+          c.providerChild
+            ? `${c.id}:${String(c.providerChild.active)}:${c.providerChild.turnId ?? ""}`
+            : `${c.id}:${String(c.providerChildrenStopped ?? false)}:${getLocalChatLifecycle(c)}:${c.providerResumeId ?? ""}`
         )
-        .join("\0") +
-      `:${state.activeSessionId}:${paneSessionIds(state.paneLayout.order).join(",")}`
+        .join("\0") + `:${s.activeSessionId ?? ""}:${paneSessionIds(s.paneLayout.order).join(",")}`
   );
 
-  useEffect(() => {
-    wake.current();
-  }, [sessionToken, liveToken]);
+  useEffect(() => { wake.current(); }, [sessionToken, liveToken]);
 
   useEffect(() => {
     if (!enabled) return;
-
-    let retired = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let running = false;
-    let pendingWake = false;
-    let failures = 0;
-    const reportedFailures = new Set<string>();
-
+    const ctrl = { retired: false, running: false, pendingWake: false, failures: 0, timer: undefined as ReturnType<typeof setTimeout> | undefined };
+    const isRetired = () => ctrl.retired;
+    const reported = new Set<string>();
     const diagnostic = (error: unknown) => {
-      const message = error instanceof Error ? error.message : String(error);
-
-      if (!reportedFailures.has(message) && reportedFailures.size < 64) {
+      const msg = error instanceof Error ? error.message : String(error);
+      if (!reported.has(msg) && reported.size < 64) {
         console.warn("Could not discover child chat sessions", error);
-        reportedFailures.add(message);
+        reported.add(msg);
       }
     };
-
     const refresh = async () => {
-      if (running || retired) return;
-      running = true;
-
+      if (ctrl.running || isRetired()) return;
+      ctrl.running = true;
       try {
-        const stateAtStart = useChatStore.getState();
-        const selected = new Set(paneSessionIds(stateAtStart.paneLayout.order));
-        if (stateAtStart.activeSessionId)
-          selected.add(stateAtStart.activeSessionId);
-        // Selecting a child also refreshes its owner so sibling/terminal evidence
-        // is retained. Idle history is discovered only when selected again.
-        for (const id of [...selected]) {
-          const owner =
-            stateAtStart.sessions[id]?.providerChild?.ownerSessionId;
-          if (owner) selected.add(owner);
-        }
-        const busyIds = new Set(
-          Object.values(stateAtStart.sessions)
-            .filter(
-              (session) =>
-                session.providerChild?.active === true ||
-                isLocalChatLifecycleBusy(getLocalChatLifecycle(session))
-            )
-            .map(
-              (session) => session.providerChild?.ownerSessionId ?? session.id
-            )
-        );
-        const sessions = Object.values(stateAtStart.sessions).filter(
-          (session) =>
-            session.status === "open" &&
-            !!session.providerResumeId &&
-            (selected.has(session.id) ||
-              busyIds.has(session.id) ||
-              previousBusy.current.has(session.id))
-        );
+        const { sessions, busyIds, liveAtStart } = collectPollTargets(previousBusy.current);
         previousBusy.current = busyIds;
-
-        let discoveryFailed = false;
-        const liveAtStart = new Map(
-          Object.values(stateAtStart.sessions).map((session) => [
-            session.id,
-            session.updatedAt,
-          ])
-        );
-        const next = new Map<string, SpawnOutlineItem[]>();
-        const discovered = new Map<string, Promise<SpawnOutlineItem[]>>();
-
-        const visit = (
-          harness: LocalChatHarnessKind,
-          resumeId: string,
-          projectPath: string | null | undefined,
-          ancestors: ReadonlySet<string>
-        ): Promise<SpawnOutlineItem[]> => {
-          const key = `${harness}:${resumeId}`;
-
-          if (
-            ancestors.has(key) ||
-            retired ||
-            isLocalChatSessionCleared(
-              providerThreadSessionId(harness, resumeId)
-            )
-          )
-            return Promise.resolve([]);
-
-          const cached = discovered.get(key);
-          if (cached) return cached;
-
-          if (discovered.size >= 256 || ancestors.size >= 32)
-            return Promise.reject(
-              new Error("Child discovery exceeds its conversation/depth budget")
-            );
-
-          const pending = (async () => {
-            const result = await discoverWhenCurrent(
-              {
-                session_id: key,
-                harness,
-                provider_resume_id: resumeId,
-                project_path: projectPath ?? null,
-                created_at: null,
-                cursor: null,
-                limit: null,
-              },
-              () => retired
-            );
-
-            if (retired || !result) return [];
-            if (result.status === "error")
-              throw new Error(providerReplayErrorMessage(result.error));
-
-            if (result.data.length > 2048)
-              throw new Error("Child discovery exceeds its row budget");
-            const rows: SpawnOutlineItem[] = [];
-            const lineage = new Set([...ancestors, key]);
-
-            for (const child of result.data) {
-              if (
-                isLocalChatSessionCleared(
-                  providerThreadSessionId(harness, child.provider_resume_id)
-                ) ||
-                isLocalChatSessionCleared(
-                  providerThreadSessionId(harness, resumeId)
-                ) ||
-                lineage.has(`${harness}:${child.provider_resume_id}`)
-              )
-                continue;
-
-              if (rows.length >= 2048)
-                throw new Error("Child discovery exceeds its row budget");
-              rows.push({
-                id: `${harness}:${child.provider_resume_id}`,
-                spawnId: child.spawn_tool_call_id ?? child.provider_resume_id,
-                threadId: child.provider_resume_id,
-                parentThreadId: resumeId,
-                label: child.label,
-                detail: "",
-                ...(child.is_active === null
-                  ? {}
-                  : { isWorking: child.is_active }),
-                depth: 0,
-              });
-
-              try {
-                const nested = await visit(
-                  harness,
-                  child.provider_resume_id,
-                  projectPath,
-                  lineage
-                );
-                if (rows.length + nested.length > 2048)
-                  throw new Error("Child discovery exceeds its row budget");
-                rows.push(
-                  ...nested.map((row) => ({
-                    ...row,
-                    depth: (row.depth ?? 0) + 1,
-                  }))
-                );
-              } catch (error) {
-                discoveryFailed = true;
-                diagnostic(error);
-              }
-            }
-            return rows;
-          })();
-
-          discovered.set(key, pending);
-          return pending;
-        };
-
-        for (const session of sessions) {
-          if (retired) return;
-
-          try {
-            const rows = await visit(
-              session.harness,
-              session.providerResumeId!,
-              session.projectPath,
-              new Set()
-            );
-
-            const current = useChatStore.getState().sessions[session.id];
-            if (
-              !current ||
-              current.providerResumeId !== session.providerResumeId ||
-              current.harness !== session.harness ||
-              current.projectPath !== session.projectPath
-            )
-              continue;
-
-            const visibleRows = visibleChildRows(rows, session.harness);
-            next.set(session.id, visibleRows);
-            for (const row of visibleRows) {
-              if (!row.threadId) continue;
-              const childId = useChatStore
-                .getState()
-                .ensureProviderThreadSession({
-                  harness: session.harness,
-                  providerResumeId: row.threadId,
-                  projectPath: session.projectPath,
-                  providerId: session.providerId,
-                  label: row.label,
-                  ownerSessionId: session.id,
-                  providerParentResumeId: row.parentThreadId,
-                });
-              const child = useChatStore.getState().sessions[childId];
-
-              // Claude terminal evidence may arrive only in persisted task
-              // notifications/metadata. Do not overwrite live work that arrived
-              // while this older discovery request was in flight.
-              if (
-                row.isWorking === false &&
-                child?.providerChild?.active === true &&
-                liveAtStart.has(childId) &&
-                child.updatedAt === liveAtStart.get(childId)
-              ) {
-                useChatStore
-                  .getState()
-                  .setProviderChildActivity(childId, false);
-              }
-            }
-          } catch (error) {
-            discoveryFailed = true;
-            diagnostic(error);
-          }
-        }
-
-        if (retired) return;
-
-        setOutlines((previous) => {
-          const merged = new Map(previous);
-          for (const [id, rows] of next) {
-            merged.delete(id);
-            merged.set(id, rows);
-          }
-          for (const id of merged.keys()) {
-            if (!useChatStore.getState().sessions[id]) merged.delete(id);
-          }
-          // Detailed snapshots are expendable: persisted child lineage in the
-          // store/history projection preserves older outlines after eviction.
-          let retainedBytes = 0;
-          let retainedEntries = 0;
-          for (const [id, rows] of [...merged].reverse()) {
-            const bytes = JSON.stringify(rows).length * 2;
-            if (
-              retainedEntries >= 128 ||
-              retainedBytes + bytes > 8 * 1024 * 1024
-            )
-              merged.delete(id);
-            else {
-              retainedBytes += bytes;
-              retainedEntries += 1;
-            }
-          }
-          return JSON.stringify([...merged]) === JSON.stringify([...previous])
-            ? previous
-            : merged;
-        });
-
-        const state = useChatStore.getState();
-
-        for (const paneSessionId of paneSessionIds(state.paneLayout.order)) {
-          const selected = state.sessions[paneSessionId];
-          if (!selected?.providerResumeId) continue;
-
-          // Refresh terminal transitions too: final output may have landed since
-          // the preceding poll. Store paging owns revision invalidation.
-          const child = [...next.values()]
-            .flat()
-            .some((row) => row.threadId === selected.providerResumeId);
-          const ownerId = selected.providerChild?.ownerSessionId;
-          const owner = ownerId ? state.sessions[ownerId] : null;
-          const needsAssignment = !selected.messages.some(
-            (message) => message.kind === "user"
-          );
-
-          if (
-            child &&
-            !phaseOf(selected).backend &&
-            (!optionalPhase(owner)?.backend ||
-              selected.providerReplay?.kind!=="loaded" ||
-              needsAssignment)
-          )
-            state.refreshProviderThreadSession(selected.id);
-        }
-
-        failures = discoveryFailed ? Math.min(failures + 1, 5) : 0;
-
-        if (!discoveryFailed) reportedFailures.clear();
-
-        const busy =
-          busyIds.size > 0 ||
-          sessions.some((session) =>
-            isLocalChatLifecycleBusy(getLocalChatLifecycle(session))
-          ) ||
-          [...next.values()].some((rows) => rows.some((row) => row.isWorking));
-
-        const delay = discoveryFailed
-          ? Math.min(3000 * 2 ** (failures - 1), 30000)
-          : busy
-            ? 3000
-            : 15000;
-
-        timer = setTimeout(() => void refresh(), delay);
+        const pass = { failed: false };
+        const next = await pollSessions(sessions, liveAtStart, isRetired, (error) => { pass.failed = true; diagnostic(error); });
+        if (isRetired()) return;
+        setOutlines((prev) => mergeOutlines(prev, next));
+        refreshVisibleChildPanes(next);
+        ctrl.failures = pass.failed ? Math.min(ctrl.failures + 1, 5) : 0;
+        if (!pass.failed) reported.clear();
+        ctrl.timer = setTimeout(() => void refresh(), nextPollDelay(pass.failed, ctrl.failures, busyIds, sessions, next));
       } finally {
-        running = false;
-        if (pendingWake && !retired) {
-          pendingWake = false;
-          clearTimeout(timer);
-          timer = setTimeout(() => void refresh(), 0);
+        ctrl.running = false;
+        if (ctrl.pendingWake && !isRetired()) {
+          ctrl.pendingWake = false;
+          clearTimeout(ctrl.timer);
+          ctrl.timer = setTimeout(() => void refresh(), 0);
         }
       }
     };
-
-    // Metadata/activity changes wake the existing owner; they never retire an
-    // in-flight request merely because another streamed message arrived.
     wake.current = () => {
-      if (retired) return;
-      if (running) {
-        pendingWake = true;
-        return;
-      }
-      clearTimeout(timer);
-      timer = setTimeout(() => void refresh(), 0);
+      if (isRetired()) return;
+      if (ctrl.running) { ctrl.pendingWake = true; return; }
+      clearTimeout(ctrl.timer);
+      ctrl.timer = setTimeout(() => void refresh(), 0);
     };
-
     void refresh();
-
-    return () => {
-      retired = true;
-      wake.current = () => {};
-      clearTimeout(timer);
-    };
+    return () => { ctrl.retired = true; wake.current = () => undefined; clearTimeout(ctrl.timer); };
   }, [enabled]);
 
-  return useMemo(() => {
-    void liveToken;
-    const sessions = useChatStore.getState().sessions;
-    const merged = new Map(
-      [...outlines]
-        .filter(([id]) => !!sessions[id])
-        .map(([id, rows]) => [id, visibleChildRows(rows, sessions[id].harness)])
-    );
-
-    for (const session of Object.values(useChatStore.getState().sessions)) {
-      const child = session.providerChild;
-
-      if (!child || !session.providerResumeId) continue;
-      const rows = merged.get(child.ownerSessionId) ?? [];
-      const index = rows.findIndex(
-        (row) => row.threadId === session.providerResumeId
-      );
-
-      if (index >= 0)
-        rows[index] = {
-          ...rows[index],
-          isWorking: child.active ?? rows[index].isWorking,
-        };
-      else
-        rows.push({
-          id: session.id,
-          spawnId: session.providerResumeId,
-          threadId: session.providerResumeId,
-          label: session.title || session.label,
-          detail: "",
-          isWorking: child.active === true,
-        });
-
-      merged.set(child.ownerSessionId, rows);
-    }
-
-    return merged;
-  }, [outlines, liveToken]);
+  return useMemo(() => { void liveToken; return mergeLiveChildOutlines(outlines); }, [outlines, liveToken]);
 }

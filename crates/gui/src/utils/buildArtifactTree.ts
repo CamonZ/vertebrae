@@ -2,20 +2,15 @@ import type { Artifact } from "../bindings";
 
 export interface ArtifactTreeLeaf {
   kind: "artifact";
-  /** Artifact IDs remain the identity used by selection and React keys. */
   id: string;
-  /** The basename shown in the tree row. */
   label: string;
-  /** The unmodified logical name or filename shown by the inspector. */
   displayName: string;
   artifact: Artifact;
 }
 
 export interface ArtifactTreeFolder {
   kind: "folder";
-  /** Synthetic folder IDs are namespaced so they cannot shadow artifact IDs. */
   id: string;
-  /** Normalized path used as the stable folder identity. */
   path: string;
   label: string;
   children: ArtifactTreeNode[];
@@ -33,88 +28,52 @@ interface MutableFolder extends MutableChildren {
   label: string;
 }
 
-export function artifactDisplayName(artifact: Artifact): string {
-  return artifact.logical_name ?? artifact.filename;
-}
+export const artifactDisplayName = (artifact: Artifact): string => artifact.logical_name ?? artifact.filename;
 
-/**
- * Split path-like artifact names without changing the stored display name.
- * Both separators are accepted and empty segments are deliberately discarded.
- */
-export function artifactPathSegments(displayName: string): string[] {
-  return displayName.split(/[\\/]+/).filter((segment) => segment.length > 0);
-}
+export const artifactPathSegments = (displayName: string): string[] =>
+  displayName.split(/[\\/]+/).filter((s) => s.length > 0);
 
-function compareLabels(left: string, right: string): number {
-  if (left < right) return -1;
-  if (left > right) return 1;
-  return 0;
-}
+const compareLabels = (a: string, b: string): number => (a < b ? -1 : a > b ? 1 : 0);
 
 function compareNodes(left: ArtifactTreeNode, right: ArtifactTreeNode): number {
-  // Folders always precede leaves, including when a real artifact has the
-  // same label as a synthetic folder (for example, reports and reports/x.md).
   if (left.kind !== right.kind) return left.kind === "folder" ? -1 : 1;
-
   const labelOrder = compareLabels(left.label, right.label);
   if (labelOrder !== 0) return labelOrder;
-
-  if (left.kind === "artifact" && right.kind === "artifact") {
-    return compareLabels(left.id, right.id);
-  }
-
-  if (left.kind === "folder" && right.kind === "folder") {
-    return compareLabels(left.path, right.path);
-  }
-
-  return 0;
+  return left.kind === "artifact" && right.kind === "artifact"
+    ? compareLabels(left.id, right.id)
+    : left.kind === "folder" && right.kind === "folder"
+      ? compareLabels(left.path, right.path)
+      : 0;
 }
 
 function sortedNodes(children: MutableChildren): ArtifactTreeNode[] {
-  const folders: ArtifactTreeFolder[] = [...children.folders.values()].map(
-    (folder) => ({
-      kind: "folder",
-      id: `folder:${folder.path}`,
-      path: folder.path,
-      label: folder.label,
-      children: sortedNodes(folder),
-    })
-  );
-
+  const folders: ArtifactTreeFolder[] = [...children.folders.values()].map((f) => ({
+    kind: "folder",
+    id: `folder:${f.path}`,
+    path: f.path,
+    label: f.label,
+    children: sortedNodes(f),
+  }));
   return [...folders, ...children.leaves].sort(compareNodes);
 }
 
-/**
- * Build the project artifact hierarchy entirely on the frontend.
- *
- * Every input artifact produces exactly one leaf. Folder nodes are synthesized
- * only for path prefixes, so a file/folder prefix collision retains both rows.
- */
 export function buildArtifactTree(artifacts: Artifact[]): ArtifactTreeNode[] {
   const root: MutableChildren = { folders: new Map(), leaves: [] };
-
   for (const artifact of artifacts) {
     const displayName = artifactDisplayName(artifact);
     const segments = artifactPathSegments(displayName);
-    const leafLabel = segments[segments.length - 1] ?? displayName;
     const leaf: ArtifactTreeLeaf = {
       kind: "artifact",
       id: artifact.id,
-      label: leafLabel,
+      label: segments.at(-1) ?? displayName,
       displayName,
       artifact,
     };
-
-    if (segments.length < 2) {
-      root.leaves.push(leaf);
-      continue;
-    }
-
     let parent = root;
-    const pathSegments: string[] = [];
+    const prefix: string[] = [];
     for (const segment of segments.slice(0, -1)) {
-      pathSegments.push(segment);
-      const path = pathSegments.join("/");
+      prefix.push(segment);
+      const path = prefix.join("/");
       let folder = parent.folders.get(path);
       if (!folder) {
         folder = { path, label: segment, folders: new Map(), leaves: [] };
@@ -124,32 +83,21 @@ export function buildArtifactTree(artifacts: Artifact[]): ArtifactTreeNode[] {
     }
     parent.leaves.push(leaf);
   }
-
   return sortedNodes(root);
 }
 
-export function collectArtifactFolderIds(nodes: ArtifactTreeNode[]): string[] {
-  return nodes.flatMap((node) =>
-    node.kind === "folder"
-      ? [node.id, ...collectArtifactFolderIds(node.children)]
-      : []
-  );
-}
+export const collectArtifactFolderIds = (nodes: ArtifactTreeNode[]): string[] =>
+  nodes.flatMap((n) => (n.kind === "folder" ? [n.id, ...collectArtifactFolderIds(n.children)] : []));
 
-/** Flatten only currently visible leaves in the same depth-first order as rendering. */
 export function flattenVisibleArtifactLeaves(
   nodes: ArtifactTreeNode[],
   expandedNodeIds: ReadonlySet<string>
 ): ArtifactTreeLeaf[] {
-  const visible: ArtifactTreeLeaf[] = [];
-  for (const node of nodes) {
-    if (node.kind === "artifact") {
-      visible.push(node);
-    } else if (expandedNodeIds.has(node.id)) {
-      visible.push(
-        ...flattenVisibleArtifactLeaves(node.children, expandedNodeIds)
-      );
-    }
-  }
-  return visible;
+  return nodes.flatMap((node) =>
+    node.kind === "artifact"
+      ? [node]
+      : expandedNodeIds.has(node.id)
+        ? flattenVisibleArtifactLeaves(node.children, expandedNodeIds)
+        : []
+  );
 }

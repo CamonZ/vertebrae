@@ -1,267 +1,165 @@
 import type {
-  PipelineStep,
-  PipelineSummary,
-  PipelineWorkflow,
-  PipelineWorkflowTransition,
-  Step,
-  StepTransitionChangedEvent,
-  TaskChangedEvent,
-  Level,
-  TaskRunStepChangedEvent,
-  TaskStepChangedEvent,
-  Workflow,
-  WorkflowTransitionChangedEvent,
+  Level, PipelineStep, PipelineSummary, PipelineWorkflow, PipelineWorkflowTransition,
+  Step, StepTransitionChangedEvent, TaskChangedEvent, TaskRunStepChangedEvent,
+  TaskStepChangedEvent, Workflow, WorkflowTransitionChangedEvent,
 } from "../bindings";
 import { isActiveRunStatus } from "../utils/runState";
 
 export const PIPELINE_LEVELS: readonly Level[] = ["epic", "ticket", "task"];
 
-/**
- * Apply a delta to a single `(step_id, level)` bucket, plus an active-run
- * delta to that step. Returns a new `PipelineSummary` with only the touched
- * workflow + step cloned (structural sharing), or `null` if the step was not
- * found or both deltas were zero.
- */
-function applyStepDelta(
-  summary: PipelineSummary,
-  stepId: string,
-  level: Level,
-  taskDelta: number,
-  activeDelta: number,
-): PipelineSummary | null {
-  if (taskDelta === 0 && activeDelta === 0) return null;
+export type PipelineTaskAction =
+  | { domain: "task"; type: "created"; task: { current_step_id?: string | null; level: Level | null; archived?: boolean | null } }
+  | { domain: "task"; type: "updated"; event: TaskChangedEvent }
+  | { domain: "task"; type: "deleted"; event: TaskChangedEvent }
+  | { domain: "task"; type: "step_changed"; event: TaskStepChangedEvent }
+  | { domain: "task"; type: "run_step_changed"; event: TaskRunStepChangedEvent };
 
-  for (let wi = 0; wi < summary.workflows.length; wi++) {
-    const wf = summary.workflows[wi];
-    for (let si = 0; si < wf.workflow_steps.length; si++) {
-      const step = wf.workflow_steps[si];
-      if (step.id !== stepId) continue;
+export type PipelineTopologyAction =
+  | { domain: "topology"; type: "workflow_created"; workflow: Workflow }
+  | { domain: "topology"; type: "workflow_updated"; workflow: Workflow }
+  | { domain: "topology"; type: "workflow_deleted"; workflowId: string }
+  | { domain: "topology"; type: "step_created"; step: Step }
+  | { domain: "topology"; type: "step_updated"; step: Step }
+  | { domain: "topology"; type: "step_deleted"; stepId: string; workflowId: string };
 
-      const nextStep: PipelineStep = {
-        ...step,
-        task_counts: {
-          ...step.task_counts,
-          [level]: Math.max(0, step.task_counts[level] + taskDelta),
-        },
-        pipeline_counts: {
-          ...step.pipeline_counts,
-          [level]: Math.max(0, step.pipeline_counts[level] + taskDelta),
-          active: Math.max(0, step.pipeline_counts.active + activeDelta),
-        },
-        active_count: Math.max(0, step.active_count + activeDelta),
-      };
+export type PipelineTransitionAction =
+  | { domain: "transition"; type: "step_upserted"; event: StepTransitionChangedEvent }
+  | { domain: "transition"; type: "step_deleted"; event: StepTransitionChangedEvent }
+  | { domain: "transition"; type: "workflow_created"; event: WorkflowTransitionChangedEvent }
+  | { domain: "transition"; type: "workflow_deleted"; event: WorkflowTransitionChangedEvent };
 
-      const nextSteps = wf.workflow_steps.slice();
-      nextSteps[si] = nextStep;
-      const nextWorkflows = summary.workflows.slice();
-      nextWorkflows[wi] = { ...wf, workflow_steps: nextSteps };
-      return { ...summary, workflows: nextWorkflows };
-    }
+export type PipelineSummaryAction = PipelineTaskAction | PipelineTopologyAction | PipelineTransitionAction;
+
+function assertNever(value: never): never {
+  throw new Error(`Unhandled pipeline summary action: ${JSON.stringify(value)}`);
+}
+
+const replaceAt = <T,>(items: readonly T[], index: number, next: T): T[] =>
+  items.map((item, i) => (i === index ? next : item));
+
+const removeAt = <T,>(items: readonly T[], index: number): T[] =>
+  items.filter((_, i) => i !== index);
+
+function insertSorted<T>(items: readonly T[], next: T, keyOf: (item: T) => number): T[] {
+  const key = keyOf(next);
+  const idx = items.findIndex((item) => keyOf(item) > key);
+  return idx < 0 ? [...items, next] : [...items.slice(0, idx), next, ...items.slice(idx)];
+}
+
+function updateWorkflow(
+  summary: PipelineSummary, workflowId: string, updater: (wf: PipelineWorkflow) => PipelineWorkflow | null,
+): PipelineSummary {
+  const idx = summary.workflows.findIndex((wf) => wf.id === workflowId);
+  const wf = idx >= 0 ? summary.workflows[idx] : undefined;
+  const next = wf ? updater(wf) : null;
+  return !next || next === wf ? summary : { ...summary, workflows: replaceAt(summary.workflows, idx, next) };
+}
+
+function updateStep(
+  summary: PipelineSummary, stepId: string, updater: (step: PipelineStep) => PipelineStep | null,
+): PipelineSummary {
+  for (const [wi, wf] of summary.workflows.entries()) {
+    const si = wf.workflow_steps.findIndex((s) => s.id === stepId);
+    const step = si >= 0 ? wf.workflow_steps[si] : undefined;
+    if (!step) continue;
+    const next = updater(step);
+    if (!next || next === step) return summary;
+    const nextWf: PipelineWorkflow = { ...wf, workflow_steps: replaceAt(wf.workflow_steps, si, next) };
+    return { ...summary, workflows: replaceAt(summary.workflows, wi, nextWf) };
   }
-  return null;
+  return summary;
 }
 
-/**
- * `task_created`: bump the step bucket by +1 if the task is placed on a step
- * and not archived.
- */
-export function applyTaskCreated(
-  summary: PipelineSummary,
-  task: { current_step_id?: string | null; level: Level | null; archived?: boolean | null },
+function applyStepDelta(
+  summary: PipelineSummary, stepId: string, level: Level, taskDelta: number, activeDelta: number,
 ): PipelineSummary {
-  const { current_step_id, level } = task;
-  const archived = task.archived ?? false;
-  if (!current_step_id || !level || archived) return summary;
-  const next = applyStepDelta(summary, current_step_id, level, +1, 0);
-  return next ?? summary;
+  if (taskDelta === 0 && activeDelta === 0) return summary;
+  return updateStep(summary, stepId, (step) => ({
+    ...step,
+    task_counts: { ...step.task_counts, [level]: Math.max(0, step.task_counts[level] + taskDelta) },
+    pipeline_counts: {
+      ...step.pipeline_counts,
+      [level]: Math.max(0, step.pipeline_counts[level] + taskDelta),
+      active: Math.max(0, step.pipeline_counts.active + activeDelta),
+    },
+    active_count: Math.max(0, step.active_count + activeDelta),
+  }));
 }
 
-/**
- * Apply archive and level changes from Sacrum's sparse before-image bucket
- * identity. Dedicated step-change events remain the sole owners of step
- * movement so the entity projection and semantic delta cannot double-count.
- */
-export function applyTaskUpdated(
-  summary: PipelineSummary,
-  event: TaskChangedEvent,
+function applyBucketDelta(
+  summary: PipelineSummary, stepId: string | null | undefined,
+  level: Level | null | undefined, archived: boolean | null | undefined, delta: number,
 ): PipelineSummary {
+  return !stepId || !level || archived ? summary : applyStepDelta(summary, stepId, level, delta, 0);
+}
+
+function applyTaskUpdated(summary: PipelineSummary, event: TaskChangedEvent): PipelineSummary {
   const { task, previous } = event;
   if (!task || !previous) return summary;
+  const beforeLevel = previous.level === undefined ? task.level : previous.level;
+  const afterArchived = Boolean(task.archived);
+  const beforeArchived = previous.archived ?? afterArchived;
+  if (beforeLevel === task.level && beforeArchived === afterArchived) return summary;
+  const next = applyBucketDelta(summary, task.current_step_id, beforeLevel, beforeArchived, -1);
+  return applyBucketDelta(next, task.current_step_id, task.level, afterArchived, 1);
+}
 
-  const stepId = task.current_step_id;
-  const beforeLevel =
-    previous.level === undefined ? task.level : previous.level;
-  const beforeArchived = previous.archived ?? task.archived ?? false;
-  const afterLevel = task.level;
-  const afterArchived = task.archived ?? false;
-
-  if (beforeLevel === afterLevel && beforeArchived === afterArchived) {
-    return summary;
-  }
-
+function applyTaskStepChanged(summary: PipelineSummary, event: TaskStepChangedEvent): PipelineSummary {
   let current = summary;
-  if (stepId && beforeLevel && !beforeArchived) {
-    current =
-      applyStepDelta(current, stepId, beforeLevel, -1, 0) ?? current;
-  }
-  if (stepId && afterLevel && !afterArchived) {
-    current = applyStepDelta(current, stepId, afterLevel, +1, 0) ?? current;
-  }
+  if (event.from_step_id) current = applyStepDelta(current, event.from_step_id, event.level, -1, 0);
+  if (event.to_step_id) current = applyStepDelta(current, event.to_step_id, event.level, 1, 0);
   return current;
 }
 
-/**
- * `task_deleted`: Sacrum's tombstone carries the before-image fields needed
- * to identify the bucket. If the task was off-step or archived at deletion
- * time, there is nothing to decrement.
- */
-export function applyTaskDeleted(
-  summary: PipelineSummary,
-  event: TaskChangedEvent,
-): PipelineSummary {
-  const { current_step_id, level, archived } = event;
-  if (!current_step_id || !level || archived) return summary;
-  const next = applyStepDelta(summary, current_step_id, level, -1, 0);
-  return next ?? summary;
-}
-
-/**
- * `task_step_changed`: a manual (agent-driven) move. Decrement the `from`
- * bucket, increment the `to` bucket.
- *
- * Disjoint from `task_run_step_changed`: this event only fires when no run
- * is active on the task.
- */
-export function applyTaskStepChanged(
-  summary: PipelineSummary,
-  event: TaskStepChangedEvent,
-): PipelineSummary {
-  const { from_step_id, to_step_id, level } = event;
-  let current = summary;
-
-  if (from_step_id) {
-    const next = applyStepDelta(current, from_step_id, level, -1, 0);
-    if (next) current = next;
-  }
-  if (to_step_id) {
-    const next = applyStepDelta(current, to_step_id, level, +1, 0);
-    if (next) current = next;
-  }
-
-  return current;
-}
-
-/**
- * `task_run_step_changed`: an orchestrator-driven step transition, carrying
- * the run's status. Applies move semantics (-1 from / +1 to) AND an active
- * count delta on the destination based on whether the run status is active.
- *
- * Run-end shape (`to_step_id == null`): the task itself stays at
- * `from_step_id`; only the active count decrements (we never -1 the task
- * count on run end).
- */
-export function applyTaskRunStepChanged(
-  summary: PipelineSummary,
-  event: TaskRunStepChangedEvent,
-): PipelineSummary {
+function applyTaskRunStepChanged(summary: PipelineSummary, event: TaskRunStepChangedEvent): PipelineSummary {
   const { from_step_id, to_step_id, status, level } = event;
+  if (from_step_id && !to_step_id) return applyStepDelta(summary, from_step_id, level, 0, -1);
   let current = summary;
-
-  if (from_step_id && !to_step_id) {
-    const next = applyStepDelta(current, from_step_id, level, 0, -1);
-    return next ?? current;
-  }
-
-  if (from_step_id) {
-    const next = applyStepDelta(current, from_step_id, level, -1, -1);
-    if (next) current = next;
-  }
-  if (to_step_id) {
-    const activeDelta = isActiveRunStatus(status) ? 1 : 0;
-    const next = applyStepDelta(current, to_step_id, level, +1, activeDelta);
-    if (next) current = next;
-  }
-
+  if (from_step_id) current = applyStepDelta(current, from_step_id, level, -1, -1);
+  if (to_step_id) current = applyStepDelta(current, to_step_id, level, 1, isActiveRunStatus(status) ? 1 : 0);
   return current;
 }
 
-// ---------------------------------------------------------------------------
-// Topology reducers
-// ---------------------------------------------------------------------------
+const toPipelineWorkflow = (workflow: Workflow): PipelineWorkflow => ({
+  id: workflow.id ?? "",
+  name: workflow.name,
+  description: workflow.description ?? null,
+  initial_step_id: workflow.initial_step ?? null,
+  kanban_column: workflow.kanban_column ?? null,
+  factory_name: workflow.factory_name ?? null,
+  is_default: workflow.is_default ?? false,
+  display_order: workflow.order ?? 0,
+  workflow_steps: [],
+  transitions: [],
+});
 
-function insertSorted<T>(
-  items: readonly T[],
-  next: T,
-  keyOf: (item: T) => number,
-): T[] {
-  const out = items.slice();
-  const key = keyOf(next);
-  let i = 0;
-  while (i < out.length && keyOf(out[i]) <= key) i++;
-  out.splice(i, 0, next);
-  return out;
-}
+const toPipelineStep = (step: Step): PipelineStep => ({
+  id: step.id ?? "",
+  name: step.name,
+  workflow_id: step.workflow_id,
+  goal: step.goal ?? null,
+  step_order: step.order,
+  step_type: typeof step.step_type === "string" ? step.step_type : null,
+  transitions_to: step.transitions_to,
+  transition_sessions: step.transition_sessions ?? {},
+  task_counts: { epic: 0, ticket: 0, task: 0 },
+  pipeline_counts: { epic: 0, ticket: 0, task: 0, active: 0 },
+  active_count: 0,
+});
 
-function pipelineWorkflowFromWorkflow(workflow: Workflow): PipelineWorkflow {
-  return {
-    id: workflow.id ?? "",
-    name: workflow.name,
-    description: workflow.description ?? null,
-    initial_step_id: workflow.initial_step ?? null,
-    kanban_column: workflow.kanban_column ?? null,
-    factory_name: workflow.factory_name ?? null,
-    is_default: workflow.is_default ?? false,
-    display_order: workflow.order ?? 0,
-    workflow_steps: [],
-    transitions: [],
-  };
-}
-
-function pipelineStepFromStep(step: Step): PipelineStep {
-  return {
-    id: step.id ?? "",
-    name: step.name,
-    workflow_id: step.workflow_id,
-    goal: step.goal ?? null,
-    step_order: step.order ?? 0,
-    step_type:
-      typeof step.step_type === "string" ? step.step_type : null,
-    transitions_to: step.transitions_to ?? [],
-    transition_sessions: step.transition_sessions ?? {},
-    task_counts: { epic: 0, ticket: 0, task: 0 },
-    pipeline_counts: { epic: 0, ticket: 0, task: 0, active: 0 },
-    active_count: 0,
-  };
-}
-
-export function applyWorkflowCreated(
-  summary: PipelineSummary,
-  workflow: Workflow,
-): PipelineSummary {
-  const id = workflow.id;
-  if (!id) return summary;
-  if (summary.workflows.some((wf) => wf.id === id)) return summary;
-  const next = pipelineWorkflowFromWorkflow(workflow);
+function applyWorkflowCreated(summary: PipelineSummary, workflow: Workflow): PipelineSummary {
+  if (!workflow.id || summary.workflows.some((wf) => wf.id === workflow.id)) return summary;
   return {
     ...summary,
-    workflows: insertSorted(
-      summary.workflows,
-      next,
-      (wf) => wf.display_order,
-    ),
+    workflows: insertSorted(summary.workflows, toPipelineWorkflow(workflow), (wf) => wf.display_order),
   };
 }
 
-export function applyWorkflowUpdated(
-  summary: PipelineSummary,
-  workflow: Workflow,
-): PipelineSummary {
-  const id = workflow.id;
-  if (!id) return summary;
-  const idx = summary.workflows.findIndex((wf) => wf.id === id);
-  if (idx < 0) return applyWorkflowCreated(summary, workflow);
-
-  const existing = summary.workflows[idx];
+function applyWorkflowUpdated(summary: PipelineSummary, workflow: Workflow): PipelineSummary {
+  if (!workflow.id) return summary;
+  const idx = summary.workflows.findIndex((wf) => wf.id === workflow.id);
+  const existing = idx >= 0 ? summary.workflows[idx] : undefined;
+  if (!existing) return applyWorkflowCreated(summary, workflow);
   const updated: PipelineWorkflow = {
     ...existing,
     name: workflow.name,
@@ -272,273 +170,156 @@ export function applyWorkflowUpdated(
     is_default: workflow.is_default ?? existing.is_default,
     display_order: workflow.order ?? existing.display_order,
   };
-
-  // Drop existing position so the sorted insert reinserts in the right slot
-  // when `display_order` changed.
-  const without = summary.workflows.slice();
-  without.splice(idx, 1);
-  return {
-    ...summary,
-    workflows: insertSorted(without, updated, (wf) => wf.display_order),
-  };
+  return { ...summary, workflows: insertSorted(removeAt(summary.workflows, idx), updated, (wf) => wf.display_order) };
 }
 
-export function applyWorkflowDeleted(
-  summary: PipelineSummary,
-  workflowId: string,
-): PipelineSummary {
-  const idx = summary.workflows.findIndex((wf) => wf.id === workflowId);
-  if (idx < 0) return summary;
-  const without = summary.workflows.slice();
-  without.splice(idx, 1);
-  return { ...summary, workflows: without };
-}
-
-export function applyStepCreated(
-  summary: PipelineSummary,
-  step: Step,
-): PipelineSummary {
-  const stepId = step.id;
-  if (!stepId) return summary;
-  const wfIdx = summary.workflows.findIndex(
-    (wf) => wf.id === step.workflow_id,
-  );
-  if (wfIdx < 0) return summary;
-  const wf = summary.workflows[wfIdx];
-  if (wf.workflow_steps.some((s) => s.id === stepId)) return summary;
-
-  const nextStep = pipelineStepFromStep(step);
-  const nextSteps = insertSorted(
-    wf.workflow_steps,
-    nextStep,
-    (s) => s.step_order,
-  );
-  const nextWorkflows = summary.workflows.slice();
-  nextWorkflows[wfIdx] = { ...wf, workflow_steps: nextSteps };
-  return { ...summary, workflows: nextWorkflows };
-}
-
-export function applyStepUpdated(
-  summary: PipelineSummary,
-  step: Step,
-): PipelineSummary {
-  const stepId = step.id;
-  if (!stepId) return summary;
-  for (let wi = 0; wi < summary.workflows.length; wi++) {
-    const wf = summary.workflows[wi];
-    const si = wf.workflow_steps.findIndex((s) => s.id === stepId);
-    if (si < 0) continue;
-
-    const existing = wf.workflow_steps[si];
+function applyStepUpdated(summary: PipelineSummary, step: Step): PipelineSummary {
+  if (!step.id) return summary;
+  for (const [wi, wf] of summary.workflows.entries()) {
+    const si = wf.workflow_steps.findIndex((s) => s.id === step.id);
+    const existing = si >= 0 ? wf.workflow_steps[si] : undefined;
+    if (!existing) continue;
     const updated: PipelineStep = {
       ...existing,
       name: step.name,
       goal: step.goal ?? null,
-      step_order: step.order ?? existing.step_order,
-      step_type:
-        typeof step.step_type === "string" ? step.step_type : existing.step_type,
-      // Counts are preserved — they live in `pipeline_summary.workflow_steps`
-      // and aren't carried by the Step payload.
+      step_order: step.order,
+      step_type: typeof step.step_type === "string" ? step.step_type : existing.step_type,
     };
-
-    const without = wf.workflow_steps.slice();
-    without.splice(si, 1);
-    const nextSteps = insertSorted(without, updated, (s) => s.step_order);
-    const nextWorkflows = summary.workflows.slice();
-    nextWorkflows[wi] = { ...wf, workflow_steps: nextSteps };
-    return { ...summary, workflows: nextWorkflows };
+    const nextWf: PipelineWorkflow = { ...wf, workflow_steps: insertSorted(removeAt(wf.workflow_steps, si), updated, (s) => s.step_order) };
+    return { ...summary, workflows: replaceAt(summary.workflows, wi, nextWf) };
   }
   return summary;
-}
-
-export function applyStepDeleted(
-  summary: PipelineSummary,
-  stepId: string,
-  workflowId: string,
-): PipelineSummary {
-  const wfIdx = summary.workflows.findIndex((wf) => wf.id === workflowId);
-  if (wfIdx < 0) return summary;
-  const wf = summary.workflows[wfIdx];
-  const si = wf.workflow_steps.findIndex((s) => s.id === stepId);
-  if (si < 0) return summary;
-
-  const nextSteps = wf.workflow_steps
-    .filter((s) => s.id !== stepId)
-    .map((s) =>
-      s.transitions_to.includes(stepId)
-        ? {
-            ...s,
-            transitions_to: s.transitions_to.filter((id) => id !== stepId),
-            transition_sessions: withoutSession(s.transition_sessions, stepId),
-          }
-        : s,
-    );
-  const nextWorkflows = summary.workflows.slice();
-  nextWorkflows[wfIdx] = { ...wf, workflow_steps: nextSteps };
-  return { ...summary, workflows: nextWorkflows };
 }
 
 function withoutSession(
-  sessions: PipelineStep["transition_sessions"],
-  toStepId: string,
+  sessions: PipelineStep["transition_sessions"], toStepId: string,
 ): PipelineStep["transition_sessions"] {
-  if (!sessions || !(toStepId in sessions)) return sessions;
-  const rest = { ...sessions };
-  delete rest[toStepId];
-  return rest;
-}
-
-function mutateStepTransitionsTo(
-  summary: PipelineSummary,
-  fromStepId: string,
-  apply: (current: string[]) => string[],
-  applySessions: (
-    current: PipelineStep["transition_sessions"],
-  ) => PipelineStep["transition_sessions"] = (current) => current,
-): PipelineSummary | null {
-  for (let wi = 0; wi < summary.workflows.length; wi++) {
-    const wf = summary.workflows[wi];
-    const si = wf.workflow_steps.findIndex((s) => s.id === fromStepId);
-    if (si < 0) continue;
-    const step = wf.workflow_steps[si];
-    const nextTransitions = apply(step.transitions_to);
-    const nextSessions = applySessions(step.transition_sessions);
-    if (
-      nextTransitions === step.transitions_to &&
-      nextSessions === step.transition_sessions
-    )
-      return null;
-    const nextSteps = wf.workflow_steps.slice();
-    nextSteps[si] = {
-      ...step,
-      transitions_to: nextTransitions,
-      transition_sessions: nextSessions,
-    };
-    const nextWorkflows = summary.workflows.slice();
-    nextWorkflows[wi] = { ...wf, workflow_steps: nextSteps };
-    return { ...summary, workflows: nextWorkflows };
-  }
-  return null;
+  return toStepId in sessions ? Object.fromEntries(Object.entries(sessions).filter(([key]) => key !== toStepId)) : sessions;
 }
 
 function withSession(
-  sessions: PipelineStep["transition_sessions"],
-  toStepId: string,
-  session: StepTransitionChangedEvent["session"],
+  sessions: PipelineStep["transition_sessions"], toStepId: string, session: StepTransitionChangedEvent["session"],
 ): PipelineStep["transition_sessions"] {
   if (!session) return withoutSession(sessions, toStepId);
-  const current = sessions?.[toStepId];
-  if (current?.mode === session.mode && current?.step_id === session.step_id)
-    return sessions;
+  const current = sessions[toStepId];
+  if (current && current.mode === session.mode && current.step_id === session.step_id) return sessions;
   return { ...sessions, [toStepId]: session };
 }
 
-/**
- * `step_transition_created` / `step_transition_updated`: the event carries
- * the full edge, so both add the destination if missing and set its session
- * directive.
- */
-export function applyStepTransitionCreated(
-  summary: PipelineSummary,
-  event: StepTransitionChangedEvent,
-): PipelineSummary {
-  const { from_step_id, to_step_id } = event;
-  if (!from_step_id || !to_step_id) return summary;
-
-  const next = mutateStepTransitionsTo(
-    summary,
-    from_step_id,
-    (current) =>
-      current.includes(to_step_id) ? current : [...current, to_step_id],
-    (sessions) => withSession(sessions, to_step_id, event.session),
-  );
-  return next ?? summary;
+function applyStepDeleted(summary: PipelineSummary, stepId: string, workflowId: string): PipelineSummary {
+  return updateWorkflow(summary, workflowId, (wf) => {
+    if (!wf.workflow_steps.some((s) => s.id === stepId)) return null;
+    const workflow_steps = wf.workflow_steps
+      .filter((s) => s.id !== stepId)
+      .map((s) =>
+        s.transitions_to.includes(stepId)
+          ? {
+              ...s,
+              transitions_to: s.transitions_to.filter((id) => id !== stepId),
+              transition_sessions: withoutSession(s.transition_sessions, stepId),
+            }
+          : s,
+      );
+    return { ...wf, workflow_steps };
+  });
 }
 
-export function applyStepTransitionDeleted(
-  summary: PipelineSummary,
-  event: StepTransitionChangedEvent,
-): PipelineSummary {
+function applyStepTransition(summary: PipelineSummary, event: StepTransitionChangedEvent, mode: "upsert" | "delete"): PipelineSummary {
   const { from_step_id, to_step_id } = event;
   if (!from_step_id || !to_step_id) return summary;
-
-  const next = mutateStepTransitionsTo(
-    summary,
-    from_step_id,
-    (current) =>
-      current.includes(to_step_id)
-        ? current.filter((id) => id !== to_step_id)
-        : current,
-    (sessions) => withoutSession(sessions, to_step_id),
-  );
-  return next ?? summary;
+  return updateStep(summary, from_step_id, (step) => {
+    const hasEdge = step.transitions_to.includes(to_step_id);
+    const nextTransitions =
+      mode === "upsert"
+        ? hasEdge ? step.transitions_to : [...step.transitions_to, to_step_id]
+        : hasEdge ? step.transitions_to.filter((id) => id !== to_step_id) : step.transitions_to;
+    const nextSessions =
+      mode === "upsert"
+        ? withSession(step.transition_sessions, to_step_id, event.session)
+        : withoutSession(step.transition_sessions, to_step_id);
+    return nextTransitions === step.transitions_to && nextSessions === step.transition_sessions
+      ? null
+      : { ...step, transitions_to: nextTransitions, transition_sessions: nextSessions };
+  });
 }
 
-export function applyWorkflowTransitionCreated(
-  summary: PipelineSummary,
-  event: WorkflowTransitionChangedEvent,
-): PipelineSummary {
-  const {
-    transition_id,
-    from_workflow_id,
-    to_workflow_id,
-    target_step_id,
-    label,
-  } = event;
+function applyWorkflowTransitionCreated(summary: PipelineSummary, event: WorkflowTransitionChangedEvent): PipelineSummary {
+  const { transition_id, from_workflow_id, to_workflow_id, target_step_id, label } = event;
   if (!from_workflow_id || !to_workflow_id) return summary;
-
-  const wfIdx = summary.workflows.findIndex((wf) => wf.id === from_workflow_id);
-  if (wfIdx < 0) return summary;
-  const wf = summary.workflows[wfIdx];
-  if (wf.transitions.some((t) => t.id === transition_id)) return summary;
-
-  const nextTransition: PipelineWorkflowTransition = {
-    id: transition_id,
-    from_workflow_id,
-    to_workflow_id,
-    target_step_id: target_step_id ?? null,
-    label: label ?? "",
-  };
-
-  const nextWorkflows = summary.workflows.slice();
-  nextWorkflows[wfIdx] = {
-    ...wf,
-    transitions: [...wf.transitions, nextTransition],
-  };
-  return { ...summary, workflows: nextWorkflows };
+  return updateWorkflow(summary, from_workflow_id, (wf) => {
+    if (wf.transitions.some((t) => t.id === transition_id)) return null;
+    const next: PipelineWorkflowTransition = {
+      id: transition_id, from_workflow_id, to_workflow_id,
+      target_step_id: target_step_id ?? null, label: label ?? "",
+    };
+    return { ...wf, transitions: [...wf.transitions, next] };
+  });
 }
 
-export function applyWorkflowTransitionDeleted(
-  summary: PipelineSummary,
-  event: WorkflowTransitionChangedEvent,
-): PipelineSummary {
+function applyWorkflowTransitionDeleted(summary: PipelineSummary, event: WorkflowTransitionChangedEvent): PipelineSummary {
   const { transition_id, from_workflow_id } = event;
-  // When `from_workflow_id` is available we know exactly where to look. If
-  // not, scan all workflows for the transition id.
-  if (from_workflow_id) {
-    const wfIdx = summary.workflows.findIndex(
-      (wf) => wf.id === from_workflow_id,
-    );
-    if (wfIdx < 0) return summary;
-    const wf = summary.workflows[wfIdx];
+  for (const [wi, wf] of summary.workflows.entries()) {
+    if (from_workflow_id && wf.id !== from_workflow_id) continue;
     const idx = wf.transitions.findIndex((t) => t.id === transition_id);
-    if (idx < 0) return summary;
-    const nextTransitions = wf.transitions.slice();
-    nextTransitions.splice(idx, 1);
-    const nextWorkflows = summary.workflows.slice();
-    nextWorkflows[wfIdx] = { ...wf, transitions: nextTransitions };
-    return { ...summary, workflows: nextWorkflows };
-  }
-
-  for (let wi = 0; wi < summary.workflows.length; wi++) {
-    const wf = summary.workflows[wi];
-    const idx = wf.transitions.findIndex((t) => t.id === transition_id);
-    if (idx < 0) continue;
-    const nextTransitions = wf.transitions.slice();
-    nextTransitions.splice(idx, 1);
-    const nextWorkflows = summary.workflows.slice();
-    nextWorkflows[wi] = { ...wf, transitions: nextTransitions };
-    return { ...summary, workflows: nextWorkflows };
+    if (idx < 0) {
+      if (from_workflow_id) return summary;
+      continue;
+    }
+    return { ...summary, workflows: replaceAt(summary.workflows, wi, { ...wf, transitions: removeAt(wf.transitions, idx) }) };
   }
   return summary;
+}
+
+function reduceTaskAction(summary: PipelineSummary, action: PipelineTaskAction): PipelineSummary {
+  switch (action.type) {
+    case "created": return applyBucketDelta(summary, action.task.current_step_id, action.task.level, action.task.archived, 1);
+    case "updated": return applyTaskUpdated(summary, action.event);
+    case "deleted": return applyBucketDelta(summary, action.event.current_step_id, action.event.level, action.event.archived, -1);
+    case "step_changed": return applyTaskStepChanged(summary, action.event);
+    case "run_step_changed": return applyTaskRunStepChanged(summary, action.event);
+    default: return assertNever(action);
+  }
+}
+
+function reduceTopologyAction(summary: PipelineSummary, action: PipelineTopologyAction): PipelineSummary {
+  switch (action.type) {
+    case "workflow_created": return applyWorkflowCreated(summary, action.workflow);
+    case "workflow_updated": return applyWorkflowUpdated(summary, action.workflow);
+    case "workflow_deleted": {
+      const idx = summary.workflows.findIndex((wf) => wf.id === action.workflowId);
+      return idx < 0 ? summary : { ...summary, workflows: removeAt(summary.workflows, idx) };
+    }
+    case "step_created": {
+      const { step } = action;
+      if (!step.id) return summary;
+      return updateWorkflow(summary, step.workflow_id, (wf) =>
+        wf.workflow_steps.some((s) => s.id === step.id)
+          ? null
+          : { ...wf, workflow_steps: insertSorted(wf.workflow_steps, toPipelineStep(step), (s) => s.step_order) },
+      );
+    }
+    case "step_updated": return applyStepUpdated(summary, action.step);
+    case "step_deleted": return applyStepDeleted(summary, action.stepId, action.workflowId);
+    default: return assertNever(action);
+  }
+}
+
+function reduceTransitionAction(summary: PipelineSummary, action: PipelineTransitionAction): PipelineSummary {
+  switch (action.type) {
+    case "step_upserted": return applyStepTransition(summary, action.event, "upsert");
+    case "step_deleted": return applyStepTransition(summary, action.event, "delete");
+    case "workflow_created": return applyWorkflowTransitionCreated(summary, action.event);
+    case "workflow_deleted": return applyWorkflowTransitionDeleted(summary, action.event);
+    default: return assertNever(action);
+  }
+}
+
+export function reducePipelineSummary(summary: PipelineSummary, action: PipelineSummaryAction): PipelineSummary {
+  switch (action.domain) {
+    case "task": return reduceTaskAction(summary, action);
+    case "topology": return reduceTopologyAction(summary, action);
+    case "transition": return reduceTransitionAction(summary, action);
+    default: return assertNever(action);
+  }
 }

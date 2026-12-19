@@ -8,22 +8,14 @@ import { useChatStore } from "../stores/chatStore";
 export interface RunInChatTarget {
   taskId: string;
   runId: string;
-  /** Scroll the run pane to this thread (a step execution or subagent id). */
   threadId?: string | null;
 }
 
-/** Open a TaskRun as a read-only pane in the maximized chat panel. */
 export function openRunInChat({ taskId, runId, threadId }: RunInChatTarget) {
   useUIStore.getState().setChatPanelPresentation("expanded");
-  return useChatStore
-    .getState()
-    .openRunPane({ taskId, runId }, { scrollToThreadId: threadId ?? null });
+  return useChatStore.getState().openRunPane({ taskId, runId }, { scrollToThreadId: threadId ?? null });
 }
 
-/**
- * Pick the run a task's "open in chat" entry shows: its active run, else its
- * newest run, else the newest run in its subtree (from loaded executions).
- */
 export async function resolveTaskRunTarget(
   taskId: string,
   subtreeExecutions: readonly StepExecution[] = []
@@ -32,13 +24,12 @@ export async function resolveTaskRunTarget(
     ...taskRunsQueryOptions(getSelectedProjectScope(), taskId),
     staleTime: 0,
   });
-  const own = selectActiveTaskRun(runs) ?? sortRunsNewestFirst(runs)[0];
+  const own = selectActiveTaskRun(runs) ?? sortRunsNewestFirst(runs).at(0);
   if (own) return { taskId, runId: own.id };
 
   const newest = [...subtreeExecutions]
-    .filter((execution) => execution.task_run_id)
-    .sort((a, b) => b.started_at.localeCompare(a.started_at))[0];
-  return newest?.task_run_id
-    ? { taskId: newest.task_id, runId: newest.task_run_id }
-    : null;
+    .filter((e) => e.task_run_id)
+    .sort((a, b) => b.started_at.localeCompare(a.started_at))
+    .at(0);
+  return newest?.task_run_id ? { taskId: newest.task_id, runId: newest.task_run_id } : null;
 }

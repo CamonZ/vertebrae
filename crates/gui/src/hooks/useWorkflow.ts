@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { commands } from "../bindings";
 import { useSelectedProjectScope } from "../stores/projectSelection";
 import { errorMessage, queryKeys, unwrapCommand } from "../query";
@@ -13,8 +13,9 @@ export function useWorkflow(id: string | null | undefined) {
 
   const query = useQuery({
     queryKey: queryKeys.workflows.detail(viewScope, id ?? ""),
-    queryFn: () => unwrapCommand(commands.getWorkflowWithTasks(id!, viewScope)),
-    enabled: Boolean(id),
+    queryFn: id
+      ? () => unwrapCommand(commands.getWorkflowWithTasks(id, viewScope))
+      : skipToken,
   });
 
   return {

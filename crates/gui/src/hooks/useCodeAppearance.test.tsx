@@ -33,13 +33,17 @@ describe("useInlineCodeStyle", () => {
   });
 
   it("leaves the Hearth defaults from index.css in place", () => {
-    renderHook(() => useInlineCodeStyle());
+    renderHook(() => {
+      useInlineCodeStyle();
+    });
     expect(style.getPropertyValue("--inline-code-fg")).toBe("");
     expect(style.getPropertyValue("--inline-code-bg")).toBe("");
   });
 
   it("applies and resets the selected colors on the root", () => {
-    renderHook(() => useInlineCodeStyle());
+    renderHook(() => {
+      useInlineCodeStyle();
+    });
 
     act(() => {
       usePreferencesStore.getState().setInlineCodeForeground("ok");
@@ -48,14 +52,18 @@ describe("useInlineCodeStyle", () => {
     expect(style.getPropertyValue("--inline-code-fg")).toBe("var(--color-ok)");
     expect(style.getPropertyValue("--inline-code-bg")).toBe("transparent");
 
-    act(() => usePreferencesStore.getState().resetInlineCodeStyle());
+    act(() => {
+      usePreferencesStore.getState().resetInlineCodeStyle();
+    });
     expect(style.getPropertyValue("--inline-code-fg")).toBe("");
     expect(style.getPropertyValue("--inline-code-bg")).toBe("");
   });
 
   it("ignores unavailable stored colors", () => {
     usePreferencesStore.setState({ inlineCodeForeground: "removed" });
-    renderHook(() => useInlineCodeStyle());
+    renderHook(() => {
+      useInlineCodeStyle();
+    });
     expect(style.getPropertyValue("--inline-code-fg")).toBe("");
   });
 });
@@ -65,9 +73,11 @@ describe("usePierreThemeOptions", () => {
     usePreferencesStore.setState({ theme: "dark", codeThemeDark: "pierre-dark" });
     const { result } = renderHook(() => usePierreThemeOptions());
 
-    await waitFor(() =>
-      expect(result.current.unsafeCSS).toContain(pierreSelectionCSS("#009fff4d"))
-    );
+    await waitFor(() => {
+      expect(result.current.unsafeCSS).toContain(
+        pierreSelectionCSS("#009fff4d")
+      );
+    });
   });
 
   it("falls back to a foreground mix for themes without one", async () => {

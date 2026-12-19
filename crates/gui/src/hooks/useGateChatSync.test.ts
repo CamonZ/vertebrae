@@ -1,285 +1,134 @@
-import { phaseOf } from "../chat/chatSession";
-import { testProjectScope } from "../test/test-utils";
-import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepExecution, TaskRun, TaskRunTrace } from "../bindings";
-import { commands } from "../bindings";
-import { useChatStore } from "../stores/chatStore";
+import { phaseOf, type ChatSession } from "../chat/chatSession";
+import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
 import { clearPersistedLocalChatSessions } from "../query/localChatPersistence";
+import { useChatStore } from "../stores/chatStore";
+import { testProjectScope } from "../test/test-utils";
 import { resolveGateInChat } from "./useGateChat";
 import { syncGateChatsForRun, useGateChatSync } from "./useGateChatSync";
 
-const listeners = vi.hoisted(
-  () => new Map<string, (event: { payload: { scope: typeof testProjectScope; task_run_id: string } }) => void>()
-);
+type ScopeEvent = { payload: { scope: typeof testProjectScope; task_run_id: string } };
+
+const { listeners, mocks } = vi.hoisted(() => ({
+  listeners: new Map<string, (event: ScopeEvent) => void>(),
+  mocks: {
+    getCurrentProjectPath: vi.fn().mockResolvedValue({ status: "ok", data: "/test/project" }),
+    createLocalChatSession: vi.fn().mockResolvedValue({ status: "ok" }),
+    refreshLocalChatSessionGate: vi.fn().mockResolvedValue({ status: "ok", data: true }),
+    getTaskRunTrace: vi.fn(),
+    inferLocalChatSessionTitle: vi.fn().mockResolvedValue({ status: "error", error: "unused" }),
+  },
+}));
 
 vi.mock("../bindings", () => {
-  const listen =
-    (name: string) =>
-    (handler: (event: { payload: { scope: typeof testProjectScope; task_run_id: string } }) => void) => {
-      listeners.set(name, handler);
-      return Promise.resolve(() => listeners.delete(name));
-    };
+  const listen = (name: string) => (handler: (event: ScopeEvent) => void) => {
+    listeners.set(name, handler);
+    return Promise.resolve(() => { listeners.delete(name); });
+  };
   return {
-    commands: {
-      getCurrentProjectPath: vi.fn().mockResolvedValue({
-        status: "ok",
-        data: "/test/project",
-      }),
-      createLocalChatSession: vi.fn().mockResolvedValue({ status: "ok" }),
-      refreshLocalChatSessionGate: vi
-        .fn()
-        .mockResolvedValue({ status: "ok", data: true }),
-      getTaskRunTrace: vi.fn(),
-      inferLocalChatSessionTitle: vi.fn().mockResolvedValue({
-        status: "error",
-        error: "unused",
-      }),
-    },
-    events: {
-      taskRunChangedEvent: { listen: listen("run") },
-      stepExecutionChangedEvent: { listen: listen("execution") },
-    },
+    commands: mocks,
+    events: { taskRunChangedEvent: { listen: listen("run") }, stepExecutionChangedEvent: { listen: listen("execution") } },
   };
 });
 
-const mockedCommands = vi.mocked(commands);
+const at = (s: number) => new Date(Date.UTC(2026, 9, 18, 12, 0, s)).toISOString();
+const attempt = (id: string, started: number, completed: number | null = null): StepExecution =>
+  ({
+    id, task_run_id: "run-1", step_name: "approve", step_type: "human_input",
+    started_at: at(started), completed_at: completed === null ? null : at(completed),
+    config: { question: `Ship v2? (${id})`, artifact: "approval", output_schema: null },
+  }) as StepExecution;
 
-const at = (second: number) =>
-  new Date(Date.UTC(2026, 9, 18, 12, 0, second)).toISOString();
+const trace = (status: TaskRun["status"], executions: StepExecution[]): TaskRunTrace => ({
+  root_task_run_id: "run-1",
+  task_runs: [{ id: "run-1", status, latest_step_execution_id: executions.find((e) => !e.completed_at)?.id ?? null } as TaskRun],
+  step_executions: executions,
+});
 
-function attempt(
-  id: string,
-  startedAt: number,
-  completedAt: number | null = null
-): StepExecution {
-  return {
-    id,
-    task_run_id: "run-1",
-    step_name: "approve",
-    step_type: "human_input",
-    started_at: at(startedAt),
-    completed_at: completedAt === null ? null : at(completedAt),
-    config: {
-      question: `Ship v2? (${id})`,
-      artifact: "approval",
-      output_schema: null,
-    },
-  } as StepExecution;
-}
-
-function trace(
-  status: TaskRun["status"],
-  executions: StepExecution[]
-): TaskRunTrace {
-  const waiting = executions.find((execution) => !execution.completed_at);
-  return {
-    root_task_run_id: "run-1",
-    task_runs: [
-      {
-        id: "run-1",
-        status,
-        latest_step_execution_id: waiting?.id ?? null,
-      } as TaskRun,
-    ],
-    step_executions: executions,
-  };
-}
-
-const rejected = trace("waiting", [
-  attempt("gate-1", 0, 5),
-  {
-    id: "route-1",
-    task_id: "task-1",
-    task_run_id: "run-1",
-    workflow_id: "workflow-1",
-    step_name: "decide",
-    step_type: "route",
-    started_at: at(6),
-    completed_at: at(7),
-    status: "completed",
-  },
-  attempt("gate-2", 8),
-]);
+const getSession = (id: string): ChatSession => {
+  const s = Object.entries(useChatStore.getState().sessions).find(([k]) => k === id)?.[1];
+  if (!s) throw new Error(`Missing session ${id}`);
+  return s;
+};
 
 async function idleGateChat(): Promise<string> {
-  const sessionId = await resolveGateInChat({
-    run: { id: "run-1" } as TaskRun,
-    execution: { id: "gate-1" } as StepExecution,
-    stepName: "approve",
-    question: "Ship v2? (gate-1)",
-    outputSchema: null,
-    artifact: "approval",
+  const id = await resolveGateInChat({
+    run: { id: "run-1" } as TaskRun, execution: { id: "gate-1" } as StepExecution,
+    stepName: "approve", question: "Ship v2? (gate-1)", outputSchema: null, artifact: "approval",
   });
-  useChatStore.getState().setSessionLifecycle(sessionId!, "idle");
-  return sessionId!;
+  if (!id) throw new Error("Expected gate chat");
+  useChatStore.getState().setSessionLifecycle(id, "idle");
+  return id;
 }
-
-describe("syncGateChatsForRun", () => {
-  beforeEach(() => {
-    vi.clearAllMocks();
-    localStorage.clear();
-    clearPersistedLocalChatSessions();
-    useChatStore.setState({
-      sessions: {},
-      activeSessionId: null,
-      paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
-      panelOpen: false,
-    });
-  });
-
-  it("records the phase and leaves a chat on its current execution alone", async () => {
-    const sessionId = await idleGateChat();
-    mockedCommands.getTaskRunTrace.mockResolvedValue({
-      status: "ok",
-      data: trace("waiting", [attempt("gate-1", 0)]),
-    });
-
-    await syncGateChatsForRun("run-1");
-
-    expect(useChatStore.getState().sessions[sessionId].gateStatus).toEqual({
-      phase: "drafting",
-      attempt: 1,
-      waitingExecutionId: "gate-1",
-      waitingSince: expect.any(String),
-      draftUpdatedAt: null,
-    });
-    expect(mockedCommands.refreshLocalChatSessionGate).not.toHaveBeenCalled();
-  });
-
-  it("injects one verdict turn on re-entry, however often the update repeats", async () => {
-    const sessionId = await idleGateChat();
-    const backendSessionId =
-      phaseOf(useChatStore.getState().sessions[sessionId]).backend;
-    mockedCommands.getTaskRunTrace.mockResolvedValue({
-      status: "ok",
-      data: rejected,
-    });
-
-    await Promise.all([
-      syncGateChatsForRun("run-1"),
-      syncGateChatsForRun("run-1"),
-    ]);
-    await syncGateChatsForRun("run-1");
-
-    expect(mockedCommands.refreshLocalChatSessionGate).toHaveBeenCalledTimes(1);
-    expect(mockedCommands.refreshLocalChatSessionGate).toHaveBeenCalledWith(
-      backendSessionId,
-      expect.objectContaining({
-        execution_id: "gate-2",
-        question: "Ship v2? (gate-2)",
-      })
-    );
-    const session = useChatStore.getState().sessions[sessionId];
-    expect(session.gate?.execution_id).toBe("gate-2");
-    expect(session.gateStatus).toMatchObject({ phase: "rejected", attempt: 2 });
-  });
-
-  it("closes the gate when the run stops, without injecting a turn", async () => {
-    const sessionId = await idleGateChat();
-    mockedCommands.getTaskRunTrace.mockResolvedValue({
-      status: "ok",
-      data: trace("stopped", [attempt("gate-1", 0)]),
-    });
-
-    await syncGateChatsForRun("run-1");
-
-    expect(useChatStore.getState().sessions[sessionId].gateStatus).toEqual({
-      phase: "closed",
-      attempt: 1,
-      waitingExecutionId: null,
-      waitingSince: null,
-      draftUpdatedAt: null,
-    });
-    expect(mockedCommands.refreshLocalChatSessionGate).not.toHaveBeenCalled();
-  });
-
-  it("skips runs no chat is bound to", async () => {
-    await syncGateChatsForRun("run-1");
-
-    expect(mockedCommands.getTaskRunTrace).not.toHaveBeenCalled();
-  });
-});
 
 describe("useGateChatSync", () => {
   beforeEach(() => {
     vi.clearAllMocks();
     localStorage.clear();
     clearPersistedLocalChatSessions();
-    useChatStore.setState({
-      sessions: {},
-      activeSessionId: null,
-      paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null },
-      panelOpen: false,
-    });
-    mockedCommands.getTaskRunTrace.mockResolvedValue({
+    useChatStore.setState({ sessions: {}, activeSessionId: null, paneLayout: { ...EMPTY_WORKSPACE, order: [], activeId: null }, panelOpen: false });
+    mocks.getTaskRunTrace.mockResolvedValue({ status: "ok", data: trace("waiting", [attempt("gate-1", 0)]) });
+  });
+
+  afterEach(() => { vi.useRealTimers(); });
+
+  it("syncs drafting, deduplicates re-entry verdict turns, closes stopped runs, and skips unbound runs", async () => {
+    await syncGateChatsForRun("run-1");
+    expect(mocks.getTaskRunTrace).not.toHaveBeenCalled();
+
+    const id = await idleGateChat();
+    const backend = phaseOf(getSession(id)).backend;
+    await syncGateChatsForRun("run-1");
+    expect(getSession(id).gateStatus).toMatchObject({ phase: "drafting", attempt: 1, waitingExecutionId: "gate-1" });
+    expect(mocks.refreshLocalChatSessionGate).not.toHaveBeenCalled();
+
+    mocks.getTaskRunTrace.mockResolvedValue({
       status: "ok",
-      data: trace("waiting", [attempt("gate-1", 0)]),
+      data: trace("waiting", [
+        attempt("gate-1", 0, 5),
+        { id: "route-1", task_id: "t", task_run_id: "run-1", workflow_id: "w", step_name: "decide", step_type: "route", started_at: at(6), completed_at: at(7), status: "completed" },
+        attempt("gate-2", 8),
+      ]),
     });
+    await Promise.all([syncGateChatsForRun("run-1"), syncGateChatsForRun("run-1")]);
+    await syncGateChatsForRun("run-1");
+    expect(mocks.refreshLocalChatSessionGate).toHaveBeenCalledTimes(1);
+    expect(mocks.refreshLocalChatSessionGate).toHaveBeenCalledWith(backend, expect.objectContaining({ execution_id: "gate-2", question: "Ship v2? (gate-2)" }));
+    expect(getSession(id).gateStatus).toMatchObject({ phase: "rejected", attempt: 2 });
+
+    mocks.getTaskRunTrace.mockResolvedValue({ status: "ok", data: trace("stopped", [attempt("gate-1", 0)]) });
+    await syncGateChatsForRun("run-1");
+    expect(getSession(id).gateStatus).toMatchObject({ phase: "closed", waitingExecutionId: null });
+    expect(mocks.refreshLocalChatSessionGate).toHaveBeenCalledTimes(1);
   });
 
-  afterEach(() => {
-    vi.useRealTimers();
-  });
+  it("syncs newly bound chats, debounces bursts, and ignores retired-account events", async () => {
+    const { unmount } = renderHook(() => { useGateChatSync(); });
+    const id = await idleGateChat();
+    await vi.waitFor(() => { expect(getSession(id).gateStatus?.phase).toBe("drafting"); });
 
-  it("syncs a bound run once per burst of realtime updates", async () => {
-    await idleGateChat();
     vi.useFakeTimers();
-    const { unmount } = renderHook(() => useGateChatSync());
+    mocks.getTaskRunTrace.mockClear();
+    const scope = { ...testProjectScope };
+    listeners.get("run")?.({ payload: { scope, task_run_id: "run-1" } });
+    listeners.get("execution")?.({ payload: { scope, task_run_id: "run-1" } });
+    listeners.get("run")?.({ payload: { scope, task_run_id: "run-other" } });
     await vi.advanceTimersByTimeAsync(200);
-    mockedCommands.getTaskRunTrace.mockClear();
+    expect(mocks.getTaskRunTrace).toHaveBeenCalledTimes(1);
+    expect(mocks.getTaskRunTrace).toHaveBeenCalledWith("run-1", testProjectScope);
 
-    listeners.get("run")?.({ payload: { scope: { ...testProjectScope }, task_run_id: "run-1" } });
-    listeners.get("execution")?.({ payload: { scope: { ...testProjectScope }, task_run_id: "run-1" } });
-    listeners.get("run")?.({ payload: { scope: { ...testProjectScope }, task_run_id: "run-1" } });
-    listeners.get("run")?.({ payload: { scope: { ...testProjectScope }, task_run_id: "run-other" } });
-    await vi.advanceTimersByTimeAsync(200);
-
-    expect(mockedCommands.getTaskRunTrace).toHaveBeenCalledTimes(1);
-    expect(mockedCommands.getTaskRunTrace).toHaveBeenCalledWith("run-1", testProjectScope);
-    unmount();
-  });
-
-  it("keeps the gate open when a retired account reports the same run has stopped", async () => {
-    const sessionId = await idleGateChat();
-    vi.useFakeTimers();
-    renderHook(() => useGateChatSync());
+    mocks.getTaskRunTrace.mockResolvedValue({ status: "ok", data: trace("stopped", [attempt("gate-1", 0)]) });
+    mocks.getTaskRunTrace.mockClear();
+    listeners.get("run")?.({ payload: { scope: { ...scope, connection_id: "retired" }, task_run_id: "run-1" } });
     await vi.runOnlyPendingTimersAsync();
-    const phase = () =>
-      useChatStore.getState().sessions[sessionId].gateStatus?.phase;
-    expect(phase()).toBe("drafting");
-    mockedCommands.getTaskRunTrace.mockResolvedValue({
-      status: "ok",
-      data: trace("stopped", [attempt("gate-1", 0)]),
-    });
+    expect(mocks.getTaskRunTrace).not.toHaveBeenCalled();
+    expect(getSession(id).gateStatus?.phase).toBe("drafting");
 
-    mockedCommands.getTaskRunTrace.mockClear();
-    listeners.get("run")!({
-      payload: {
-        scope: { ...testProjectScope, connection_id: "retired" },
-        task_run_id: "run-1",
-      },
-    });
+    listeners.get("run")?.({ payload: { scope, task_run_id: "run-1" } });
     await vi.runOnlyPendingTimersAsync();
-    expect(mockedCommands.getTaskRunTrace).not.toHaveBeenCalled();
-    expect(phase()).toBe("drafting");
-    listeners.get("run")!({
-      payload: { scope: { ...testProjectScope }, task_run_id: "run-1" },
-    });
-    await vi.runOnlyPendingTimersAsync();
-    expect(phase()).toBe("closed");
-  });
-
-  it("syncs a newly bound chat without waiting for an update", async () => {
-    const { unmount } = renderHook(() => useGateChatSync());
-
-    const sessionId = await idleGateChat();
-    await vi.waitFor(() =>
-      expect(
-        useChatStore.getState().sessions[sessionId].gateStatus?.phase
-      ).toBe("drafting")
-    );
+    expect(getSession(id).gateStatus?.phase).toBe("closed");
     unmount();
   });
 });

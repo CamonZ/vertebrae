@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { createMockTask } from "../test/test-utils";
 import { buildTreeFromTasks } from "./buildTreeFromTasks";
 
-describe("buildTreeFromTasks blocker metadata", () => {
+describe("buildTreeFromTasks", () => {
   it("uses server-derived blocked state rather than dependency ids", () => {
     const blocked = createMockTask({
       id: "blocked",
@@ -15,8 +15,8 @@ describe("buildTreeFromTasks blocker metadata", () => {
         active_run: null,
       },
     });
-    const completedDependencies = createMockTask({
-      id: "completed-dependencies",
+    const doneDeps = createMockTask({
+      id: "done-deps",
       dependency_ids: ["finished-blocker"],
       run_controls: {
         runnable: true,
@@ -26,70 +26,33 @@ describe("buildTreeFromTasks blocker metadata", () => {
         active_run: null,
       },
     });
-    const noDependencies = createMockTask({ id: "no-dependencies" });
+    const plain = createMockTask({ id: "plain" });
 
-    const nodes = buildTreeFromTasks([
-      blocked,
-      completedDependencies,
-      noDependencies,
-    ]);
-
-    expect(nodes.find((node) => node.task.id === "blocked")).toMatchObject({
-      has_blockers: true,
-      blocker_count: 1,
-    });
-    expect(
-      nodes.find((node) => node.task.id === "completed-dependencies")
-    ).toMatchObject({ has_blockers: false, blocker_count: 0 });
-    expect(
-      nodes.find((node) => node.task.id === "no-dependencies")
-    ).toMatchObject({
-      has_blockers: false,
-      blocker_count: 0,
-    });
+    const nodes = buildTreeFromTasks([blocked, doneDeps, plain]);
+    expect(nodes.find((n) => n.task.id === "blocked")).toMatchObject({ has_blockers: true, blocker_count: 1 });
+    expect(nodes.find((n) => n.task.id === "done-deps")).toMatchObject({ has_blockers: false, blocker_count: 0 });
+    expect(nodes.find((n) => n.task.id === "plain")).toMatchObject({ has_blockers: false, blocker_count: 0 });
   });
-});
 
-describe("reusable task tree snapshots", () => {
-  it("reuses unaffected siblings while refreshing the changed leaf and ancestors", () => {
+  it("reuses unaffected subtrees and refreshes changed leaves, filters, and reorders", () => {
     const parent = createMockTask({ id: "parent", parent_id: null });
     const a = createMockTask({ id: "a", parent_id: "parent" });
     const b = createMockTask({ id: "b", parent_id: "parent" });
     const other = createMockTask({ id: "other", parent_id: null });
     const cache = new WeakMap();
-    const before = buildTreeFromTasks([parent, a, b, other], cache);
-    const changed = {
-      ...a,
-      title: "Changed",
-      completed_at: "2026-10-24T00:00:00Z",
-    };
-    const after = buildTreeFromTasks([parent, changed, b, other], cache);
-    expect(after[0]).not.toBe(before[0]);
-    expect(after[0].children[0].task).toBe(changed);
-    expect(after[0].children[1]).toBe(before[0].children[1]);
-    expect(after[1]).toBe(before[1]);
-    expect(before[0].children[0].task).toBe(a);
-  });
 
-  it("refreshes membership and order when a cached parent is filtered or reordered", () => {
-    const parent = createMockTask({ id: "parent", parent_id: null });
-    const a = createMockTask({ id: "a", parent_id: "parent" });
-    const b = createMockTask({ id: "b", parent_id: "parent" });
-    const cache = new WeakMap();
-    const original = buildTreeFromTasks([parent, a, b], cache);
-    expect(
-      buildTreeFromTasks([parent, b, a], cache)[0].children.map(
-        (n) => n.task.id
-      )
-    ).toEqual(["b", "a"]);
-    expect(
-      buildTreeFromTasks([parent, b], cache)[0].children.map((n) => n.task.id)
-    ).toEqual(["b"]);
-    expect(
-      buildTreeFromTasks([parent, a, b], cache)[0].children.map(
-        (n) => n.task.id
-      )
-    ).toEqual(["a", "b"]);
-    expect(original[0].children.map((n) => n.task.id)).toEqual(["a", "b"]);
+    const before = buildTreeFromTasks([parent, a, b, other], cache);
+    const changed = { ...a, title: "Changed", completed_at: "2026-10-24T00:00:00Z" };
+    const after = buildTreeFromTasks([parent, changed, b, other], cache);
+
+    expect(after.at(0)).not.toBe(before.at(0));
+    expect(after.at(0)?.children.at(0)?.task).toBe(changed);
+    expect(after.at(0)?.children.at(1)).toBe(before.at(0)?.children.at(1));
+    expect(after.at(1)).toBe(before.at(1));
+    expect(before.at(0)?.children.at(0)?.task).toBe(a);
+
+    expect(buildTreeFromTasks([parent, b, a], cache).at(0)?.children.map((n) => n.task.id)).toEqual(["b", "a"]);
+    expect(buildTreeFromTasks([parent, b], cache).at(0)?.children.map((n) => n.task.id)).toEqual(["b"]);
+    expect(buildTreeFromTasks([parent, a, b], cache).at(0)?.children.map((n) => n.task.id)).toEqual(["a", "b"]);
   });
 });

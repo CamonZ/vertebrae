@@ -6,11 +6,11 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { resetProjectScopedStores, selectProjectScope } from "../stores/projectLifecycle";
 import { queryClient } from "../query";
 
-const mockListTaskArtifacts = vi.fn();
+const mockListTaskArtifacts = vi.hoisted(() => vi.fn());
 
 vi.mock("../bindings", () => ({
   commands: {
-    listTaskArtifacts: (...args: unknown[]) => mockListTaskArtifacts(...args),
+    listTaskArtifacts: mockListTaskArtifacts,
   },
 }));
 
@@ -40,35 +40,40 @@ describe("useTaskArtifacts", () => {
   it("reads only the selected task's artifact projections", async () => {
     const other = { ...testProjectScope, project_id: "project-b" };
     mockListTaskArtifacts.mockImplementation(
-      async (taskId: string, scope: ProjectScope) => ({
-        status: "ok",
-        data:
-          taskId === "task-1"
-            ? [{ ...artifact, project_id: scope.project_id }]
-            : [],
-      })
+      (taskId: string, scope: ProjectScope) =>
+        Promise.resolve({
+          status: "ok",
+          data:
+            taskId === "task-1"
+              ? [{ ...artifact, project_id: scope.project_id }]
+              : [],
+        })
     );
     const { result } = renderHook(() => useTaskArtifacts("task-1"), {
       wrapper,
     });
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(result.current.artifacts).toEqual([
         { ...artifact, project_id: testProjectScope.project_id },
-      ])
-    );
-    act(() => selectProjectScope({ same_connection: true, scope: other }));
-    await waitFor(() =>
+      ]);
+    });
+    act(() => {
+      selectProjectScope({ same_connection: true, scope: other });
+    });
+    await waitFor(() => {
       expect(result.current.artifacts).toEqual([
         { ...artifact, project_id: other.project_id },
-      ])
-    );
+      ]);
+    });
   });
 
   it("does not fetch without a task", async () => {
     const { result } = renderHook(() => useTaskArtifacts(null), { wrapper });
 
-    await waitFor(() => expect(result.current.isLoading).toBe(false));
+    await waitFor(() => {
+      expect(result.current.isLoading).toBe(false);
+    });
     expect(mockListTaskArtifacts).not.toHaveBeenCalled();
     expect(result.current.artifacts).toEqual([]);
   });

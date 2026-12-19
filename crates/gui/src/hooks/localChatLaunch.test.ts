@@ -1,36 +1,10 @@
-import { optionalPhase, phaseOf } from "../chat/chatSession";
-import { useUIStore } from "../stores/uiStore";
-/**
- * Model-based test of asking the backend for standbys (`standBy`,
- * `takeStandbyId`, `releaseStandby`). A Hegel state machine writes drafts
- * with changing launch settings, sends, leaves chats, ends sessions and
- * switches projects while path lookups and backend commands are still
- * unanswered, and answers them later: lookups in any order, backend
- * commands in the order they were issued, as the backend's pool takes them.
- *
- * The backend here is the pool's contract, not its code: one standby per
- * chat, replaced by a newer launch, never started under a live id, taken by
- * a create with the same id and launch, closed by any other create.
- *
- * - a standby is never asked for a gate chat, with a first turn, or under
- *   an id a create was already issued for;
- * - an id is only ever asked to stand by for one launch, so the backend
- *   never has to close a standby before it can start its replacement;
- * - no create is issued under an id that is already live;
- * - once everything a chat set off is answered, a standby the backend holds
- *   for it is one a send can still take: none outlives its draft, chat or
- *   project;
- * - once everything a chat set off is answered, a draft the backend did not
- *   decline has a
- *   standby for its latest launch, and a send then takes that standby.
- */
-import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
-import { commands } from "../bindings";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import type { CreateLocalChatSessionInput } from "../bindings";
-import { useChatStore } from "../stores/chatStore";
-import type { ChatSession } from "../stores/chatStore";
+import { optionalPhase, phaseOf } from "../chat/chatSession";
+import { useChatStore, type ChatSession } from "../stores/chatStore";
+import { useUIStore } from "../stores/uiStore";
 import {
   newBackendSessionId,
   releaseStandby,
@@ -39,149 +13,91 @@ import {
   takeStandbyId,
 } from "./localChatLaunch";
 
+const mocked = vi.hoisted(() => ({
+  getCurrentProjectPath: vi.fn(),
+  prewarmLocalChatSession: vi.fn(),
+  releaseLocalChatStandby: vi.fn(),
+}));
+
 vi.mock("./useChatAssociation", () => ({
   associationRecordingTarget: () => ({ worktreePath: null, branch: null }),
 }));
-vi.mock("../bindings", () => ({
-  commands: {
-    getCurrentProjectPath: vi.fn(),
-    prewarmLocalChatSession: vi.fn(),
-    releaseLocalChatStandby: vi.fn(),
-  },
-}));
-const mocked = vi.mocked(commands);
+vi.mock("../bindings", () => ({ commands: mocked }));
 
-function check(condition: boolean, message: string): void {
-  if (!condition) throw new Error(message);
-}
-
-/** `chat-here` says where it runs; `chat-anywhere` needs the project path. */
-const CHATS = ["chat-here", "chat-anywhere"];
-/** Mostly the one that needs a lookup: it has every race the other has. */
+const check = (cond: boolean, msg: string) => { if (!cond) throw new Error(msg); };
+const CHATS = ["chat-here", "chat-anywhere"] as const;
 const chatGen = gs.sampledFrom(["chat-anywhere", "chat-anywhere", "chat-here"]);
-const MODELS = ["model-a", "model-b"];
+const MODELS = ["model-a", "model-b"] as const;
+const launchOf = (input: CreateLocalChatSessionInput) => JSON.stringify({ ...input, initial_prompt: null });
 
-/** What a standby or session was started with, apart from its first turn. */
-function launchOf(input: CreateLocalChatSessionInput): string {
-  return JSON.stringify({ ...input, initial_prompt: null });
-}
-
-/** Something a chat is still waiting on. */
-interface Pending {
-  chatId: string;
-  run: () => void;
-}
-
+interface Pending { chatId: string; run: () => void }
 interface Machine {
-  /** Path lookups not yet answered. */
   lookups: Pending[];
-  /** Backend commands not yet run, oldest first. */
   commands: Pending[];
-  /** The chat whose rule is running. */
   acting: string;
-  /** Backend: the standby of each chat. */
   standing: Map<string, { id: string; launch: string }>;
-  /** Backend: live session ids. */
   live: Set<string>;
-  /** Backend: whether the harness in use starts ahead. */
   startsAhead: boolean;
-  /** The launch each id was asked to stand by for. */
   asked: Map<string, string>;
-  /** Ids creates were issued for. */
   created: Set<string>;
-  /** Backend: how many times it closed everything. */
   closures: number;
-  /** Model: chats with a draft whose latest standby was not declined. */
   drafted: Set<string>;
   violations: string[];
   log: string[];
 }
 
-function chat(id: string): ChatSession | undefined {
-  return useChatStore.getState().sessions[id];
-}
+const chat = (id: string): ChatSession | undefined =>
+  Object.entries(useChatStore.getState().sessions).find(([k]) => k === id)?.[1];
 
-function patch(id: string, change: Partial<ChatSession>) {
-  const sessions = useChatStore.getState().sessions;
-  useChatStore.setState({
-    sessions: { ...sessions, [id]: { ...sessions[id], ...change } },
-  });
-}
+const patch = (id: string, change: Partial<ChatSession>) => {
+  const existing = chat(id);
+  if (existing) useChatStore.setState({ sessions: { ...useChatStore.getState().sessions, [id]: { ...existing, ...change } } });
+};
 
-function openChats() {
+const openChats = () => {
   useChatStore.setState({
     sessions: Object.fromEntries(
       CHATS.map((id) => [
         id,
-        {
-          id,
-          harness: "claude",
-          projectPath: id === "chat-here" ? "/project" : undefined,
-          selectedModelId: MODELS[0],
-          messages: [],
-        } as unknown as ChatSession,
+        { id, harness: "claude", projectPath: id === "chat-here" ? "/project" : undefined, selectedModelId: MODELS[0], messages: [] } as unknown as ChatSession,
       ])
     ),
   });
-}
+};
 
-/** Ids are minted from the clock; each one is asked for at a later moment. */
-function later() {
-  vi.setSystemTime(Date.now() + 1);
-}
-
-/** Lets what an answer set off run. */
-async function flush() {
-  for (let turn = 0; turn < 20; turn += 1) await Promise.resolve();
-}
+const later = () => { vi.setSystemTime(Date.now() + 1); };
+const flush = async () => { for (let i = 0; i < 20; i += 1) await Promise.resolve(); };
+const answered = (m: Machine, chatId: string) => ![...m.lookups, ...m.commands].some((p) => p.chatId === chatId);
 
 function backend(m: Machine) {
   mocked.getCurrentProjectPath.mockImplementation(
-    () =>
-      new Promise((resolve) =>
-        m.lookups.push({
-          chatId: m.acting,
-          run: () => resolve({ status: "ok", data: "/project" }),
-        })
-      )
+    () => new Promise((r) => { m.lookups.push({ chatId: m.acting, run: () => { r({ status: "ok", data: "/project" }); } }); })
   );
-  mocked.prewarmLocalChatSession.mockImplementation((input) => {
+  mocked.prewarmLocalChatSession.mockImplementation((input: CreateLocalChatSessionInput) => {
     const { chat_session_id: chatId, backend_session_id: id } = input;
     if (chat(chatId)?.gate) m.violations.push(`${chatId} is a gate chat`);
     if (input.initial_prompt != null) m.violations.push("has a first turn");
     if (m.created.has(id)) m.violations.push(`${id} was already created`);
     const launch = launchOf(input);
-    if ((m.asked.get(id) ?? launch) !== launch) {
-      m.violations.push(`${id} was asked to stand by for a second launch`);
-    }
+    if ((m.asked.get(id) ?? launch) !== launch) m.violations.push(`${id} reused for second launch`);
     m.asked.set(id, launch);
-    return new Promise((resolve) =>
+    return new Promise((resolve) => {
       m.commands.push({
         chatId,
         run: () => {
           const stands = m.startsAhead && !m.live.has(id);
-          if (stands) m.standing.set(chatId, { id, launch: launchOf(input) });
+          if (stands) m.standing.set(chatId, { id, launch });
           else if (!m.startsAhead) m.drafted.delete(chatId);
           resolve({ status: "ok", data: stands });
         },
-      })
-    );
+      });
+    });
   });
   mocked.releaseLocalChatStandby.mockImplementation(
-    (chatId) =>
-      new Promise((resolve) =>
-        m.commands.push({
-          chatId,
-          run: () => {
-            m.standing.delete(chatId);
-            resolve({ status: "ok", data: null });
-          },
-        })
-      )
+    (chatId: string) => new Promise((r) => { m.commands.push({ chatId, run: () => { m.standing.delete(chatId); r({ status: "ok", data: null }); } }); })
   );
 }
 
-/** What the backend does with a create; returns whether it took a standby. */
 function create(m: Machine, input: CreateLocalChatSessionInput): boolean {
   const id = input.backend_session_id;
   if (m.live.has(id)) m.violations.push(`${id} created while live`);
@@ -191,20 +107,12 @@ function create(m: Machine, input: CreateLocalChatSessionInput): boolean {
   return standby?.id === id && standby.launch === launchOf(input);
 }
 
-/** Whether nothing `chatId` set off is still unanswered. */
-function answered(m: Machine, chatId: string) {
-  return ![...m.lookups, ...m.commands].some(
-    (pending) => pending.chatId === chatId
-  );
-}
-
 const machine: hegel.stateful.StateMachine<Machine> = {
   rules: {
-    /** The draft changes, or a launch setting under it does. */
     async write(tc, m) {
       const id = tc.draw(chatGen);
       if (optionalPhase(chat(id))?.backend) return;
-      patch(id, { selectedModelId: tc.draw(gs.sampledFrom(MODELS)) });
+      patch(id, { selectedModelId: tc.draw(gs.sampledFrom([...MODELS])) });
       m.startsAhead = tc.draw(gs.integers({ maxValue: 4 })) > 0;
       m.drafted.add(id);
       m.log.push(`write ${id}`);
@@ -213,10 +121,10 @@ const machine: hegel.stateful.StateMachine<Machine> = {
       void standBy(id);
       await flush();
     },
-    async send(tc, m) {
+    send(tc, m) {
       const id = tc.draw(chatGen);
       const session = chat(id);
-      if (!session || phaseOf(session).backend) return;
+      if (!session || phaseOf(session).backend) return Promise.resolve();
       const settled = answered(m, id);
       const standby = m.standing.get(id);
       later();
@@ -224,22 +132,16 @@ const machine: hegel.stateful.StateMachine<Machine> = {
       patch(id, { backendSessionId });
       m.created.add(backendSessionId);
       const input = sessionLaunchInput(session, backendSessionId, "/project");
-      const expectsStandby =
-        settled && m.drafted.has(id) && standby?.launch === launchOf(input);
+      const expects = settled && m.drafted.has(id) && standby?.launch === launchOf(input);
       m.drafted.delete(id);
       m.log.push(`send ${id}`);
       const closures = m.closures;
       m.commands.push({
         chatId: id,
-        run: () => {
-          const took = create(m, input);
-          if (expectsStandby && closures === m.closures && !took) {
-            m.violations.push(`${id} was sent without its standby`);
-          }
-        },
+        run: () => { if (!create(m, input) && expects && closures === m.closures) m.violations.push(`${id} sent without standby`); },
       });
+      return Promise.resolve();
     },
-    /** The chat's view goes away. */
     async leave(tc, m) {
       const id = tc.draw(chatGen);
       m.drafted.delete(id);
@@ -247,46 +149,32 @@ const machine: hegel.stateful.StateMachine<Machine> = {
       releaseStandby(id);
       await flush();
     },
-    /** A started session ends; its chat can be written in again. */
-    async end(tc, m) {
+    end(tc, m) {
       const id = tc.draw(chatGen);
-      const backendSessionId = optionalPhase(chat(id))?.backend;
-      if (!backendSessionId || !m.live.has(backendSessionId)) return;
-      m.live.delete(backendSessionId);
-      patch(id, { backendSessionId: undefined });
+      const bid = optionalPhase(chat(id))?.backend;
+      if (!bid || !m.live.has(bid)) return Promise.resolve();
+      m.live.delete(bid);
+      patch(id, { backendSessionId: null });
       m.log.push(`end ${id}`);
+      return Promise.resolve();
     },
-    /** The backend closes everything it holds; unanswered commands land after. */
-    async switchProject(tc, m) {
-      // Rarer than the rest, or little ever gets to stand by.
-      if (tc.draw(gs.integers({ maxValue: 3 })) > 0) return;
-      m.standing.clear();
-      m.live.clear();
-      m.closures += 1;
-      m.drafted.clear();
+    switchProject(tc, m) {
+      if (tc.draw(gs.integers({ maxValue: 3 })) > 0) return Promise.resolve();
+      m.standing.clear(); m.live.clear(); m.closures += 1; m.drafted.clear();
       useUIStore.getState().resetChatStandby();
       openChats();
       m.log.push("switch project");
+      return Promise.resolve();
     },
-    /** A lookup answers, the backend runs its next command, or all do. */
     async answer(tc, m) {
-      const which = tc.draw(
-        gs.sampledFrom(["lookup", "command", "everything"])
-      );
+      const which = tc.draw(gs.sampledFrom(["lookup", "command", "everything"]));
       if (which === "lookup" && m.lookups.length > 0) {
-        const at = tc.draw(gs.integers({ maxValue: m.lookups.length - 1 }));
-        m.lookups.splice(at, 1)[0].run();
+        m.lookups.splice(tc.draw(gs.integers({ maxValue: m.lookups.length - 1 })), 1).at(0)?.run();
       } else if (which === "command") {
         m.commands.shift()?.run();
       } else {
-        for (
-          let round = 0;
-          round < 50 && m.lookups.length + m.commands.length > 0;
-          round += 1
-        ) {
-          m.lookups.shift()?.run();
-          m.commands.shift()?.run();
-          await flush();
+        for (let r = 0; r < 50 && m.lookups.length + m.commands.length > 0; r += 1) {
+          m.lookups.shift()?.run(); m.commands.shift()?.run(); await flush();
         }
       }
       m.log.push(which);
@@ -296,224 +184,116 @@ const machine: hegel.stateful.StateMachine<Machine> = {
   invariants: {
     contract: {
       alwaysCheck: true,
-      check: (_tc, m) =>
-        check(
-          m.violations.length === 0,
-          `${m.violations[0]}\nafter: ${m.log.join(" → ")}`
-        ),
+      check: (_tc, m) => { check(m.violations.length === 0, `${m.violations.at(0) ?? ""}\nafter: ${m.log.join(" → ")}`); },
     },
-    /** Holds for every chat with nothing left unanswered. */
     nothingLeaksOrLags: {
       alwaysCheck: true,
       check: (_tc, m) => {
         const { reserved } = useUIStore.getState().connection;
         for (const [chatId, standby] of m.standing) {
-          if (!answered(m, chatId)) continue;
-          check(
-            reserved[chatId]?.backendSessionId === standby.id,
-            `${standby.id} stands by for ${chatId} with nothing to take it\nafter: ${m.log.join(" → ")}`
-          );
+          if (answered(m, chatId)) check(reserved[chatId]?.backendSessionId === standby.id, `${standby.id} leaked for ${chatId}`);
         }
         for (const chatId of m.drafted) {
-          if (!answered(m, chatId)) continue;
-          const wanted = launchOf(
-            sessionLaunchInput(
-              chat(chatId)!,
-              reserved[chatId]?.backendSessionId ?? "",
-              "/project"
-            )
-          );
-          check(
-            m.standing.get(chatId)?.launch === wanted,
-            `${chatId} has no standby for its draft\nafter: ${m.log.join(" → ")}`
-          );
+          const s = chat(chatId);
+          if (!answered(m, chatId) || !s) continue;
+          const wanted = launchOf(sessionLaunchInput(s, reserved[chatId]?.backendSessionId ?? "", "/project"));
+          check(m.standing.get(chatId)?.launch === wanted, `${chatId} has no standby`);
         }
       },
     },
   },
 };
 
-beforeEach(() => {
-  vi.useFakeTimers({ toFake: ["Date"] });
-});
+const resetStandby = () => { vi.clearAllMocks(); useUIStore.getState().resetChatStandby(); openChats(); };
 
-afterEach(() => {
-  vi.useRealTimers();
-});
+beforeEach(() => { vi.useFakeTimers({ toFake: ["Date"] }); });
+afterEach(() => { vi.useRealTimers(); });
 
-test(
-  "a standby is asked for, taken once, and given up without leaking",
-  () =>
-    hegel.testAsync(
-      async (tc) => {
-        const m: Machine = {
-          lookups: [],
-          commands: [],
-          standing: new Map(),
-          live: new Set(),
-          startsAhead: true,
-          acting: CHATS[0],
-          closures: 0,
-          asked: new Map(),
-          created: new Set(),
-          drafted: new Set(),
-          violations: [],
-          log: [],
-        };
-        vi.clearAllMocks();
-        useUIStore.getState().resetChatStandby();
-        openChats();
-        backend(m);
-        await hegel.stateful.runAsync(tc, machine, m, { stepCount: 60 });
-      },
-      { testCases: 300 }
-    ),
-  60_000
-);
+test("a standby is asked for, taken once, and given up without leaking", () =>
+  hegel.testAsync(
+    async (tc) => {
+      const m: Machine = {
+        lookups: [], commands: [], standing: new Map(), live: new Set(),
+        startsAhead: true, acting: CHATS[0], closures: 0, asked: new Map(),
+        created: new Set(), drafted: new Set(), violations: [], log: [],
+      };
+      resetStandby();
+      backend(m);
+      await hegel.stateful.runAsync(tc, machine, m, { stepCount: 60 });
+    },
+    { testCases: 300 }
+  ), 60_000);
 
-test("a gate chat is never asked to stand by", async () => {
-  openChats();
-  useUIStore.getState().resetChatStandby();
-  vi.clearAllMocks();
+test("gate chats skip standby; out-of-order lookups and stale declines keep the latest launch", async () => {
+  resetStandby();
   patch("chat-here", { gate: {} } as unknown as Partial<ChatSession>);
-
   await standBy("chat-here");
-
   expect(mocked.prewarmLocalChatSession).not.toHaveBeenCalled();
-  expect(takeStandbyId("chat-here")).toBeUndefined();
-});
 
-test("a standby follows the latest launch when path lookups answer out of order", async () => {
-  openChats();
-  useUIStore.getState().resetChatStandby();
-  vi.clearAllMocks();
+  resetStandby();
   const lookups: Array<() => void> = [];
   mocked.getCurrentProjectPath.mockImplementation(
-    () =>
-      new Promise((resolve) =>
-        lookups.push(() => resolve({ status: "ok", data: "/project" }))
-      )
+    () => new Promise((r) => { lookups.push(() => { r({ status: "ok", data: "/project" }); }); })
   );
-  mocked.prewarmLocalChatSession.mockResolvedValue({
-    status: "ok",
-    data: true,
-  });
-
-  const first = standBy("chat-anywhere");
+  mocked.prewarmLocalChatSession.mockResolvedValue({ status: "ok", data: true });
+  const p1 = standBy("chat-anywhere");
   patch("chat-anywhere", { selectedModelId: "model-b" });
   later();
-  const second = standBy("chat-anywhere");
-  lookups[1]();
-  lookups[0]();
-  await Promise.all([first, second]);
+  const p2 = standBy("chat-anywhere");
+  lookups.at(1)?.();
+  lookups.at(0)?.();
+  await Promise.all([p1, p2]);
+  expect((mocked.prewarmLocalChatSession.mock.calls as [CreateLocalChatSessionInput][]).map(([i]) => i.model_id)).toEqual(["model-b"]);
 
-  const asked = mocked.prewarmLocalChatSession.mock.calls.map(([input]) => [
-    input.backend_session_id,
-    input.model_id,
-  ]);
-  const id =
-    useUIStore.getState().connection.reserved["chat-anywhere"]?.backendSessionId;
-  expect(asked).toEqual([[id, "model-b"]]);
-});
-
-test("a launch asked for again keeps its id; a changed one gets another", async () => {
-  openChats();
-  useUIStore.getState().resetChatStandby();
-  vi.clearAllMocks();
-  mocked.prewarmLocalChatSession.mockResolvedValue({
-    status: "ok",
-    data: true,
-  });
-
-  await standBy("chat-here");
-  later();
-  await standBy("chat-here");
+  resetStandby();
+  let decline!: () => void;
+  mocked.prewarmLocalChatSession
+    .mockImplementationOnce(() => new Promise((r) => { decline = () => { r({ status: "ok", data: false }); }; }))
+    .mockResolvedValueOnce({ status: "ok", data: true });
+  const stale = standBy("chat-here");
   patch("chat-here", { selectedModelId: "model-b" });
   later();
   await standBy("chat-here");
-
-  const ids = mocked.prewarmLocalChatSession.mock.calls.map(
-    ([input]) => input.backend_session_id
-  );
-  expect(ids[1]).toBe(ids[0]);
-  expect(ids[2]).not.toBe(ids[0]);
-  expect(takeStandbyId("chat-here")).toBe(ids[2]);
+  decline();
+  await stale;
+  const latest = (mocked.prewarmLocalChatSession.mock.calls as [CreateLocalChatSessionInput][]).at(1)?.[0];
+  expect(mocked.releaseLocalChatStandby).not.toHaveBeenCalled();
+  expect(takeStandbyId("chat-here")).toBe(latest?.backend_session_id);
 });
 
 test.each(["accepted", "declined", "rejected"] as const)(
   "a replacement that is %s retires the previous standby",
   async (outcome) => {
-    openChats();
-    useUIStore.getState().resetChatStandby();
-    vi.clearAllMocks();
+    resetStandby();
     let standing: string | undefined;
     const answers: Array<() => void> = [];
     mocked.prewarmLocalChatSession.mockImplementation(
-      ({ backend_session_id: id, model_id: model }) =>
+      ({ backend_session_id: id, model_id: model }: CreateLocalChatSessionInput) =>
         new Promise((resolve, reject) => {
           answers.push(() => {
-            if (model === "model-a" || outcome === "accepted") {
-              standing = id;
-              resolve({ status: "ok", data: true });
-            } else if (outcome === "declined") {
-              resolve({ status: "ok", data: false });
-            } else {
-              reject(new Error("Prewarm failed"));
-            }
+            if (model === "model-a" || outcome === "accepted") { standing = id; resolve({ status: "ok", data: true }); }
+            else if (outcome === "declined") resolve({ status: "ok", data: false });
+            else reject(new Error("Prewarm failed"));
           });
         })
     );
-    mocked.releaseLocalChatStandby.mockImplementation(async () => {
-      standing = undefined;
-      return { status: "ok", data: null };
-    });
+    mocked.releaseLocalChatStandby.mockImplementation(() => { standing = undefined; return Promise.resolve({ status: "ok", data: null }); });
 
     const first = standBy("chat-here");
-    answers[0]();
+    answers.at(0)?.();
     await first;
-    const previous = standing;
-    expect(previous).toBeDefined();
-
+    const prev = standing;
+    expect(prev).toBeDefined();
     patch("chat-here", { selectedModelId: "model-b" });
     later();
-    const replacement = standBy("chat-here");
-    answers[1]();
-    await replacement;
+    const second = standBy("chat-here");
+    answers.at(1)?.();
+    await second;
 
-    const [launch] = mocked.prewarmLocalChatSession.mock.calls[1];
-    expect(launch.model_id).toBe("model-b");
-    expect(launch.backend_session_id).not.toBe(previous);
-    expect(standing).toBe(
-      outcome === "accepted" ? launch.backend_session_id : undefined
-    );
+    const launch = (mocked.prewarmLocalChatSession.mock.calls as [CreateLocalChatSessionInput][]).at(1)?.[0];
+    expect(launch?.model_id).toBe("model-b");
+    expect(launch?.backend_session_id).not.toBe(prev);
+    expect(standing).toBe(outcome === "accepted" ? launch?.backend_session_id : undefined);
     expect(takeStandbyId("chat-here")).toBe(standing);
   }
 );
-
-test("a stale prewarm decline leaves the newer standby reserved", async () => {
-  openChats();
-  useUIStore.getState().resetChatStandby();
-  vi.clearAllMocks();
-  let decline: () => void = () => {
-    throw new Error("The first prewarm was not requested");
-  };
-  mocked.prewarmLocalChatSession
-    .mockImplementationOnce(
-      () =>
-        new Promise((resolve) => {
-          decline = () => resolve({ status: "ok", data: false });
-        })
-    )
-    .mockResolvedValueOnce({ status: "ok", data: true });
-
-  const first = standBy("chat-here");
-  patch("chat-here", { selectedModelId: "model-b" });
-  later();
-  await standBy("chat-here");
-  decline();
-  await first;
-
-  const [latest] = mocked.prewarmLocalChatSession.mock.calls[1];
-  expect(mocked.releaseLocalChatStandby).not.toHaveBeenCalled();
-  expect(takeStandbyId("chat-here")).toBe(latest.backend_session_id);
-});

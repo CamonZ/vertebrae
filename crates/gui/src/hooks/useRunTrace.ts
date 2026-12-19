@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import {
   commands,
   type SessionLog,
@@ -85,38 +85,39 @@ export function useRunTrace(
 
   const query = useQuery({
     queryKey,
-    queryFn: async ({ signal }) => {
-      const generation = getConnectionGeneration();
-      const traceAtFetchStart =
-        queryClient.getQueryData<TaskRunTrace>(queryKey);
-      const logsByExecutionIdAtFetchStart = Object.fromEntries(
-        Object.entries(sessionLogs.read(scope).logsByExecutionId).map(
-          ([executionId, bucket]) => [executionId, bucket.logs]
-        )
-      );
-      const fetchedTrace = await unwrapCommand(
-        commands.getTaskRunTrace(activeRunId!, scope)
-      );
-      signal.throwIfAborted();
-      if (generation === getConnectionGeneration()) {
-        seedSessionLogs(
-          fetchedTrace.session_logs ?? [],
-          logsByExecutionIdAtFetchStart,
-          scope
-        );
-      }
-      const traceWithoutSessionLogs = {
-        ...fetchedTrace,
-        session_logs: [],
-      };
-      const currentTrace = queryClient.getQueryData<TaskRunTrace>(queryKey);
-      return mergeFetchedTaskRunTrace(
-        traceWithoutSessionLogs,
-        currentTrace,
-        traceAtFetchStart
-      );
-    },
-    enabled: Boolean(activeRunId),
+    queryFn: activeRunId
+      ? async ({ signal }) => {
+          const generation = getConnectionGeneration();
+          const traceAtFetchStart =
+            queryClient.getQueryData<TaskRunTrace>(queryKey);
+          const logsByExecutionIdAtFetchStart = Object.fromEntries(
+            Object.entries(sessionLogs.read(scope).logsByExecutionId).map(
+              ([executionId, bucket]) => [executionId, bucket.logs]
+            )
+          );
+          const fetchedTrace = await unwrapCommand(
+            commands.getTaskRunTrace(activeRunId, scope)
+          );
+          signal.throwIfAborted();
+          if (generation === getConnectionGeneration()) {
+            seedSessionLogs(
+              fetchedTrace.session_logs ?? [],
+              logsByExecutionIdAtFetchStart,
+              scope
+            );
+          }
+          const traceWithoutSessionLogs = {
+            ...fetchedTrace,
+            session_logs: [],
+          };
+          const currentTrace = queryClient.getQueryData<TaskRunTrace>(queryKey);
+          return mergeFetchedTaskRunTrace(
+            traceWithoutSessionLogs,
+            currentTrace,
+            traceAtFetchStart
+          );
+        }
+      : skipToken,
   });
 
   const stepExecutions = query.data?.step_executions ?? [];

@@ -2,7 +2,6 @@ import type { LocalChatTextEvent } from "../bindings";
 
 const activeFlushers = new Set<() => void>();
 
-/** Flush accepted IPC text before local cancellation or session retirement. */
 export function flushPendingLocalChatText() {
   for (const flush of activeFlushers) flush();
 }
@@ -11,22 +10,10 @@ const PUBLICATION_INTERVAL_MS = 32;
 const MAX_PENDING_CHARS = 64 * 1024;
 const MAX_PENDING_EVENTS = 128;
 
-function identity(event: LocalChatTextEvent): string {
-  return JSON.stringify([
-    event.backend_session_id,
-    event.harness,
-    event.thread_id,
-    event.turn_id,
-    event.item_id,
-    event.parent_tool_use_id,
-    event.is_root,
-  ]);
-}
+const identity = (e: LocalChatTextEvent): string =>
+  JSON.stringify([e.backend_session_id, e.harness, e.thread_id, e.turn_id, e.item_id, e.parent_tool_use_id, e.is_root]);
 
-/** Subscription-owned, lossless queue. Semantic events call flush before routing. */
-export function createLocalChatTextBatch(
-  publish: (event: LocalChatTextEvent) => void
-) {
+export function createLocalChatTextBatch(publish: (event: LocalChatTextEvent) => void) {
   let disposed = false;
   let pending: LocalChatTextEvent[] = [];
   let chars = 0;
@@ -36,12 +23,10 @@ export function createLocalChatTextBatch(
   const flush = () => {
     clearTimeout(timer);
     timer = undefined;
-
     const batch = pending;
     pending = [];
     chars = 0;
     count = 0;
-
     for (const event of batch) publish(event);
   };
 
@@ -49,42 +34,31 @@ export function createLocalChatTextBatch(
 
   return {
     flush,
-
     dispose() {
       disposed = true;
       flush();
       activeFlushers.delete(flush);
     },
-
     push(event: LocalChatTextEvent) {
       if (disposed) return;
-
-      // Legacy unkeyed partials have different merge semantics. Keep that path synchronous.
       if (!event.is_partial || !event.item_id) {
         flush();
         publish(event);
         return;
       }
-
-      if (
-        chars + event.text.length > MAX_PENDING_CHARS ||
-        count === MAX_PENDING_EVENTS
-      )
-        flush();
-
-      // A single large event need not be copied into a delayed buffer.
+      if (chars + event.text.length > MAX_PENDING_CHARS || count === MAX_PENDING_EVENTS) flush();
       if (event.text.length >= MAX_PENDING_CHARS) {
         publish(event);
         return;
       }
-
-      const last = pending[pending.length - 1];
+      const last = pending.at(-1);
       if (last && identity(last) === identity(event)) {
         pending[pending.length - 1] = { ...last, text: last.text + event.text };
-      } else pending.push({ ...event });
-
+      } else {
+        pending.push({ ...event });
+      }
       chars += event.text.length;
-      count++;
+      count += 1;
       timer ??= setTimeout(flush, PUBLICATION_INTERVAL_MS);
     },
   };

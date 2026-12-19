@@ -46,7 +46,9 @@ export function useWebSocketStatus(): WebSocketStatus {
         if (!receivedEvent && result.status === "ok")
           publish(result.data as WebSocketStatus);
       })
-      .catch((error) => console.warn("Could not read WebSocket status", error));
+      .catch((error: unknown) => {
+        console.warn("Could not read WebSocket status", error);
+      });
     return () => {
       disposed = true;
       stop();

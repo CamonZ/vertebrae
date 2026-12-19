@@ -2,29 +2,20 @@ import type { StepExecution, TaskRun } from "../bindings";
 import { safeMs } from "./timeUtils";
 import { executionHumanInput } from "./stepConfig";
 
-const WAIT_CHILDREN_STEP_TYPE = "wait_children";
-
 export type WaitingGateKind = "human_input" | "wait_children";
 
 export interface HumanInputGateContext {
   run: TaskRun;
   execution: StepExecution | null;
   stepName: string | null;
-  /** Author-supplied role for the resolving agent; null uses the generic role. */
   role?: string | null;
-  /** Rendered gate question from the waiting execution's config. */
   question: string | null;
-  outputSchema: unknown | null;
-  /** Logical name of the artifact that resolves the gate. */
+  outputSchema: unknown;
   artifact: string | null;
-  /** 1-based visit of this gate step in the run. */
   attempt?: number;
 }
 
-export function pickLatestExecution(
-  run: TaskRun,
-  executions: readonly StepExecution[]
-): StepExecution | null {
+export function pickLatestExecution(run: TaskRun, executions: readonly StepExecution[]): StepExecution | null {
   if (run.latest_step_execution_id) {
     const match = executions.find((e) => e.id === run.latest_step_execution_id);
     if (match) return match;
@@ -42,38 +33,39 @@ export function pickLatestExecution(
   return latest;
 }
 
-export function classifyWaitingRun(
-  execution: StepExecution | null
-): WaitingGateKind {
-  if (execution?.step_type === WAIT_CHILDREN_STEP_TYPE) {
-    return "wait_children";
-  }
-  return "human_input";
-}
+export const classifyWaitingRun = (execution: StepExecution | null): WaitingGateKind =>
+  execution?.step_type === "wait_children" ? "wait_children" : "human_input";
+
+const gateAttemptCount = (run: TaskRun, execution: StepExecution | null, executions: readonly StepExecution[]) =>
+  executions.filter(
+    (c) =>
+      (c.task_run_id ?? run.id) === run.id &&
+      c.step_name === execution?.step_name &&
+      c.step_type === "human_input"
+  ).length || 1;
+
+const configFields = (execution: StepExecution | null) => {
+  const config = executionHumanInput(execution);
+  return {
+    role: config?.role ?? null,
+    question: config?.question ?? null,
+    outputSchema: config?.output_schema ?? null,
+    artifact: config?.artifact ?? null,
+  };
+};
 
 export function resolveHumanInputGate(
   run: TaskRun | null | undefined,
   executions: readonly StepExecution[]
 ): HumanInputGateContext | null {
-  if (!run || run.status !== "waiting") return null;
+  if (run?.status !== "waiting") return null;
   const execution = pickLatestExecution(run, executions);
   if (classifyWaitingRun(execution) !== "human_input") return null;
-  const config = executionHumanInput(execution);
-  const attempt =
-    executions.filter(
-      (candidate) =>
-        (candidate.task_run_id ?? run.id) === run.id &&
-        candidate.step_name === execution?.step_name &&
-        candidate.step_type === "human_input"
-    ).length || 1;
   return {
     run,
     execution,
     stepName: execution?.step_name ?? null,
-    role: config?.role ?? null,
-    question: config?.question ?? null,
-    outputSchema: config?.output_schema ?? null,
-    artifact: config?.artifact ?? null,
-    attempt,
+    ...configFields(execution),
+    attempt: gateAttemptCount(run, execution, executions),
   };
 }

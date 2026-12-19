@@ -11,11 +11,26 @@ export interface TaskLocation {
   stepType: StepType | null;
 }
 
-/**
- * Resolve the canonical task location from persisted IDs and server-state
- * entities. Embedded Task location labels are deliberately not accepted here:
- * they are compatibility fields and can be stale after a rename.
- */
+const UNASSIGNED_LOCATION: TaskLocation = {
+  status: "unassigned",
+  workflowId: null,
+  workflowName: null,
+  stepId: null,
+  stepName: null,
+  stepType: null,
+};
+
+const stepFields = (stepId: string | null, step: Step | null | undefined) =>
+  stepId && step
+    ? { assigned: true, stepName: step.name, stepType: step.step_type }
+    : { assigned: false, stepName: null, stepType: null };
+
+const locationStatus = (
+  assignedStep: boolean,
+  workflowId: string | null,
+  workflow: Workflow | null | undefined
+): TaskLocationStatus => (assignedStep && workflowId && workflow ? "assigned" : "unavailable");
+
 export function resolveTaskLocation(
   task: Pick<Task, "workflow_id" | "current_step_id">,
   step: Step | null | undefined,
@@ -23,56 +38,20 @@ export function resolveTaskLocation(
 ): TaskLocation {
   const stepId = task.current_step_id ?? null;
   const workflowId = task.workflow_id ?? step?.workflow_id ?? null;
-
-  if (!stepId && !workflowId) {
-    return {
-      status: "unassigned",
-      workflowId: null,
-      workflowName: null,
-      stepId: null,
-      stepName: null,
-      stepType: null,
-    };
-  }
-
-  if (!stepId || !step) {
-    return {
-      status: "unavailable",
-      workflowId,
-      workflowName: workflow?.name ?? null,
-      stepId,
-      stepName: null,
-      stepType: null,
-    };
-  }
-
-  if (!workflowId || !workflow) {
-    return {
-      status: "unavailable",
-      workflowId,
-      workflowName: workflow?.name ?? null,
-      stepId,
-      stepName: step.name,
-      stepType: step.step_type ?? null,
-    };
-  }
-
+  if (!stepId && !workflowId) return UNASSIGNED_LOCATION;
+  const { assigned, stepName, stepType } = stepFields(stepId, step);
   return {
-    status: "assigned",
+    status: locationStatus(assigned, workflowId, workflow),
     workflowId,
-    workflowName: workflow.name,
+    workflowName: workflow?.name ?? null,
     stepId,
-    stepName: step.name,
-    stepType: step.step_type ?? null,
+    stepName,
+    stepType,
   };
 }
 
-export function taskLocationWorkflowLabel(location: TaskLocation): string {
-  if (location.status === "unassigned") return "Unassigned";
-  return location.workflowName ?? "Unavailable";
-}
+export const taskLocationWorkflowLabel = (location: TaskLocation): string =>
+  location.status === "unassigned" ? "Unassigned" : (location.workflowName ?? "Unavailable");
 
-export function taskLocationStepLabel(location: TaskLocation): string {
-  if (location.status === "unassigned") return "Unassigned";
-  return location.stepName ?? "Unavailable";
-}
+export const taskLocationStepLabel = (location: TaskLocation): string =>
+  location.status === "unassigned" ? "Unassigned" : (location.stepName ?? "Unavailable");

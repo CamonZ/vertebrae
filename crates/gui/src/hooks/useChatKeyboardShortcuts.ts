@@ -12,89 +12,50 @@ import { SIDE_SECTIONS, type SideSection } from "../stores/panels";
 export type ShortcutDispatchState = {
   shortcutsOpen: boolean;
   hasActiveSession: boolean;
-  /** ⌘\: expand or collapse the chat workspace. */
   toggleExpanded: () => void;
-  /** ⌘⌥1–9: chat N in strip order (index 8 = last). */
   focusPaneByIndex: (index: number) => boolean;
-  /** ⌃Tab / ⌃⇧Tab, ⌘⇧] / ⌘⇧[: next / previous chat in strip order. */
   focusPaneByOffset: (offset: number) => boolean;
-  /** ⌘⌥J / ⌘⌥⇧J: next / previous chat needing you. */
   focusNeedingYou: (offset: 1 | -1) => boolean;
-  /** ⌘⌥⇧← / →: move the active chat in the strip. */
   moveActivePane: (offset: number) => boolean;
-  /** ⌘⌥←/→: composer ↔ the chat's side column, never switching tabs. */
   focusAreaByOffset: (offset: -1 | 1) => boolean;
-  /** ⌘⌥\: fresh chat after the active one. */
   openFreshChat: () => Promise<boolean>;
-  /** ⌘⌥⇧\: close the active chat (its session stays in history). */
   closeActivePane: () => boolean;
   historyNavigationEnabled: boolean;
   focusHistorySearch: () => boolean;
-  /** Open the focused pane's in-transcript find bar. */
   openPaneFind: () => boolean;
-  /** ⌘⌥⇧[ / ]: move the history cursor; Enter opens the chat under it. */
   selectHistorySessionByOffset: (offset: number) => boolean;
   startFreshActiveSession: () => Promise<boolean>;
   toggleHistorySelector: () => boolean;
   toggleHistoryVisibility: () => void;
-  /** ⌘⇧B: open (on its last section) or close the chat's side column. */
   toggleSideColumn: () => boolean;
-  /** ⌃⌘1–3: show a side section, or close the column showing it. */
   toggleSideSection: (section: SideSection) => boolean;
 };
 
-type WorkspaceHandler = (
-  dispatch: ShortcutDispatchState,
-  event: KeyboardEvent
-) => boolean | void | Promise<boolean>;
+type WorkspaceHandler = (dispatch: ShortcutDispatchState, event: KeyboardEvent) => boolean | Promise<boolean>;
 
-/**
- * Workspace and side column bindings in dispatch order. A handler returning
- * false leaves the event alone; void and promises always claim it.
- */
-const WORKSPACE_BINDINGS: readonly [
-  ChatShortcutDefinition,
-  WorkspaceHandler,
-][] = [
-  [WORKSPACE_SHORTCUTS.toggleExpanded, (d) => d.toggleExpanded()],
+const WORKSPACE_BINDINGS: readonly [ChatShortcutDefinition, WorkspaceHandler][] = [
+  [WORKSPACE_SHORTCUTS.toggleExpanded, (d) => { d.toggleExpanded(); return true; }],
   [WORKSPACE_SHORTCUTS.nextChat, (d) => d.focusPaneByOffset(1)],
   [WORKSPACE_SHORTCUTS.previousChat, (d) => d.focusPaneByOffset(-1)],
   [WORKSPACE_SHORTCUTS.nextChatTab, (d) => d.focusPaneByOffset(1)],
   [WORKSPACE_SHORTCUTS.previousChatTab, (d) => d.focusPaneByOffset(-1)],
-  [
-    WORKSPACE_SHORTCUTS.chatByNumber,
-    (d, event) => d.focusPaneByIndex(paneNumberShortcutIndex(event) ?? -1),
-  ],
+  [WORKSPACE_SHORTCUTS.chatByNumber, (d, e) => d.focusPaneByIndex(paneNumberShortcutIndex(e) ?? -1)],
   [WORKSPACE_SHORTCUTS.nextNeedingYou, (d) => d.focusNeedingYou(1)],
   [WORKSPACE_SHORTCUTS.previousNeedingYou, (d) => d.focusNeedingYou(-1)],
   [WORKSPACE_SHORTCUTS.moveChatLeft, (d) => d.moveActivePane(-1)],
   [WORKSPACE_SHORTCUTS.moveChatRight, (d) => d.moveActivePane(1)],
   [WORKSPACE_SHORTCUTS.freshChat, (d) => d.openFreshChat()],
   [WORKSPACE_SHORTCUTS.closeChat, (d) => d.closeActivePane()],
-  [
-    SIDE_COLUMN_SHORTCUTS.toggle,
-    (d, event) => (event.repeat ? true : d.toggleSideColumn()),
-  ],
+  [SIDE_COLUMN_SHORTCUTS.toggle, (d, e) => (e.repeat ? true : d.toggleSideColumn())],
   ...SIDE_SECTIONS.map(
     (section): [ChatShortcutDefinition, WorkspaceHandler] => [
       SIDE_COLUMN_SHORTCUTS[section],
-      (d, event) => (event.repeat ? true : d.toggleSideSection(section)),
+      (d, e) => (e.repeat ? true : d.toggleSideSection(section)),
     ]
   ),
 ];
 
-interface UseChatKeyboardShortcutsOptions {
-  /** Whether the chat panel is currently open. Shortcuts are inert when closed. */
-  open: boolean;
-  /** Latest dispatch state. Stored in a ref so the listener never rebinds. */
-  dispatch: ShortcutDispatchState;
-  /** Toggle the shortcuts overlay open/closed. */
-  setShortcutsOpen: React.Dispatch<React.SetStateAction<boolean>>;
-}
-
-export function isShortcutHintsKey(event: KeyboardEvent): boolean {
-  return matchesChatShortcut(event, CHAT_HELP_SHORTCUT);
-}
+export const isShortcutHintsKey = (event: KeyboardEvent): boolean => matchesChatShortcut(event, CHAT_HELP_SHORTCUT);
 
 export function historyShortcutOffset(event: KeyboardEvent): number | null {
   if (event.code === "BracketLeft" || event.key === "[") return -1;
@@ -102,32 +63,60 @@ export function historyShortcutOffset(event: KeyboardEvent): number | null {
   return null;
 }
 
-export function isLetterShortcutKey(
-  event: KeyboardEvent,
-  code: string,
-  key: string
-) {
+export function isLetterShortcutKey(event: KeyboardEvent, code: string, key: string) {
   return event.code === code || event.key.toLowerCase() === key;
 }
 
 export function paneNumberShortcutIndex(event: KeyboardEvent): number | null {
-  const codeMatch = /^Digit([1-9])$/.exec(event.code);
-  if (codeMatch) return Number(codeMatch[1]) - 1;
-  const keyMatch = /^[1-9]$/.exec(event.key);
-  return keyMatch ? Number(keyMatch[0]) - 1 : null;
+  const match = /^Digit([1-9])$/.exec(event.code) ?? /^([1-9])$/.exec(event.key);
+  return match ? Number(match[1]) - 1 : null;
 }
 
-/**
- * Global keyboard-shortcut dispatch for the chat panel: the workspace
- * bindings in WORKSPACE_SHORTCUTS and SIDE_COLUMN_SHORTCUTS (exact
- * modifiers, matched on key codes), then history, find and focus moves. The listener is capture-phase
- * and inert when `open` is false.
- */
+function tryHistoryOffsetShortcut(event: KeyboardEvent, current: ShortcutDispatchState): boolean {
+  if (!event.shiftKey || event.ctrlKey || event.isComposing || !current.historyNavigationEnabled) return false;
+  const offset = historyShortcutOffset(event);
+  if (offset === null) return false;
+  event.preventDefault();
+  current.selectHistorySessionByOffset(offset);
+  return true;
+}
+
+function dispatchAltMetaShortcut(event: KeyboardEvent, current: ShortcutDispatchState) {
+  if (tryHistoryOffsetShortcut(event, current)) return;
+  const key = event.key.toLowerCase();
+  if (key === "arrowright" || key === "arrowleft") {
+    if (current.focusAreaByOffset(key === "arrowright" ? 1 : -1)) event.preventDefault();
+    return;
+  }
+  if (!event.shiftKey) return;
+  if (isLetterShortcutKey(event, "KeyN", "n") && current.hasActiveSession) {
+    event.preventDefault();
+    void current.startFreshActiveSession();
+  } else if (isLetterShortcutKey(event, "KeyH", "h")) {
+    event.preventDefault();
+    current.toggleHistorySelector();
+  }
+}
+
+function dispatchPlainMetaShortcut(event: KeyboardEvent, current: ShortcutDispatchState) {
+  if (isLetterShortcutKey(event, "KeyB", "b") && !event.shiftKey && !event.isComposing) {
+    event.preventDefault();
+    if (!event.repeat) current.toggleHistoryVisibility();
+    return;
+  }
+  if (isLetterShortcutKey(event, "KeyF", "f")) {
+    const handled = event.shiftKey ? current.focusHistorySearch() : current.openPaneFind();
+    if (handled) event.preventDefault();
+  }
+}
+
 export function useChatKeyboardShortcuts({
-  open,
-  dispatch,
-  setShortcutsOpen,
-}: UseChatKeyboardShortcutsOptions) {
+  open, dispatch, setShortcutsOpen,
+}: {
+  open: boolean;
+  dispatch: ShortcutDispatchState;
+  setShortcutsOpen: React.Dispatch<React.SetStateAction<boolean>>;
+}) {
   const dispatchRef = useRef(dispatch);
   dispatchRef.current = dispatch;
 
@@ -135,103 +124,31 @@ export function useChatKeyboardShortcuts({
     if (!open) return;
     const onKeyDown = (event: KeyboardEvent) => {
       const current = dispatchRef.current;
-      if (!current) return;
-
-      const key = event.key.toLowerCase();
-
       if (isShortcutHintsKey(event)) {
         event.preventDefault();
-        setShortcutsOpen((value) => !value);
+        setShortcutsOpen((v) => !v);
         return;
       }
-
-      if (key === "escape" && current.shortcutsOpen) {
-        event.preventDefault();
-        event.stopImmediatePropagation();
-        setShortcutsOpen(false);
+      if (current.shortcutsOpen) {
+        if (event.key.toLowerCase() === "escape") {
+          event.preventDefault();
+          event.stopImmediatePropagation();
+          setShortcutsOpen(false);
+        }
         return;
       }
-
-      if (current.shortcutsOpen) return;
-
       if (!event.isComposing) {
-        const binding = WORKSPACE_BINDINGS.find(([shortcut]) =>
-          matchesExactChatShortcut(event, shortcut)
-        );
+        const binding = WORKSPACE_BINDINGS.find(([s]) => matchesExactChatShortcut(event, s));
         if (binding) {
-          const handled = binding[1](current, event);
-          if (handled !== false) event.preventDefault();
+          if (binding[1](current, event) !== false) event.preventDefault();
           return;
         }
       }
-
       if (!event.metaKey) return;
-
-      if (
-        isLetterShortcutKey(event, "KeyB", "b") &&
-        !event.altKey &&
-        !event.ctrlKey &&
-        !event.shiftKey &&
-        !event.isComposing
-      ) {
-        event.preventDefault();
-
-        if (!event.repeat) current.toggleHistoryVisibility();
-
-        return;
-      }
-
-      if (
-        isLetterShortcutKey(event, "KeyF", "f") &&
-        !event.altKey &&
-        !event.ctrlKey
-      ) {
-        // ⌘F finds within the focused pane; ⌘⇧F searches chat sessions.
-        const handled = event.shiftKey
-          ? current.focusHistorySearch()
-          : current.openPaneFind();
-        if (handled) event.preventDefault();
-        return;
-      }
-
-      if (
-        event.altKey &&
-        event.shiftKey &&
-        !event.ctrlKey &&
-        !event.isComposing
-      ) {
-        const historyOffset = historyShortcutOffset(event);
-
-        if (historyOffset !== null && current.historyNavigationEnabled) {
-          event.preventDefault();
-          current.selectHistorySessionByOffset(historyOffset);
-
-          return;
-        }
-      }
-
-      if (!event.altKey) return;
-
-      if (key === "arrowright" || key === "arrowleft") {
-        if (current.focusAreaByOffset(key === "arrowright" ? 1 : -1)) {
-          event.preventDefault();
-        }
-        return;
-      }
-      if (isLetterShortcutKey(event, "KeyN", "n")) {
-        if (!event.shiftKey || !current.hasActiveSession) return;
-        event.preventDefault();
-        void current.startFreshActiveSession();
-        return;
-      }
-      if (isLetterShortcutKey(event, "KeyH", "h")) {
-        if (!event.shiftKey) return;
-        event.preventDefault();
-        current.toggleHistorySelector();
-        return;
-      }
+      if (event.altKey) dispatchAltMetaShortcut(event, current);
+      else if (!event.ctrlKey) dispatchPlainMetaShortcut(event, current);
     };
     window.addEventListener("keydown", onKeyDown, { capture: true });
-    return () => window.removeEventListener("keydown", onKeyDown, true);
+    return () => { window.removeEventListener("keydown", onKeyDown, true); };
   }, [open, setShortcutsOpen]);
 }
