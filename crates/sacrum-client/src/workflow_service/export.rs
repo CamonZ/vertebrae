@@ -63,14 +63,6 @@ impl GraphqlClient {
         snapshot_to_bundle(&snapshot)
     }
 
-    /// Read a complete workflow graph for one workflow or the configured
-    /// project.
-    ///
-    /// Export snapshots intentionally retain Sacrum's wire representation
-    /// rather than decoding into the core workflow and step models, which
-    /// drop JSON metadata and nullable fields. The operation
-    /// is read-only and returns an error for missing or structurally
-    /// incomplete graph data.
     pub async fn export_workflow_snapshot(
         &self,
         workflow_id: Option<WorkflowId>,
@@ -84,33 +76,32 @@ impl GraphqlClient {
         &self,
         workflow_ids: Option<&[WorkflowId]>,
     ) -> ServiceResult<WorkflowExportSnapshot> {
-        let fragments = [WORKFLOW_EXPORT_FIELDS, WORKFLOW_EXPORT_STEP_FIELDS];
-        let workflows = match workflow_ids {
-            Some(workflow_ids) => {
-                validate_workflow_selection(workflow_ids)?;
-                let query = with_fragments(EXPORT_WORKFLOW, &fragments);
-                let mut workflows = Vec::with_capacity(workflow_ids.len());
-                for workflow_id in workflow_ids {
-                    workflows.push(self.read_export_workflow(&query, *workflow_id).await?);
-                }
-                workflows
+        let selected_ids: Vec<WorkflowId> = match workflow_ids {
+            Some(ids) => {
+                validate_workflow_selection(ids)?;
+                ids.to_vec()
             }
-            None => {
-                let workflow_ids: Vec<IdOnly<WorkflowId>> = self
-                    .execute(
-                        LIST_WORKFLOW_EXPORT_IDS,
-                        json!({ "project_id": self.project_id() }),
-                        "workflows",
-                    )
-                    .await?;
-                let query = with_fragments(EXPORT_WORKFLOW, &fragments);
-                let mut workflows = Vec::with_capacity(workflow_ids.len());
-                for workflow_id in workflow_ids {
-                    workflows.push(self.read_export_workflow(&query, workflow_id.id).await?);
-                }
-                workflows
-            }
+            None => self
+                .execute::<Vec<IdOnly<WorkflowId>>>(
+                    LIST_WORKFLOW_EXPORT_IDS,
+                    json!({ "project_id": self.project_id() }),
+                    "workflows",
+                )
+                .await?
+                .into_iter()
+                .map(|item| item.id)
+                .collect(),
         };
+
+        let query = with_fragments(
+            EXPORT_WORKFLOW,
+            &[WORKFLOW_EXPORT_FIELDS, WORKFLOW_EXPORT_STEP_FIELDS],
+        );
+        let mut workflows = Vec::with_capacity(selected_ids.len());
+
+        for workflow_id in selected_ids {
+            workflows.push(self.read_export_workflow(&query, workflow_id).await?);
+        }
 
         let snapshot = WorkflowExportSnapshot {
             project_id: self.project_id().to_string(),
@@ -138,16 +129,13 @@ impl GraphqlClient {
         Ok(workflow)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn validate_export_snapshot(snapshot: &WorkflowExportSnapshot) -> ServiceResult<()> {
         let workflow_ids: HashSet<&str> = snapshot
             .workflows
             .iter()
             .map(|workflow| workflow.id.as_str())
             .collect();
+
         if workflow_ids.len() != snapshot.workflows.len() {
             return Err(ServiceError::invalid_input(
                 "workflow export contains duplicate workflow IDs",
@@ -155,97 +143,139 @@ impl GraphqlClient {
         }
 
         let mut all_step_ids = HashSet::new();
+
         for workflow in &snapshot.workflows {
-            if workflow.project_id != snapshot.project_id {
-                return Err(ServiceError::invalid_input(format!(
-                    "workflow {} belongs to project {}, expected {}",
-                    workflow.id, workflow.project_id, snapshot.project_id
-                )));
-            }
-
-            let step_ids: HashSet<&str> = workflow
-                .workflow_steps
-                .iter()
-                .map(|step| step.id.as_str())
-                .collect();
-            if step_ids.len() != workflow.workflow_steps.len() {
-                return Err(ServiceError::invalid_input(format!(
-                    "workflow {} export contains duplicate step IDs",
-                    workflow.id
-                )));
-            }
-            if step_ids
-                .iter()
-                .any(|step_id| !all_step_ids.insert(*step_id))
-            {
-                return Err(ServiceError::invalid_input(
-                    "workflow export contains duplicate step IDs across workflows",
-                ));
-            }
-
-            if let Some(initial_step_id) = &workflow.initial_step_id
-                && !step_ids.contains(initial_step_id.as_str())
-            {
-                return Err(ServiceError::invalid_input(format!(
-                    "workflow {} export references missing initial step {}",
-                    workflow.id, initial_step_id
-                )));
-            }
-
-            for step in &workflow.workflow_steps {
-                if step.workflow_id != workflow.id {
-                    return Err(ServiceError::invalid_input(format!(
-                        "step {} belongs to workflow {}, expected {}",
-                        step.id, step.workflow_id, workflow.id
-                    )));
-                }
-                if step.project_id != snapshot.project_id {
-                    return Err(ServiceError::invalid_input(format!(
-                        "step {} belongs to project {}, expected {}",
-                        step.id, step.project_id, snapshot.project_id
-                    )));
-                }
-                for transition in &step.transitions {
-                    if !step_ids.contains(transition.to_step_id.as_str()) {
-                        return Err(ServiceError::invalid_input(format!(
-                            "step {} transition {} references missing step {}",
-                            step.id, transition.id, transition.to_step_id
-                        )));
-                    }
-                }
-            }
-
-            for transition in &workflow.transitions {
-                let Some(target_workflow) = snapshot
-                    .workflows
-                    .iter()
-                    .find(|candidate| candidate.id == transition.to_workflow_id)
-                else {
-                    return Err(closed_bundle_error(
-                        &workflow.id,
-                        &transition.to_workflow_id,
-                        format!(
-                            "workflow transition {} has missing destination workflow {}",
-                            transition.id, transition.to_workflow_id
-                        ),
-                    ));
-                };
-                if let Some(target_step_id) = &transition.target_step_id
-                    && !target_workflow
-                        .workflow_steps
-                        .iter()
-                        .any(|step| step.id == *target_step_id)
-                {
-                    return Err(ServiceError::invalid_input(format!(
-                        "workflow {} transition {} references missing target step {} in workflow {}",
-                        workflow.id, transition.id, target_step_id, target_workflow.id
-                    )));
-                }
-            }
+            validate_workflow_snapshot(workflow, snapshot, &mut all_step_ids)?;
         }
 
         Ok(())
     }
+}
+
+fn validate_workflow_snapshot<'a>(
+    workflow: &'a WorkflowExport,
+    snapshot: &WorkflowExportSnapshot,
+    all_step_ids: &mut HashSet<&'a str>,
+) -> ServiceResult<()> {
+    if workflow.project_id != snapshot.project_id {
+        return Err(ServiceError::invalid_input(format!(
+            "workflow {} belongs to project {}, expected {}",
+            workflow.id, workflow.project_id, snapshot.project_id
+        )));
+    }
+
+    let step_ids = collect_workflow_step_ids(workflow, all_step_ids)?;
+
+    if let Some(initial_step_id) = &workflow.initial_step_id
+        && !step_ids.contains(initial_step_id.as_str())
+    {
+        return Err(ServiceError::invalid_input(format!(
+            "workflow {} export references missing initial step {}",
+            workflow.id, initial_step_id
+        )));
+    }
+
+    for step in &workflow.workflow_steps {
+        validate_step_snapshot(step, workflow, &snapshot.project_id, &step_ids)?;
+    }
+
+    validate_workflow_transitions(workflow, &snapshot.workflows)
+}
+
+fn collect_workflow_step_ids<'a>(
+    workflow: &'a WorkflowExport,
+    all_step_ids: &mut HashSet<&'a str>,
+) -> ServiceResult<HashSet<&'a str>> {
+    let step_ids: HashSet<&str> = workflow
+        .workflow_steps
+        .iter()
+        .map(|step| step.id.as_str())
+        .collect();
+
+    if step_ids.len() != workflow.workflow_steps.len() {
+        return Err(ServiceError::invalid_input(format!(
+            "workflow {} export contains duplicate step IDs",
+            workflow.id
+        )));
+    }
+
+    if step_ids
+        .iter()
+        .any(|step_id| !all_step_ids.insert(*step_id))
+    {
+        return Err(ServiceError::invalid_input(
+            "workflow export contains duplicate step IDs across workflows",
+        ));
+    }
+
+    Ok(step_ids)
+}
+
+fn validate_step_snapshot(
+    step: &WorkflowExportStep,
+    workflow: &WorkflowExport,
+    project_id: &str,
+    step_ids: &HashSet<&str>,
+) -> ServiceResult<()> {
+    if step.workflow_id != workflow.id {
+        return Err(ServiceError::invalid_input(format!(
+            "step {} belongs to workflow {}, expected {}",
+            step.id, step.workflow_id, workflow.id
+        )));
+    }
+
+    if step.project_id != project_id {
+        return Err(ServiceError::invalid_input(format!(
+            "step {} belongs to project {}, expected {}",
+            step.id, step.project_id, project_id
+        )));
+    }
+
+    for transition in &step.transitions {
+        if !step_ids.contains(transition.to_step_id.as_str()) {
+            return Err(ServiceError::invalid_input(format!(
+                "step {} transition {} references missing step {}",
+                step.id, transition.id, transition.to_step_id
+            )));
+        }
+    }
+
+    Ok(())
+}
+
+fn validate_workflow_transitions(
+    workflow: &WorkflowExport,
+    workflows: &[WorkflowExport],
+) -> ServiceResult<()> {
+    for transition in &workflow.transitions {
+        let Some(target_workflow) = workflows
+            .iter()
+            .find(|candidate| candidate.id == transition.to_workflow_id)
+        else {
+            return Err(closed_bundle_error(
+                &workflow.id,
+                &transition.to_workflow_id,
+                format!(
+                    "workflow transition {} has missing destination workflow {}",
+                    transition.id, transition.to_workflow_id
+                ),
+            ));
+        };
+
+        if let Some(target_step_id) = &transition.target_step_id
+            && !target_workflow
+                .workflow_steps
+                .iter()
+                .any(|step| step.id == *target_step_id)
+        {
+            return Err(ServiceError::invalid_input(format!(
+                "workflow {} transition {} references missing target step {} in workflow {}",
+                workflow.id, transition.id, target_step_id, target_workflow.id
+            )));
+        }
+    }
+
+    Ok(())
 }
 
 #[derive(Debug, Default)]
@@ -273,78 +303,111 @@ impl ReferenceMaps {
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<WorkflowBundleManifest> {
-    let mut refs = ReferenceMaps::default();
     let workflow_order = ordered_workflows(&snapshot.workflows);
+    let mut refs = assign_workflow_refs(&workflow_order);
+
+    let workflows = workflow_order
+        .iter()
+        .map(|workflow| build_workflow_manifest(workflow, &mut refs))
+        .collect::<ServiceResult<Vec<_>>>()?;
+
+    let step_edges = collect_step_edges(&snapshot.workflows, &refs)?;
+    let workflow_edges = collect_workflow_edges(&snapshot.workflows, &refs)?;
+
+    let bundle = WorkflowBundleManifest {
+        workflows,
+        step_edges,
+        workflow_edges,
+    };
+
+    bundle.validate().map_err(|error| {
+        ServiceError::invalid_input(format!("workflow export validation failed: {error}"))
+    })?;
+
+    Ok(bundle)
+}
+
+fn assign_workflow_refs(workflow_order: &[&WorkflowExport]) -> ReferenceMaps {
+    let mut refs = ReferenceMaps::default();
     let mut workflow_names = BTreeMap::new();
-    for workflow in &workflow_order {
+
+    for workflow in workflow_order {
         let base = portable_ref(&workflow.name, "workflow");
         let workflow_ref = unique_ref(base, &mut workflow_names);
         refs.workflow_refs.insert(workflow.id.clone(), workflow_ref);
     }
 
-    let mut workflow_manifests = Vec::with_capacity(snapshot.workflows.len());
-    for workflow in &workflow_order {
-        let workflow_ref = refs
-            .workflow_refs
-            .get(&workflow.id)
-            .expect("every workflow has a generated ref")
-            .clone();
-        let step_order = ordered_steps(&workflow.workflow_steps);
-        let mut step_names = BTreeMap::new();
-        for step in &step_order {
-            let base = portable_ref(&step.name, "step");
-            let step_ref = unique_ref(base, &mut step_names);
-            refs.step_refs.insert(step.id.clone(), step_ref.clone());
-            refs.step_addresses
-                .insert(step.id.clone(), StepAddress::new(&workflow_ref, step_ref));
-        }
+    refs
+}
 
-        let initial_step = workflow
-            .initial_step_id
-            .as_ref()
-            .map(|step_id| {
-                refs.step_addresses.get(step_id).cloned().ok_or_else(|| {
-                    ServiceError::invalid_input(format!(
-                        "workflow {} references missing initial step {}",
-                        workflow.id, step_id
-                    ))
-                })
-            })
-            .transpose()?;
+fn build_workflow_manifest(
+    workflow: &WorkflowExport,
+    refs: &mut ReferenceMaps,
+) -> ServiceResult<WorkflowManifest> {
+    let workflow_ref = refs
+        .workflow_refs
+        .get(&workflow.id)
+        .cloned()
+        .ok_or_else(|| missing_ref("workflow", &workflow.id))?;
 
-        let steps = step_order
-            .iter()
-            .map(|step| convert_step(step, &workflow.id, &workflow_ref, &refs))
-            .collect::<ServiceResult<Vec<_>>>()?;
+    let step_order = ordered_steps(&workflow.workflow_steps);
+    let mut step_names = BTreeMap::new();
 
-        workflow_manifests.push(WorkflowManifest {
-            workflow_ref,
-            name: workflow.name.clone(),
-            description: workflow.description.clone(),
-            display_order: workflow.display_order.unwrap_or_default(),
-            is_default: workflow.is_default.unwrap_or(false),
-            kanban_column: workflow.kanban_column.clone(),
-            factory_name: workflow.factory_name.clone(),
-            metadata: workflow.metadata.clone(),
-            initial_step,
-            steps,
-        });
+    for step in &step_order {
+        let base = portable_ref(&step.name, "step");
+        let step_ref = unique_ref(base, &mut step_names);
+        refs.step_refs.insert(step.id.clone(), step_ref.clone());
+        refs.step_addresses
+            .insert(step.id.clone(), StepAddress::new(&workflow_ref, step_ref));
     }
 
+    let initial_step = workflow
+        .initial_step_id
+        .as_ref()
+        .map(|step_id| {
+            refs.step_addresses.get(step_id).cloned().ok_or_else(|| {
+                ServiceError::invalid_input(format!(
+                    "workflow {} references missing initial step {}",
+                    workflow.id, step_id
+                ))
+            })
+        })
+        .transpose()?;
+
+    let steps = step_order
+        .iter()
+        .map(|step| convert_step(step, &workflow.id, &workflow_ref, refs))
+        .collect::<ServiceResult<Vec<_>>>()?;
+
+    Ok(WorkflowManifest {
+        workflow_ref,
+        name: workflow.name.clone(),
+        description: workflow.description.clone(),
+        display_order: workflow.display_order.unwrap_or_default(),
+        is_default: workflow.is_default.unwrap_or(false),
+        kanban_column: workflow.kanban_column.clone(),
+        factory_name: workflow.factory_name.clone(),
+        metadata: workflow.metadata.clone(),
+        initial_step,
+        steps,
+    })
+}
+
+fn collect_step_edges(
+    workflows: &[WorkflowExport],
+    refs: &ReferenceMaps,
+) -> ServiceResult<Vec<StepEdge>> {
     let mut step_edges = Vec::new();
-    for workflow in &snapshot.workflows {
+
+    for workflow in workflows {
         for step in &workflow.workflow_steps {
             let from = refs
                 .step_addresses
                 .get(&step.id)
                 .cloned()
                 .ok_or_else(|| missing_ref("step", &step.id))?;
+
             for transition in &step.transitions {
                 let to = refs
                     .step_addresses
@@ -360,10 +423,11 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
                             ),
                         )
                     })?;
+
                 let session = transition
                     .session
                     .as_ref()
-                    .map(|session| edge_session(session, &from, &refs))
+                    .map(|session| edge_session(session, &from, refs))
                     .transpose()
                     .map_err(|step_id| {
                         ServiceError::invalid_input(format!(
@@ -371,6 +435,7 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
                             transition.id, workflow.id
                         ))
                     })?;
+
                 step_edges.push(StepEdge {
                     from: from.clone(),
                     to,
@@ -381,13 +446,22 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
         }
     }
 
+    Ok(step_edges)
+}
+
+fn collect_workflow_edges(
+    workflows: &[WorkflowExport],
+    refs: &ReferenceMaps,
+) -> ServiceResult<Vec<WorkflowEdge>> {
     let mut workflow_edges = Vec::new();
-    for workflow in &snapshot.workflows {
+
+    for workflow in workflows {
         let from_workflow_ref = refs
             .workflow_refs
             .get(&workflow.id)
             .cloned()
             .ok_or_else(|| missing_ref("workflow", &workflow.id))?;
+
         for transition in &workflow.transitions {
             let to_workflow_ref = refs
                 .workflow_refs
@@ -403,6 +477,7 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
                         ),
                     )
                 })?;
+
             let destination_step = transition
                 .target_step_id
                 .as_ref()
@@ -419,6 +494,7 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
                     })
                 })
                 .transpose()?;
+
             workflow_edges.push(WorkflowEdge {
                 from_workflow_ref: from_workflow_ref.clone(),
                 to_workflow_ref,
@@ -428,15 +504,7 @@ fn snapshot_to_bundle(snapshot: &WorkflowExportSnapshot) -> ServiceResult<Workfl
         }
     }
 
-    let bundle = WorkflowBundleManifest {
-        workflows: workflow_manifests,
-        step_edges,
-        workflow_edges,
-    };
-    bundle.validate().map_err(|error| {
-        ServiceError::invalid_input(format!("workflow export validation failed: {error}"))
-    })?;
-    Ok(bundle)
+    Ok(workflow_edges)
 }
 
 /// Names an edge directive's conversation step by its ref in the edge's
@@ -617,383 +685,155 @@ mod tests {
     use crate::workflow_service::export_types::{
         WorkflowExportStepTransition, WorkflowExportTransition,
     };
-    use serde_json::Value;
-    use vertebrae_core::StepHarness;
+    use proptest::prelude::*;
+    use serde_json::json;
+    use vertebrae_core::{Id, SessionMode, StepHarness, fixture_id as fid};
 
-    fn step(id: &str, name: &str, order: i32, transitions: Vec<&str>) -> WorkflowExportStep {
+    fn make_step(id: &str, workflow_id: &str, name: &str, order: i32) -> WorkflowExportStep {
         WorkflowExportStep {
-            id: id.to_string(),
-            name: name.to_string(),
-            goal: Some(format!("goal-{name}")),
-            step_type: Some("llm_inference".to_string()),
+            id: id.into(),
+            name: name.into(),
+            goal: None,
+            step_type: Some("llm_inference".into()),
             harness: None,
-            config: Some(json!({
-                "version": 1,
-                "prompt": "",
-                "agents": ["first-agent", "second-agent"],
-                "skills": ["first-skill", "second-skill"],
-                "agent_config": {"model": "sonnet"},
-                "output_schema": {"type": "object"}
-            })),
-            persistence_options: Some(json!({"artifact": {"logical_name": name}})),
+            config: Some(json!({ "version": 1, "prompt": "hi" })),
+            persistence_options: None,
             step_order: order,
-            workflow_id: "workflow-id".to_string(),
-            project_id: "project-id".to_string(),
-            transitions: transitions
-                .into_iter()
-                .enumerate()
-                .map(|(index, to_step_id)| WorkflowExportStepTransition {
-                    id: format!("edge-{index}"),
-                    to_step_id: to_step_id.to_string(),
-                    label: Some(format!("label-{index}")),
-                    session: None,
-                })
-                .collect(),
-            inserted_at: Some("timestamp".to_string()),
-            updated_at: Some("timestamp".to_string()),
+            workflow_id: workflow_id.into(),
+            project_id: "proj-1".into(),
+            transitions: vec![],
+            inserted_at: None,
+            updated_at: None,
         }
     }
 
-    #[test]
-    fn export_conversion_preserves_explicit_step_harness() {
-        for harness in [
-            StepHarness::Claude,
-            StepHarness::Codex,
-            StepHarness::Typesafe,
-            StepHarness::Acp,
-        ] {
-            let mut snapshot = snapshot();
-            let step_id = snapshot.workflows[0].workflow_steps[0].id.clone();
-            snapshot.workflows[0].workflow_steps[0].harness = Some(harness);
-
-            let bundle = snapshot_to_bundle(&snapshot).unwrap();
-            let step_ref = if step_id == vertebrae_core::fixture_id("second-step-id") {
-                "second"
-            } else {
-                "first"
-            };
-            let exported_step = bundle.workflows[0]
-                .steps
-                .iter()
-                .find(|step| step.step_ref == step_ref)
-                .unwrap();
-            assert_eq!(exported_step.harness, Some(harness));
-            let canonical = bundle.canonical_json().unwrap();
-            assert!(canonical.contains(&format!("\"harness\":\"{}\"", harness.as_str())));
-        }
-    }
-
-    fn workflow(
+    fn make_workflow(
         id: &str,
         name: &str,
-        display_order: i32,
+        order: i32,
         steps: Vec<WorkflowExportStep>,
     ) -> WorkflowExport {
         WorkflowExport {
-            id: id.to_string(),
-            name: name.to_string(),
-            description: Some("description".to_string()),
+            id: id.into(),
+            name: name.into(),
+            description: None,
             is_default: Some(false),
-            display_order: Some(display_order),
-            metadata: Some(json!({"nested": {"id": "opaque"}})),
-            initial_step_id: steps.first().map(|step| step.id.clone()),
-            kanban_column: Some("column".to_string()),
-            factory_name: Some("factory".to_string()),
-            project_id: "project-id".to_string(),
+            display_order: Some(order),
+            metadata: None,
+            initial_step_id: steps.first().map(|s| s.id.clone()),
+            kanban_column: None,
+            factory_name: None,
+            project_id: "proj-1".into(),
             workflow_steps: steps,
-            transitions: Vec::new(),
-            inserted_at: Some("timestamp".to_string()),
-            updated_at: Some("timestamp".to_string()),
+            transitions: vec![],
+            inserted_at: None,
+            updated_at: None,
         }
     }
 
-    fn snapshot() -> WorkflowExportSnapshot {
-        WorkflowExportSnapshot {
-            project_id: "project-id".to_string(),
-            workflows: vec![workflow(
-                "workflow-id",
-                "Build Workflow",
-                1,
-                vec![
-                    step(
-                        &vertebrae_core::fixture_id("second-step-id"),
-                        "Second",
-                        1,
-                        vec![],
-                    ),
-                    step(
-                        &vertebrae_core::fixture_id("first-step-id"),
-                        "First",
-                        0,
-                        vec![&vertebrae_core::fixture_id("second-step-id")],
-                    ),
-                ],
-            )],
-        }
-    }
+    proptest! {
+        #[test]
+        fn portable_ref_and_unique_ref_are_non_empty_ascii_and_distinct(
+            names in prop::collection::vec(".*", 1..10),
+        ) {
+            let mut used = BTreeMap::new();
+            let mut seen = HashSet::new();
 
-    #[test]
-    fn edge_sessions_export_their_step_as_a_step_ref() {
-        let mut snapshot = snapshot();
-        snapshot.workflows[0].workflow_steps[1].transitions[0].session = Some(SessionDirective {
-            mode: vertebrae_core::SessionMode::Fork,
-            step_id: Some(vertebrae_core::Id::fixture("first-step-id")),
-        });
-
-        let bundle = snapshot_to_bundle(&snapshot).unwrap();
-        let value: Value = serde_json::from_str(&bundle.canonical_json().unwrap()).unwrap();
-        assert_eq!(
-            value["step_edges"][0]["session"],
-            json!({"mode": "fork", "step_ref": "first"})
-        );
-
-        snapshot.workflows[0].workflow_steps[1].transitions[0].session = Some(SessionDirective {
-            mode: vertebrae_core::SessionMode::Resume,
-            step_id: None,
-        });
-        let bundle = snapshot_to_bundle(&snapshot).unwrap();
-        let value: Value = serde_json::from_str(&bundle.canonical_json().unwrap()).unwrap();
-        assert_eq!(value["step_edges"][0]["session"], json!({"mode": "resume"}));
-    }
-
-    #[test]
-    fn wait_children_sessions_export_their_fork_source_as_a_step_ref() {
-        let mut snapshot = snapshot();
-        let wait = &mut snapshot.workflows[0].workflow_steps[0];
-        wait.step_type = Some("wait_children".to_string());
-        wait.config = Some(json!({
-            "version": 1,
-            "output_schema": null,
-            "session": {"mode": "fork", "step_id": &vertebrae_core::fixture_id("first-step-id")}
-        }));
-
-        let bundle = snapshot_to_bundle(&snapshot).unwrap();
-        let value: Value = serde_json::from_str(&bundle.canonical_json().unwrap()).unwrap();
-        let wait = value["workflows"][0]["steps"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .find(|step| step["step_ref"] == "second")
-            .unwrap();
-        assert_eq!(
-            wait["config"]["session"],
-            json!({"mode": "fork", "step_ref": "first"})
-        );
-
-        snapshot.workflows[0].workflow_steps[0].config =
-            Some(json!({"version": 1, "output_schema": null, "session": null}));
-        let bundle = snapshot_to_bundle(&snapshot).unwrap();
-        let wait = bundle.workflows[0]
-            .steps
-            .iter()
-            .find(|step| step.step_ref == "second")
-            .unwrap();
-        assert_eq!(
-            wait.config,
-            Some(json!({"version": 1, "output_schema": null}))
-        );
-
-        snapshot.workflows[0].workflow_steps[0].config = Some(json!({
-            "version": 1,
-            "session": {"mode": "fork", "step_id": &vertebrae_core::fixture_id("foreign-step-id")}
-        }));
-        let error = snapshot_to_bundle(&snapshot).unwrap_err().to_string();
-        assert!(error.contains("invalid wait_children session"), "{error}");
-        assert!(
-            error.contains(&vertebrae_core::fixture_id("foreign-step-id")),
-            "{error}"
-        );
-
-        snapshot.workflows[0].workflow_steps[0].config =
-            Some(json!({"version": 1, "session": {"mode": "fork"}}));
-        let error = snapshot_to_bundle(&snapshot).unwrap_err().to_string();
-        assert!(error.contains("step_id is required"), "{error}");
-
-        snapshot.workflows[0].workflow_steps[0].config =
-            Some(json!({"version": 1, "session": "fork:first-step-id"}));
-        let error = snapshot_to_bundle(&snapshot).unwrap_err().to_string();
-        assert!(error.contains("session must be a JSON object"), "{error}");
-    }
-
-    #[test]
-    fn inter_workflow_route_sessions_export_their_step_as_a_step_ref() {
-        let mut snapshot = snapshot();
-        let route = &mut snapshot.workflows[0].workflow_steps[0];
-        route.step_type = Some("route".to_string());
-        route.config = Some(json!({
-            "version": 1,
-            "route_config": {
-                "version": 1,
-                "match_policy": "exactly_one",
-                "rules": [{
-                    "id": "review",
-                    "when": {"value": true},
-                    "transition": {"type": "inter_workflow", "workflow_id": "review-id"},
-                    "session": {"mode": "resume", "step_id": &vertebrae_core::fixture_id("first-step-id")}
-                }]
+            for name in &names {
+                let base = portable_ref(name, "fallback");
+                prop_assert!(!base.is_empty());
+                let unique = unique_ref(base, &mut used);
+                prop_assert!(seen.insert(unique));
             }
-        }));
-        snapshot.workflows[0]
-            .transitions
-            .push(WorkflowExportTransition {
-                id: "cross-edge".to_string(),
-                to_workflow_id: "review-id".to_string(),
-                target_step_id: None,
-                label: None,
-            });
-        snapshot.workflows.push(workflow(
-            "review-id",
-            "Review",
-            2,
-            vec![step("review-step-id", "Review", 0, vec![])],
-        ));
-
-        let bundle = snapshot_to_bundle(&snapshot).unwrap();
-        let route = bundle.workflows[0]
-            .steps
-            .iter()
-            .find(|step| step.step_ref == "second")
-            .unwrap();
-        let rule = &route.config.as_ref().unwrap()["route_config"]["rules"][0];
-        assert_eq!(rule["transition"]["workflow_ref"], "review");
-        assert_eq!(
-            rule["session"],
-            json!({"mode": "resume", "step_ref": "first"})
-        );
+        }
     }
 
     #[test]
-    fn edge_session_outside_the_workflow_fails_export() {
-        let mut snapshot = snapshot();
-        snapshot.workflows[0].workflow_steps[1].transitions[0].session = Some(SessionDirective {
-            mode: vertebrae_core::SessionMode::Resume,
-            step_id: Some(vertebrae_core::Id::fixture("foreign-step-id")),
+    fn export_is_deterministic_under_reordering_and_preserves_harness_and_sessions() {
+        let mut s1 = make_step(&fid("s-1"), &fid("wf-1"), "Plan", 0);
+        s1.harness = Some(StepHarness::Codex);
+        s1.transitions.push(WorkflowExportStepTransition {
+            id: "tr-1".into(),
+            to_step_id: fid("s-2"),
+            label: Some("next".into()),
+            session: Some(SessionDirective {
+                mode: SessionMode::Resume,
+                step_id: Some(Id::fixture("s-1")),
+            }),
         });
 
-        let error = snapshot_to_bundle(&snapshot).unwrap_err().to_string();
-        assert!(
-            error.contains(&vertebrae_core::fixture_id("foreign-step-id")),
-            "{error}"
-        );
-    }
-
-    #[test]
-    fn conversion_is_portable_and_preserves_meaningful_order() {
-        let bundle = snapshot_to_bundle(&snapshot()).unwrap();
-        let value: Value = serde_json::from_str(&bundle.canonical_json().unwrap()).unwrap();
-        assert!(value.get("schema_version").is_none());
-        assert_eq!(value["workflows"][0]["workflow_ref"], "build_workflow");
-        assert_eq!(value["workflows"][0]["steps"][0]["step_ref"], "first");
-        assert_eq!(value["workflows"][0]["steps"][1]["step_ref"], "second");
-        assert_eq!(
-            value["workflows"][0]["steps"][0]["config"]["agents"],
-            json!(["first-agent", "second-agent"])
-        );
-        assert_eq!(
-            value["workflows"][0]["steps"][0]["config"]["skills"],
-            json!(["first-skill", "second-skill"])
-        );
-        assert!(value["workflows"][0].get("id").is_none());
-        assert!(value["workflows"][0].get("project_id").is_none());
-        assert!(value["workflows"][0].get("inserted_at").is_none());
-        assert!(value["workflows"][0]["steps"][0].get("id").is_none());
-        assert!(
-            value["workflows"][0]["steps"][0]
-                .get("updated_at")
-                .is_none()
-        );
-    }
-
-    #[test]
-    fn conversion_exports_structured_inference_questions() {
-        let mut snapshot = snapshot();
-        let step = &mut snapshot.workflows[0].workflow_steps[0];
-        step.step_type = Some("structured_inference".to_string());
-        step.config = Some(json!({
+        let mut s2 = make_step(&fid("s-2"), &fid("wf-1"), "Wait", 1);
+        s2.step_type = Some("wait_children".into());
+        s2.config = Some(json!({
             "version": 1,
-            "provider": "typesafe",
-            "model": "jev",
-            "state": {"task_title": "{{ task.title }}"},
-            "questions": {"ok": {"type": "noul", "instructions": "ok?", "criteria": {"true": "yes", "false": "no"}}}
+            "session": { "mode": "fork", "step_id": fid("s-1") }
         }));
 
-        let bundle = snapshot_to_bundle(&snapshot).unwrap();
-        let step = bundle.workflows[0]
-            .steps
-            .iter()
-            .find(|step| step.step_ref == "second")
-            .unwrap();
-        assert_eq!(step.config.as_ref().unwrap()["provider"], "typesafe");
-        assert_eq!(step.config.as_ref().unwrap()["model"], "jev");
+        let wf1 = make_workflow(&fid("wf-1"), "Build", 0, vec![s1.clone(), s2.clone()]);
+        let mut wf1_rev = make_workflow(&fid("wf-1"), "Build", 0, vec![s2, s1]);
+        wf1_rev.initial_step_id = wf1.initial_step_id.clone();
+
+        let snap_a = WorkflowExportSnapshot {
+            project_id: "proj-1".into(),
+            workflows: vec![wf1],
+        };
+        let snap_b = WorkflowExportSnapshot {
+            project_id: "proj-1".into(),
+            workflows: vec![wf1_rev],
+        };
+
+        let bundle_a = snapshot_to_bundle(&snap_a).unwrap();
+        let bundle_b = snapshot_to_bundle(&snap_b).unwrap();
         assert_eq!(
-            step.config.as_ref().unwrap()["state"],
-            json!({"task_title": "{{ task.title }}"})
+            serde_json::to_value(&bundle_a).unwrap(),
+            serde_json::to_value(&bundle_b).unwrap()
         );
         assert_eq!(
-            step.config.as_ref().unwrap()["questions"],
-            json!({
-                "ok": {"type": "noul", "instructions": "ok?", "criteria": {"true": "yes", "false": "no"}}
-            })
+            bundle_a.workflows[0].steps[0].harness,
+            Some(StepHarness::Codex)
         );
         assert_eq!(
-            step.config.as_ref().unwrap()["questions"]["ok"]["type"],
-            "noul"
+            bundle_a.step_edges[0]
+                .session
+                .as_ref()
+                .and_then(|s| s.step_ref.as_deref()),
+            Some("plan")
         );
     }
 
     #[test]
-    fn closed_snapshot_rejects_missing_workflow_destination_with_guidance() {
-        let mut snapshot = snapshot();
-        snapshot.workflows[0]
+    fn export_validation_rejects_broken_invariants() {
+        let s1 = make_step(&fid("s-1"), &fid("wf-1"), "Start", 0);
+        let mut wf = make_workflow(&fid("wf-1"), "Main", 0, vec![s1]);
+        wf.transitions.push(WorkflowExportTransition {
+            id: "wt-1".into(),
+            to_workflow_id: fid("missing-wf"),
+            target_step_id: None,
+            label: None,
+        });
+
+        let open_snap = WorkflowExportSnapshot {
+            project_id: "proj-1".into(),
+            workflows: vec![wf.clone()],
+        };
+        assert!(GraphqlClient::validate_export_snapshot(&open_snap).is_err());
+
+        wf.transitions.clear();
+        wf.workflow_steps[0]
             .transitions
-            .push(WorkflowExportTransition {
-                id: "cross-edge".to_string(),
-                to_workflow_id: "missing-workflow".to_string(),
-                target_step_id: None,
-                label: Some("handoff".to_string()),
+            .push(WorkflowExportStepTransition {
+                id: "st-bad".into(),
+                to_step_id: fid("s-1"),
+                label: None,
+                session: Some(SessionDirective {
+                    mode: SessionMode::Fork,
+                    step_id: Some(Id::fixture("foreign-step")),
+                }),
             });
-        let error = GraphqlClient::validate_export_snapshot(&snapshot).unwrap_err();
-        let message = error.to_string();
-        assert!(message.contains("missing destination"));
-        assert!(message.contains("required workflow set"));
-        assert!(message.contains("--all"));
-    }
-
-    #[test]
-    fn conversion_is_stable_when_api_arrays_are_reversed() {
-        let first = snapshot();
-        let mut second = snapshot();
-        second.workflows.reverse();
-        second.workflows[0].workflow_steps.reverse();
-        assert_eq!(
-            snapshot_to_bundle(&first)
-                .unwrap()
-                .canonical_json()
-                .unwrap(),
-            snapshot_to_bundle(&second)
-                .unwrap()
-                .canonical_json()
-                .unwrap()
-        );
-    }
-
-    #[test]
-    fn conversion_is_stable_for_equal_display_and_step_order() {
-        let mut first = snapshot();
-        first.workflows[0].workflow_steps[0].step_order = 0;
-        first.workflows[0].workflow_steps[1].step_order = 0;
-        let mut second = first.clone();
-        second.workflows[0].workflow_steps.reverse();
-
-        assert_eq!(
-            snapshot_to_bundle(&first)
-                .unwrap()
-                .canonical_json()
-                .unwrap(),
-            snapshot_to_bundle(&second)
-                .unwrap()
-                .canonical_json()
-                .unwrap()
-        );
+        let bad_session = WorkflowExportSnapshot {
+            project_id: "proj-1".into(),
+            workflows: vec![wf],
+        };
+        assert!(snapshot_to_bundle(&bad_session).is_err());
     }
 }

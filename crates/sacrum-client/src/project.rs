@@ -1,10 +1,7 @@
-//! Sacrum project records used by project registration and setup.
-
 use crate::{GraphqlClient, error::SacrumClientResult, queries::projects};
 use serde::{Deserialize, Serialize};
 use serde_json::json;
 
-/// Project response from Sacrum API
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectResponse {
     pub id: String,
@@ -14,7 +11,6 @@ pub struct ProjectResponse {
     pub description: Option<String>,
 }
 
-/// Request to create a new project
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct CreateProjectRequest {
@@ -24,7 +20,6 @@ pub struct CreateProjectRequest {
     pub claude_installed: bool,
 }
 
-/// Project list response from Sacrum API
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct ProjectListResponse {
     pub projects: Vec<ProjectResponse>,
@@ -35,6 +30,7 @@ impl GraphqlClient {
         let projects: Vec<ProjectResponse> = self
             .execute(projects::LIST_PROJECTS, json!({}), "projects")
             .await?;
+
         Ok(projects.into_iter().find(|project| project.slug == slug))
     }
 
@@ -56,34 +52,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn test_project_response_complete() {
-        let json = r#"{
-            "id": "6277c097-0137-5bfe-b28e-3f6d11c2d7f6",
+    fn project_request_and_response_wire_format() {
+        let project: ProjectResponse = serde_json::from_value(json!({
+            "id": vertebrae_core::fixture_id("proj-123"),
             "name": "My Project",
             "slug": "my-project",
-            "description": "A test project"
-        }"#;
-
-        let project: ProjectResponse = serde_json::from_str(json).unwrap();
-        assert_eq!(project.id, vertebrae_core::fixture_id("proj-123"));
-        assert_eq!(project.name, "My Project");
+            "description": "A test project",
+        }))
+        .unwrap();
         assert_eq!(project.slug, "my-project");
         assert_eq!(project.description.as_deref(), Some("A test project"));
-    }
 
-    #[test]
-    fn test_create_project_request() {
         let request = CreateProjectRequest {
-            name: "New Project".to_string(),
-            slug: "new-project".to_string(),
+            name: "New Project".into(),
+            slug: "new-project".into(),
             codex_installed: true,
             claude_installed: false,
         };
-
-        let json = serde_json::to_value(&request).unwrap();
         assert_eq!(
-            json,
-            serde_json::json!({
+            serde_json::to_value(&request).unwrap(),
+            json!({
                 "name": "New Project",
                 "slug": "new-project",
                 "codexInstalled": true,

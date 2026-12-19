@@ -8474,6 +8474,7 @@ dependencies = [
  "dirs",
  "fs2",
  "log",
+ "proptest",
  "reqwest",
  "serde",
  "serde_json",

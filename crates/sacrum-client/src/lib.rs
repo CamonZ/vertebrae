@@ -1,6 +1,9 @@
 #[cfg(feature = "test-support")]
 pub mod test_support;
 
+#[cfg(test)]
+pub(crate) mod test_harness;
+
 macro_rules! in_memory {
     ($client:expr, $operation:ident($($arg:expr),*)) => {
         #[cfg(feature = "test-support")]

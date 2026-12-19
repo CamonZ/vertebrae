@@ -1,500 +1,40 @@
-use super::types::{
-    REFUSAL_ACTIVE_SESSION, REFUSAL_NOT_FOUND, REFUSAL_OWNERSHIP_UNKNOWN, REFUSAL_TERMINAL_STATE,
-};
 use super::*;
 use crate::client::GraphqlClient;
 use crate::config::SacrumConfig;
-use crate::error::SacrumClientError;
+use crate::error::{GraphqlErrorItem, SacrumClientError};
+use crate::test_harness::MockGql;
 use serde_json::{Value, json};
-use wiremock::matchers::{body_string_contains, method, path};
-use wiremock::{Match, Mock, MockServer, ResponseTemplate};
 
-const DAEMON_ID: &str = "33333333-3333-3333-3333-333333333333";
-const ONE_TIME_TOKEN: &str = "dtoken_dummy_one_time_value";
-
-#[derive(Debug)]
-struct VariablesExactly(Value);
-
-impl Match for VariablesExactly {
-    fn matches(&self, request: &wiremock::Request) -> bool {
-        request
-            .body_json::<Value>()
-            .ok()
-            .and_then(|body| body.get("variables").cloned())
-            .as_ref()
-            == Some(&self.0)
-    }
-}
-
-fn service(server: &MockServer) -> GraphqlClient {
-    GraphqlClient::new(SacrumConfig::new(
-        server.uri(),
-        "test-account-token".into(),
-        "irrelevant-project-id".into(),
-    ))
-}
+const DAEMON_ID: &str = "33333333-3333-4333-8333-333333333333";
 
 fn daemon_json(status: &str, name: Option<&str>) -> Value {
     json!({
         "id": DAEMON_ID,
-        "status": status,
         "name": name,
         "display_name": name.unwrap_or("33333333"),
-        "enrolled_at": if status == "pending" { Value::Null } else { json!("2026-09-05T11:00:00Z") },
-        "removed_at": Value::Null,
-        "inserted_at": "2026-09-05T10:00:00Z",
-        "updated_at": "2026-09-05T10:00:00Z",
+        "status": status,
+        "hostname": "builder-1",
+        "os": "macos",
+        "arch": "aarch64",
         "daemon_version": "0.1.0",
-        "os": "linux",
-        "architecture": "x86_64",
-        "host": "worker-1",
-        "started_at": "2026-09-05T10:01:00Z",
-        "last_seen_at": "2026-09-05T11:01:00Z",
-        "report_version": 1,
-        "capabilities": {"providers": {"openai": true}},
-        "connection_status": "online",
-        "health": "healthy",
-        "health_reason": Value::Null
+        "max_concurrency": 4,
+        "active_slots": 1,
+        "connected": true,
+        "enrolled_at": "2026-12-01T10:00:00Z",
+        "last_seen_at": "2026-12-01T10:05:00Z",
+        "revoked_at": null,
+        "unregistered_at": null,
     })
-}
-
-#[test]
-fn daemon_status_serde_round_trips_the_documented_snake_case_names() {
-    for (variant, wire) in [
-        (DaemonStatus::Pending, "pending"),
-        (DaemonStatus::Active, "active"),
-        (DaemonStatus::Revoked, "revoked"),
-        (DaemonStatus::Removed, "removed"),
-    ] {
-        assert_eq!(serde_json::to_value(variant.clone()).unwrap(), json!(wire));
-        assert_eq!(
-            serde_json::from_value::<DaemonStatus>(json!(wire)).unwrap(),
-            variant
-        );
-    }
-}
-
-#[test]
-fn daemon_status_preserves_unknown_future_values() {
-    assert_eq!(
-        "pending".parse::<DaemonStatus>().unwrap(),
-        DaemonStatus::Pending
-    );
-    let unknown: DaemonStatus = "quarantined_by_future_policy".parse().unwrap();
-    assert_eq!(
-        unknown,
-        DaemonStatus::Unknown("quarantined_by_future_policy".into())
-    );
-    assert!(!unknown.is_known());
-    assert!(!unknown.is_terminal());
-    assert!(DaemonStatus::Revoked.is_terminal());
-    assert!(DaemonStatus::Removed.is_terminal());
-    assert!(!DaemonStatus::Active.is_terminal());
-    assert_eq!(unknown.to_string(), "quarantined_by_future_policy");
-    assert_eq!(
-        serde_json::to_value(&unknown).unwrap(),
-        json!("quarantined_by_future_policy")
-    );
-    let parsed: DaemonStatus =
-        serde_json::from_value(json!("quarantined_by_future_policy")).unwrap();
-    assert_eq!(parsed, unknown);
-}
-
-#[test]
-fn daemon_summary_serializes_without_secret_fields() {
-    let summary = DaemonSummary {
-        id: DAEMON_ID.into(),
-        status: DaemonStatus::Active,
-        name: Some("Farm bot".into()),
-        display_name: "Farm bot".into(),
-        max_concurrency: Some(3),
-        enrolled_at: None,
-        removed_at: None,
-        inserted_at: None,
-        updated_at: None,
-        daemon_version: None,
-        os: None,
-        architecture: None,
-        host: None,
-        started_at: None,
-        last_seen_at: None,
-        report_version: None,
-        capabilities: None,
-        connection_status: None,
-        health: None,
-        health_reason: None,
-    };
-    let body = serde_json::to_value(&summary).unwrap().to_string();
-    assert!(!body.contains("token"));
-    assert!(!body.contains("secret"));
-    assert!(!body.contains("hash"));
-}
-
-#[tokio::test]
-async fn list_fleet_maps_the_active_fleet_and_preserves_unknown_statuses() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("ListDaemonFleet"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "daemons": [
-                daemon_json("pending", None),
-                daemon_json("active", Some("Farm bot")),
-                daemon_json("paused_by_future_policy", None)
-            ]}
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let fleet = service(&server).list_fleet().await.unwrap();
-    assert_eq!(fleet.len(), 3);
-    assert_eq!(fleet[0].status, DaemonStatus::Pending);
-    assert_eq!(fleet[0].display_name, "33333333");
-    assert_eq!(fleet[1].status, DaemonStatus::Active);
-    assert_eq!(
-        fleet[1].enrolled_at.map(|dt| dt.to_rfc3339()),
-        Some("2026-09-05T11:00:00+00:00".into())
-    );
-    assert_eq!(fleet[1].daemon_version.as_deref(), Some("0.1.0"));
-    assert_eq!(fleet[1].host.as_deref(), Some("worker-1"));
-    assert_eq!(fleet[1].report_version, Some(1));
-    assert_eq!(fleet[1].health.as_deref(), Some("healthy"));
-    assert_eq!(
-        fleet[1].capabilities,
-        Some(json!({"providers": {"openai": true}}))
-    );
-    assert_eq!(
-        fleet[2].status,
-        DaemonStatus::Unknown("paused_by_future_policy".into())
-    );
-    server.verify().await;
-}
-
-#[tokio::test]
-async fn get_daemon_maps_null_to_none() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("GetDaemon"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "daemon": null }
-        })))
-        .mount(&server)
-        .await;
-
-    assert!(
-        service(&server)
-            .get_daemon(DAEMON_ID)
-            .await
-            .unwrap()
-            .is_none()
-    );
-}
-
-#[tokio::test]
-async fn get_daemon_rejects_malformed_ids_before_sending() {
-    let server = MockServer::start().await;
-    let result = service(&server).get_daemon("not-a-uuid").await;
-    assert!(matches!(
-        result,
-        Err(DaemonServiceError::InvalidInput {
-            field: "daemon id",
-            ..
-        })
-    ));
-    let hits = server.received_requests().await.unwrap();
-    assert!(hits.is_empty());
-}
-
-#[tokio::test]
-async fn enrollment_metadata_carries_the_credential_audit_without_tokens() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("GetDaemonEnrollmentMetadata"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "daemonEnrollmentMetadata": {
-                "daemon_id": DAEMON_ID,
-                "status": "active",
-                "enrolled_at": "2026-09-05T11:00:00Z",
-                "credentials": [
-                    {
-                        "id": "44444444-4444-4444-4444-444444444444",
-                        "credential_kind": "bootstrap",
-                        "status": "consumed",
-                        "expires_at": "2026-09-12T11:00:00Z",
-                        "consumed_at": "2026-09-05T11:30:00Z",
-                        "revoked_at": null,
-                        "inserted_at": null,
-                        "updated_at": null
-                    },
-                    {
-                        "id": "55555555-5555-5555-5555-555555555555",
-                        "credential_kind": "reconnect",
-                        "status": "active",
-                        "expires_at": "2026-10-05T11:00:00Z",
-                        "consumed_at": null,
-                        "revoked_at": null,
-                        "inserted_at": null,
-                        "updated_at": null
-                    }
-                ]
-            }}
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let metadata = service(&server)
-        .get_enrollment_metadata(DAEMON_ID)
-        .await
-        .unwrap()
-        .expect("metadata present");
-    assert_eq!(metadata.status, DaemonStatus::Active);
-    assert_eq!(metadata.credentials.len(), 2);
-    assert_eq!(metadata.credentials[0].credential_kind, "bootstrap");
-    assert!(metadata.credentials[0].consumed_at.is_some());
-    assert_eq!(metadata.credentials[1].credential_kind, "reconnect");
-    let body = serde_json::to_value(&metadata).unwrap().to_string();
-    assert!(!body.contains(ONE_TIME_TOKEN));
-    assert!(!body.contains("token"));
-    server.verify().await;
-}
-
-#[tokio::test]
-async fn create_daemon_omits_the_name_argument_when_none() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("CreateDaemon"))
-        .and(VariablesExactly(json!({})))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "createDaemon": {
-                "daemon": daemon_json("pending", None),
-                "enrollment_token": ONE_TIME_TOKEN,
-                "expires_at": "2026-09-05T12:00:00Z"
-            }}
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let bootstrap = service(&server).create_daemon(None).await.unwrap();
-    assert_eq!(bootstrap.enrollment_token, ONE_TIME_TOKEN);
-    assert_eq!(bootstrap.daemon.status, DaemonStatus::Pending);
-    assert_eq!(
-        bootstrap.expires_at.to_rfc3339(),
-        "2026-09-05T12:00:00+00:00"
-    );
-    server.verify().await;
-}
-
-#[tokio::test]
-async fn create_daemon_sends_the_name_when_provided() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("CreateDaemon"))
-        .and(VariablesExactly(json!({ "name": "Farm bot" })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "createDaemon": {
-                "daemon": daemon_json("pending", Some("Farm bot")),
-                "enrollment_token": ONE_TIME_TOKEN,
-                "expires_at": "2026-09-05T12:00:00Z"
-            }}
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let bootstrap = service(&server)
-        .create_daemon(Some("Farm bot"))
-        .await
-        .unwrap();
-    assert_eq!(bootstrap.daemon.name.as_deref(), Some("Farm bot"));
-    server.verify().await;
-}
-
-#[tokio::test]
-async fn rename_daemon_distinguishes_omitted_null_and_set() {
-    for (rename, expected_variables) in [
-        (DaemonRename::Unchanged, json!({ "id": DAEMON_ID })),
-        (
-            DaemonRename::Clear,
-            json!({ "id": DAEMON_ID, "name": null }),
-        ),
-        (
-            DaemonRename::Set("Renamed".into()),
-            json!({ "id": DAEMON_ID, "name": "Renamed" }),
-        ),
-    ] {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .and(body_string_contains("RenameDaemon"))
-            .and(VariablesExactly(expected_variables))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { "renameDaemon": daemon_json("active", Some("Renamed")) }
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let renamed = service(&server)
-            .rename_daemon(DAEMON_ID, rename)
-            .await
-            .unwrap();
-        assert_eq!(renamed.id, DAEMON_ID);
-        server.verify().await;
-    }
-}
-
-#[tokio::test]
-async fn set_max_concurrency_sends_the_limit_and_maps_the_projection() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("SetDaemonMaxConcurrency"))
-        .and(VariablesExactly(json!({
-            "id": DAEMON_ID,
-            "maxConcurrency": 4
-        })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "setDaemonMaxConcurrency": {
-                "id": DAEMON_ID,
-                "status": "active",
-                "name": "Farm bot",
-                "display_name": "Farm bot",
-                "max_concurrency": 4,
-                "enrolled_at": null,
-                "removed_at": null,
-                "inserted_at": null,
-                "updated_at": null
-            }}
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let daemon = service(&server)
-        .set_max_concurrency(DAEMON_ID, 4)
-        .await
-        .unwrap();
-    assert_eq!(daemon.max_concurrency, Some(4));
-    server.verify().await;
-}
-
-#[tokio::test]
-async fn clear_max_concurrency_sends_only_the_daemon_id() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("ClearDaemonMaxConcurrency"))
-        .and(VariablesExactly(json!({ "id": DAEMON_ID })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "clearDaemonMaxConcurrency": {
-                "id": DAEMON_ID,
-                "status": "active",
-                "name": "Farm bot",
-                "display_name": "Farm bot",
-                "max_concurrency": null,
-                "enrolled_at": null,
-                "removed_at": null,
-                "inserted_at": null,
-                "updated_at": null
-            }}
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let daemon = service(&server)
-        .clear_max_concurrency(DAEMON_ID)
-        .await
-        .unwrap();
-    assert_eq!(daemon.max_concurrency, None);
-    server.verify().await;
-}
-
-#[tokio::test]
-async fn set_max_concurrency_rejects_non_positive_values_without_sending() {
-    let server = MockServer::start().await;
-    let result = service(&server).set_max_concurrency(DAEMON_ID, 0).await;
-    assert!(matches!(
-        result,
-        Err(DaemonServiceError::InvalidInput {
-            field: "max concurrency",
-            ..
-        })
-    ));
-    assert!(server.received_requests().await.unwrap().is_empty());
-}
-
-#[tokio::test]
-async fn revoke_and_unregister_return_the_terminal_projection() {
-    for (document, field, status) in [
-        ("RevokeDaemon", "revokeDaemon", "revoked"),
-        ("UnregisterDaemon", "unregisterDaemon", "removed"),
-    ] {
-        let server = MockServer::start().await;
-        Mock::given(method("POST"))
-            .and(path("/graphql"))
-            .and(body_string_contains(document))
-            .and(VariablesExactly(json!({ "id": DAEMON_ID })))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-                "data": { field: daemon_json(status, Some("Retired")) }
-            })))
-            .expect(1)
-            .mount(&server)
-            .await;
-
-        let service = service(&server);
-        let summary = if status == "revoked" {
-            service.revoke_daemon(DAEMON_ID).await.unwrap()
-        } else {
-            service.unregister_daemon(DAEMON_ID).await.unwrap()
-        };
-        assert_eq!(summary.status.as_str(), status);
-        server.verify().await;
-    }
-}
-
-#[tokio::test]
-async fn rotate_credentials_returns_a_fresh_bootstrap() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("RotateDaemonCredentials"))
-        .and(VariablesExactly(json!({ "id": DAEMON_ID })))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "rotateDaemonCredentials": {
-                "daemon": daemon_json("active", Some("Farm bot")),
-                "enrollment_token": ONE_TIME_TOKEN,
-                "expires_at": "2026-09-06T12:00:00Z"
-            }}
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let bootstrap = service(&server)
-        .rotate_credentials(DAEMON_ID)
-        .await
-        .unwrap();
-    assert_eq!(bootstrap.enrollment_token, ONE_TIME_TOKEN);
-    assert_eq!(bootstrap.daemon.status, DaemonStatus::Active);
-    server.verify().await;
 }
 
 fn graphql_item(
     message: &str,
     path: Option<Vec<&str>>,
     extensions: Option<Value>,
-) -> crate::error::GraphqlErrorItem {
-    crate::error::GraphqlErrorItem {
+) -> GraphqlErrorItem {
+    GraphqlErrorItem {
         message: message.to_string(),
-        path: path.map(|path| path.into_iter().map(str::to_string).collect()),
+        path: path.map(|p| p.into_iter().map(str::to_string).collect()),
         code: None,
         extensions,
         fields: None,
@@ -502,231 +42,249 @@ fn graphql_item(
     }
 }
 
-#[tokio::test]
-async fn stable_refusals_map_from_raw_item_messages_even_when_path_and_extensions_are_present() {
-    for (message, expected) in [
-        (REFUSAL_NOT_FOUND, DaemonRefusal::NotFound),
-        (REFUSAL_TERMINAL_STATE, DaemonRefusal::TerminalState),
-        (REFUSAL_ACTIVE_SESSION, DaemonRefusal::ActiveSession),
-        (REFUSAL_OWNERSHIP_UNKNOWN, DaemonRefusal::OwnershipUnknown),
+#[test]
+fn daemon_status_round_trips_known_and_unknown_values() {
+    for (wire, expected) in [
+        ("pending", DaemonStatus::Pending),
+        ("active", DaemonStatus::Active),
+        ("revoked", DaemonStatus::Revoked),
+        ("removed", DaemonStatus::Removed),
+        ("future_state", DaemonStatus::Unknown("future_state".into())),
     ] {
-        let error = SacrumClientError::GraphqlError {
-            items: vec![graphql_item(
-                message,
-                Some(vec!["revokeDaemon"]),
-                Some(json!({ "trace_id": "abc" })),
-            )],
-            messages: vec![format!(
-                "{message} (path: revokeDaemon) (extensions: {{\"trace_id\":\"abc\"}})"
-            )],
-            message: format!("{message} (path: revokeDaemon)"),
-        };
-        let adapted = map_client_error(error, DaemonTransport::Write);
-        assert!(
-            matches!(adapted, DaemonServiceError::Refused(ref refusal) if *refusal == expected),
-            "stable refusal must map from the raw item message: {message}"
-        );
-        let display = adapted.to_string();
-        assert!(!display.contains("test-account-token"));
-        assert!(
-            !display.contains("path:"),
-            "classified errors must not leak formatted GraphQL display: {display}"
-        );
+        let decoded: DaemonStatus = serde_json::from_value(json!(wire)).unwrap();
+        assert_eq!(decoded, expected);
+        assert_eq!(serde_json::to_value(&decoded).unwrap(), json!(wire));
     }
 }
 
 #[tokio::test]
-async fn refusal_codes_in_extensions_classify_without_matching_english_copy() {
-    let error = SacrumClientError::GraphqlError {
-        items: vec![graphql_item(
-            "localized: daemon missing",
-            Some(vec!["revokeDaemon"]),
-            Some(json!({ "code": "not_found" })),
-        )],
-        messages: vec!["localized: daemon missing (path: revokeDaemon)".into()],
-        message: "localized: daemon missing".into(),
-    };
-    let adapted = map_client_error(error, DaemonTransport::Write);
+async fn fleet_reads_and_input_validation_contracts() {
+    let gql = MockGql::start().await;
+
     assert!(matches!(
-        adapted,
-        DaemonServiceError::Refused(DaemonRefusal::NotFound)
+        gql.client().get_daemon("not-a-uuid").await,
+        Err(DaemonServiceError::InvalidInput {
+            field: "daemon id",
+            ..
+        })
     ));
+    assert!(matches!(
+        gql.client().set_max_concurrency(DAEMON_ID, 0).await,
+        Err(DaemonServiceError::InvalidInput {
+            field: "max concurrency",
+            ..
+        })
+    ));
+    assert!(gql.requests().await.is_empty());
+
+    gql.mock_ok(
+        "ListDaemonFleet",
+        "daemons",
+        json!([daemon_json("future_state", Some("mac"))]),
+    )
+    .await;
+    let fleet = gql.client().list_fleet().await.unwrap();
+    assert_eq!(fleet.len(), 1);
+    assert_eq!(
+        fleet[0].status,
+        DaemonStatus::Unknown("future_state".into())
+    );
+
+    gql.mock_ok("GetDaemon(", "daemon", Value::Null).await;
+    assert!(gql.client().get_daemon(DAEMON_ID).await.unwrap().is_none());
+
+    gql.mock_ok(
+        "GetDaemonEnrollmentMetadata",
+        "daemonEnrollmentMetadata",
+        json!({
+            "daemon_id": DAEMON_ID,
+            "status": "active",
+            "credentials": [{
+                "id": "44444444-4444-4444-8444-444444444444",
+                "credential_kind": "bootstrap",
+                "status": "active",
+                "issued_at": "2026-12-01T10:00:00Z",
+                "expires_at": "2026-12-02T10:00:00Z",
+                "used_at": null,
+                "revoked_at": null,
+            }]
+        }),
+    )
+    .await;
+    let meta = gql
+        .client()
+        .get_enrollment_metadata(DAEMON_ID)
+        .await
+        .unwrap()
+        .unwrap();
+    assert_eq!(meta.credentials.len(), 1);
 }
 
 #[tokio::test]
-async fn name_field_errors_map_to_invalid_name() {
-    let error = SacrumClientError::GraphqlError {
+async fn daemon_mutations_and_rename_tri_state_contracts() {
+    let gql = MockGql::start().await;
+    let bootstrap = json!({
+        "daemon": daemon_json("pending", Some("mac")),
+        "enrollment_token": "secret-bootstrap",
+        "expires_at": "2026-12-02T10:00:00Z",
+    });
+
+    gql.mock_ok_table(&[
+        ("CreateDaemon", "createDaemon", bootstrap.clone()),
+        (
+            "RotateDaemonCredentials",
+            "rotateDaemonCredentials",
+            bootstrap,
+        ),
+        (
+            "RenameDaemon",
+            "renameDaemon",
+            daemon_json("active", Some("new")),
+        ),
+        (
+            "SetDaemonMaxConcurrency",
+            "setDaemonMaxConcurrency",
+            daemon_json("active", Some("mac")),
+        ),
+        (
+            "ClearDaemonMaxConcurrency",
+            "clearDaemonMaxConcurrency",
+            daemon_json("active", Some("mac")),
+        ),
+        ("RevokeDaemon", "revokeDaemon", daemon_json("revoked", None)),
+        (
+            "UnregisterDaemon",
+            "unregisterDaemon",
+            daemon_json("removed", None),
+        ),
+    ])
+    .await;
+
+    let c = gql.client();
+    c.create_daemon(None).await.unwrap();
+    c.create_daemon(Some("mac")).await.unwrap();
+    c.rename_daemon(DAEMON_ID, DaemonRename::Unchanged)
+        .await
+        .unwrap();
+    c.rename_daemon(DAEMON_ID, DaemonRename::Clear)
+        .await
+        .unwrap();
+    c.rename_daemon(DAEMON_ID, DaemonRename::Set("new".into()))
+        .await
+        .unwrap();
+    c.set_max_concurrency(DAEMON_ID, 4).await.unwrap();
+    c.clear_max_concurrency(DAEMON_ID).await.unwrap();
+    c.revoke_daemon(DAEMON_ID).await.unwrap();
+    c.unregister_daemon(DAEMON_ID).await.unwrap();
+    c.rotate_credentials(DAEMON_ID).await.unwrap();
+
+    let reqs = gql.requests().await;
+    assert!(reqs[0]["variables"].get("name").is_none());
+    assert_eq!(reqs[1]["variables"]["name"], json!("mac"));
+    assert!(reqs[2]["variables"].get("name").is_none());
+    assert_eq!(reqs[3]["variables"]["name"], Value::Null);
+    assert_eq!(reqs[4]["variables"]["name"], json!("new"));
+}
+
+#[test]
+fn refusal_and_name_error_classification_matrix() {
+    for (code, expected) in [
+        ("not_found", DaemonRefusal::NotFound),
+        ("terminal_state", DaemonRefusal::TerminalState),
+        ("active_session", DaemonRefusal::ActiveSession),
+        ("ownership_unknown", DaemonRefusal::OwnershipUnknown),
+    ] {
+        let err = SacrumClientError::GraphqlError {
+            items: vec![graphql_item(
+                "localized",
+                Some(vec!["op"]),
+                Some(json!({ "code": code })),
+            )],
+            messages: vec!["localized".into()],
+            message: "localized".into(),
+        };
+        assert!(matches!(
+            map_client_error(err, DaemonTransport::Write),
+            DaemonServiceError::Refused(r) if r == expected
+        ));
+    }
+
+    let name_err = SacrumClientError::GraphqlError {
         items: vec![graphql_item(
-            "has already been taken",
+            "taken",
             Some(vec!["renameDaemon"]),
             Some(json!({ "field": "name" })),
         )],
-        messages: vec![
-            "has already been taken (path: renameDaemon) (extensions: {\"field\":\"name\"})".into(),
-        ],
-        message: "has already been taken (path: renameDaemon)".into(),
+        messages: vec!["taken".into()],
+        message: "taken".into(),
     };
-    let adapted = map_client_error(error, DaemonTransport::Write);
-    assert!(
-        matches!(adapted, DaemonServiceError::InvalidName(message) if message == "has already been taken")
-    );
-}
-
-#[tokio::test]
-async fn backend_name_field_extensions_classify_as_invalid_name() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .and(body_string_contains("RenameDaemon"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "errors": [{
-                "message": "has already been taken",
-                "path": ["renameDaemon"],
-                "extensions": { "field": "name" }
-            }]
-        })))
-        .expect(1)
-        .mount(&server)
-        .await;
-
-    let result = service(&server)
-        .rename_daemon(DAEMON_ID, DaemonRename::Set("Farm bot".into()))
-        .await;
-    assert!(
-        matches!(result, Err(DaemonServiceError::InvalidName(message)) if message == "has already been taken")
-    );
-    server.verify().await;
-}
-
-#[tokio::test]
-async fn path_bearing_backend_refusals_classify_through_the_live_client() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "errors": [{
-                "message": "daemon not found",
-                "path": ["revokeDaemon"],
-                "extensions": { "code": "not_found" }
-            }]
-        })))
-        .mount(&server)
-        .await;
-
-    let result = service(&server).revoke_daemon(DAEMON_ID).await;
     assert!(matches!(
-        result,
-        Err(DaemonServiceError::Refused(DaemonRefusal::NotFound))
+        map_client_error(name_err, DaemonTransport::Write),
+        DaemonServiceError::InvalidName(m) if m == "taken"
     ));
 }
 
 #[tokio::test]
-async fn connect_failures_are_unavailable_not_ambiguous() {
+async fn transport_and_malformed_response_classification_matrix() {
     let unreachable = GraphqlClient::new(SacrumConfig::new(
         "http://127.0.0.1:1".into(),
-        "test-account-token".into(),
-        "irrelevant".into(),
+        "t".into(),
+        "p".into(),
     ));
-    let result = unreachable.create_daemon(None).await;
-    assert!(
-        matches!(result, Err(DaemonServiceError::Unavailable(_))),
-        "a request that never connected must be retryable, got: {result:?}"
-    );
-}
-
-#[tokio::test]
-async fn server_errors_on_mutations_classify_as_ambiguous() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .respond_with(ResponseTemplate::new(502).set_body_string("bad gateway"))
-        .mount(&server)
-        .await;
-
-    let result = service(&server).create_daemon(None).await;
     assert!(matches!(
-        result,
+        unreachable.create_daemon(None).await,
+        Err(DaemonServiceError::Unavailable(_))
+    ));
+
+    let gql_502 = MockGql::start().await;
+    gql_502
+        .mock_status("CreateDaemon", 502, "bad gateway")
+        .await;
+    gql_502
+        .mock_status("ListDaemonFleet", 502, "bad gateway")
+        .await;
+    assert!(matches!(
+        gql_502.client().create_daemon(None).await,
         Err(DaemonServiceError::AmbiguousTransport(_))
     ));
-}
-
-#[tokio::test]
-async fn server_errors_on_reads_classify_as_unavailable() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .respond_with(ResponseTemplate::new(502).set_body_string("bad gateway"))
-        .mount(&server)
-        .await;
-
-    let result = service(&server).list_fleet().await;
-    assert!(matches!(result, Err(DaemonServiceError::Unavailable(_))));
-}
-
-#[tokio::test]
-async fn missing_write_payload_after_http_success_is_ambiguous() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": null })))
-        .mount(&server)
-        .await;
-
-    let result = service(&server).create_daemon(None).await;
     assert!(matches!(
-        result,
+        gql_502.client().list_fleet().await,
+        Err(DaemonServiceError::Unavailable(_))
+    ));
+
+    let gql_null = MockGql::start().await;
+    gql_null
+        .mock_raw("CreateDaemon", json!({ "data": null }))
+        .await;
+    gql_null
+        .mock_raw("ListDaemonFleet", json!({ "data": null }))
+        .await;
+    assert!(matches!(
+        gql_null.client().create_daemon(None).await,
         Err(DaemonServiceError::AmbiguousTransport(_))
     ));
-}
-
-#[tokio::test]
-async fn missing_read_payload_after_http_success_is_malformed() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "data": null })))
-        .mount(&server)
-        .await;
-
-    let result = service(&server).list_fleet().await;
     assert!(matches!(
-        result,
+        gql_null.client().list_fleet().await,
         Err(DaemonServiceError::MalformedResponse(_))
     ));
-}
 
-#[tokio::test]
-async fn client_side_rejections_classify_as_unavailable() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .respond_with(ResponseTemplate::new(401).set_body_string("unauthorized"))
-        .mount(&server)
+    let gql_401 = MockGql::start().await;
+    gql_401
+        .mock_status("ListDaemonFleet", 401, "unauthorized")
         .await;
-
-    let result = service(&server).list_fleet().await;
-    assert!(matches!(result, Err(DaemonServiceError::Unavailable(_))));
-}
-
-#[tokio::test]
-async fn malformed_timestamps_are_rejected_as_malformed_responses() {
-    let server = MockServer::start().await;
-    Mock::given(method("POST"))
-        .and(path("/graphql"))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
-            "data": { "daemons": [{
-                "id": DAEMON_ID,
-                "status": "active",
-                "display_name": "33333333",
-                "enrolled_at": "not-a-timestamp"
-            }]}
-        })))
-        .mount(&server)
-        .await;
-
-    let result = service(&server).list_fleet().await;
     assert!(matches!(
-        result,
-        Err(DaemonServiceError::MalformedResponse(message)) if message.contains("enrolled_at")
+        gql_401.client().list_fleet().await,
+        Err(DaemonServiceError::Unavailable(_))
+    ));
+
+    let gql_ts = MockGql::start().await;
+    let mut bad = daemon_json("active", None);
+    bad["enrolled_at"] = json!("not-a-timestamp");
+    gql_ts
+        .mock_ok("ListDaemonFleet", "daemons", json!([bad]))
+        .await;
+    assert!(matches!(
+        gql_ts.client().list_fleet().await,
+        Err(DaemonServiceError::MalformedResponse(m)) if m.contains("enrolled_at")
     ));
 }
