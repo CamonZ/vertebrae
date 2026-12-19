@@ -1,10 +1,10 @@
-import { testProjectScope } from "../test/test-utils";
 import { act, renderHook } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   createMockTask,
   createMockTaskRun,
   createMockTaskRunControls,
+  testProjectScope,
 } from "../test/test-utils";
 
 type EventCallback = (event: { payload: Record<string, unknown> }) => void;
@@ -22,8 +22,11 @@ const { mockEvents, emitTaskRunChanged, resetListeners } = vi.hoisted(() => {
         }),
       },
     },
-    emitTaskRunChanged: (payload: Record<string, unknown>) =>
-      listener?.({ payload: { scope: { ...testProjectScope }, ...payload } }),
+    emitTaskRunChanged: (payload: Record<string, unknown>) => {
+      act(() => {
+        listener?.({ payload: { scope: { ...testProjectScope }, ...payload } });
+      });
+    },
     resetListeners: () => {
       listener = null;
     },
@@ -39,17 +42,15 @@ import { queryClient, queryKeys, upsertTaskInQueryCache } from "../query";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import type { Task, TaskRun } from "../bindings";
 
-function cachedTask(taskId: string): Task | undefined {
-  return queryClient.getQueryData(
+const cachedTask = (taskId: string) =>
+  queryClient.getQueryData<Task>(
     queryKeys.tasks.detail(getSelectedProjectScope(), taskId)
   );
-}
 
-function cachedRuns(taskId: string): TaskRun[] | undefined {
-  return queryClient.getQueryData(
+const cachedRuns = (taskId: string) =>
+  queryClient.getQueryData<TaskRun[]>(
     queryKeys.taskRuns.byTask(getSelectedProjectScope(), taskId)
   );
-}
 
 describe("useTaskRunChangeListener", () => {
   beforeEach(() => {
@@ -64,9 +65,22 @@ describe("useTaskRunChangeListener", () => {
   });
 
   async function mountListener() {
-    renderHook(() => useTaskRunChangeListener());
+    renderHook(() => {
+      useTaskRunChangeListener();
+    });
     await act(async () => {
       await Promise.resolve();
+    });
+  }
+
+  function emitUpdate(taskRun: TaskRun, run_controls: Record<string, unknown>) {
+    emitTaskRunChanged({
+      task_run_id: taskRun.id,
+      task_id: taskRun.task_id,
+      status: taskRun.status,
+      change_type: "Updated",
+      task_run: taskRun,
+      run_controls,
     });
   }
 
@@ -77,16 +91,7 @@ describe("useTaskRunChangeListener", () => {
     upsertTaskInQueryCache(task);
     await mountListener();
 
-    act(() => {
-      emitTaskRunChanged({
-        task_run_id: taskRun.id,
-        task_id: task.id,
-        status: taskRun.status,
-        change_type: "Updated",
-        task_run: taskRun,
-        run_controls: { kind: "present", controls },
-      });
-    });
+    emitUpdate(taskRun, { kind: "present", controls });
 
     expect(cachedRuns(task.id)).toEqual([taskRun]);
     expect(cachedTask(task.id)?.run_controls).toEqual(controls);
@@ -106,16 +111,7 @@ describe("useTaskRunChangeListener", () => {
     upsertTaskInQueryCache(task);
     await mountListener();
 
-    act(() => {
-      emitTaskRunChanged({
-        task_run_id: taskRun.id,
-        task_id: task.id,
-        status: taskRun.status,
-        change_type: "Updated",
-        task_run: taskRun,
-        run_controls: { kind: "malformed" },
-      });
-    });
+    emitUpdate(taskRun, { kind: "malformed" });
 
     expect(cachedRuns(task.id)).toEqual([taskRun]);
     expect(cachedTask(task.id)?.run_controls).toEqual(task.run_controls);
@@ -134,16 +130,7 @@ describe("useTaskRunChangeListener", () => {
     );
     await mountListener();
 
-    act(() => {
-      emitTaskRunChanged({
-        task_run_id: taskRun.id,
-        task_id: task.id,
-        status: taskRun.status,
-        change_type: "Updated",
-        task_run: taskRun,
-        run_controls: { kind: "deleted" },
-      });
-    });
+    emitUpdate(taskRun, { kind: "deleted" });
 
     expect(cachedTask(task.id)).toEqual(task);
     expect(cachedRuns(task.id)).toEqual([taskRun]);

@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import { commands, type Task } from "../bindings";
+import { commands, type Step, type Task, type Workflow } from "../bindings";
 import { queryKeys, unwrapCommand } from "../query";
 import {
   SELECTED_PROJECT_TARGET,
@@ -7,6 +7,23 @@ import {
   type ProjectTarget,
 } from "../query/projectTarget";
 import { resolveTaskLocation, type TaskLocation } from "../utils/taskLocation";
+
+function selectTaskLocation(
+  task: Task | null | undefined,
+  canQuery: boolean,
+  step: Step | null | undefined,
+  workflows: readonly Workflow[] | undefined
+): TaskLocation {
+  const resolvedWorkflowId = task?.workflow_id ?? step?.workflow_id;
+  const workflow = workflows?.find(
+    (candidate) => candidate.id === resolvedWorkflowId
+  );
+  return resolveTaskLocation(
+    task ?? { workflow_id: null, current_step_id: null },
+    canQuery ? step : undefined,
+    canQuery ? workflow : undefined
+  );
+}
 
 export function useTaskLocation(
   task: Task | null | undefined,
@@ -28,14 +45,10 @@ export function useTaskLocation(
     enabled: canQuery && Boolean(stepId || workflowId),
   });
 
-  const resolvedWorkflowId = task?.workflow_id ?? stepQuery.data?.workflow_id;
-  const workflow = workflowsQuery.data?.find(
-    (candidate) => candidate.id === resolvedWorkflowId
-  );
-
-  return resolveTaskLocation(
-    task ?? { workflow_id: null, current_step_id: null },
-    canQuery ? stepQuery.data : undefined,
-    canQuery ? workflow : undefined
+  return selectTaskLocation(
+    task,
+    canQuery,
+    stepQuery.data,
+    workflowsQuery.data
   );
 }

@@ -1,8 +1,3 @@
-/**
- * Text size: the one user setting that scales the whole type scale. It sets
- * --text-scale on <html>, which multiplies the root font size, so every rem
- * token (type, and rem-based spacing with it) grows or shrinks together.
- */
 export const TEXT_SIZE_PRESETS = [
   { value: "smaller", label: "Smaller", percent: 85 },
   { value: "small", label: "Small", percent: 92 },
@@ -15,25 +10,20 @@ export const TEXT_SIZE_PRESETS = [
 
 export const MIN_TEXT_SIZE_PERCENT = 75;
 export const MAX_TEXT_SIZE_PERCENT = 150;
-
 export type TextSize = (typeof TEXT_SIZE_PRESETS)[number]["value"] | number;
 
-export function isTextSizePercent(value: unknown): value is number {
-  return typeof value === "number" && Number.isInteger(value) &&
-    value >= MIN_TEXT_SIZE_PERCENT && value <= MAX_TEXT_SIZE_PERCENT;
-}
+export const isTextSizePercent = (value: unknown): value is number =>
+  typeof value === "number" &&
+  Number.isInteger(value) &&
+  value >= MIN_TEXT_SIZE_PERCENT &&
+  value <= MAX_TEXT_SIZE_PERCENT;
 
-export function resolveTextSize(value: unknown): TextSize {
-  if (isTextSizePercent(value)) return value;
-  return TEXT_SIZE_PRESETS.find((preset) => preset.value === value)?.value ?? "default";
-}
+export const resolveTextSize = (value: unknown): TextSize =>
+  isTextSizePercent(value) ? value : (TEXT_SIZE_PRESETS.find((p) => p.value === value)?.value ?? "default");
 
-export function textSizePercent(size: TextSize): number {
-  if (typeof size === "number") return size;
-  return TEXT_SIZE_PRESETS.find((preset) => preset.value === size)?.percent ?? 100;
-}
+export const textSizePercent = (size: TextSize): number =>
+  typeof size === "number" ? size : (TEXT_SIZE_PRESETS.find((p) => p.value === size)?.percent ?? 100);
 
-/** Old reading-size presets, kept only to migrate saved preferences. */
 const LEGACY_READING_PERCENT = new Map<unknown, number>([
   ["smaller", 85],
   ["small", 95],
@@ -44,25 +34,12 @@ const LEGACY_READING_PERCENT = new Map<unknown, number>([
   ["extra-large", 130],
 ]);
 
-/**
- * Text size for preferences saved before Text size replaced Density and
- * Reading text size. A non-default reading size wins because the user chose
- * it; otherwise a pinned density maps to the size its small text rendered at
- * (comfortable lifted 12px to 13px, compact dropped it to 11px).
- */
-export function migrateLegacyTextSize(
-  readingTextSize: unknown,
-  density: unknown
-): TextSize {
-  const reading = isTextSizePercent(readingTextSize)
-    ? readingTextSize
-    : LEGACY_READING_PERCENT.get(readingTextSize);
+export function migrateLegacyTextSize(readingTextSize: unknown, density: unknown): TextSize {
+  const reading = isTextSizePercent(readingTextSize) ? readingTextSize : LEGACY_READING_PERCENT.get(readingTextSize);
   if (reading !== undefined && reading !== 100) {
-    return TEXT_SIZE_PRESETS.find((preset) => preset.percent === reading)?.value ?? reading;
+    return TEXT_SIZE_PRESETS.find((p) => p.percent === reading)?.value ?? reading;
   }
-  if (density === "comfortable") return "medium";
-  if (density === "compact") return "small";
-  return "default";
+  return density === "comfortable" ? "medium" : density === "compact" ? "small" : "default";
 }
 
 export const TYPEFACE_ROLES = [
@@ -82,7 +59,7 @@ export function resolveCustomTypefaces(value: unknown): CustomTypefaces {
     const entry = (value as Record<string, unknown>)[id];
     if (typeof entry !== "string") continue;
     const name = entry.trim();
-    if (name && name.length <= 100 && !Array.from(name).some((char) => char < " " || char === "\u007f")) {
+    if (name && name.length <= 100 && !Array.from(name).some((c) => c < " " || c === "\u007f")) {
       fonts[id] = name;
     }
   }

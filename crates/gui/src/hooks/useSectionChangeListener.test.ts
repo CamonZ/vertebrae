@@ -1,14 +1,14 @@
-import { testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import type { Section, SectionChangedEvent } from "../bindings";
+import type { Section, SectionChangedEvent, Task } from "../bindings";
 import { queryClient, queryKeys } from "../query";
 import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useNotificationStore } from "../stores";
-import { createMockTask } from "../test/test-utils";
+import { createMockTask, testProjectScope } from "../test/test-utils";
 
-const mockGetTask = vi.fn();
+type TaskResult = { status: "ok"; data: Task };
+const mockGetTask = vi.fn<(...args: unknown[]) => Promise<TaskResult>>();
 const sectionChangedListen = vi.fn();
 
 let sectionChangedHandler:
@@ -20,7 +20,7 @@ vi.mock("../bindings", () => ({
     getTask: (...args: unknown[]) => mockGetTask(...args),
   },
   events: {
-    taskRelationsChangedEvent: { listen: async () => () => {} },
+    taskRelationsChangedEvent: { listen: () => Promise.resolve(() => {}) },
     sectionChangedEvent: {
       listen: (handler: (event: { payload: SectionChangedEvent }) => void) => {
         sectionChangedHandler = handler;
@@ -34,20 +34,35 @@ vi.mock("../bindings", () => ({
 import { useSectionChangeListener } from "./useSectionChangeListener";
 
 function emitSectionChanged(payload: SectionChangedEvent) {
-  if (!sectionChangedHandler) {
+  const handler = sectionChangedHandler;
+  if (!handler) {
     throw new Error("sectionChanged handler missing");
   }
   act(() => {
-    sectionChangedHandler!({ payload });
+    handler({ payload });
   });
 }
 
 function detailTaskSections(taskId: string): Section[] {
   return (
-    queryClient.getQueryData<ReturnType<typeof createMockTask>>(
+    queryClient.getQueryData<Task>(
       queryKeys.tasks.detail(getSelectedProjectScope(), taskId)
     )?.sections ?? []
   );
+}
+
+async function mountWithTask(originalTask: Task, hydratedTask: Task) {
+  queryClient.setQueryData(
+    queryKeys.tasks.detail(getSelectedProjectScope(), originalTask.id),
+    originalTask
+  );
+  mockGetTask.mockResolvedValue({ status: "ok", data: hydratedTask });
+  renderHook(() => {
+    useSectionChangeListener();
+  });
+  await waitFor(() => {
+    expect(sectionChangedListen).toHaveBeenCalledTimes(1);
+  });
 }
 
 describe("useSectionChangeListener", () => {
@@ -80,16 +95,7 @@ describe("useSectionChangeListener", () => {
       sections: [section],
       updated_at: "2026-06-11T10:00:00Z",
     });
-    queryClient.setQueryData(
-      queryKeys.tasks.detail(getSelectedProjectScope(), taskId),
-      originalTask
-    );
-    mockGetTask.mockResolvedValue({ status: "ok", data: hydratedTask });
-
-    renderHook(() => useSectionChangeListener());
-    await waitFor(() => {
-      expect(sectionChangedListen).toHaveBeenCalledTimes(1);
-    });
+    await mountWithTask(originalTask, hydratedTask);
 
     emitSectionChanged({
       scope: { ...testProjectScope },
@@ -128,16 +134,7 @@ describe("useSectionChangeListener", () => {
       sections: [],
       updated_at: "2026-06-11T10:05:00Z",
     });
-    queryClient.setQueryData(
-      queryKeys.tasks.detail(getSelectedProjectScope(), taskId),
-      originalTask
-    );
-    mockGetTask.mockResolvedValue({ status: "ok", data: hydratedTask });
-
-    renderHook(() => useSectionChangeListener());
-    await waitFor(() => {
-      expect(sectionChangedListen).toHaveBeenCalledTimes(1);
-    });
+    await mountWithTask(originalTask, hydratedTask);
 
     emitSectionChanged({
       scope: { ...testProjectScope },

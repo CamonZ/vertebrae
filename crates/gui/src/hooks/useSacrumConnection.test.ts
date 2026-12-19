@@ -4,12 +4,11 @@ import { createElement, type ReactNode } from "react";
 import { QueryClientProvider } from "@tanstack/react-query";
 import { queryClient, queryKeys } from "../query";
 
-const mockGetSacrumConnectionIdentity = vi.fn();
+const mockGetSacrumConnectionIdentity = vi.hoisted(() => vi.fn());
 
 vi.mock("../bindings", () => ({
   commands: {
-    getSacrumConnectionIdentity: (...args: unknown[]) =>
-      mockGetSacrumConnectionIdentity(...args),
+    getSacrumConnectionIdentity: mockGetSacrumConnectionIdentity,
   },
 }));
 
@@ -35,7 +34,9 @@ describe("useSacrumConnection", () => {
     const { result } = renderHook(() => useSacrumConnection(), { wrapper });
 
     expect(result.current.isLoading).toBe(true);
-    await waitFor(() => expect(result.current.identity).toBe("identity-a"));
+    await waitFor(() => {
+      expect(result.current.identity).toBe("identity-a");
+    });
     expect(result.current.isLoading).toBe(false);
   });
 
@@ -45,7 +46,9 @@ describe("useSacrumConnection", () => {
       .mockResolvedValue({ status: "ok", data: "identity-b" });
 
     const { result } = renderHook(() => useSacrumConnection(), { wrapper });
-    await waitFor(() => expect(result.current.identity).toBe("identity-a"));
+    await waitFor(() => {
+      expect(result.current.identity).toBe("identity-a");
+    });
 
     queryClient.setQueryData(queryKeys.daemons.fleet("identity-a"), []);
     queryClient.setQueryData(
@@ -57,7 +60,9 @@ describe("useSacrumConnection", () => {
     await queryClient.invalidateQueries({
       queryKey: queryKeys.sacrumConnection(),
     });
-    await waitFor(() => expect(result.current.identity).toBe("identity-b"));
+    await waitFor(() => {
+      expect(result.current.identity).toBe("identity-b");
+    });
 
     expect(
       queryClient.getQueryData(queryKeys.daemons.fleet("identity-a"))
@@ -78,9 +83,9 @@ describe("useSacrumConnection", () => {
       .mockResolvedValue({ status: "ok", data: "identity-b" });
 
     const first = renderHook(() => useSacrumConnection(), { wrapper });
-    await waitFor(() =>
-      expect(first.result.current.identity).toBe("identity-a")
-    );
+    await waitFor(() => {
+      expect(first.result.current.identity).toBe("identity-a");
+    });
     first.unmount();
 
     queryClient.setQueryData(queryKeys.daemons.fleet("identity-a"), []);
@@ -89,9 +94,9 @@ describe("useSacrumConnection", () => {
       queryKey: queryKeys.sacrumConnection(),
     });
     const second = renderHook(() => useSacrumConnection(), { wrapper });
-    await waitFor(() =>
-      expect(second.result.current.identity).toBe("identity-b")
-    );
+    await waitFor(() => {
+      expect(second.result.current.identity).toBe("identity-b");
+    });
 
     expect(
       queryClient.getQueryData(queryKeys.daemons.fleet("identity-a"))

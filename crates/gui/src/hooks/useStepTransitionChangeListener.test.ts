@@ -1,35 +1,36 @@
-import { testProjectScope } from "../test/test-utils";
+import { createMockStep, testProjectScope } from "../test/test-utils";
 import { act, renderHook, waitFor } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import type { StepTransitionChangedEvent } from "../bindings";
 import { queryClient, queryKeys } from "../query";
 import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
-import { createMockStep } from "../test/test-utils";
 import { useNotificationStore } from "../stores";
 
-const { handlers, listen } = vi.hoisted(() => ({
-  handlers: [] as Array<
-    (event: { payload: StepTransitionChangedEvent }) => void
-  >,
-  listen: vi.fn(),
-}));
+type Handler = (event: { payload: StepTransitionChangedEvent }) => void;
+const { handlers, listen } = vi.hoisted(() => ({ handlers: [] as Handler[], listen: vi.fn() }));
 
 vi.mock("../bindings", () => ({
   events: {
     stepTransitionChangedEvent: {
-      listen: (
-        handler: (event: { payload: StepTransitionChangedEvent }) => void
-      ) => {
-        handlers.push(handler);
-        listen(handler);
-        return Promise.resolve(vi.fn());
-      },
+      listen: (handler: Handler) => { handlers.push(handler); listen(handler); return Promise.resolve(() => {}); },
     },
   },
 }));
 
 import { useStepTransitionChangeListener } from "./useStepTransitionChangeListener";
+
+const emit = (handler: Handler | undefined, overrides: Partial<StepTransitionChangedEvent> = {}) => {
+  if (!handler) throw new Error("handler missing");
+  act(() => {
+    handler({
+      payload: {
+        scope: { ...testProjectScope }, transition_id: "t-1", from_step_id: "from",
+        to_step_id: "to", label: null, session: null, change_type: "Created", ...overrides,
+      },
+    });
+  });
+};
 
 describe("useStepTransitionChangeListener", () => {
   beforeEach(() => {
@@ -40,76 +41,25 @@ describe("useStepTransitionChangeListener", () => {
     queryClient.clear();
   });
 
-  it("applies created, updated and deleted edges to the source step cache", async () => {
+  it("applies created/updated/deleted edges to the source step cache and ignores stale listeners after reset", async () => {
     const key = queryKeys.steps.byId(getSelectedProjectScope(), "from");
-    queryClient.setQueryData(
-      key,
-      createMockStep({ id: "from", transitions_to: ["other"] })
-    );
-    renderHook(() => useStepTransitionChangeListener());
-    await waitFor(() => expect(listen).toHaveBeenCalledTimes(1));
-    const emit = (payload: Partial<StepTransitionChangedEvent>) =>
-      act(() =>
-        handlers[0]({
-          payload: {
-            scope: { ...testProjectScope },
-            transition_id: "t-1",
-            from_step_id: "from",
-            to_step_id: "to",
-            label: null,
-            session: null,
-            change_type: "Created",
-            ...payload,
-          },
-        })
-      );
-
-    emit({});
-    expect(queryClient.getQueryData(key)).toMatchObject({
-      transitions_to: ["other", "to"],
-      transition_sessions: {},
-    });
-
-    emit({ change_type: "Updated", session: { mode: "fork", step_id: null } });
-    expect(queryClient.getQueryData(key)).toMatchObject({
-      transitions_to: ["other", "to"],
-      transition_sessions: { to: { mode: "fork", step_id: null } },
-    });
-
-    emit({ change_type: "Deleted" });
-    expect(queryClient.getQueryData(key)).toMatchObject({
-      transitions_to: ["other"],
-      transition_sessions: {},
-    });
-  });
-
-  it("ignores delayed events from a previous project generation", async () => {
+    queryClient.setQueryData(key, createMockStep({ id: "from", transitions_to: ["other"] }));
     const onChange = vi.fn();
-    renderHook(() =>
-      useStepTransitionChangeListener({
-        onStepTransitionChange: onChange,
-      })
-    );
-    await waitFor(() => expect(listen).toHaveBeenCalledTimes(1));
-    const staleHandler = handlers[0];
+    renderHook(() => { useStepTransitionChangeListener({ onStepTransitionChange: onChange }); });
+    await waitFor(() => { expect(listen).toHaveBeenCalledTimes(1); });
+    const staleHandler = handlers.at(0);
 
-    act(() => resetProjectScopedStores());
-    await waitFor(() => expect(listen).toHaveBeenCalledTimes(2));
+    emit(staleHandler);
+    expect(queryClient.getQueryData(key)).toMatchObject({ transitions_to: ["other", "to"], transition_sessions: {} });
+    emit(staleHandler, { change_type: "Updated", session: { mode: "fork", step_id: null } });
+    expect(queryClient.getQueryData(key)).toMatchObject({ transitions_to: ["other", "to"], transition_sessions: { to: { mode: "fork", step_id: null } } });
+    emit(staleHandler, { change_type: "Deleted" });
+    expect(queryClient.getQueryData(key)).toMatchObject({ transitions_to: ["other"], transition_sessions: {} });
 
-    act(() => {
-      staleHandler({
-        payload: {
-          scope: { ...testProjectScope },
-          transition_id: "stale-transition",
-          from_step_id: "old-from",
-          to_step_id: "old-to",
-          label: null,
-          session: null,
-          change_type: "Created",
-        },
-      });
-    });
-
+    onChange.mockClear();
+    act(() => { resetProjectScopedStores(); });
+    await waitFor(() => { expect(listen).toHaveBeenCalledTimes(2); });
+    emit(staleHandler, { transition_id: "stale-transition", from_step_id: "old-from", to_step_id: "old-to" });
     expect(onChange).not.toHaveBeenCalled();
     expect(useNotificationStore.getState().notifications).toHaveLength(0);
   });

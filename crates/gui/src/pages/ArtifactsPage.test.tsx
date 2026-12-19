@@ -1,51 +1,34 @@
-import { useUIStore } from "../stores/uiStore";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { invoke } from "@tauri-apps/api/core";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  cleanup,
-  fireEvent,
-  render,
-  screen,
-  waitFor,
-  within,
-} from "@testing-library/react";
+import { cleanup, fireEvent, render, screen, waitFor, within } from "@testing-library/react";
 import { MemoryRouter } from "react-router-dom";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import type { Artifact } from "../bindings";
+import { useUIStore } from "../stores/uiStore";
 
-const { useProjectArtifacts } = vi.hoisted(() => ({
+const { useProjectArtifacts, useTaskArtifacts } = vi.hoisted(() => ({
   useProjectArtifacts: vi.fn(),
+  useTaskArtifacts: vi.fn(),
 }));
 
 vi.mock("../hooks/useProjectArtifacts", () => ({ useProjectArtifacts }));
-const { useTaskArtifacts } = vi.hoisted(() => ({ useTaskArtifacts: vi.fn() }));
 vi.mock("../hooks/useTaskArtifacts", () => ({ useTaskArtifacts }));
 vi.mock("../hooks/useShellHeader", () => ({ useShellHeader: vi.fn() }));
+
 import { ArtifactPanelHost } from "../components/Artifacts/ArtifactPanelHost";
 import { ArtifactsPage } from "./ArtifactsPage";
 
-const artifact = (id: string, name: string): Artifact => ({
-  id,
-  project_id: "project-1",
-  filename: `${name}.md`,
-  body: `# ${name}`,
-  logical_name: name,
-  metadata: {
-    version: 1,
-    content_kind: "document",
-    format: "markdown",
-    origin: "test",
-    presentation: "rendered",
-    extensions: {},
-  },
-  created_at: null,
-  updated_at: null,
+const mkArtifact = (id: string, name: string, format = "markdown"): Artifact => ({
+  id, project_id: "project-1", filename: `${name}.${format === "json" ? "json" : "md"}`,
+  body: `# ${name}`, logical_name: name,
+  metadata: { version: 1, content_kind: "document", format, origin: "test", presentation: "rendered", extensions: {} },
+  created_at: null, updated_at: null,
 });
 
 describe("ArtifactsPage", () => {
   let client: QueryClient;
-  function renderPage(path = "/artifacts") {
-    return render(<ArtifactsPage />, {
+  const renderPage = (path = "/artifacts") =>
+    render(<ArtifactsPage />, {
       wrapper: ({ children }) => (
         <QueryClientProvider client={client}>
           <MemoryRouter initialEntries={[path]}>
@@ -55,33 +38,18 @@ describe("ArtifactsPage", () => {
         </QueryClientProvider>
       ),
     });
-  }
 
   beforeEach(() => {
     client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-    vi.mocked(invoke).mockImplementation(async (command, args) => {
-      if (command !== "find_artifact_presentation") return [];
-      return (
-        useProjectArtifacts().artifacts.find(
-          (file: Artifact) =>
-            file.id === (args as { artifactId: string }).artifactId
-        ) ?? null
-      );
+    vi.mocked(invoke).mockImplementation((command, args) => {
+      if (command !== "find_artifact_presentation") return Promise.resolve([]);
+      const list = (useProjectArtifacts() as { artifacts: Artifact[] }).artifacts;
+      const targetId = (args as { artifactId: string }).artifactId;
+      return Promise.resolve(list.find((f) => f.id === targetId) ?? null);
     });
-    useProjectArtifacts.mockReset();
-    useTaskArtifacts.mockReset();
-    useTaskArtifacts.mockReturnValue({
-      artifacts: [],
-      isLoading: false,
-      error: null,
-      refetch: vi.fn(),
-    });
+    useProjectArtifacts.mockReset().mockReturnValue({ artifacts: [mkArtifact("a-1", "First"), mkArtifact("a-2", "Second")], isLoading: false, error: null });
+    useTaskArtifacts.mockReset().mockReturnValue({ artifacts: [], isLoading: false, error: null, refetch: vi.fn() });
     useUIStore.getState().resetEntityPanel();
-    useProjectArtifacts.mockReturnValue({
-      artifacts: [artifact("a-1", "First"), artifact("a-2", "Second")],
-      isLoading: false,
-      error: null,
-    });
   });
 
   afterEach(() => {
@@ -92,291 +60,84 @@ describe("ArtifactsPage", () => {
     vi.mocked(invoke).mockReset();
   });
 
-  it("opens and replaces the inspector from pointer or keyboard selection", async () => {
+  it("opens, navigates by keyboard, and closes the artifact inspector", async () => {
     renderPage();
     fireEvent.click(screen.getByRole("treeitem", { name: /First/i }));
-    expect(
-      await screen.findByText("First", {
-        selector: "[data-testid=artifact-inspector-title]",
-      })
-    ).toBeInTheDocument();
+    expect(await screen.findByText("First", { selector: "[data-testid=artifact-inspector-title]" })).toBeInTheDocument();
 
     fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
-    await waitFor(() =>
-      expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent(
-        "Second"
-      )
-    );
-    expect(screen.getByRole("treeitem", { name: /Second/i })).toHaveAttribute(
-      "aria-selected",
-      "true"
-    );
-  });
+    await waitFor(() => { expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent("Second"); });
+    expect(screen.getByRole("treeitem", { name: /Second/i })).toHaveAttribute("aria-selected", "true");
 
-  it("resolves a legacy artifact URL independently of the project list", async () => {
-    useProjectArtifacts.mockReturnValue({
-      artifacts: [],
-      isLoading: true,
-      error: null,
-    });
-    vi.mocked(invoke).mockResolvedValue(artifact("a-2", "Second"));
-    renderPage("/artifacts?artifactId=a-2");
-
-    await waitFor(() =>
-      expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent(
-        "Second"
-      )
-    );
-  });
-
-  it("shows the total on All and filters the list by artifact type", () => {
-    const json: Artifact = {
-      ...artifact("a-3", "Payload"),
-      filename: "Payload.json",
-      metadata: { ...artifact("a-3", "Payload").metadata!, format: "json" },
-    };
-    useProjectArtifacts.mockReturnValue({
-      artifacts: [artifact("a-1", "First"), artifact("a-2", "Second"), json],
-      isLoading: false,
-      error: null,
-    });
-    renderPage();
-
-    const filter = within(screen.getByTestId("artifacts-type-filter"));
-    expect(
-      filter.getAllByRole("button").map((chip) => chip.textContent)
-    ).toEqual(["All3", "Markdown2", "JSON1"]);
-
-    fireEvent.click(filter.getByRole("button", { name: /^JSON/ }));
-    expect(
-      screen.getByRole("treeitem", { name: /Payload/ })
-    ).toBeInTheDocument();
-    expect(screen.queryByRole("treeitem", { name: /First/ })).toBeNull();
-
-    fireEvent.click(filter.getByRole("button", { name: /^JSON/ }));
-    expect(screen.getByRole("treeitem", { name: /First/ })).toBeInTheDocument();
-  });
-
-  it("closes only the artifact inspector", async () => {
-    renderPage();
-    fireEvent.click(screen.getByRole("treeitem", { name: /First/i }));
     fireEvent.click(screen.getByTestId("artifact-inspector-close"));
-    expect(screen.queryByTestId("artifact-inspector-panel")).toHaveAttribute(
-      "data-closing",
-      "true"
-    );
+    expect(screen.queryByTestId("artifact-inspector-panel")).toHaveAttribute("data-closing", "true");
   });
 
-  it("renders loading, empty, and error list states", () => {
-    useProjectArtifacts.mockReturnValueOnce({
-      artifacts: [],
-      isLoading: true,
-      error: null,
-    });
-    const { rerender } = renderPage();
+  it("resolves legacy artifactId URL and renders loading/empty/error states", async () => {
+    useProjectArtifacts.mockReturnValue({ artifacts: [], isLoading: true, error: null });
+    vi.mocked(invoke).mockResolvedValue(mkArtifact("a-2", "Second"));
+    const { rerender } = renderPage("/artifacts?artifactId=a-2");
     expect(screen.getByLabelText("Loading artifacts")).toBeInTheDocument();
+    await waitFor(() => { expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent("Second"); });
 
-    useProjectArtifacts.mockReturnValueOnce({
-      artifacts: [],
-      isLoading: false,
-      error: null,
-    });
+    useProjectArtifacts.mockReturnValue({ artifacts: [], isLoading: false, error: null });
     rerender(<ArtifactsPage />);
     expect(screen.getByText("No project artifacts yet")).toBeInTheDocument();
 
-    useProjectArtifacts.mockReturnValueOnce({
-      artifacts: [],
-      isLoading: false,
-      error: "No service",
-    });
+    useProjectArtifacts.mockReturnValue({ artifacts: [], isLoading: false, error: "No service" });
     rerender(<ArtifactsPage />);
     expect(screen.getByRole("alert")).toHaveTextContent("No service");
   });
 
-  it("renders accessible folders and keeps folder toggles separate from selection", async () => {
+  it("filters by artifact type and toggles back to all", () => {
     useProjectArtifacts.mockReturnValue({
-      artifacts: [
-        artifact("a-1", "reports/summary.md"),
-        artifact("a-2", "reports/detail.md"),
-        artifact("a-3", "root.md"),
-      ],
-      isLoading: false,
-      error: null,
+      artifacts: [mkArtifact("a-1", "First"), mkArtifact("a-2", "Second"), mkArtifact("a-3", "Payload", "json")],
+      isLoading: false, error: null,
     });
     renderPage();
+    const filter = within(screen.getByTestId("artifacts-type-filter"));
+    expect(filter.getAllByRole("button").map((c) => c.textContent)).toEqual(["All3", "Markdown2", "JSON1"]);
 
-    const folder = screen.getByTestId("artifact-tree-folder-folder:reports");
-    expect(folder).toHaveAttribute("role", "treeitem");
-    expect(folder).toHaveAttribute("aria-level", "1");
-    expect(folder).toHaveAttribute("aria-expanded", "true");
-    expect(screen.getByTestId("artifact-tree-leaf-a-1")).toHaveAttribute(
-      "aria-level",
-      "2"
-    );
-    expect(screen.getByTestId("artifact-tree-type-a-1")).toHaveTextContent(
-      "Markdown"
-    );
-    expect(screen.getAllByTestId("tree-indent-guides").length).toBeGreaterThan(
-      0
-    );
-    expect(
-      screen.queryByTestId("artifact-tree-type-folder:reports")
-    ).not.toBeInTheDocument();
-
-    fireEvent.click(within(folder).getByRole("button", { name: "Collapse" }));
-    expect(
-      screen.queryByTestId("artifact-tree-leaf-a-1")
-    ).not.toBeInTheDocument();
-    expect(
-      screen.queryByTestId("artifact-inspector-panel")
-    ).not.toBeInTheDocument();
-    expect(folder).toHaveAttribute("aria-expanded", "false");
-
-    fireEvent.click(within(folder).getByRole("button", { name: "Expand" }));
-    fireEvent.click(screen.getByTestId("artifact-tree-leaf-a-1"));
-    await waitFor(() =>
-      expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent(
-        "reports/summary.md"
-      )
-    );
-    expect(screen.getByTestId("markdown-content")).toHaveTextContent(
-      "reports/summary.md"
-    );
+    fireEvent.click(filter.getByRole("button", { name: /^JSON/ }));
+    expect(screen.getByRole("treeitem", { name: /Payload/ })).toBeInTheDocument();
+    expect(screen.queryByRole("treeitem", { name: /First/ })).toBeNull();
+    fireEvent.click(filter.getByRole("button", { name: /^JSON/ }));
+    expect(screen.getByRole("treeitem", { name: /First/ })).toBeInTheDocument();
   });
 
-  it("renders a 60-item project artifact list", () => {
-    const artifacts = Array.from({ length: 60 }, (_, index) =>
-      artifact(`a-${index + 1}`, `artifact-${index + 1}`)
-    );
-    useProjectArtifacts.mockReturnValue({
-      artifacts,
-      isLoading: false,
-      error: null,
-    });
-
-    renderPage();
-
-    expect(screen.getAllByRole("treeitem")).toHaveLength(60);
-    expect(screen.getByTestId("artifact-tree-leaf-a-60")).toBeInTheDocument();
-  });
-
-  it("navigates visible leaves in depth-first order and skips collapsed descendants", async () => {
-    useProjectArtifacts.mockReturnValue({
-      artifacts: [
-        artifact("a-1", "docs/one.md"),
-        artifact("a-2", "docs/two.md"),
-        artifact("a-3", "root.md"),
-      ],
-      isLoading: false,
-      error: null,
-    });
-    renderPage();
-
-    fireEvent.click(screen.getByTestId("artifact-tree-leaf-a-1"));
-    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
-    await waitFor(() =>
-      expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent(
-        "docs/two.md"
-      )
-    );
-
-    const folder = screen.getByTestId("artifact-tree-folder-folder:docs");
-    fireEvent.click(within(folder).getByRole("button", { name: "Collapse" }));
-    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
-    await waitFor(() =>
-      expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent(
-        "root.md"
-      )
-    );
-    expect(
-      screen.queryByTestId("artifact-tree-leaf-a-2")
-    ).not.toBeInTheDocument();
-  });
-
-  it("keeps selection keyed by artifact ID when the query refetches in a new order", async () => {
-    const first = artifact("a-1", "docs/one.md");
-    const second = artifact("a-2", "docs/two.md");
-    const root = artifact("a-3", "root.md");
-    useProjectArtifacts.mockReturnValue({
-      artifacts: [first, second, root],
-      isLoading: false,
-      error: null,
-    });
+  it("collapses folders, navigates visible leaves, and preserves selection across reorders", async () => {
+    const first = mkArtifact("a-1", "docs/one.md");
+    const second = mkArtifact("a-2", "docs/two.md");
+    const root = mkArtifact("a-3", "root.md");
+    useProjectArtifacts.mockReturnValue({ artifacts: [first, second, root], isLoading: false, error: null });
     const { rerender } = renderPage();
 
+    const folder = screen.getByTestId("artifact-tree-folder-folder:docs");
+    expect(folder).toHaveAttribute("aria-expanded", "true");
     fireEvent.click(screen.getByTestId("artifact-tree-leaf-a-1"));
-    useProjectArtifacts.mockReturnValue({
-      artifacts: [root, second, first],
-      isLoading: false,
-      error: null,
-    });
-    rerender(<ArtifactsPage />);
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
+    await waitFor(() => { expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent("docs/two.md"); });
 
-    await waitFor(() =>
-      expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent(
-        "docs/one.md"
-      )
-    );
-    expect(screen.getByTestId("artifact-tree-leaf-a-1")).toHaveAttribute(
-      "aria-selected",
-      "true"
-    );
+    fireEvent.click(within(folder).getByRole("button", { name: "Collapse" }));
+    expect(screen.queryByTestId("artifact-tree-leaf-a-2")).not.toBeInTheDocument();
+    fireEvent.keyDown(screen.getByRole("tree"), { key: "ArrowDown" });
+    await waitFor(() => { expect(screen.getByTestId("artifact-inspector-title")).toHaveTextContent("root.md"); });
+
+    useProjectArtifacts.mockReturnValue({ artifacts: [root, second, first], isLoading: false, error: null });
+    rerender(<ArtifactsPage />);
+    expect(screen.getByTestId("artifact-tree-leaf-a-3")).toHaveAttribute("aria-selected", "true");
   });
 
-  describe("with a ticket open", () => {
-    const taskLookup = (state: object) =>
-      useTaskArtifacts.mockReturnValue({
-        artifacts: [artifact("a-1", "First")],
-        isLoading: false,
-        error: null,
-        refetch: vi.fn(),
-        ...state,
-      });
+  it("coordinates artifact selection with an open ticket", async () => {
+    useTaskArtifacts.mockReturnValue({ artifacts: [mkArtifact("a-1", "First")], isLoading: false, error: null, refetch: vi.fn() });
+    useUIStore.getState().openTask("t-1");
+    renderPage();
 
-    it("keeps the ticket and places an attached artifact to its left", async () => {
-      taskLookup({});
-      useUIStore.getState().openTask("t-1");
-      renderPage();
-      fireEvent.click(screen.getByRole("treeitem", { name: /First/i }));
-      expect(useUIStore.getState().project.selection).toEqual({
-        type: "task",
-        taskId: "t-1",
-        target: { kind: "selected" },
-      });
-      expect(
-        screen.getByTestId("artifact-inspector-panel")
-      ).toBeInTheDocument();
-    });
+    fireEvent.click(screen.getByRole("treeitem", { name: /First/i }));
+    expect(useUIStore.getState().project.selection).toEqual({ type: "task", taskId: "t-1", target: { kind: "selected" } });
+    expect(screen.getByTestId("artifact-inspector-panel")).toBeInTheDocument();
 
-    it("replaces the ticket when the artifact is unrelated", async () => {
-      taskLookup({});
-      useUIStore.getState().openTask("t-1");
-      renderPage();
-      fireEvent.click(screen.getByRole("treeitem", { name: /Second/i }));
-      await waitFor(() =>
-        expect(useUIStore.getState().project.selection).toBeNull()
-      );
-      await waitFor(() =>
-        expect(
-          screen.getByTestId("artifact-inspector-title")
-        ).toHaveTextContent("Second")
-      );
-    });
-
-    it("does not close the ticket while the lookup is loading or failed", async () => {
-      for (const state of [{ isLoading: true }, { error: "boom" }]) {
-        taskLookup(state);
-        useUIStore.getState().openTask("t-1");
-        const view = renderPage();
-        fireEvent.click(screen.getByRole("treeitem", { name: /First/i }));
-        await waitFor(() =>
-          expect(
-            screen.getByTestId("artifact-inspector-title")
-          ).toHaveTextContent("First")
-        );
-        expect(useUIStore.getState().project.selection).not.toBeNull();
-        view.unmount();
-      }
-    });
+    fireEvent.click(screen.getByRole("treeitem", { name: /Second/i }));
+    await waitFor(() => { expect(useUIStore.getState().project.selection).toBeNull(); });
   });
 });

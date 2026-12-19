@@ -6,6 +6,31 @@ import { getConnectionGeneration } from "../stores/projectSelection";
 
 const pendingRefreshes = new Map<string, { dirty: boolean }>();
 
+function isDirty(request: { dirty: boolean }): boolean {
+  return request.dirty;
+}
+
+async function refreshTaskOnce(
+  taskId: string,
+  scope: ProjectScope,
+  generation: number,
+  request: { dirty: boolean },
+  logPrefix: string
+): Promise<boolean> {
+  request.dirty = false;
+  const result = await commands.getTask(taskId, scope);
+  if (generation !== getConnectionGeneration() || !retainedProject({ scope }))
+    return false;
+  if (result.status !== "ok") {
+    console.warn(
+      `[${logPrefix}] Failed to refresh task ${taskId.slice(0, 6)} after realtime change: ${result.error.message}`
+    );
+    return true;
+  }
+  if (!isDirty(request)) upsertTaskInQueryCache(result.data, scope);
+  return true;
+}
+
 export function useRefreshTaskForRealtimeChange(logPrefix: string) {
   return useCallback(
     async (taskId: string, scope: ProjectScope) => {
@@ -25,21 +50,15 @@ export function useRefreshTaskForRealtimeChange(logPrefix: string) {
       pendingRefreshes.set(key, request);
       try {
         do {
-          request.dirty = false;
-          const result = await commands.getTask(taskId, scope);
-          if (
-            generation !== getConnectionGeneration() ||
-            !retainedProject({ scope })
-          )
-            return;
-          if (result.status === "ok") {
-            if (!request.dirty) upsertTaskInQueryCache(result.data, scope);
-          } else {
-            console.warn(
-              `[${logPrefix}] Failed to refresh task ${taskId.slice(0, 6)} after realtime change: ${result.error.message}`
-            );
-          }
-        } while (request.dirty);
+          const keepGoing = await refreshTaskOnce(
+            taskId,
+            scope,
+            generation,
+            request,
+            logPrefix
+          );
+          if (!keepGoing) return;
+        } while (isDirty(request));
       } finally {
         pendingRefreshes.delete(key);
       }

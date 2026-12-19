@@ -5,6 +5,7 @@ import {
   getLocalChatLifecycle,
   isLocalChatLifecycleBusy,
   useChatStore,
+  type ChatSession,
 } from "../stores/chatStore";
 import { usePreferencesStore } from "../stores/preferencesStore";
 import type { GateChatStatus } from "../utils/gateChat";
@@ -29,6 +30,13 @@ export interface GateSteering {
   keepGoing: () => void;
 }
 
+function sessionById(
+  sessions: Partial<Record<string, ChatSession>>,
+  sessionId: string
+): ChatSession | undefined {
+  return sessions[sessionId];
+}
+
 /**
  * Steers a stalled draftable gate chat from draft progress. The stall count
  * is the user's completed turns since the draft last changed, the gate was
@@ -47,15 +55,20 @@ export function useGateSteering(
   const busy = useChatStore((state) =>
     isLocalChatLifecycleBusy(getLocalChatLifecycle(state.sessions[sessionId]))
   );
-  const messages = useChatStore((state) => state.sessions[sessionId]?.messages);
+  const messages = useChatStore(
+    (state) => sessionById(state.sessions, sessionId)?.messages
+  );
   const hasBackendSession = useChatStore(
-    (state) => !!optionalPhase(state.sessions[sessionId])?.backend
+    (state) => !!optionalPhase(sessionById(state.sessions, sessionId))?.backend
   );
   const resetAt = useChatStore(
-    (state) => state.sessions[sessionId]?.gateSteering?.resetAt ?? null
+    (state) =>
+      sessionById(state.sessions, sessionId)?.gateSteering?.resetAt ?? null
   );
   const softHintBaseline = useChatStore(
-    (state) => state.sessions[sessionId]?.gateSteering?.softHintBaseline ?? null
+    (state) =>
+      sessionById(state.sessions, sessionId)?.gateSteering?.softHintBaseline ??
+      null
   );
   const setGateSteering = useChatStore((state) => state.setGateSteering);
   const thresholds = usePreferencesStore((state) => state.gateSteeringThresholds);
@@ -94,10 +107,11 @@ export function useGateSteering(
     tier,
     stalledTurns,
     remaining,
-    keepGoing: () =>
+    keepGoing: () => {
       setGateSteering(sessionId, {
         resetAt: Date.now(),
         softHintBaseline: null,
-      }),
+      });
+    },
   };
 }

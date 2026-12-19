@@ -57,7 +57,7 @@ function useThemeSelection(name: string): string | null {
   useEffect(() => {
     if (themeSelections.has(name)) return;
     let cancelled = false;
-    import("@pierre/diffs")
+    void import("@pierre/diffs")
       .then(({ getResolvedOrResolveTheme }) =>
         getResolvedOrResolveTheme(name, CODE_HIGHLIGHTER)
       )

@@ -25,7 +25,8 @@ export function useChatAttention(sessionId: string): ChatAttention {
   const record = useAttentionRecord(sessionId);
   return useChatStore(
     useShallow((state) => {
-      const session = state.sessions[sessionId];
+      const sessions: Partial<Record<string, ChatSession>> = state.sessions;
+      const session = sessions[sessionId];
       return session ? deriveChatAttention(session, record) : IDLE;
     })
   );
@@ -81,7 +82,9 @@ function windowAttended() {
 function useWindowAttended(): boolean {
   const [attended, setAttended] = useState(windowAttended);
   useEffect(() => {
-    const update = () => setAttended(windowAttended());
+    const update = () => {
+      setAttended(windowAttended());
+    };
     window.addEventListener("focus", update);
     window.addEventListener("blur", update);
     document.addEventListener("visibilitychange", update);
@@ -103,7 +106,8 @@ function useWindowAttended(): boolean {
 export function useMarkChatTurnViewed(sessionId: string, shown: boolean) {
   const panelOpen = useChatStore((state) => state.panelOpen);
   const turnKey = useChatStore((state) => {
-    const session = state.sessions[sessionId];
+    const sessions: Partial<Record<string, ChatSession>> = state.sessions;
+    const session = sessions[sessionId];
     return session
       ? (chatTurnSignals(session.messages).completedTurn?.key ?? null)
       : null;

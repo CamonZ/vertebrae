@@ -43,13 +43,13 @@ describe("useRunChatDeepLink", () => {
   it("opens the named run scrolled to the exec thread and clears the hash", async () => {
     renderAt("/tasks#task=t1&run=r1&exec=e1");
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mocks.openRunInChat).toHaveBeenCalledWith({
         taskId: "t1",
         runId: "r1",
         threadId: "e1",
-      })
-    );
+      });
+    });
     expect(currentHash).toBe("");
     expect(mocks.resolveTaskRunTarget).not.toHaveBeenCalled();
   });
@@ -62,13 +62,13 @@ describe("useRunChatDeepLink", () => {
 
     renderAt("/settings#task=t1");
 
-    await waitFor(() =>
+    await waitFor(() => {
       expect(mocks.openRunInChat).toHaveBeenCalledWith({
         taskId: "t1",
         runId: "r-latest",
         threadId: null,
-      })
-    );
+      });
+    });
   });
 
   it("ignores unrelated hashes", () => {

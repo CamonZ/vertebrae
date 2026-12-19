@@ -15,7 +15,7 @@ import { getSelectedProjectScope } from "../stores/projectSelection";
 const mockGetTaskRuns = vi.hoisted(() => vi.fn());
 
 vi.mock("../bindings", () => ({
-  commands: { getTaskRuns: (...args: unknown[]) => mockGetTaskRuns(...args) },
+  commands: { getTaskRuns: mockGetTaskRuns },
 }));
 
 import {
@@ -99,7 +99,9 @@ describe("useTaskRuns", () => {
       wrapper: QueryWrapper,
     });
 
-    await waitFor(() => expect(result.current.activeRun).toEqual(taskRun));
+    await waitFor(() => {
+      expect(result.current.activeRun).toEqual(taskRun);
+    });
     expect(mockGetTaskRuns).toHaveBeenCalledWith("task-live", testProjectScope);
   });
 
@@ -147,7 +149,9 @@ describe("useTaskRuns", () => {
       wrapper: QueryWrapper,
     });
 
-    await waitFor(() => expect(result.current.runs).toHaveLength(2));
+    await waitFor(() => {
+      expect(result.current.runs).toHaveLength(2);
+    });
     expect(mockGetTaskRuns).toHaveBeenCalledWith("task-trace", testProjectScope);
   });
 });

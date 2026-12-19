@@ -2,45 +2,38 @@ import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import { renderHook, waitFor } from "@testing-library/react";
 import { commands, type LocalChatSessionIndexEntry } from "../bindings";
 import { queryClient } from "../query/queryClient";
-import {
-  applyCatalogEntries,
-  readSessions,
-  useSaveFailure,
-  useSessionHistory,
-} from "../query/localChatSessionQueries";
+import { applyCatalogEntries, readSessions, useSaveFailure, useSessionHistory } from "../query/localChatSessionQueries";
 import type { ChatSession } from "../stores/chatStore";
 import {
+  clearLastUsedLocalChatModelId,
   hydrateLocalChatSessionIndex,
+  isLocalChatSessionCleared,
   latestPersisted,
   listPersistedLocalChatSessions,
+  loadLastUsedLocalChatModelId,
   loadPersistedLocalChatSession,
+  markLocalChatSessionCleared,
+  persistLastUsedLocalChatModelId,
   persistLocalChatSession,
   refreshLocalChatSessionIndex,
   removePersistedLocalChatSession,
   retryCatalogSave,
   toIndexEntry,
-  markLocalChatSessionCleared,
-  isLocalChatSessionCleared,
-  persistLastUsedLocalChatModelId,
-  loadLastUsedLocalChatModelId,
-  clearLastUsedLocalChatModelId,
 } from "../query/localChatPersistence";
 
 const ok = <T>(data: T) => ({ status: "ok" as const, data });
-function chat(id: string, patch: Partial<ChatSession> = {}): ChatSession {
-  return {
-    id,
-    label: id,
-    projectPath: "/a",
-    harness: "claude",
-    status: "open",
-    backendSessionId: "live",
-    messages: [],
-    providerResumeId: id,
-    updatedAt: "2026-01-01T00:00:00Z",
-    ...patch,
-  };
-}
+const chat = (id: string, patch: Partial<ChatSession> = {}): ChatSession => ({
+  id,
+  label: id,
+  projectPath: "/a",
+  harness: "claude",
+  status: "open",
+  backendSessionId: "live",
+  messages: [],
+  providerResumeId: id,
+  updatedAt: "2026-01-01T00:00:00Z",
+  ...patch,
+});
 const row = (id: string, patch?: Partial<ChatSession>) => toIndexEntry(chat(id, patch));
 
 beforeEach(() => {
@@ -58,38 +51,25 @@ afterEach(async () => {
 });
 
 it("shares a load across project filters and observes remote moves and deletions", async () => {
-  const load = vi.spyOn(commands, "loadLocalChatSessionIndex");
-  load.mockResolvedValue(ok([row("a"), row("b", { projectPath: "/b" })]));
+  const load = vi.spyOn(commands, "loadLocalChatSessionIndex").mockResolvedValue(ok([row("a"), row("b", { projectPath: "/b" })]));
   const { result, rerender } = renderHook((path: string) => useSessionHistory(path), { initialProps: "/a/" });
-  await waitFor(() => {
-    expect(result.current?.map((s) => s.id)).toEqual(["a"]);
-  });
+  await waitFor(() => { expect(result.current?.map((s) => s.id)).toEqual(["a"]); });
   rerender("/b");
   expect(result.current?.map((s) => s.id)).toEqual(["b"]);
-  applyCatalogEntries([
-    { id: "a", session: row("a", { projectPath: "/b" }) },
-    { id: "b", session: null },
-  ]);
-  await waitFor(() => {
-    expect(result.current?.map((s) => s.id)).toEqual(["a"]);
-  });
+  applyCatalogEntries([{ id: "a", session: row("a", { projectPath: "/b" }) }, { id: "b", session: null }]);
+  await waitFor(() => { expect(result.current?.map((s) => s.id)).toEqual(["a"]); });
   expect(load).toHaveBeenCalledOnce();
 });
 
 it("preserves local edits across a failed save, CDC and retry", async () => {
-  const save = vi.spyOn(commands, "saveLocalChatSessionIndex");
-  save.mockRejectedValueOnce(new Error("locked"));
+  const save = vi.spyOn(commands, "saveLocalChatSessionIndex").mockRejectedValueOnce(new Error("locked"));
   const { result } = renderHook(() => useSaveFailure("local"));
   expect(await persistLocalChatSession(chat("local"))).toBe(false);
-  await waitFor(() => {
-    expect(result.current).toBe(true);
-  });
+  await waitFor(() => { expect(result.current).toBe(true); });
   applyCatalogEntries([{ id: "local", session: null }]);
   expect(latestPersisted()?.id).toBe("local");
   expect(await retryCatalogSave()).toBe(true);
-  await waitFor(() => {
-    expect(result.current).toBe(false);
-  });
+  await waitFor(() => { expect(result.current).toBe(false); });
   expect(save.mock.calls.at(-1)?.[0].changedIds).toEqual(["local"]);
   applyCatalogEntries([{ id: "local", session: null }]);
   expect(readSessions()).toEqual({});
@@ -98,18 +78,9 @@ it("preserves local edits across a failed save, CDC and retry", async () => {
 it("does not acknowledge an edit made during an earlier write", async () => {
   const save = vi.spyOn(commands, "saveLocalChatSessionIndex");
   let finish = () => {};
-  save.mockImplementationOnce(
-    () =>
-      new Promise((resolve) => {
-        finish = () => {
-          resolve(ok(null));
-        };
-      })
-  );
+  save.mockImplementationOnce(() => new Promise((resolve) => { finish = () => { resolve(ok(null)); }; }));
   const first = persistLocalChatSession(chat("a"));
-  await waitFor(() => {
-    expect(save).toHaveBeenCalledOnce();
-  });
+  await waitFor(() => { expect(save).toHaveBeenCalledOnce(); });
   const second = persistLocalChatSession(chat("a", { title: "edited" }));
   applyCatalogEntries([{ id: "a", session: null }]);
   finish();
@@ -122,18 +93,9 @@ it("preserves a concurrent edit and deletion and ignores a retired recovery", as
   await persistLocalChatSession(chat("b"));
   const recover = vi.spyOn(commands, "recoverLocalChatSessionIndex");
   let finish: (rows: LocalChatSessionIndexEntry[]) => void = () => {};
-  recover.mockImplementation(
-    () =>
-      new Promise((resolve) => {
-        finish = (rows) => {
-          resolve(ok(rows));
-        };
-      })
-  );
+  recover.mockImplementation(() => new Promise((resolve) => { finish = (rows) => { resolve(ok(rows)); }; }));
   const read = refreshLocalChatSessionIndex(() => true);
-  await waitFor(() => {
-    expect(recover).toHaveBeenCalledOnce();
-  });
+  await waitFor(() => { expect(recover).toHaveBeenCalledOnce(); });
   await persistLocalChatSession(chat("a", { title: "edited" }));
   removePersistedLocalChatSession("b");
   finish([row("b"), row("c")]);
@@ -143,9 +105,7 @@ it("preserves a concurrent edit and deletion and ignores a retired recovery", as
 
   let active = true;
   const retired = refreshLocalChatSessionIndex(() => active);
-  await waitFor(() => {
-    expect(recover).toHaveBeenCalledTimes(2);
-  });
+  await waitFor(() => { expect(recover).toHaveBeenCalledTimes(2); });
   active = false;
   finish([]);
   expect(await retired).toBeNull();
@@ -185,16 +145,10 @@ it("keeps transcripts and runtime state out of shared metadata and honors explic
 });
 
 it("restores ACP transcripts separately and retires pending questions", async () => {
-  vi.mocked(commands).loadLocalChatSessionIndex.mockResolvedValue(
-    ok([row("a", { harness: "acp", messageCount: 1 })])
-  );
-  vi.spyOn(commands, "loadAcpTranscript").mockResolvedValue(
-    ok([{ kind: "user_question", status: "pending" }])
-  );
+  vi.mocked(commands).loadLocalChatSessionIndex.mockResolvedValue(ok([row("a", { harness: "acp", messageCount: 1 })]));
+  vi.spyOn(commands, "loadAcpTranscript").mockResolvedValue(ok([{ kind: "user_question", status: "pending" }]));
   await hydrateLocalChatSessionIndex();
-  expect(loadPersistedLocalChatSession("a")?.messages).toMatchObject([
-    { kind: "user_question", status: "unavailable" },
-  ]);
+  expect(loadPersistedLocalChatSession("a")?.messages).toMatchObject([{ kind: "user_question", status: "unavailable" }]);
 });
 
 it("remembers and clears the preferred model", () => {
@@ -205,23 +159,17 @@ it("remembers and clears the preferred model", () => {
 });
 
 it.each(["recovery", "event"])("retries an offline edit in the corrected project after %s", async (source) => {
-  const save = vi.spyOn(commands, "saveLocalChatSessionIndex");
-  save.mockRejectedValueOnce(new Error("offline"));
+  const save = vi.spyOn(commands, "saveLocalChatSessionIndex").mockRejectedValueOnce(new Error("offline"));
   const edited = chat("moved", { label: "offline edit" });
   expect(await persistLocalChatSession(edited)).toBe(false);
-
   const corrected = row(edited.id, { projectPath: "/b" });
-  if (source === "event") {
-    applyCatalogEntries([{ id: edited.id, session: corrected }]);
-  } else {
+  if (source === "event") applyCatalogEntries([{ id: edited.id, session: corrected }]);
+  else {
     vi.spyOn(commands, "recoverLocalChatSessionIndex").mockResolvedValue(ok([corrected]));
     await refreshLocalChatSessionIndex(() => true);
   }
-
   await retryCatalogSave();
   expect(latestPersisted("/a")).toBeUndefined();
   expect(latestPersisted("/b")).toMatchObject({ label: edited.label, id: edited.id });
-  expect(save.mock.calls.at(-1)?.[0].sessions).toEqual([
-    { ...save.mock.calls.at(0)?.[0].sessions.at(0), projectPath: "/b" },
-  ]);
+  expect(save.mock.calls.at(-1)?.[0].sessions).toEqual([{ ...save.mock.calls.at(0)?.[0].sessions.at(0), projectPath: "/b" }]);
 });

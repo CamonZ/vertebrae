@@ -1,13 +1,7 @@
 import type { NavigateFunction } from "react-router-dom";
 import { applyChatIntent } from "./chatVisibility";
 
-export type AppDestinationId =
-  | "tasks"
-  | "artifacts"
-  | "daemons"
-  | "design"
-  | "chat"
-  | "settings";
+export type AppDestinationId = "tasks" | "artifacts" | "daemons" | "design" | "chat" | "settings";
 
 interface DestinationBase {
   id: AppDestinationId;
@@ -21,20 +15,8 @@ export type AppDestination =
 
 export const RAIL_DESTINATIONS: readonly AppDestination[] = [
   { kind: "page", id: "tasks", label: "Tasks", key: "1", route: "/tasks" },
-  {
-    kind: "page",
-    id: "artifacts",
-    label: "Artifacts",
-    key: "2",
-    route: "/artifacts",
-  },
-  {
-    kind: "page",
-    id: "daemons",
-    label: "Daemons",
-    key: "3",
-    route: "/daemons",
-  },
+  { kind: "page", id: "artifacts", label: "Artifacts", key: "2", route: "/artifacts" },
+  { kind: "page", id: "daemons", label: "Daemons", key: "3", route: "/daemons" },
   { kind: "page", id: "design", label: "Atlas", key: "4", route: "/design" },
   { kind: "chat", id: "chat", label: "Chat", key: "5" },
 ];
@@ -48,43 +30,23 @@ export const SETTINGS_DESTINATION: AppDestination = {
 };
 
 const APP_DESTINATIONS = [...RAIL_DESTINATIONS, SETTINGS_DESTINATION];
+const KEY_CODES: Record<string, readonly string[]> = { ",": ["Comma"] };
 
-const KEY_CODES: Record<string, readonly string[]> = {
-  ",": ["Comma"],
-};
-
-export function shortcutLabel({ key }: AppDestination) {
-  return `⌘${key}`;
-}
-
-export function ariaShortcut({ key }: AppDestination) {
-  return `Meta+${key}`;
-}
+export const shortcutLabel = ({ key }: AppDestination) => `⌘${key}`;
+export const ariaShortcut = ({ key }: AppDestination) => `Meta+${key}`;
 
 export function destinationForShortcut(
-  event: Pick<
-    KeyboardEvent,
-    "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey"
-  >
+  event: Pick<KeyboardEvent, "code" | "metaKey" | "ctrlKey" | "altKey" | "shiftKey">
 ): AppDestination | undefined {
-  if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
-    return undefined;
-  }
-
-  return APP_DESTINATIONS.find(({ key }) =>
-    (KEY_CODES[key] ?? [`Digit${key}`, `Numpad${key}`]).includes(event.code)
-  );
+  if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return undefined;
+  return APP_DESTINATIONS.find(({ key }) => (KEY_CODES[key] ?? [`Digit${key}`, `Numpad${key}`]).includes(event.code));
 }
 
-export function openDestination(
-  destination: AppDestination,
-  navigate: NavigateFunction
-) {
+export function openDestination(destination: AppDestination, navigate: NavigateFunction) {
   if (destination.kind === "chat") {
     applyChatIntent("show-chat");
     return;
   }
-
   applyChatIntent("show-page");
   void navigate(destination.route);
 }

@@ -1,12 +1,4 @@
-import {
-  listenUntilDisposed,
-  getConnectionGeneration,
-  useConnectionGeneration,
-} from "../stores/projectSelection";
-import { retainedProject } from "../query/retainedProject";
-import { useEffect, useCallback } from "react";
-import { events, type TaskRunChangedEvent } from "../bindings";
-
+import { useRetainedEventListener } from "./useRetainedEventListener";
 import {
   queryClient,
   queryKeys,
@@ -30,16 +22,10 @@ export function useTaskRunChangeListener(
   options: UseTaskRunChangeListenerOptions = {}
 ) {
   const { enabled = true } = options;
-  const connection = useConnectionGeneration();
 
-  const handleTaskRunChanged = useCallback(
-    (event: { payload: TaskRunChangedEvent }) => {
-      if (connection !== getConnectionGeneration()) return;
-      const scope = retainedProject(event.payload);
-      if (!scope) return;
-
-      const { task_id, task_run, run_controls } = event.payload;
-
+  useRetainedEventListener(
+    "taskRunChangedEvent",
+    ({ scope, task_id, task_run, run_controls }) => {
       if (task_run) {
         upsertTaskRunInQueryCache(task_run, scope);
         upsertTaskRunInHistoryCache(task_run, scope);
@@ -68,17 +54,6 @@ export function useTaskRunChangeListener(
         );
       }
     },
-    [connection]
+    enabled
   );
-
-  useEffect(() => {
-    if (!enabled) {
-      return;
-    }
-
-    return listenUntilDisposed(
-      events.taskRunChangedEvent,
-      handleTaskRunChanged
-    );
-  }, [enabled, handleTaskRunChanged]);
 }

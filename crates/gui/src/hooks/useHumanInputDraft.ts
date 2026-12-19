@@ -1,4 +1,4 @@
-import { useQuery } from "@tanstack/react-query";
+import { skipToken, useQuery } from "@tanstack/react-query";
 import { commands, type GateDraft, type JsonValue } from "../bindings";
 import { errorMessage, queryClient, queryKeys, unwrapCommand } from "../query";
 import {
@@ -25,8 +25,9 @@ export function useHumanInputDraft(
         executionId ?? "",
         draftUpdatedAt ?? null
       ),
-      queryFn: () => unwrapCommand(commands.getHumanInputDraft(executionId!)),
-      enabled: Boolean(executionId),
+      queryFn: executionId
+        ? () => unwrapCommand(commands.getHumanInputDraft(executionId))
+        : skipToken,
       // Keep showing the draft while its newer version loads, but never
       // another execution's draft after the gate is re-entered.
       placeholderData: (previous) =>

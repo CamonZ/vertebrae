@@ -5,9 +5,25 @@ import type { CreateLocalChatSessionInput, PermissionMode } from "../bindings";
 import { useChatStore } from "../stores/chatStore";
 import type { ChatSession } from "../stores/chatStore";
 import { gateChatAcceptsSubmission } from "../utils/gateChat";
-import { DEFAULT_LOCAL_CHAT_HARNESS } from "../utils/localChatPersistence";
 import { harnessPermissionMode } from "../utils/permissionMode";
 import { associationRecordingTarget } from "./useChatAssociation";
+
+function optionalSessionLaunchFields(
+  session: ChatSession
+): Partial<CreateLocalChatSessionInput> {
+  return {
+    ...(session.selectedSpeedTier
+      ? { speed_tier: session.selectedSpeedTier }
+      : {}),
+    ...(session.providerId ? { provider_id: session.providerId } : {}),
+    ...(session.discussion ? { discussion: true } : {}),
+    // A gate that no longer waits would fail validation; the chat resumes
+    // unbound and re-entry rebinds it live.
+    ...(session.gate && gateChatAcceptsSubmission(session.gateStatus)
+      ? { gate: session.gate }
+      : {}),
+  };
+}
 
 /**
  * What starts `session`'s backend session, without a first turn. A session
@@ -21,9 +37,8 @@ export function sessionLaunchInput(
   const { worktreePath, branch } = associationRecordingTarget(
     governingChat(session).association
   );
-  const speedTier = session.selectedSpeedTier ?? null;
   return {
-    harness: session.harness ?? DEFAULT_LOCAL_CHAT_HARNESS,
+    harness: session.harness,
     backend_session_id: backendSessionId,
     chat_session_id: session.id,
     recording_worktree: worktreePath,
@@ -35,16 +50,9 @@ export function sessionLaunchInput(
     // place; no selection keeps the conversation's own.
     model_id: session.selectedModelId ?? null,
     reasoning_effort: session.selectedReasoningEffort ?? null,
-    ...(speedTier ? { speed_tier: speedTier } : {}),
     permission_mode: sessionPermissionMode(session),
     personality: session.selectedPersonality ?? null,
-    ...(session.providerId ? { provider_id: session.providerId } : {}),
-    ...(session.discussion ? { discussion: true } : {}),
-    // A gate that no longer waits would fail validation; the chat resumes
-    // unbound and re-entry rebinds it live.
-    ...(session.gate && gateChatAcceptsSubmission(session.gateStatus)
-      ? { gate: session.gate }
-      : {}),
+    ...optionalSessionLaunchFields(session),
   };
 }
 
@@ -76,7 +84,7 @@ export async function currentProjectPath(): Promise<string | null> {
 }
 
 export function newBackendSessionId(sessionId: string): string {
-  return `local-${sessionId}-${Date.now()}`;
+  return `local-${sessionId}-${String(Date.now())}`;
 }
 
 /**
@@ -89,16 +97,7 @@ export function sessionLaunchKey(session: ChatSession): string {
   );
 }
 
-/**
- * Asks the backend to have `sessionId`'s backend session stand by while the
- * user is still writing, so the first send does not wait for the provider
- * process. The backend decides whether the harness gains from it, replaces a
- * standby whose launch changed, and gives up one nobody takes.
- */
-export async function standBy(sessionId: string): Promise<void> {
-  const session = useChatStore.getState().sessions[sessionId];
-  // A gate chat binds its waiting execution when it starts.
-  if (!session || session.gate || phaseOf(session).backend) return;
+function reserveStandby(sessionId: string, session: ChatSession) {
   const standbys = useUIStore.getState();
   const launch = sessionLaunchKey(session);
   const held = standbys.connection.reserved[sessionId];
@@ -110,41 +109,74 @@ export async function standBy(sessionId: string): Promise<void> {
       : newBackendSessionId(sessionId);
   const reservation = { backendSessionId, launch };
   standbys.reserve(sessionId, reservation);
-  const reserved = () =>
-    useUIStore.getState().connection.reserved[sessionId];
+  return { backendSessionId, reservation };
+}
 
-  const workingDir = knownWorkingDir(session);
-  let projectPath: string | null = null;
-  try {
-    if (workingDir === null) projectPath = await currentProjectPath();
-  } catch {
-    if (reserved() === reservation) releaseStandby(sessionId);
-    return;
-  }
+async function prewarmStandby(
+  input: CreateLocalChatSessionInput
+): Promise<boolean> {
+  return commands.prewarmLocalChatSession(input).then(
+    (result) => result.status === "ok" && result.data,
+    () => false
+  );
+}
 
-  // A send, release, or newer request can retire this lookup.
-  if (reserved() !== reservation) return;
-  const stands = await commands
-    .prewarmLocalChatSession(
-      sessionLaunchInput(session, backendSessionId, workingDir ?? projectPath)
-    )
-    .then(
-      (result) => result.status === "ok" && result.data,
-      () => false
-    );
+async function reconcileStandby(
+  sessionId: string,
+  backendSessionId: string,
+  reservation: { backendSessionId: string; launch: string },
+  stands: boolean
+): Promise<void> {
+  const current = useUIStore.getState().connection.reserved[sessionId];
   // A decline can happen before the pool sees the new launch, leaving the
   // previous standby in place. Only the current request may give it up.
-  if (!stands && reserved() === reservation) {
+  if (!stands && current === reservation) {
     releaseStandby(sessionId);
-  } else if (
+    return;
+  }
+  const session: ChatSession | undefined =
+    useChatStore.getState().sessions[sessionId];
+  if (
     stands &&
-    reserved() === undefined &&
-    optionalPhase(useChatStore.getState().sessions[sessionId])?.backend !==
-      backendSessionId
+    current === undefined &&
+    optionalPhase(session)?.backend !== backendSessionId
   ) {
     // Released, or its project left, while it started.
     await releaseBackendStandby(sessionId);
   }
+}
+
+/**
+ * Asks the backend to have `sessionId`'s backend session stand by while the
+ * user is still writing, so the first send does not wait for the provider
+ * process. The backend decides whether the harness gains from it, replaces a
+ * standby whose launch changed, and gives up one nobody takes.
+ */
+export async function standBy(sessionId: string): Promise<void> {
+  const sessions: Partial<Record<string, ChatSession>> =
+    useChatStore.getState().sessions;
+  const session = sessions[sessionId];
+  // A gate chat binds its waiting execution when it starts.
+  if (!session || session.gate || phaseOf(session).backend) return;
+  const { backendSessionId, reservation } = reserveStandby(sessionId, session);
+  const reserved = () => useUIStore.getState().connection.reserved[sessionId];
+
+  let workingDir = knownWorkingDir(session);
+  if (workingDir === null) {
+    try {
+      workingDir = await currentProjectPath();
+    } catch {
+      if (reserved() === reservation) releaseStandby(sessionId);
+      return;
+    }
+    // A send, release, or newer request can retire this lookup.
+    if (reserved() !== reservation) return;
+  }
+
+  const stands = await prewarmStandby(
+    sessionLaunchInput(session, backendSessionId, workingDir)
+  );
+  await reconcileStandby(sessionId, backendSessionId, reservation, stands);
 }
 
 /**

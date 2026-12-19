@@ -1,6 +1,6 @@
-import { expect, it, vi } from "vitest";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
+import { expect, it, vi } from "vitest";
 import type { LocalChatSessionIndexEntry } from "../bindings";
 import type { ChatSession } from "../stores/chatStore";
 
@@ -16,49 +16,39 @@ vi.mock("../bindings", () => ({
   commands: {
     sendLocalChatMessage: io.send,
     createLocalChatSession: io.send,
-    loadLocalChatSessionIndex: async () =>
-      io.locked
-        ? { status: "error", error: { message: "Index locked" } }
-        : {
-            status: "ok",
-            data: io.catalog ? [structuredClone(io.catalog)] : [],
-          },
-    loadLocalChatQueues: async () => ({
-      status: "ok",
-      data: io.queue ? [structuredClone(io.queue)] : [],
-    }),
-    saveLocalChatQueue: async (
-      _id: string,
-      entry: LocalChatSessionIndexEntry | null
-    ) => {
+    loadLocalChatSessionIndex: () =>
+      Promise.resolve(
+        io.locked
+          ? { status: "error", error: { message: "Index locked" } }
+          : { status: "ok", data: io.catalog ? [structuredClone(io.catalog)] : [] }
+      ),
+    loadLocalChatQueues: () =>
+      Promise.resolve({ status: "ok", data: io.queue ? [structuredClone(io.queue)] : [] }),
+    saveLocalChatQueue: (_id: string, entry: LocalChatSessionIndexEntry | null) => {
       io.queue = structuredClone(entry);
-      return { status: "ok", data: null };
+      return Promise.resolve({ status: "ok", data: null });
     },
-    saveLocalChatSessionIndex: async (input: {
-      sessions: LocalChatSessionIndexEntry[];
-    }) => {
-      io.catalog = structuredClone(input.sessions[0] ?? null);
-      return { status: "ok", data: null };
+    saveLocalChatSessionIndex: (input: { sessions: LocalChatSessionIndexEntry[] }) => {
+      io.catalog = structuredClone(input.sessions.at(0) ?? null);
+      return Promise.resolve({ status: "ok", data: null });
     },
   },
 }));
-
-const catalogSnapshot = () => io.catalog;
 
 async function boot() {
   vi.resetModules();
   const storage = await import("../query/localChatPersistence");
   const { useChatStore } = await import("../stores/chatStore");
-  const { flushNextQueuedMessage } =
-    await import("../hooks/localChatTurnDelivery");
+  const { flushNextQueuedMessage } = await import("../hooks/localChatTurnDelivery");
   const router = await import("../hooks/useLocalChatEventRouter");
   useChatStore.setState(await storage.hydrateLocalChatSessionIndex());
   return { storage, useChatStore, flushNextQueuedMessage, router };
 }
 
+type App = Awaited<ReturnType<typeof boot>>;
 const id = "acp-property-chat";
 const backend = "acp-property-backend";
-const session: ChatSession = {
+const baseSession: ChatSession = {
   id,
   label: "ACP property chat",
   harness: "acp",
@@ -73,225 +63,169 @@ const session: ChatSession = {
   queuePaused: false,
 };
 
-it(
-  "matches a FIFO recovery model across delivery, deletion and app restart",
-  () =>
-    hegel.testAsync(
-      async (tc) => {
-        const actions = tc.draw(
-          gs.arrays(
-            gs.sampledFrom([
-              "enqueue",
-              "enqueue",
-              "enqueue-other",
-              "completed",
-              "stopped",
-              "turn-error",
-              "session-error",
-              "resume",
-              "command-error",
-              "reject",
-              "discard",
-              "clear",
-              "remote-delete",
-              "remote-update",
-              "restart",
-              "restart-locked",
-            ] as const),
-            { minSize: 2, maxSize: 22 }
-          )
-        );
-        tc.note(JSON.stringify(actions));
-        localStorage.clear();
-        io.catalog = io.queue = null;
-        io.locked = false;
-        io.send.mockReset();
-        io.send.mockResolvedValue({ status: "ok", data: null });
-        let app = await boot();
-        const { setState } = app.useChatStore;
-        setState({ sessions: { [id]: session } });
-        await app.storage.persistLocalChatSession(session);
+const sessionOf = (app: App): ChatSession | undefined =>
+  Object.entries(app.useChatStore.getState().sessions).find(([k]) => k === id)?.[1];
+const sentTexts = (from: number) =>
+  (io.send.mock.calls.slice(from) as unknown[][]).map((c) => c.at(1));
+const catalogSnapshot = (): LocalChatSessionIndexEntry | null => io.catalog;
 
-        let queue: string[] = [];
-        let paused = false;
-        let deleted = false;
-        for (const [index, action] of actions.entries()) {
-          const store = app.useChatStore.getState();
-          const before = io.send.mock.calls.length;
-          if (action === "restart" || action === "restart-locked") {
-            io.locked = action === "restart-locked";
-            app = await boot();
-            paused = queue.length > 0;
-          } else if (!deleted && store.sessions[id]) {
-            if (action === "enqueue" || action === "enqueue-other") {
-              const message = action === "enqueue" ? "duplicate" : "other";
-              queue.push(message);
-              store.enqueueQueuedMessage(id, message);
-            } else if (
-              action === "discard" ||
-              action === "clear" ||
-              action === "remote-delete"
-            ) {
-              queue = [];
-              paused = false;
-              if (action === "discard") store.clearQueuedMessages(id);
-              else if (action === "clear") {
-                store.clearMessages(id);
-                deleted = true;
-              } else {
-                // The catalog CDC delete is authoritative after local writes settle.
-                await app.storage.persistLocalChatSession(store.sessions[id]);
-                if (io.locked) {
-                  io.locked = false;
-                  await app.storage.hydrateLocalChatSessionIndex();
-                  await app.storage.persistLocalChatSession(store.sessions[id]);
-                }
-                await app.storage.retryCatalogSave();
-                await vi.waitFor(() =>
-                  expect(
-                    app.storage.applyRemoteLocalChatSession(id, null)
-                  ).toBeNull()
-                );
-                io.catalog = null;
-                app.useChatStore.setState({ sessions: {} });
-                deleted = true;
-              }
-            } else if (action === "remote-update") {
-              const snapshot = catalogSnapshot();
-              if (snapshot)
-                app.storage.applyRemoteLocalChatSession(id, {
-                  ...snapshot,
-                  title: "Remote title",
-                });
-            } else if (
-              action === "session-error" ||
-              action === "completed" ||
-              action === "stopped" ||
-              action === "turn-error"
-            ) {
-              const turn = `turn-${index}`;
-              store.setBackendSessionId(id, backend);
-              store.beginActiveTurn(id);
-              app.router.routeLocalChatTurnStartedEvent({
-                backend_session_id: backend,
-                harness: "acp",
-                is_root: true,
-                turn_id: turn,
-              });
-              if (action === "session-error") {
-                app.router.routeLocalChatSessionErrorEvent({
-                  backend_session_id: backend,
-                  harness: "acp",
-                  is_root: true,
-                  turn_id: turn,
-                  error: "Provider disconnected",
-                });
-              } else {
-                if (action === "stopped") store.markActiveTurnStopping(id);
-                app.router.routeLocalChatSessionEndEvent({
-                  backend_session_id: backend,
-                  harness: "acp",
-                  is_root: true,
-                  turn_id: turn,
-                  duration_ms: 0,
-                  cost_usd: 0,
-                  num_turns: 1,
-                  result: "",
-                  is_error: action !== "completed",
-                  context_tokens: 0,
-                  context_window: 0,
-                  completion_status:
-                    action === "completed"
-                      ? "completed"
-                      : action === "stopped"
-                        ? "interrupted"
-                        : "failed",
-                });
-              }
-              if (action === "completed" && !paused && queue.length) {
-                const head = queue.shift();
-                await vi.waitFor(() =>
-                  expect(io.queue?.queuedMessages ?? []).toEqual(queue)
-                );
-                expect(
-                  io.send.mock.calls.slice(before).map((call) => call[1])
-                ).toEqual([head]);
-              } else if (action !== "completed") paused = queue.length > 0;
-            } else if (queue.length) {
-              store.setBackendSessionId(id, backend);
-              store.setSessionLifecycle(id, "idle");
-              if (action === "command-error")
-                io.send.mockResolvedValueOnce({
-                  status: "error",
-                  error: { SendFailed: "Rejected" },
-                });
-              if (action === "reject")
-                io.send.mockRejectedValueOnce(new Error("Disconnected"));
-              const head = queue[0];
-              const results = await Promise.all([
-                app.flushNextQueuedMessage(id, true),
-                app.flushNextQueuedMessage(id, true),
-              ]);
-              expect(
-                io.send.mock.calls.slice(before).map((call) => call[1])
-              ).toEqual([head]);
-              expect(results).toEqual([action === "resume", false]);
-              if (action === "resume") queue.shift();
-              paused = action !== "resume";
-            }
-          }
-          await vi.waitFor(() =>
-            expect(io.queue?.queuedMessages ?? []).toEqual(queue)
-          );
-          const actual = app.useChatStore.getState().sessions[id];
-          expect(actual?.queuedMessages ?? []).toEqual(queue);
-          expect(!!actual?.queuePaused).toBe(paused);
-          if (deleted) expect(io.queue).toBeNull();
-        }
-      },
-      { testCases: 35 }
-    ),
-  30_000
-);
+function runTerminalTurn(
+  app: App,
+  action: "session-error" | "completed" | "stopped" | "turn-error",
+  turn: string
+) {
+  const store = app.useChatStore.getState();
+  store.setBackendSessionId(id, backend);
+  store.beginActiveTurn(id);
+  app.router.routeLocalChatTurnStartedEvent({ backend_session_id: backend, harness: "acp", is_root: true, turn_id: turn });
+  if (action === "session-error") {
+    app.router.routeLocalChatSessionErrorEvent({ backend_session_id: backend, harness: "acp", is_root: true, turn_id: turn, error: "Provider disconnected" });
+    return;
+  }
+  if (action === "stopped") store.markActiveTurnStopping(id);
+  app.router.routeLocalChatSessionEndEvent({
+    backend_session_id: backend, harness: "acp", is_root: true, turn_id: turn,
+    duration_ms: 0, cost_usd: 0, num_turns: 1, result: "", is_error: action !== "completed",
+    context_tokens: 0, context_window: 0,
+    completion_status: action === "completed" ? "completed" : action === "stopped" ? "interrupted" : "failed",
+  });
+}
 
-it(
-  "never consumes a replacement with the same text after an in-flight acknowledgement",
-  () =>
-    hegel.testAsync(
-      async (tc) => {
-        const text = tc.draw(gs.sampledFrom(["same", "重複", "🚀"]));
-        localStorage.clear();
-        io.queue = io.catalog = null;
-        io.locked = false;
-        io.send.mockReset();
-        let acknowledge!: (value: unknown) => void;
-        io.send.mockReturnValueOnce(
-          new Promise((resolve) => {
-            acknowledge = resolve;
-          })
-        );
-        const app = await boot();
-        app.useChatStore.setState({ sessions: { [id]: session } });
-        const store = app.useChatStore.getState();
-        store.enqueueQueuedMessage(id, text);
-        const inFlight = app.flushNextQueuedMessage(id, true);
-        const overlapping = app.flushNextQueuedMessage(id, true);
-        expect(io.send).toHaveBeenCalledTimes(1);
-        store.clearQueuedMessages(id);
-        store.enqueueQueuedMessage(id, text);
-        acknowledge({ status: "ok", data: null });
-        expect(await Promise.all([inFlight, overlapping])).toEqual([
-          true,
-          false,
-        ]);
-        expect(app.useChatStore.getState().sessions[id].queuedMessages).toEqual(
-          [text]
-        );
-        await vi.waitFor(() =>
-          expect(io.queue?.queuedMessages).toEqual([text])
-        );
-      },
-      { testCases: 12 }
-    ),
-  15_000
-);
+async function applyRemoteDelete(app: App, current: ChatSession) {
+  await app.storage.persistLocalChatSession(current);
+  if (io.locked) {
+    io.locked = false;
+    await app.storage.hydrateLocalChatSessionIndex();
+    await app.storage.persistLocalChatSession(current);
+  }
+  await app.storage.retryCatalogSave();
+  await vi.waitFor(() => { expect(app.storage.applyRemoteLocalChatSession(id, null)).toBeNull(); });
+  io.catalog = null;
+  app.useChatStore.setState({ sessions: {} });
+}
+
+const ACTIONS = [
+  "enqueue", "enqueue", "enqueue-other", "completed", "stopped", "turn-error",
+  "session-error", "resume", "command-error", "reject", "discard", "clear",
+  "remote-delete", "remote-update", "restart", "restart-locked",
+] as const;
+type Action = (typeof ACTIONS)[number];
+
+interface ModelState { app: App; queue: string[]; paused: boolean; deleted: boolean }
+
+async function stepDelete(state: ModelState, action: "discard" | "clear" | "remote-delete", current: ChatSession) {
+  state.queue = [];
+  state.paused = false;
+  if (action === "discard") state.app.useChatStore.getState().clearQueuedMessages(id);
+  else if (action === "clear") { state.app.useChatStore.getState().clearMessages(id); state.deleted = true; }
+  else { await applyRemoteDelete(state.app, current); state.deleted = true; }
+}
+
+async function stepResume(state: ModelState, action: "resume" | "command-error" | "reject", before: number) {
+  if (!state.queue.length) return;
+  const store = state.app.useChatStore.getState();
+  store.setBackendSessionId(id, backend);
+  store.setSessionLifecycle(id, "idle");
+  if (action === "command-error") io.send.mockResolvedValueOnce({ status: "error", error: { SendFailed: "Rejected" } });
+  if (action === "reject") io.send.mockRejectedValueOnce(new Error("Disconnected"));
+  const head = state.queue.at(0);
+  const results = await Promise.all([state.app.flushNextQueuedMessage(id, true), state.app.flushNextQueuedMessage(id, true)]);
+  expect(sentTexts(before)).toEqual([head]);
+  expect(results).toEqual([action === "resume", false]);
+  if (action === "resume") state.queue.shift();
+  state.paused = action !== "resume";
+}
+
+async function stepTerminal(state: ModelState, action: "session-error" | "completed" | "stopped" | "turn-error", index: number, before: number) {
+  runTerminalTurn(state.app, action, `turn-${String(index)}`);
+  if (action === "completed" && !state.paused && state.queue.length) {
+    const head = state.queue.shift();
+    await vi.waitFor(() => { expect(io.queue?.queuedMessages ?? []).toEqual(state.queue); });
+    expect(sentTexts(before)).toEqual([head]);
+  } else if (action !== "completed") {
+    state.paused = state.queue.length > 0;
+  }
+}
+
+async function stepAction(state: ModelState, action: Action, index: number) {
+  const before = io.send.mock.calls.length;
+  if (action === "restart" || action === "restart-locked") {
+    io.locked = action === "restart-locked";
+    state.app = await boot();
+    state.paused = state.queue.length > 0;
+    return;
+  }
+  const current = sessionOf(state.app);
+  if (state.deleted || !current) return;
+  const handlers: Record<Exclude<Action, "restart" | "restart-locked">, () => Promise<void> | void> = {
+    enqueue: () => { state.queue.push("duplicate"); state.app.useChatStore.getState().enqueueQueuedMessage(id, "duplicate"); },
+    "enqueue-other": () => { state.queue.push("other"); state.app.useChatStore.getState().enqueueQueuedMessage(id, "other"); },
+    discard: () => stepDelete(state, "discard", current),
+    clear: () => stepDelete(state, "clear", current),
+    "remote-delete": () => stepDelete(state, "remote-delete", current),
+    "remote-update": () => {
+      const snap = catalogSnapshot();
+      if (snap) state.app.storage.applyRemoteLocalChatSession(id, { ...snap, title: "Remote title" });
+    },
+    resume: () => stepResume(state, "resume", before),
+    "command-error": () => stepResume(state, "command-error", before),
+    reject: () => stepResume(state, "reject", before),
+    completed: () => stepTerminal(state, "completed", index, before),
+    stopped: () => stepTerminal(state, "stopped", index, before),
+    "turn-error": () => stepTerminal(state, "turn-error", index, before),
+    "session-error": () => stepTerminal(state, "session-error", index, before),
+  };
+  await handlers[action]();
+}
+
+it("matches a FIFO recovery model across delivery, deletion and app restart", () =>
+  hegel.testAsync(
+    async (tc) => {
+      const actions = tc.draw(gs.arrays(gs.sampledFrom([...ACTIONS]), { minSize: 2, maxSize: 22 }));
+      localStorage.clear();
+      io.catalog = io.queue = null;
+      io.locked = false;
+      io.send.mockReset().mockResolvedValue({ status: "ok", data: null });
+      const app = await boot();
+      app.useChatStore.setState({ sessions: { [id]: baseSession } });
+      await app.storage.persistLocalChatSession(baseSession);
+
+      const state: ModelState = { app, queue: [], paused: false, deleted: false };
+      for (const [index, action] of actions.entries()) {
+        await stepAction(state, action, index);
+        await vi.waitFor(() => { expect(io.queue?.queuedMessages ?? []).toEqual(state.queue); });
+        const actual = sessionOf(state.app);
+        expect(actual?.queuedMessages ?? []).toEqual(state.queue);
+        expect(Boolean(actual?.queuePaused)).toBe(state.paused);
+        if (state.deleted) expect(io.queue).toBeNull();
+      }
+    },
+    { testCases: 35 }
+  ), 30_000);
+
+it("never consumes a replacement with the same text after an in-flight acknowledgement", () =>
+  hegel.testAsync(
+    async (tc) => {
+      const text = tc.draw(gs.sampledFrom(["same", "重複", "🚀"]));
+      localStorage.clear();
+      io.queue = io.catalog = null;
+      io.locked = false;
+      io.send.mockReset();
+      let acknowledge!: (value: unknown) => void;
+      io.send.mockReturnValueOnce(new Promise((r) => { acknowledge = r; }));
+      const app = await boot();
+      app.useChatStore.setState({ sessions: { [id]: baseSession } });
+      const store = app.useChatStore.getState();
+      store.enqueueQueuedMessage(id, text);
+      const inFlight = app.flushNextQueuedMessage(id, true);
+      const overlapping = app.flushNextQueuedMessage(id, true);
+      expect(io.send).toHaveBeenCalledTimes(1);
+      store.clearQueuedMessages(id);
+      store.enqueueQueuedMessage(id, text);
+      acknowledge({ status: "ok", data: null });
+      expect(await Promise.all([inFlight, overlapping])).toEqual([true, false]);
+      expect(sessionOf(app)?.queuedMessages).toEqual([text]);
+      await vi.waitFor(() => { expect(io.queue?.queuedMessages).toEqual([text]); });
+    },
+    { testCases: 12 }
+  ), 15_000);

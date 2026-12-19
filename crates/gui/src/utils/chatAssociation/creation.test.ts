@@ -19,15 +19,20 @@ const fixtures: { call: ActivityInput; expected: ActivityAnalysis }[] =
   readFileSync("../syntax/tests/fixtures/association-syntax.jsonl", "utf8")
     .trim()
     .split("\n")
-    .map((line) => JSON.parse(line));
+    .map(
+      (line) =>
+        JSON.parse(line) as { call: ActivityInput; expected: ActivityAnalysis }
+    );
 
-const syntax = async (call: ActivityInput): Promise<ActivityAnalysis> => {
+const syntax = (call: ActivityInput): Promise<ActivityAnalysis> => {
   const fixture = fixtures.find(
     (fixture) => JSON.stringify(fixture.call) === JSON.stringify(call)
   );
   if (!fixture)
-    throw new Error(`Missing syntax fixture for ${JSON.stringify(call)}`);
-  return fixture.expected;
+    return Promise.reject(
+      new Error(`Missing syntax fixture for ${JSON.stringify(call)}`)
+    );
+  return Promise.resolve(fixture.expected);
 };
 
 const call = (
@@ -165,7 +170,7 @@ describe("ticket creation evidence", () => {
 
     expect(evidence.diagnostic).toContain("ambiguous");
 
-    const oversizedMessages = Array(129).fill(firstCall);
+    const oversizedMessages = Array.from({ length: 129 }, () => firstCall);
     const oversizedEvidence = await creationEvidence(oversizedMessages, syntax);
 
     expect(oversizedEvidence.id).toBeNull();

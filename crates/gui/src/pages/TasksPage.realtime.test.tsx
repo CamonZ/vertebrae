@@ -1,12 +1,6 @@
-import { testProjectScope } from "../test/test-utils";
 import { describe, expect, it, vi, beforeEach } from "vitest";
-import { act, waitFor, screen, render } from "../test/test-utils";
-import type {
-  Task,
-  TaskFilterOptions,
-  TaskStepChangedEvent,
-} from "../bindings";
-import { createMockTask } from "../test/test-utils";
+import { act, waitFor, screen, render, createMockTask, testProjectScope } from "../test/test-utils";
+import type { Task, TaskFilterOptions, TaskStepChangedEvent } from "../bindings";
 import { resetProjectScopedStores } from "../stores/projectLifecycle";
 import { getSelectedProjectScope } from "../stores/projectSelection";
 import { useTaskChangeListener } from "../hooks/useTaskChangeListener";
@@ -15,44 +9,30 @@ import { TasksPage } from "./TasksPage";
 
 const mockListTasks = vi.fn();
 const mockGetTask = vi.fn();
-let taskStepChangedHandler:
-  | ((event: { payload: TaskStepChangedEvent }) => void)
-  | null = null;
+let taskStepChangedHandler: ((event: { payload: TaskStepChangedEvent }) => void) | null = null;
 
 vi.mock("../bindings", () => ({
   commands: {
-    listTasks: (...args: unknown[]) => mockListTasks(...args),
-    getTask: (...args: unknown[]) => mockGetTask(...args),
+    listTasks: (...args: unknown[]) => mockListTasks(...args) as unknown,
+    getTask: (...args: unknown[]) => mockGetTask(...args) as unknown,
   },
   events: {
-    taskChangedEvent: {
-      listen: vi.fn(async () => vi.fn()),
-    },
+    taskChangedEvent: { listen: vi.fn(() => Promise.resolve(vi.fn())) },
     taskStepChangedEvent: {
       listen: (handler: (event: { payload: TaskStepChangedEvent }) => void) => {
         taskStepChangedHandler = handler;
-        return Promise.resolve(() => {});
+        return Promise.resolve(vi.fn());
       },
     },
-    taskRunStepChangedEvent: {
-      listen: vi.fn(async () => vi.fn()),
-    },
+    taskRunStepChangedEvent: { listen: vi.fn(() => Promise.resolve(vi.fn())) },
   },
 }));
 
-vi.mock("../components/TaskDetail", () => ({
-  TaskDetailPanel: () => null,
-}));
+vi.mock("../components/TaskDetail", () => ({ TaskDetailPanel: () => null }));
 
 const INITIAL_FILTERS: TaskFilterOptions = {
-  step_names: null,
-  levels: null,
-  tags: null,
-  root_only: null,
-  children_of: null,
-  search: null,
-  workflow_id: null,
-  step_id: null,
+  step_names: null, levels: null, tags: null, root_only: null,
+  children_of: null, search: null, workflow_id: null, step_id: null,
 };
 
 function TasksPageWithRealtime() {
@@ -63,51 +43,39 @@ function TasksPageWithRealtime() {
 describe("TasksPage realtime task membership", () => {
   beforeEach(() => {
     vi.clearAllMocks();
-    vi.spyOn(console, "debug").mockImplementation(() => {});
+    vi.spyOn(console, "debug").mockImplementation(() => undefined);
     taskStepChangedHandler = null;
     resetProjectScopedStores();
   });
 
   it("applies a websocket step-change event in place without refetching the page", async () => {
-    const original = createMockTask({
-      id: "task-realtime-step",
-      title: "Realtime ticket",
-      workflow_id: "workflow-1",
-      workflow_name: "Implementation",
-      current_step_id: "step-todo",
-      step_name: "todo",
+    mockListTasks.mockResolvedValue({
+      status: "ok",
+      data: [createMockTask({
+        id: "task-realtime-step", title: "Realtime ticket",
+        workflow_id: "workflow-1", workflow_name: "Implementation",
+        current_step_id: "step-todo", step_name: "todo",
+      })],
     });
-    mockListTasks.mockResolvedValue({ status: "ok", data: [original] });
-
     render(<TasksPageWithRealtime />);
+    await waitFor(() => { expect(screen.getByText("Realtime ticket")).toBeInTheDocument(); });
 
-    await waitFor(() => {
-      expect(screen.getByText("Realtime ticket")).toBeInTheDocument();
-    });
-
-    if (!taskStepChangedHandler)
-      throw new Error("step listener not registered");
+    const handler = taskStepChangedHandler;
+    if (!handler) throw new Error("step listener not registered");
     act(() => {
-      taskStepChangedHandler!({
+      handler({
         payload: {
-          scope: testProjectScope,
-          task_id: "task-realtime-step",
-          from_step_id: "step-todo",
-          to_step_id: "step-review",
-          workflow_id: "workflow-1",
-          level: "ticket",
+          scope: testProjectScope, task_id: "task-realtime-step",
+          from_step_id: "step-todo", to_step_id: "step-review",
+          workflow_id: "workflow-1", level: "ticket",
         },
       });
     });
 
-    // The row no longer surfaces the step, so assert the in-place update via the
-    // query cache and confirm the event did not trigger a page-list refetch.
     await waitFor(() => {
       expect(
         queryClient
-          .getQueryData<
-            Task[]
-          >(queryKeys.tasks.list(getSelectedProjectScope(), INITIAL_FILTERS))
+          .getQueryData<Task[]>(queryKeys.tasks.list(getSelectedProjectScope(), INITIAL_FILTERS))
           ?.find((t) => t.id === "task-realtime-step")?.current_step_id
       ).toBe("step-review");
     });

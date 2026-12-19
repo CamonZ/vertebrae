@@ -2,7 +2,7 @@ import { act, renderHook } from "@testing-library/react";
 import * as hegel from "@hegeldev/hegel";
 import * as gs from "@hegeldev/hegel/generators";
 import { expect, it, vi } from "vitest";
-import { commands, type AssociationWorktree } from "../bindings";
+import type { AssociationWorktree } from "../bindings";
 import { useChatStore } from "../stores/chatStore";
 import {
   clearPersistedLocalChatSessions,
@@ -10,16 +10,78 @@ import {
 } from "../query/localChatPersistence";
 import { useChatAssociation, useChatAssociationDriver } from "./useChatAssociation";
 
+const { mockGetCurrentProjectPath, resolve } = vi.hoisted(() => ({
+  mockGetCurrentProjectPath: vi.fn(),
+  resolve: vi.fn(),
+}));
+
 vi.mock("../bindings", () => ({
   commands: {
-    getCurrentProjectPath: vi.fn(),
-    resolveChatAssociation: vi.fn(),
+    getCurrentProjectPath: mockGetCurrentProjectPath,
+    resolveChatAssociation: resolve,
   },
 }));
 
 const main = { path: "/repo/main", branch: "trunk" };
 const linked = { path: "/repo/feature", branch: "feature" };
-const resolve = vi.mocked(commands.resolveChatAssociation);
+
+type Action =
+  | "reopen"
+  | "keep"
+  | "unresolved"
+  | "select-main"
+  | "select-linked";
+
+async function applyAction(
+  store: ReturnType<typeof useChatStore.getState>,
+  id: string,
+  index: number,
+  action: Action,
+  expected: AssociationWorktree | null
+): Promise<AssociationWorktree | null> {
+  const requests = resolve.mock.calls.length;
+  if (action === "reopen") {
+    await act(() => {
+      store.closeSession(id);
+      expect(store.openSession("New Chat", main.path, main)).toBe(id);
+      return Promise.resolve();
+    });
+    expect(resolve).toHaveBeenCalledTimes(requests);
+    return expected;
+  }
+
+  const target =
+    action === "select-main"
+      ? main
+      : action === "select-linked"
+        ? linked
+        : null;
+  const name = target?.path ?? "/repo/unknown";
+  resolve.mockResolvedValueOnce({
+    status: "ok",
+    data: {
+      selection: { kind: "keep" },
+      worktree: target,
+      worktrees: [main, linked],
+      create_worktree: false,
+      create_ticket: false,
+      diagnostic: action === "unresolved" ? "Unknown worktree" : null,
+    },
+  });
+  await act(() => {
+    store.addMessage(id, {
+      kind: "user",
+      timestamp: new Date((index + 1) * 1000).toISOString(),
+      text:
+        action === "keep"
+          ? "Show the README"
+          : `Associate this conversation with worktree ${name}`,
+    });
+    return Promise.resolve();
+  });
+  expect(resolve).toHaveBeenCalledTimes(requests + 1);
+  return target ?? expected;
+}
 
 function useDrivenAssociation(sessionId: string) {
   useChatAssociationDriver(sessionId);
@@ -50,7 +112,7 @@ it(
           const store = useChatStore.getState();
           store.reset();
           resolve.mockReset();
-          vi.mocked(commands.getCurrentProjectPath).mockResolvedValue({
+          mockGetCurrentProjectPath.mockResolvedValue({
             status: "ok",
             data: main.path,
           });
@@ -76,45 +138,7 @@ it(
           try {
             check();
             for (const [index, action] of actions.entries()) {
-              const requests = resolve.mock.calls.length;
-              if (action === "reopen") {
-                await act(async () => {
-                  store.closeSession(id);
-                  expect(store.openSession("New Chat", main.path, main)).toBe(id);
-                });
-                expect(resolve).toHaveBeenCalledTimes(requests);
-              } else {
-                const target =
-                  action === "select-main"
-                    ? main
-                    : action === "select-linked"
-                      ? linked
-                      : null;
-                const name = target?.path ?? "/repo/unknown";
-                resolve.mockResolvedValueOnce({
-                  status: "ok",
-                  data: {
-                    selection: { kind: "keep" },
-                    worktree: target,
-                    worktrees: [main, linked],
-                    create_worktree: false,
-                    create_ticket: false,
-                    diagnostic: action === "unresolved" ? "Unknown worktree" : null,
-                  },
-                });
-                await act(async () => {
-                  store.addMessage(id, {
-                    kind: "user",
-                    timestamp: new Date((index + 1) * 1000).toISOString(),
-                    text:
-                      action === "keep"
-                        ? "Show the README"
-                        : `Associate this conversation with worktree ${name}`,
-                  });
-                });
-                expect(resolve).toHaveBeenCalledTimes(requests + 1);
-                if (target) expected = target;
-              }
+              expected = await applyAction(store, id, index, action, expected);
               check();
             }
           } finally {

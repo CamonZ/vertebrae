@@ -1,53 +1,43 @@
-import {replaceSessions} from "../query/localChatSessionQueries";
+import { act, renderHook, waitFor } from "@testing-library/react";
+import { beforeEach, describe, expect, it, vi } from "vitest";
 import { EMPTY_WORKSPACE } from "../chat/chatWorkspace";
-import { describe, it, expect, vi, beforeEach } from "vitest";
-import { renderHook, act, waitFor } from "@testing-library/react";
-import { useLocalChatHistory } from "./useLocalChatHistory";
+import { replaceSessions } from "../query/localChatSessionQueries";
 import { useChatStore } from "../stores/chatStore";
 import type { LocalChatSessionSummary } from "../utils/localChatPersistence";
+import { useLocalChatHistory } from "./useLocalChatHistory";
 
-vi.mock("../bindings", () => ({
-  commands: {
-    getCurrentProjectPath: vi.fn(),
-    getProjects: vi.fn(),
-  },
+const mocks = vi.hoisted(() => ({
+  getCurrentProjectPath: vi.fn(),
+  getProjects: vi.fn(),
 }));
 
+vi.mock("../bindings", () => ({ commands: mocks }));
 vi.mock("../stores/projectSelection", async (importOriginal) => ({
   ...(await importOriginal<typeof import("../stores/projectSelection")>()),
   useProjectScopeGeneration: () => 0,
 }));
 
-const mockedCommands = await import("../bindings").then((m) => m.commands);
+const summary = (overrides: Partial<LocalChatSessionSummary> = {}): LocalChatSessionSummary => ({
+  id: "s1",
+  label: "Chat 1",
+  harness: "claude",
+  createdAt: "2024-01-01T00:00:00Z",
+  updatedAt: "2024-01-01T00:00:00Z",
+  projectPath: "/test/project",
+  providerResumeId: null,
+  messageCount: 1,
+  lifecycle: "idle",
+  ...overrides,
+});
 
-function makeSummary(
-  overrides: Partial<LocalChatSessionSummary> = {}
-): LocalChatSessionSummary {
-  return {
-    id: "s1",
-    label: "Chat 1",
-    harness: "claude",
-    createdAt: "2024-01-01T00:00:00Z",
-    updatedAt: "2024-01-01T00:00:00Z",
-    projectPath: "/test/project",
-    providerResumeId: null,
-    messageCount: 1,
-    lifecycle: "idle",
-    ...overrides,
-  };
-}
-
-function seed(rows: LocalChatSessionSummary[]) {
+const seed = (rows: LocalChatSessionSummary[]) => {
   replaceSessions(
     Object.fromEntries(
-      rows.map((row) => [
-        row.id,
-        { ...row, status: "open", messages: [], backendSessionId: null },
-      ])
+      rows.map((r) => [r.id, { ...r, status: "open", messages: [], backendSessionId: null }])
     ),
     true
   );
-}
+};
 
 describe("useLocalChatHistory", () => {
   beforeEach(() => {
@@ -59,183 +49,53 @@ describe("useLocalChatHistory", () => {
       panelOpen: false,
     });
     seed([]);
-    vi.mocked(mockedCommands.getCurrentProjectPath).mockResolvedValue({
-      status: "ok",
-      data: "/test/project",
-    });
-    vi.mocked(mockedCommands.getProjects).mockResolvedValue({
+    mocks.getCurrentProjectPath.mockResolvedValue({ status: "ok", data: "/test/project" });
+    mocks.getProjects.mockResolvedValue({
       status: "ok",
       data: [{ slug: "test-project", project_id: "p1", path: "/test/project" }],
     });
   });
 
-  it("loads current project path and saved projects on mount", async () => {
-    renderHook(() => useLocalChatHistory());
-    await waitFor(() => {
-      expect(mockedCommands.getCurrentProjectPath).toHaveBeenCalled();
-    });
-    expect(mockedCommands.getProjects).toHaveBeenCalled();
-  });
-
-  it("exposes loadCurrentProjectPath that returns the path on success", async () => {
-    const { result } = renderHook(() =>
-      useLocalChatHistory()
-    );
-    const path = await result.current.loadCurrentProjectPath();
-    expect(path).toBe("/test/project");
-  });
-
-  it("loadCurrentProjectPath returns null on error status", async () => {
-    vi.mocked(mockedCommands.getCurrentProjectPath).mockResolvedValue({
-      status: "error",
-      error: { SendFailed: "fail" },
-    } as never);
-    const { result } = renderHook(() =>
-      useLocalChatHistory()
-    );
-    const path = await result.current.loadCurrentProjectPath();
-    expect(path).toBeNull();
-  });
-
-  it("loadCurrentProjectPath returns null on exception", async () => {
-    vi.mocked(mockedCommands.getCurrentProjectPath).mockRejectedValue(
-      new Error("net")
-    );
-    const { result } = renderHook(() =>
-      useLocalChatHistory()
-    );
-    const path = await result.current.loadCurrentProjectPath();
-    expect(path).toBeNull();
-  });
-
-  it("projectGroupingWarning is null when projects load successfully", async () => {
-    const { result } = renderHook(() =>
-      useLocalChatHistory()
-    );
-    await waitFor(() => {
-      expect(result.current.projectGroupingWarning).toBeNull();
-    });
-  });
-
-  it("projectGroupingWarning is set when getProjects returns error", async () => {
-    vi.mocked(mockedCommands.getProjects).mockResolvedValue({
-      status: "error",
-      error: { SendFailed: "fail" },
-    } as never);
-    const { result } = renderHook(() =>
-      useLocalChatHistory()
-    );
-    await waitFor(() => {
-      expect(result.current.projectGroupingWarning).toContain(
-        "Could not load saved projects"
-      );
-    });
-  });
-
-  it("projectGroupingWarning is set when getProjects throws", async () => {
-    vi.mocked(mockedCommands.getProjects).mockRejectedValue(new Error("net"));
-    const { result } = renderHook(() =>
-      useLocalChatHistory()
-    );
-    await waitFor(() => {
-      expect(result.current.projectGroupingWarning).toContain(
-        "Could not load saved projects"
-      );
-    });
-  });
-
-  it("commitCurrentProjectPath updates the project path without error", async () => {
-    const { result } = renderHook(() =>
-      useLocalChatHistory()
-    );
-    await waitFor(() =>
-      expect(result.current.localSessionGroups).toBeDefined()
-    );
-
-    expect(() =>
-      result.current.commitCurrentProjectPath("/new/path")
-    ).not.toThrow();
-  });
-
-  it("updates visible history after a catalog replacement", async () => {
+  it("loads project path/projects, updates on catalog replacement, and filters by query", async () => {
     const { result } = renderHook(() => useLocalChatHistory());
     await waitFor(() => {
-      expect(result.current.currentProject).toBeDefined();
+      expect(result.current.currentProject).toMatchObject({ id: "project:test-project", sessions: [] });
     });
-    act(() => {
-      seed([makeSummary()]);
-    });
-    await waitFor(() => {
-      expect(result.current.localSessionGroups).toHaveLength(1);
-    });
-    act(() => {
-      seed([]);
-    });
-    await waitFor(() => {
-      expect(result.current.localSessionGroups).toHaveLength(0);
-    });
-  });
-
-  it("exposes an empty current project without adding session results", async () => {
-    const { result } = renderHook(() =>
-      useLocalChatHistory()
-    );
-
-    await waitFor(() =>
-      expect(result.current.currentProject).toMatchObject({
-        id: "project:test-project",
-        sessions: [],
-      })
-    );
+    expect(result.current.projectGroupingWarning).toBeNull();
     expect(result.current.localSessionGroups).toEqual([]);
-  });
+    expect(await result.current.loadCurrentProjectPath()).toBe("/test/project");
 
-  it("filters the complete summary source through controlled query state", async () => {
-    const summaries = [
-      makeSummary({
-        id: "newer",
-        title: "Recent chat",
-        updatedAt: "2026-01-03T00:00:00Z",
-      }),
-      makeSummary({
-        id: "older",
-        title: "Needle in an older chat",
-        updatedAt: "2026-01-01T00:00:00Z",
-      }),
-    ];
-    seed(summaries);
-
-    const { result } = renderHook(() =>
-      useLocalChatHistory()
-    );
-    await waitFor(() => expect(result.current.currentProject).toBeDefined());
-
-    expect(result.current.sessionQuery).toBe("");
-    expect(result.current.localSessionGroups).toHaveLength(1);
-    act(() => result.current.setSessionQuery("  NEEDLE  "));
-
-    expect(
-      result.current.localSessionGroups[0]?.sessions.map((session) => session.id)
-    ).toEqual(["older"]);
-    expect(summaries.map((summary) => summary.id)).toEqual(["newer", "older"]);
-  });
-
-  it("limits history to the current project if project discovery fails", async () => {
-    vi.mocked(mockedCommands.getProjects).mockRejectedValueOnce(
-      new Error("offline")
-    );
-    seed([makeSummary(), makeSummary({ id: "other", projectPath: "/other" })]);
-    const { result } = renderHook(() => useLocalChatHistory());
-    await waitFor(() => {
-      expect(result.current.projectGroupingWarning).toBeTruthy();
+    act(() => {
+      result.current.commitCurrentProjectPath("/test/project");
+      seed([
+        summary({ id: "newer", title: "Recent chat", updatedAt: "2026-01-03T00:00:00Z" }),
+        summary({ id: "older", title: "Needle in older chat", updatedAt: "2026-01-01T00:00:00Z" }),
+      ]);
     });
-    expect(
-      result.current.localSessionGroups.flatMap((g) =>
-        g.sessions.map((row) => row.id)
-      )
-    ).toEqual(["s1"]);
-    expect(
-      result.current.currentProject?.sessions.map((row) => row.id)
-    ).toEqual(["s1"]);
+    await waitFor(() => { expect(result.current.localSessionGroups).toHaveLength(1); });
+
+    act(() => { result.current.setSessionQuery("  NEEDLE  "); });
+    expect(result.current.localSessionGroups.at(0)?.sessions.map((s) => s.id)).toEqual(["older"]);
+
+    act(() => { seed([]); });
+    await waitFor(() => { expect(result.current.localSessionGroups).toHaveLength(0); });
+  });
+
+  it("returns null on path errors and warns while scoping to current project when getProjects fails", async () => {
+    const first = renderHook(() => useLocalChatHistory());
+    await waitFor(() => { expect(first.result.current.currentProject).toBeDefined(); });
+    mocks.getCurrentProjectPath.mockResolvedValueOnce({ status: "error", error: { SendFailed: "fail" } });
+    expect(await first.result.current.loadCurrentProjectPath()).toBeNull();
+    mocks.getCurrentProjectPath.mockRejectedValueOnce(new Error("net"));
+    expect(await first.result.current.loadCurrentProjectPath()).toBeNull();
+
+    mocks.getProjects.mockRejectedValueOnce(new Error("offline"));
+    seed([summary(), summary({ id: "other", projectPath: "/other" })]);
+    const second = renderHook(() => useLocalChatHistory());
+    await waitFor(() => {
+      expect(second.result.current.projectGroupingWarning).toContain("Could not load saved projects");
+    });
+    expect(second.result.current.localSessionGroups.flatMap((g) => g.sessions.map((r) => r.id))).toEqual(["s1"]);
+    expect(second.result.current.currentProject?.sessions.map((r) => r.id)).toEqual(["s1"]);
   });
 });

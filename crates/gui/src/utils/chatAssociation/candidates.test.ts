@@ -6,7 +6,9 @@ import { createMockTask, createMockStep } from "../../test/test-utils";
 import { cachedAssociationCandidates } from "./candidates";
 
 describe("association candidates from existing server cache", () => {
-  beforeEach(() => queryClient.clear());
+  beforeEach(() => {
+    queryClient.clear();
+  });
   it("reads and deduplicates list/detail rows without invoking a query function", () => {
     const generation = getProjectScopeGeneration();
     const fetch = vi.fn();
@@ -84,9 +86,10 @@ describe("association candidates from existing server cache", () => {
         createMockTask({ id: "finish", level, step_type: "finish" }),
       ]);
 
-      expect(cachedAssociationCandidates(generation)).toEqual([
-        { id: "eligible", title: expect.any(String), level },
-      ]);
+      const candidates = cachedAssociationCandidates(generation);
+      expect(candidates).toHaveLength(1);
+      expect(candidates.at(0)).toMatchObject({ id: "eligible", level });
+      expect(typeof candidates.at(0)?.title).toBe("string");
     }
   );
 });

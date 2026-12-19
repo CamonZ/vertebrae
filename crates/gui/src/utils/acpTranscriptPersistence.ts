@@ -5,28 +5,23 @@ import type { ChatMessage, ChatSession } from "../stores/chatStore";
 const writes = new Map<string, Promise<boolean>>();
 const failedWrites = new Set<string>();
 const recoveries = new Map<string, Promise<void>>();
+const optionalCommands = () => commands as Partial<typeof commands>;
 
-export function writeAcpTranscript(
-  id: string,
-  messages: ChatMessage[]
-): Promise<boolean> {
-  if (!commands.saveAcpTranscript) return Promise.resolve(true);
+export function writeAcpTranscript(id: string, messages: ChatMessage[]): Promise<boolean> {
+  const save = optionalCommands().saveAcpTranscript;
+  if (!save) return Promise.resolve(true);
   const write = (writes.get(id) ?? Promise.resolve(true))
     .then(async () => {
       const snapshot = JSON.parse(JSON.stringify(messages)) as JsonValue[];
-      // A transient failure to delete private history should be retried even
-      // when deletion has already removed the chat from the catalog.
       const attempts = messages.length ? 1 : 2;
       for (let attempt = 0; attempt < attempts; attempt += 1) {
         try {
-          if (
-            (await commands.saveAcpTranscript(id, snapshot)).status === "ok"
-          ) {
+          if ((await save(id, snapshot)).status === "ok") {
             failedWrites.delete(id);
             return true;
           }
         } catch {
-          // Transcript text and adapter data stay out of diagnostics.
+          // Keep transcript text out of diagnostics.
         }
       }
       if (messages.length) failedWrites.add(id);
@@ -56,17 +51,16 @@ export function persistAcpTranscript(
   return writes.get(id) ?? Promise.resolve(true);
 }
 
-export function resetAcpTranscriptRetries() {
+export const resetAcpTranscriptRetries = () => {
   failedWrites.clear();
-}
+};
 
-export async function readAcpTranscript(
-  id: string
-): Promise<JsonValue[] | null> {
-  if (!commands.loadAcpTranscript) return null;
+export async function readAcpTranscript(id: string): Promise<JsonValue[] | null> {
+  const load = optionalCommands().loadAcpTranscript;
+  if (!load) return null;
   await writes.get(id);
   try {
-    const result = await commands.loadAcpTranscript(id);
+    const result = await load(id);
     if (result.status === "ok") return result.data;
   } catch {
     // A read failure must not hide the catalog row.
@@ -75,60 +69,37 @@ export async function readAcpTranscript(
   return null;
 }
 
-export function recoverAcpHistory(
-  session: ChatSession,
-  install: (messages: ChatMessage[]) => void
-) {
+function recoveryTarget(session: ChatSession) {
   const workingDir = session.discussion?.worktreePath ?? session.projectPath;
-  if (
-    !commands.recoverAcpTranscript ||
-    !session.providerId ||
-    !session.providerResumeId ||
-    !workingDir ||
-    phaseOf(session).backend ||
-    session.messages.length ||
-    !session.messageCount ||
-    recoveries.has(session.id)
-  ) {
-    return;
+  if (!session.providerId || !session.providerResumeId || !workingDir) return null;
+  if (phaseOf(session).backend || session.messages.length || !session.messageCount || recoveries.has(session.id)) {
+    return null;
   }
+  return { providerId: session.providerId, resumeId: session.providerResumeId, workingDir };
+}
 
-  const recovery = commands
-    .recoverAcpTranscript(
-      session.providerId,
-      session.providerResumeId,
-      workingDir
-    )
+export function recoverAcpHistory(session: ChatSession, install: (messages: ChatMessage[]) => void) {
+  const recover = optionalCommands().recoverAcpTranscript;
+  const target = recover ? recoveryTarget(session) : null;
+  if (!recover || !target) return;
+
+  const recovery = recover(target.providerId, target.resumeId, target.workingDir)
     .then((result) => {
-      if (
-        recoveries.get(session.id) !== recovery ||
-        result.status !== "ok" ||
-        !result.data.length
-      )
-        return;
+      if (recoveries.get(session.id) !== recovery || result.status !== "ok" || !result.data.length) return;
       const timestamp = session.createdAt ?? new Date().toISOString();
-      install(
-        result.data.map(({ user, text }) =>
-          user
-            ? { kind: "user", text, timestamp }
-            : { kind: "assistant", text, timestamp }
-        )
-      );
+      install(result.data.map(({ user, text }) => ({ kind: user ? "user" : "assistant", text, timestamp })));
     })
     .catch(() => {
       console.warn("Could not recover ACP adapter history", session.id);
     })
     .finally(() => {
-      if (recoveries.get(session.id) === recovery)
-        recoveries.delete(session.id);
+      if (recoveries.get(session.id) === recovery) recoveries.delete(session.id);
     });
   recoveries.set(session.id, recovery);
 }
 
-export function pendingAcpHistory(sessionId: string) {
-  return recoveries.get(sessionId);
-}
+export const pendingAcpHistory = (sessionId: string) => recoveries.get(sessionId);
 
-export function resetAcpHistoryRecovery() {
+export const resetAcpHistoryRecovery = () => {
   recoveries.clear();
-}
+};
