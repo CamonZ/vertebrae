@@ -5,8 +5,6 @@ use vertebrae_core::models::{StepType, Task, Workflow};
 use vertebrae_core::workflow_service::WorkflowInfo;
 use vertebrae_core::{ServiceError, ServiceResult, StepId, WorkflowId, WorkflowSummary};
 
-/// The step selection of `WorkflowFields`: enough to name and order steps
-/// without decoding their configs.
 #[derive(Debug, Clone, Deserialize)]
 struct StepSummary {
     id: StepId,
@@ -17,7 +15,6 @@ struct StepSummary {
     step_order: i32,
 }
 
-/// A `WorkflowFields` payload: the core workflow plus its step summaries.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct WorkflowWithStepSummaries {
     #[serde(flatten)]
