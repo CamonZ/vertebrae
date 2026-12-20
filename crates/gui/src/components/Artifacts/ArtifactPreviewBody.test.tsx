@@ -20,6 +20,15 @@ vi.mock("../shared/PanelCode", () => ({
   ),
 }));
 
+const documentAs = (format: string) => ({
+  version: 1,
+  content_kind: "document",
+  format,
+  origin: "test",
+  presentation: "rendered",
+  extensions: {},
+});
+
 const artifact = (overrides: Partial<Artifact> = {}): Artifact => ({
   id: "artifact-1",
   project_id: "project-1",
@@ -185,19 +194,37 @@ describe("ArtifactPreviewBody", () => {
     );
   });
 
-  it("uses raw content for metadata formats it does not support", () => {
+  it("shows other document formats as source named by the filename", () => {
     render(
       <ArtifactPreviewBody
         artifact={artifact({
-          metadata: { ...artifact().metadata!, format: "yaml" },
+          filename: "config.yaml",
+          metadata: documentAs("yaml"),
         })}
       />
     );
 
-    expect(screen.getByRole("alert")).toHaveTextContent(
-      "Unsupported artifact presentation"
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(
+      screen.getByTestId("artifact-code-preview").firstChild
+    ).toHaveAttribute("data-filename", "config.yaml");
+  });
+
+  it("previews HTML inside a sandboxed frame", () => {
+    render(
+      <ArtifactPreviewBody
+        artifact={artifact({
+          filename: "page.html",
+          body: "<p>hi</p><script>parent.alert(1)</script>",
+          metadata: documentAs("html"),
+        })}
+      />
     );
-    expect(screen.getByTestId("artifact-raw-body")).toHaveTextContent("body");
+
+    expect(screen.getByTestId("artifact-html-preview")).toHaveAttribute(
+      "sandbox",
+      ""
+    );
   });
   it("passes raw known-extension artifacts to the source viewer unchanged", () => {
     const { container } = render(

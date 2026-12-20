@@ -295,6 +295,13 @@ function PaletteDialog({
         run: () => { openTaskDraft(tasks); },
       },
       {
+        id: "action-new-artifact",
+        scope: "actions",
+        label: "New artifact",
+        keywords: "create add file document note markdown json html",
+        run: () => { useUIStore.getState().openArtifactDraft(null); },
+      },
+      {
         id: "action-switch-project",
         scope: "actions",
         label: "Switch project",

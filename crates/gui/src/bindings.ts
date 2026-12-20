@@ -238,6 +238,22 @@ async listProjectArtifacts(scope: ProjectScope | null) : Promise<Result<Artifact
     else return { status: "error", error: e  as any };
 }
 },
+async createArtifact(artifact: NewArtifact, scope: ProjectScope) : Promise<Result<Artifact, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_artifact", { artifact, scope }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async updateArtifact(artifactId: string, body: string, scope: ProjectScope) : Promise<Result<Artifact, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("update_artifact", { artifactId, body, scope }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
 /**
  * Promote a chat statechart fence to an artifact attached to its ticket.
  */
@@ -2275,6 +2291,7 @@ created_at: string | null;
  * Last update timestamp.
  */
 updated_at: string | null }
+export type ArtifactAttachment = { kind: "project" } | { kind: "task"; task_id: string }
 export type ArtifactChangeType = "Created" | "Updated" | "Deleted"
 /**
  * Complete artifact projection changed on the active Sacrum project.
@@ -3432,6 +3449,7 @@ export type MappedReviewThread = { threadId: string; startLine: number | null; l
  * Why a changed file is listed without hunks.
  */
 export type MarkerReason = "binary" | "too_large" | "baseline_unavailable" | "patch_limit" | "unreadable"
+export type NewArtifact = { filename: string; body: string; attachment: ArtifactAttachment; metadata: ArtifactLinkMetadata }
 export type NewChapter = { title: string; summary: string }
 /**
  * A changed file's patch, to cut into walk pieces when it is new.

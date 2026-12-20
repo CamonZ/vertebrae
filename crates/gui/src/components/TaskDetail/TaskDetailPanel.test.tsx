@@ -225,7 +225,7 @@ describe("TaskDetailPanel", () => {
     renderPanel();
 
     fireEvent.click(await screen.findByTestId("task-artifact-art-1"));
-    expect(useUIStore.getState().project.artifact?.id).toBe("art-1");
+    expect(useUIStore.getState().project.artifact).toMatchObject({ kind: "file", id: "art-1" });
     await waitFor(() => {
       expect(screen.getByTestId("task-detail-panel")).toHaveAttribute("data-above-chat", "true");
     });
@@ -258,7 +258,7 @@ describe("TaskDetailPanel", () => {
     renderPanel();
     expect(screen.queryByTestId("task-relations")).not.toBeInTheDocument();
 
-    fireEvent.click(screen.getByRole("button", { name: "Add section or relation" }));
+    fireEvent.click(screen.getByRole("button", { name: "Add section, relation or artifact" }));
     fireEvent.click(screen.getByTestId("relation-add-blockedBy"));
 
     const relations = screen.getByTestId("task-relations");

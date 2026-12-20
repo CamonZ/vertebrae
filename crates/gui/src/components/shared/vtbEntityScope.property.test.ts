@@ -125,7 +125,7 @@ const PANEL_HANDLERS: Record<
       sameProjectTarget(model.selection.target, target);
     return {
       selection: keepTask ? model.selection : null,
-      artifact: { id, target },
+      artifact: { kind: "file", id, target },
     };
   },
   close: (model) => {

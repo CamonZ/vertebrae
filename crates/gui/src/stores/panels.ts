@@ -18,9 +18,12 @@ export type EntityPanelSelection =
       target: ProjectTarget;
     };
 
-export interface EntityArtifactSelection {
-  id: string;
-  target: ProjectTarget;
+export type EntityArtifactSelection =
+  | { kind: "file"; id: string; target: ProjectTarget }
+  | { kind: "draft"; taskId: string | null; target: ProjectTarget };
+
+export interface ArtifactLeave {
+  next: EntityArtifactSelection | null;
 }
 
 export interface EntityPanelState {
@@ -28,7 +31,53 @@ export interface EntityPanelState {
   selectionRevision: number;
   artifact: EntityArtifactSelection | null;
   artifactRevision: number;
+  artifactDirty: boolean;
+  artifactLeave: ArtifactLeave | null;
   hoveredEdgeId: string | null;
+}
+
+export function sameArtifactSelection(
+  left: EntityArtifactSelection | null,
+  right: EntityArtifactSelection | null
+): boolean {
+  if (left === null || right === null) return left === right;
+  if (!sameProjectTarget(left.target, right.target)) return false;
+
+  return left.kind === "file"
+    ? right.kind === "file" && left.id === right.id
+    : right.kind === "draft" && left.taskId === right.taskId;
+}
+
+export function artifactShown(
+  state: EntityPanelState,
+  artifact: EntityArtifactSelection | null
+): Partial<EntityPanelState> {
+  const { selection, artifactRevision } = state;
+  const keepsSelection =
+    artifact === null ||
+    (selection?.type === "task" && sameProjectTarget(selection.target, artifact.target));
+
+  return {
+    artifact,
+    artifactRevision: artifact ? artifactRevision + 1 : artifactRevision,
+    artifactDirty: false,
+    artifactLeave: null,
+    selection: keepsSelection ? selection : null,
+    ...(artifact && { hoveredEdgeId: null }),
+  };
+}
+
+export function artifactReplaced(
+  state: EntityPanelState,
+  next: EntityArtifactSelection | null
+): Partial<EntityPanelState> {
+  if (sameArtifactSelection(state.artifact, next)) {
+    return next ? { artifactRevision: state.artifactRevision + 1 } : {};
+  }
+
+  if (state.artifactDirty) return { artifactLeave: { next } };
+
+  return artifactShown(state, next);
 }
 
 export function keepsTaskArtifact(
@@ -43,6 +92,12 @@ export function keepsTaskArtifact(
     state.artifact !== null &&
     sameProjectTarget(state.artifact.target, target)
   );
+}
+
+export function keepsArtifact(state: EntityPanelState, selection: EntityPanelSelection): boolean {
+  if (state.artifactDirty) return true;
+
+  return selection.type === "task" && keepsTaskArtifact(state, selection.taskId, selection.target);
 }
 
 /** Panel focus order is independent of geometry and close behavior. */

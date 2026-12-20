@@ -118,7 +118,7 @@ export function useSelectedProjectArtifactId(): string | null {
   const artifact = useUIStore((state) => state.project.artifact);
   const selectedScope = useSelectedProjectScope();
 
-  return artifact && targetsSelectedProject(artifact.target, selectedScope) ? artifact.id : null;
+  return artifact?.kind === "file" && targetsSelectedProject(artifact.target, selectedScope) ? artifact.id : null;
 }
 
 export function usePendingComments(scope: string): PendingComment[] {

@@ -142,6 +142,7 @@ function TaskBodySections({
   artifacts,
   artifactsError,
   onOpenArtifact,
+  onNewArtifact,
   onTaskSelect,
   onUpdateDescription,
   onChanged,
@@ -156,6 +157,7 @@ function TaskBodySections({
   artifacts: Artifact[];
   artifactsError: string | null;
   onOpenArtifact: (id: string) => void;
+  onNewArtifact: () => void;
   onTaskSelect?: ((taskId: string) => void) | undefined;
   onUpdateDescription: (value: string) => Promise<void>;
   onChanged: () => void;
@@ -176,6 +178,7 @@ function TaskBodySections({
           moreAddItems={[
             { key: "blocker", label: "Blocker", testId: "relation-add-blockedBy", onSelect: () => { setPickingRelation("blockedBy"); } },
             { key: "blocked-task", label: "Blocked task", testId: "relation-add-blocking", onSelect: () => { setPickingRelation("blocking"); } },
+            { key: "artifact", label: "Artifact", testId: "add-artifact", separatorBefore: true, onSelect: onNewArtifact },
           ]}
         >
           <TaskRelationsEditor
@@ -262,6 +265,7 @@ export function TaskDetailPanel({
   const crossProjectLabel = useCrossProjectLabel(target);
   const openArtifactSelection = useUIStore((s) => s.project.artifact);
   const openArtifact = useUIStore((s) => s.openArtifact);
+  const openArtifactDraft = useUIStore((s) => s.openArtifactDraft);
   const { artifacts, isLoading: artifactsLoading, error: artifactsError } = useTaskArtifacts(taskId, target);
 
   const [isRunningWorkflow, setIsRunningWorkflow] = useState(false);
@@ -359,7 +363,9 @@ export function TaskDetailPanel({
     !artifactsError &&
     openArtifactSelection != null &&
     sameProjectTarget(openArtifactSelection.target, target) &&
-    artifacts.some((a) => a.id === openArtifactSelection.id);
+    (openArtifactSelection.kind === "draft"
+      ? openArtifactSelection.taskId === taskId
+      : artifacts.some((a) => a.id === openArtifactSelection.id));
   const humanInputGate = activeRun ? resolveHumanInputGate(activeRun, stepExecutions) : null;
   const runControls = deriveRunControlsState(taskData?.run_controls ?? null, { hasWorkflow: Boolean(taskLocation.workflowId), activeRun });
   const runWorkflowDisabled = isRunningWorkflow || isWorkflowRunRequested || runControls.runDisabled;
@@ -483,6 +489,7 @@ export function TaskDetailPanel({
             artifacts={artifacts}
             artifactsError={artifactsError}
             onOpenArtifact={(id) => { openArtifact(id, target); }}
+            onNewArtifact={() => { openArtifactDraft(taskId, target); }}
             onTaskSelect={onTaskSelect}
             onUpdateDescription={(value) => saveTask((options) => { options.description = value || null; })}
             onChanged={refetch}

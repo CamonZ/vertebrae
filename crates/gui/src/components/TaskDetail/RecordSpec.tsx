@@ -239,7 +239,7 @@ function addMenuItems(kinds: readonly SectionKind[], onAdd: (type: SectionType) 
     onSelect: () => { onAdd(kind.type); },
   }));
 
-  return [...sections, ...more.map((item, index) => ({ ...item, separatorBefore: index === 0 && sections.length > 0 }))];
+  return [...sections, ...more.map((item, index) => ({ ...item, separatorBefore: item.separatorBefore === true || (index === 0 && sections.length > 0) }))];
 }
 
 export function RecordSpec({ task, scope, onDescriptionChange, onSectionsChanged, moreAddItems = [], children }: RecordSpecProps) {
@@ -288,7 +288,7 @@ export function RecordSpec({ task, scope, onDescriptionChange, onSectionsChanged
       )}
 
       <OverflowMenu
-        label="Add section or relation"
+        label="Add section, relation or artifact"
         testId="add-section-menu"
         align="start"
         triggerClassName="-ml-2 cursor-pointer rounded-[var(--radius-sm)] px-2 py-1 text-secondary text-[var(--color-fg-mute)] transition-colors hover:bg-[var(--color-bg-hover)] hover:text-[var(--color-fg)] aria-expanded:bg-[var(--color-bg-hover)]"

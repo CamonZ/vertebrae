@@ -25,7 +25,7 @@ describe("ArtifactInspectorPanel", () => {
   it("lets the shared opaque detail panel own the content background", () => {
     render(
       <ArtifactInspectorPanel
-        artifact={artifact}
+        subject={{ kind: "file", artifact }}
         onClose={vi.fn()}
         onExitAnimationEnd={vi.fn()}
       />

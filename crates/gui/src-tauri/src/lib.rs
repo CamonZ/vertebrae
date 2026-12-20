@@ -120,8 +120,10 @@ fn create_builder() -> Builder {
             commands::list_tasks,
             commands::list_ready,
             commands::get_task,
-            // Artifact read commands
+            // Artifact commands
             commands::list_project_artifacts,
+            commands::create_artifact,
+            commands::update_artifact,
             commands::save_statechart_artifact,
             commands::save_flow_artifact,
             commands::list_artifact_presentations,
