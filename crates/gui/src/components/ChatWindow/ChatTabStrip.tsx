@@ -11,7 +11,7 @@ import { chatAttentionText, type ChatAttentionState } from "../../utils/chatAtte
 import { Tooltip } from "../atoms/Tooltip";
 import { SvgIcon } from "./ChatHeader";
 import { OverflowTabs, TabDot } from "./ChatTabOverflow";
-import { WORKSPACE_SHORTCUTS, shortcutTooltip } from "./chatShortcuts";
+import { CONVERSATION_TAB_ACTIONS, WORKSPACE_SHORTCUTS, shortcutTooltip, type ChatShortcutDefinition } from "./chatShortcuts";
 import {
   chatNumberHint,
   chatTabId,
@@ -23,6 +23,11 @@ import {
   type ChatTabModel,
 } from "./chatTabs";
 import { useTabCapacity, useTabDrag, useTabExit, useTabKeyboardFocus } from "./useChatTabStripInput";
+
+function tabActionTooltip(action: keyof typeof CONVERSATION_TAB_ACTIONS, fallback: ChatShortcutDefinition) {
+  const { label, shortcut } = CONVERSATION_TAB_ACTIONS[action];
+  return shortcut ? `${label} (${shortcut})` : shortcutTooltip(label, fallback);
+}
 
 const ANNOUNCED: ReadonlySet<ChatAttentionState> = new Set(["blocked", "needs-you", "error", "your-turn"]);
 
@@ -101,7 +106,6 @@ interface ChatTabProps {
   tabStop: boolean;
   controlsPanel: boolean;
   hint: string | null;
-  closable: boolean;
   dropMarker: ReturnType<ReturnType<typeof useTabDrag>["dropMarker"]>;
   registerTab: (node: HTMLButtonElement | null) => void;
   onPointerDown: (event: ReactPointerEvent) => void;
@@ -113,7 +117,7 @@ interface ChatTabProps {
 }
 
 function ChatTab({
-  tab, selected, tabStop, controlsPanel, hint, closable, dropMarker, registerTab,
+  tab, selected, tabStop, controlsPanel, hint, dropMarker, registerTab,
   onPointerDown, onClick, onKeyDown, onFocus, onBlur, onClose,
 }: ChatTabProps) {
   return (
@@ -142,20 +146,18 @@ function ChatTab({
           <span className="hc-tab-title">{tab.title}</span>
         </button>
       </Tooltip>
-      {closable && (
-        <Tooltip label={shortcutTooltip("Close chat", WORKSPACE_SHORTCUTS.closeChat)} placement="bottom" className="inline-flex shrink-0">
-          <button
-            type="button"
-            tabIndex={-1}
-            className="hc-tab-close"
-            aria-label={`Close ${tab.title}`}
-            data-testid="chat-tab-close"
-            onClick={onClose}
-          >
-            <StripIcon name="close" />
-          </button>
-        </Tooltip>
-      )}
+      <Tooltip label={tabActionTooltip("close", WORKSPACE_SHORTCUTS.closeChat)} placement="bottom" className="inline-flex shrink-0">
+        <button
+          type="button"
+          tabIndex={-1}
+          className="hc-tab-close"
+          aria-label={`Close ${tab.title}`}
+          data-testid="chat-tab-close"
+          onClick={onClose}
+        >
+          <StripIcon name="close" />
+        </button>
+      </Tooltip>
     </div>
   );
 }
@@ -237,7 +239,6 @@ function InlineTabs({
             tabStop={tab.id === tabStopId}
             controlsPanel={panelShown}
             hint={hintFor(tab)}
-            closable={tabs.length > 1}
             dropMarker={drag.dropMarker(tab.id)}
             registerTab={focus.registerTab(tab.id)}
             onPointerDown={(event) => { if (reorderable) drag.onTabPointerDown(event, tab.id); }}
@@ -257,8 +258,8 @@ function InlineTabs({
         onEnterChat={onEnterChat}
       />
       <StripButton
-        label="New chat"
-        tooltip={shortcutTooltip("New chat", WORKSPACE_SHORTCUTS.freshChat)}
+        label={CONVERSATION_TAB_ACTIONS.open.label}
+        tooltip={tabActionTooltip("open", WORKSPACE_SHORTCUTS.freshChat)}
         onClick={onFreshChat}
         className="hc-tabs-new"
         testId="chat-tabs-new"

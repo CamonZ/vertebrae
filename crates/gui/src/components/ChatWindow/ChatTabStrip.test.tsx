@@ -74,14 +74,15 @@ describe("ChatTabStrip", () => {
 
     const closeBtn = screen.getByRole("button", { name: "Close Chat c" });
     expect(closeBtn).not.toHaveAttribute("title");
-    act(() => { closeBtn.focus(); }); expect(closeBtn).toHaveAccessibleDescription(/^Close chat/);
+    act(() => { closeBtn.focus(); }); expect(closeBtn).toHaveAccessibleDescription(/^Close tab/);
     fireEvent.click(closeBtn);
     expect(tabs()).toHaveLength(1);
     expect(required(tabs()[0])).toBeVisible();
     expect(required(tabs()[0])).toHaveAttribute("tabindex", "0");
-    expect(screen.queryByRole("button", { name: "Close Chat a" })).toBeNull();
+    expect(screen.getByRole("button", { name: "Close Chat a" })).toBeVisible();
     fireEvent.keyDown(required(tabs()[0]), { key: "Delete" });
-    expect(spies.onClose).toHaveBeenCalledTimes(2);
+    expect(spies.onClose).toHaveBeenCalledTimes(3);
+    expect(screen.queryAllByRole("tab")).toHaveLength(0);
   });
 
   it("points the selected tab at its panel only while the chat is shown", () => {
@@ -177,7 +178,7 @@ describe("ChatTabStrip", () => {
     rerender(<Strip initial={seed(["a", "b", "c"])} spies={spies} props={{ allTabs: false, panelShown: false }} />);
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
     expect(screen.getByRole("button", { name: "3 open chats" })).toHaveTextContent("3 chats");
-    expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "New conversation" })).toBeVisible();
   });
 
   it("lists hidden chats most urgent first with their shortcut, and colours +N by the most urgent", () => {
@@ -228,14 +229,14 @@ describe("ChatTabStrip", () => {
     setLifecycle(undefined); setLifecycle("error");
     expect(live.firstElementChild).not.toBe(first);
 
-    fireEvent.click(screen.getByRole("button", { name: "New chat" }));
+    fireEvent.click(screen.getByRole("button", { name: "New conversation" }));
     expect(spies.onFreshChat).toHaveBeenCalledTimes(1);
   });
 
   it("offers only the new-chat button when no chat is open", () => {
     render(<Strip initial={[]} />);
     expect(screen.queryAllByRole("tab")).toHaveLength(0);
-    expect(screen.getByRole("button", { name: "New chat" })).toBeVisible();
+    expect(screen.getByRole("button", { name: "New conversation" })).toBeVisible();
     expect(screen.queryByTestId("chat-tabs-need-you")).toBeNull();
   });
 });

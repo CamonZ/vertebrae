@@ -1,5 +1,7 @@
 #![allow(deprecated)]
 
+#[cfg(target_os = "macos")]
+mod app_menu;
 pub mod commands;
 mod comparison_scoring;
 mod disk;
@@ -351,12 +353,26 @@ fn create_builder() -> Builder {
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let builder = create_builder();
-    let app = match tauri::Builder::default()
+    let application = tauri::Builder::default();
+    #[cfg(target_os = "macos")]
+    let application = application
+        .menu(app_menu::build)
+        .on_menu_event(app_menu::handle_menu_event);
+
+    let app = match application
         .manage(comparison_scoring::Jobs::default())
         .manage(worktree_watch::WorktreeWatches::default())
         .manage(commands::chat_catalog::ReviewThreadObservations::default())
         .manage(commands::ReviewThreadsCache::default())
         .on_window_event(|window, event| {
+            #[cfg(target_os = "macos")]
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                if window.label() == "main" {
+                    api.prevent_close();
+                    app_menu::hide_window(window);
+                }
+            }
+
             if matches!(event, tauri::WindowEvent::Destroyed) {
                 window
                     .state::<worktree_watch::WorktreeWatches>()
@@ -555,6 +571,15 @@ fn load_startup_sacrum_config(current_slug: Option<&str>) -> Option<SacrumConfig
 }
 
 fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
+    #[cfg(target_os = "macos")]
+    if let RunEvent::Reopen {
+        has_visible_windows: false,
+        ..
+    } = event
+    {
+        app_menu::reopen(app_handle);
+    }
+
     if !matches!(event, RunEvent::ExitRequested { .. }) {
         return;
     }

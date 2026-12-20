@@ -125,9 +125,9 @@ export function useTabKeyboardFocus({
   const closeFromKeyboard = (at: number) => {
     const last = tabs.length - 1;
     // Focus follows to the chat that takes the closed tab's place.
-    const neighbour = tabs[at === last ? at - 1 : at + 1];
+    const neighbour = tabs.length > 1 ? tabs.at(at === last ? at - 1 : at + 1) : undefined;
     onClose(tabs[at].id);
-    focusTarget.current = neighbour.id;
+    focusTarget.current = neighbour?.id ?? null;
   };
 
   const onTabKeyDown = (event: ReactKeyboardEvent, id: string) => {
@@ -147,10 +147,7 @@ export function useTabKeyboardFocus({
     } else if (event.key === "Enter" || event.key === "ArrowDown") {
       event.preventDefault();
       enterChat(id);
-    } else if (
-      (event.key === "Delete" || event.key === "Backspace") &&
-      tabs.length > 1
-    ) {
+    } else if (event.key === "Delete" || event.key === "Backspace") {
       event.preventDefault();
       closeFromKeyboard(at);
     }

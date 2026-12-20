@@ -91,8 +91,13 @@ export async function openFreshChat(): Promise<FreshChatTarget | null> {
   const target = await loadFreshChatTarget();
   if (!target) return null;
 
-  useChatStore.getState().startFreshSessionInNewTab("New Chat", target.projectPath, target.mainWorktree);
+  if (!target.projectPath) {
+    useUIStore.getState().openSwitcher();
+    return null;
+  }
+
   applyChatIntent("reveal-chat");
+  useChatStore.getState().startFreshSessionInNewTab("New Chat", target.projectPath, target.mainWorktree);
   return target;
 }
 

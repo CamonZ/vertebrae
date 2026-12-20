@@ -1,6 +1,8 @@
 import {
   CHAT_AREA_SHORTCUT,
   CHAT_FIND_SHORTCUT,
+  FRESH_ACTIVE_SESSION,
+  CONVERSATION_TAB_ACTIONS,
   CHAT_HELP_SHORTCUT,
   CHAT_SEARCH_SHORTCUT,
   CHAT_HISTORY_SHORTCUT,
@@ -93,6 +95,9 @@ export const CHAT_SHORTCUT_SECTIONS = [
       hint(WORKSPACE_SHORTCUTS.previousNeedingYou),
       hint(WORKSPACE_SHORTCUTS.moveChatLeft),
       hint(WORKSPACE_SHORTCUTS.moveChatRight),
+      ...Object.values(CONVERSATION_TAB_ACTIONS).flatMap(({ label, shortcut }) =>
+        shortcut ? [{ label, keys: shortcut.split("") }] : []
+      ),
       hint(WORKSPACE_SHORTCUTS.freshChat),
       hint(WORKSPACE_SHORTCUTS.closeChat),
       hint(CHAT_AREA_SHORTCUT),
@@ -105,10 +110,7 @@ export const CHAT_SHORTCUT_SECTIONS = [
         keys: ["⌘", "⌥", "⇧", "[ / ]"],
         label: "Move through project chats (Enter opens)",
       },
-      {
-        keys: ["⌘", "⇧", "⌥", "N"],
-        label: "Fresh chat in current project (active pane)",
-      },
+      hint(FRESH_ACTIVE_SESSION),
       { keys: ["⌘", "⇧", "⌥", "H"], label: "History for active pane" },
       { keys: ["Enter"], label: "Send or queue during an active turn" },
       hint(STOP_GENERATION_SHORTCUT),

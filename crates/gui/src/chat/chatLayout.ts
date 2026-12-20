@@ -31,9 +31,10 @@ type LayoutPatch = Pick<ChatStoreState, "activeSessionId" | "paneLayout">;
 
 function activeSessionIdFromPaneLayout(paneLayout: ChatWorkspaceLayout, fallback: string | null = null): string | null {
   const active = activeEntry(paneLayout);
-  if (active && !isRunPane(active)) return active.sessionId;
+  if (!active) return null;
+  if (!isRunPane(active)) return active.sessionId;
   // A focused run pane keeps the last local session as the active session.
-  return (active ? fallback : null) ?? paneLayout.order.find((pane) => !isRunPane(pane))?.sessionId ?? fallback;
+  return fallback ?? paneLayout.order.find((pane) => !isRunPane(pane))?.sessionId ?? null;
 }
 
 /** Entries stay open while their session is an open conversation. */

@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import {
   CHAT_HELP_SHORTCUT,
+  FRESH_ACTIVE_SESSION,
   SIDE_COLUMN_SHORTCUTS,
   WORKSPACE_SHORTCUTS,
   matchesChatShortcut,
@@ -33,7 +34,15 @@ export type ShortcutDispatchState = {
 
 type WorkspaceHandler = (dispatch: ShortcutDispatchState, event: KeyboardEvent) => boolean | Promise<boolean>;
 
+const startFreshActiveSession: WorkspaceHandler = (dispatch, event) => {
+  if (!dispatch.hasActiveSession) return false;
+  if (!event.repeat) void dispatch.startFreshActiveSession();
+  return true;
+};
+
 const WORKSPACE_BINDINGS: readonly [ChatShortcutDefinition, WorkspaceHandler][] = [
+  [FRESH_ACTIVE_SESSION, startFreshActiveSession],
+  [{ ...FRESH_ACTIVE_SESSION, modifiers: ["meta", ...FRESH_ACTIVE_SESSION.modifiers] }, startFreshActiveSession],
   [WORKSPACE_SHORTCUTS.toggleExpanded, (d) => { d.toggleExpanded(); return true; }],
   [WORKSPACE_SHORTCUTS.nextChat, (d) => d.focusPaneByOffset(1)],
   [WORKSPACE_SHORTCUTS.previousChat, (d) => d.focusPaneByOffset(-1)],
@@ -89,10 +98,7 @@ function dispatchAltMetaShortcut(event: KeyboardEvent, current: ShortcutDispatch
     return;
   }
   if (!event.shiftKey) return;
-  if (isLetterShortcutKey(event, "KeyN", "n") && current.hasActiveSession) {
-    event.preventDefault();
-    void current.startFreshActiveSession();
-  } else if (isLetterShortcutKey(event, "KeyH", "h")) {
+  if (isLetterShortcutKey(event, "KeyH", "h")) {
     event.preventDefault();
     current.toggleHistorySelector();
   }

@@ -2,11 +2,8 @@ import { useUIStore } from "../../stores/uiStore";
 import { usePreferencesStore, ACCENTS, TYPE_PAIRINGS } from "../../stores/preferencesStore";
 import { useCommandOptions } from "./useCommandOptions";
 import {useSessionSummaries} from "../../query/localChatSessionQueries";
-import { loadMainChatWorktree } from "../../utils/chatAssociation/defaultWorktree";
-import { getProjectScopeGeneration } from "../../stores/projectSelection";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
-import { commands } from "../../bindings";
 import { useTasks } from "../../hooks/useTasks";
 import { openTaskDraft } from "../TaskDetail/openTaskDraft";
 import { useWorkflows } from "../../hooks/useWorkflows";
@@ -27,7 +24,9 @@ import {
   shortcutLabel,
   type AppDestinationId,
 } from "../../utils/appDestinations";
-import { applyChatIntent } from "../../utils/chatVisibility";
+import { applyChatIntent, openFreshChat } from "../../utils/chatVisibility";
+import { closeActiveChatPane } from "../../hooks/useChatPaneManagement";
+import { CONVERSATION_TAB_ACTIONS } from "../ChatWindow/chatShortcuts";
 import {
   CHATS_TREE_ID,
   openChatFromPalette,
@@ -49,6 +48,11 @@ import {
   focusedPaletteScopes,
   type PaletteContextScope,
 } from "./paletteScopes";
+
+function conversationTabAccess(action: keyof typeof CONVERSATION_TAB_ACTIONS): Pick<PaletteItem, "access"> {
+  const { shortcut } = CONVERSATION_TAB_ACTIONS[action];
+  return shortcut ? { access: { key: shortcut } } : {};
+}
 
 const SCOPES: { id: PaletteScope; label: string }[] = [
   { id: "all", label: "All" },
@@ -90,29 +94,6 @@ const NAV_KEYWORDS: Record<AppDestinationId, string> = {
 
 /** Per-scope cap so a long task list never buries navigation and actions. */
 const MAX_PER_SCOPE = 8;
-
-async function startFreshProjectChat() {
-  const generation = getProjectScopeGeneration();
-  const projectPath = await currentProjectPath();
-  const mainWorktree = await loadMainChatWorktree(projectPath);
-  if (
-    generation === getProjectScopeGeneration() &&
-    useChatStore.getState().panelOpen
-  ) {
-    useChatStore
-      .getState()
-      .startFreshSession("New Chat", projectPath, mainWorktree);
-  }
-}
-
-async function currentProjectPath(): Promise<string | null> {
-  try {
-    const result = await commands.getCurrentProjectPath();
-    return result.status === "ok" && result.data ? result.data : null;
-  } catch {
-    return null;
-  }
-}
 
 /** "/" opens the palette on the list a page used to search on its own. */
 function defaultScopeForPath(pathname: string): PaletteScope {
@@ -228,6 +209,7 @@ function PaletteDialog({
   const setFactoryName = useUIStore((state) => state.setFactoryName);
   const openWorkflow = useUIStore((state) => state.openWorkflow);
   const sessions = useChatStore((state) => state.sessions);
+  const hasActiveTab = useChatStore((state) => state.paneLayout.activeId !== null);
   const localSessionSummaries = useSessionSummaries();
   const openTask = useUIStore((state) => state.openTask);
   const setTheme = usePreferencesStore((state) => state.setTheme);
@@ -280,14 +262,19 @@ function PaletteDialog({
       {
         id: "action-new-chat",
         scope: "actions",
-        label: "New chat",
-        keywords: "start fresh local chat",
-        run: async () => {
-          const chat = useChatStore.getState();
-          chat.setPanelOpen(true);
-          await startFreshProjectChat();
-        },
+        label: CONVERSATION_TAB_ACTIONS.open.label,
+        ...conversationTabAccess("open"),
+        keywords: "new chat start fresh local chat",
+        run: async () => { await openFreshChat(); },
       },
+      ...(hasActiveTab ? [{
+        id: "action-close-tab",
+        scope: "actions" as const,
+        label: CONVERSATION_TAB_ACTIONS.close.label,
+        ...conversationTabAccess("close"),
+        keywords: "close chat conversation",
+        run: () => { closeActiveChatPane(); },
+      }] : []),
       {
         id: "action-new-task",
         scope: "actions",
@@ -452,6 +439,7 @@ function PaletteDialog({
     ];
   }, [
     contexts,
+    hasActiveTab,
     localSessionSummaries,
     navigate,
     openTask,
