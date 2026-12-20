@@ -8,9 +8,9 @@ interface RunsInChatButtonProps {
 }
 
 /**
- * Run entry point at the bottom of the task detail body (`.t-traces`): a
- * dashed full-width button with the live subtree run/execution counts that
- * opens the task's run read-only in the maximized chat panel.
+ * Run entry point at the bottom of the task detail body (`.t-traces`): a quiet
+ * link with the live subtree run/execution counts that opens the task's run
+ * read-only in the maximized chat panel. Hidden until the subtree has a run.
  */
 export function RunsInChatButton({ taskId }: RunsInChatButtonProps) {
   const closeEntityPanel = useUIStore((state) => state.close);
@@ -37,6 +37,8 @@ export function RunsInChatButton({ taskId }: RunsInChatButtonProps) {
     }
   }, [closeEntityPanel, executions, taskId]);
 
+  if (runs === 0) return null;
+
   return (
     <div className="t-traces-slot">
       <button
@@ -44,7 +46,6 @@ export function RunsInChatButton({ taskId }: RunsInChatButtonProps) {
         className="t-traces"
         onClick={() => void handleOpen()}
         data-testid="task-detail-runs-in-chat"
-        disabled={runs === 0}
       >
         <span>
           Open in chat · <em>{runs}</em> subtree {runs === 1 ? "run" : "runs"} ·{" "}

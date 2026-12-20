@@ -144,7 +144,8 @@ fn create_builder() -> Builder {
             // Section mutation commands
             commands::add_section,
             commands::edit_section,
-            commands::toggle_checklist_item_done,
+            commands::toggle_section_done,
+            commands::swap_sections,
             commands::remove_section,
             commands::add_criterion_ref,
             // Code reference commands

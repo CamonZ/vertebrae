@@ -328,6 +328,9 @@ pub async fn update_task(
         update_opts.level = Some(new_level);
     }
 
+    update_opts.add_tags = options.add_tags;
+    update_opts.remove_tags = options.remove_tags;
+
     if let Some(archived) = options.archived {
         update_opts.archived = Some(archived);
     }
@@ -501,35 +504,47 @@ pub async fn edit_section(
     Ok(updated)
 }
 
-/// Toggle the completion status of a checklist item
-///
-/// Marks a checklist item as done or not done by toggling its done flag.
-/// For checklist item sections only (other types will return an error).
 #[tauri::command]
 #[specta::specta]
-pub async fn toggle_checklist_item_done(
+pub async fn toggle_section_done(
     state: State<'_, AppState>,
     scope: crate::events::ProjectScope,
     task_id: String,
+    section_type: String,
     ordinal: u32,
 ) -> Result<Section, CommandError> {
     let service = state.read_services(Some(&scope)).await?;
-    log::info!(
-        "toggle_checklist_item_done called with task_id: {}, ordinal: {}",
-        task_id,
-        ordinal
-    );
+    let parsed_type = section_type
+        .parse::<vertebrae_core::SectionType>()
+        .map_err(|e| CommandError { message: e })?;
 
-    // Use service method to toggle the checklist item done status
-    let updated = service
-        .toggle_checklist_item_done(crate::commands::parse_id(&task_id)?, ordinal)
-        .await?;
+    Ok(service
+        .toggle_section_done(crate::commands::parse_id(&task_id)?, parsed_type, ordinal)
+        .await?)
+}
 
-    log::info!(
-        "Successfully toggled checklist item done status for task: {}",
-        task_id
-    );
-    Ok(updated)
+#[tauri::command]
+#[specta::specta]
+pub async fn swap_sections(
+    state: State<'_, AppState>,
+    scope: crate::events::ProjectScope,
+    task_id: String,
+    section_type: String,
+    ordinals: (u32, u32),
+) -> Result<(), CommandError> {
+    let service = state.read_services(Some(&scope)).await?;
+    let parsed_type = section_type
+        .parse::<vertebrae_core::SectionType>()
+        .map_err(|e| CommandError { message: e })?;
+
+    Ok(service
+        .swap_section_orders(
+            crate::commands::parse_id(&task_id)?,
+            parsed_type,
+            ordinals.0,
+            ordinals.1,
+        )
+        .await?)
 }
 
 /// Remove a section from a task by its ordinal (position)

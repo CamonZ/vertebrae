@@ -206,7 +206,7 @@ export function WorkflowAtlas() {
   }, [st, summary]);
 
   useEffect(() => {
-    if (!entitySelection || entitySelection.type === "task") return;
+    if (!entitySelection || entitySelection.type === "task" || entitySelection.type === "draft") return;
     const workflows = showFlow ? graphWorkflows : scopedSummary?.workflows;
     if (workflows && entitySelection.workflowId && !workflows.some((wf) => wf.id === entitySelection.workflowId)) {
       useUIStore.getState().close();

@@ -6,8 +6,9 @@
  */
 
 export { FloatingDetailPanel } from "./FloatingDetailPanel";
-export { IconButton } from "./IconButton";
-export { CloseIcon, PlayIcon, StopIcon, TrashIcon } from "./PanelIcons";
+export { ICON_BUTTON_CLASS, IconButton } from "./IconButton";
+export { CloseIcon, PlayIcon, StopIcon, TrashIcon, WidenIcon } from "./PanelIcons";
+export { WidePanelButton } from "./WidePanelButton";
 export { PanelHeader } from "./PanelHeader";
 export { ReviewGateBanner } from "./ReviewGateBanner";
 export { ContextMeter } from "./ContextMeter";

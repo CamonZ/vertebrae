@@ -158,7 +158,7 @@ export function AtlasEntityPanel({
   closing,
   onExitAnimationEnd,
 }: {
-  selection: Exclude<EntityPanelSelection, { type: "task" }>;
+  selection: Exclude<EntityPanelSelection, { type: "task" } | { type: "draft" }>;
   target: ProjectTarget;
   close: () => void;
   onHoverEdge: (edgeId: string | null) => void;

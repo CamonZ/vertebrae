@@ -3,12 +3,7 @@ export { Sidebar } from "./Sidebar";
 export { Header } from "./Header";
 export { ContentArea } from "./ContentArea";
 export { TaskFilters } from "./TaskList";
-export {
-  TaskDetailPanel,
-  TaskSections,
-  TaskCodeRefs,
-  TaskRelations,
-} from "./TaskDetail";
+export { TaskDetailPanel, TaskCodeRefs } from "./TaskDetail";
 export { FormField } from "./forms";
 export type { FormFieldProps } from "./forms";
 export { SplashScreen } from "./SplashScreen";

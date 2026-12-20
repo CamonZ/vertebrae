@@ -5,7 +5,7 @@
 
 use clap::Args;
 use serde::Serialize;
-use vertebrae_core::ServiceError;
+use vertebrae_core::{SectionType, ServiceError};
 use vertebrae_sacrum_client::GraphqlClient;
 
 /// Uncheck a previously checked checklist item within a task
@@ -72,7 +72,11 @@ impl UncheckItemCommand {
         }
 
         services
-            .toggle_checklist_item_done(crate::commands::id(&resolved.id)?, resolved.section_order)
+            .toggle_section_done(
+                crate::commands::id(&resolved.id)?,
+                SectionType::ChecklistItem,
+                resolved.section_order,
+            )
             .await?;
 
         Ok(UncheckItemResult {

@@ -1,16 +1,15 @@
-import type { KeyboardEvent, ReactNode } from "react";
+import type { ReactNode } from "react";
 import type { Task, TaskRun } from "../../bindings";
 import type { TaskLocation } from "../../utils/taskLocation";
 import { taskLocationStepLabel, taskLocationWorkflowLabel } from "../../utils/taskLocation";
 import { formatStepName } from "../../utils/formatStepName";
-import { attentionPriorityMark } from "../../utils/taskPriority";
 import { locationCrumb } from "./locationCrumb";
-import { taskLevelName } from "../shared/TaskLevelLabel";
 import { IdChip, RunChip } from "../shared/HearthPrimitives";
 import { Spinner } from "../Spinner";
-import { CloseIcon, IconButton, PanelHeader, PlayIcon, StopIcon } from "../panels";
-
-export type EditableHeaderField = "title" | "priority" | "level";
+import { OverflowMenu } from "../molecules/OverflowMenu";
+import { CloseIcon, ICON_BUTTON_CLASS, IconButton, PanelHeader, PlayIcon, StopIcon, WidePanelButton } from "../panels";
+import { taskLevelName } from "../shared/TaskLevelLabel";
+import { InlineEditField } from "./InlineEditField";
 
 interface RunControlsSummary {
   hasActiveRun: boolean;
@@ -24,16 +23,8 @@ export interface TaskDetailHeaderProps {
   taskData: Task | null;
   taskLocation: TaskLocation;
   activeRun: TaskRun | null;
-  parentTitle: string | null;
   crossProjectLabel: string | null;
-  editingTitle: boolean;
-  titleDraft: string;
-  fieldError: string | null;
-  isSubmitting: boolean;
-  onStartEditTitle: () => void;
-  onTitleChange: (value: string) => void;
-  onTitleKeyDown: (e: KeyboardEvent<HTMLInputElement>) => void;
-  onTitleSave: () => void;
+  onTitleSave: (value: string) => Promise<void>;
   runControls: RunControlsSummary;
   isRunningWorkflow: boolean;
   isWorkflowRunRequested: boolean;
@@ -42,7 +33,6 @@ export interface TaskDetailHeaderProps {
   onStopWorkflow: () => void;
   onOpenDelete: () => void;
   onClose?: (() => void) | undefined;
-  onTaskSelect?: ((taskId: string) => void) | undefined;
 }
 
 function MetaItem({ children }: { children: ReactNode }) {
@@ -82,11 +72,19 @@ function HeaderControls(p: TaskDetailHeaderProps) {
     <>
       <RunWorkflowButton {...p} />
       <StopWorkflowButton {...p} />
-      <IconButton onClick={p.onOpenDelete} ariaLabel="Delete task" title="Delete this task" testId="task-detail-delete-button">
-        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" aria-hidden="true">
-          <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" />
-        </svg>
-      </IconButton>
+      <OverflowMenu
+        label="More actions"
+        testId="task-detail-more-actions"
+        triggerClassName={ICON_BUTTON_CLASS}
+        items={[{
+          key: "delete",
+          label: `Delete ${taskLevelName(p.taskData?.level ?? null).toLowerCase()}…`,
+          danger: true,
+          testId: "task-detail-delete-button",
+          onSelect: p.onOpenDelete,
+        }]}
+      />
+      <WidePanelButton />
       {p.onClose && (
         <>
           <span className="t-action-sep" aria-hidden="true" />
@@ -103,54 +101,20 @@ function HeaderMetadata({
   taskData,
   taskLocation,
   activeRun,
-  parentTitle,
   crossProjectLabel,
-  onTaskSelect,
 }: {
   taskData: Task;
   taskLocation: TaskLocation;
   activeRun: TaskRun | null;
-  parentTitle: string | null;
   crossProjectLabel: string | null;
-  onTaskSelect?: ((taskId: string) => void) | undefined;
 }) {
-  const priorityMark = attentionPriorityMark(taskData.priority);
-  const parentId = taskData.parent_id;
-
   return (
     <>
       <IdChip id={taskData.id} kind="task" level={taskData.level} testId="task-detail-id" />
-      <MetaItem>
-        <span data-testid="task-detail-level" className="text-meta text-[var(--color-fg-faint)]">
-          {taskLevelName(taskData.level)}
-        </span>
-      </MetaItem>
       {crossProjectLabel && (
         <MetaItem>
           <span data-testid="cross-project-indicator" className="text-meta text-[var(--color-accent)]">
             {crossProjectLabel}
-          </span>
-        </MetaItem>
-      )}
-      {parentId && parentTitle && (
-        <MetaItem>
-          <span className="text-meta text-[var(--color-fg-faint)]">
-            under{" "}
-            <button
-              type="button"
-              data-testid="task-detail-parent-link"
-              onClick={() => onTaskSelect?.(parentId)}
-              className="cursor-pointer text-meta text-[var(--color-fg-mute)] transition-colors hover:text-[var(--color-fg)]"
-            >
-              {parentTitle}
-            </button>
-          </span>
-        </MetaItem>
-      )}
-      {priorityMark && (
-        <MetaItem>
-          <span data-testid="task-detail-priority" className={`text-meta ${priorityMark.color}`} aria-label={priorityMark.label}>
-            {priorityMark.glyph} {priorityMark.name}
           </span>
         </MetaItem>
       )}
@@ -172,32 +136,20 @@ function HeaderMetadata({
 }
 
 export function TaskDetailHeader(props: TaskDetailHeaderProps) {
-  const { taskData, editingTitle, titleDraft, fieldError, isSubmitting } = props;
-  const title = !taskData ? (
-    <span className="t-label text-[var(--color-fg-mute)]">Task Details</span>
-  ) : editingTitle ? (
-    <div className="space-y-2">
-      <input
-        type="text"
-        value={titleDraft}
-        onChange={(e) => { props.onTitleChange(e.target.value); }}
-        onKeyDown={props.onTitleKeyDown}
-        onBlur={props.onTitleSave}
-        autoFocus
-        disabled={isSubmitting}
-        className="w-full rounded-[var(--radius-md)] border border-[var(--color-accent)] bg-[var(--color-bg-1)] px-2 py-1.5 font-sans text-lg font-semibold leading-snug text-[var(--color-fg)] placeholder-[var(--color-fg-faint)] disabled:opacity-50"
-        placeholder="Enter title"
-      />
-      {fieldError && <p className="font-sans text-secondary text-[var(--color-err)]">{fieldError}</p>}
-    </div>
+  const { taskData } = props;
+  const title = taskData ? (
+    <InlineEditField
+      label="Title"
+      value={taskData.title}
+      allowEmpty={false}
+      inputClassName="font-sans text-lg font-semibold leading-snug"
+      onSave={props.onTitleSave}
+      renderDisplay={(value) => (
+        <h3 className="font-sans text-lg font-semibold leading-snug text-[var(--color-fg)]">{value}</h3>
+      )}
+    />
   ) : (
-    <h3
-      data-panel-title
-      onClick={props.onStartEditTitle}
-      className="cursor-pointer rounded-[var(--radius-sm)] font-sans text-lg font-semibold leading-snug text-[var(--color-fg)] hover:bg-[var(--color-bg-1)]"
-    >
-      {taskData.title}
-    </h3>
+    <span className="t-label text-[var(--color-fg-mute)]">Task Details</span>
   );
 
   return (
@@ -209,9 +161,7 @@ export function TaskDetailHeader(props: TaskDetailHeaderProps) {
             taskData={taskData}
             taskLocation={props.taskLocation}
             activeRun={props.activeRun}
-            parentTitle={props.parentTitle}
             crossProjectLabel={props.crossProjectLabel}
-            onTaskSelect={props.onTaskSelect}
           />
         ) : null
       }

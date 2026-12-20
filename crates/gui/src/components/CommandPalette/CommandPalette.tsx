@@ -8,6 +8,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useLocation, useNavigate } from "react-router-dom";
 import { commands } from "../../bindings";
 import { useTasks } from "../../hooks/useTasks";
+import { openTaskDraft } from "../TaskDetail/openTaskDraft";
 import { useWorkflows } from "../../hooks/useWorkflows";
 import { NO_FACTORY_SCOPE, factoryNames } from "../../utils/workflowFactory";
 import { useChatStore } from "../../stores/chatStore";
@@ -285,6 +286,13 @@ function PaletteDialog({
           chat.setPanelOpen(true);
           await startFreshProjectChat();
         },
+      },
+      {
+        id: "action-new-task",
+        scope: "actions",
+        label: "New task",
+        keywords: "create add ticket epic record draft",
+        run: () => { openTaskDraft(tasks); },
       },
       {
         id: "action-switch-project",

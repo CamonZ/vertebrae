@@ -71,3 +71,22 @@ export function TrashIcon() {
     </svg>
   );
 }
+
+export function WidenIcon({ wide }: { wide: boolean }) {
+  return (
+    <svg
+      className="h-4 w-4"
+      fill="none"
+      stroke="currentColor"
+      viewBox="0 0 24 24"
+      aria-hidden="true"
+    >
+      <path
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        strokeWidth={1.5}
+        d={wide ? "M4 7l5 5-5 5M20 7l-5 5 5 5" : "M8 7l-5 5 5 5M16 7l5 5-5 5M3 12h18"}
+      />
+    </svg>
+  );
+}

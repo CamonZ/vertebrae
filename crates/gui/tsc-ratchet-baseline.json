@@ -250,9 +250,6 @@
     "src/components/CommandPalette/useChatsTree.ts": {
       "tsc": 1
     },
-    "src/components/FilteredTasks/FilteredTasksPanel.tsx": {
-      "tsc": 1
-    },
     "src/components/KanbanBoard/KanbanColumn.tsx": {
       "tsc": 1
     },

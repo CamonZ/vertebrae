@@ -32,6 +32,25 @@ interface OverflowMenuProps {
   /** Trigger tooltip; defaults to `label`. */
   triggerTitle?: string;
   testId?: string;
+  /** Which trigger edge the menu lines up with; `start` opens it rightwards. */
+  align?: "start" | "end";
+}
+
+function DefaultTrigger({ badgeTotal }: { badgeTotal: number }) {
+  return (
+    <>
+      <svg className="h-3.5 w-3.5" viewBox="0 0 24 24" fill="currentColor" aria-hidden>
+        <circle cx="5" cy="12" r="1.6" />
+        <circle cx="12" cy="12" r="1.6" />
+        <circle cx="19" cy="12" r="1.6" />
+      </svg>
+      {badgeTotal > 0 && (
+        <span className="hc-ctrl-badge" aria-hidden>
+          {badgeTotal}
+        </span>
+      )}
+    </>
+  );
 }
 
 /**
@@ -47,6 +66,7 @@ export function OverflowMenu({
   trigger,
   triggerTitle,
   testId,
+  align = "end",
 }: OverflowMenuProps) {
   const [open, setOpen] = useState(false);
   const rootRef = useRef<HTMLDivElement>(null);
@@ -100,7 +120,7 @@ export function OverflowMenu({
   const badgeTotal = items.reduce((sum, item) => sum + (item.badge ?? 0), 0);
 
   return (
-    <div className="ovf" ref={rootRef}>
+    <div className="ovf" ref={rootRef} data-align={align} data-owns-escape={open ? "" : undefined}>
       <button
         ref={triggerRef}
         type="button"
@@ -113,25 +133,7 @@ export function OverflowMenu({
         data-testid={testId}
         onClick={() => setOpen((value) => !value)}
       >
-        {trigger ?? (
-          <>
-            <svg
-              className="h-3.5 w-3.5"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              aria-hidden
-            >
-              <circle cx="5" cy="12" r="1.6" />
-              <circle cx="12" cy="12" r="1.6" />
-              <circle cx="19" cy="12" r="1.6" />
-            </svg>
-            {badgeTotal > 0 && (
-              <span className="hc-ctrl-badge" aria-hidden>
-                {badgeTotal}
-              </span>
-            )}
-          </>
-        )}
+        {trigger ?? <DefaultTrigger badgeTotal={badgeTotal} />}
       </button>
       {open && (
         <div

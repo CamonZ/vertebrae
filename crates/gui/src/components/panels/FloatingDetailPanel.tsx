@@ -1,7 +1,9 @@
 import { useUIStore } from "../../stores/uiStore";
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
+  useMemo,
   useRef,
   useState,
   type AnimationEventHandler,
@@ -10,13 +12,24 @@ import {
 } from "react";
 import { useGlassPanel } from "../../hooks/useGlassPanel";
 import { TASK_DETAIL_PANEL_ID, SIDE_PANEL_GAP_PX, SIDE_PANEL_INSET_PX } from "../../stores/panels";
+import { PANEL_WIDE_SHORTCUT, matchesExactChatShortcut } from "../ChatWindow/chatShortcuts";
+import {
+  panelWidthLimits,
+  readPanelWidth,
+  resizePanel,
+  shownPanelWidth,
+  toggleWide,
+  writePanelWidth,
+  type PanelWidth,
+} from "./panelWidth";
+import { PanelWidthContext } from "./panelWidthContext";
 
 interface FloatingDetailPanelProps {
   /** Stable id for the shared glass-panel focus stack (single Escape closes the focused panel). */
   panelId: string;
   /** localStorage key the panel width is persisted under. */
   widthStorageKey: string;
-  /** Resize clamp + initial width. */
+  /** Resize floor, optional ceiling below the page-push limit, and initial width. */
   minWidth?: number;
   maxWidth?: number;
   defaultWidth?: number;
@@ -46,22 +59,46 @@ interface FloatingDetailPanelProps {
 }
 
 const DEFAULT_MIN_WIDTH = 360;
-const DEFAULT_MAX_WIDTH = 760;
 const DEFAULT_WIDTH = 480;
 const RESIZE_STEP = 16;
 
-/**
- * The Hearth floating-glass detail surface, shared by the task / step / workflow
- * detail panels. Owns the right-anchored fixed overlay, horizontal drag/keyboard
- * resize with localStorage persistence, and the shared focus model
- * (Escape-to-close). Callers supply the panel's content; the visual chrome
- * (header, body) lives in that content, not here.
- */
+interface Room {
+  viewportWidth: number;
+  pageStart: number;
+}
+
+function measureRoom(): Room {
+  if (typeof window === "undefined") {
+    return { viewportWidth: Number.POSITIVE_INFINITY, pageStart: 0 };
+  }
+
+  const page = document.querySelector(".app-sheet");
+  return {
+    viewportWidth: window.innerWidth,
+    pageStart: page?.getBoundingClientRect().left ?? 0,
+  };
+}
+
+function usePersistedPanelWidth(storageKey: string, defaultWidth: number) {
+  const [state, setState] = useState<PanelWidth>(() =>
+    readPanelWidth(
+      typeof window === "undefined" ? null : localStorage.getItem(storageKey),
+      defaultWidth
+    )
+  );
+
+  useEffect(() => {
+    localStorage.setItem(storageKey, writePanelWidth(state));
+  }, [state, storageKey]);
+
+  return [state, setState] as const;
+}
+
 export function FloatingDetailPanel({
   panelId,
   widthStorageKey,
   minWidth = DEFAULT_MIN_WIDTH,
-  maxWidth = DEFAULT_MAX_WIDTH,
+  maxWidth = Number.POSITIVE_INFINITY,
   defaultWidth = DEFAULT_WIDTH,
   closing = false,
   onExitAnimationEnd,
@@ -74,57 +111,48 @@ export function FloatingDetailPanel({
   aboveChat = false,
   children,
 }: FloatingDetailPanelProps) {
-  // Right-anchored: a drag on the left edge widens the panel as the cursor moves
-  // left. We measure the panel's fixed right edge from the DOM rather than
-  // assuming the inset value.
   const panelRef = useRef<HTMLDivElement>(null);
-  const [panelWidth, setPanelWidth] = useState<number>(() => {
-    if (typeof window === "undefined") return defaultWidth;
-    const stored = parseInt(localStorage.getItem(widthStorageKey) ?? "", 10);
-    return Number.isNaN(stored)
-      ? defaultWidth
-      : Math.min(maxWidth, Math.max(minWidth, stored));
-  });
+  const [widthState, setWidthState] = usePersistedPanelWidth(widthStorageKey, defaultWidth);
   const [isResizing, setIsResizing] = useState(false);
-  const [viewportWidth, setViewportWidth] = useState(() =>
-    typeof window === "undefined" ? Number.POSITIVE_INFINITY : window.innerWidth
-  );
+  const [room, setRoom] = useState(measureRoom);
+
   const chatLayout = useUIStore((s) => s.chrome.chat);
   const taskDetailLayout = useUIStore((s) => s.chrome.taskDetail);
   const setTaskDetailLayout = useUIStore((s) => s.setTaskDetailLayout);
   const setPanelReach = useUIStore((s) => s.setPanelReach);
   const clearPanelReach = useUIStore((s) => s.clearPanelReach);
-  const clearTaskDetailLayout = useUIStore(
-    (s) => s.clearTaskDetailLayout
-  );
+  const clearTaskDetailLayout = useUIStore((s) => s.clearTaskDetailLayout);
+
+  const { viewportWidth } = room;
   const availableAdjacentWidth =
-    viewportWidth -
-    chatLayout.renderedWidth -
-    SIDE_PANEL_GAP_PX -
-    SIDE_PANEL_INSET_PX * 2;
+    viewportWidth - chatLayout.renderedWidth - SIDE_PANEL_GAP_PX - SIDE_PANEL_INSET_PX * 2;
   const isChatAdjacent =
     position !== "overlay" &&
     chatLayout.isPresent &&
     !chatLayout.isMaximized &&
     availableAdjacentWidth >= minWidth;
-  const chatOffsetPx = isChatAdjacent
-    ? chatLayout.renderedWidth + SIDE_PANEL_GAP_PX
-    : 0;
+  const chatOffsetPx = isChatAdjacent ? chatLayout.renderedWidth + SIDE_PANEL_GAP_PX : 0;
   const taskInset = taskDetailLayout.renderedWidth + SIDE_PANEL_GAP_PX;
   const isTaskAdjacent =
     position === "left-of-task" &&
     taskDetailLayout.isPresent &&
     viewportWidth - chatOffsetPx - taskInset - SIDE_PANEL_INSET_PX * 2 >= minWidth;
   const taskOffsetPx = chatOffsetPx + (isTaskAdjacent ? taskInset : 0);
+
+  const fitted = panelWidthLimits({ ...room, offset: taskOffsetPx }, minWidth);
+  const limits = { min: minWidth, max: Math.max(minWidth, Math.min(maxWidth, fitted.max)) };
+  const shownWidth = shownPanelWidth(widthState, limits);
   const renderedWidth = Math.min(
-    panelWidth,
-    viewportWidth * 0.92,
+    shownWidth,
     viewportWidth - SIDE_PANEL_INSET_PX * 2 - taskOffsetPx
   );
   const reach =
     position === "overlay" || closing
       ? 0
       : SIDE_PANEL_INSET_PX + taskOffsetPx + Math.max(0, renderedWidth);
+
+  const limitsRef = useRef(limits);
+  limitsRef.current = limits;
 
   useLayoutEffect(() => {
     setPanelReach(panelId, reach);
@@ -139,54 +167,39 @@ export function FloatingDetailPanel({
 
   useEffect(() => {
     if (panelId !== TASK_DETAIL_PANEL_ID) return;
-    setTaskDetailLayout({ isPresent: !closing, renderedWidth: panelWidth });
-    return () => clearTaskDetailLayout();
-  }, [
-    clearTaskDetailLayout,
-    closing,
-    panelId,
-    panelWidth,
-    setTaskDetailLayout,
-  ]);
+    setTaskDetailLayout({ isPresent: !closing, renderedWidth: shownWidth });
+    return () => { clearTaskDetailLayout(); };
+  }, [clearTaskDetailLayout, closing, panelId, shownWidth, setTaskDetailLayout]);
 
   useEffect(() => {
-    if (typeof window !== "undefined") {
-      localStorage.setItem(widthStorageKey, String(panelWidth));
-    }
-  }, [panelWidth, widthStorageKey]);
-
-  useEffect(() => {
-    if (typeof window === "undefined") return;
-    const updateViewportWidth = () => setViewportWidth(window.innerWidth);
-    updateViewportWidth();
-    window.addEventListener("resize", updateViewportWidth);
-    return () => window.removeEventListener("resize", updateViewportWidth);
+    const updateRoom = () => { setRoom(measureRoom()); };
+    updateRoom();
+    window.addEventListener("resize", updateRoom);
+    return () => { window.removeEventListener("resize", updateRoom); };
   }, []);
 
   useEffect(() => {
     if (!isResizing) return;
+
     const onMove = (event: MouseEvent) => {
-      const rightEdge =
-        panelRef.current?.getBoundingClientRect().right ?? window.innerWidth;
-      setPanelWidth(
-        Math.min(maxWidth, Math.max(minWidth, rightEdge - event.clientX))
-      );
+      const rightEdge = panelRef.current?.getBoundingClientRect().right ?? window.innerWidth;
+      setWidthState(resizePanel(rightEdge - event.clientX, limitsRef.current));
     };
-    const onUp = () => setIsResizing(false);
+    const onUp = () => { setIsResizing(false); };
+
     document.addEventListener("mousemove", onMove);
     document.addEventListener("mouseup", onUp);
     document.body.style.userSelect = "none";
     document.body.style.cursor = "ew-resize";
+
     return () => {
       document.removeEventListener("mousemove", onMove);
       document.removeEventListener("mouseup", onUp);
       document.body.style.userSelect = "";
       document.body.style.cursor = "";
     };
-  }, [isResizing, minWidth, maxWidth]);
+  }, [isResizing, setWidthState]);
 
-  // Join the shared glass-panel focus model. Escape closes the focused panel
-  // unless the caller declines.
   const { isFocused, focusProps } = useGlassPanel({
     id: panelId,
     isOpen: isOpen ?? !closing,
@@ -194,14 +207,40 @@ export function FloatingDetailPanel({
     shouldHandleEscape,
   });
 
+  const toggleWideWidth = useCallback(() => {
+    setWidthState(toggleWide);
+  }, [setWidthState]);
+
+  useEffect(() => {
+    if (!isFocused || closing) return;
+
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!matchesExactChatShortcut(event, PANEL_WIDE_SHORTCUT)) return;
+      event.preventDefault();
+      toggleWideWidth();
+    };
+
+    window.addEventListener("keydown", onKeyDown);
+    return () => { window.removeEventListener("keydown", onKeyDown); };
+  }, [closing, isFocused, toggleWideWidth]);
+
+  const widthControls = useMemo(
+    () => ({ wide: widthState.wide, toggleWide: toggleWideWidth }),
+    [toggleWideWidth, widthState.wide]
+  );
+
+  const resizeBy = (delta: number) => {
+    setWidthState(resizePanel(shownWidth + delta, limits));
+  };
+
   return (
     <div
       ref={panelRef}
       className={`${className} detail detail-float${closing ? " is-closing" : ""}`.trim()}
       style={
         {
-          width: `${panelWidth}px`,
-          "--detail-panel-right-offset": `${taskOffsetPx}px`,
+          width: `${String(shownWidth)}px`,
+          "--detail-panel-right-offset": `${String(taskOffsetPx)}px`,
         } as CSSProperties
       }
       data-testid={testId}
@@ -209,6 +248,7 @@ export function FloatingDetailPanel({
       data-above-chat={aboveChat || undefined}
       data-closing={closing || undefined}
       data-chat-adjacent={isChatAdjacent || undefined}
+      data-wide={widthState.wide || undefined}
       onAnimationEnd={onExitAnimationEnd}
       {...focusProps}
     >
@@ -217,24 +257,22 @@ export function FloatingDetailPanel({
         role="separator"
         aria-orientation="vertical"
         aria-label="Resize panel"
-        aria-valuenow={panelWidth}
-        aria-valuemin={minWidth}
-        aria-valuemax={maxWidth}
+        aria-valuenow={shownWidth}
+        aria-valuemin={limits.min}
+        aria-valuemax={limits.max}
         tabIndex={0}
         data-resizing={isResizing || undefined}
         onMouseDown={(event) => {
           event.preventDefault();
           setIsResizing(true);
         }}
+        onDoubleClick={toggleWideWidth}
         onKeyDown={(event) => {
-          if (event.key === "ArrowLeft") {
-            setPanelWidth((w) => Math.min(maxWidth, w + RESIZE_STEP));
-          } else if (event.key === "ArrowRight") {
-            setPanelWidth((w) => Math.max(minWidth, w - RESIZE_STEP));
-          }
+          if (event.key === "ArrowLeft") resizeBy(RESIZE_STEP);
+          else if (event.key === "ArrowRight") resizeBy(-RESIZE_STEP);
         }}
       />
-      {children}
+      <PanelWidthContext.Provider value={widthControls}>{children}</PanelWidthContext.Provider>
     </div>
   );
 }

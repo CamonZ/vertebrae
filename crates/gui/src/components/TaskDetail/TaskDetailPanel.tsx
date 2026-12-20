@@ -1,4 +1,4 @@
-import { useState, useEffect, useRef, useCallback, useMemo, type KeyboardEvent } from "react";
+import { useState, useEffect, useRef, useCallback, useMemo } from "react";
 import { useUIStore } from "../../stores/uiStore";
 import { sameProjectScope } from "../../stores/projectSelection";
 import { sameProjectTarget, SELECTED_PROJECT_TARGET, useProjectQueryTarget, type ProjectTarget } from "../../query/projectTarget";
@@ -15,25 +15,26 @@ import { useActiveTaskRun, useActiveTaskRunsForTasks } from "../../hooks/useTask
 import { useDeleteTask } from "../../hooks/useDeleteTask";
 import { DeleteConfirmation } from "../DeleteConfirmation";
 import { Spinner } from "../Spinner";
-import { AcceptanceCriteria } from "./AcceptanceCriteria";
-import { DependenciesSummary } from "./DependenciesSummary";
 import { CodeRefsSummary } from "./CodeRefsSummary";
-import { SpecSection } from "./SpecSection";
+import { RecordSpec } from "./RecordSpec";
 import { RunsInChatButton } from "./RunsInChatButton";
-import { TaskDetailHeader, type EditableHeaderField } from "./TaskDetailHeader";
+import { TaskDetailHeader } from "./TaskDetailHeader";
+import { TaskRelationsEditor, type RelationKind } from "./TaskRelationsEditor";
 import { TaskDetailDetailsSection } from "./TaskDetailDetailsSection";
-import { deriveRunControlsState, deriveHearthStateBreakdown, hasHearthStateBreakdown, isActiveRunStatus } from "../../utils/runState";
+import { TaskPropertyRow, type ParentRef } from "./TaskPropertyRow";
+import { deriveRunControlsState, deriveHearthStateBreakdown, isActiveRunStatus } from "../../utils/runState";
 import { resolveHumanInputGate } from "../../utils/humanInputGate";
 import { HumanInputGate } from "../ChatWindow/run/HumanInputGate";
 import { IdentityBadge } from "../shared/EntityId";
-import { Text } from "../atoms/Text";
 import { FloatingDetailPanel, ReviewGateBanner } from "../panels";
 import { SectionGroup } from "../molecules/SectionGroup";
 import { SegmentedControl } from "../molecules/SegmentedControl";
-import { StatusBadge } from "../molecules/StatusBadge";
+import { formatStepName } from "../../utils/formatStepName";
+import { GroupLabel } from "./FieldLabel";
+import { locationCrumb } from "./locationCrumb";
 import { StateBreakdown } from "../shared/HearthPrimitives";
 import { taskLocationStepLabel, taskLocationWorkflowLabel } from "../../utils/taskLocation";
-import { upsertTaskRunInQueryCache } from "../../query";
+import { queryClient, queryKeys, unwrapCommand, upsertTaskRunInQueryCache } from "../../query";
 
 const DEBOUNCE_MS = 100;
 
@@ -46,14 +47,12 @@ interface TaskDetailPanelProps {
   onExitAnimationEnd?: (event: { target: EventTarget; currentTarget: EventTarget }) => void;
 }
 
-const SectionLabel = ({ children }: { children: string }) => (
-  <Text variant="eyebrow" color="tertiary">{children}</Text>
-);
-
-function TaskLocationBadge({ task, target }: { task: Task; target: ProjectTarget }) {
+function TaskLocationText({ task, target }: { task: Task; target: ProjectTarget }) {
   const location = useTaskLocation(task, target);
   return (
-    <StatusBadge state={{ kind: "workflow", workflow: taskLocationWorkflowLabel(location), step: taskLocationStepLabel(location) }} />
+    <span className="text-meta text-[var(--color-fg-mute)]">
+      {locationCrumb(taskLocationWorkflowLabel(location), formatStepName(taskLocationStepLabel(location), "Unavailable"))}
+    </span>
   );
 }
 
@@ -68,14 +67,6 @@ const taskUpdateBase = (task: Task) => ({
   worktree: null as string | null,
 });
 
-const applyFieldEdit = (task: Task, field: EditableHeaderField, val: string | null) => {
-  const options = taskUpdateBase(task);
-  if (field === "title") options.title = val ?? "";
-  else if (field === "priority") options.priority = (val || null) as Priority | null;
-  else options.level = val;
-  return options;
-};
-
 function parseMaxConcurrency(value: string): number | null | undefined {
   const trimmed = value.trim();
   if (!trimmed) return null;
@@ -84,7 +75,7 @@ function parseMaxConcurrency(value: string): number | null | undefined {
   return Number.isSafeInteger(parsed) && parsed > 0 && parsed <= 2_147_483_647 ? parsed : undefined;
 }
 
-function useParentLookup(parentId: string | null | undefined, allTasks: Task[], owner: ProjectScope | null) {
+function useParentLookup(parentId: string | null | undefined, allTasks: Task[], owner: ProjectScope | null): ParentRef | null {
   const [fetched, setFetched] = useState<Map<string, { level: Level; title: string }>>(() => new Map());
   const levelMap = useMemo(() => {
     const map = new Map<string, Level>(allTasks.map((t) => [t.id, t.level]));
@@ -103,9 +94,10 @@ function useParentLookup(parentId: string | null | undefined, allTasks: Task[], 
     return () => { cancelled = true; };
   }, [owner, parentId, levelMap, fetched]);
 
-  const parentTitle = parentId ? (allTasks.find((t) => t.id === parentId)?.title ?? fetched.get(parentId)?.title ?? null) : null;
-  const getTaskLevel = useCallback((id: string) => levelMap.get(id) ?? null, [levelMap]);
-  return { parentTitle, getTaskLevel };
+  if (!parentId) return null;
+
+  const known = allTasks.find((t) => t.id === parentId) ?? fetched.get(parentId);
+  return known ? { id: parentId, title: known.title, level: known.level } : null;
 }
 
 function useTaskRealtimeRefetch(taskId: string | null, owner: ProjectScope | null, refetch: () => void) {
@@ -143,6 +135,7 @@ function TaskBodySections({
   taskData,
   owner,
   target,
+  allTasks,
   childrenTasks,
   childActiveRuns,
   dependentIds,
@@ -150,12 +143,13 @@ function TaskBodySections({
   artifactsError,
   onOpenArtifact,
   onTaskSelect,
-  getTaskLevel,
   onUpdateDescription,
+  onChanged,
 }: {
   taskData: Task;
   owner: ProjectScope;
   target: ProjectTarget;
+  allTasks: readonly Task[];
   childrenTasks: Task[];
   childActiveRuns: ReadonlyMap<string, TaskRun>;
   dependentIds: string[];
@@ -163,29 +157,43 @@ function TaskBodySections({
   artifactsError: string | null;
   onOpenArtifact: (id: string) => void;
   onTaskSelect?: ((taskId: string) => void) | undefined;
-  getTaskLevel: (id: string) => Level | null;
   onUpdateDescription: (value: string) => Promise<void>;
+  onChanged: () => void;
 }) {
-  const criteria = (taskData.sections ?? []).filter((s) => s.type === "testing_criterion");
+  const [pickingRelation, setPickingRelation] = useState<RelationKind | null>(null);
   const codeRefs = taskData.refs ?? [];
-  const depCount = (taskData.dependency_ids?.length ?? 0) + dependentIds.length + (taskData.parent_id ? 1 : 0);
   const childBreakdown = deriveHearthStateBreakdown(childrenTasks, childActiveRuns);
+  const mixedChildStates = Object.values(childBreakdown).filter((count) => count > 0).length > 1;
 
   return (
     <>
-      <SectionGroup className="accordion" label={<SectionLabel>Spec</SectionLabel>} defaultOpen testId="spec-section-wrapper" ariaLabel="Toggle Spec section">
-        <SpecSection description={taskData.description ?? null} sections={taskData.sections ?? []} onDescriptionChange={onUpdateDescription} />
-      </SectionGroup>
-
-      {criteria.length > 0 && (
-        <SectionGroup className="accordion" label={<SectionLabel>Test criteria</SectionLabel>} defaultOpen testId="criteria-section" ariaLabel="Toggle Test Criteria section" count={criteria.length}>
-          <AcceptanceCriteria scope={owner} criteria={criteria} taskId={taskData.id} />
-        </SectionGroup>
-      )}
+      <div className="px-[var(--s-5)] pb-[var(--s-4)]" data-testid="spec-section-wrapper">
+        <RecordSpec
+          task={taskData}
+          scope={owner}
+          onDescriptionChange={onUpdateDescription}
+          onSectionsChanged={onChanged}
+          moreAddItems={[
+            { key: "blocker", label: "Blocker", testId: "relation-add-blockedBy", onSelect: () => { setPickingRelation("blockedBy"); } },
+            { key: "blocked-task", label: "Blocked task", testId: "relation-add-blocking", onSelect: () => { setPickingRelation("blocking"); } },
+          ]}
+        >
+          <TaskRelationsEditor
+            task={taskData}
+            scope={owner}
+            allTasks={allTasks}
+            dependentIds={dependentIds}
+            picking={pickingRelation}
+            onPickingChange={setPickingRelation}
+            onTaskSelect={onTaskSelect}
+            onChanged={onChanged}
+          />
+        </RecordSpec>
+      </div>
 
       {childrenTasks.length > 0 && (
-        <SectionGroup className="accordion" label={<SectionLabel>Children</SectionLabel>} defaultOpen testId="children-section" ariaLabel="Toggle Children section" count={childrenTasks.length}>
-          {hasHearthStateBreakdown(childBreakdown) && (
+        <SectionGroup className="accordion" label={<GroupLabel count={childrenTasks.length}>Children</GroupLabel>} defaultOpen testId="children-section" ariaLabel="Toggle Children section">
+          {mixedChildStates && (
             <div className="pt-2" data-testid="task-detail-child-breakdown">
               <StateBreakdown {...childBreakdown} />
             </div>
@@ -201,33 +209,21 @@ function TaskBodySections({
               >
                 <IdentityBadge id={child.id} kind="task" level={child.level} copyable={false} testId={`child-task-id-${child.id}`} />
                 <span className="min-w-0 flex-1 truncate text-content text-[var(--color-fg-soft)]">{child.title}</span>
-                <span className="flex-shrink-0"><TaskLocationBadge task={child} target={target} /></span>
+                <span className="flex-shrink-0"><TaskLocationText task={child} target={target} /></span>
               </button>
             ))}
           </div>
         </SectionGroup>
       )}
 
-      {depCount > 0 && (
-        <SectionGroup className="accordion" label={<SectionLabel>Dependencies</SectionLabel>} testId="dependencies-section" ariaLabel="Toggle Dependencies section" count={depCount}>
-          <DependenciesSummary
-            parentId={taskData.parent_id ?? null}
-            dependsOnIds={taskData.dependency_ids ?? []}
-            dependentIds={dependentIds}
-            onTaskSelect={onTaskSelect}
-            getTaskLevel={getTaskLevel}
-          />
-        </SectionGroup>
-      )}
-
       {codeRefs.length > 0 && (
-        <SectionGroup className="accordion" label={<SectionLabel>Code</SectionLabel>} testId="code-section" ariaLabel="Toggle Code section" count={codeRefs.length}>
+        <SectionGroup className="accordion" label={<GroupLabel count={codeRefs.length}>Code</GroupLabel>} testId="code-section" ariaLabel="Toggle Code section">
           <CodeRefsSummary codeRefs={codeRefs} projectRoot={taskData.worktree ?? null} />
         </SectionGroup>
       )}
 
       {(artifacts.length > 0 || artifactsError) && (
-        <SectionGroup className="accordion" label={<SectionLabel>Attachments</SectionLabel>} defaultOpen testId="attachments-section" ariaLabel="Toggle Attachments section" count={artifacts.length}>
+        <SectionGroup className="accordion" label={<GroupLabel count={artifacts.length}>Attachments</GroupLabel>} defaultOpen testId="attachments-section" ariaLabel="Toggle Attachments section">
           {artifactsError ? (
             <p role="alert" className="py-2 text-secondary text-[var(--color-err)]">{artifactsError}</p>
           ) : (
@@ -268,10 +264,6 @@ export function TaskDetailPanel({
   const openArtifact = useUIStore((s) => s.openArtifact);
   const { artifacts, isLoading: artifactsLoading, error: artifactsError } = useTaskArtifacts(taskId, target);
 
-  const [editingField, setEditingField] = useState<EditableHeaderField | null>(null);
-  const [editValues, setEditValues] = useState<{ title: string; priority: string | null; level: string }>({ title: "", priority: null, level: "task" });
-  const [fieldError, setFieldError] = useState<string | null>(null);
-  const [isSubmitting, setIsSubmitting] = useState(false);
   const [isRunningWorkflow, setIsRunningWorkflow] = useState(false);
   const [isWorkflowRunRequested, setIsWorkflowRunRequested] = useState(false);
   const [isStoppingWorkflow, setIsStoppingWorkflow] = useState(false);
@@ -296,60 +288,30 @@ export function TaskDetailPanel({
   const children = useMemo(() => (taskId ? allTasks.filter((t) => t.parent_id === taskId) : []), [taskId, allTasks]);
   const { activeRunsByTaskId: childActiveRuns } = useActiveTaskRunsForTasks(children.map((c) => c.id), target);
   const dependentIds = useMemo(() => (taskId ? allTasks.filter((t) => t.dependency_ids?.includes(taskId)).map((t) => t.id) : []), [taskId, allTasks]);
-  const { parentTitle, getTaskLevel } = useParentLookup(taskData?.parent_id, allTasks, owner);
+  const parent = useParentLookup(taskData?.parent_id, allTasks, owner);
   useTaskRealtimeRefetch(taskId, owner, refetch);
 
-  const handleFieldClick = useCallback((field: EditableHeaderField) => {
-    if (!taskData) return;
-    const map = { title: taskData.title, priority: taskData.priority || "", level: taskData.level };
-    setEditValues((prev) => ({ ...prev, [field]: map[field] }));
-    setEditingField(field);
-    setFieldError(null);
-  }, [taskData]);
-
-  const handleFieldChange = useCallback((field: EditableHeaderField, value: string) => {
-    setEditValues((prev) => ({ ...prev, [field]: value }));
-  }, []);
-
-  const handleFieldSave = useCallback(async (field: EditableHeaderField, overrideValue?: string) => {
-    if (!owner || !taskData) return;
-    const nextVal = overrideValue ?? editValues[field];
-    if (field === "title" && !(nextVal ?? "").trim()) {
-      setFieldError("Title cannot be empty");
-      return;
-    }
-    setIsSubmitting(true);
-    setFieldError(null);
-    try {
-      const result = await commands.updateTask(owner, taskData.id, applyFieldEdit(taskData, field, nextVal));
-      if (result.status === "error") setFieldError(result.error.message);
-      else { setEditingField(null); refetch(); }
-    } catch (err) {
-      setFieldError(err instanceof Error ? err.message : "Failed to save field");
-    } finally {
-      setIsSubmitting(false);
-    }
-  }, [owner, taskData, editValues, refetch]);
-
-  const handleKeyDown = useCallback((e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement | HTMLSelectElement>, field: EditableHeaderField) => {
-    if (e.key === "Escape") { setEditingField(null); setFieldError(null); }
-    else if (e.key === "Enter" && e.ctrlKey) void handleFieldSave(field);
-  }, [handleFieldSave]);
-
-  const onUpdateField = useCallback(async (field: "description" | "tags", value: string | string[]) => {
+  const saveTask = useCallback(async (edit: (options: ReturnType<typeof taskUpdateBase>) => void) => {
     if (!owner || !taskData) return;
     const options = taskUpdateBase(taskData);
-    if (field === "description") options.description = (value as string) || null;
-    else {
-      const next = value as string[];
-      const cur = taskData.tags ?? [];
-      options.add_tags = next.filter((t) => !cur.includes(t));
-      options.remove_tags = cur.filter((t) => !next.includes(t));
-    }
+    edit(options);
     const result = await commands.updateTask(owner, taskData.id, options);
     if (result.status === "error") throw new Error(result.error.message);
     refetch();
   }, [owner, taskData, refetch]);
+
+  const saveTags = (next: string[]) => saveTask((options) => {
+    const current = taskData?.tags ?? [];
+    options.add_tags = next.filter((t) => !current.includes(t));
+    options.remove_tags = current.filter((t) => !next.includes(t));
+  });
+
+  const saveParent = async (parentId: string | null) => {
+    if (!owner || !taskData) return;
+    await unwrapCommand(parentId ? commands.setParent(owner, taskData.id, parentId) : commands.removeParent(owner, taskData.id));
+    refetch();
+    void queryClient.invalidateQueries({ queryKey: queryKeys.tasks.lists(owner) });
+  };
 
   const handleRunWorkflow = useCallback(async () => {
     if (!taskData) return;
@@ -408,16 +370,8 @@ export function TaskDetailPanel({
         taskData={taskData}
         taskLocation={taskLocation}
         activeRun={activeRun}
-        parentTitle={parentTitle}
         crossProjectLabel={crossProjectLabel}
-        editingTitle={editingField === "title"}
-        titleDraft={editValues.title}
-        fieldError={fieldError}
-        isSubmitting={isSubmitting}
-        onStartEditTitle={() => { handleFieldClick("title"); }}
-        onTitleChange={(v) => { handleFieldChange("title", v); }}
-        onTitleKeyDown={(e) => { handleKeyDown(e, "title"); }}
-        onTitleSave={() => { void handleFieldSave("title"); }}
+        onTitleSave={(title) => saveTask((options) => { options.title = title; })}
         runControls={runControls}
         isRunningWorkflow={isRunningWorkflow}
         isWorkflowRunRequested={isWorkflowRunRequested}
@@ -426,7 +380,6 @@ export function TaskDetailPanel({
         onStopWorkflow={() => { void handleStopWorkflow(); }}
         onOpenDelete={deleteState.openDeleteDialog}
         onClose={onClose}
-        onTaskSelect={onTaskSelect}
       />
 
       {taskData && deleteState.isDeleteDialogOpen && (
@@ -487,6 +440,19 @@ export function TaskDetailPanel({
 
       {taskData && !isLoading && !error && (
         <div className="t-detail-body flex-1 overflow-auto">
+          <div className="px-[var(--s-5)] pb-[var(--s-4)]">
+            <TaskPropertyRow
+              values={{ level: taskData.level, priority: taskData.priority ?? null, parent, tags: taskData.tags ?? [] }}
+              tasks={allTasks}
+              selfId={taskData.id}
+              onLevel={(level) => saveTask((options) => { options.level = level; })}
+              onPriority={(priority: Priority | null) => saveTask((options) => { options.priority = priority; })}
+              onParent={saveParent}
+              onTags={saveTags}
+              onOpenTask={onTaskSelect}
+            />
+          </div>
+
           {humanInputGate && (
             <>
               <ReviewGateBanner
@@ -510,6 +476,7 @@ export function TaskDetailPanel({
             taskData={taskData}
             owner={owner}
             target={target}
+            allTasks={allTasks}
             childrenTasks={children}
             childActiveRuns={childActiveRuns}
             dependentIds={dependentIds}
@@ -517,8 +484,8 @@ export function TaskDetailPanel({
             artifactsError={artifactsError}
             onOpenArtifact={(id) => { openArtifact(id, target); }}
             onTaskSelect={onTaskSelect}
-            getTaskLevel={getTaskLevel}
-            onUpdateDescription={(value) => onUpdateField("description", value)}
+            onUpdateDescription={(value) => saveTask((options) => { options.description = value || null; })}
+            onChanged={refetch}
           />
 
           <TaskDetailDetailsSection
@@ -528,16 +495,6 @@ export function TaskDetailPanel({
             maxConcurrencyInput={maxConcurrencyInput}
             onMaxConcurrencyChange={setMaxConcurrencyInput}
             runWorkflowDisabled={runWorkflowDisabled}
-            editingField={editingField}
-            editPriority={editValues.priority}
-            editLevel={editValues.level}
-            fieldError={fieldError}
-            isSubmitting={isSubmitting}
-            onStartEdit={handleFieldClick}
-            onFieldChange={handleFieldChange}
-            onFieldSave={(f, v) => { void handleFieldSave(f, v); }}
-            onFieldKeyDown={handleKeyDown}
-            onUpdateTags={(tags) => onUpdateField("tags", tags)}
           />
 
           <RunsInChatButton taskId={taskData.id} />
@@ -554,7 +511,7 @@ export function TaskDetailPanel({
       {...(onExitAnimationEnd ? { onExitAnimationEnd } : {})}
       {...(onClose ? { onClose } : {})}
       isOpen={!closing}
-      shouldHandleEscape={() => editingField === null && onClose != null}
+      shouldHandleEscape={() => onClose != null}
       className="tasks-v2"
       testId="task-detail-panel"
       aboveChat={hasOpenAttachment}

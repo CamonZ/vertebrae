@@ -2,6 +2,7 @@ import { useUIStore } from "../../stores/uiStore";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { fireEvent, render, screen } from "@testing-library/react";
 import { FloatingDetailPanel } from "./FloatingDetailPanel";
+import { WidePanelButton } from "./WidePanelButton";
 
 function renderPanel(position?: "left-of-task") {
   return render(
@@ -150,3 +151,54 @@ describe("FloatingDetailPanel page reach", () => {
   });
 });
 
+
+describe("FloatingDetailPanel wide mode", () => {
+  beforeEach(() => {
+    Object.defineProperty(window, "innerWidth", { configurable: true, writable: true, value: 1800 });
+    localStorage.clear();
+    useUIStore.getState().resetPanelFocus();
+    useUIStore.getState().resetPanelLayout();
+  });
+
+  const renderWide = () =>
+    render(
+      <FloatingDetailPanel panelId="wide-detail" widthStorageKey="wide-detail-width" onClose={vi.fn()} testId="wide-panel">
+        <WidePanelButton />
+      </FloatingDetailPanel>
+    );
+
+  const panelWidth = () => Number.parseInt(screen.getByTestId("wide-panel").style.width, 10);
+
+  it("widens past the old 760px ceiling and restores the previous width", () => {
+    renderWide();
+    const before = panelWidth();
+
+    fireEvent.click(screen.getByRole("button", { name: "Widen panel" }));
+    expect(panelWidth()).toBeGreaterThan(760);
+    expect(screen.getByTestId("wide-panel")).toHaveAttribute("data-wide", "true");
+    expect(JSON.parse(localStorage.getItem("wide-detail-width") ?? "null")).toMatchObject({ wide: true });
+
+    fireEvent.click(screen.getByRole("button", { name: "Restore panel width" }));
+    expect(panelWidth()).toBe(before);
+  });
+
+  it("toggles from the keyboard shortcut and shows it in the tooltip", () => {
+    renderWide();
+    const toggle = screen.getByRole("button", { name: "Widen panel" });
+
+    expect(toggle).toHaveAttribute("aria-keyshortcuts", "Meta+Shift+\\");
+    expect(toggle.getAttribute("title")).toMatch(/^Widen panel · /);
+
+    fireEvent.keyDown(window, { key: "\\", code: "Backslash", metaKey: true, shiftKey: true });
+    expect(screen.getByRole("button", { name: "Restore panel width" })).toHaveAttribute("aria-pressed", "true");
+  });
+
+  it("keeps the wide choice per panel across remounts", () => {
+    const first = renderWide();
+    fireEvent.click(screen.getByRole("button", { name: "Widen panel" }));
+    first.unmount();
+
+    renderWide();
+    expect(screen.getByRole("button", { name: "Restore panel width" })).toBeInTheDocument();
+  });
+});

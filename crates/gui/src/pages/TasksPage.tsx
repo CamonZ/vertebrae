@@ -15,6 +15,8 @@ import { PaletteSearchButton } from "../components/molecules/PaletteSearchButton
 import { Dropdown } from "../components/molecules/Dropdown";
 import { ScopeChip } from "../components/molecules/ScopeChip";
 import { LiveCount } from "../components/shared/LiveCount";
+import { Button } from "../components/atoms/Button";
+import { openTaskDraft } from "../components/TaskDetail/openTaskDraft";
 import { OverflowMenu, type OverflowMenuItem } from "../components/molecules/OverflowMenu";
 import {
   TASK_SCOPE_CHIPS,
@@ -152,8 +154,11 @@ export function TasksPage() {
   const headerActions = useMemo(() => (
     <div className="flex items-center gap-3 text-meta">
       <LiveCount running={counts.running} />
+      <Button size="sm" variant="primary" data-testid="tasks-new-task" onClick={() => { openTaskDraft(tasks); }}>
+        New task
+      </Button>
     </div>
-  ), [counts.running]);
+  ), [counts.running, tasks]);
   useShellHeader(headerActions);
 
   return (
