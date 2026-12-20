@@ -1,4 +1,5 @@
 use cucumber::then;
+use serde_json::Value;
 
 use crate::{DaemonWorld, PolledExecution};
 
@@ -11,16 +12,51 @@ fn last_execution(world: &DaemonWorld) -> &PolledExecution {
 
 pub(crate) async fn task_artifacts(world: &DaemonWorld) -> Vec<vertebrae_core::Artifact> {
     let task_id = world.task_id.as_ref().expect("task not created");
-    let client = world
-        .graphql_client
-        .as_ref()
-        .expect("graphql_client not configured")
-        .clone();
-    (*client)
+    (*world.graphql())
         .clone()
         .list_task_artifacts(crate::id(task_id))
         .await
         .expect("list task artifacts failed")
+}
+
+async fn execution_session_logs(world: &DaemonWorld) -> (String, Vec<Value>) {
+    let execution_id = world
+        .execution_id
+        .as_ref()
+        .expect("no execution id recorded")
+        .clone();
+    let resp: Value = world
+        .graphql()
+        .execute(
+            vertebrae_sacrum_client::queries::executions::LIST_LOGS,
+            serde_json::json!({ "step_execution_id": execution_id }),
+            "session_logs",
+        )
+        .await
+        .expect("session_logs query failed");
+    let arr = resp
+        .as_array()
+        .unwrap_or_else(|| panic!("session_logs is not an array: {resp}"))
+        .clone();
+    (execution_id, arr)
+}
+
+fn codex_thread_start(world: &DaemonWorld) -> Value {
+    let requests = world.captured_codex_requests();
+    requests
+        .iter()
+        .find(|request| request["method"] == "thread/start")
+        .unwrap_or_else(|| panic!("no thread/start request captured: {requests:?}"))
+        .clone()
+}
+
+fn claude_settings_matches(world: &DaemonWorld, predicate: impl Fn(&Value) -> bool) -> bool {
+    world.captured_argv().windows(2).any(|pair| {
+        pair[0] == "--settings"
+            && serde_json::from_str::<Value>(&pair[1])
+                .ok()
+                .is_some_and(|settings| predicate(&settings))
+    })
 }
 
 #[then(expr = "the execution status is {string}")]
@@ -35,8 +71,11 @@ pub async fn status_is(world: &mut DaemonWorld, expected: String) {
 
 #[then(expr = "the execution output contains {string}")]
 pub async fn output_contains(world: &mut DaemonWorld, needle: String) {
-    let exec = last_execution(world);
-    let output = exec.execution.output.as_deref().unwrap_or("");
+    let output = last_execution(world)
+        .execution
+        .output
+        .as_deref()
+        .unwrap_or("");
     assert!(
         output.contains(&needle),
         "expected output to contain {needle:?}, got {output:?}",
@@ -45,8 +84,7 @@ pub async fn output_contains(world: &mut DaemonWorld, needle: String) {
 
 #[then(expr = "the execution records input_tokens {int} and output_tokens {int}")]
 pub async fn records_tokens(world: &mut DaemonWorld, input: i64, output: i64) {
-    let exec = last_execution(world);
-    let usage = exec
+    let usage = last_execution(world)
         .execution
         .token_usage
         .as_ref()
@@ -65,23 +103,24 @@ pub async fn records_tokens(world: &mut DaemonWorld, input: i64, output: i64) {
 
 #[then("the execution records positive duration_ms")]
 pub async fn records_positive_duration(world: &mut DaemonWorld) {
-    let exec = last_execution(world);
-    let duration = exec.execution.duration_ms.unwrap_or(0);
+    let duration = last_execution(world).execution.duration_ms.unwrap_or(0);
     assert!(duration > 0, "expected duration_ms > 0, got {duration}");
 }
 
 #[then(expr = "the execution records a non-zero cost")]
 pub async fn records_cost(world: &mut DaemonWorld) {
-    let exec = last_execution(world);
-    let cost = exec.execution.cost_usd.unwrap_or(0.0);
+    let cost = last_execution(world).execution.cost_usd.unwrap_or(0.0);
     assert!(cost > 0.0, "expected cost > 0, got {cost:?}");
 }
 
 #[then("the execution has no recorded output")]
 pub async fn no_recorded_output(world: &mut DaemonWorld) {
-    let exec = last_execution(world);
-    let output = exec.execution.output.as_deref().unwrap_or("");
-    assert!(output.is_empty(), "expected no output, got {output:?}",);
+    let output = last_execution(world)
+        .execution
+        .output
+        .as_deref()
+        .unwrap_or("");
+    assert!(output.is_empty(), "expected no output, got {output:?}");
 }
 
 #[then("the execution has no recorded metrics")]
@@ -118,7 +157,7 @@ pub async fn task_has_one_json_artifact(
     let artifacts = task_artifacts(world).await;
     let mut matching = artifacts
         .iter()
-        .filter(|artifact| artifact.logical_name.as_deref() == Some(logical_name.as_str()));
+        .filter(|a| a.logical_name.as_deref() == Some(logical_name.as_str()));
     let artifact = matching
         .next()
         .unwrap_or_else(|| panic!("missing {logical_name:?}: {artifacts:?}"));
@@ -128,9 +167,8 @@ pub async fn task_has_one_json_artifact(
     );
     assert_eq!(artifact.filename, format!("{logical_name}.json"));
     assert_eq!(
-        serde_json::from_str::<serde_json::Value>(&artifact.body)
-            .expect("artifact body must be JSON"),
-        serde_json::from_str::<serde_json::Value>(&expected).expect("scenario specifies JSON")
+        serde_json::from_str::<Value>(&artifact.body).expect("artifact body must be JSON"),
+        serde_json::from_str::<Value>(&expected).expect("scenario specifies JSON")
     );
 }
 
@@ -140,7 +178,7 @@ pub async fn task_has_no_artifact(world: &mut DaemonWorld, logical_name: String)
     assert!(
         artifacts
             .iter()
-            .all(|artifact| artifact.logical_name.as_deref() != Some(logical_name.as_str())),
+            .all(|a| a.logical_name.as_deref() != Some(logical_name.as_str())),
         "unexpected artifact {logical_name:?}: {artifacts:?}"
     );
 }
@@ -154,7 +192,7 @@ pub async fn task_has_exactly_artifacts(
     let artifacts = task_artifacts(world).await;
     let matching: Vec<_> = artifacts
         .iter()
-        .filter(|artifact| artifact.logical_name.as_deref() == Some(logical_name.as_str()))
+        .filter(|a| a.logical_name.as_deref() == Some(logical_name.as_str()))
         .collect();
     assert_eq!(matching.len(), expected, "matching artifacts: {matching:?}");
 }
@@ -182,17 +220,17 @@ pub async fn argv_contains_managed_plugin_root_once(world: &mut DaemonWorld) {
         .managed_plugin_root
         .as_ref()
         .expect("configured daemon environment should record managed plugin root");
-    let managed_root = managed_root.to_string_lossy();
+    let managed_root_str = managed_root.to_string_lossy();
     let matches = argv
         .windows(2)
-        .filter(|pair| pair[0] == "--plugin-dir" && pair[1] == managed_root)
+        .filter(|pair| pair[0] == "--plugin-dir" && pair[1] == managed_root_str)
         .count();
     assert_eq!(
         matches, 1,
         "managed plugin root should appear once: {argv:?}"
     );
     assert!(
-        std::path::Path::new(managed_root.as_ref())
+        managed_root
             .join("skills/acceptance-proof/SKILL.md")
             .is_file(),
         "manifestless installed skill should exist below managed plugin root"
@@ -217,34 +255,14 @@ pub async fn mock_cwd_is(world: &mut DaemonWorld, expected: String) {
 
 #[then(expr = "the execution has {int} session log entries")]
 pub async fn session_log_count(world: &mut DaemonWorld, expected: usize) {
-    let execution_id = world
-        .execution_id
-        .as_ref()
-        .expect("no execution id recorded")
-        .clone();
-    let client = world
-        .graphql_client
-        .as_ref()
-        .expect("graphql_client not configured")
-        .clone();
-    let resp: serde_json::Value = client
-        .execute(
-            vertebrae_sacrum_client::queries::executions::LIST_LOGS,
-            serde_json::json!({ "step_execution_id": execution_id }),
-            "session_logs",
-        )
-        .await
-        .expect("session_logs query failed");
-    let arr = resp
-        .as_array()
-        .unwrap_or_else(|| panic!("session_logs is not an array: {resp}"));
+    let (execution_id, arr) = execution_session_logs(world).await;
     assert_eq!(
         arr.len(),
         expected,
-        "expected {expected} session_logs, got {}: {resp}",
+        "expected {expected} session_logs, got {}: {arr:?}",
         arr.len()
     );
-    for entry in arr {
+    for entry in &arr {
         assert_eq!(
             entry["step_execution_id"].as_str(),
             Some(execution_id.as_str()),
@@ -255,59 +273,21 @@ pub async fn session_log_count(world: &mut DaemonWorld, expected: usize) {
 
 #[then(expr = "the execution has at least {int} session log entries")]
 pub async fn session_log_count_at_least(world: &mut DaemonWorld, expected: usize) {
-    let execution_id = world
-        .execution_id
-        .as_ref()
-        .expect("no execution id recorded")
-        .clone();
-    let client = world
-        .graphql_client
-        .as_ref()
-        .expect("graphql_client not configured")
-        .clone();
-    let resp: serde_json::Value = client
-        .execute(
-            vertebrae_sacrum_client::queries::executions::LIST_LOGS,
-            serde_json::json!({ "step_execution_id": execution_id }),
-            "session_logs",
-        )
-        .await
-        .expect("session_logs query failed");
-    let arr = resp
-        .as_array()
-        .unwrap_or_else(|| panic!("session_logs is not an array: {resp}"));
+    let (_, arr) = execution_session_logs(world).await;
     assert!(
         arr.len() >= expected,
-        "expected at least {expected} session_logs, got {}: {resp}",
+        "expected at least {expected} session_logs, got {}: {arr:?}",
         arr.len()
     );
 }
 
 #[then("the execution session logs contain normalized harness events only")]
 pub async fn session_logs_are_normalized_harness_events(world: &mut DaemonWorld) {
-    let execution_id = world
-        .execution_id
-        .as_ref()
-        .expect("no execution id recorded")
-        .clone();
-    let client = world
-        .graphql_client
-        .as_ref()
-        .expect("graphql_client not configured")
-        .clone();
-    let resp: serde_json::Value = client
-        .execute(
-            vertebrae_sacrum_client::queries::executions::LIST_LOGS,
-            serde_json::json!({ "step_execution_id": execution_id }),
-            "session_logs",
-        )
-        .await
-        .expect("session_logs query failed");
-    let entries = resp
-        .as_array()
-        .unwrap_or_else(|| panic!("session_logs is not an array: {resp}"));
+    let (_, entries) = execution_session_logs(world).await;
     assert!(!entries.is_empty(), "expected normalized harness events");
-    for entry in entries {
+
+    let mut event_types = Vec::new();
+    for entry in &entries {
         assert_eq!(entry["format"].as_str(), Some("harness"), "entry: {entry}");
         let logical_key = entry["logical_key"]
             .as_str()
@@ -316,7 +296,7 @@ pub async fn session_logs_are_normalized_harness_events(world: &mut DaemonWorld)
             logical_key.starts_with("harness:"),
             "unexpected logical_key: {logical_key}"
         );
-        let event: serde_json::Value = serde_json::from_str(
+        let event: Value = serde_json::from_str(
             entry["content"]
                 .as_str()
                 .unwrap_or_else(|| panic!("missing event content: {entry}")),
@@ -328,25 +308,17 @@ pub async fn session_logs_are_normalized_harness_events(world: &mut DaemonWorld)
             format!("harness:{}", event["event_id"].as_str().unwrap()),
             "logical key must identify the normalized event"
         );
+        if let Some(t) = event["type"].as_str() {
+            event_types.push(t.to_owned());
+        }
     }
-    let event_types: Vec<String> = entries
-        .iter()
-        .filter_map(|entry| {
-            serde_json::from_str::<serde_json::Value>(entry["content"].as_str()?)
-                .ok()
-                .and_then(|event| event["type"].as_str().map(str::to_owned))
-        })
-        .collect();
+
     assert!(
-        event_types
-            .iter()
-            .any(|event_type| event_type == "turn_finished"),
+        event_types.iter().any(|t| t == "turn_finished"),
         "persistent Codex execution should persist turn_finished: {event_types:?}"
     );
     assert!(
-        event_types
-            .iter()
-            .all(|event_type| event_type != "run_finished"),
+        event_types.iter().all(|t| t != "run_finished"),
         "persistent Codex execution must not persist run_finished: {event_types:?}"
     );
 }
@@ -357,11 +329,7 @@ pub async fn codex_request_contains_model_and_reasoning_effort(
     model: String,
     reasoning_effort: String,
 ) {
-    let requests = world.captured_codex_requests();
-    let thread_start = requests
-        .iter()
-        .find(|request| request["method"] == "thread/start")
-        .unwrap_or_else(|| panic!("no thread/start request captured: {requests:?}"));
+    let thread_start = codex_thread_start(world);
     assert_eq!(thread_start["params"]["model"], model);
     assert_eq!(thread_start["params"]["effort"], reasoning_effort);
 }
@@ -372,11 +340,7 @@ pub async fn codex_request_contains_model_and_provider(
     model: String,
     model_provider: String,
 ) {
-    let requests = world.captured_codex_requests();
-    let thread_start = requests
-        .iter()
-        .find(|request| request["method"] == "thread/start")
-        .unwrap_or_else(|| panic!("no thread/start request captured: {requests:?}"));
+    let thread_start = codex_thread_start(world);
     assert_eq!(thread_start["params"]["model"], model);
     assert_eq!(thread_start["params"]["modelProvider"], model_provider);
 }
@@ -389,24 +353,14 @@ pub async fn codex_request_contains_service_tier_and_personality(
     service_tier: String,
     personality: String,
 ) {
-    let requests = world.captured_codex_requests();
-    let thread_start = requests
-        .iter()
-        .find(|request| request["method"] == "thread/start")
-        .unwrap_or_else(|| panic!("no thread/start request captured: {requests:?}"));
+    let thread_start = codex_thread_start(world);
     assert_eq!(thread_start["params"]["serviceTier"], service_tier);
     assert_eq!(thread_start["params"]["personality"], personality);
 }
 
-/// Verbosity is per-thread config on the shared App Server daemon, re-sent on
-/// every resume, rather than a launch flag.
 #[then(expr = "the Codex App Server thread config sets model verbosity {string}")]
 pub async fn codex_thread_config_sets_model_verbosity(world: &mut DaemonWorld, verbosity: String) {
-    let requests = world.captured_codex_requests();
-    let thread_start = requests
-        .iter()
-        .find(|request| request["method"] == "thread/start")
-        .unwrap_or_else(|| panic!("no thread/start request captured: {requests:?}"));
+    let thread_start = codex_thread_start(world);
     assert_eq!(
         thread_start["params"]["config"]["model_verbosity"], verbosity,
         "unexpected thread config: {thread_start}"
@@ -415,11 +369,7 @@ pub async fn codex_thread_config_sets_model_verbosity(world: &mut DaemonWorld, v
 
 #[then("the Codex App Server thread config omits model verbosity")]
 pub async fn codex_thread_config_omits_model_verbosity(world: &mut DaemonWorld) {
-    let requests = world.captured_codex_requests();
-    let thread_start = requests
-        .iter()
-        .find(|request| request["method"] == "thread/start")
-        .unwrap_or_else(|| panic!("no thread/start request captured: {requests:?}"));
+    let thread_start = codex_thread_start(world);
     assert!(
         thread_start["params"]["config"]
             .get("model_verbosity")
@@ -430,11 +380,7 @@ pub async fn codex_thread_config_omits_model_verbosity(world: &mut DaemonWorld) 
 
 #[then("the Codex App Server request omits optional model settings")]
 pub async fn codex_request_omits_optional_model_settings(world: &mut DaemonWorld) {
-    let requests = world.captured_codex_requests();
-    let thread_start = requests
-        .iter()
-        .find(|request| request["method"] == "thread/start")
-        .unwrap_or_else(|| panic!("no thread/start request captured: {requests:?}"));
+    let thread_start = codex_thread_start(world);
     assert!(
         thread_start["params"].get("serviceTier").is_none(),
         "unexpected serviceTier: {thread_start}"
@@ -461,11 +407,11 @@ pub async fn codex_uses_persistent_session_rpc_flow(world: &mut DaemonWorld) {
     }
     let thread_start = methods
         .iter()
-        .position(|method| *method == "thread/start")
+        .position(|m| *m == "thread/start")
         .expect("thread/start request missing");
     let turn_start = methods
         .iter()
-        .position(|method| *method == "turn/start")
+        .position(|m| *m == "turn/start")
         .expect("turn/start request missing");
     assert!(
         thread_start < turn_start,
@@ -475,34 +421,22 @@ pub async fn codex_uses_persistent_session_rpc_flow(world: &mut DaemonWorld) {
 
 #[then(expr = "the mock argv contains Claude output style {string}")]
 pub async fn argv_contains_claude_output_style(world: &mut DaemonWorld, expected: String) {
-    let argv = world.captured_argv();
     assert!(
-        argv.windows(2).any(|pair| {
-            pair[0] == "--settings"
-                && serde_json::from_str::<serde_json::Value>(&pair[1])
-                    .ok()
-                    .and_then(|settings| settings["outputStyle"].as_str().map(str::to_owned))
-                    .as_deref()
-                    == Some(expected.as_str())
-        }),
-        "expected Claude outputStyle={expected:?} in argv: {argv:?}"
+        claude_settings_matches(world, |s| s["outputStyle"].as_str()
+            == Some(expected.as_str())),
+        "expected Claude outputStyle={expected:?} in argv: {:?}",
+        world.captured_argv()
     );
 }
 
 #[then(expr = "the mock argv contains Claude fast mode {string}")]
 pub async fn argv_contains_claude_fast_mode(world: &mut DaemonWorld, expected: String) {
-    let argv = world.captured_argv();
     let expected = expected
         .parse::<bool>()
         .unwrap_or_else(|_| panic!("expected Claude fast mode to be true or false"));
     assert!(
-        argv.windows(2).any(|pair| {
-            pair[0] == "--settings"
-                && serde_json::from_str::<serde_json::Value>(&pair[1])
-                    .ok()
-                    .and_then(|settings| settings["fastMode"].as_bool())
-                    == Some(expected)
-        }),
-        "expected Claude fastMode={expected} in argv: {argv:?}"
+        claude_settings_matches(world, |s| s["fastMode"].as_bool() == Some(expected)),
+        "expected Claude fastMode={expected} in argv: {:?}",
+        world.captured_argv()
     );
 }

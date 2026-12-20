@@ -34,11 +34,7 @@ async fn gui_on_welcome_screen(world: &mut GuiWorld) {
 /// (no systemd in the container) while still staging the local chat tools.
 #[when(expr = "I uncheck the install component {string}")]
 async fn uncheck_install_component(world: &mut GuiWorld, test_id: String) {
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let checkbox = client
@@ -100,11 +96,7 @@ async fn uncheck_install_component(world: &mut GuiWorld, test_id: String) {
 /// confirm a successful install navigated the app away from `/welcome`.
 #[then(expr = "the URL should not contain {string} within {int} seconds")]
 async fn url_should_not_contain_within(world: &mut GuiWorld, needle: String, timeout: u64) {
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(timeout);

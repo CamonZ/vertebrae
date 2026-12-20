@@ -96,7 +96,7 @@ async fn running_execute_logs(world: &mut GuiWorld, expected: String) {
     let (execution, logs) = execute_logs(world, expected.split(',').count()).await;
     assert_eq!(execution["status"], "in_progress");
     assert_execute_logs(&execution, &logs, &expected);
-    let wd = world.webdriver.as_ref().expect("WebDriver").clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     world.screenshot(&client, "execute-live-stdout").await;
 }
@@ -172,7 +172,7 @@ fn assert_execute_logs(execution: &Value, logs: &Value, expected: &str) {
 
 #[then(expr = "the execute trace shows these messages in order {string}")]
 async fn execute_trace_messages(world: &mut GuiWorld, expected: String) {
-    let wd = world.webdriver.as_ref().expect("WebDriver").clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     let deadline = Instant::now() + Duration::from_secs(20);
     let expected_texts: Vec<_> = expected.split(',').collect();

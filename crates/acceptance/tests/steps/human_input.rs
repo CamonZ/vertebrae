@@ -24,31 +24,54 @@ fn client(world: &SmokeWorld) -> vertebrae_sacrum_client::GraphqlClient {
     world
         .graphql_client
         .as_ref()
-        .expect("configured Sacrum client is required")
+        .expect("configured Sacrum client required")
         .clone()
 }
 
-/// Write `contents` to a scenario-owned temp file and return its `@path`.
 fn at_path(world: &mut SmokeWorld, contents: &str) -> String {
-    let mut file = tempfile::NamedTempFile::new().expect("failed to create temp file");
+    let mut file = tempfile::NamedTempFile::new().expect("create temp file");
     file.write_all(contents.as_bytes())
-        .expect("failed to write temp file");
+        .expect("write temp file");
     let path = format!("@{}", file.path().display());
     world.temp_files.push(file);
     path
 }
 
-/// Read a step's config back from Sacrum through the client's GraphQL
-/// fragments, so the assertion covers the real schema round trip.
 async fn stored_human_input_config(world: &SmokeWorld, name: &str) -> HumanInputConfig {
     let step = client(world)
         .get_step(crate::id(&step_id(world, name)))
         .await
-        .expect("failed to read step from Sacrum")
-        .unwrap_or_else(|| panic!("step '{name}' not found in Sacrum"));
+        .expect("read step")
+        .unwrap_or_else(|| panic!("step '{name}' not found"));
     match step.config() {
         Some(StepConfig::HumanInput(config)) => config.clone(),
-        other => panic!("expected a human_input config on '{name}', got {other:?}"),
+        other => panic!("expected human_input config on '{name}', got {other:?}"),
+    }
+}
+
+async fn poll_task_run(
+    world: &SmokeWorld,
+    task_run_ref: &str,
+    query: &str,
+    mut pred: impl FnMut(&serde_json::Value) -> Option<String>,
+    desc: &str,
+) -> String {
+    let task_run_id = world.resolve_vars(&format!("<{task_run_ref}>"));
+    let gql = client(world);
+    let deadline = Instant::now() + Duration::from_secs(30);
+    loop {
+        let run: serde_json::Value = gql
+            .execute(query, serde_json::json!({"id": &task_run_id}), "taskRun")
+            .await
+            .expect("failed to read TaskRun");
+        if let Some(result) = pred(&run) {
+            return result;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "TaskRun {task_run_id} did not {desc} within 30s: {run}"
+        );
+        sleep(Duration::from_millis(100)).await;
     }
 }
 
@@ -62,7 +85,7 @@ async fn add_configured_gate(
     question: String,
     artifact: String,
 ) {
-    let workflow_id = world.workflow_id.clone().expect("no workflow ID stored");
+    let wf_id = world.workflow_id.clone().expect("no workflow ID stored");
     let question = at_path(world, &question);
     world
         .run_vtb(&[
@@ -70,7 +93,7 @@ async fn add_configured_gate(
             "add",
             &name,
             "--workflow",
-            &workflow_id,
+            &wf_id,
             "--harness",
             "claude",
             "--step-type",
@@ -128,7 +151,7 @@ async fn configure_gate(
         .await;
     assert_eq!(
         world.last_exit_code, 0,
-        "failed to configure human_input step '{name}': {}{}",
+        "configure gate '{name}' failed: {}{}",
         world.last_stdout, world.last_stderr
     );
 }
@@ -204,35 +227,16 @@ async fn step_show_json_config_field(world: &mut SmokeWorld, field: String, expe
     assert_eq!(json["config"]["output_schema"], approval_schema());
 }
 
-/// Wait until the run is parked on the gate and store that execution's ID as
-/// `step_execution_id`.
 #[when(expr = "the TaskRun {string} is waiting at the human_input gate")]
 async fn wait_for_parked_gate(world: &mut SmokeWorld, task_run_ref: String) {
-    let task_run_id = world.resolve_vars(&format!("<{task_run_ref}>"));
-    let client = client(world);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    let execution_id = loop {
-        let run: serde_json::Value = client
-            .execute(
-                r#"query HumanInputGateRun($id: Uuid4!) {
-                    taskRun(id: $id) { status latestStepExecutionId }
-                }"#,
-                serde_json::json!({"id": &task_run_id}),
-                "taskRun",
-            )
-            .await
-            .expect("failed to read TaskRun");
-        if run["status"] == "waiting"
-            && let Some(id) = run["latestStepExecutionId"].as_str()
-        {
-            break id.to_string();
-        }
-        assert!(
-            Instant::now() < deadline,
-            "TaskRun {task_run_id} did not park at the gate within 30 seconds: {run}"
-        );
-        sleep(Duration::from_millis(100)).await;
-    };
+    let execution_id = poll_task_run(
+        world,
+        &task_run_ref,
+        r#"query HumanInputGateRun($id: Uuid4!) { taskRun(id: $id) { status latestStepExecutionId } }"#,
+        |run| (run["status"] == "waiting").then(|| run["latestStepExecutionId"].as_str().map(str::to_owned)).flatten(),
+        "park at the gate",
+    )
+    .await;
     world
         .stored_ids
         .insert("step_execution_id".to_string(), execution_id);
@@ -251,7 +255,7 @@ async fn waiting_execution_carries_rendered_config(
     let execution = client(world)
         .get_execution(crate::id(&execution_id))
         .await
-        .expect("failed to read the waiting execution")
+        .expect("read waiting execution")
         .expect("waiting execution not found");
     assert_eq!(
         execution.config,
@@ -261,8 +265,6 @@ async fn waiting_execution_carries_rendered_config(
             question: Some(question),
             artifact: Some(artifact),
             output_schema: Some(approval_schema()),
-            // The approval schema is booleans and strings, so Sacrum
-            // accepts it field by field.
             draftable: true,
         }))
     );
@@ -293,8 +295,6 @@ async fn attach_to_waiting_execution(world: &mut SmokeWorld, body: String, logic
     }
 }
 
-/// Record answers in the waiting gate's draft, as a draftable gate chat's
-/// agent does.
 #[when(expr = "I set the waiting gate's draft to {string}")]
 async fn set_waiting_gate_draft(world: &mut SmokeWorld, values: String) {
     let execution_id = world.resolve_vars("<step_execution_id>");
@@ -305,27 +305,12 @@ async fn set_waiting_gate_draft(world: &mut SmokeWorld, values: String) {
 
 #[then(expr = "the TaskRun {string} should reach status {string}")]
 async fn task_run_reaches_status(world: &mut SmokeWorld, task_run_ref: String, expected: String) {
-    let task_run_id = world.resolve_vars(&format!("<{task_run_ref}>"));
-    let client = client(world);
-    let deadline = Instant::now() + Duration::from_secs(30);
-    loop {
-        let run: serde_json::Value = client
-            .execute(
-                r#"query HumanInputGateRunStatus($id: Uuid4!) {
-                    taskRun(id: $id) { status }
-                }"#,
-                serde_json::json!({"id": &task_run_id}),
-                "taskRun",
-            )
-            .await
-            .expect("failed to read TaskRun");
-        if run["status"] == expected.as_str() {
-            return;
-        }
-        assert!(
-            Instant::now() < deadline,
-            "TaskRun {task_run_id} did not reach {expected} within 30 seconds: {run}"
-        );
-        sleep(Duration::from_millis(100)).await;
-    }
+    poll_task_run(
+        world,
+        &task_run_ref,
+        r#"query HumanInputGateRunStatus($id: Uuid4!) { taskRun(id: $id) { status } }"#,
+        |run| (run["status"] == expected.as_str()).then(String::new),
+        &format!("reach {expected}"),
+    )
+    .await;
 }

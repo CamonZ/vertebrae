@@ -11,7 +11,7 @@ use vertebrae_sacrum_client::GraphqlClient;
 use std::str::FromStr;
 
 /// Update an existing task
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct UpdateCommand {
     /// Task ID to update (case-insensitive)
     #[arg(required = true, value_parser = crate::commands::parse_uuid("task ID"))]
@@ -87,154 +87,130 @@ impl UpdateCommand {
     /// - The task with the given ID does not exist
     /// - The parent task doesn't exist (if specified)
     /// - Attempting to set self as parent
-    /// - Service operations fail
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
-        // Normalize ID to lowercase for case-insensitive lookup
-        let id = self.id.to_lowercase();
-
-        // Verify task exists
-        if !services.task_exists(crate::commands::id(&id)?).await? {
-            return Err(ServiceError::task_not_found(&id));
+    async fn validate_parent(
+        &self,
+        id: &str,
+        services: &GraphqlClient,
+    ) -> Result<(), ServiceError> {
+        let Some(parent_id) = &self.parent else {
+            return Ok(());
+        };
+        if parent_id.is_empty() {
+            return Ok(());
         }
 
-        // Check if any updates were specified
-        if !self.has_updates() {
-            return Ok(id);
+        let parent_id_lower = parent_id.to_lowercase();
+        if parent_id_lower == id {
+            return Err(ServiceError::validation_failed(
+                "Cannot set task as its own parent",
+            ));
         }
 
-        // Validate parent if specified (for field/tag updates)
-        if let Some(parent_id) = &self.parent
-            && !parent_id.is_empty()
+        if !services
+            .task_exists(crate::commands::id(&parent_id_lower)?)
+            .await?
         {
-            let parent_id_lower = parent_id.to_lowercase();
-
-            // Check for self-parent
-            if parent_id_lower == id {
-                return Err(ServiceError::validation_failed(
-                    "Cannot set task as its own parent",
-                ));
-            }
-
-            // Check parent exists
-            if !services
-                .task_exists(crate::commands::id(&parent_id_lower)?)
-                .await?
-            {
-                return Err(ServiceError::parent_not_found(&parent_id_lower));
-            }
+            return Err(ServiceError::parent_not_found(&parent_id_lower));
         }
 
-        // Build UpdateTaskOptions from CLI arguments
+        Ok(())
+    }
+
+    fn build_update_options(&self) -> Result<UpdateTaskOptions, ServiceError> {
         let mut options = UpdateTaskOptions::new();
 
         if let Some(title) = &self.title {
             options = options.with_title(title.clone());
         }
-
         if let Some(description) = &self.description {
-            if description.is_empty() {
-                options = options.clear_description();
+            options = if description.is_empty() {
+                options.clear_description()
             } else {
-                options = options.with_description(description.clone());
-            }
+                options.with_description(description.clone())
+            };
         }
-
         if let Some(priority) = &self.priority {
             options = options.with_priority(priority.clone());
         }
 
-        // Add tags
         for tag in &self.add_tags {
             options = options.add_tag(tag.clone());
         }
-
-        // Remove tags
         for tag in &self.remove_tags {
             options = options.remove_tag(tag.clone());
         }
 
-        // Handle worktree
         if let Some(worktree) = &self.worktree {
-            if worktree.is_empty() {
-                options = options.clear_worktree();
+            options = if worktree.is_empty() {
+                options.clear_worktree()
             } else {
-                options = options.with_worktree(worktree.clone());
-            }
+                options.with_worktree(worktree.clone())
+            };
         }
-
-        // Handle parent
         if let Some(parent_id) = &self.parent {
-            if parent_id.is_empty() {
-                options = options.clear_parent();
+            options = if parent_id.is_empty() {
+                options.clear_parent()
             } else {
-                options = options.with_parent(crate::commands::id(&parent_id.to_lowercase())?);
-            }
+                options.with_parent(crate::commands::id(&parent_id.to_lowercase())?)
+            };
         }
 
-        // Apply task updates via service layer when present.
-        if self.has_task_updates() {
-            services
-                .update_task(crate::commands::id(&id)?, options)
-                .await?;
-        }
+        Ok(options)
+    }
 
-        // Handle section edits via service layer
+    async fn apply_section_mutations(
+        &self,
+        id: &str,
+        services: &GraphqlClient,
+    ) -> Result<(), ServiceError> {
         if let Some(args) = &self.edit_section {
             if args.len() != 3 {
                 return Err(ServiceError::validation_failed(
                     "edit-section requires: <type> <ordinal> <content>",
                 ));
             }
-
-            let section_type =
-                SectionType::from_str(&args[0]).map_err(ServiceError::validation_failed)?;
-
-            let ordinal: u32 = args[1].parse().map_err(|_| {
-                ServiceError::validation_failed(format!(
-                    "invalid ordinal '{}': expected a number",
-                    args[1]
-                ))
-            })?;
-
-            let new_content = &args[2];
+            let (section_type, ordinal) = parse_section_locator(&args[0], &args[1])?;
             services
-                .edit_section_by_ordinal(
-                    crate::commands::id(&id)?,
-                    section_type,
-                    ordinal,
-                    new_content,
-                )
+                .edit_section_by_ordinal(crate::commands::id(id)?, section_type, ordinal, &args[2])
                 .await?;
         }
 
-        // Handle section removals via service layer
         if let Some(args) = &self.remove_section {
             if args.len() != 2 {
                 return Err(ServiceError::validation_failed(
                     "remove-section requires: <type> <ordinal>",
                 ));
             }
-
-            let section_type =
-                SectionType::from_str(&args[0]).map_err(ServiceError::validation_failed)?;
-
-            let ordinal: u32 = args[1].parse().map_err(|_| {
-                ServiceError::validation_failed(format!(
-                    "invalid ordinal '{}': expected a number",
-                    args[1]
-                ))
-            })?;
-
+            let (section_type, ordinal) = parse_section_locator(&args[0], &args[1])?;
             services
-                .remove_section_by_ordinal(crate::commands::id(&id)?, section_type, ordinal)
+                .remove_section_by_ordinal(crate::commands::id(id)?, section_type, ordinal)
                 .await?;
         }
 
+        Ok(())
+    }
+
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<String, ServiceError> {
+        let id = self.id.to_lowercase();
+
+        if !services.task_exists(crate::commands::id(&id)?).await? {
+            return Err(ServiceError::task_not_found(&id));
+        }
+
+        if !self.has_updates() {
+            return Ok(id);
+        }
+
+        self.validate_parent(&id, services).await?;
+
+        if self.has_task_updates() {
+            let options = self.build_update_options()?;
+            services
+                .update_task(crate::commands::id(&id)?, options)
+                .await?;
+        }
+
+        self.apply_section_mutations(&id, services).await?;
         Ok(id)
     }
 
@@ -243,7 +219,6 @@ impl UpdateCommand {
         self.has_task_updates() || self.edit_section.is_some() || self.remove_section.is_some()
     }
 
-    /// Check if any task field updates were specified.
     fn has_task_updates(&self) -> bool {
         self.title.is_some()
             || self.description.is_some()
@@ -253,4 +228,18 @@ impl UpdateCommand {
             || self.parent.is_some()
             || self.worktree.is_some()
     }
+}
+
+fn parse_section_locator(
+    type_arg: &str,
+    ordinal_arg: &str,
+) -> Result<(SectionType, u32), ServiceError> {
+    let section_type = SectionType::from_str(type_arg).map_err(ServiceError::validation_failed)?;
+    let ordinal = ordinal_arg.parse().map_err(|_| {
+        ServiceError::validation_failed(format!(
+            "invalid ordinal '{}': expected a number",
+            ordinal_arg
+        ))
+    })?;
+    Ok((section_type, ordinal))
 }

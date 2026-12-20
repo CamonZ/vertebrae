@@ -6,7 +6,7 @@ use vertebrae_core::{CreateWorkflowOptions, ServiceError, WorkflowStepInput};
 use vertebrae_sacrum_client::GraphqlClient;
 
 /// Create a new workflow
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct WorkflowAddCommand {
     /// Name of the workflow
     #[arg(required = true)]

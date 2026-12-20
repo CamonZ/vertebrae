@@ -25,11 +25,7 @@ fn xpath_literal(value: &str) -> String {
 }
 
 async fn toggle_artifact_folder(world: &mut GuiWorld, folder: &str, action: &str) {
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     let folder_element = client
         .wait()
@@ -64,40 +60,22 @@ async fn artifact_tree_folder_should_be_expanded(
     folder: String,
     timeout: u64,
 ) {
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
-    let locator = Locator::Css(&format!("[data-testid=\"{}\"]", folder_test_id(&folder)));
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(timeout);
-    loop {
-        if let Ok(element) = client.find(locator).await
-            && element
-                .attr("aria-expanded")
-                .await
-                .ok()
-                .flatten()
-                .as_deref()
-                == Some("true")
-        {
-            world
-                .screenshot(
-                    &client,
-                    &format!("after-assert-expanded-artifact-folder-{folder}"),
-                )
-                .await;
-            return;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            world
-                .screenshot(&client, &format!("fail-expanded-artifact-folder-{folder}"))
-                .await;
-            panic!("artifact folder '{folder}' was not expanded within {timeout} seconds");
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
+    gui_acceptance::wait_for_js(
+        &client,
+        &format!("artifact folder '{folder}' expanded"),
+        "return document.querySelector('[data-testid=' + CSS.escape(arguments[0]) + ']')?.getAttribute('aria-expanded') === 'true';",
+        vec![folder_test_id(&folder).into()],
+        std::time::Duration::from_secs(timeout),
+    )
+    .await;
+    world
+        .screenshot(
+            &client,
+            &format!("after-assert-expanded-artifact-folder-{folder}"),
+        )
+        .await;
 }
 
 #[when(expr = "I collapse the artifact tree folder {string}")]
@@ -119,45 +97,23 @@ async fn artifact_tree_leaf_should_show_type_badge(
     badge: String,
     timeout: u64,
 ) {
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
-    let row_locator = Locator::XPath(&format!(
+    let xpath = format!(
         "//*[@role='treeitem'][.//*[normalize-space(.)={}]]",
         xpath_literal(&label)
-    ));
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(timeout);
-    loop {
-        if let Ok(row) = client.find(row_locator).await {
-            let row_json = serde_json::to_value(&row).expect("serialize artifact tree row");
-            let actual_badge = client
-                .execute(
-                    "const badge = arguments[0].querySelector('[data-testid^=\"artifact-tree-type-\"]'); return badge?.textContent?.trim() || '';",
-                    vec![row_json],
-                )
-                .await
-                .ok()
-                .and_then(|value| value.as_str().map(ToOwned::to_owned));
-            if actual_badge.as_deref() == Some(badge.as_str()) {
-                world
-                    .screenshot(&client, &format!("after-assert-artifact-type-{label}"))
-                    .await;
-                return;
-            }
-        }
-        if tokio::time::Instant::now() >= deadline {
-            world
-                .screenshot(&client, &format!("fail-artifact-type-{label}"))
-                .await;
-            panic!(
-                "artifact tree leaf '{label}' did not show type badge '{badge}' within {timeout} seconds"
-            );
-        }
-        tokio::time::sleep(std::time::Duration::from_millis(250)).await;
-    }
+    );
+    gui_acceptance::wait_for_js(
+        &client,
+        &format!("artifact tree leaf '{label}' badge '{badge}'"),
+        "const row = document.evaluate(arguments[0], document, null, XPathResult.FIRST_ORDERED_NODE_TYPE, null).singleNodeValue; return row?.querySelector('[data-testid^=\"artifact-tree-type-\"]')?.textContent?.trim() === arguments[1];",
+        vec![xpath.into(), badge.into()],
+        std::time::Duration::from_secs(timeout),
+    )
+    .await;
+    world
+        .screenshot(&client, &format!("after-assert-artifact-type-{label}"))
+        .await;
 }
 
 const STATECHART_GUIDE: &str = include_str!("../../../../docs/agent-context/statecharts.md");
@@ -284,7 +240,7 @@ async fn published_statechart(world: &mut GuiWorld) {
 
 #[then("the real chat statechart shows its hierarchy and transitions")]
 async fn chat_statechart(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     client.set_window_size(1280, 1024).await.unwrap();

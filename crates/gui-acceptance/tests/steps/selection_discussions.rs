@@ -202,7 +202,7 @@ async fn selection_fixture(world: &mut GuiWorld, unborn: bool, source_link: &str
 
     super::navigation::navigate_to(world, "/tasks", "selection-fixture").await;
 
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let id = uuid::Uuid::new_v4().to_string();
@@ -573,7 +573,7 @@ async fn gesture(world: &mut GuiWorld, drag: bool, shift: bool) {
 }
 
 async fn gesture_on(world: &mut GuiWorld, surface: &str, drag: bool, shift: bool) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     // Scrolling re-renders the diff's rows, and semantic label rows mount a
@@ -674,7 +674,7 @@ async fn gestures(world: &mut GuiWorld) {
     gesture(world, true, false).await;
     gesture(world, false, true).await;
 
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let region = client
@@ -692,7 +692,7 @@ async fn gestures(world: &mut GuiWorld) {
 
 #[then("selection alone opens no editor and sends no model request")]
 async fn passive(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let passive_selection_script = format!(
@@ -721,7 +721,7 @@ async fn passive(world: &mut GuiWorld) {
 
 #[then("the main draft and conversation scroll are preserved")]
 async fn draft(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let preserved_conversation_script = r#"
@@ -751,7 +751,7 @@ async fn attach(world: &mut GuiWorld) {
     open_comment_dialog(world).await;
 
     {
-        let wd = world.webdriver.as_ref().unwrap().clone();
+        let wd = world.wd();
         let client = wd.lock().await;
 
         let input = client
@@ -769,7 +769,7 @@ async fn attach(world: &mut GuiWorld) {
 }
 
 async fn click(world: &mut GuiWorld, label: &str) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let xpath = format!("//button[normalize-space(.)='{label}']");
@@ -780,7 +780,7 @@ async fn click(world: &mut GuiWorld, label: &str) {
 
 #[then("attachment alone sends no model request")]
 async fn attachment(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let attachment_context_script = r#"
@@ -805,7 +805,7 @@ async fn attachment(world: &mut GuiWorld) {
 
 #[when("I explicitly send the main draft")]
 async fn main_send(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let composer = client
@@ -841,7 +841,7 @@ async fn open_comment_dialog(world: &mut GuiWorld) {
 }
 
 async fn open_comment_dialog_on(world: &mut GuiWorld, surface: &str) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let gutter_visible_script = format!(
@@ -968,7 +968,7 @@ async fn ask(world: &mut GuiWorld) {
     let questions = ["Why this value?", "Explain more"];
 
     for (index, question) in questions.into_iter().enumerate() {
-        let wd = world.webdriver.as_ref().unwrap().clone();
+        let wd = world.wd();
         let client = wd.lock().await;
 
         let selector = if index == 0 {
@@ -1441,7 +1441,7 @@ async fn verify_resume_after_restart(world: &mut GuiWorld, outdated: bool) {
 
 #[when("I close and reopen the discussion through its diff marker")]
 async fn reopen(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     gui_acceptance::click_when_ready(
@@ -1463,7 +1463,7 @@ async fn reopen(world: &mut GuiWorld) {
 async fn reopened(world: &mut GuiWorld) {
     draft(world).await;
 
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let reopened_discussion_script = r#"
@@ -1485,7 +1485,7 @@ async fn reopened(world: &mut GuiWorld) {
 
 #[when("I edit the selected file and try to close Changes")]
 async fn dirty(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     gui_acceptance::click_when_ready(
@@ -1553,7 +1553,7 @@ async fn dirty(world: &mut GuiWorld) {
 
 #[then("unsaved document protection keeps Changes open")]
 async fn protected(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let unsaved_dialog_script = r#"
@@ -1592,7 +1592,7 @@ async fn protected(world: &mut GuiWorld) {
 async fn dedicated_model(world: &mut GuiWorld) {
     super::navigation::navigate_to(world, "/settings", "inline-model-settings").await;
 
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     gui_acceptance::click_when_ready(
@@ -1681,7 +1681,7 @@ async fn dedicated_model(world: &mut GuiWorld) {
 
 #[then("inline requests use the dedicated model without routine labels")]
 async fn dedicated_requests(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     let disclosure_script = r#"
         const thread = document.querySelector('[data-testid=selection-mini-thread]');
@@ -1773,7 +1773,7 @@ async fn read_tool_fixture(_world: &mut GuiWorld) {
 async fn ask_to_explain(world: &mut GuiWorld) {
     open_comment_dialog(world).await;
 
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     let input = client
         .find(Locator::Css("[data-testid=diff-comment-draft-input]"))
@@ -1825,7 +1825,7 @@ async fn ask_to_explain(world: &mut GuiWorld) {
 
 #[then("the Read tool call renders in the inline thread like the main chat")]
 async fn read_tool_rendered(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     let rendered = r#"
         const thread = document.querySelector("[data-testid=selection-mini-thread]");
@@ -1924,7 +1924,7 @@ async fn follows_main_model(world: &mut GuiWorld) {
 /// use the real renderer. No production fixture hook is needed.
 #[then("inline discussion rows and pending feedback render correctly across themes and widths")]
 async fn themed_layout(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     let setup_timeout = Duration::from_secs(5);
     let request_timeout = Duration::from_secs(10);
@@ -2430,7 +2430,7 @@ async fn first_commit_enables_inline_ask(world: &mut GuiWorld) {
     const CHANGES: &str = "[data-chat-area='changes']";
     const TOOL: &str = "[data-testid='tool-change-block']";
     const TOGGLE: &str = "[data-testid=local-chat-view-changes]";
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     {
         let client = wd.lock().await;
         client.set_window_rect(0, 0, 1280, 1024).await.unwrap();
@@ -2752,7 +2752,7 @@ async fn verify_file_cursor_scroll(
 #[when("I discuss unchanged lines in the full file")]
 async fn discuss_full_file(world: &mut GuiWorld) {
     extend_fixture_file(world);
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::click_when_ready(
         &client,
@@ -2824,7 +2824,7 @@ async fn discuss_full_file(world: &mut GuiWorld) {
 #[then("the full-file discussion reopens at its saved range")]
 async fn reopen_full_file(world: &mut GuiWorld) {
     reopen(world).await;
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::wait_for_js(
         &client,
@@ -2970,7 +2970,7 @@ async fn open_recorded_file(client: &fantoccini::Client, label: &str, code: &str
 
 #[when("I discuss the first recorded version")]
 async fn discuss_recorded_file(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     open_recorded_file(&client, "First recorded source", "const selected = 42;").await;
     let file = client
@@ -3005,7 +3005,7 @@ async fn discuss_recorded_file(world: &mut GuiWorld) {
 
 #[then("the recorded discussion reopens on its own turn after the live file is deleted")]
 async fn recorded_file_isolation(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::click_when_ready(
         &client,

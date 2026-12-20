@@ -118,18 +118,14 @@ impl UnsectionCommand {
             sections: existing_sections,
         };
 
-        // Determine what to remove and perform the removal
         let removed_count = match self.index {
-            // type + --index: remove specific section at ordinal
             Some(index) => {
-                self.remove_at_index(services, &id, &self.section_type, index, &task.sections)
+                self.remove_at_index(services, &id, index, &task.sections)
                     .await?
             }
-
-            // type only (no --index): for single-instance, remove it; for multi-instance, error
             None => {
                 if self.section_type.is_single_instance() {
-                    self.remove_single_instance(services, &id, &self.section_type, &task.sections)
+                    self.remove_single_instance(services, &id, &task.sections)
                         .await?
                 } else {
                     return Err(ServiceError::validation_failed(format!(
@@ -147,56 +143,39 @@ impl UnsectionCommand {
         })
     }
 
-    /// Remove a specific section at the given ordinal
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     async fn remove_at_index(
         &self,
         services: &GraphqlClient,
         id: &str,
-        section_type: &SectionType,
         index: u32,
         existing_sections: &[SectionRow],
     ) -> Result<usize, ServiceError> {
-        let type_str = section_type.as_str();
-
-        // Find sections of this type and check if index exists
-        let matching_sections: Vec<&SectionRow> = existing_sections
+        let type_str = self.section_type.as_str();
+        let exists = existing_sections
             .iter()
-            .filter(|s| s.section_type.as_deref() == Some(type_str))
-            .collect();
-
-        // Check if the index exists
-        let exists = matching_sections.iter().any(|s| s.order == Some(index));
+            .any(|s| s.section_type.as_deref() == Some(type_str) && s.order == Some(index));
 
         if !exists {
             return Err(ServiceError::validation_failed(format!(
                 "No {} section found at index {}",
-                section_type, index
+                self.section_type, index
             )));
         }
 
-        // Use service method which handles finding by ordinal and renumbering
         services
-            .remove_section_by_ordinal(crate::commands::id(id)?, section_type.clone(), index)
+            .remove_section_by_ordinal(crate::commands::id(id)?, self.section_type.clone(), index)
             .await?;
 
         Ok(1)
     }
 
-    /// Remove a single-instance section
     async fn remove_single_instance(
         &self,
         services: &GraphqlClient,
         id: &str,
-        section_type: &SectionType,
         existing_sections: &[SectionRow],
     ) -> Result<usize, ServiceError> {
-        let type_str = section_type.as_str();
-
-        // Check if the section exists
+        let type_str = self.section_type.as_str();
         let exists = existing_sections
             .iter()
             .any(|s| s.section_type.as_deref() == Some(type_str));
@@ -204,13 +183,12 @@ impl UnsectionCommand {
         if !exists {
             return Err(ServiceError::validation_failed(format!(
                 "No {} section found",
-                section_type
+                self.section_type
             )));
         }
 
-        // Use service layer to remove all sections of this type
         services
-            .remove_sections(crate::commands::id(id)?, section_type.clone(), None)
+            .remove_sections(crate::commands::id(id)?, self.section_type.clone(), None)
             .await?;
 
         Ok(1)

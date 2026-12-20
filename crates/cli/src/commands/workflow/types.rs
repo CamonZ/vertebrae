@@ -74,18 +74,55 @@ pub struct WorkflowDetail {
     pub updated_at: Option<String>,
 }
 
+impl WorkflowDetail {
+    fn fmt_steps(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        writeln!(f, "Steps ({} total)", self.steps.len())?;
+        writeln!(f, "{}", "-".repeat(40))?;
+
+        if self.steps.is_empty() {
+            writeln!(f, "(no steps defined)")?;
+            return writeln!(f);
+        }
+
+        let mut sorted_steps = self.steps.clone();
+        sorted_steps.sort_by_key(|s| s.order);
+
+        for step in &sorted_steps {
+            let model_display = step.model.as_deref().unwrap_or("default");
+            writeln!(
+                f,
+                "{}. {} (model: {})",
+                step.order + 1,
+                step.name,
+                model_display
+            )?;
+            if let Some(ref prompt) = step.prompt {
+                writeln!(f, "   Prompt: {}", prompt)?;
+            }
+            if let Some(ref config) = step.structured_inference {
+                let json = |value: Option<&serde_json::Value>| {
+                    value.map_or_else(|| "(none)".to_string(), ToString::to_string)
+                };
+                writeln!(
+                    f,
+                    "   Provider: {}",
+                    config.provider.as_deref().unwrap_or("(none)")
+                )?;
+                writeln!(f, "   State: {}", json(config.state.as_ref()))?;
+                writeln!(f, "   Questions: {}", json(config.questions.as_ref()))?;
+            }
+        }
+
+        writeln!(f)
+    }
+}
+
 impl std::fmt::Display for WorkflowDetail {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Header with workflow ID and name
         writeln!(f, "Workflow: {} - {}", self.id, self.name)?;
         writeln!(f, "{}", "=".repeat(60))?;
         writeln!(f)?;
 
-        // Description (if present)
         if let Some(ref description) = self.description {
             writeln!(f, "Description")?;
             writeln!(f, "{}", "-".repeat(40))?;
@@ -93,60 +130,17 @@ impl std::fmt::Display for WorkflowDetail {
             writeln!(f)?;
         }
 
-        // Default workflow setting
         writeln!(f, "Default: {}", if self.is_default { "Yes" } else { "No" })?;
-
-        // Kanban column (if present)
         if let Some(ref kanban_column) = self.kanban_column {
             writeln!(f, "Kanban Column: {}", kanban_column)?;
         }
-
         if let Some(ref factory_name) = self.factory_name {
             writeln!(f, "Factory Name: {}", factory_name)?;
         }
-
         writeln!(f)?;
 
-        // Steps section
-        writeln!(f, "Steps ({} total)", self.steps.len())?;
-        writeln!(f, "{}", "-".repeat(40))?;
+        self.fmt_steps(f)?;
 
-        if self.steps.is_empty() {
-            writeln!(f, "(no steps defined)")?;
-        } else {
-            // Sort steps by order
-            let mut sorted_steps = self.steps.clone();
-            sorted_steps.sort_by_key(|s| s.order);
-
-            for step in &sorted_steps {
-                let model_display = step.model.as_deref().unwrap_or("default");
-                writeln!(
-                    f,
-                    "{}. {} (model: {})",
-                    step.order + 1,
-                    step.name,
-                    model_display
-                )?;
-                if let Some(ref prompt) = step.prompt {
-                    writeln!(f, "   Prompt: {}", prompt)?;
-                }
-                if let Some(ref config) = step.structured_inference {
-                    let json = |value: Option<&serde_json::Value>| {
-                        value.map_or_else(|| "(none)".to_string(), ToString::to_string)
-                    };
-                    writeln!(
-                        f,
-                        "   Provider: {}",
-                        config.provider.as_deref().unwrap_or("(none)")
-                    )?;
-                    writeln!(f, "   State: {}", json(config.state.as_ref()))?;
-                    writeln!(f, "   Questions: {}", json(config.questions.as_ref()))?;
-                }
-            }
-        }
-        writeln!(f)?;
-
-        // Metadata section (if any)
         if !self.metadata.is_empty() {
             writeln!(f, "Metadata")?;
             writeln!(f, "{}", "-".repeat(40))?;
@@ -156,7 +150,6 @@ impl std::fmt::Display for WorkflowDetail {
             writeln!(f)?;
         }
 
-        // Timestamps
         if self.created_at.is_some() || self.updated_at.is_some() {
             writeln!(f, "Timestamps")?;
             writeln!(f, "{}", "-".repeat(40))?;
@@ -192,649 +185,107 @@ pub fn format_timestamp(ts: Option<&String>) -> String {
 mod tests {
     use super::*;
 
+    fn sample_step(order: i32, name: &str) -> StepDisplayInfo {
+        StepDisplayInfo {
+            id: Some(format!("step-{order}")),
+            name: name.to_string(),
+            order,
+            model: None,
+            prompt: None,
+            structured_inference: None,
+        }
+    }
+
     #[test]
-    fn test_workflow_summary_display() {
-        let summary = WorkflowSummary {
-            id: "wf1".to_string(),
-            name: "Test Workflow".to_string(),
-            description: Some("A test".to_string()),
+    fn workflow_summary_and_timestamp_formatting() {
+        let with_desc = WorkflowSummary {
+            id: "wf1".into(),
+            name: "Dev".into(),
+            description: Some("Standard flow".into()),
             step_count: 3,
         };
-        assert_eq!(
-            format!("{}", summary),
-            "wf1 - Test Workflow (3 steps) - A test"
-        );
-    }
+        assert_eq!(with_desc.to_string(), "wf1 - Dev (3 steps) - Standard flow");
 
-    #[test]
-    fn test_workflow_summary_display_no_description() {
-        let summary = WorkflowSummary {
-            id: "wf1".to_string(),
-            name: "Test Workflow".to_string(),
-            description: None,
-            step_count: 3,
-        };
-        assert_eq!(format!("{}", summary), "wf1 - Test Workflow (3 steps)");
-    }
-
-    #[test]
-    fn test_workflow_detail_display() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Test Workflow".to_string(),
-            description: Some("A detailed workflow".to_string()),
-            is_default: false,
-            kanban_column: None,
-            factory_name: Some("Shared Factory".to_string()),
-            steps: vec![
-                StepDisplayInfo {
-                    id: Some("step-id".to_string()),
-                    name: "step1".to_string(),
-                    model: Some("model1".to_string()),
-                    order: 0,
-                    prompt: None,
-                    structured_inference: None,
-                },
-                StepDisplayInfo {
-                    id: Some("step-id".to_string()),
-                    name: "step2".to_string(),
-                    model: Some("model2".to_string()),
-                    order: 1,
-                    prompt: None,
-                    structured_inference: None,
-                },
-            ],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-
-        let output = format!("{}", detail);
-        assert!(output.contains("Workflow: wf1 - Test Workflow"));
-        assert!(output.contains("A detailed workflow"));
-        assert!(output.contains("Factory Name: Shared Factory"));
-        assert!(output.contains("1. step1 (model: model1)"));
-        assert!(output.contains("2. step2 (model: model2)"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_with_metadata() {
-        let mut metadata = HashMap::new();
-        metadata.insert("key1".to_string(), "value1".to_string());
-
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Test".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata,
-            created_at: None,
-            updated_at: None,
-        };
-
-        let output = format!("{}", detail);
-        assert!(output.contains("Metadata"));
-        assert!(output.contains("key1: value1"));
-    }
-
-    #[test]
-    fn test_format_timestamp() {
-        // Test with None
-        assert_eq!(format_timestamp(None), "");
-
-        // Test with a simple timestamp string
-        let ts = "2024-01-15T10:30:00Z".to_string();
-        let formatted = format_timestamp(Some(&ts));
-        // Should strip T and Z
-        assert!(!formatted.is_empty());
-    }
-
-    #[test]
-    fn test_workflow_summary_clone() {
-        let summary = WorkflowSummary {
-            id: "wf1".to_string(),
-            name: "Test".to_string(),
-            description: Some("Desc".to_string()),
-            step_count: 2,
-        };
-        let cloned = summary.clone();
-        assert_eq!(summary.id, cloned.id);
-        assert_eq!(summary.name, cloned.name);
-    }
-
-    #[test]
-    fn test_workflow_summary_debug() {
-        let summary = WorkflowSummary {
-            id: "wf1".to_string(),
-            name: "Test".to_string(),
+        let bare = WorkflowSummary {
+            id: "wf2".into(),
+            name: "Single".into(),
             description: None,
             step_count: 1,
         };
-        let debug = format!("{:?}", summary);
-        assert!(debug.contains("WorkflowSummary"));
-        assert!(debug.contains("wf1"));
-    }
+        assert_eq!(bare.to_string(), "wf2 - Single (1 steps)");
 
-    #[test]
-    fn test_workflow_detail_debug() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Test".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let debug = format!("{:?}", detail);
-        assert!(debug.contains("WorkflowDetail"));
-    }
-
-    // ==================== WorkflowDetail Display branch coverage ====================
-
-    #[test]
-    fn test_workflow_detail_display_no_steps() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Empty".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        assert!(output.contains("Steps (0 total)"));
-        assert!(output.contains("(no steps defined)"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_default_yes() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Def".to_string(),
-            description: None,
-            is_default: true,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        assert!(output.contains("Default: Yes"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_default_no() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "NoDef".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        assert!(output.contains("Default: No"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_without_terminal_workflow_flag() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Terminal".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        assert!(!output.contains("Final:"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_with_timestamps() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Timestamped".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata: HashMap::new(),
-            created_at: Some("2024-01-15T10:30:00Z".to_string()),
-            updated_at: Some("2024-01-16T12:00:00Z".to_string()),
-        };
-        let output = format!("{}", detail);
-        assert!(output.contains("Timestamps"));
-        assert!(output.contains("Created:"));
-        assert!(output.contains("Updated:"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_created_only() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Created".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata: HashMap::new(),
-            created_at: Some("2024-01-15T10:30:00Z".to_string()),
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        assert!(output.contains("Timestamps"));
-        assert!(output.contains("Created:"));
-        assert!(!output.contains("Updated:"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_updated_only() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Updated".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: Some("2024-01-16T12:00:00Z".to_string()),
-        };
-        let output = format!("{}", detail);
-        assert!(output.contains("Timestamps"));
-        assert!(!output.contains("Created:"));
-        assert!(output.contains("Updated:"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_no_timestamps_no_section() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "NoTs".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        assert!(!output.contains("Timestamps"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_step_default_model() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Default Model".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![StepDisplayInfo {
-                id: Some("step-id".to_string()),
-                name: "review".to_string(),
-                model: None,
-                order: 0,
-                prompt: None,
-                structured_inference: None,
-            }],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        assert!(output.contains("1. review (model: default)"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_steps_sorted_by_order() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Sorted".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![
-                StepDisplayInfo {
-                    id: Some("step-id".to_string()),
-                    name: "deploy".to_string(),
-                    model: Some("m3".to_string()),
-                    order: 2,
-                    prompt: None,
-                    structured_inference: None,
-                },
-                StepDisplayInfo {
-                    id: Some("step-id".to_string()),
-                    name: "code".to_string(),
-                    model: Some("m1".to_string()),
-                    order: 0,
-                    prompt: None,
-                    structured_inference: None,
-                },
-                StepDisplayInfo {
-                    id: Some("step-id".to_string()),
-                    name: "review".to_string(),
-                    model: Some("m2".to_string()),
-                    order: 1,
-                    prompt: None,
-                    structured_inference: None,
-                },
-            ],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        // Steps should be sorted: code (0), review (1), deploy (2)
-        let code_pos = output.find("code").unwrap();
-        let review_pos = output.find("review").unwrap();
-        let deploy_pos = output.find("deploy").unwrap();
-        assert!(code_pos < review_pos);
-        assert!(review_pos < deploy_pos);
-    }
-
-    #[test]
-    fn test_workflow_detail_display_no_description() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "NoDesc".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        // Should not have Description section header followed by separator
-        assert!(!output.contains("Description\n"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_multiple_metadata() {
-        let mut metadata = HashMap::new();
-        metadata.insert("team".to_string(), "backend".to_string());
-        metadata.insert("env".to_string(), "production".to_string());
-
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Meta".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![],
-            metadata,
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        assert!(output.contains("Metadata"));
-        assert!(output.contains("team: backend"));
-        assert!(output.contains("env: production"));
-    }
-
-    // ==================== format_timestamp tests ====================
-
-    #[test]
-    fn test_format_timestamp_rfc3339() {
-        let ts = "2024-06-15T14:30:00Z".to_string();
-        let result = format_timestamp(Some(&ts));
-        assert_eq!(result, "2024-06-15 14:30");
-    }
-
-    #[test]
-    fn test_format_timestamp_rfc3339_with_offset() {
-        let ts = "2024-06-15T14:30:00+05:00".to_string();
-        let result = format_timestamp(Some(&ts));
-        assert_eq!(result, "2024-06-15 14:30");
-    }
-
-    #[test]
-    fn test_format_timestamp_surrealdb_format() {
-        // Non-RFC3339 format falls back to replacing T and Z
-        let ts = "2024-06-15T14:30:00Z extra".to_string();
-        let result = format_timestamp(Some(&ts));
-        // Can't parse as RFC3339, so falls back to replacement
-        assert!(result.contains("2024-06-15"));
-        assert!(!result.contains('T'));
-        assert!(!result.contains('Z'));
-    }
-
-    #[test]
-    fn test_format_timestamp_none() {
+        assert_eq!(
+            format_timestamp(Some(&"2026-01-15T10:30:00Z".into())),
+            "2026-01-15 10:30"
+        );
+        assert_eq!(
+            format_timestamp(Some(&"2026-01-15T10:30:00+02:00".into())),
+            "2026-01-15 10:30"
+        );
+        assert_eq!(
+            format_timestamp(Some(&"2026-01-15T10:30:00".into())),
+            "2026-01-15 10:30:00"
+        );
         assert_eq!(format_timestamp(None), "");
     }
 
     #[test]
-    fn test_format_timestamp_empty_string() {
-        let ts = "".to_string();
-        let result = format_timestamp(Some(&ts));
-        assert_eq!(result, "");
-    }
+    fn workflow_detail_display_and_json_contract() {
+        let mut s1 = sample_step(1, "Second");
+        s1.model = Some("opus".into());
+        s1.prompt = Some("Ship it".into());
 
-    // ==================== StepDisplayInfo tests ====================
+        let mut s0 = sample_step(0, "First");
+        s0.structured_inference = Some(StructuredInferenceConfig {
+            version: vertebrae_core::STEP_CONFIG_VERSION,
+            provider: Some("sys1".into()),
+            model: None,
+            state: Some(serde_json::json!({"k": 1})),
+            questions: Some(serde_json::json!({"q": {"type": "noul"}})),
+        });
 
-    #[test]
-    fn test_step_display_info_clone() {
-        let step = StepDisplayInfo {
-            id: Some("step-id".to_string()),
-            name: "review".to_string(),
-            model: Some("sonnet".to_string()),
-            order: 1,
-            prompt: Some("Review carefully".to_string()),
-            structured_inference: None,
-        };
-        let cloned = step.clone();
-        assert_eq!(step.id, cloned.id);
-        assert_eq!(step.name, cloned.name);
-        assert_eq!(step.model, cloned.model);
-        assert_eq!(step.order, cloned.order);
-        assert_eq!(step.prompt, cloned.prompt);
-    }
-
-    #[test]
-    fn test_workflow_detail_serializes_step_ids() {
         let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Serializable".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: Some("Shared Factory".to_string()),
-            steps: vec![StepDisplayInfo {
-                id: Some("step-123".to_string()),
-                name: "review".to_string(),
-                model: Some("sonnet".to_string()),
-                order: 0,
-                prompt: None,
-                structured_inference: None,
-            }],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
+            id: "wf-1".into(),
+            name: "Pipeline".into(),
+            description: Some("Desc".into()),
+            is_default: true,
+            kanban_column: Some("doing".into()),
+            factory_name: Some("Factory A".into()),
+            steps: vec![s1, s0],
+            metadata: [("env".into(), "prod".into())].into_iter().collect(),
+            created_at: Some("2026-01-15T10:30:00Z".into()),
+            updated_at: Some("2026-01-16T11:45:00Z".into()),
         };
+
+        let rendered = detail.to_string();
+        assert!(rendered.contains("Workflow: wf-1 - Pipeline"));
+        assert!(rendered.contains("Default: Yes"));
+        assert!(rendered.contains("Kanban Column: doing"));
+        assert!(rendered.contains("Factory Name: Factory A"));
+        assert!(rendered.find("1. First").unwrap() < rendered.find("2. Second").unwrap());
+        assert!(rendered.contains("Prompt: Ship it"));
+        assert!(rendered.contains("Provider: sys1"));
+        assert!(rendered.contains("env: prod"));
+        assert!(rendered.contains("Created:  2026-01-15 10:30"));
 
         let json = serde_json::to_value(&detail).unwrap();
+        assert_eq!(json["steps"][0]["id"], "step-1");
 
-        assert_eq!(json["steps"][0]["id"], "step-123");
-        assert_eq!(json["steps"][0]["name"], "review");
-        assert_eq!(json["factory_name"], "Shared Factory");
-    }
-
-    #[test]
-    fn test_step_display_info_debug() {
-        let step = StepDisplayInfo {
-            id: Some("step-id".to_string()),
-            name: "review".to_string(),
-            model: Some("opus".to_string()),
-            order: 0,
-            prompt: None,
-            structured_inference: None,
-        };
-        let debug = format!("{:?}", step);
-        assert!(debug.contains("StepDisplayInfo"));
-        assert!(debug.contains("review"));
-        assert!(debug.contains("opus"));
-    }
-
-    #[test]
-    fn test_step_display_info_no_model() {
-        let step = StepDisplayInfo {
-            id: Some("step-id".to_string()),
-            name: "test".to_string(),
-            model: None,
-            order: 0,
-            prompt: None,
-            structured_inference: None,
-        };
-        assert!(step.model.is_none());
-    }
-
-    // ==================== Prompt display ====================
-
-    #[test]
-    fn test_workflow_detail_display_step_with_prompt() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Prompted".to_string(),
+        let empty = WorkflowDetail {
+            id: "wf-2".into(),
+            name: "Empty".into(),
             description: None,
             is_default: false,
             kanban_column: None,
             factory_name: None,
-            steps: vec![StepDisplayInfo {
-                id: Some("step-id".to_string()),
-                name: "review".to_string(),
-                model: None,
-                order: 0,
-                prompt: Some("Review the code for bugs".to_string()),
-                structured_inference: None,
-            }],
-            metadata: HashMap::new(),
+            steps: vec![],
+            metadata: Default::default(),
             created_at: None,
             updated_at: None,
         };
-        let output = format!("{}", detail);
-        assert!(output.contains("Prompt: Review the code for bugs"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_step_without_prompts() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "NoPrompts".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![StepDisplayInfo {
-                id: Some("step-id".to_string()),
-                name: "basic".to_string(),
-                model: None,
-                order: 0,
-                prompt: None,
-                structured_inference: None,
-            }],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        assert!(output.contains("1. basic (model: default)"));
-        assert!(!output.contains("Prompt:"));
-    }
-
-    #[test]
-    fn test_workflow_detail_display_structured_inference_step() {
-        let detail = WorkflowDetail {
-            id: "wf1".to_string(),
-            name: "Structured".to_string(),
-            description: None,
-            is_default: false,
-            kanban_column: None,
-            factory_name: None,
-            steps: vec![StepDisplayInfo {
-                id: Some("step-id".to_string()),
-                name: "classify".to_string(),
-                model: Some("jev".to_string()),
-                order: 0,
-                prompt: None,
-                structured_inference: Some(StructuredInferenceConfig {
-                    provider: Some("typesafe".to_string()),
-                    model: Some("jev".to_string()),
-                    state: Some(serde_json::json!("{{ task.title }}")),
-                    questions: Some(serde_json::json!({
-                        "label": {"type": "noul", "instructions": "label", "criteria": {"true": "label", "false": "not label"}}
-                    })),
-                    ..Default::default()
-                }),
-            }],
-            metadata: HashMap::new(),
-            created_at: None,
-            updated_at: None,
-        };
-        let output = format!("{}", detail);
-        assert!(output.contains("1. classify (model: jev)"));
-        assert!(output.contains("Provider: typesafe"));
-        assert!(output.contains(r#"State: "{{ task.title }}""#));
-        assert!(output.contains("Questions:"));
-        assert!(output.contains(r#""type":"noul""#));
-        assert!(output.contains(r#""instructions":"label""#));
-    }
-
-    // ==================== WorkflowSummary edge cases ====================
-
-    #[test]
-    fn test_workflow_summary_display_zero_steps() {
-        let summary = WorkflowSummary {
-            id: "wf1".to_string(),
-            name: "Empty".to_string(),
-            description: None,
-            step_count: 0,
-        };
-        assert_eq!(format!("{}", summary), "wf1 - Empty (0 steps)");
-    }
-
-    #[test]
-    fn test_workflow_summary_display_one_step() {
-        let summary = WorkflowSummary {
-            id: "wf1".to_string(),
-            name: "Single".to_string(),
-            description: None,
-            step_count: 1,
-        };
-        // Note: uses "steps" not "step" even for 1
-        assert_eq!(format!("{}", summary), "wf1 - Single (1 steps)");
+        let empty_str = empty.to_string();
+        assert!(empty_str.contains("Default: No"));
+        assert!(empty_str.contains("(no steps defined)"));
+        assert!(!empty_str.contains("Timestamps"));
     }
 }

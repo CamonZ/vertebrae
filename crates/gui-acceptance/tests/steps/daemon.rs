@@ -75,11 +75,7 @@ pub async fn open_task_run_in_chat(world: &mut GuiWorld) {
 #[when("I reopen the created task's run in the chat without reloading")]
 pub async fn reopen_task_run_in_chat(world: &mut GuiWorld) {
     {
-        let wd = world
-            .webdriver
-            .as_ref()
-            .expect("WebDriver session not initialized")
-            .clone();
+        let wd = world.wd();
         let client = wd.lock().await;
         // A closing panel keeps its run pane mounted while it animates out.
         gui_acceptance::wait_for_js(
@@ -98,11 +94,7 @@ pub async fn reopen_task_run_in_chat(world: &mut GuiWorld) {
 /// active or newest run in the maximized chat from any page.
 async fn follow_run_chat_link(world: &mut GuiWorld) {
     let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     // The run may not exist yet when the step starts; the app clears the hash
     // after handling it, so re-arm it until a run pane renders.

@@ -138,7 +138,7 @@ async fn press_on_player(client: &fantoccini::Client, keys: &str) {
 
 #[then("the real chat flow player switches between the three options by pointer and key")]
 async fn three_options_switch(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     client.set_window_size(1280, 1024).await.unwrap();

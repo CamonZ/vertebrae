@@ -142,6 +142,12 @@ impl std::fmt::Debug for GuiWorld {
 }
 
 impl GuiWorld {
+    pub fn wd(&self) -> Arc<Mutex<Client>> {
+        self.webdriver
+            .as_ref()
+            .expect("WebDriver session not initialized")
+            .clone()
+    }
     fn new() -> Self {
         Self {
             webdriver: None,
@@ -529,6 +535,21 @@ impl GuiWorld {
     /// Look up a workflow ID by name.
     pub fn workflow_id_by_name(&self, name: &str) -> Option<&String> {
         self.workflow_ids_by_name.get(name)
+    }
+
+    pub fn workflow_id_required(&self, name: &str) -> String {
+        self.workflow_id_by_name(name)
+            .unwrap_or_else(|| panic!("no workflow ID found for '{name}' — create it first"))
+            .clone()
+    }
+
+    pub async fn run_vtb_ok(&mut self, args: &[&str], label: &str) {
+        self.run_vtb(args).await;
+        assert_eq!(
+            self.last_exit_code, 0,
+            "{label} failed:\nstdout: {}\nstderr: {}",
+            self.last_stdout, self.last_stderr
+        );
     }
 
     /// Extract a step ID from vtb step add output ("Created step: <uuid>").

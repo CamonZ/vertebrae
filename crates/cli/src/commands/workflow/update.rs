@@ -5,7 +5,7 @@ use vertebrae_core::{ServiceError, UpdateWorkflowOptions};
 use vertebrae_sacrum_client::GraphqlClient;
 
 /// Update a workflow's properties.
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct WorkflowUpdateCommand {
     /// Workflow ID to update (case-insensitive full UUID or 8-character short ID)
     #[arg(required = true, value_parser = crate::commands::parse_uuid("workflow ID"))]

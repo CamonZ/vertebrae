@@ -14,7 +14,7 @@
 use std::{
     collections::HashSet,
     hash::{DefaultHasher, Hash, Hasher},
-    path::{Component, Path, PathBuf},
+    path::{Path, PathBuf},
     process::Stdio,
     sync::{
         Arc, Mutex,
@@ -23,8 +23,11 @@ use std::{
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use daemon_acceptance::{
+    MockEnvelope as Envelope, capture_invocation as write_capture_invocation, parse_envelope,
+    resolve_fixture, scripted_turn_from_env as scripted,
+};
 use futures::{SinkExt, StreamExt};
-use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -34,16 +37,6 @@ use tokio::{
 use tokio_tungstenite::{WebSocketStream, accept_async, tungstenite::Message};
 
 const IDLE_EXIT: Duration = Duration::from_secs(120);
-
-#[derive(Debug, Clone, Deserialize)]
-struct Envelope {
-    exit_code: i32,
-    delay_ms: u64,
-    stdout_file: Option<String>,
-    stderr_file: Option<String>,
-    #[serde(default)]
-    discard_session: bool,
-}
 
 /// Threads this server has created and not discarded, shared by every
 /// connection like a Codex home's rollouts.
@@ -218,15 +211,9 @@ fn now_secs() -> u64 {
 }
 
 fn capture_invocation(args: &[String]) {
-    let Some(dir) = std::env::var_os("MOCK_CAPTURE_DIR") else {
-        return;
-    };
-    let dir = Path::new(&dir);
-    std::fs::create_dir_all(dir).expect("create MOCK_CAPTURE_DIR");
-    let argv_json = serde_json::to_string(args).expect("argv serialises");
-    std::fs::write(dir.join("argv.json"), argv_json).expect("write argv.json");
-    let cwd = std::env::current_dir().expect("current_dir");
-    std::fs::write(dir.join("cwd.txt"), cwd.to_string_lossy().as_bytes()).expect("write cwd.txt");
+    if let Some(dir) = std::env::var_os("MOCK_CAPTURE_DIR") {
+        write_capture_invocation(Path::new(&dir), args, false);
+    }
 }
 
 async fn serve_websocket<S>(stream: S, threads: &Threads) -> Result<(), String>
@@ -363,20 +350,6 @@ async fn send_error<S: AsyncRead + AsyncWrite + Unpin>(
         .map_err(|error| format!("WebSocket error response failed: {error}"))
 }
 
-/// The envelope this run of the step plays.
-fn scripted(raw: &str) -> String {
-    match std::env::var_os("MOCK_OUTPUT_DIR") {
-        Some(output_dir) => daemon_acceptance::scripted_turn(
-            raw,
-            Path::new(&output_dir),
-            std::env::var_os("MOCK_CAPTURE_DIR")
-                .map(PathBuf::from)
-                .as_deref(),
-        ),
-        None => raw.to_string(),
-    }
-}
-
 async fn emit_script<S: AsyncRead + AsyncWrite + Unpin>(
     socket: &mut WebSocketStream<S>,
     envelope: &Envelope,
@@ -467,29 +440,4 @@ fn capture_request(request: &Value) {
         .open(&path)
         .unwrap_or_else(|error| panic!("open {}: {error}", path.display()));
     writeln!(file, "{request}").expect("write Codex request capture");
-}
-
-fn parse_envelope(raw: &str) -> Option<Envelope> {
-    let value: Value = serde_json::from_str(raw).ok()?;
-    value.as_object()?;
-    Some(serde_json::from_value(value).expect("Codex fixture envelope has valid fields"))
-}
-
-fn resolve_fixture(base: &Path, relative: &str) -> PathBuf {
-    assert!(!relative.is_empty(), "Codex fixture path is empty");
-    let candidate = Path::new(relative);
-    assert!(
-        !candidate.is_absolute(),
-        "Codex fixture path must be relative"
-    );
-    for component in candidate.components() {
-        match component {
-            Component::ParentDir => panic!("Codex fixture path must not contain '..'"),
-            Component::Prefix(_) | Component::RootDir => {
-                panic!("Codex fixture path must be relative")
-            }
-            Component::CurDir | Component::Normal(_) => {}
-        }
-    }
-    base.join(candidate)
 }

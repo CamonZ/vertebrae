@@ -62,17 +62,7 @@ pub(crate) async fn add_step_to(
     name: &str,
     extra: &[&str],
 ) -> String {
-    let mut args = vec!["step", "add", name, "--workflow", workflow_id];
-    args.extend_from_slice(extra);
-    world.run_vtb(&args).await;
-    world.assert_vtb_ok(&format!("step add {name}"));
-    world
-        .last_stdout
-        .trim()
-        .strip_prefix("Created step: ")
-        .unwrap_or_else(|| panic!("unexpected step add output: {}", world.last_stdout))
-        .trim()
-        .to_string()
+    world.add_step_ok(workflow_id, name, extra).await
 }
 
 pub(crate) async fn llm_step(
@@ -156,12 +146,11 @@ pub async fn given_session_workflow(world: &mut DaemonWorld, harness: String) {
         (&route, vec![&work, &review, &finish]),
         (&review, vec![&finish]),
     ] {
-        let mut args = vec!["step", "update", from.as_str()];
-        for target in to {
-            args.extend(["--transition-to", target.as_str()]);
-        }
-        world.run_vtb(&args).await;
-        world.assert_vtb_ok("step update --transition-to");
+        let args: Vec<&str> = to
+            .into_iter()
+            .flat_map(|target| ["--transition-to", target.as_str()])
+            .collect();
+        world.update_step_ok(from, &args).await;
     }
 
     world.step_id = Some(work.clone());
@@ -207,30 +196,13 @@ pub async fn given_route_session(
     });
     let route = fixture(world, "route");
     world
-        .run_vtb(&[
-            "step",
-            "update",
-            &route,
-            "--route-config",
-            &route_config.to_string(),
-        ])
+        .update_step_ok(&route, &["--route-config", &route_config.to_string()])
         .await;
-    world.assert_vtb_ok("step update --route-config");
 }
 
 pub(crate) async fn create_session_workflow(world: &mut DaemonWorld) {
-    let name = format!("daemon-acc-session-{}", uuid::Uuid::new_v4().simple());
-    world.run_vtb(&["workflow", "add", &name]).await;
-    world.assert_vtb_ok("workflow add");
-    let workflow_id = world
-        .last_stdout
-        .trim()
-        .strip_prefix("Created workflow: ")
-        .unwrap_or_else(|| panic!("unexpected workflow output: {}", world.last_stdout))
-        .trim()
-        .to_string();
-    world.workflow_id = Some(workflow_id.clone());
-    world.created_workflow_ids.push(workflow_id);
+    let workflow_id = world.create_workflow("session", &[]).await;
+    world.workflow_id = Some(workflow_id);
 }
 
 /// draft -> revise -> finish. `directive` is the draft -> revise
@@ -263,21 +235,14 @@ pub async fn given_linear_session_workflow(
 
     let session = format!("{revise}={}", directive.replace("draft", &draft));
     world
-        .run_vtb(&[
-            "step",
-            "update",
+        .update_step_ok(
             &draft,
-            "--transition-to",
-            &revise,
-            "--transition-session",
-            &session,
-        ])
+            &["--transition-to", &revise, "--transition-session", &session],
+        )
         .await;
-    world.assert_vtb_ok("step update --transition-session");
     world
-        .run_vtb(&["step", "update", &revise, "--transition-to", &finish])
+        .update_step_ok(&revise, &["--transition-to", &finish])
         .await;
-    world.assert_vtb_ok("step update --transition-to");
 
     world.step_id = Some(draft.clone());
     for (role, id) in [
@@ -319,10 +284,7 @@ pub(crate) async fn set_prompt(
 ) {
     let envelope = response.build().expect("MockResponse envelope builds");
     let step = fixture(world, role);
-    world
-        .run_vtb(&["step", "update", &step, "--prompt", &envelope])
-        .await;
-    world.assert_vtb_ok("step update --prompt");
+    world.update_step_ok(&step, &["--prompt", &envelope]).await;
 }
 
 async fn set_work_prompt(world: &mut DaemonWorld, response: daemon_acceptance::MockResponse) {
@@ -564,27 +526,17 @@ pub async fn resumed_work_failed(world: &mut DaemonWorld, reason: String) {
 #[then("the TaskRun failure names the review step")]
 pub async fn task_run_failure_names_review(world: &mut DaemonWorld) {
     let task_id = world.task_id.as_ref().expect("task not created");
-    let query = vertebrae_sacrum_client::client::with_fragments(
-        vertebrae_sacrum_client::queries::executions::TASK_RUNS,
-        &[vertebrae_sacrum_client::queries::executions::TASK_RUN_FIELDS],
-    );
-    let runs: Value = world
-        .graphql_client
-        .as_ref()
-        .expect("graphql client")
-        .execute(&query, json!({"task_id": task_id}), "task_runs")
-        .await
-        .expect("task_runs query failed");
+    let runs = crate::steps::stop::list_task_runs(world, task_id).await;
     let review = fixture(world, "review");
     assert!(
-        runs.as_array()
-            .expect("task_runs is an array")
-            .iter()
-            .any(|run| {
-                run["outcome_kind"] == "dispatch_failed"
-                    && run["outcome_context"]["reason"] == json!(review)
-            }),
-        "expected a dispatch_failed TaskRun naming review step {review}: {runs}"
+        runs.iter().any(|run| {
+            run.outcome_kind.as_deref() == Some("dispatch_failed")
+                && run
+                    .outcome_context
+                    .as_ref()
+                    .is_some_and(|ctx| ctx["reason"] == json!(review))
+        }),
+        "expected a dispatch_failed TaskRun naming review step {review}: {runs:?}"
     );
 }
 

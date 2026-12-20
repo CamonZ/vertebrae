@@ -18,9 +18,7 @@ fn transform_schema() -> Value {
 
 pub(crate) async fn create_workflow(world: &mut DaemonWorld) -> String {
     let response: Value = world
-        .graphql_client
-        .as_ref()
-        .unwrap()
+        .graphql()
         .execute(
             vertebrae_sacrum_client::queries::workflows::CREATE_WORKFLOW,
             json!({
@@ -274,6 +272,21 @@ async fn wait_for_consumer(world: &mut DaemonWorld) {
     }
 }
 
+fn assert_no_inference_metadata(row: &Value) {
+    for field in [
+        "model",
+        "model_provider",
+        "input_tokens",
+        "output_tokens",
+        "cost",
+    ] {
+        assert!(
+            row[field].is_null(),
+            "execute has inference metadata {field}: {row}"
+        );
+    }
+}
+
 #[then(expr = "the Rhai workflow persists total {int} and resolved snapshots in one TaskRun")]
 async fn assert_transform(world: &mut DaemonWorld, total: i64) {
     let rows = executions(world).await;
@@ -350,18 +363,7 @@ async fn assert_transform(world: &mut DaemonWorld, total: i64) {
     assert!(context["execution"]["history"].is_array());
     assert!(context["artifacts"]["step_execution"]["history"].is_array());
     for row in [transform, consumer] {
-        for field in [
-            "model",
-            "model_provider",
-            "input_tokens",
-            "output_tokens",
-            "cost",
-        ] {
-            assert!(
-                row[field].is_null(),
-                "execute has inference metadata {field}: {row}"
-            );
-        }
+        assert_no_inference_metadata(row);
     }
 }
 
@@ -369,8 +371,6 @@ async fn assert_transform(world: &mut DaemonWorld, total: i64) {
 async fn assert_failure(world: &mut DaemonWorld) {
     let rows = executions(world).await;
     assert!(!rows.is_empty(), "no failed attempts persisted");
-    // Sacrum owns retry policy. A new execution row is a distinct attempt,
-    // rather than evidence of a duplicate daemon terminal report.
     for row in &rows {
         assert_eq!(row["step_type"], "execute");
         assert_eq!(row["status"], "failed");
@@ -379,18 +379,7 @@ async fn assert_failure(world: &mut DaemonWorld) {
             !row["output"].as_str().unwrap_or_default().is_empty(),
             "missing diagnostic"
         );
-        for field in [
-            "model",
-            "model_provider",
-            "input_tokens",
-            "output_tokens",
-            "cost",
-        ] {
-            assert!(
-                row[field].is_null(),
-                "execute has inference metadata {field}: {row}"
-            );
-        }
+        assert_no_inference_metadata(row);
     }
     assert!(
         !world.capture_dir.join("argv.json").exists(),

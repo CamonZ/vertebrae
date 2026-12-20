@@ -1,18 +1,21 @@
 use cucumber::{given, then, when};
+use serde_json::Value;
 use tokio::time::{Duration, Instant, sleep};
 use tokio_postgres::NoTls;
 use uuid::Uuid;
 
 use crate::SmokeWorld;
 
+const DEFAULT_LINK_METADATA: &str = r#"{"version":1,"content_kind":"result","format":"markdown","origin":"acceptance","presentation":"rendered","extensions":{"suite":"artifact-links"}}"#;
+const ARTIFACT_SKILL: &str = include_str!("../../../../skills/artifact/SKILL.md");
+
 fn remember_created_artifact(world: &mut SmokeWorld, alias: Option<&str>) {
     if world.last_exit_code != 0 {
         return;
     }
-
     let artifact_id = world.extract_artifact_id_from_output().unwrap_or_else(|| {
         panic!(
-            "artifact creation succeeded but returned no artifact ID.\nstdout: '{}'\nstderr: '{}'",
+            "artifact creation returned no ID.\nstdout: '{}'\nstderr: '{}'",
             world.last_stdout, world.last_stderr
         )
     });
@@ -25,11 +28,15 @@ fn remember_created_artifact(world: &mut SmokeWorld, alias: Option<&str>) {
     }
 }
 
-fn resolve_artifact_ref(world: &SmokeWorld, artifact_ref: &str) -> String {
-    world.resolve_vars(artifact_ref)
+fn assert_ok(world: &SmokeWorld, context: &str) {
+    assert_eq!(
+        world.last_exit_code, 0,
+        "{context} failed: {}{}",
+        world.last_stdout, world.last_stderr
+    );
 }
 
-fn last_json(world: &SmokeWorld, context: &str) -> serde_json::Value {
+fn last_json(world: &SmokeWorld, context: &str) -> Value {
     serde_json::from_str(&world.last_stdout).unwrap_or_else(|error| {
         panic!(
             "failed to parse {context} JSON: {error}\nstdout: '{}'\nstderr: '{}'",
@@ -38,59 +45,48 @@ fn last_json(world: &SmokeWorld, context: &str) -> serde_json::Value {
     })
 }
 
-fn artifact_ids(value: &serde_json::Value) -> Vec<&str> {
+fn last_ok_json(world: &SmokeWorld, context: &str) -> Value {
+    assert_ok(world, context);
+    last_json(world, context)
+}
+
+fn artifact_ids(value: &Value) -> Vec<&str> {
     value
         .as_array()
         .unwrap_or_else(|| panic!("expected an artifact array, got {value}"))
         .iter()
-        .filter_map(|artifact| artifact.get("id").and_then(serde_json::Value::as_str))
+        .filter_map(|a| a.get("id").and_then(Value::as_str))
         .collect()
 }
 
-const DEFAULT_LINK_METADATA: &str = r#"{
-    "version": 1,
-    "content_kind": "result",
-    "format": "markdown",
-    "origin": "acceptance",
-    "presentation": "rendered",
-    "extensions": {"suite": "artifact-links"}
-}"#;
-
-const ARTIFACT_SKILL: &str = include_str!("../../../../skills/artifact/SKILL.md");
-
-/// Extract a shell command from the embedded artifact skill, preserving the
-/// documented order of arguments while joining line continuations. The
-/// acceptance scenarios materialize its UUID/path placeholders with fixture
-/// values before invoking the CLI directly.
 fn documented_artifact_command(prefix: &str) -> String {
     let mut lines = ARTIFACT_SKILL
         .lines()
         .skip_while(|line| !line.trim_start().starts_with(prefix));
-    let first = lines.next().unwrap_or_else(|| {
-        panic!("artifact skill no longer documents command starting with: {prefix}")
-    });
-
-    let mut command_parts = Vec::new();
+    let first = lines
+        .next()
+        .unwrap_or_else(|| panic!("artifact skill missing command: {prefix}"));
+    let mut parts = Vec::new();
     let mut current = first.trim();
     loop {
         let continued = current.ends_with('\\');
-        command_parts.push(current.trim_end_matches('\\').trim_end());
+        parts.push(current.trim_end_matches('\\').trim_end());
         if !continued {
             break;
         }
         current = lines
             .next()
-            .unwrap_or_else(|| panic!("unterminated documented artifact command: {first}"))
+            .unwrap_or_else(|| panic!("unterminated command: {first}"))
             .trim();
     }
-    command_parts.join(" ")
+    parts.join(" ")
 }
 
 fn assert_documented_artifact_command(prefix: &str, expected: &str) {
     assert_eq!(
         documented_artifact_command(prefix),
         expected,
-        "representative artifact skill invocation drifted; update the command and its real-Sacrum acceptance coverage together"
+        "artifact skill command drifted"
     );
 }
 
@@ -100,36 +96,36 @@ async fn assert_subject_has_artifact(
     subject_id: &str,
     artifact_id: &str,
 ) {
-    let project_id = world
-        .stored_ids
-        .get("project_id")
-        .expect("configured project ID is required");
-    let database_url = std::env::var("SACRUM_DATABASE_URL")
-        .expect("SACRUM_DATABASE_URL must be set for destination-link assertions");
-    let project_id = Uuid::parse_str(project_id).expect("project ID should be a UUID");
-    let artifact_id = Uuid::parse_str(artifact_id).expect("artifact ID should be a UUID");
-    let subject_id = Uuid::parse_str(subject_id).expect("subject ID should be a UUID");
-    let subject_type = subject_type.to_string();
+    let project_id = Uuid::parse_str(
+        world
+            .stored_ids
+            .get("project_id")
+            .expect("project ID required"),
+    )
+    .unwrap();
+    let artifact_id = Uuid::parse_str(artifact_id).unwrap();
+    let subject_id = Uuid::parse_str(subject_id).unwrap();
+    let database_url = std::env::var("SACRUM_DATABASE_URL").expect("SACRUM_DATABASE_URL required");
+
     let (client, connection) = tokio_postgres::connect(&database_url, NoTls)
         .await
-        .expect("failed to connect to the Sacrum acceptance database");
+        .expect("connect Sacrum DB");
     tokio::spawn(async move {
         if let Err(error) = connection.await {
             eprintln!("Sacrum acceptance database connection failed: {error}");
         }
     });
+
     let link = client
         .query_opt(
-            "SELECT 1 FROM artifact_links \
-             WHERE project_id = $1 AND artifact_id = $2 \
-             AND subject_type = $3 AND subject_id = $4",
+            "SELECT 1 FROM artifact_links WHERE project_id = $1 AND artifact_id = $2 AND subject_type = $3 AND subject_id = $4",
             &[&project_id, &artifact_id, &subject_type, &subject_id],
         )
         .await
-        .unwrap_or_else(|error| panic!("failed to query {subject_type} artifact link: {error}"));
+        .unwrap_or_else(|e| panic!("failed to query {subject_type} artifact link: {e}"));
     assert!(
         link.is_some(),
-        "artifact {artifact_id} was not attached to {subject_type} {subject_id}"
+        "artifact {artifact_id} not attached to {subject_type} {subject_id}"
     );
 }
 
@@ -151,8 +147,7 @@ async fn add_artifact_as(world: &mut SmokeWorld, filename: String, body: String,
 
 #[when(expr = "I add artifact {string} from a body file containing {string}")]
 async fn add_artifact_from_file(world: &mut SmokeWorld, filename: String, body: String) {
-    let path = world.write_temp_file(&body);
-    let path = path.to_string_lossy().into_owned();
+    let path = world.write_temp_file(&body).to_string_lossy().into_owned();
     world
         .run_vtb(&["artifact", "add", &filename, "--body-file", &path])
         .await;
@@ -183,7 +178,7 @@ async fn add_artifact_attached_to(
     subject_type: String,
     subject_ref: String,
 ) {
-    let subject_id = resolve_artifact_ref(world, &subject_ref);
+    let subject_id = world.resolve_vars(&subject_ref);
     world
         .run_vtb(&[
             "artifact",
@@ -212,7 +207,7 @@ async fn add_artifact_with_inline_metadata(
     subject_ref: String,
     alias: String,
 ) {
-    let subject_id = resolve_artifact_ref(world, &subject_ref);
+    let subject_id = world.resolve_vars(&subject_ref);
     world
         .run_vtb(&[
             "--json",
@@ -246,9 +241,11 @@ async fn add_artifact_with_metadata_file(
     subject_ref: String,
     alias: String,
 ) {
-    let subject_id = resolve_artifact_ref(world, &subject_ref);
-    let metadata_path = world.write_temp_file(DEFAULT_LINK_METADATA);
-    let metadata_path = metadata_path.to_string_lossy().into_owned();
+    let subject_id = world.resolve_vars(&subject_ref);
+    let metadata_path = world
+        .write_temp_file(DEFAULT_LINK_METADATA)
+        .to_string_lossy()
+        .into_owned();
     world
         .run_vtb(&[
             "artifact",
@@ -306,11 +303,7 @@ async fn create_numbered_project_artifacts(world: &mut SmokeWorld, count: usize)
                 &logical_name,
             ])
             .await;
-        assert_eq!(
-            world.last_exit_code, 0,
-            "failed to create {filename}: {}",
-            world.last_stderr
-        );
+        assert_ok(world, &format!("create {filename}"));
         remember_created_artifact(world, Some(&format!("numbered_artifact_{index}")));
     }
 }
@@ -323,11 +316,7 @@ async fn json_listing_contains_numbered_artifacts(world: &mut SmokeWorld, count:
     for index in 0..count {
         let id = &world.stored_ids[&format!("numbered_artifact_{index}")];
         let matching: Vec<_> = rows.iter().filter(|row| row["id"] == *id).collect();
-        assert_eq!(
-            matching.len(),
-            1,
-            "artifact {index} must appear exactly once"
-        );
+        assert_eq!(matching.len(), 1);
         assert_eq!(matching[0]["filename"], format!("numbered-{index:03}.md"));
         assert_eq!(matching[0]["body"], format!("numbered body {index}"));
         assert_eq!(matching[0]["logical_name"], format!("numbered/{index:03}"));
@@ -341,11 +330,7 @@ async fn human_listing_contains_numbered_artifacts(world: &mut SmokeWorld, count
     for index in 0..count {
         let id = &world.stored_ids[&format!("numbered_artifact_{index}")];
         let expected = format!("{id}  numbered-{index:03}.md  (numbered/{index:03})");
-        assert_eq!(
-            rows.iter().filter(|row| **row == expected).count(),
-            1,
-            "artifact {index} must appear exactly once in human output"
-        );
+        assert_eq!(rows.iter().filter(|row| **row == expected).count(), 1);
     }
 }
 
@@ -372,16 +357,14 @@ async fn list_artifacts_as_json(world: &mut SmokeWorld) {
 
 #[when(expr = "I show artifact {string} as JSON")]
 async fn show_artifact_as_json(world: &mut SmokeWorld, artifact_ref: String) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
-    world
-        .run_vtb(&["--json", "artifact", "show", &artifact_id])
-        .await;
+    let id = world.resolve_vars(&artifact_ref);
+    world.run_vtb(&["--json", "artifact", "show", &id]).await;
 }
 
 #[when(expr = "I show artifact {string} for humans")]
 async fn show_artifact_for_humans(world: &mut SmokeWorld, artifact_ref: String) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
-    world.run_vtb(&["artifact", "show", &artifact_id]).await;
+    let id = world.resolve_vars(&artifact_ref);
+    world.run_vtb(&["artifact", "show", &id]).await;
 }
 
 #[when(expr = "I look up artifact logical name {string} on {string} {string} as JSON")]
@@ -391,7 +374,7 @@ async fn lookup_artifact_as_json(
     subject_type: String,
     subject_ref: String,
 ) {
-    let subject_id = resolve_artifact_ref(world, &subject_ref);
+    let subject_id = world.resolve_vars(&subject_ref);
     world
         .run_vtb(&[
             "--json",
@@ -413,7 +396,7 @@ async fn lookup_artifact_for_humans(
     subject_type: String,
     subject_ref: String,
 ) {
-    let subject_id = resolve_artifact_ref(world, &subject_ref);
+    let subject_id = world.resolve_vars(&subject_ref);
     world
         .run_vtb(&[
             "artifact",
@@ -434,12 +417,12 @@ async fn update_artifact(
     filename: String,
     body: String,
 ) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
+    let id = world.resolve_vars(&artifact_ref);
     world
         .run_vtb(&[
             "artifact",
             "update",
-            &artifact_id,
+            &id,
             "--filename",
             &filename,
             "--body",
@@ -450,11 +433,10 @@ async fn update_artifact(
 
 #[when(expr = "I update artifact {string} with body file containing {string}")]
 async fn update_artifact_from_file(world: &mut SmokeWorld, artifact_ref: String, body: String) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
-    let path = world.write_temp_file(&body);
-    let path = path.to_string_lossy().into_owned();
+    let id = world.resolve_vars(&artifact_ref);
+    let path = world.write_temp_file(&body).to_string_lossy().into_owned();
     world
-        .run_vtb(&["artifact", "update", &artifact_id, "--body-file", &path])
+        .run_vtb(&["artifact", "update", &id, "--body-file", &path])
         .await;
 }
 
@@ -467,14 +449,13 @@ async fn update_artifact_from_file_with_filename(
     filename: String,
     body: String,
 ) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
-    let path = world.write_temp_file(&body);
-    let path = path.to_string_lossy().into_owned();
+    let id = world.resolve_vars(&artifact_ref);
+    let path = world.write_temp_file(&body).to_string_lossy().into_owned();
     world
         .run_vtb(&[
             "artifact",
             "update",
-            &artifact_id,
+            &id,
             "--filename",
             &filename,
             "--body-file",
@@ -485,16 +466,9 @@ async fn update_artifact_from_file_with_filename(
 
 #[when(expr = "I update artifact {string} with body {string} as JSON")]
 async fn update_artifact_as_json(world: &mut SmokeWorld, artifact_ref: String, body: String) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
+    let id = world.resolve_vars(&artifact_ref);
     world
-        .run_vtb(&[
-            "--json",
-            "artifact",
-            "update",
-            &artifact_id,
-            "--body",
-            &body,
-        ])
+        .run_vtb(&["--json", "artifact", "update", &id, "--body", &body])
         .await;
 }
 
@@ -505,13 +479,13 @@ async fn update_artifact_with_filename_as_json(
     filename: String,
     body: String,
 ) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
+    let id = world.resolve_vars(&artifact_ref);
     world
         .run_vtb(&[
             "--json",
             "artifact",
             "update",
-            &artifact_id,
+            &id,
             "--filename",
             &filename,
             "--body",
@@ -522,8 +496,8 @@ async fn update_artifact_with_filename_as_json(
 
 #[when(expr = "I update artifact {string} without changes")]
 async fn update_artifact_without_changes(world: &mut SmokeWorld, artifact_ref: String) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
-    world.run_vtb(&["artifact", "update", &artifact_id]).await;
+    let id = world.resolve_vars(&artifact_ref);
+    world.run_vtb(&["artifact", "update", &id]).await;
 }
 
 #[when(
@@ -536,14 +510,14 @@ async fn reattach_artifact_without_changing_body(
     subject_ref: String,
     logical_name: String,
 ) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
-    let subject_id = resolve_artifact_ref(world, &subject_ref);
+    let id = world.resolve_vars(&artifact_ref);
+    let subject_id = world.resolve_vars(&subject_ref);
     world
         .run_vtb(&[
             "--json",
             "artifact",
             "update",
-            &artifact_id,
+            &id,
             "--subject-type",
             &subject_type,
             "--subject-id",
@@ -560,11 +534,7 @@ async fn execute_documented_artifact_attachment_example(world: &mut SmokeWorld, 
         "vtb artifact add task-output.md",
         "vtb artifact add task-output.md --body \"Result\" --subject-type task --subject-id <task-uuid> --logical-name result",
     );
-    let task_id = world
-        .task_id
-        .as_ref()
-        .expect("artifact skill fixture task is required")
-        .clone();
+    let task_id = world.task_id.as_ref().expect("task required").clone();
     world
         .run_vtb(&[
             "--json",
@@ -590,11 +560,7 @@ async fn execute_documented_artifact_lookup_example(world: &mut SmokeWorld) {
         "vtb artifact lookup result",
         "vtb artifact lookup result --subject-type task --subject-id <task-uuid>",
     );
-    let task_id = world
-        .task_id
-        .as_ref()
-        .expect("artifact skill fixture task is required")
-        .clone();
+    let task_id = world.task_id.as_ref().expect("task required").clone();
     world
         .run_vtb(&[
             "--json",
@@ -616,13 +582,11 @@ async fn execute_documented_metadata_artifact_example(world: &mut SmokeWorld, al
         "vtb artifact add conversation.jsonl",
         "vtb artifact add conversation.jsonl --body-file ./conversation.jsonl --subject-type task --subject-id <task-uuid> --logical-name conversation --metadata '{\"version\":1,\"content_kind\":\"conversation\",\"format\":\"jsonl\",\"origin\":\"codex\",\"presentation\":\"raw\",\"extensions\":{\"provider\":\"openai\"}}'",
     );
-    let task_id = world
-        .task_id
-        .as_ref()
-        .expect("artifact skill fixture task is required")
-        .clone();
-    let body_path = world.write_temp_file("documented conversation payload\n");
-    let body_path = body_path.to_string_lossy().into_owned();
+    let task_id = world.task_id.as_ref().expect("task required").clone();
+    let body_path = world
+        .write_temp_file("documented conversation payload\n")
+        .to_string_lossy()
+        .into_owned();
     world
         .run_vtb(&[
             "--json",
@@ -650,13 +614,13 @@ async fn execute_documented_artifact_update_example(world: &mut SmokeWorld, arti
         r"vtb artifact update <artifact-uuid> \",
         "vtb artifact update <artifact-uuid> --filename revised.md --body \"Revised content\"",
     );
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
+    let id = world.resolve_vars(&artifact_ref);
     world
         .run_vtb(&[
             "--json",
             "artifact",
             "update",
-            &artifact_id,
+            &id,
             "--filename",
             "revised.md",
             "--body",
@@ -667,17 +631,15 @@ async fn execute_documented_artifact_update_example(world: &mut SmokeWorld, arti
 
 #[when(expr = "I delete artifact {string} with --force")]
 async fn delete_artifact(world: &mut SmokeWorld, artifact_ref: String) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
-    world
-        .run_vtb(&["artifact", "delete", &artifact_id, "--force"])
-        .await;
+    let id = world.resolve_vars(&artifact_ref);
+    world.run_vtb(&["artifact", "delete", &id, "--force"]).await;
 }
 
 #[when(expr = "I delete artifact {string} with --force as JSON")]
 async fn delete_artifact_as_json(world: &mut SmokeWorld, artifact_ref: String) {
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
+    let id = world.resolve_vars(&artifact_ref);
     world
-        .run_vtb(&["--json", "artifact", "delete", &artifact_id, "--force"])
+        .run_vtb(&["--json", "artifact", "delete", &id, "--force"])
         .await;
 }
 
@@ -699,16 +661,10 @@ async fn create_artifact_task_section_fixture(world: &mut SmokeWorld) {
     let client = world
         .graphql_client
         .as_ref()
-        .expect("configured Sacrum client is required");
-    let section: serde_json::Value = client
+        .expect("Sacrum client required");
+    let section: Value = client
         .execute(
-            r#"mutation ArtifactFixtureSection($task_id: Uuid4!) {
-                createSection(
-                    taskId: $task_id,
-                    sectionType: "testing_criterion",
-                    content: "Artifact attachment section"
-                ) { id }
-            }"#,
+            r#"mutation ArtifactFixtureSection($task_id: Uuid4!) { createSection(taskId: $task_id, sectionType: "testing_criterion", content: "Artifact attachment section") { id } }"#,
             serde_json::json!({"task_id": task_id}),
             "createSection",
         )
@@ -716,8 +672,8 @@ async fn create_artifact_task_section_fixture(world: &mut SmokeWorld) {
         .expect("failed to create task section fixture");
     let section_id = section
         .get("id")
-        .and_then(serde_json::Value::as_str)
-        .expect("createSection did not return a section ID");
+        .and_then(Value::as_str)
+        .expect("section ID");
     world
         .stored_ids
         .insert("section_id".to_string(), section_id.to_string());
@@ -733,28 +689,23 @@ async fn store_latest_task_run_step_execution_id(world: &mut SmokeWorld) {
     let client = world
         .graphql_client
         .as_ref()
-        .expect("configured Sacrum client is required");
+        .expect("Sacrum client required");
     let deadline = Instant::now() + Duration::from_secs(30);
     let execution_id = loop {
-        let run: serde_json::Value = client
+        let run: Value = client
             .execute(
-                r#"query ArtifactFixtureTaskRun($id: Uuid4!) {
-                    taskRun(id: $id) { latestStepExecutionId }
-                }"#,
+                r#"query ArtifactFixtureTaskRun($id: Uuid4!) { taskRun(id: $id) { latestStepExecutionId } }"#,
                 serde_json::json!({"id": &task_run_id}),
                 "taskRun",
             )
             .await
             .expect("failed to read TaskRun fixture");
-        if let Some(execution_id) = run
-            .get("latestStepExecutionId")
-            .and_then(serde_json::Value::as_str)
-        {
+        if let Some(execution_id) = run.get("latestStepExecutionId").and_then(Value::as_str) {
             break execution_id.to_string();
         }
         assert!(
             Instant::now() < deadline,
-            "TaskRun {task_run_id} did not create a step execution within 30 seconds"
+            "TaskRun {task_run_id} did not create a step execution within 30s"
         );
         sleep(Duration::from_millis(100)).await;
     };
@@ -770,33 +721,14 @@ async fn artifact_list_should_include(
     expected_filename: String,
     expected_body: String,
 ) {
-    assert_eq!(
-        world.last_exit_code, 0,
-        "artifact list failed: {}{}",
-        world.last_stdout, world.last_stderr
-    );
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
-    let artifacts = last_json(world, "artifact list");
+    let artifacts = last_ok_json(world, "artifact list");
+    let artifact_id = world.resolve_vars(&artifact_ref);
     let artifact = artifacts
         .as_array()
         .and_then(|items| items.iter().find(|item| item["id"] == artifact_id))
-        .unwrap_or_else(|| {
-            panic!(
-                "artifact '{}' was not present in the list.\nJSON: {}",
-                artifact_id, artifacts
-            )
-        });
-
-    assert_eq!(
-        artifact["filename"], expected_filename,
-        "listed artifact filename mismatch: {}",
-        artifact
-    );
-    assert_eq!(
-        artifact["body"], expected_body,
-        "listed artifact body mismatch: {}",
-        artifact
-    );
+        .unwrap_or_else(|| panic!("artifact '{artifact_id}' not in list: {artifacts}"));
+    assert_eq!(artifact["filename"], expected_filename);
+    assert_eq!(artifact["body"], expected_body);
 }
 
 #[then("every listed artifact should belong to the active project")]
@@ -804,23 +736,14 @@ async fn every_listed_artifact_belongs_to_active_project(world: &mut SmokeWorld)
     let project_id = world
         .env
         .get("VTB_PROJECT_ID")
-        .expect("configured client did not set VTB_PROJECT_ID");
+        .expect("VTB_PROJECT_ID required");
     let artifacts = last_json(world, "artifact list");
     let artifacts = artifacts
         .as_array()
-        .expect("artifact list JSON should be an array");
-
-    assert!(
-        !artifacts.is_empty(),
-        "artifact list should contain the artifact created for this project"
-    );
+        .expect("artifact list should be an array");
+    assert!(!artifacts.is_empty());
     for artifact in artifacts {
-        assert_eq!(
-            artifact["project_id"].as_str(),
-            Some(project_id.as_str()),
-            "artifact was returned outside the active project: {}",
-            artifact
-        );
+        assert_eq!(artifact["project_id"].as_str(), Some(project_id.as_str()));
     }
 }
 
@@ -830,22 +753,9 @@ async fn artifact_json_should_have_content(
     expected_filename: String,
     expected_body: String,
 ) {
-    assert_eq!(
-        world.last_exit_code, 0,
-        "artifact show failed: {}{}",
-        world.last_stdout, world.last_stderr
-    );
-    let artifact = last_json(world, "artifact show");
-    assert_eq!(
-        artifact["filename"], expected_filename,
-        "artifact filename mismatch: {}",
-        artifact
-    );
-    assert_eq!(
-        artifact["body"], expected_body,
-        "artifact body mismatch: {}",
-        artifact
-    );
+    let artifact = last_ok_json(world, "artifact show");
+    assert_eq!(artifact["filename"], expected_filename);
+    assert_eq!(artifact["body"], expected_body);
 }
 
 #[then(
@@ -856,26 +766,12 @@ async fn artifact_json_should_have_link_context(
     expected_logical_name: String,
     expected_content_kind: String,
 ) {
-    assert_eq!(
-        world.last_exit_code, 0,
-        "artifact lookup failed: {}{}",
-        world.last_stdout, world.last_stderr
-    );
-    let artifact = last_json(world, "artifact lookup");
-    assert_eq!(
-        artifact["logical_name"], expected_logical_name,
-        "artifact logical name mismatch: {artifact}"
-    );
+    let artifact = last_ok_json(world, "artifact lookup");
+    assert_eq!(artifact["logical_name"], expected_logical_name);
     if expected_content_kind.is_empty() {
-        assert!(
-            artifact["metadata"].is_null(),
-            "artifact unexpectedly has link metadata: {artifact}"
-        );
+        assert!(artifact["metadata"].is_null());
     } else {
-        assert_eq!(
-            artifact["metadata"]["content_kind"], expected_content_kind,
-            "artifact metadata mismatch: {artifact}"
-        );
+        assert_eq!(artifact["metadata"]["content_kind"], expected_content_kind);
     }
 }
 
@@ -888,27 +784,11 @@ async fn artifact_json_operation_should_include_link_context(
     expected_logical_name: String,
     expected_content_kind: String,
 ) {
-    assert_eq!(
-        world.last_exit_code, 0,
-        "artifact JSON operation failed: {}{}",
-        world.last_stdout, world.last_stderr
-    );
-    let operation = last_json(world, "artifact operation");
-    assert_eq!(
-        operation["status"], expected_status,
-        "operation: {operation}"
-    );
-    let artifact = operation
-        .get("artifact")
-        .unwrap_or_else(|| panic!("artifact operation omitted nested artifact: {operation}"));
-    assert_eq!(
-        artifact["logical_name"], expected_logical_name,
-        "artifact logical name mismatch: {artifact}"
-    );
-    assert_eq!(
-        artifact["metadata"]["content_kind"], expected_content_kind,
-        "artifact metadata mismatch: {artifact}"
-    );
+    let operation = last_ok_json(world, "artifact operation");
+    assert_eq!(operation["status"], expected_status);
+    let artifact = operation.get("artifact").expect("nested artifact");
+    assert_eq!(artifact["logical_name"], expected_logical_name);
+    assert_eq!(artifact["metadata"]["content_kind"], expected_content_kind);
 }
 
 #[then(expr = "artifact {string} should be attached to {string} {string}")]
@@ -918,62 +798,42 @@ async fn artifact_should_be_attached_to(
     subject_type: String,
     subject_ref: String,
 ) {
-    assert_eq!(
-        world.last_exit_code, 0,
-        "artifact creation failed: {}{}",
-        world.last_stdout, world.last_stderr
-    );
-    let artifact_id = resolve_artifact_ref(world, &artifact_ref);
-    let subject_id = resolve_artifact_ref(world, &subject_ref);
+    assert_ok(world, "artifact creation");
+    let artifact_id = world.resolve_vars(&artifact_ref);
+    let subject_id = world.resolve_vars(&subject_ref);
     assert_subject_has_artifact(world, &subject_type, &subject_id, &artifact_id).await;
 }
 
 #[then(expr = "the human artifact list should say {string}")]
 async fn human_artifact_list_should_say(world: &mut SmokeWorld, expected: String) {
-    assert_eq!(
-        world.last_exit_code, 0,
-        "artifact list failed: {}{}",
-        world.last_stdout, world.last_stderr
-    );
+    assert_ok(world, "artifact list");
     assert_eq!(world.last_stdout.trim(), expected);
 }
 
 #[then(expr = "the artifact JSON list should contain {int} entries")]
 async fn artifact_json_list_should_contain(world: &mut SmokeWorld, expected: usize) {
     assert_eq!(
-        world.last_exit_code, 0,
-        "artifact list failed: {}{}",
-        world.last_stdout, world.last_stderr
-    );
-    assert_eq!(
-        artifact_ids(&last_json(world, "artifact list")).len(),
+        artifact_ids(&last_ok_json(world, "artifact list")).len(),
         expected
     );
 }
 
 #[then(expr = "the artifact list should not contain filename {string}")]
 async fn artifact_list_should_not_contain_filename(world: &mut SmokeWorld, filename: String) {
-    assert_eq!(
-        world.last_exit_code, 0,
-        "artifact list failed: {}{}",
-        world.last_stdout, world.last_stderr
-    );
-    let artifacts = last_json(world, "artifact list");
+    let artifacts = last_ok_json(world, "artifact list");
     assert!(
         !artifacts
             .as_array()
-            .expect("artifact list should be an array")
+            .expect("array")
             .iter()
-            .any(|artifact| artifact["filename"] == filename)
+            .any(|a| a["filename"] == filename)
     );
 }
 
 #[then(expr = "the artifact JSON status should be {string}")]
 async fn artifact_json_status_should_be(world: &mut SmokeWorld, expected: String) {
     assert_eq!(
-        world.last_exit_code, 0,
-        "artifact JSON command failed: {}{}",
-        world.last_stdout, world.last_stderr
+        last_ok_json(world, "artifact operation")["status"],
+        expected
     );
-    assert_eq!(last_json(world, "artifact operation")["status"], expected);
 }

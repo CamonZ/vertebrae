@@ -165,23 +165,24 @@ impl ShowCommand {
     /// # Errors
     ///
     /// Returns `ServiceError` if:
-    /// - The task with the given ID does not exist
-    /// - Database operations fail
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub async fn execute(&self, services: &GraphqlClient) -> Result<TaskDetail, ServiceError> {
-        // Normalize ID to lowercase for case-insensitive lookup
-        let id = self.id.to_lowercase();
-
-        let bundle = services
-            .get_task_show_bundle(crate::commands::id(&id)?)
-            .await?;
-
-        // Fetch the main task using service layer (includes blockers, dependents, children)
-        let (task, parent, workflow, run_history) = if let Some(bundle) = bundle {
-            (
+    async fn fetch_show_data(
+        &self,
+        id: &str,
+        services: &GraphqlClient,
+    ) -> Result<
+        (
+            TaskRow,
+            Option<TaskSummary>,
+            Option<WorkflowInfo>,
+            Vec<TaskRunSummary>,
+        ),
+        ServiceError,
+    > {
+        if let Some(bundle) = services
+            .get_task_show_bundle(crate::commands::id(id)?)
+            .await?
+        {
+            return Ok((
                 task_to_row(bundle.task),
                 bundle.parent.map(|parent| task_to_summary(&parent)),
                 bundle.workflow,
@@ -190,116 +191,51 @@ impl ShowCommand {
                     .iter()
                     .map(TaskRunSummary::from)
                     .collect(),
+            ));
+        }
+
+        let task = self.fetch_task(services, id).await?;
+        let parent = self
+            .fetch_parent(services, task.parent_id.as_deref())
+            .await?;
+        let workflow = self
+            .fetch_workflow_info(
+                services,
+                task.workflow_id.as_deref(),
+                task.current_step_id.as_deref(),
             )
-        } else {
-            let task = self.fetch_task(services, &id).await?;
+            .await?;
+        let run_history = services
+            .task_runs(crate::commands::id(id)?)
+            .await?
+            .iter()
+            .map(TaskRunSummary::from)
+            .collect();
 
-            // Fetch parent separately (not included in GET_TASK response)
-            let parent = self
-                .fetch_parent(services, task.parent_id.as_deref())
-                .await?;
+        Ok((task, parent, workflow, run_history))
+    }
 
-            // Fetch workflow info if task is assigned to a workflow
-            let workflow = self
-                .fetch_workflow_info(
-                    services,
-                    task.workflow_id.as_deref(),
-                    task.current_step_id.as_deref(),
-                )
-                .await?;
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<TaskDetail, ServiceError> {
+        let id = self.id.to_lowercase();
+        let (task, parent, workflow, run_history) = self.fetch_show_data(&id, services).await?;
 
-            let run_history: Vec<TaskRunSummary> = services
-                .task_runs(crate::commands::id(&id)?)
-                .await?
-                .iter()
-                .map(TaskRunSummary::from)
-                .collect();
-
-            (task, parent, workflow, run_history)
-        };
-
-        // Convert embedded relationships to TaskSummary
-        let children: Vec<TaskSummary> = task.children.iter().map(task_to_summary).collect();
-
+        let children = task.children.iter().map(task_to_summary).collect();
         let blocked_by = incomplete_blocker_summaries(&task.blockers);
-
-        let blocks: Vec<TaskSummary> = task.dependents.iter().map(task_to_summary).collect();
-
-        let run_controls = task.run_controls.clone();
-
-        // Convert sections - filter out any without required fields
-        let sections: Vec<Section> = task
+        let blocks = task.dependents.iter().map(task_to_summary).collect();
+        let sections = task
             .sections
             .into_iter()
-            .filter_map(|s| {
-                let section_type_str = s.section_type?;
-                let content = s.content?;
-                let section_type = section_type_str.parse::<SectionType>().ok()?;
-
-                // Convert section refs
-                let section_refs: Vec<CodeRef> = s
-                    .refs
-                    .into_iter()
-                    .filter_map(|r| {
-                        let path = r.path?;
-                        let mut code_ref =
-                            if let (Some(start), Some(end)) = (r.line_start, r.line_end) {
-                                CodeRef::range(path, start, end)
-                            } else if let Some(line) = r.line_start {
-                                CodeRef::line(path, line)
-                            } else {
-                                CodeRef::file(path)
-                            };
-                        if let Some(name) = r.name {
-                            code_ref = code_ref.with_name(name);
-                        }
-                        if let Some(desc) = r.description {
-                            code_ref = code_ref.with_description(desc);
-                        }
-                        Some(code_ref)
-                    })
-                    .collect();
-
-                let mut section = if let Some(order) = s.order {
-                    Section::with_order(section_type, content, order)
-                } else {
-                    Section::new(section_type, content)
-                };
-                section.done = s.done;
-                section.done_at = s.done_at;
-                section.refs = section_refs;
-                Some(section)
-            })
+            .filter_map(row_to_section)
             .collect();
-
-        // Convert code refs - filter out any without required fields
-        let code_refs: Vec<CodeRef> = task
+        let code_refs = task
             .code_refs
             .into_iter()
-            .filter_map(|r| {
-                let path = r.path?;
-                let mut code_ref = if let (Some(start), Some(end)) = (r.line_start, r.line_end) {
-                    CodeRef::range(path, start, end)
-                } else if let Some(line) = r.line_start {
-                    CodeRef::line(path, line)
-                } else {
-                    CodeRef::file(path)
-                };
-                if let Some(name) = r.name {
-                    code_ref = code_ref.with_name(name);
-                }
-                if let Some(desc) = r.description {
-                    code_ref = code_ref.with_description(desc);
-                }
-                Some(code_ref)
-            })
+            .filter_map(row_to_code_ref)
             .collect();
 
-        // Compute the workflow position from workflow info.
-        let (derived_workflow_name, derived_step_name) = if let Some(ref wf) = workflow {
-            (Some(wf.name.clone()), Some(wf.current_step_name.clone()))
-        } else {
-            (task.workflow_name, task.step_name)
+        let (derived_workflow_name, derived_step_name) = match &workflow {
+            Some(wf) => (Some(wf.name.clone()), Some(wf.current_step_name.clone())),
+            None => (task.workflow_name, task.step_name),
         };
 
         Ok(TaskDetail {
@@ -319,7 +255,7 @@ impl ShowCommand {
             worktree: task.worktree,
             rejection_reason: task.rejection_reason,
             workflow,
-            run_controls,
+            run_controls: task.run_controls,
             run_history,
             sections,
             code_refs,
@@ -462,54 +398,74 @@ fn task_to_row(task: vertebrae_core::Task) -> TaskRow {
 
 /// Format a TaskDetail for display
 impl std::fmt::Display for TaskDetail {
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        // Header with task ID and title
+        self.fmt_metadata(f)?;
+        self.fmt_workflow_and_run(f)?;
+
+        if let Some(ref description) = self.description {
+            writeln!(f, "Description")?;
+            writeln!(f, "{}", "-".repeat(40))?;
+            writeln!(f, "{description}")?;
+            writeln!(f)?;
+        }
+
+        let section_configs: &[(SectionType, &str)] = &[
+            (SectionType::Goal, "Goal"),
+            (SectionType::Context, "Context"),
+            (SectionType::CurrentBehavior, "Current Behavior"),
+            (SectionType::DesiredBehavior, "Desired Behavior"),
+            (SectionType::ChecklistItem, "Checklist Items"),
+            (SectionType::TestingCriterion, "Testing Criteria"),
+            (SectionType::AntiPattern, "Anti-Patterns"),
+            (SectionType::FailureTest, "Failure Tests"),
+            (SectionType::Constraint, "Constraints"),
+        ];
+        for (section_type, label) in section_configs {
+            format_section_with_heading(f, &self.sections, section_type.clone(), label)?;
+        }
+
+        self.fmt_relationships(f)?;
+        self.fmt_code_refs(f)
+    }
+}
+
+impl TaskDetail {
+    fn fmt_metadata(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         writeln!(f, "Task: {} - {}", self.id, self.title)?;
         writeln!(f, "{}", "=".repeat(60))?;
         writeln!(f)?;
 
-        // Metadata section
         writeln!(f, "Metadata")?;
         writeln!(f, "{}", "-".repeat(40))?;
         writeln!(f, "Level:    {}", self.level)?;
         let workflow_display = match (&self.workflow_name, &self.step_name) {
-            (Some(wf), Some(step)) => format!("{}:{}", wf, step),
+            (Some(wf), Some(step)) => format!("{wf}:{step}"),
             _ => "unassigned".to_string(),
         };
-        writeln!(f, "Workflow: {}", workflow_display)?;
+        writeln!(f, "Workflow: {workflow_display}")?;
         writeln!(
             f,
             "Priority: {}",
             self.priority.as_deref().unwrap_or("(none)")
         )?;
-        writeln!(
-            f,
-            "Tags:     {}\n",
-            if self.tags.is_empty() {
-                "(none)".to_string()
-            } else {
-                self.tags.join(", ")
-            }
-        )?;
+        let tags = if self.tags.is_empty() {
+            "(none)".to_string()
+        } else {
+            self.tags.join(", ")
+        };
+        writeln!(f, "Tags:     {tags}\n")?;
         if let Some(ref worktree) = self.worktree {
-            writeln!(f, "Worktree: {}", worktree)?;
+            writeln!(f, "Worktree: {worktree}")?;
         }
         writeln!(f, "\n")?;
 
-        // Rejection reason (prominently displayed when present)
         if let Some(ref reason) = self.rejection_reason {
             writeln!(f, "!! REJECTION REASON !!")?;
             writeln!(f, "{}", "-".repeat(40))?;
-            writeln!(f, "{}", reason)?;
+            writeln!(f, "{reason}")?;
             writeln!(f)?;
         }
 
-        // Timestamps
         writeln!(
             f,
             "Started At:   {}",
@@ -525,9 +481,10 @@ impl std::fmt::Display for TaskDetail {
             "Completed At: {}",
             format_timestamp(self.completed_at.as_deref())
         )?;
-        writeln!(f)?;
+        writeln!(f)
+    }
 
-        // Workflow section (if assigned)
+    fn fmt_workflow_and_run(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         if let Some(ref wf) = self.workflow {
             writeln!(f, "Workflow")?;
             writeln!(f, "{}", "-".repeat(40))?;
@@ -540,10 +497,10 @@ impl std::fmt::Display for TaskDetail {
                 wf.current_step_name
             )?;
             if let Some(ref prev) = wf.prev_step_name {
-                writeln!(f, "Previous: {}", prev)?;
+                writeln!(f, "Previous: {prev}")?;
             }
             if let Some(ref next) = wf.next_step_name {
-                writeln!(f, "Next:     {}", next)?;
+                writeln!(f, "Next:     {next}")?;
             }
             writeln!(f)?;
         }
@@ -569,95 +526,97 @@ impl std::fmt::Display for TaskDetail {
                 writeln!(f, "  - {}", format_task_run_brief(run))?;
             }
         }
-        writeln!(f)?;
+        writeln!(f)
+    }
 
-        // Description section (if present)
-        if let Some(ref description) = self.description {
-            writeln!(f, "Description")?;
-            writeln!(f, "{}", "-".repeat(40))?;
-            writeln!(f, "{}", description)?;
-            writeln!(f)?;
-        }
-
-        // Render each section type with its own heading
-        // Define section types in display order with their labels
-        let section_configs: &[(SectionType, &str)] = &[
-            (SectionType::Goal, "Goal"),
-            (SectionType::Context, "Context"),
-            (SectionType::CurrentBehavior, "Current Behavior"),
-            (SectionType::DesiredBehavior, "Desired Behavior"),
-            (SectionType::ChecklistItem, "Checklist Items"),
-            (SectionType::TestingCriterion, "Testing Criteria"),
-            (SectionType::AntiPattern, "Anti-Patterns"),
-            (SectionType::FailureTest, "Failure Tests"),
-            (SectionType::Constraint, "Constraints"),
-        ];
-
-        for (section_type, label) in section_configs {
-            format_section_with_heading(f, &self.sections, section_type.clone(), label)?;
-        }
-
-        // Relationships section
+    fn fmt_relationships(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         let has_relationships = self.parent.is_some()
             || !self.children.is_empty()
             || !self.blocked_by.is_empty()
             || !self.blocks.is_empty();
-
-        if has_relationships {
-            writeln!(f, "Relationships")?;
-            writeln!(f, "{}", "-".repeat(40))?;
-
-            if let Some(ref parent) = self.parent {
-                writeln!(f, "Parent: {} - {}", parent.id, parent.title)?;
-            }
-
-            if !self.children.is_empty() {
-                writeln!(f, "Children:")?;
-                for child in &self.children {
-                    writeln!(f, "  - {} - {}", child.id, child.title)?;
-                }
-            }
-
-            if !self.blocked_by.is_empty() {
-                writeln!(f, "Blocked by:")?;
-                for dep in &self.blocked_by {
-                    writeln!(f, "  - {} - {}", dep.id, dep.title)?;
-                }
-            }
-
-            if !self.blocks.is_empty() {
-                writeln!(f, "Blocks:")?;
-                for blocking in &self.blocks {
-                    writeln!(f, "  - {} - {}", blocking.id, blocking.title)?;
-                }
-            }
-
-            writeln!(f)?;
+        if !has_relationships {
+            return Ok(());
         }
 
-        // Code references section
-        if !self.code_refs.is_empty() {
-            writeln!(f, "Code References")?;
-            writeln!(f, "{}", "-".repeat(40))?;
+        writeln!(f, "Relationships")?;
+        writeln!(f, "{}", "-".repeat(40))?;
 
-            for code_ref in &self.code_refs {
-                let location = format_code_ref_location(code_ref);
-                let name_part = code_ref
-                    .name
-                    .as_ref()
-                    .map(|n| format!(" [{}]", n))
-                    .unwrap_or_default();
-                let desc_part = code_ref
-                    .description
-                    .as_ref()
-                    .map(|d| format!(" ({})", d))
-                    .unwrap_or_default();
-                writeln!(f, "  - {}{}{}", location, name_part, desc_part)?;
+        if let Some(ref parent) = self.parent {
+            writeln!(f, "Parent: {} - {}", parent.id, parent.title)?;
+        }
+        for (heading, items) in [
+            ("Children:", &self.children),
+            ("Blocked by:", &self.blocked_by),
+            ("Blocks:", &self.blocks),
+        ] {
+            if !items.is_empty() {
+                writeln!(f, "{heading}")?;
+                for item in items {
+                    writeln!(f, "  - {} - {}", item.id, item.title)?;
+                }
             }
+        }
+        writeln!(f)
+    }
+
+    fn fmt_code_refs(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.code_refs.is_empty() {
+            return Ok(());
+        }
+
+        writeln!(f, "Code References")?;
+        writeln!(f, "{}", "-".repeat(40))?;
+
+        for code_ref in &self.code_refs {
+            let location = format_code_ref_location(code_ref);
+            let name_part = code_ref
+                .name
+                .as_ref()
+                .map(|n| format!(" [{n}]"))
+                .unwrap_or_default();
+            let desc_part = code_ref
+                .description
+                .as_ref()
+                .map(|d| format!(" ({d})"))
+                .unwrap_or_default();
+            writeln!(f, "  - {location}{name_part}{desc_part}")?;
         }
 
         Ok(())
     }
+}
+
+fn row_to_code_ref(row: CodeRefRow) -> Option<CodeRef> {
+    let path = row.path?;
+    let mut code_ref = if let (Some(start), Some(end)) = (row.line_start, row.line_end) {
+        CodeRef::range(path, start, end)
+    } else if let Some(line) = row.line_start {
+        CodeRef::line(path, line)
+    } else {
+        CodeRef::file(path)
+    };
+    if let Some(name) = row.name {
+        code_ref = code_ref.with_name(name);
+    }
+    if let Some(desc) = row.description {
+        code_ref = code_ref.with_description(desc);
+    }
+    Some(code_ref)
+}
+
+fn row_to_section(row: SectionRow) -> Option<Section> {
+    let section_type = row.section_type?.parse::<SectionType>().ok()?;
+    let content = row.content?;
+    let section_refs: Vec<CodeRef> = row.refs.into_iter().filter_map(row_to_code_ref).collect();
+
+    let mut section = match row.order {
+        Some(order) => Section::with_order(section_type, content, order),
+        None => Section::new(section_type, content),
+    };
+    section.done = row.done;
+    section.done_at = row.done_at;
+    section.refs = section_refs;
+    Some(section)
 }
 
 fn format_run_controls(controls: &TaskRunControls) -> String {

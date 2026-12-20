@@ -26,6 +26,58 @@ const PROHIBITED_SEQUENCES: [&str; 4] = ["{{", "}}", "{%", "%}"];
 /// Key of the stdout fixture line written by [`MockResponse::with_stdout_pause`].
 const PAUSE_DIRECTIVE: &str = "mock_pause_ms";
 
+#[derive(Debug, Clone, serde::Deserialize)]
+pub struct MockEnvelope {
+    pub exit_code: i32,
+    pub delay_ms: u64,
+    pub stdout_file: Option<String>,
+    pub stderr_file: Option<String>,
+    #[serde(default)]
+    pub discard_session: bool,
+}
+
+pub fn parse_envelope(raw: &str) -> Option<MockEnvelope> {
+    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
+    value.as_object()?;
+    Some(serde_json::from_value(value).expect("mock fixture envelope has valid fields"))
+}
+
+pub fn resolve_fixture(base: &Path, relative: &str) -> PathBuf {
+    validate_relative_path(relative)
+        .unwrap_or_else(|e| panic!("invalid fixture path {relative:?}: {e}"));
+    base.join(relative)
+}
+
+pub fn capture_invocation(dir: &Path, args: &[String], append_log: bool) {
+    use std::io::Write;
+    fs::create_dir_all(dir).expect("create MOCK_CAPTURE_DIR");
+    let argv_json = serde_json::to_string(args).expect("argv serialises");
+    fs::write(dir.join("argv.json"), &argv_json).expect("write argv.json");
+    let cwd = std::env::current_dir().expect("current_dir");
+    fs::write(dir.join("cwd.txt"), cwd.to_string_lossy().as_bytes()).expect("write cwd.txt");
+    if append_log {
+        let mut invocations = fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(dir.join("invocations.jsonl"))
+            .expect("open invocations.jsonl");
+        writeln!(invocations, "{argv_json}").expect("append invocations.jsonl");
+    }
+}
+
+pub fn scripted_turn_from_env(raw: &str) -> String {
+    match std::env::var_os("MOCK_OUTPUT_DIR") {
+        Some(output_dir) => scripted_turn(
+            raw,
+            Path::new(&output_dir),
+            std::env::var_os("MOCK_CAPTURE_DIR")
+                .map(PathBuf::from)
+                .as_deref(),
+        ),
+        None => raw.to_string(),
+    }
+}
+
 /// Returns the envelope a mock plays for this delivery of `raw`. A provider
 /// receives the same step prompt every time the step runs, so an envelope
 /// built with [`MockResponse::followed_by`] names the next delivery's envelope

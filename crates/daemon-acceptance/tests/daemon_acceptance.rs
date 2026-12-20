@@ -428,6 +428,77 @@ impl DaemonWorld {
         );
     }
 
+    pub async fn run_vtb_ok(&mut self, args: &[&str], context: &str) {
+        self.run_vtb(args).await;
+        self.assert_vtb_ok(context);
+    }
+
+    pub fn graphql(&self) -> Arc<GraphqlClient> {
+        self.graphql_client
+            .as_ref()
+            .expect("graphql_client not configured")
+            .clone()
+    }
+
+    pub async fn create_workflow(&mut self, prefix: &str, extra: &[&str]) -> String {
+        let name = format!("daemon-acc-{prefix}-{}", uuid::Uuid::new_v4().simple());
+        let mut args = vec!["workflow", "add", &name];
+        args.extend_from_slice(extra);
+        self.run_vtb_ok(&args, "workflow add").await;
+
+        let id = self
+            .last_stdout
+            .trim()
+            .strip_prefix("Created workflow: ")
+            .unwrap_or_else(|| panic!("unexpected workflow output: {}", self.last_stdout))
+            .trim()
+            .to_string();
+        self.created_workflow_ids.push(id.clone());
+        id
+    }
+
+    pub async fn add_step_ok(&mut self, workflow_id: &str, name: &str, extra: &[&str]) -> String {
+        let mut args = vec!["step", "add", name, "--workflow", workflow_id];
+        args.extend_from_slice(extra);
+        self.run_vtb_ok(&args, &format!("step add {name}")).await;
+        self.last_stdout
+            .trim()
+            .strip_prefix("Created step: ")
+            .unwrap_or_else(|| panic!("unexpected step add output: {}", self.last_stdout))
+            .trim()
+            .to_string()
+    }
+
+    pub async fn update_step_ok(&mut self, step_id: &str, extra: &[&str]) {
+        let mut args = vec!["step", "update", step_id];
+        args.extend_from_slice(extra);
+        self.run_vtb_ok(&args, "step update").await;
+    }
+
+    pub async fn assign_workflow(&mut self, task_id: &str, workflow_id: &str) {
+        self.run_vtb_ok(
+            &["workflow", "assign", task_id, workflow_id],
+            "workflow assign",
+        )
+        .await;
+    }
+
+    pub async fn step_id_by_name(&mut self, workflow_id: &str, name: &str) -> String {
+        let steps = self
+            .run_vtb_json(&["step", "list", workflow_id])
+            .await
+            .expect("step list JSON");
+        steps
+            .as_array()
+            .expect("step list is an array")
+            .iter()
+            .find(|step| step["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("step {name:?} not found in {steps}"))["id"]
+            .as_str()
+            .expect("step id")
+            .to_string()
+    }
+
     /// Return the most recently inserted step_execution for `task_id`, or an
     /// error message if none is found or the query fails.
     pub async fn latest_execution_id(&self, task_id: &str) -> Result<String, String> {

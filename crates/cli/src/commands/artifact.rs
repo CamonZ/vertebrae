@@ -163,10 +163,6 @@ fn format_artifact_list(artifacts: &[Artifact]) -> String {
         .join("\n")
 }
 
-#[expect(
-    clippy::expect_used,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn format_artifact(artifact: &Artifact) -> String {
     let mut output = format!(
         "Artifact: {}\nFilename: {}\nProject: {}\nBody:\n{}",
@@ -188,8 +184,8 @@ fn format_artifact(artifact: &Artifact) -> String {
         output.push_str(&format!("\nLogical name: {logical_name}"));
     }
     if let Some(metadata) = &artifact.metadata {
-        let metadata = serde_json::to_string_pretty(metadata)
-            .expect("artifact link metadata should always serialize");
+        let metadata =
+            serde_json::to_string_pretty(metadata).unwrap_or_else(|_| format!("{metadata:?}"));
         output.push_str(&format!("\nMetadata:\n{metadata}"));
     }
     output
