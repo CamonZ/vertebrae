@@ -32,15 +32,20 @@
 //! any turn.
 
 use std::io::{BufRead, BufReader, Write};
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::{Duration, Instant};
+
+use daemon_acceptance::{
+    MockEnvelope as Envelope, capture_invocation, parse_envelope, resolve_fixture,
+    scripted_turn_from_env as scripted,
+};
 
 fn main() -> ExitCode {
     let args: Vec<String> = std::env::args().collect();
 
     if let Some(dir) = std::env::var_os("MOCK_CAPTURE_DIR") {
-        capture_invocation(Path::new(&dir), &args);
+        capture_invocation(Path::new(&dir), &args, true);
     }
 
     if args.get(1).is_some_and(|arg| arg == "--version") {
@@ -95,20 +100,6 @@ fn main() -> ExitCode {
     }
 }
 
-fn capture_invocation(dir: &Path, args: &[String]) {
-    std::fs::create_dir_all(dir).expect("create MOCK_CAPTURE_DIR");
-    let argv_json = serde_json::to_string(args).expect("argv serialises");
-    std::fs::write(dir.join("argv.json"), &argv_json).expect("write argv.json");
-    let cwd = std::env::current_dir().expect("current_dir");
-    std::fs::write(dir.join("cwd.txt"), cwd.to_string_lossy().as_bytes()).expect("write cwd.txt");
-    let mut invocations = std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(dir.join("invocations.jsonl"))
-        .expect("open invocations.jsonl");
-    writeln!(invocations, "{argv_json}").expect("append invocations.jsonl");
-}
-
 fn capture_stdin_turn(dir: &Path, content: &str) {
     std::fs::create_dir_all(dir).expect("create MOCK_CAPTURE_DIR");
     let mut turns = std::fs::OpenOptions::new()
@@ -126,25 +117,6 @@ fn state_dir() -> Option<PathBuf> {
 
 fn mock_output_dir() -> PathBuf {
     PathBuf::from(std::env::var_os("MOCK_OUTPUT_DIR").expect("MOCK_OUTPUT_DIR env var"))
-}
-
-/// The envelope this run of the step plays.
-fn scripted(raw: &str) -> String {
-    match std::env::var_os("MOCK_OUTPUT_DIR") {
-        Some(output_dir) => {
-            daemon_acceptance::scripted_turn(raw, Path::new(&output_dir), state_dir().as_deref())
-        }
-        None => raw.to_string(),
-    }
-}
-
-#[derive(Debug)]
-struct Envelope {
-    exit_code: i32,
-    delay_ms: u64,
-    stdout_file: Option<String>,
-    stderr_file: Option<String>,
-    discard_session: bool,
 }
 
 fn extract_prompt(args: &[String]) -> Option<&str> {
@@ -170,31 +142,6 @@ fn extract_prompt(args: &[String]) -> Option<&str> {
 /// Returns `None` if the prompt is not a JSON object (e.g. the empty-prompt
 /// fallback string "Execute step"). Returns `Some(envelope)` for a valid
 /// fixture envelope. Panics on malformed envelopes.
-fn parse_envelope(raw: &str) -> Option<Envelope> {
-    let value: serde_json::Value = serde_json::from_str(raw).ok()?;
-    let obj = value.as_object()?;
-
-    let exit_code = obj["exit_code"]
-        .as_i64()
-        .expect("'exit_code' must be an integer");
-    let exit_code = i32::try_from(exit_code).expect("'exit_code' does not fit in i32");
-
-    let delay_ms = obj["delay_ms"]
-        .as_i64()
-        .expect("'delay_ms' must be an integer");
-    assert!(delay_ms >= 0, "'delay_ms' must be >= 0, got {delay_ms}");
-
-    Some(Envelope {
-        exit_code,
-        delay_ms: delay_ms as u64,
-        stdout_file: optional_string(obj, "stdout_file"),
-        stderr_file: optional_string(obj, "stderr_file"),
-        discard_session: obj
-            .get("discard_session")
-            .is_some_and(|value| value.as_bool() == Some(true)),
-    })
-}
-
 fn uses_stdin_stream_json(args: &[String]) -> bool {
     has_arg_value(args, "--input-format", "stream-json")
         && has_arg_value(args, "--output-format", "stream-json")
@@ -528,33 +475,6 @@ fn write_json_line(value: serde_json::Value) {
     serde_json::to_writer(&mut stdout, &value).expect("write stream-json event");
     stdout.write_all(b"\n").expect("write stream-json newline");
     stdout.flush().expect("flush stream-json event");
-}
-
-fn optional_string(obj: &serde_json::Map<String, serde_json::Value>, key: &str) -> Option<String> {
-    match &obj[key] {
-        serde_json::Value::Null => None,
-        serde_json::Value::String(s) => Some(s.clone()),
-        other => panic!("'{key}' must be a string or null, got {other}"),
-    }
-}
-
-fn resolve_fixture(base: &Path, rel: &str) -> PathBuf {
-    assert!(!rel.is_empty(), "fixture path is empty");
-    let candidate = Path::new(rel);
-    assert!(
-        !candidate.is_absolute(),
-        "fixture path must be relative: {rel:?}"
-    );
-    for component in candidate.components() {
-        match component {
-            Component::ParentDir => panic!("fixture path must not contain '..': {rel:?}"),
-            Component::Prefix(_) | Component::RootDir => {
-                panic!("fixture path must be relative: {rel:?}")
-            }
-            Component::CurDir | Component::Normal(_) => {}
-        }
-    }
-    base.join(candidate)
 }
 
 enum StreamTarget {

@@ -1,15 +1,43 @@
+use std::time::Duration;
+
 use cucumber::{then, when};
 use fantoccini::Locator;
 
 use crate::GuiWorld;
 
-/// Resolve the slug of the second (`@multi_project`) project, panicking with a
-/// helpful message if the scenario was not tagged `@multi_project`.
 fn second_project_slug(world: &GuiWorld) -> String {
     world
         .second_project_slug
         .clone()
-        .expect("no second project slug — tag the scenario @multi_project so the setup hook provisions a second project")
+        .expect("no second project slug — tag the scenario @multi_project")
+}
+
+fn active_project_slug(world: &GuiWorld) -> String {
+    world
+        .project_slug
+        .clone()
+        .expect("no active project slug — the setup hook must register a project")
+}
+
+async fn wait_for_element_with_screenshots(
+    world: &mut GuiWorld,
+    locator: Locator<'_>,
+    timeout: u64,
+    label: &str,
+    message: &str,
+) {
+    let wd = world.wd();
+    let client = wd.lock().await;
+    let element = client
+        .wait()
+        .at_most(Duration::from_secs(timeout))
+        .for_element(locator)
+        .await;
+    if element.is_err() {
+        world.screenshot(&client, &format!("fail-{label}")).await;
+    }
+    assert!(element.is_ok(), "{message}");
+    world.screenshot(&client, &format!("after-{label}")).await;
 }
 
 #[when("I initialize the prepared project directory through the GUI command")]
@@ -28,16 +56,8 @@ async fn initialize_prepared_project_directory(world: &mut GuiWorld) {
     world.project_creation_dir = Some(path.clone());
     world.gui_created_project_slug = Some(slug);
 
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
-
-    // The native directory picker cannot be driven through WebDriver. Invoke
-    // the same Tauri commands used by the GUI add-project path, then reload the
-    // app so its active-project indicator reflects the selection.
     let result = client
         .execute_async(
             r#"
@@ -62,7 +82,7 @@ async fn initialize_prepared_project_directory(world: &mut GuiWorld) {
         .expect("failed to invoke GUI project commands");
     assert_eq!(
         result.get("slug").and_then(serde_json::Value::as_str),
-        Some(world.gui_created_project_slug.as_deref().unwrap()),
+        world.gui_created_project_slug.as_deref(),
         "GUI project command failed: {result}"
     );
     client
@@ -75,21 +95,16 @@ async fn initialize_prepared_project_directory(world: &mut GuiWorld) {
 async fn gui_created_project_should_be_active(world: &mut GuiWorld, timeout: u64) {
     let slug = world
         .gui_created_project_slug
-        .as_deref()
-        .expect("project-creation step did not prepare a directory")
-        .to_string();
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+        .clone()
+        .expect("project-creation step did not prepare a directory");
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::wait_for_js(
         &client,
         "GUI-created project selected",
         "return document.querySelector('[data-testid=\"topbar-breadcrumb-project\"]')?.getAttribute('aria-label') === 'Switch project, current: ' + arguments[0];",
         vec![slug.clone().into()],
-        std::time::Duration::from_secs(timeout),
+        Duration::from_secs(timeout),
     )
     .await;
 
@@ -105,42 +120,22 @@ async fn gui_created_project_should_be_active(world: &mut GuiWorld, timeout: u64
         .await
         .expect("failed to list projects after GUI creation");
     assert!(
-        projects.iter().any(|project| project.slug == slug),
+        projects.iter().any(|p| p.slug == slug),
         "GUI did not create project {slug} in Sacrum"
     );
     world.screenshot(&client, "after-gui-project-created").await;
 }
 
-/// Resolve the slug of the primary (active) project, panicking if the setup
-/// hook did not register one (i.e. a non-project scenario like @first_run).
-fn active_project_slug(world: &GuiWorld) -> String {
-    world.project_slug.clone().expect(
-        "no active project slug — the setup hook must register a project (non-@first_run scenario)",
-    )
-}
-
-/// Click the switcher entry for the given project slug, mirroring
-/// navigation.rs's wait/scroll/click pattern.
 async fn click_project_entry(world: &mut GuiWorld, slug: &str) {
     let test_id = format!("project-switcher-entry-{slug}");
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
-
     let element = client
         .wait()
-        .at_most(std::time::Duration::from_secs(5))
-        .for_element(Locator::Css(&format!("[data-testid=\"{}\"]", test_id)))
+        .at_most(Duration::from_secs(5))
+        .for_element(Locator::Css(&format!("[data-testid=\"{test_id}\"]")))
         .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "element with test id '{}' not found within 5 seconds",
-                test_id
-            )
-        });
+        .unwrap_or_else(|_| panic!("element with test id '{test_id}' not found within 5 seconds"));
 
     let element_json = serde_json::to_value(&element).expect("serialize element");
     let _ = client
@@ -149,16 +144,20 @@ async fn click_project_entry(world: &mut GuiWorld, slug: &str) {
             vec![element_json],
         )
         .await;
-
     gui_acceptance::wait_actionable(&element).await;
     element
         .click()
         .await
-        .unwrap_or_else(|err| panic!("failed to click element with test id '{}': {err}", test_id));
+        .unwrap_or_else(|err| panic!("failed to click element with test id '{test_id}': {err}"));
 
-    gui_acceptance::wait_for_js(&client, "selected project and closed switcher",
+    gui_acceptance::wait_for_js(
+        &client,
+        "selected project and closed switcher",
         "return document.querySelector('[data-testid=\"topbar-breadcrumb-project\"]')?.getAttribute('aria-label') === 'Switch project, current: ' + arguments[0] && !document.querySelector('[data-testid=\"project-switcher\"]');",
-        vec![slug.into()], std::time::Duration::from_secs(10)).await;
+        vec![slug.into()],
+        Duration::from_secs(10),
+    )
+    .await;
     world
         .screenshot(&client, &format!("after-click-testid-{test_id}"))
         .await;
@@ -166,26 +165,33 @@ async fn click_project_entry(world: &mut GuiWorld, slug: &str) {
 
 #[when("I switch to the second project")]
 async fn switch_to_second_project(world: &mut GuiWorld) {
-    let slug = second_project_slug(world);
-    click_project_entry(world, &slug).await;
+    click_project_entry(world, &second_project_slug(world)).await;
 }
 
 #[then("the second project is selected")]
 async fn second_project_selected(world: &mut GuiWorld) {
-    let client = world.webdriver.as_ref().unwrap().lock().await;
-    gui_acceptance::wait_for_js(&client, "restored second project",
+    let wd = world.wd();
+    let client = wd.lock().await;
+    gui_acceptance::wait_for_js(
+        &client,
+        "restored second project",
         "return document.querySelector('[data-testid=topbar-breadcrumb-project]')?.getAttribute('aria-label') === 'Switch project, current: ' + arguments[0];",
-        vec![second_project_slug(world).into()], std::time::Duration::from_secs(10)).await;
+        vec![second_project_slug(world).into()],
+        Duration::from_secs(10),
+    )
+    .await;
 }
 
 #[when("I return to the primary project")]
-async fn return_to_primary_project(world: &mut GuiWorld) {
+#[when("I click the active project entry")]
+async fn click_primary_project_entry(world: &mut GuiWorld) {
     click_project_entry(world, &active_project_slug(world)).await;
 }
 
 #[when("I mark the current webview")]
 async fn mark_current_webview(world: &mut GuiWorld) {
-    let client = world.webdriver.as_ref().unwrap().lock().await;
+    let wd = world.wd();
+    let client = wd.lock().await;
     client
         .execute("window.__acceptanceProjectSwitch = true;", vec![])
         .await
@@ -194,7 +200,8 @@ async fn mark_current_webview(world: &mut GuiWorld) {
 
 #[then("the marked webview is still open")]
 async fn assert_same_webview(world: &mut GuiWorld) {
-    let client = world.webdriver.as_ref().unwrap().lock().await;
+    let wd = world.wd();
+    let client = wd.lock().await;
     let marked = client
         .execute("return window.__acceptanceProjectSwitch === true;", vec![])
         .await
@@ -217,12 +224,6 @@ async fn create_second_project_task(world: &mut GuiWorld, title: String) {
     );
 }
 
-#[when("I click the active project entry")]
-async fn click_active_project_entry(world: &mut GuiWorld) {
-    let slug = active_project_slug(world);
-    click_project_entry(world, &slug).await;
-}
-
 #[then(
     expr = "the active local chat should use the {string} project directory within {int} seconds"
 )]
@@ -232,99 +233,63 @@ async fn active_local_chat_uses_project_directory(
     timeout: u64,
 ) {
     let expected_path = world.project_path(&project);
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
-    let client = wd.lock().await;
-    let locator = Locator::XPath(&format!(
-        "//*[@data-testid='local-chat-window' and @data-project-path='{}']",
-        expected_path
-    ));
-    let element = client
-        .wait()
-        .at_most(std::time::Duration::from_secs(timeout))
-        .for_element(locator)
-        .await;
-    if element.is_err() {
-        world
-            .screenshot(&client, &format!("fail-active-project-path-{project}"))
-            .await;
-    }
-    assert!(
-        element.is_ok(),
-        "expected the active local chat to use project '{project}' directory '{expected_path}' within {timeout}s"
-    );
-    world
-        .screenshot(&client, &format!("after-active-project-path-{project}"))
-        .await;
+    let xpath =
+        format!("//*[@data-testid='local-chat-window' and @data-project-path='{expected_path}']");
+    wait_for_element_with_screenshots(
+        world,
+        Locator::XPath(&xpath),
+        timeout,
+        &format!("active-project-path-{project}"),
+        &format!("expected the active local chat to use project '{project}' directory '{expected_path}' within {timeout}s"),
+    )
+    .await;
 }
 
-/// The provider picker lives in the composer's model settings popover; open it
-/// unless it already is.
-async fn open_local_chat_model_settings(client: &fantoccini::Client) {
-    let trigger = client
-        .wait()
-        .at_most(std::time::Duration::from_secs(10))
-        .for_element(Locator::Css("[data-testid='local-chat-model-settings']"))
-        .await
-        .expect("local chat model settings trigger not found");
-    if trigger
-        .attr("aria-expanded")
-        .await
-        .ok()
-        .flatten()
-        .as_deref()
-        != Some("true")
-    {
-        gui_acceptance::click_when_ready(
-            client,
-            Locator::Css("[data-testid='local-chat-model-settings']"),
-            "local chat model settings",
+async fn set_model_settings_open(client: &fantoccini::Client, open: bool) {
+    let css = "[data-testid='local-chat-model-settings']";
+    let trigger = if open {
+        Some(
+            client
+                .wait()
+                .at_most(Duration::from_secs(10))
+                .for_element(Locator::Css(css))
+                .await
+                .expect("local chat model settings trigger not found"),
         )
-        .await;
-    }
-}
-
-/// Close the model settings popover so it no longer covers the composer.
-async fn close_local_chat_model_settings(client: &fantoccini::Client) {
-    if let Ok(trigger) = client
-        .find(Locator::Css("[data-testid='local-chat-model-settings']"))
-        .await
-        && trigger
+    } else {
+        client.find(Locator::Css(css)).await.ok()
+    };
+    if let Some(trigger) = trigger {
+        let is_open = trigger
             .attr("aria-expanded")
             .await
             .ok()
             .flatten()
             .as_deref()
-            == Some("true")
-    {
-        gui_acceptance::click_when_ready(
-            client,
-            Locator::Css("[data-testid='local-chat-model-settings']"),
-            "close local chat model settings",
-        )
-        .await;
+            == Some("true");
+        if is_open != open {
+            gui_acceptance::click_when_ready(
+                client,
+                Locator::Css(css),
+                "local chat model settings",
+            )
+            .await;
+        }
     }
 }
 
 #[when(expr = "I choose local chat provider {string}")]
 async fn choose_local_chat_provider(world: &mut GuiWorld, provider: String) {
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
-    open_local_chat_model_settings(&client).await;
+    set_model_settings_open(&client, true).await;
     gui_acceptance::select_when_ready(
         &client,
         Locator::Css("[data-testid='local-chat-provider-picker']"),
         &provider,
     )
     .await;
-    close_local_chat_model_settings(&client).await;
+    set_model_settings_open(&client, false).await;
     world
         .screenshot(&client, &format!("after-select-provider-{provider}"))
         .await;
@@ -332,17 +297,18 @@ async fn choose_local_chat_provider(world: &mut GuiWorld, provider: String) {
 
 #[then(expr = "the local chat provider should be {string} within {int} seconds")]
 async fn local_chat_provider_should_be(world: &mut GuiWorld, provider: String, timeout: u64) {
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
-    open_local_chat_model_settings(&client).await;
-    gui_acceptance::wait_for_js(&client, "selected local chat provider",
+    set_model_settings_open(&client, true).await;
+    gui_acceptance::wait_for_js(
+        &client,
+        "selected local chat provider",
         "return document.querySelector('[data-testid=\"local-chat-provider-picker\"]')?.getAttribute('data-value') === arguments[0];",
-        vec![provider.clone().into()], std::time::Duration::from_secs(timeout)).await;
-    close_local_chat_model_settings(&client).await;
+        vec![provider.clone().into()],
+        Duration::from_secs(timeout),
+    )
+    .await;
+    set_model_settings_open(&client, false).await;
     world
         .screenshot(&client, &format!("after-assert-provider-{provider}"))
         .await;
@@ -351,59 +317,34 @@ async fn local_chat_provider_should_be(world: &mut GuiWorld, provider: String, t
 #[then(expr = "the second project is the active project within {int} seconds")]
 async fn second_project_is_active_within(world: &mut GuiWorld, timeout: u64) {
     let slug = second_project_slug(world);
-
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
-    let client = wd.lock().await;
-
-    // Re-open the switcher by clicking the title-bar project name so the entries (and
-    // their aria-current marker) render again.
-    let trigger = client
-        .wait()
-        .at_most(std::time::Duration::from_secs(5))
-        .for_element(Locator::Css("[data-testid=\"topbar-breadcrumb-project\"]"))
-        .await
-        .expect("title-bar project switcher not found within 5 seconds");
-    gui_acceptance::wait_actionable(&trigger).await;
-    trigger
-        .click()
-        .await
-        .expect("failed to click the title-bar project name to re-open the switcher");
-
-    world
-        .screenshot(&client, "before-assert-second-project-active")
-        .await;
-
-    // The active entry carries aria-current='true'. Asserting both the slug and
-    // aria-current proves the ✓ moved to the second project.
-    let locator = Locator::Css(&format!(
-        "[data-testid=\"project-switcher-entry-{slug}\"][aria-current=\"true\"]"
-    ));
-    let element = client
-        .wait()
-        .at_most(std::time::Duration::from_secs(timeout))
-        .for_element(locator)
-        .await;
-
-    if element.is_err() {
+    {
+        let wd = world.wd();
+        let client = wd.lock().await;
+        let trigger = client
+            .wait()
+            .at_most(Duration::from_secs(5))
+            .for_element(Locator::Css("[data-testid=\"topbar-breadcrumb-project\"]"))
+            .await
+            .expect("title-bar project switcher not found within 5 seconds");
+        gui_acceptance::wait_actionable(&trigger).await;
+        trigger
+            .click()
+            .await
+            .expect("failed to click the title-bar project name to re-open the switcher");
         world
-            .screenshot(&client, "fail-second-project-active")
+            .screenshot(&client, "before-assert-second-project-active")
             .await;
     }
 
-    assert!(
-        element.is_ok(),
-        "expected the second project '{}' to be the active project (entry with aria-current='true') within {} seconds",
-        slug,
-        timeout
-    );
-
-    world
-        .screenshot(&client, "after-assert-second-project-active")
-        .await;
+    let css = format!("[data-testid=\"project-switcher-entry-{slug}\"][aria-current=\"true\"]");
+    wait_for_element_with_screenshots(
+        world,
+        Locator::Css(&css),
+        timeout,
+        "assert-second-project-active",
+        &format!("expected the second project '{slug}' to be active within {timeout} seconds"),
+    )
+    .await;
 }
 
 #[then(
@@ -419,44 +360,19 @@ async fn local_chat_history_drawer_shows_project(
         "second" => second_project_slug(world),
         other => panic!("unknown acceptance project {other:?}; use primary or second"),
     };
-
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver session not initialized")
-        .clone();
-    let client = wd.lock().await;
-
-    world
-        .screenshot(&client, "before-assert-local-chat-project-group")
-        .await;
-
-    let locator = Locator::XPath(&format!(
-        "//*[@data-testid='local-chat-mini-panel']\
-         //section[@aria-label='{slug} chats']//*[@data-testid='local-chat-history-drawer']"
-    ));
-    let element = client
-        .wait()
-        .at_most(std::time::Duration::from_secs(timeout))
-        .for_element(locator)
-        .await;
-
-    if element.is_err() {
-        world
-            .screenshot(&client, "fail-local-chat-project-group")
-            .await;
-    }
-
-    assert!(
-        element.is_ok(),
-        "expected local chat history drawer for project '{}' within {} seconds",
-        slug,
-        timeout
+    let xpath = format!(
+        "//*[@data-testid='local-chat-mini-panel']//section[@aria-label='{slug} chats']//*[@data-testid='local-chat-history-drawer']"
     );
-
-    world
-        .screenshot(&client, "after-assert-local-chat-project-group")
-        .await;
+    wait_for_element_with_screenshots(
+        world,
+        Locator::XPath(&xpath),
+        timeout,
+        "assert-local-chat-project-group",
+        &format!(
+            "expected local chat history drawer for project '{slug}' within {timeout} seconds"
+        ),
+    )
+    .await;
 }
 
 #[when("I configure a gate chat reply that pauses between chunks")]

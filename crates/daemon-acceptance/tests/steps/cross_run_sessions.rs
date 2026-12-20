@@ -113,18 +113,7 @@ fn is_codex(world: &DaemonWorld) -> bool {
 }
 
 async fn new_workflow(world: &mut DaemonWorld, label: &str) -> String {
-    let name = format!("daemon-acc-{label}-{}", uuid::Uuid::new_v4().simple());
-    world.run_vtb(&["workflow", "add", &name]).await;
-    world.assert_vtb_ok("workflow add");
-    let workflow_id = world
-        .last_stdout
-        .trim()
-        .strip_prefix("Created workflow: ")
-        .unwrap_or_else(|| panic!("unexpected workflow output: {}", world.last_stdout))
-        .trim()
-        .to_string();
-    world.created_workflow_ids.push(workflow_id.clone());
-    workflow_id
+    world.create_workflow(label, &[]).await
 }
 
 async fn typed_step(
@@ -151,13 +140,12 @@ async fn typed_step(
 }
 
 async fn link(world: &mut DaemonWorld, from: &str, to: &str, session: Option<String>) {
-    let mut args = vec!["step", "update", from, "--transition-to", to];
+    let mut args = vec!["--transition-to", to];
     let session = session.map(|directive| format!("{to}={directive}"));
     if let Some(session) = &session {
         args.extend(["--transition-session", session.as_str()]);
     }
-    world.run_vtb(&args).await;
-    world.assert_vtb_ok("step update --transition-to");
+    world.update_step_ok(from, &args).await;
 }
 
 /// The entry step of a destination or child workflow: an llm_inference step
@@ -223,19 +211,20 @@ pub async fn given_handoff_workflow(world: &mut DaemonWorld, harness: String, en
     };
     entry_step(world, &destination, &entry, &harness, role).await;
     world
-        .run_vtb(&[
-            "workflow",
-            "transition",
-            "add",
-            &source_workflow,
-            &destination,
-            "--label",
-            "handoff",
-        ])
+        .run_vtb_ok(
+            &[
+                "workflow",
+                "transition",
+                "add",
+                &source_workflow,
+                &destination,
+                "--label",
+                "handoff",
+            ],
+            "workflow transition add",
+        )
         .await;
-    world.assert_vtb_ok("workflow transition add");
 
-    // The default covers the verdict's other value; both hand off the same way.
     let handoff = json!({
         "transition": {"type": "inter_workflow", "workflow_id": destination},
         "session": {"mode": "resume", "step_id": work}
@@ -250,15 +239,8 @@ pub async fn given_handoff_workflow(world: &mut DaemonWorld, harness: String, en
         "default": handoff
     });
     world
-        .run_vtb(&[
-            "step",
-            "update",
-            &route,
-            "--route-config",
-            &route_config.to_string(),
-        ])
+        .update_step_ok(&route, &["--route-config", &route_config.to_string()])
         .await;
-    world.assert_vtb_ok("step update --route-config");
 
     let response = answer(world, "work", "done");
     set_prompt(world, "work", response).await;
@@ -362,10 +344,7 @@ pub async fn given_forking_parent_workflow(world: &mut DaemonWorld, harness: Str
     }
 
     let parent = create_task(world, "daemon-acc-forking-parent", None).await;
-    world
-        .run_vtb(&["workflow", "assign", &parent, &workflow_id])
-        .await;
-    world.assert_vtb_ok("workflow assign (parent)");
+    world.assign_workflow(&parent, &workflow_id).await;
     world.task_id = Some(parent.clone());
     world.parent_task_id = Some(parent);
     world.step_id = Some(plan);
@@ -392,10 +371,7 @@ pub async fn given_children_with_entry(world: &mut DaemonWorld, count: usize, en
             Some(&parent),
         )
         .await;
-        world
-            .run_vtb(&["workflow", "assign", &child, &child_workflow])
-            .await;
-        world.assert_vtb_ok("workflow assign (child)");
+        world.assign_workflow(&child, &child_workflow).await;
         world.child_task_ids.push(child);
     }
 }

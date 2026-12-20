@@ -94,45 +94,29 @@ impl TransitionToCommand {
     /// Transitions are validated against the step's transitions_to graph unless
     /// `--skip-validation` is supplied.
     #[allow(deprecated)]
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::expect_used,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub async fn execute(
+    async fn resolve_target_step(
         &self,
+        id: &str,
+        from_workflow: Option<vertebrae_core::WorkflowId>,
         services: &GraphqlClient,
-    ) -> Result<TransitionToResult, ServiceError> {
-        let id = self.id.to_lowercase();
-        let target_input = self.target.clone();
+    ) -> Result<vertebrae_core::Step, ServiceError> {
+        let target_input = &self.target;
+        let is_full_uuid = uuid::Uuid::parse_str(target_input).is_ok();
+        let is_short = crate::commands::is_short_id(target_input);
 
-        // Get the task
-        let task_id = crate::commands::id(&id)?;
-        let task = services.get_task(task_id).await?;
-
-        // Get current workflow info
-        let from_workflow = task.workflow_id;
-        let from_step = task.current_step_id;
-
-        // Resolve target: full UUID, 8-char short ID, or step name
-        let is_full_uuid = uuid::Uuid::parse_str(&target_input).is_ok();
-        let is_short = crate::commands::is_short_id(&target_input);
-        let target_step = if is_full_uuid || is_short {
-            // Resolve via step service for short IDs (scoped to the task's
-            // workflow when present, otherwise project-wide). Full UUIDs are
-            // looked up directly.
+        if is_full_uuid || is_short {
             let target_step_id = if is_full_uuid {
                 target_input.to_lowercase()
             } else {
                 crate::commands::resolve_step_id(
-                    &target_input,
+                    target_input,
                     from_workflow.map(|id| id.to_string()).as_deref(),
                     services,
                 )
                 .await?
             };
-            services
+
+            return services
                 .get_step(crate::commands::id(&target_step_id)?)
                 .await?
                 .ok_or_else(|| {
@@ -140,111 +124,127 @@ impl TransitionToCommand {
                         "Step '{}' not found. Use 'vtb step list <workflow-id>' to see available steps.",
                         target_step_id
                     ))
-                })?
+                });
+        }
+
+        let wf_id = from_workflow.ok_or_else(|| {
+            ServiceError::InvalidInput(format!(
+                "Task '{}' is not assigned to any workflow. Use 'vtb workflow assign' first.",
+                id
+            ))
+        })?;
+
+        let steps = services.list_steps_for_workflow(wf_id).await?;
+        if let Some(step) = steps.iter().find(|s| s.name == *target_input) {
+            return Ok(step.clone());
+        }
+
+        let all_steps = services.list_all_steps().await?;
+        if let Some(other) = all_steps.iter().find(|s| s.name == *target_input) {
+            return Err(ServiceError::InvalidInput(format!(
+                "Target step belongs to workflow '{}' but task is in workflow '{}'. \
+                 Use 'vtb workflow assign' to change workflows first.",
+                other.workflow_id, wf_id
+            )));
+        }
+
+        Err(ServiceError::InvalidInput(format!(
+            "Step name '{}' not found in workflow. Use 'vtb step list {}' to see available steps.",
+            target_input, wf_id
+        )))
+    }
+
+    async fn validate_transition(
+        &self,
+        current_step_id: vertebrae_core::StepId,
+        target_step: &vertebrae_core::Step,
+        target_step_id: vertebrae_core::StepId,
+        services: &GraphqlClient,
+    ) -> Result<(), ServiceError> {
+        let current_step = services.get_step(current_step_id).await?.ok_or_else(|| {
+            ServiceError::InvalidInput(format!(
+                "Task's current step '{}' not found (invariant violation)",
+                current_step_id
+            ))
+        })?;
+
+        let is_valid = current_step.transitions_to.contains(&target_step_id);
+        if is_valid || current_step_id == target_step_id {
+            return Ok(());
+        }
+
+        let steps = services
+            .list_steps_for_workflow(target_step.workflow_id)
+            .await?;
+        let valid_transitions: Vec<String> = current_step
+            .transitions_to
+            .iter()
+            .filter_map(|t| steps.iter().find(|s| s.id.as_ref() == Some(t)))
+            .map(|s| {
+                let id = s.id.map_or_else(|| "?".to_string(), |id| id.to_string());
+                format!("{} ({id})", s.name)
+            })
+            .collect();
+
+        let hint = if valid_transitions.is_empty() {
+            "This step has no valid transitions (terminal state).".to_string()
         } else {
-            // Treat as step name — resolve via the task's workflow
-            let wf_id = from_workflow.as_ref().ok_or_else(|| {
-                ServiceError::InvalidInput(format!(
-                    "Task '{}' is not assigned to any workflow. \
-                     Use 'vtb workflow assign' first.",
-                    id
-                ))
-            })?;
-
-            let steps = services.list_steps_for_workflow(*wf_id).await?;
-
-            match steps.iter().find(|s| s.name == target_input) {
-                Some(step) => step.clone(),
-                None => {
-                    // Check if the name exists in another workflow
-                    let all_steps = services.list_all_steps().await?;
-                    if let Some(other) = all_steps.iter().find(|s| s.name == target_input) {
-                        return Err(ServiceError::InvalidInput(format!(
-                            "Target step belongs to workflow '{}' but task is in workflow '{}'. \
-                             Use 'vtb workflow assign' to change workflows first.",
-                            other.workflow_id, wf_id
-                        )));
-                    }
-                    return Err(ServiceError::InvalidInput(format!(
-                        "Step name '{}' not found in workflow. \
-                         Use 'vtb step list {}' to see available steps.",
-                        target_input, wf_id
-                    )));
-                }
-            }
+            format!(
+                "Valid transitions from '{}': {}",
+                current_step.name,
+                valid_transitions.join(", ")
+            )
         };
 
-        let target_step_id = target_step.id.expect("resolved step must have an ID");
+        Err(ServiceError::InvalidInput(format!(
+            "Invalid step transition from '{}' to '{}'. {}",
+            current_step.name, target_step.name, hint
+        )))
+    }
+
+    pub async fn execute(
+        &self,
+        services: &GraphqlClient,
+    ) -> Result<TransitionToResult, ServiceError> {
+        let id = self.id.to_lowercase();
+        let task_id = crate::commands::id(&id)?;
+        let task = services.get_task(task_id).await?;
+        let from_workflow = task.workflow_id;
+        let from_step = task.current_step_id;
+
+        let target_step = self
+            .resolve_target_step(&id, from_workflow, services)
+            .await?;
+        let target_step_id = target_step.id.ok_or_else(|| {
+            ServiceError::InvalidInput("Resolved target step is missing an ID".to_string())
+        })?;
         let target_workflow_id = target_step.workflow_id;
 
-        // Validate the task is assigned to the same workflow
-        if let Some(current_wf_id) = &from_workflow {
-            if current_wf_id != &target_workflow_id {
+        match from_workflow {
+            Some(current_wf_id) if current_wf_id != target_workflow_id => {
                 return Err(ServiceError::InvalidInput(format!(
                     "Target step belongs to workflow '{}' but task is in workflow '{}'. \
                      Use 'vtb workflow assign' to change workflows first.",
                     target_workflow_id, current_wf_id
                 )));
             }
-        } else {
-            return Err(ServiceError::InvalidInput(format!(
-                "Task '{}' is not assigned to any workflow. \
-                 Use 'vtb workflow assign' first.",
-                id
-            )));
-        }
-
-        // Validate the transition if not skipped
-        if !self.skip_validation
-            && let Some(current_step_id) = &from_step
-        {
-            let current_step = services.get_step(*current_step_id).await?.ok_or_else(|| {
-                ServiceError::InvalidInput(format!(
-                    "Task's current step '{}' not found (invariant violation)",
-                    current_step_id
-                ))
-            })?;
-
-            let is_valid_transition = current_step
-                .transitions_to
-                .iter()
-                .any(|t| t == &target_step_id);
-
-            let is_same_step = current_step_id == &target_step_id;
-
-            if !is_valid_transition && !is_same_step {
-                // Get valid transition names for the error message
-                let steps = services.list_steps_for_workflow(target_workflow_id).await?;
-                let valid_transitions: Vec<String> = current_step
-                    .transitions_to
-                    .iter()
-                    .filter_map(|t| steps.iter().find(|s| s.id.as_ref() == Some(t)))
-                    .map(|s| {
-                        let id = s.id.map_or_else(|| "?".to_string(), |id| id.to_string());
-                        format!("{} ({id})", s.name)
-                    })
-                    .collect();
-
-                let hint = if valid_transitions.is_empty() {
-                    "This step has no valid transitions (terminal state).".to_string()
-                } else {
-                    format!(
-                        "Valid transitions from '{}': {}",
-                        current_step.name,
-                        valid_transitions.join(", ")
-                    )
-                };
-
+            None => {
                 return Err(ServiceError::InvalidInput(format!(
-                    "Invalid step transition from '{}' to '{}'. {}",
-                    current_step.name, target_step.name, hint
+                    "Task '{}' is not assigned to any workflow. Use 'vtb workflow assign' first.",
+                    id
                 )));
             }
+            Some(_) => {}
         }
 
-        // Skip the backend call if already on the target step (no-op)
-        let is_same_step = from_step.as_ref() == Some(&target_step_id);
-        if !is_same_step {
+        if !self.skip_validation
+            && let Some(current_step_id) = from_step
+        {
+            self.validate_transition(current_step_id, &target_step, target_step_id, services)
+                .await?;
+        }
+
+        if from_step != Some(target_step_id) {
             if self.skip_validation {
                 services.advance_to_step(task_id, target_step_id).await?;
             } else {
@@ -252,22 +252,17 @@ impl TransitionToCommand {
             }
         }
 
-        // Resolve names for display
-        let target_step_name = Some(target_step.name.clone());
-        let workflow = services.get_workflow(target_workflow_id).await?;
-        let target_workflow_name = workflow.name;
-
-        let from_workflow_name = from_workflow.as_ref().map(|_| target_workflow_name.clone());
-        let from_step_name = if let Some(step_id) = &from_step {
-            services.get_step(*step_id).await?.map(|s| s.name)
-        } else {
-            None
+        let target_workflow_name = services.get_workflow(target_workflow_id).await?.name;
+        let from_workflow_name = from_workflow.map(|_| target_workflow_name.clone());
+        let from_step_name = match from_step {
+            Some(step_id) => services.get_step(step_id).await?.map(|s| s.name),
+            None => None,
         };
 
         Ok(TransitionToResult {
             id,
             target_workflow: target_workflow_name,
-            target_step: target_step_name,
+            target_step: Some(target_step.name),
             from_workflow: from_workflow_name,
             from_step: from_step_name,
             validation_skipped: self.skip_validation,

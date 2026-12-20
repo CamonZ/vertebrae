@@ -202,11 +202,48 @@ fn apply_mappings(report: &mut WorkflowImportReport, result: WorkflowBundleImpor
     }
 }
 
-#[expect(
-    clippy::expect_used,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+fn append_import_details(output: &mut String, report: &WorkflowImportReport) {
+    if report.conflicts.is_empty() {
+        let _ = writeln!(output, "Conflicts: none");
+    } else {
+        let _ = writeln!(output, "Conflicts:");
+        for conflict in &report.conflicts {
+            let existing = conflict
+                .existing_workflow_id
+                .map(|id| format!(" (existing ID {id})"))
+                .unwrap_or_default();
+            let _ = writeln!(
+                output,
+                "  - {} / {:?}: {}{}",
+                conflict.workflow_ref, conflict.name, conflict.reason, existing
+            );
+        }
+    }
+
+    if let Some(workflow_mappings) = &report.workflow_mappings {
+        let _ = writeln!(output, "Workflow mappings:");
+        for (workflow_ref, id) in workflow_mappings {
+            let _ = writeln!(output, "  {workflow_ref} -> {id}");
+        }
+    }
+
+    if let Some(step_mappings) = &report.step_mappings {
+        let _ = writeln!(output, "Step mappings:");
+        for (workflow_ref, mappings) in step_mappings {
+            for (step_ref, id) in mappings {
+                let _ = writeln!(output, "  {workflow_ref}/{step_ref} -> {id}");
+            }
+        }
+    }
+
+    if !report.warnings.is_empty() {
+        let _ = writeln!(output, "Warnings:");
+        for warning in &report.warnings {
+            let _ = writeln!(output, "  - {warning}");
+        }
+    }
+}
+
 fn render_human(report: &WorkflowImportReport) -> String {
     let mut output = String::new();
     let title = match report.status {
@@ -214,77 +251,33 @@ fn render_human(report: &WorkflowImportReport) -> String {
         "committed" => "Workflow bundle import committed",
         _ => "Workflow bundle import",
     };
-    writeln!(&mut output, "{title}").expect("writing to String cannot fail");
-    writeln!(&mut output, "Destination: {}", report.destination)
-        .expect("writing to String cannot fail");
-    writeln!(&mut output, "Workflows: {}", report.workflow_count)
-        .expect("writing to String cannot fail");
-    writeln!(&mut output, "Steps: {}", report.step_count).expect("writing to String cannot fail");
-    writeln!(&mut output, "Step edges: {}", report.step_edge_count)
-        .expect("writing to String cannot fail");
-    writeln!(
+
+    let _ = writeln!(&mut output, "{title}");
+    let _ = writeln!(&mut output, "Destination: {}", report.destination);
+    let _ = writeln!(&mut output, "Workflows: {}", report.workflow_count);
+    let _ = writeln!(&mut output, "Steps: {}", report.step_count);
+    let _ = writeln!(&mut output, "Step edges: {}", report.step_edge_count);
+    let _ = writeln!(
         &mut output,
         "Workflow edges: {}",
         report.workflow_edge_count
-    )
-    .expect("writing to String cannot fail");
-    writeln!(&mut output, "Create plan:").expect("writing to String cannot fail");
+    );
+    let _ = writeln!(&mut output, "Create plan:");
+
     for plan in &report.create_plan {
-        writeln!(
+        let suffix = if plan.is_default { ", default" } else { "" };
+        let _ = writeln!(
             &mut output,
-            "  - {} ({:?}, {} steps{})",
-            plan.workflow_ref,
-            plan.name,
-            plan.step_count,
-            if plan.is_default { ", default" } else { "" }
-        )
-        .expect("writing to String cannot fail");
+            "  - {} ({:?}, {} steps{suffix})",
+            plan.workflow_ref, plan.name, plan.step_count,
+        );
     }
+
     if let Some(default) = &report.proposed_default {
-        writeln!(&mut output, "Proposed default: {default}")
-            .expect("writing to String cannot fail");
-    }
-    if report.conflicts.is_empty() {
-        writeln!(&mut output, "Conflicts: none").expect("writing to String cannot fail");
-    } else {
-        writeln!(&mut output, "Conflicts:").expect("writing to String cannot fail");
-        for conflict in &report.conflicts {
-            let existing = conflict
-                .existing_workflow_id
-                .map(|id| format!(" (existing ID {id})"))
-                .unwrap_or_default();
-            writeln!(
-                &mut output,
-                "  - {} / {:?}: {}{}",
-                conflict.workflow_ref, conflict.name, conflict.reason, existing
-            )
-            .expect("writing to String cannot fail");
-        }
+        let _ = writeln!(&mut output, "Proposed default: {default}");
     }
 
-    if let Some(workflow_mappings) = &report.workflow_mappings {
-        writeln!(&mut output, "Workflow mappings:").expect("writing to String cannot fail");
-        for (workflow_ref, id) in workflow_mappings {
-            writeln!(&mut output, "  {workflow_ref} -> {id}")
-                .expect("writing to String cannot fail");
-        }
-    }
-    if let Some(step_mappings) = &report.step_mappings {
-        writeln!(&mut output, "Step mappings:").expect("writing to String cannot fail");
-        for (workflow_ref, mappings) in step_mappings {
-            for (step_ref, id) in mappings {
-                writeln!(&mut output, "  {workflow_ref}/{step_ref} -> {id}")
-                    .expect("writing to String cannot fail");
-            }
-        }
-    }
-
-    if !report.warnings.is_empty() {
-        writeln!(&mut output, "Warnings:").expect("writing to String cannot fail");
-        for warning in &report.warnings {
-            writeln!(&mut output, "  - {warning}").expect("writing to String cannot fail");
-        }
-    }
+    append_import_details(&mut output, report);
     output
 }
 

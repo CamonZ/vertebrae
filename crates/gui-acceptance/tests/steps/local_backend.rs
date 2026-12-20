@@ -76,7 +76,7 @@ async fn remove_containers(state: &Value) {
 }
 
 async fn invoke(world: &mut GuiWorld, command: &str, args: Value) -> Value {
-    let wd = world.webdriver.as_ref().expect("Podman WebDriver").clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::wait_for_js(
         &client,

@@ -10,7 +10,7 @@ use vertebrae_core::{Level, Priority};
 use vertebrae_sacrum_client::GraphqlClient;
 
 /// Create a new task
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct AddCommand {
     /// Title of the task
     #[arg(required = true)]

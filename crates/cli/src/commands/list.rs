@@ -38,7 +38,7 @@ pub struct TaskSummary {
 }
 
 /// List tasks with optional filters
-#[derive(Debug, Args)]
+#[derive(Debug, Default, Args)]
 pub struct ListCommand {
     /// Filter by level (can be specified multiple times)
     #[arg(short, long = "level", value_parser = parse_level)]

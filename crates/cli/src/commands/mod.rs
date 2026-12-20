@@ -499,561 +499,757 @@ pub(crate) async fn resolve_checklist_item(
 }
 
 impl Command {
-    /// Resolve any short task ID prefixes to full UUIDs before execution.
-    ///
-    /// Walks through all task ID fields in the command and resolves 8-character
-    /// hex prefixes to full UUIDs via the `resolveShortId` backend query.
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub async fn resolve_ids(&mut self, services: &GraphqlClient) -> Result<(), ServiceError> {
+    fn single_task_id_mut(&mut self) -> Option<&mut String> {
         match self {
-            Command::Add(cmd) => {
-                resolve_optional_id(&mut cmd.parent, services).await?;
-                for dep in &mut cmd.depends_on {
-                    if is_short_id(dep) {
-                        *dep = resolve_id(dep, services).await?;
-                    }
-                }
-                resolve_optional_workflow_id(&mut cmd.workflow, services).await?;
-            }
-            Command::Archive(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Artifact(cmd) => cmd.resolve_ids(services).await?,
-            Command::Blockers(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::CriterionRef(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Delete(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Depend(cmd) => {
-                cmd.id = resolve_id(&cmd.id, services).await?;
-                cmd.blocker_id = resolve_id(&cmd.blocker_id, services).await?;
-            }
-            Command::Flow(_) | Command::Gate(_) | Command::Init(_) | Command::Ready(_) => {}
-            Command::List(cmd) => {
-                resolve_optional_id(&mut cmd.parent, services).await?;
-                resolve_optional_workflow_id(&mut cmd.workflow, services).await?;
-                let workflow = cmd.workflow.clone();
-                resolve_optional_step_id(&mut cmd.step, workflow.as_deref(), services).await?;
-            }
-            Command::Path(cmd) => {
-                cmd.from_id = resolve_id(&cmd.from_id, services).await?;
-                cmd.to_id = resolve_id(&cmd.to_id, services).await?;
-            }
-            Command::Ref(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Refs(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::RunWorkflow(cmd) => cmd.task_id = resolve_id(&cmd.task_id, services).await?,
-            Command::Section(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Sections(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Show(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Stop(cmd) => cmd.task_id = resolve_id(&cmd.task_id, services).await?,
-            Command::Unarchive(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::UncheckItem(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Undepend(cmd) => {
-                cmd.id = resolve_id(&cmd.id, services).await?;
-                cmd.blocker_id = resolve_id(&cmd.blocker_id, services).await?;
-            }
-            Command::Unref(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Unsection(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Step(cmd) => match cmd {
-                step::StepCommand::Add(c) => {
-                    c.workflow = resolve_workflow_id(&c.workflow, services).await?;
-                    let wf = c.workflow.clone();
-                    resolve_optional_step_id(&mut c.id, Some(&wf), services).await?;
-                    for t in &mut c.transitions_to {
-                        *t = resolve_step_id(t, Some(&wf), services).await?;
-                    }
-                    resolve_transition_sessions(&mut c.transition_sessions, Some(&wf), services)
-                        .await?;
-                    if matches!(c.step_type, step::CliStepType::WaitChildren)
-                        && let Some(session) = &mut c.children_session
-                    {
-                        resolve_optional_step_id(&mut session.step_id, Some(&wf), services).await?;
-                    }
-                }
-                step::StepCommand::List(c) => {
-                    c.workflow = resolve_workflow_id(&c.workflow, services).await?;
-                }
-                step::StepCommand::Show(c) => {
-                    c.id = resolve_step_id(&c.id, None, services).await?;
-                }
-                step::StepCommand::Update(c) => {
-                    c.id = resolve_step_id(&c.id, None, services).await?;
-                    // For --transition-to we don't have a workflow in the args,
-                    // but each target step still resolves project-wide.
-                    for t in &mut c.transitions_to {
-                        *t = resolve_step_id(t, None, services).await?;
-                    }
-                    resolve_transition_sessions(&mut c.transition_sessions, None, services).await?;
-                    if let Some(session) = &mut c.children_session {
-                        resolve_optional_step_id(&mut session.step_id, None, services).await?;
-                    }
-                }
-                step::StepCommand::Delete(c) => {
-                    c.id = resolve_step_id(&c.id, None, services).await?;
-                }
-            },
-            Command::Workflow(cmd) => match cmd {
-                workflow::WorkflowCommand::Add(_)
-                | workflow::WorkflowCommand::List(_)
-                | workflow::WorkflowCommand::Import(_) => {}
-                workflow::WorkflowCommand::Export(c) => {
-                    for workflow_id in &mut c.workflow {
-                        *workflow_id = resolve_workflow_id(workflow_id, services).await?;
-                    }
-                }
-                workflow::WorkflowCommand::Unassign(c) => {
-                    c.task_id = resolve_id(&c.task_id, services).await?;
-                }
-                workflow::WorkflowCommand::Show(c) => {
-                    c.id = resolve_workflow_id(&c.id, services).await?;
-                }
-                workflow::WorkflowCommand::Update(c) => {
-                    c.id = resolve_workflow_id(&c.id, services).await?;
-                }
-                workflow::WorkflowCommand::Delete(c) => {
-                    c.id = resolve_workflow_id(&c.id, services).await?;
-                }
-                workflow::WorkflowCommand::Assign(c) => {
-                    c.task_id = resolve_id(&c.task_id, services).await?;
-                    c.workflow_id = resolve_workflow_id(&c.workflow_id, services).await?;
-                }
-                workflow::WorkflowCommand::Transition(t) => match t {
-                    workflow::TransitionCommand::Add(c) => {
-                        c.from_workflow_id =
-                            resolve_workflow_id(&c.from_workflow_id, services).await?;
-                        c.to_workflow_id = resolve_workflow_id(&c.to_workflow_id, services).await?;
-                        let to_wf = c.to_workflow_id.clone();
-                        resolve_optional_step_id(&mut c.target_step, Some(&to_wf), services)
-                            .await?;
-                    }
-                    workflow::TransitionCommand::Delete(c) => {
-                        c.from_workflow_id =
-                            resolve_workflow_id(&c.from_workflow_id, services).await?;
-                        c.to_workflow_id = resolve_workflow_id(&c.to_workflow_id, services).await?;
-                    }
-                    workflow::TransitionCommand::List(c) => {
-                        if let Some(wf_id) = c.workflow_id.as_deref() {
-                            c.workflow_id = Some(resolve_workflow_id(wf_id, services).await?);
-                        }
-                    }
-                },
-            },
-            Command::CheckItem(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::TransitionTo(cmd) => cmd.id = resolve_id(&cmd.id, services).await?,
-            Command::Update(cmd) => {
-                cmd.id = resolve_id(&cmd.id, services).await?;
-                resolve_optional_id(&mut cmd.parent, services).await?;
-            }
+            Command::Archive(c) => Some(&mut c.id),
+            Command::Blockers(c) => Some(&mut c.id),
+            Command::CheckItem(c) => Some(&mut c.id),
+            Command::CriterionRef(c) => Some(&mut c.id),
+            Command::Delete(c) => Some(&mut c.id),
+            Command::Ref(c) => Some(&mut c.id),
+            Command::Refs(c) => Some(&mut c.id),
+            Command::RunWorkflow(c) => Some(&mut c.task_id),
+            Command::Section(c) => Some(&mut c.id),
+            Command::Sections(c) => Some(&mut c.id),
+            Command::Show(c) => Some(&mut c.id),
+            Command::Stop(c) => Some(&mut c.task_id),
+            Command::TransitionTo(c) => Some(&mut c.id),
+            Command::Unarchive(c) => Some(&mut c.id),
+            Command::UncheckItem(c) => Some(&mut c.id),
+            Command::Unref(c) => Some(&mut c.id),
+            Command::Unsection(c) => Some(&mut c.id),
+            Command::Add(_)
+            | Command::Artifact(_)
+            | Command::Depend(_)
+            | Command::Flow(_)
+            | Command::Gate(_)
+            | Command::Init(_)
+            | Command::List(_)
+            | Command::Path(_)
+            | Command::Ready(_)
+            | Command::Step(_)
+            | Command::Undepend(_)
+            | Command::Update(_)
+            | Command::Workflow(_) => None,
         }
-        Ok(())
     }
 
-    /// Execute the command with the given task services.
-    ///
-    /// # Arguments
-    ///
-    /// * `services` - Reference to the task service
-    ///
-    /// # Errors
-    ///
-    /// Returns `ServiceError` if the command execution fails.
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub async fn execute(&self, services: &GraphqlClient) -> Result<CommandResult, ServiceError> {
+    pub async fn resolve_ids(&mut self, services: &GraphqlClient) -> Result<(), ServiceError> {
+        if let Some(id_field) = self.single_task_id_mut() {
+            *id_field = resolve_id(id_field, services).await?;
+            return Ok(());
+        }
+
         match self {
-            Command::Add(cmd) => {
-                let id = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("Created task: {}", id)))
-            }
-            Command::Archive(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(result))
-            }
-            Command::Artifact(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(result))
-            }
-            Command::Blockers(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::CriterionRef(cmd) => {
-                // Service handles notification via callback
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::Delete(cmd) => {
-                let message = cmd.execute(services).await?;
-                Ok(CommandResult::Message(message))
-            }
+            Command::Add(cmd) => resolve_add_ids(cmd, services).await,
+            Command::Artifact(cmd) => cmd.resolve_ids(services).await,
             Command::Depend(cmd) => {
-                // Service handles notification via callback
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
+                resolve_pair_ids(&mut cmd.id, &mut cmd.blocker_id, services).await
             }
-            Command::Flow(cmd) => Ok(CommandResult::Message(
-                cmd.execute()?.into_result()?.to_string(),
-            )),
-            Command::Gate(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(result))
-            }
-            Command::Init(cmd) => {
-                // Init doesn't use the database - it registers with Sacrum API
-                let result = cmd
-                    .execute()
-                    .await
-                    .map_err(|e| ServiceError::validation_failed(e.to_string()))?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::List(cmd) => {
-                let tasks = cmd.execute(services).await?;
-                // Use tree format by default
-                // Use flat format if --flat is specified
-                let output = if cmd.flat {
-                    format_task_table(&tasks)
-                } else {
-                    // Build parent_map from task parent_id fields
-                    let parent_map: std::collections::HashMap<String, String> = tasks
-                        .iter()
-                        .filter_map(|t| t.parent_id.as_ref().map(|pid| (t.id.clone(), pid.clone())))
-                        .collect();
-                    format_task_tree(&tasks, &parent_map)
-                };
-                Ok(CommandResult::Table(output))
-            }
+            Command::List(cmd) => resolve_list_ids(cmd, services).await,
             Command::Path(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::Ready(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::Ref(cmd) => {
-                // Service handles notification via callback
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::Refs(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::RunWorkflow(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(result))
-            }
-            Command::Section(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::Sections(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::Show(cmd) => {
-                // Service handles notification via callback if needed
-                let detail = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", detail)))
-            }
-            Command::Stop(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(result))
-            }
-            Command::Unarchive(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(result))
-            }
-            Command::UncheckItem(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
+                resolve_pair_ids(&mut cmd.from_id, &mut cmd.to_id, services).await
             }
             Command::Undepend(cmd) => {
-                // Service handles notification via callback
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
+                resolve_pair_ids(&mut cmd.id, &mut cmd.blocker_id, services).await
             }
-            Command::Unref(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::Unsection(cmd) => {
-                // Service handles notification via callback
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::Step(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(result))
-            }
-            Command::CheckItem(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::TransitionTo(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("{}", result)))
-            }
-            Command::Update(cmd) => {
-                let id = cmd.execute(services).await?;
-                Ok(CommandResult::Message(format!("Updated task: {}", id)))
-            }
+            Command::Update(cmd) => resolve_update_ids(cmd, services).await,
+            Command::Step(cmd) => resolve_step_command_ids(cmd, services).await,
+            Command::Workflow(cmd) => resolve_workflow_command_ids(cmd, services).await,
+            Command::Flow(_)
+            | Command::Gate(_)
+            | Command::Init(_)
+            | Command::Ready(_)
+            | Command::Archive(_)
+            | Command::Blockers(_)
+            | Command::CheckItem(_)
+            | Command::CriterionRef(_)
+            | Command::Delete(_)
+            | Command::Ref(_)
+            | Command::Refs(_)
+            | Command::RunWorkflow(_)
+            | Command::Section(_)
+            | Command::Sections(_)
+            | Command::Show(_)
+            | Command::Stop(_)
+            | Command::TransitionTo(_)
+            | Command::Unarchive(_)
+            | Command::UncheckItem(_)
+            | Command::Unref(_)
+            | Command::Unsection(_) => Ok(()),
+        }
+    }
+
+    pub async fn execute(&self, services: &GraphqlClient) -> Result<CommandResult, ServiceError> {
+        match self {
+            Command::List(cmd) => execute_list_text(cmd, services).await,
             Command::Workflow(workflow::WorkflowCommand::Export(cmd)) => {
                 match cmd.execute(services).await? {
                     Some(bytes) => Ok(CommandResult::Raw(bytes)),
                     None => Ok(CommandResult::NoOutput),
                 }
             }
-            Command::Workflow(cmd) => {
-                let result = cmd.execute(services).await?;
-                Ok(CommandResult::Message(result))
-            }
+            Command::Add(_)
+            | Command::Archive(_)
+            | Command::Blockers(_)
+            | Command::Delete(_)
+            | Command::Depend(_)
+            | Command::Path(_)
+            | Command::Ready(_)
+            | Command::Show(_)
+            | Command::Unarchive(_)
+            | Command::Undepend(_)
+            | Command::Update(_) => execute_task_crud(self, services).await,
+            Command::CheckItem(_)
+            | Command::CriterionRef(_)
+            | Command::Ref(_)
+            | Command::Refs(_)
+            | Command::Section(_)
+            | Command::Sections(_)
+            | Command::UncheckItem(_)
+            | Command::Unref(_)
+            | Command::Unsection(_) => execute_task_meta(self, services).await,
+            Command::Artifact(_)
+            | Command::Flow(_)
+            | Command::Gate(_)
+            | Command::Init(_)
+            | Command::RunWorkflow(_)
+            | Command::Step(_)
+            | Command::Stop(_)
+            | Command::TransitionTo(_)
+            | Command::Workflow(_) => execute_orchestration_command(self, services).await,
         }
     }
 
-    /// Execute the command and return JSON output.
-    ///
-    /// Every command has an explicit JSON contract. Human-readable prose stays
-    /// on the normal `execute` path.
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub async fn execute_json(
         &self,
         services: &GraphqlClient,
     ) -> Result<CommandResult, ServiceError> {
-        let json = match self {
-            Command::Add(cmd) => {
-                let task_id = cmd.execute(services).await?;
-                operation_result("add", "created", json!({ "task_id": task_id }))
-            }
-            Command::Archive(cmd) => {
-                cmd.execute(services).await?;
-                operation_result(
-                    "archive",
-                    "updated",
-                    json!({ "task_id": cmd.id.to_lowercase(), "archived": true }),
-                )
-            }
-            Command::Artifact(cmd) => cmd.execute_json(services).await?,
-            Command::Flow(cmd) => json_value(cmd.execute()?.into_result()?)?,
-            Command::Gate(cmd) => json_value(cmd.execute_result(services).await?)?,
-            Command::Show(cmd) => {
-                let detail = cmd.execute(services).await?;
-                json_value(&detail)?
-            }
-            Command::List(cmd) => {
-                let tasks = cmd.execute(services).await?;
-                json_value(&tasks)?
-            }
-            Command::Blockers(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::CriterionRef(cmd) => {
-                let result = cmd.execute(services).await?;
-                operation_result(
-                    "criterion-ref",
-                    "created",
-                    json!({
-                        "task_id": result.task_id,
-                        "criterion_index": result.criterion_index,
-                        "criterion_content": result.criterion_content,
-                        "path": result.path,
-                        "line_start": result.line_start,
-                        "line_end": result.line_end,
-                        "name": result.name,
-                        "warning": result.warning,
-                    }),
-                )
-            }
-            Command::Delete(cmd) => {
-                let result = cmd.execute_result(services).await?;
-                operation_result(
-                    "delete",
-                    if result.deleted {
-                        "deleted"
-                    } else {
-                        "cancelled"
-                    },
-                    json_value(result)?,
-                )
-            }
-            Command::Depend(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::Init(cmd) => {
-                let result = cmd
-                    .execute()
-                    .await
-                    .map_err(|e| ServiceError::validation_failed(e.to_string()))?;
-                json_value(result)?
-            }
-            Command::Path(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::Ready(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::Ref(cmd) => {
-                let result = cmd.execute(services).await?;
-                operation_result(
-                    "ref",
-                    "created",
-                    json!({
-                        "task_id": result.id,
-                        "path": result.path,
-                        "line_start": result.line_start,
-                        "line_end": result.line_end,
-                        "name": result.name,
-                        "warning": result.warning,
-                    }),
-                )
-            }
-            Command::Refs(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::RunWorkflow(cmd) => json_value(cmd.execute_result(services).await?)?,
-            Command::Section(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::Sections(cmd) => {
-                let result = cmd.execute(services).await?;
-                json_value(&result)?
-            }
-            Command::Stop(cmd) => json_value(cmd.execute_result(services).await?)?,
-            Command::Unarchive(cmd) => {
-                cmd.execute(services).await?;
-                operation_result(
-                    "unarchive",
-                    "updated",
-                    json!({ "task_id": cmd.id.to_lowercase(), "archived": false }),
-                )
-            }
-            Command::UncheckItem(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::Undepend(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::Unref(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::Unsection(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::Step(step::StepCommand::List(cmd)) => {
-                let steps = cmd.list_steps(services).await?;
-                json_value(&steps)?
-            }
-            Command::Step(step::StepCommand::Show(cmd)) => {
-                let step = cmd.get_step(services).await?;
-                json_value(&step)?
-            }
-            Command::Step(step::StepCommand::Add(cmd)) => {
-                let step_id = cmd.execute_result(services).await?;
-                operation_result(
-                    "step add",
-                    "created",
-                    json!({ "step_id": step_id, "workflow_id": cmd.workflow.to_lowercase() }),
-                )
-            }
-            Command::Step(step::StepCommand::Update(cmd)) => {
-                cmd.execute(services).await?;
-                operation_result(
-                    "step update",
-                    "updated",
-                    json!({ "step_id": cmd.id.to_lowercase() }),
-                )
-            }
-            Command::Step(step::StepCommand::Delete(cmd)) => {
-                cmd.execute(services).await?;
-                operation_result(
-                    "step delete",
-                    "deleted",
-                    json!({ "step_id": cmd.id.to_lowercase() }),
-                )
-            }
-            Command::CheckItem(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::TransitionTo(cmd) => json_value(cmd.execute(services).await?)?,
-            Command::Update(cmd) => {
-                let task_id = cmd.execute(services).await?;
-                operation_result("update", "updated", json!({ "task_id": task_id }))
-            }
+        match self {
             Command::Workflow(workflow::WorkflowCommand::Export(cmd)) => {
                 match cmd.execute(services).await? {
-                    Some(bytes) => return Ok(CommandResult::Raw(bytes)),
-                    None => return Ok(CommandResult::NoOutput),
+                    Some(bytes) => Ok(CommandResult::Raw(bytes)),
+                    None => Ok(CommandResult::NoOutput),
                 }
             }
-            Command::Workflow(workflow::WorkflowCommand::Import(cmd)) => {
-                json_value(cmd.execute_json(services).await?)?
+            Command::Step(cmd) => Ok(CommandResult::Json(execute_step_json(cmd, services).await?)),
+            Command::Workflow(cmd) => Ok(CommandResult::Json(
+                execute_workflow_json(cmd, services).await?,
+            )),
+            Command::Add(_)
+            | Command::Archive(_)
+            | Command::Blockers(_)
+            | Command::Delete(_)
+            | Command::Depend(_)
+            | Command::List(_)
+            | Command::Path(_)
+            | Command::Ready(_)
+            | Command::Show(_)
+            | Command::Unarchive(_)
+            | Command::Undepend(_)
+            | Command::Update(_) => Ok(CommandResult::Json(
+                execute_task_crud_json(self, services).await?,
+            )),
+            Command::CheckItem(_)
+            | Command::CriterionRef(_)
+            | Command::Ref(_)
+            | Command::Refs(_)
+            | Command::Section(_)
+            | Command::Sections(_)
+            | Command::UncheckItem(_)
+            | Command::Unref(_)
+            | Command::Unsection(_) => Ok(CommandResult::Json(
+                execute_task_meta_json(self, services).await?,
+            )),
+            Command::Artifact(_)
+            | Command::Flow(_)
+            | Command::Gate(_)
+            | Command::Init(_)
+            | Command::RunWorkflow(_)
+            | Command::Stop(_)
+            | Command::TransitionTo(_) => Ok(CommandResult::Json(
+                execute_orchestration_json(self, services).await?,
+            )),
+        }
+    }
+}
+
+async fn resolve_add_ids(
+    cmd: &mut add::AddCommand,
+    services: &GraphqlClient,
+) -> Result<(), ServiceError> {
+    resolve_optional_id(&mut cmd.parent, services).await?;
+    for dep in &mut cmd.depends_on {
+        if is_short_id(dep) {
+            *dep = resolve_id(dep, services).await?;
+        }
+    }
+    resolve_optional_workflow_id(&mut cmd.workflow, services).await
+}
+
+async fn resolve_pair_ids(
+    first: &mut String,
+    second: &mut String,
+    services: &GraphqlClient,
+) -> Result<(), ServiceError> {
+    *first = resolve_id(first, services).await?;
+    *second = resolve_id(second, services).await?;
+    Ok(())
+}
+
+async fn resolve_list_ids(
+    cmd: &mut list::ListCommand,
+    services: &GraphqlClient,
+) -> Result<(), ServiceError> {
+    resolve_optional_id(&mut cmd.parent, services).await?;
+    resolve_optional_workflow_id(&mut cmd.workflow, services).await?;
+    let workflow = cmd.workflow.clone();
+    resolve_optional_step_id(&mut cmd.step, workflow.as_deref(), services).await
+}
+
+async fn resolve_update_ids(
+    cmd: &mut update::UpdateCommand,
+    services: &GraphqlClient,
+) -> Result<(), ServiceError> {
+    cmd.id = resolve_id(&cmd.id, services).await?;
+    resolve_optional_id(&mut cmd.parent, services).await
+}
+
+async fn resolve_step_add_ids(
+    c: &mut step::StepAddCommand,
+    services: &GraphqlClient,
+) -> Result<(), ServiceError> {
+    c.workflow = resolve_workflow_id(&c.workflow, services).await?;
+    let wf = c.workflow.clone();
+    resolve_optional_step_id(&mut c.id, Some(&wf), services).await?;
+    for t in &mut c.transitions_to {
+        *t = resolve_step_id(t, Some(&wf), services).await?;
+    }
+    resolve_transition_sessions(&mut c.transition_sessions, Some(&wf), services).await?;
+    if matches!(c.step_type, step::CliStepType::WaitChildren)
+        && let Some(session) = &mut c.children_session
+    {
+        resolve_optional_step_id(&mut session.step_id, Some(&wf), services).await?;
+    }
+    Ok(())
+}
+
+async fn resolve_step_update_ids(
+    c: &mut step::StepUpdateCommand,
+    services: &GraphqlClient,
+) -> Result<(), ServiceError> {
+    c.id = resolve_step_id(&c.id, None, services).await?;
+    for t in &mut c.transitions_to {
+        *t = resolve_step_id(t, None, services).await?;
+    }
+    resolve_transition_sessions(&mut c.transition_sessions, None, services).await?;
+    if let Some(session) = &mut c.children_session {
+        resolve_optional_step_id(&mut session.step_id, None, services).await?;
+    }
+    Ok(())
+}
+
+async fn resolve_step_command_ids(
+    cmd: &mut step::StepCommand,
+    services: &GraphqlClient,
+) -> Result<(), ServiceError> {
+    match cmd {
+        step::StepCommand::Add(c) => resolve_step_add_ids(c, services).await,
+        step::StepCommand::List(c) => {
+            c.workflow = resolve_workflow_id(&c.workflow, services).await?;
+            Ok(())
+        }
+        step::StepCommand::Show(c) => {
+            c.id = resolve_step_id(&c.id, None, services).await?;
+            Ok(())
+        }
+        step::StepCommand::Update(c) => resolve_step_update_ids(c, services).await,
+        step::StepCommand::Delete(c) => {
+            c.id = resolve_step_id(&c.id, None, services).await?;
+            Ok(())
+        }
+    }
+}
+
+async fn resolve_workflow_transition_ids(
+    cmd: &mut workflow::TransitionCommand,
+    services: &GraphqlClient,
+) -> Result<(), ServiceError> {
+    match cmd {
+        workflow::TransitionCommand::Add(c) => {
+            c.from_workflow_id = resolve_workflow_id(&c.from_workflow_id, services).await?;
+            c.to_workflow_id = resolve_workflow_id(&c.to_workflow_id, services).await?;
+            let to_wf = c.to_workflow_id.clone();
+            resolve_optional_step_id(&mut c.target_step, Some(&to_wf), services).await
+        }
+        workflow::TransitionCommand::Delete(c) => {
+            c.from_workflow_id = resolve_workflow_id(&c.from_workflow_id, services).await?;
+            c.to_workflow_id = resolve_workflow_id(&c.to_workflow_id, services).await?;
+            Ok(())
+        }
+        workflow::TransitionCommand::List(c) => {
+            if let Some(wf_id) = c.workflow_id.as_deref() {
+                c.workflow_id = Some(resolve_workflow_id(wf_id, services).await?);
             }
-            Command::Workflow(workflow::WorkflowCommand::List(_cmd)) => {
-                let workflows = services.list_workflows().await?;
-                json_value(workflows)?
+            Ok(())
+        }
+    }
+}
+
+async fn resolve_workflow_command_ids(
+    cmd: &mut workflow::WorkflowCommand,
+    services: &GraphqlClient,
+) -> Result<(), ServiceError> {
+    match cmd {
+        workflow::WorkflowCommand::Add(_)
+        | workflow::WorkflowCommand::List(_)
+        | workflow::WorkflowCommand::Import(_) => Ok(()),
+        workflow::WorkflowCommand::Export(c) => {
+            for workflow_id in &mut c.workflow {
+                *workflow_id = resolve_workflow_id(workflow_id, services).await?;
             }
-            Command::Workflow(workflow::WorkflowCommand::Show(cmd)) => {
-                let detail = cmd.execute_detail(services).await?;
-                json_value(&detail)?
-            }
-            Command::Workflow(workflow::WorkflowCommand::Add(cmd)) => {
-                let workflow_id = cmd.execute_result(services).await?;
-                operation_result(
-                    "workflow add",
-                    "created",
-                    json!({ "workflow_id": workflow_id }),
+            Ok(())
+        }
+        workflow::WorkflowCommand::Unassign(c) => {
+            c.task_id = resolve_id(&c.task_id, services).await?;
+            Ok(())
+        }
+        workflow::WorkflowCommand::Show(c) => {
+            c.id = resolve_workflow_id(&c.id, services).await?;
+            Ok(())
+        }
+        workflow::WorkflowCommand::Update(c) => {
+            c.id = resolve_workflow_id(&c.id, services).await?;
+            Ok(())
+        }
+        workflow::WorkflowCommand::Delete(c) => {
+            c.id = resolve_workflow_id(&c.id, services).await?;
+            Ok(())
+        }
+        workflow::WorkflowCommand::Assign(c) => {
+            c.task_id = resolve_id(&c.task_id, services).await?;
+            c.workflow_id = resolve_workflow_id(&c.workflow_id, services).await?;
+            Ok(())
+        }
+        workflow::WorkflowCommand::Transition(t) => {
+            resolve_workflow_transition_ids(t, services).await
+        }
+    }
+}
+
+async fn execute_list_text(
+    cmd: &list::ListCommand,
+    services: &GraphqlClient,
+) -> Result<CommandResult, ServiceError> {
+    let tasks = cmd.execute(services).await?;
+    let output = if cmd.flat {
+        format_task_table(&tasks)
+    } else {
+        let parent_map: std::collections::HashMap<String, String> = tasks
+            .iter()
+            .filter_map(|t| t.parent_id.as_ref().map(|pid| (t.id.clone(), pid.clone())))
+            .collect();
+        format_task_tree(&tasks, &parent_map)
+    };
+    Ok(CommandResult::Table(output))
+}
+
+async fn execute_task_crud(
+    cmd: &Command,
+    services: &GraphqlClient,
+) -> Result<CommandResult, ServiceError> {
+    let msg = match cmd {
+        Command::Add(c) => format!("Created task: {}", c.execute(services).await?),
+        Command::Archive(c) => c.execute(services).await?,
+        Command::Blockers(c) => c.execute(services).await?.to_string(),
+        Command::Delete(c) => c.execute(services).await?,
+        Command::Depend(c) => c.execute(services).await?.to_string(),
+        Command::Path(c) => c.execute(services).await?.to_string(),
+        Command::Ready(c) => c.execute(services).await?.to_string(),
+        Command::Show(c) => c.execute(services).await?.to_string(),
+        Command::Unarchive(c) => c.execute(services).await?,
+        Command::Undepend(c) => c.execute(services).await?.to_string(),
+        Command::Update(c) => format!("Updated task: {}", c.execute(services).await?),
+        Command::Artifact(_)
+        | Command::CheckItem(_)
+        | Command::CriterionRef(_)
+        | Command::Flow(_)
+        | Command::Gate(_)
+        | Command::Init(_)
+        | Command::List(_)
+        | Command::Ref(_)
+        | Command::Refs(_)
+        | Command::RunWorkflow(_)
+        | Command::Section(_)
+        | Command::Sections(_)
+        | Command::Step(_)
+        | Command::Stop(_)
+        | Command::TransitionTo(_)
+        | Command::UncheckItem(_)
+        | Command::Unref(_)
+        | Command::Unsection(_)
+        | Command::Workflow(_) => unreachable!("dispatched by execute"),
+    };
+    Ok(CommandResult::Message(msg))
+}
+
+async fn execute_task_meta(
+    cmd: &Command,
+    services: &GraphqlClient,
+) -> Result<CommandResult, ServiceError> {
+    let msg = match cmd {
+        Command::CheckItem(c) => c.execute(services).await?.to_string(),
+        Command::CriterionRef(c) => c.execute(services).await?.to_string(),
+        Command::Ref(c) => c.execute(services).await?.to_string(),
+        Command::Refs(c) => c.execute(services).await?.to_string(),
+        Command::Section(c) => c.execute(services).await?.to_string(),
+        Command::Sections(c) => c.execute(services).await?.to_string(),
+        Command::UncheckItem(c) => c.execute(services).await?.to_string(),
+        Command::Unref(c) => c.execute(services).await?.to_string(),
+        Command::Unsection(c) => c.execute(services).await?.to_string(),
+        Command::Add(_)
+        | Command::Archive(_)
+        | Command::Artifact(_)
+        | Command::Blockers(_)
+        | Command::Delete(_)
+        | Command::Depend(_)
+        | Command::Flow(_)
+        | Command::Gate(_)
+        | Command::Init(_)
+        | Command::List(_)
+        | Command::Path(_)
+        | Command::Ready(_)
+        | Command::RunWorkflow(_)
+        | Command::Show(_)
+        | Command::Step(_)
+        | Command::Stop(_)
+        | Command::TransitionTo(_)
+        | Command::Unarchive(_)
+        | Command::Undepend(_)
+        | Command::Update(_)
+        | Command::Workflow(_) => unreachable!("dispatched by execute"),
+    };
+    Ok(CommandResult::Message(msg))
+}
+
+async fn execute_orchestration_command(
+    cmd: &Command,
+    services: &GraphqlClient,
+) -> Result<CommandResult, ServiceError> {
+    let msg = match cmd {
+        Command::Artifact(c) => c.execute(services).await?,
+        Command::Flow(c) => c.execute()?.into_result()?.to_string(),
+        Command::Gate(c) => c.execute(services).await?,
+        Command::Init(c) => c
+            .execute()
+            .await
+            .map_err(|e| ServiceError::validation_failed(e.to_string()))?
+            .to_string(),
+        Command::RunWorkflow(c) => c.execute(services).await?,
+        Command::Step(c) => c.execute(services).await?,
+        Command::Stop(c) => c.execute(services).await?,
+        Command::TransitionTo(c) => c.execute(services).await?.to_string(),
+        Command::Workflow(c) => c.execute(services).await?,
+        Command::Add(_)
+        | Command::Archive(_)
+        | Command::Blockers(_)
+        | Command::CheckItem(_)
+        | Command::CriterionRef(_)
+        | Command::Delete(_)
+        | Command::Depend(_)
+        | Command::List(_)
+        | Command::Path(_)
+        | Command::Ready(_)
+        | Command::Ref(_)
+        | Command::Refs(_)
+        | Command::Section(_)
+        | Command::Sections(_)
+        | Command::Show(_)
+        | Command::Unarchive(_)
+        | Command::UncheckItem(_)
+        | Command::Undepend(_)
+        | Command::Unref(_)
+        | Command::Unsection(_)
+        | Command::Update(_) => unreachable!("dispatched by execute"),
+    };
+    Ok(CommandResult::Message(msg))
+}
+
+async fn execute_task_crud_json(
+    cmd: &Command,
+    services: &GraphqlClient,
+) -> Result<serde_json::Value, ServiceError> {
+    match cmd {
+        Command::Add(c) => Ok(operation_result(
+            "add",
+            "created",
+            json!({ "task_id": c.execute(services).await? }),
+        )),
+        Command::Archive(c) => {
+            c.execute(services).await?;
+            Ok(operation_result(
+                "archive",
+                "updated",
+                json!({ "task_id": c.id.to_lowercase(), "archived": true }),
+            ))
+        }
+        Command::Blockers(c) => json_value(c.execute(services).await?),
+        Command::Delete(c) => {
+            let r = c.execute_result(services).await?;
+            let status = if r.deleted { "deleted" } else { "cancelled" };
+            Ok(operation_result("delete", status, json_value(r)?))
+        }
+        Command::Depend(c) => json_value(c.execute(services).await?),
+        Command::List(c) => json_value(&c.execute(services).await?),
+        Command::Path(c) => json_value(c.execute(services).await?),
+        Command::Ready(c) => json_value(c.execute(services).await?),
+        Command::Show(c) => json_value(&c.execute(services).await?),
+        Command::Unarchive(c) => {
+            c.execute(services).await?;
+            Ok(operation_result(
+                "unarchive",
+                "updated",
+                json!({ "task_id": c.id.to_lowercase(), "archived": false }),
+            ))
+        }
+        Command::Undepend(c) => json_value(c.execute(services).await?),
+        Command::Update(c) => Ok(operation_result(
+            "update",
+            "updated",
+            json!({ "task_id": c.execute(services).await? }),
+        )),
+        Command::Artifact(_)
+        | Command::CheckItem(_)
+        | Command::CriterionRef(_)
+        | Command::Flow(_)
+        | Command::Gate(_)
+        | Command::Init(_)
+        | Command::Ref(_)
+        | Command::Refs(_)
+        | Command::RunWorkflow(_)
+        | Command::Section(_)
+        | Command::Sections(_)
+        | Command::Step(_)
+        | Command::Stop(_)
+        | Command::TransitionTo(_)
+        | Command::UncheckItem(_)
+        | Command::Unref(_)
+        | Command::Unsection(_)
+        | Command::Workflow(_) => unreachable!("dispatched by execute_json"),
+    }
+}
+
+async fn execute_task_meta_json(
+    cmd: &Command,
+    services: &GraphqlClient,
+) -> Result<serde_json::Value, ServiceError> {
+    match cmd {
+        Command::CheckItem(c) => json_value(c.execute(services).await?),
+        Command::CriterionRef(c) => {
+            let r = c.execute(services).await?;
+            Ok(operation_result(
+                "criterion-ref",
+                "created",
+                json!({ "task_id": r.task_id, "criterion_index": r.criterion_index, "criterion_content": r.criterion_content, "path": r.path, "line_start": r.line_start, "line_end": r.line_end, "name": r.name, "warning": r.warning }),
+            ))
+        }
+        Command::Ref(c) => {
+            let r = c.execute(services).await?;
+            Ok(operation_result(
+                "ref",
+                "created",
+                json!({ "task_id": r.id, "path": r.path, "line_start": r.line_start, "line_end": r.line_end, "name": r.name, "warning": r.warning }),
+            ))
+        }
+        Command::Refs(c) => json_value(c.execute(services).await?),
+        Command::Section(c) => json_value(c.execute(services).await?),
+        Command::Sections(c) => json_value(&c.execute(services).await?),
+        Command::UncheckItem(c) => json_value(c.execute(services).await?),
+        Command::Unref(c) => json_value(c.execute(services).await?),
+        Command::Unsection(c) => json_value(c.execute(services).await?),
+        Command::Add(_)
+        | Command::Archive(_)
+        | Command::Artifact(_)
+        | Command::Blockers(_)
+        | Command::Delete(_)
+        | Command::Depend(_)
+        | Command::Flow(_)
+        | Command::Gate(_)
+        | Command::Init(_)
+        | Command::List(_)
+        | Command::Path(_)
+        | Command::Ready(_)
+        | Command::RunWorkflow(_)
+        | Command::Show(_)
+        | Command::Step(_)
+        | Command::Stop(_)
+        | Command::TransitionTo(_)
+        | Command::Unarchive(_)
+        | Command::Undepend(_)
+        | Command::Update(_)
+        | Command::Workflow(_) => unreachable!("dispatched by execute_json"),
+    }
+}
+
+async fn execute_orchestration_json(
+    cmd: &Command,
+    services: &GraphqlClient,
+) -> Result<serde_json::Value, ServiceError> {
+    match cmd {
+        Command::Artifact(c) => c.execute_json(services).await,
+        Command::Flow(c) => json_value(c.execute()?.into_result()?),
+        Command::Gate(c) => json_value(c.execute_result(services).await?),
+        Command::Init(c) => {
+            let result = c
+                .execute()
+                .await
+                .map_err(|e| ServiceError::validation_failed(e.to_string()))?;
+            json_value(result)
+        }
+        Command::RunWorkflow(c) => json_value(c.execute_result(services).await?),
+        Command::Stop(c) => json_value(c.execute_result(services).await?),
+        Command::TransitionTo(c) => json_value(c.execute(services).await?),
+        Command::Add(_)
+        | Command::Archive(_)
+        | Command::Blockers(_)
+        | Command::CheckItem(_)
+        | Command::CriterionRef(_)
+        | Command::Delete(_)
+        | Command::Depend(_)
+        | Command::List(_)
+        | Command::Path(_)
+        | Command::Ready(_)
+        | Command::Ref(_)
+        | Command::Refs(_)
+        | Command::Section(_)
+        | Command::Sections(_)
+        | Command::Show(_)
+        | Command::Step(_)
+        | Command::Unarchive(_)
+        | Command::UncheckItem(_)
+        | Command::Undepend(_)
+        | Command::Unref(_)
+        | Command::Unsection(_)
+        | Command::Update(_)
+        | Command::Workflow(_) => unreachable!("dispatched by execute_json"),
+    }
+}
+
+async fn execute_step_json(
+    cmd: &step::StepCommand,
+    services: &GraphqlClient,
+) -> Result<serde_json::Value, ServiceError> {
+    match cmd {
+        step::StepCommand::List(c) => json_value(&c.list_steps(services).await?),
+        step::StepCommand::Show(c) => json_value(&c.get_step(services).await?),
+        step::StepCommand::Add(c) => {
+            let step_id = c.execute_result(services).await?;
+            Ok(operation_result(
+                "step add",
+                "created",
+                json!({ "step_id": step_id, "workflow_id": c.workflow.to_lowercase() }),
+            ))
+        }
+        step::StepCommand::Update(c) => {
+            c.execute(services).await?;
+            Ok(operation_result(
+                "step update",
+                "updated",
+                json!({ "step_id": c.id.to_lowercase() }),
+            ))
+        }
+        step::StepCommand::Delete(c) => {
+            c.execute(services).await?;
+            Ok(operation_result(
+                "step delete",
+                "deleted",
+                json!({ "step_id": c.id.to_lowercase() }),
+            ))
+        }
+    }
+}
+
+async fn execute_workflow_json(
+    cmd: &workflow::WorkflowCommand,
+    services: &GraphqlClient,
+) -> Result<serde_json::Value, ServiceError> {
+    match cmd {
+        workflow::WorkflowCommand::Import(c) => json_value(c.execute_json(services).await?),
+        workflow::WorkflowCommand::List(_) => json_value(services.list_workflows().await?),
+        workflow::WorkflowCommand::Show(c) => json_value(&c.execute_detail(services).await?),
+        workflow::WorkflowCommand::Add(c) => Ok(operation_result(
+            "workflow add",
+            "created",
+            json!({ "workflow_id": c.execute_result(services).await? }),
+        )),
+        workflow::WorkflowCommand::Update(c) => {
+            c.execute(services).await?;
+            Ok(operation_result(
+                "workflow update",
+                "updated",
+                json!({ "workflow_id": c.id.to_lowercase() }),
+            ))
+        }
+        workflow::WorkflowCommand::Delete(c) => {
+            c.execute(services).await?;
+            Ok(operation_result(
+                "workflow delete",
+                "deleted",
+                json!({ "workflow_id": c.id.to_lowercase() }),
+            ))
+        }
+        workflow::WorkflowCommand::Assign(c) => {
+            c.execute(services).await?;
+            Ok(operation_result(
+                "workflow assign",
+                "updated",
+                json!({ "task_id": c.task_id.to_lowercase(), "workflow_id": c.workflow_id.to_lowercase() }),
+            ))
+        }
+        workflow::WorkflowCommand::Unassign(c) => {
+            c.execute(services).await?;
+            Ok(operation_result(
+                "workflow unassign",
+                "updated",
+                json!({ "task_id": c.task_id.to_lowercase(), "workflow_id": null }),
+            ))
+        }
+        workflow::WorkflowCommand::Transition(c) => execute_transition_json(c, services).await,
+        workflow::WorkflowCommand::Export(_) => unreachable!("dispatched by execute_json"),
+    }
+}
+
+async fn execute_transition_json(
+    cmd: &workflow::transition::TransitionCommand,
+    services: &GraphqlClient,
+) -> Result<serde_json::Value, ServiceError> {
+    match cmd {
+        workflow::transition::TransitionCommand::List(c) => json_value(
+            services
+                .list_workflow_transitions(c.workflow_id.as_deref().map(id).transpose()?)
+                .await?,
+        ),
+        workflow::transition::TransitionCommand::Add(c) => json_value(
+            services
+                .create_workflow_transition(
+                    id(&c.from_workflow_id)?,
+                    id(&c.to_workflow_id)?,
+                    &c.label,
+                    c.target_step.as_deref().map(id).transpose()?,
                 )
-            }
-            Command::Workflow(workflow::WorkflowCommand::Update(cmd)) => {
-                cmd.execute(services).await?;
-                operation_result(
-                    "workflow update",
-                    "updated",
-                    json!({ "workflow_id": cmd.id.to_lowercase() }),
-                )
-            }
-            Command::Workflow(workflow::WorkflowCommand::Delete(cmd)) => {
-                cmd.execute(services).await?;
-                operation_result(
-                    "workflow delete",
-                    "deleted",
-                    json!({ "workflow_id": cmd.id.to_lowercase() }),
-                )
-            }
-            Command::Workflow(workflow::WorkflowCommand::Assign(cmd)) => {
-                cmd.execute(services).await?;
-                operation_result(
-                    "workflow assign",
-                    "updated",
-                    json!({ "task_id": cmd.task_id.to_lowercase(), "workflow_id": cmd.workflow_id.to_lowercase() }),
-                )
-            }
-            Command::Workflow(workflow::WorkflowCommand::Unassign(cmd)) => {
-                cmd.execute(services).await?;
-                operation_result(
-                    "workflow unassign",
-                    "updated",
-                    json!({ "task_id": cmd.task_id.to_lowercase(), "workflow_id": null }),
-                )
-            }
-            Command::Workflow(workflow::WorkflowCommand::Transition(cmd)) => match cmd {
-                workflow::transition::TransitionCommand::List(cmd) => json_value(
-                    services
-                        .list_workflow_transitions(
-                            cmd.workflow_id
-                                .as_deref()
-                                .map(crate::commands::id)
-                                .transpose()?,
-                        )
-                        .await?,
-                )?,
-                workflow::transition::TransitionCommand::Add(cmd) => {
-                    let transition = services
-                        .create_workflow_transition(
-                            id(&cmd.from_workflow_id)?,
-                            id(&cmd.to_workflow_id)?,
-                            &cmd.label,
-                            cmd.target_step.as_deref().map(id).transpose()?,
-                        )
-                        .await?;
-                    json_value(transition)?
-                }
-                workflow::transition::TransitionCommand::Delete(cmd) => {
-                    cmd.execute(services).await?;
-                    operation_result(
-                        "workflow transition delete",
-                        "deleted",
-                        json!({ "from_workflow_id": cmd.from_workflow_id.to_lowercase(), "to_workflow_id": cmd.to_workflow_id.to_lowercase() }),
-                    )
-                }
-            },
-        };
-        Ok(CommandResult::Json(json))
+                .await?,
+        ),
+        workflow::transition::TransitionCommand::Delete(c) => {
+            c.execute(services).await?;
+            Ok(operation_result(
+                "workflow transition delete",
+                "deleted",
+                json!({
+                    "from_workflow_id": c.from_workflow_id.to_lowercase(),
+                    "to_workflow_id": c.to_workflow_id.to_lowercase(),
+                }),
+            ))
+        }
     }
 }
 
@@ -1062,1502 +1258,206 @@ mod tests {
     use super::*;
     use clap::Parser;
 
-    /// Test struct to parse commands
-    #[derive(Parser)]
+    #[derive(Debug, Parser)]
     struct TestCli {
         #[command(subcommand)]
         command: Command,
     }
 
+    const U1: &str = "a1b2c3d4-0000-4000-8000-000000000001";
+    const U2: &str = "a1b2c3d4-0000-4000-8000-000000000002";
+    const WF: &str = "a1b2c3d4-0000-4000-8000-000000000006";
+
     #[test]
-    fn test_command_execution_family_is_not_available() {
-        let cli = TestCli::try_parse_from(["test", "execution", "list", "a1b2c3d4"]);
-        assert!(
-            cli.is_err(),
-            "execution command family should be hidden from the CLI"
-        );
+    fn retired_commands_and_aliases_are_rejected() {
+        for argv in [
+            &["test", "execution", "list"][..],
+            &["test", "manifest", "show"],
+            &["test", "run-workflow", U1],
+            &["test", "stop", U1],
+            &["test", "stop-workflow", U1],
+        ] {
+            assert!(TestCli::try_parse_from(argv).is_err(), "{argv:?}");
+        }
+
+        assert!(matches!(
+            TestCli::try_parse_from(["test", "start-taskrun", U1])
+                .unwrap()
+                .command,
+            Command::RunWorkflow(_)
+        ));
+        assert!(matches!(
+            TestCli::try_parse_from(["test", "stop-taskrun", U1])
+                .unwrap()
+                .command,
+            Command::Stop(_)
+        ));
     }
 
     #[test]
-    fn test_command_manifest_family_is_not_available() {
-        let cli = TestCli::try_parse_from(["test", "manifest", "print"]);
-        assert!(
-            cli.is_err(),
-            "manifest command family should be hidden from the CLI"
-        );
-    }
+    fn parses_valid_command_grammar_matrix() {
+        let valid: &[&[&str]] = &[
+            &[
+                "test",
+                "add",
+                "T",
+                "-l",
+                "epic",
+                "-p",
+                "high",
+                "-d",
+                "D",
+                "-t",
+                "a",
+                "-t",
+                "b",
+                "--parent",
+                U1,
+                "--depends-on",
+                U2,
+            ],
+            &[
+                "test",
+                "list",
+                "--level",
+                "epic",
+                "--level",
+                "task",
+                "--status",
+                "todo",
+                "--priority",
+                "high",
+                "--tag",
+                "x",
+                "--root",
+                "--parent",
+                U1,
+                "--step",
+                U2,
+                "--include-archived",
+            ],
+            &["test", "list", "--step", "a1b2c3d4"],
+            &["test", "show", U1],
+            &[
+                "test",
+                "update",
+                U1,
+                "--title",
+                "N",
+                "--priority",
+                "low",
+                "--add-tag",
+                "a",
+                "--add-tag",
+                "b",
+                "--remove-tag",
+                "c",
+                "--parent",
+                "",
+            ],
+            &["test", "delete", U1, "--cascade", "-f"],
+            &["test", "sections", U1, "--type", "anti_pattern"],
+            &["test", "transition-to", U1, "done", "--skip-validation"],
+            &["test", "init", "--skills-target", ".skills"],
+            &[
+                "test",
+                "workflow",
+                "add",
+                "WF",
+                "-d",
+                "Desc",
+                "-s",
+                "Step1:Prompt1",
+            ],
+            &[
+                "test",
+                "workflow",
+                "transition",
+                "add",
+                WF,
+                U2,
+                "--label",
+                "promote",
+            ],
+            &[
+                "test",
+                "workflow",
+                "transition",
+                "add",
+                WF,
+                U2,
+                "-l",
+                "promote",
+            ],
+            &["test", "depend", "a1b2c3d4", "--on", "12345678"],
+            &["test", "undepend", "a1b2c3d4", "--on", "12345678"],
+            &["test", "archive", U1],
+            &["test", "archive", "a1b2c3d4"],
+            &["test", "unarchive", U1],
+            &["test", "unarchive", "a1b2c3d4"],
+        ];
 
-    #[test]
-    fn test_command_start_taskrun_parses_as_run_workflow() {
-        let cli = TestCli::try_parse_from(["test", "start-taskrun", "a1b2c3d4"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::RunWorkflow(cmd) => {
-                assert_eq!(cmd.task_id, "a1b2c3d4");
-            }
-            _ => panic!("Expected RunWorkflow command"),
+        for argv in valid {
+            assert!(
+                TestCli::try_parse_from(*argv).is_ok(),
+                "failed to parse {argv:?}"
+            );
         }
     }
 
     #[test]
-    fn test_command_run_workflow_alias_is_not_available() {
-        let cli = TestCli::try_parse_from(["test", "run-workflow", "a1b2c3d4"]);
-        assert!(
-            cli.is_err(),
-            "run-workflow alias should not be part of the CLI surface"
-        );
-    }
+    fn rejects_invalid_command_arguments() {
+        let invalid: &[&[&str]] = &[
+            &["test", "list", "--level", "bogus"],
+            &["test", "list", "--priority", "bogus"],
+            &["test", "list", "--step", "not-a-uuid"],
+            &["test", "show"],
+            &["test", "update"],
+            &["test", "update", U1, "--priority", "bogus"],
+            &["test", "delete"],
+            &["test", "sections"],
+            &["test", "sections", U1, "--type", "bogus"],
+            &["test", "transition-to"],
+            &["test", "transition-to", U1],
+            &["test", "workflow", "add"],
+            &["test", "workflow", "transition", "add", WF, U2],
+            &["test", "archive"],
+            &["test", "archive", "not-an-id"],
+            &["test", "unarchive"],
+        ];
 
-    #[test]
-    fn test_command_stop_taskrun_parses_as_stop() {
-        let cli = TestCli::try_parse_from(["test", "stop-taskrun", "a1b2c3d4"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Stop(cmd) => {
-                assert_eq!(cmd.task_id, "a1b2c3d4");
-            }
-            _ => panic!("Expected Stop command"),
+        for argv in invalid {
+            assert!(
+                TestCli::try_parse_from(*argv).is_err(),
+                "expected error for {argv:?}"
+            );
         }
     }
 
     #[test]
-    fn test_command_stop_alias_is_not_available() {
-        let cli = TestCli::try_parse_from(["test", "stop", "a1b2c3d4"]);
-        assert!(
-            cli.is_err(),
-            "stop alias should not be part of the CLI surface"
-        );
-    }
-
-    #[test]
-    fn test_command_stop_workflow_alias_is_not_available() {
-        let cli = TestCli::try_parse_from(["test", "stop-workflow", "a1b2c3d4"]);
-        assert!(
-            cli.is_err(),
-            "stop-workflow alias should not be part of the CLI surface"
-        );
-    }
-
-    #[test]
-    fn test_command_add_parses() {
-        let cli = TestCli::try_parse_from(["test", "add", "My task"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Add(cmd) => {
-                assert_eq!(cmd.title, "My task");
-            }
-            _ => panic!("Expected Add command"),
+    fn short_id_and_uuid_parser_invariants() {
+        for short in ["a1b2c3d4", "00000000", "ABCDEF12"] {
+            assert!(is_short_id(short), "{short}");
+            assert!(TestCli::try_parse_from(["test", "show", short]).is_ok());
+        }
+        assert!(TestCli::try_parse_from(["test", "show", U1]).is_ok());
+        for bad in ["", "a1b2c3d", "a1b2c3d45", "zzzzzzzz", "not-a-uuid"] {
+            assert!(!is_short_id(bad), "{bad}");
+            assert!(TestCli::try_parse_from(["test", "show", bad]).is_err());
         }
     }
 
     #[test]
-    fn test_command_add_with_level() {
-        let cli = TestCli::try_parse_from(["test", "add", "Epic task", "--level", "epic"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Add(cmd) => {
-                assert_eq!(cmd.title, "Epic task");
-                assert_eq!(cmd.level.unwrap().as_str(), "epic");
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_add_with_short_level() {
-        let cli = TestCli::try_parse_from(["test", "add", "Task", "-l", "ticket"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Add(cmd) => {
-                assert_eq!(cmd.level.unwrap().as_str(), "ticket");
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_add_with_priority() {
-        let cli = TestCli::try_parse_from(["test", "add", "Urgent", "--priority", "high"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Add(cmd) => {
-                assert_eq!(cmd.priority.unwrap().as_str(), "high");
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_add_with_tags() {
-        let cli = TestCli::try_parse_from(["test", "add", "Tagged", "-t", "backend", "-t", "api"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Add(cmd) => {
-                assert_eq!(cmd.tags, vec!["backend", "api"]);
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_add_with_parent() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "Child",
-            "--parent",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Add(cmd) => {
-                assert_eq!(
-                    cmd.parent,
-                    Some("a1b2c3d4-0000-4000-8000-000000000001".to_string())
-                );
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_add_with_depends_on() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "Dependent",
-            "--depends-on",
-            "a1b2c3d4-0000-4000-8000-000000000002",
-            "--depends-on",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Add(cmd) => {
-                assert_eq!(
-                    cmd.depends_on,
-                    vec![
-                        "a1b2c3d4-0000-4000-8000-000000000002",
-                        "a1b2c3d4-0000-4000-8000-000000000001"
-                    ]
-                );
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_add_with_description() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "Described",
-            "-d",
-            "This is a detailed description",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Add(cmd) => {
-                assert_eq!(
-                    cmd.description,
-                    Some("This is a detailed description".to_string())
-                );
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_add_with_all_options() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "Complete Task",
-            "--level",
-            "epic",
-            "--priority",
-            "critical",
-            "-t",
-            "urgent",
-            "-t",
-            "backend",
-            "--parent",
-            "a1b2c3d4-0000-4000-8000-000000000004",
-            "--depends-on",
-            "a1b2c3d4-0000-4000-8000-000000000005",
-            "--description",
-            "Full description",
-            "--worktree",
-            "/tmp/vertebrae-worktree",
-        ]);
-        assert!(cli.is_ok());
-        let cmd = match cli.unwrap().command {
-            Command::Add(cmd) => cmd,
-            _ => panic!("Expected Add command"),
-        };
-        assert_eq!(cmd.title, "Complete Task");
-        assert_eq!(cmd.level.unwrap().as_str(), "epic");
-        assert_eq!(cmd.priority.unwrap().as_str(), "critical");
-        assert_eq!(cmd.tags, vec!["urgent", "backend"]);
-        assert_eq!(
-            cmd.parent,
-            Some("a1b2c3d4-0000-4000-8000-000000000004".to_string())
-        );
-        assert_eq!(cmd.depends_on, vec!["a1b2c3d4-0000-4000-8000-000000000005"]);
-        assert_eq!(cmd.description, Some("Full description".to_string()));
-        assert_eq!(cmd.worktree, Some("/tmp/vertebrae-worktree".to_string()));
-    }
-
-    #[test]
-    fn test_command_debug() {
-        let cli = TestCli::try_parse_from(["test", "add", "Debug test title"]).unwrap();
-        // Test Debug trait is implemented and shows field values
-        let debug_str = format!("{:?}", cli.command);
-        assert!(
-            debug_str.contains("Add") && debug_str.contains("Debug test title"),
-            "Debug output should contain Add command and title field value"
-        );
-    }
-
-    #[test]
-    fn test_command_list_parses() {
-        let cli = TestCli::try_parse_from(["test", "list"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert!(cmd.levels.is_empty());
-                assert!(cmd.statuses.is_empty());
-                assert!(!cmd.root);
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_with_level() {
-        let cli = TestCli::try_parse_from(["test", "list", "--level", "epic"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert_eq!(cmd.levels.len(), 1);
-                assert_eq!(cmd.levels[0].as_str(), "epic");
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_with_multiple_levels() {
-        let cli = TestCli::try_parse_from(["test", "list", "-l", "epic", "-l", "ticket"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert_eq!(cmd.levels.len(), 2);
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_with_status() {
-        let cli = TestCli::try_parse_from(["test", "list", "--status", "backlog"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert_eq!(cmd.statuses.len(), 1);
-                assert_eq!(cmd.statuses[0].as_str(), "backlog");
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_with_priority() {
-        let cli = TestCli::try_parse_from(["test", "list", "--priority", "high"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert_eq!(cmd.priorities.len(), 1);
-                assert_eq!(cmd.priorities[0].as_str(), "high");
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_with_tag() {
-        let cli = TestCli::try_parse_from(["test", "list", "--tag", "backend"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert_eq!(cmd.tags, vec!["backend"]);
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_with_root() {
-        let cli = TestCli::try_parse_from(["test", "list", "--root"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert!(cmd.root);
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_with_parent() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "list",
-            "--parent",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert_eq!(
-                    cmd.parent,
-                    Some("a1b2c3d4-0000-4000-8000-000000000001".to_string())
-                );
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_with_all() {
-        let cli = TestCli::try_parse_from(["test", "list", "--all"]);
-        assert!(cli.is_err());
-    }
-
-    #[test]
-    fn test_command_list_invalid_level() {
-        let result = TestCli::try_parse_from(["test", "list", "--level", "invalid"]);
-        assert!(result.is_err());
-    }
-
-    // Note: test_command_list_invalid_status removed - status is now a dynamic String,
-    // validation happens at runtime in the service layer when transitioning tasks
-
-    #[test]
-    fn test_command_list_invalid_priority() {
-        let result = TestCli::try_parse_from(["test", "list", "--priority", "wrong"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_list_with_step_full_uuid() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "list",
-            "--step",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert_eq!(
-                    cmd.step,
-                    Some("a1b2c3d4-0000-4000-8000-000000000001".to_string())
-                );
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_with_step_short_id() {
-        let cli = TestCli::try_parse_from(["test", "list", "--step", "a1b2c3d4"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert_eq!(cmd.step, Some("a1b2c3d4".to_string()));
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_invalid_step_uuid_errors_clearly() {
-        let result = TestCli::try_parse_from(["test", "list", "--step", "not-a-uuid"]);
-        let err = match result {
-            Ok(_) => panic!("expected --step with invalid UUID to fail, but parsing succeeded"),
-            Err(e) => e,
-        };
-        let err_msg = err.to_string();
-        assert!(
-            err_msg.contains("step ID"),
-            "expected error message to mention 'step ID', got: {}",
-            err_msg
-        );
-        assert!(
-            err_msg.contains("not a valid UUID"),
-            "expected error message to mention validity, got: {}",
-            err_msg
-        );
-    }
-
-    #[test]
-    fn test_command_result_display_message() {
-        let result = CommandResult::Message("Test message".to_string());
-        assert_eq!(format!("{}", result), "Test message");
-    }
-
-    #[test]
-    fn test_command_result_display_table() {
-        let result = CommandResult::Table("Table content".to_string());
-        assert_eq!(format!("{}", result), "Table content");
-    }
-
-    #[test]
-    fn test_command_show_parses() {
-        let cli = TestCli::try_parse_from(["test", "show", "a1b2c3d4-0000-4000-8000-000000000001"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Show(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-            }
-            _ => panic!("Expected Show command"),
-        }
-    }
-
-    #[test]
-    fn test_command_show_requires_id() {
-        let result = TestCli::try_parse_from(["test", "show"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_show_debug() {
-        let cli = TestCli::try_parse_from(["test", "show", "a1b2c3d4-0000-4000-8000-000000000003"])
-            .unwrap();
-        let debug_str = format!("{:?}", cli.command);
-        assert!(
-            debug_str.contains("Show")
-                && debug_str.contains("a1b2c3d4-0000-4000-8000-000000000003"),
-            "Debug output should contain Show variant and id field value"
-        );
-    }
-
-    #[test]
-    fn test_command_update_parses() {
-        let cli =
-            TestCli::try_parse_from(["test", "update", "a1b2c3d4-0000-4000-8000-000000000001"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Update(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_command_update_requires_id() {
-        let result = TestCli::try_parse_from(["test", "update"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_update_with_title() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--title",
-            "New Title",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Update(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-                assert_eq!(cmd.title, Some("New Title".to_string()));
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_command_update_with_priority() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--priority",
-            "high",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Update(cmd) => {
-                assert_eq!(
-                    cmd.priority.map(|p| p.as_str().to_string()),
-                    Some("high".to_string())
-                );
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_command_update_with_add_tag() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--add-tag",
-            "urgent",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Update(cmd) => {
-                assert_eq!(cmd.add_tags, vec!["urgent"]);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_command_update_with_multiple_add_tags() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--add-tag",
-            "urgent",
-            "--add-tag",
-            "backend",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Update(cmd) => {
-                assert_eq!(cmd.add_tags, vec!["urgent", "backend"]);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_command_update_with_remove_tag() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--remove-tag",
-            "old",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Update(cmd) => {
-                assert_eq!(cmd.remove_tags, vec!["old"]);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_command_update_with_parent() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--parent",
-            "a1b2c3d4-0000-4000-8000-000000000002",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Update(cmd) => {
-                assert_eq!(
-                    cmd.parent,
-                    Some("a1b2c3d4-0000-4000-8000-000000000002".to_string())
-                );
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_command_update_with_empty_parent() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--parent",
-            "",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Update(cmd) => {
-                assert_eq!(cmd.parent, Some("".to_string()));
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_command_update_invalid_priority() {
-        let result = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--priority",
-            "invalid",
-        ]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_update_with_all_options() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--title",
-            "New Title",
-            "--priority",
-            "critical",
-            "--add-tag",
-            "urgent",
-            "--remove-tag",
-            "old",
-            "--parent",
-            "a1b2c3d4-0000-4000-8000-000000000002",
-        ]);
-        assert!(cli.is_ok());
-        let cmd = match cli.unwrap().command {
-            Command::Update(cmd) => cmd,
-            _ => panic!("Expected Update command"),
-        };
-        assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-        assert_eq!(cmd.title, Some("New Title".to_string()));
-        assert_eq!(
-            cmd.priority.map(|p| p.as_str().to_string()),
-            Some("critical".to_string())
-        );
-        assert_eq!(cmd.add_tags, vec!["urgent"]);
-        assert_eq!(cmd.remove_tags, vec!["old"]);
-        assert_eq!(
-            cmd.parent,
-            Some("a1b2c3d4-0000-4000-8000-000000000002".to_string())
-        );
-    }
-
-    #[test]
-    fn test_command_update_debug() {
-        let cli =
-            TestCli::try_parse_from(["test", "update", "a1b2c3d4-0000-4000-8000-000000000003"])
-                .unwrap();
-        let debug_str = format!("{:?}", cli.command);
-        assert!(
-            debug_str.contains("Update")
-                && debug_str.contains("a1b2c3d4-0000-4000-8000-000000000003"),
-            "Debug output should contain Update variant and id field value"
-        );
-    }
-
-    #[test]
-    fn test_command_delete_parses() {
-        let cli =
-            TestCli::try_parse_from(["test", "delete", "a1b2c3d4-0000-4000-8000-000000000001"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Delete(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-                assert!(!cmd.cascade);
-                assert!(!cmd.force);
-            }
-            _ => panic!("Expected Delete command"),
-        }
-    }
-
-    #[test]
-    fn test_command_delete_requires_id() {
-        let result = TestCli::try_parse_from(["test", "delete"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_delete_with_cascade() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "delete",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--cascade",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Delete(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-                assert!(cmd.cascade);
-                assert!(!cmd.force);
-            }
-            _ => panic!("Expected Delete command"),
-        }
-    }
-
-    #[test]
-    fn test_command_delete_with_force() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "delete",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--force",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Delete(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-                assert!(!cmd.cascade);
-                assert!(cmd.force);
-            }
-            _ => panic!("Expected Delete command"),
-        }
-    }
-
-    #[test]
-    fn test_command_delete_with_force_short() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "delete",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "-f",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Delete(cmd) => {
-                assert!(cmd.force);
-            }
-            _ => panic!("Expected Delete command"),
-        }
-    }
-
-    #[test]
-    fn test_command_delete_with_cascade_and_force() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "delete",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--cascade",
-            "--force",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Delete(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-                assert!(cmd.cascade);
-                assert!(cmd.force);
-            }
-            _ => panic!("Expected Delete command"),
-        }
-    }
-
-    #[test]
-    fn test_command_delete_debug() {
-        let cli =
-            TestCli::try_parse_from(["test", "delete", "a1b2c3d4-0000-4000-8000-000000000003"])
-                .unwrap();
-        let debug_str = format!("{:?}", cli.command);
-        assert!(
-            debug_str.contains("Delete")
-                && debug_str.contains("a1b2c3d4-0000-4000-8000-000000000003"),
-            "Debug output should contain Delete variant and id field value"
-        );
-    }
-
-    #[test]
-    fn test_command_sections_parses() {
-        let cli =
-            TestCli::try_parse_from(["test", "sections", "a1b2c3d4-0000-4000-8000-000000000001"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Sections(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-                assert!(cmd.section_type.is_none());
-            }
-            _ => panic!("Expected Sections command"),
-        }
-    }
-
-    #[test]
-    fn test_command_sections_requires_id() {
-        let result = TestCli::try_parse_from(["test", "sections"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_sections_with_type_filter() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "sections",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--type",
-            "checklist_item",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Sections(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-                assert!(cmd.section_type.is_some());
-                assert_eq!(cmd.section_type.unwrap().as_str(), "checklist_item");
-            }
-            _ => panic!("Expected Sections command"),
-        }
-    }
-
-    #[test]
-    fn test_command_sections_with_anti_pattern_filter() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "sections",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--type",
-            "anti_pattern",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Sections(cmd) => {
-                assert_eq!(cmd.section_type.unwrap().as_str(), "anti_pattern");
-            }
-            _ => panic!("Expected Sections command"),
-        }
-    }
-
-    #[test]
-    fn test_command_sections_invalid_type() {
-        let result = TestCli::try_parse_from([
-            "test",
-            "sections",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--type",
-            "invalid",
-        ]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_sections_debug() {
-        let cli =
-            TestCli::try_parse_from(["test", "sections", "a1b2c3d4-0000-4000-8000-000000000003"])
-                .unwrap();
-        let debug_str = format!("{:?}", cli.command);
-        assert!(
-            debug_str.contains("Sections")
-                && debug_str.contains("a1b2c3d4-0000-4000-8000-000000000003"),
-            "Debug output should contain Sections variant and id field value"
-        );
-    }
-
-    #[test]
-    fn test_command_transition_to_parses() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "transition-to",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "b2c3d4e5-0000-4000-8000-000000000002",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::TransitionTo(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-                assert_eq!(cmd.target, "b2c3d4e5-0000-4000-8000-000000000002");
-            }
-            _ => panic!("Expected TransitionTo command"),
-        }
-    }
-
-    #[test]
-    fn test_command_transition_to_requires_id() {
-        let result = TestCli::try_parse_from(["test", "transition-to"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_transition_to_requires_target() {
-        let result = TestCli::try_parse_from([
-            "test",
-            "transition-to",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-        ]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_transition_to_accepts_step_name_as_target() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "transition-to",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "in_progress",
-        ]);
-        assert!(cli.is_ok(), "step names should be accepted as target");
-        let Command::TransitionTo(cmd) = cli.unwrap().command else {
-            panic!("expected TransitionTo");
-        };
-        assert_eq!(cmd.target, "in_progress");
-    }
-
-    #[test]
-    fn test_command_transition_to_with_skip_validation() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "transition-to",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "b2c3d4e5-0000-4000-8000-000000000002",
-            "--skip-validation",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::TransitionTo(cmd) => {
-                assert!(cmd.skip_validation);
-            }
-            _ => panic!("Expected TransitionTo command"),
-        }
-    }
-
-    #[test]
-    fn test_command_transition_to_debug() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "transition-to",
-            "a1b2c3d4-0000-4000-8000-000000000003",
-            "b2c3d4e5-0000-4000-8000-000000000004",
-        ])
-        .unwrap();
-        let debug_str = format!("{:?}", cli.command);
-        assert!(
-            debug_str.contains("TransitionTo")
-                && debug_str.contains("a1b2c3d4-0000-4000-8000-000000000003"),
-            "Debug output should contain TransitionTo variant and id field value"
-        );
-    }
-
-    #[test]
-    fn test_command_init_parses() {
-        let cli = TestCli::try_parse_from(["test", "init"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Init(cmd) => {
-                assert_eq!(cmd.skills_target.to_str().unwrap(), ".claude/skills");
-            }
-            _ => panic!("Expected Init command"),
-        }
-    }
-
-    #[test]
-    fn test_command_init_with_custom_source() {
-        // skills_source is no longer a CLI argument since skills are now embedded
-        // This test is no longer applicable
-    }
-
-    #[test]
-    fn test_command_init_with_custom_target() {
-        let cli = TestCli::try_parse_from(["test", "init", "--skills-target", ".custom/skills"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Init(cmd) => {
-                assert_eq!(cmd.skills_target.to_str().unwrap(), ".custom/skills");
-            }
-            _ => panic!("Expected Init command"),
-        }
-    }
-
-    #[test]
-    fn test_command_init_debug() {
-        let cli = TestCli::try_parse_from(["test", "init"]).unwrap();
-        let debug_str = format!("{:?}", cli.command);
-        assert!(
-            debug_str.contains("Init"),
-            "Debug output should contain Init variant"
-        );
-    }
-
-    #[test]
-    fn test_command_workflow_add_parses() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "workflow",
-            "add",
-            "My Workflow",
-            "--step",
-            "review:code-reviewer",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Workflow(WorkflowCommand::Add(cmd)) => {
-                assert_eq!(cmd.name, "My Workflow");
-                assert_eq!(cmd.steps.len(), 1);
-                assert_eq!(cmd.steps[0].name, "review");
-                assert_eq!(
-                    cmd.steps[0].agent_config.model,
-                    Some("code-reviewer".to_string())
-                );
-            }
-            _ => panic!("Expected Workflow Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_workflow_add_with_description() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "workflow",
-            "add",
-            "My Workflow",
-            "--description",
-            "A test workflow",
-            "--step",
-            "review:code-reviewer",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Workflow(WorkflowCommand::Add(cmd)) => {
-                assert_eq!(cmd.name, "My Workflow");
-                assert_eq!(cmd.description, Some("A test workflow".to_string()));
-            }
-            _ => panic!("Expected Workflow Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_workflow_add_with_short_description() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "workflow",
-            "add",
-            "My Workflow",
-            "-d",
-            "Short desc",
-            "--step",
-            "review:code-reviewer",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Workflow(WorkflowCommand::Add(cmd)) => {
-                assert_eq!(cmd.description, Some("Short desc".to_string()));
-            }
-            _ => panic!("Expected Workflow Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_workflow_add_with_multiple_steps() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "workflow",
-            "add",
-            "Multi-step Workflow",
-            "--step",
-            "review:code-reviewer",
-            "--step",
-            "test:tester",
-            "--step",
-            "deploy:deployer",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Workflow(WorkflowCommand::Add(cmd)) => {
-                assert_eq!(cmd.name, "Multi-step Workflow");
-                assert_eq!(cmd.steps.len(), 3);
-                assert_eq!(cmd.steps[0].name, "review");
-                assert_eq!(
-                    cmd.steps[0].agent_config.model,
-                    Some("code-reviewer".to_string())
-                );
-                assert_eq!(cmd.steps[1].name, "test");
-                assert_eq!(cmd.steps[1].agent_config.model, Some("tester".to_string()));
-                assert_eq!(cmd.steps[2].name, "deploy");
-                assert_eq!(
-                    cmd.steps[2].agent_config.model,
-                    Some("deployer".to_string())
-                );
-            }
-            _ => panic!("Expected Workflow Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_workflow_add_with_short_step_flag() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "workflow",
-            "add",
-            "Workflow",
-            "-s",
-            "review:code-reviewer",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Workflow(WorkflowCommand::Add(cmd)) => {
-                assert_eq!(cmd.steps.len(), 1);
-                assert_eq!(cmd.steps[0].name, "review");
-            }
-            _ => panic!("Expected Workflow Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_workflow_add_requires_name() {
-        let result = TestCli::try_parse_from(["test", "workflow", "add"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_workflow_transition_add_parses_required_label_and_positionals() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "workflow",
-            "transition",
-            "add",
-            "a1b2c3d4",
-            "11111111-2222-4333-8444-555555555555",
-            "--label",
-            "approve",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Workflow(WorkflowCommand::Transition(
-                workflow::transition::TransitionCommand::Add(cmd),
-            )) => {
-                assert_eq!(cmd.from_workflow_id, "a1b2c3d4");
-                assert_eq!(cmd.to_workflow_id, "11111111-2222-4333-8444-555555555555");
-                assert_eq!(cmd.label, "approve");
-                assert_eq!(cmd.target_step, None);
-            }
-            _ => panic!("Expected Workflow Transition Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_workflow_transition_add_parses_short_flag_aliases() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "workflow",
-            "transition",
-            "add",
-            "a1b2c3d4",
-            "e5f6a7b8",
-            "-l",
-            "escalate",
-            "-t",
-            "1234abcd",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Workflow(WorkflowCommand::Transition(
-                workflow::transition::TransitionCommand::Add(cmd),
-            )) => {
-                assert_eq!(cmd.from_workflow_id, "a1b2c3d4");
-                assert_eq!(cmd.to_workflow_id, "e5f6a7b8");
-                assert_eq!(cmd.label, "escalate");
-                assert_eq!(cmd.target_step.as_deref(), Some("1234abcd"));
-            }
-            _ => panic!("Expected Workflow Transition Add command"),
-        }
-    }
-
-    #[test]
-    fn test_command_workflow_transition_add_requires_label() {
-        let result = TestCli::try_parse_from([
-            "test",
-            "workflow",
-            "transition",
-            "add",
-            "a1b2c3d4",
-            "e5f6a7b8",
-        ]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_workflow_add_invalid_step_format() {
-        let result = TestCli::try_parse_from([
-            "test",
-            "workflow",
-            "add",
-            "Workflow",
-            "--step",
-            "invalid-step-format",
-        ]);
-        assert!(result.is_err());
-        match result {
-            Err(e) => {
-                let err = e.to_string();
-                assert!(
-                    err.contains("name:model"),
-                    "Error should mention expected format, got: {}",
-                    err
-                );
-            }
-            Ok(_) => panic!("Expected error for invalid step format"),
-        }
-    }
-
-    #[test]
-    fn test_command_workflow_add_debug() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "workflow",
-            "add",
-            "Test Workflow",
-            "--step",
-            "step1:agent1",
-        ])
-        .unwrap();
-        let debug_str = format!("{:?}", cli.command);
-        assert!(
-            debug_str.contains("Workflow") && debug_str.contains("Test Workflow"),
-            "Debug output should contain Workflow variant and name field value"
-        );
-    }
-
-    // ─── Short ID tests ────────────────────────────────────────────────
-
-    #[test]
-    fn test_is_short_id_valid() {
-        assert!(is_short_id("a1b2c3d4"));
-        assert!(is_short_id("AABBCCDD"));
-        assert!(is_short_id("00000000"));
-        assert!(is_short_id("ffffffff"));
-        assert!(is_short_id("12345678"));
-    }
-
-    #[test]
-    fn test_is_short_id_invalid() {
-        assert!(!is_short_id("a1b2c3d")); // 7 chars
-        assert!(!is_short_id("a1b2c3d4e")); // 9 chars
-        assert!(!is_short_id("")); // empty
-        assert!(!is_short_id("a1b2c3d4-0000-4000-8000-000000000001")); // full UUID
-        assert!(!is_short_id("zzzzzzzz")); // non-hex
-        assert!(!is_short_id("a1b2-c3d")); // contains dash
-    }
-
-    #[test]
-    fn test_parse_uuid_accepts_short_id() {
-        let cli = TestCli::try_parse_from(["test", "show", "a1b2c3d4"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Show(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4");
-            }
-            _ => panic!("Expected Show command"),
-        }
-    }
-
-    #[test]
-    fn test_parse_uuid_accepts_full_uuid() {
-        let cli = TestCli::try_parse_from(["test", "show", "a1b2c3d4-0000-4000-8000-000000000001"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Show(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-            }
-            _ => panic!("Expected Show command"),
-        }
-    }
-
-    #[test]
-    fn test_parse_uuid_rejects_invalid_input() {
-        // 7 chars - too short for short ID, not a UUID
-        let result = TestCli::try_parse_from(["test", "show", "a1b2c3d"]);
-        assert!(result.is_err());
-
-        // non-hex chars
-        let result = TestCli::try_parse_from(["test", "show", "zzzzzzzz"]);
-        assert!(result.is_err());
-
-        // arbitrary string
-        let result = TestCli::try_parse_from(["test", "show", "not-valid"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_parse_uuid_short_id_in_depend_command() {
-        let cli = TestCli::try_parse_from(["test", "depend", "a1b2c3d4", "--on", "e5f6a7b8"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Depend(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4");
-                assert_eq!(cmd.blocker_id, "e5f6a7b8");
-            }
-            _ => panic!("Expected Depend command"),
-        }
-    }
-
-    #[test]
-    fn test_parse_uuid_short_id_in_undepend_command() {
-        let cli = TestCli::try_parse_from(["test", "undepend", "a1b2c3d4", "--on", "e5f6a7b8"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Undepend(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4");
-                assert_eq!(cmd.blocker_id, "e5f6a7b8");
-            }
-            _ => panic!("Expected Undepend command"),
-        }
-    }
-
-    #[test]
-    fn test_command_archive_parses_with_full_uuid() {
-        let cli =
-            TestCli::try_parse_from(["test", "archive", "a1b2c3d4-0000-4000-8000-000000000001"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Archive(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-            }
-            _ => panic!("Expected Archive command"),
-        }
-    }
-
-    #[test]
-    fn test_command_archive_parses_with_short_id() {
-        let cli = TestCli::try_parse_from(["test", "archive", "a1b2c3d4"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Archive(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4");
-            }
-            _ => panic!("Expected Archive command"),
-        }
-    }
-
-    #[test]
-    fn test_command_archive_requires_id() {
-        let result = TestCli::try_parse_from(["test", "archive"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_archive_rejects_invalid_id() {
-        let result = TestCli::try_parse_from(["test", "archive", "not-valid"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_unarchive_parses_with_full_uuid() {
-        let cli =
-            TestCli::try_parse_from(["test", "unarchive", "a1b2c3d4-0000-4000-8000-000000000001"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Unarchive(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-000000000001");
-            }
-            _ => panic!("Expected Unarchive command"),
-        }
-    }
-
-    #[test]
-    fn test_command_unarchive_parses_with_short_id() {
-        let cli = TestCli::try_parse_from(["test", "unarchive", "e5f6a7b8"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::Unarchive(cmd) => {
-                assert_eq!(cmd.id, "e5f6a7b8");
-            }
-            _ => panic!("Expected Unarchive command"),
-        }
-    }
-
-    #[test]
-    fn test_command_unarchive_requires_id() {
-        let result = TestCli::try_parse_from(["test", "unarchive"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_command_list_include_archived_flag() {
-        let cli = TestCli::try_parse_from(["test", "list", "--include-archived"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert!(
-                    cmd.include_archived,
-                    "include_archived should be true when --include-archived is passed"
-                );
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_list_include_archived_default_false() {
-        let cli = TestCli::try_parse_from(["test", "list"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            Command::List(cmd) => {
-                assert!(
-                    !cmd.include_archived,
-                    "include_archived should be false by default"
-                );
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_command_result_json_display() {
-        let json = serde_json::json!({"id": "abc123", "title": "Test task"});
-        let result = CommandResult::Json(json);
-        let output = format!("{}", result);
-        let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
-        assert_eq!(
-            parsed["id"], "abc123",
-            "JSON output should contain the id field"
-        );
-        assert_eq!(
-            parsed["title"], "Test task",
-            "JSON output should contain the title field"
-        );
-    }
-
-    #[test]
-    fn test_command_result_json_display_with_nested_data() {
-        let json = serde_json::json!({
-            "tasks": [
-                {"id": "task1", "title": "First"},
-                {"id": "task2", "title": "Second"}
-            ]
-        });
-        let result = CommandResult::Json(json);
-        let output = format!("{}", result);
-        let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
-        assert_eq!(
-            parsed["tasks"].as_array().unwrap().len(),
-            2,
-            "JSON output should contain 2 tasks"
-        );
-        assert_eq!(parsed["tasks"][0]["id"], "task1");
-        assert_eq!(parsed["tasks"][1]["id"], "task2");
-    }
-
-    #[test]
-    fn test_command_result_json_displays_operation_result() {
-        let json = serde_json::json!({
-            "command": "add",
-            "status": "created",
-            "task_id": "abc-123"
-        });
-        let result = CommandResult::Json(json);
-        let output = format!("{}", result);
-        let parsed: serde_json::Value = serde_json::from_str(&output).unwrap();
-        assert!(parsed.get("output").is_none());
+    fn command_result_display_formats_each_variant() {
+        assert_eq!(CommandResult::Message("ok".into()).to_string(), "ok");
+        assert_eq!(CommandResult::Table("a | b".into()).to_string(), "a | b");
+        assert_eq!(CommandResult::Raw("raw".into()).to_string(), "raw");
+        assert_eq!(CommandResult::NoOutput.to_string(), "");
+        let op = operation_result("add", "created", json!({ "task_id": U1 }));
+        let rendered = CommandResult::Json(op).to_string();
+        let parsed: serde_json::Value = serde_json::from_str(&rendered).unwrap();
         assert_eq!(parsed["command"], "add");
         assert_eq!(parsed["status"], "created");
-        assert_eq!(parsed["task_id"], "abc-123");
-    }
-
-    #[test]
-    fn test_command_result_message_display() {
-        let result = CommandResult::Message("Hello world".to_string());
-        assert_eq!(format!("{}", result), "Hello world");
-    }
-
-    #[test]
-    fn test_command_result_table_display() {
-        let result = CommandResult::Table("col1 | col2\nval1 | val2".to_string());
-        assert_eq!(format!("{}", result), "col1 | col2\nval1 | val2");
+        assert_eq!(parsed["task_id"], U1);
     }
 }

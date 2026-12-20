@@ -1,27 +1,16 @@
-//! Output formatting module for Vertebrae
-//!
-//! Provides table formatting and display utilities for CLI output.
-
 use crate::commands::list::TaskSummary;
+use std::collections::HashMap;
 use unicode_segmentation::UnicodeSegmentation;
 use unicode_width::UnicodeWidthStr;
 use vertebrae_core::TaskRunSummary;
 
-/// Maximum width for the title column before truncation
 const MAX_TITLE_WIDTH: usize = 30;
-
-/// Maximum width for the tags column before truncation
 const MAX_TAGS_WIDTH: usize = 20;
 
-/// Terminal cells under unicode-width's non-CJK policy (ambiguous characters are
-/// narrow). Actual rendering depends on the terminal/font; tabs, control codes,
-/// and ANSI escape sequences are not interpreted as terminal instructions.
 fn display_width(s: &str) -> usize {
     UnicodeWidthStr::width(s)
 }
 
-/// Truncate to terminal cells without splitting extended grapheme clusters.
-/// Budgets of three cells or less retain a prefix without dots, as for ASCII.
 fn truncate(s: &str, max_width: usize) -> String {
     if display_width(s) <= max_width {
         return s.to_string();
@@ -30,6 +19,7 @@ fn truncate(s: &str, max_width: usize) -> String {
     let suffix = if max_width > 3 { "..." } else { "" };
     let budget = max_width - suffix.len();
     let mut end = 0;
+
     for (index, grapheme) in s.grapheme_indices(true) {
         let next = index + grapheme.len();
         if display_width(&s[..next]) > budget {
@@ -37,19 +27,17 @@ fn truncate(s: &str, max_width: usize) -> String {
         }
         end = next;
     }
+
     format!("{}{}", &s[..end], suffix)
 }
 
-/// Format the workflow position display from workflow_name and step_name.
-/// Returns "workflow_name:step_name" if both are present, otherwise "unassigned".
 fn format_workflow_position_display(task: &TaskSummary) -> String {
     match (&task.workflow_name, &task.step_name) {
-        (Some(wf), Some(step)) => format!("{}:{}", wf, step),
+        (Some(wf), Some(step)) => format!("{wf}:{step}"),
         _ => "unassigned".to_string(),
     }
 }
 
-/// Format a compact TaskRun summary for user-facing CLI output.
 pub fn format_task_run_brief(run: &TaskRunSummary) -> String {
     format!(
         "{} taskRun={} maxConcurrency={} latestStep={}",
@@ -62,40 +50,19 @@ pub fn format_task_run_brief(run: &TaskRunSummary) -> String {
     )
 }
 
-/// Format the active TaskRun lifecycle state for list output.
 fn format_run_state_display(task: &TaskSummary) -> String {
     task.run_state.as_deref().unwrap_or("idle").to_string()
 }
 
-/// Format tasks into an aligned table string.
-///
-/// Produces output in the format:
-/// ```text
-/// ID      Level   Workflow     Run   Priority  Title                  Tags      [A]
-/// ------  ------  -----------  ----  --------  ---------------------  --------  ---
-/// a1b2c3  epic    Planning:do  idle  high      Authentication system  backend
-/// ```
-///
-/// The [A] column indicates archived tasks.
-///
-/// # Arguments
-///
-/// * `tasks` - Slice of task summaries to format
-///
-/// # Returns
-///
-/// A formatted string containing the table, or an empty result message if no tasks.
 pub fn format_task_table(tasks: &[TaskSummary]) -> String {
     if tasks.is_empty() {
         return "No tasks found.".to_string();
     }
 
-    // Column headers
     let headers = [
         "ID", "Level", "Workflow", "Run", "Priority", "Title", "Tags", "[A]",
     ];
 
-    // Render first so sizing and padding measure exactly the same cell content.
     let rows: Vec<[String; 8]> = tasks
         .iter()
         .map(|task| {
@@ -111,6 +78,7 @@ pub fn format_task_table(tasks: &[TaskSummary]) -> String {
             ]
         })
         .collect();
+
     let widths: [usize; 8] = std::array::from_fn(|column| {
         rows.iter()
             .map(|row| display_width(&row[column]))
@@ -130,6 +98,7 @@ pub fn format_task_table(tasks: &[TaskSummary]) -> String {
         }
         output.push('\n');
     };
+
     write_row(headers);
     let separator: [String; 8] = widths.map(|width| "-".repeat(width));
     write_row(separator.each_ref().map(String::as_str));
@@ -137,129 +106,133 @@ pub fn format_task_table(tasks: &[TaskSummary]) -> String {
         write_row(row.each_ref().map(String::as_str));
     }
 
-    // Remove trailing newline
     output.pop();
-
     output
 }
 
-use std::collections::{HashMap, HashSet};
-
-/// A node in the task tree for hierarchical display.
-#[derive(Debug, Clone)]
-pub struct TreeNode {
-    /// The task summary
-    pub task: TaskSummary,
-    /// Children of this task (direct child_of relationships)
-    pub children: Vec<TreeNode>,
+struct TreeRenderer<'a> {
+    tasks: HashMap<&'a str, &'a TaskSummary>,
+    children: HashMap<&'a str, Vec<&'a str>>,
 }
 
-/// Format tasks as a hierarchical tree showing parent-child relationships.
-///
-/// Produces output in the format:
-/// ```text
-/// abc123  epic    todo  Epic Task
-/// |-- def456  ticket  in_progress  Ticket 1
-/// |   |-- ghi789  task  todo  Task 1
-/// |   `-- jkl012  task  done  Task 2
-/// `-- mno345  ticket  backlog  Ticket 2
-/// ```
-///
-/// Tasks without parents appear at root level, and children are indented
-/// below their parents with box-drawing characters.
-///
-/// # Arguments
-///
-/// * `tasks` - Slice of task summaries to format
-/// * `parent_map` - Map from task ID to its parent task ID (if any)
-///
-/// # Returns
-///
-/// A formatted string containing the tree, or an empty result message if no tasks.
-#[expect(
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
+struct TreeNodePrefix<'a> {
+    prefix: &'a str,
+    is_last: bool,
+    is_root: bool,
+}
+
+impl<'a> TreeRenderer<'a> {
+    fn new(tasks: &'a [TaskSummary], parent_map: &'a HashMap<String, String>) -> Self {
+        let task_map: HashMap<&str, &TaskSummary> =
+            tasks.iter().map(|t| (t.id.as_str(), t)).collect();
+        let mut children: HashMap<&str, Vec<&str>> = HashMap::new();
+
+        for (child_id, parent_id) in parent_map {
+            if task_map.contains_key(child_id.as_str()) && task_map.contains_key(parent_id.as_str())
+            {
+                children
+                    .entry(parent_id.as_str())
+                    .or_default()
+                    .push(child_id.as_str());
+            }
+        }
+
+        for list in children.values_mut() {
+            sort_ids_by_level(list, &task_map);
+        }
+
+        Self {
+            tasks: task_map,
+            children,
+        }
+    }
+
+    fn render(&self, output: &mut String, task_id: &str, pos: TreeNodePrefix<'_>) {
+        let Some(task) = self.tasks.get(task_id) else {
+            return;
+        };
+
+        let connector = if pos.is_root {
+            ""
+        } else if pos.is_last {
+            "`-- "
+        } else {
+            "|-- "
+        };
+
+        let level = format!("{:8}", task.level);
+        let workflow = format!("{:14}", format_workflow_position_display(task));
+        let run = format!("{:10}", format_run_state_display(task));
+        let title = truncate(&task.title, MAX_TITLE_WIDTH);
+        let archived = if task.archived { " [A]" } else { "" };
+
+        output.push_str(&format!(
+            "{}{connector}{:<8} {level} {workflow} {run} {title}{archived}\n",
+            pos.prefix, task.id
+        ));
+
+        let child_prefix = if pos.is_root {
+            String::new()
+        } else if pos.is_last {
+            format!("{}    ", pos.prefix)
+        } else {
+            format!("{}|   ", pos.prefix)
+        };
+
+        if let Some(children) = self.children.get(task_id) {
+            for (i, child_id) in children.iter().enumerate() {
+                self.render(
+                    output,
+                    child_id,
+                    TreeNodePrefix {
+                        prefix: &child_prefix,
+                        is_last: i == children.len() - 1,
+                        is_root: false,
+                    },
+                );
+            }
+        }
+    }
+}
+
+fn sort_ids_by_level(ids: &mut [&str], tasks: &HashMap<&str, &TaskSummary>) {
+    ids.sort_by(|a, b| {
+        let level_a = tasks.get(a).map_or(3, |t| level_priority(&t.level));
+        let level_b = tasks.get(b).map_or(3, |t| level_priority(&t.level));
+        level_a.cmp(&level_b).then_with(|| a.cmp(b))
+    });
+}
+
 pub fn format_task_tree(tasks: &[TaskSummary], parent_map: &HashMap<String, String>) -> String {
     if tasks.is_empty() {
         return "No tasks found.".to_string();
     }
 
-    // Build lookup maps
-    let task_map: HashMap<&str, &TaskSummary> = tasks.iter().map(|t| (t.id.as_str(), t)).collect();
-
-    // Find all task IDs in the result set
-    let task_ids: HashSet<&str> = tasks.iter().map(|t| t.id.as_str()).collect();
-
-    // Build children map (inverted from parent_map)
-    let mut children_map: HashMap<&str, Vec<&str>> = HashMap::new();
-    for (child_id, parent_id) in parent_map {
-        // Only include relationships where both tasks are in the result set
-        if task_ids.contains(child_id.as_str()) && task_ids.contains(parent_id.as_str()) {
-            children_map
-                .entry(parent_id.as_str())
-                .or_default()
-                .push(child_id.as_str());
-        }
-    }
-
-    // Find root tasks (tasks that either have no parent or whose parent is not in the result set)
+    let renderer = TreeRenderer::new(tasks, parent_map);
     let mut root_ids: Vec<&str> = tasks
         .iter()
         .filter(|t| {
-            match parent_map.get(&t.id) {
-                None => true,                                              // No parent at all
-                Some(parent_id) => !task_ids.contains(parent_id.as_str()), // Parent not in results
-            }
+            parent_map
+                .get(&t.id)
+                .is_none_or(|parent_id| !renderer.tasks.contains_key(parent_id.as_str()))
         })
         .map(|t| t.id.as_str())
         .collect();
-
-    // Sort roots by level priority (epic > ticket > task), then by ID for stability
-    root_ids.sort_by(|a, b| {
-        let level_a = task_map
-            .get(a)
-            .map(|t| level_priority(&t.level))
-            .unwrap_or(3);
-        let level_b = task_map
-            .get(b)
-            .map(|t| level_priority(&t.level))
-            .unwrap_or(3);
-        level_a.cmp(&level_b).then_with(|| a.cmp(b))
-    });
-
-    // Sort children for each parent
-    for children in children_map.values_mut() {
-        children.sort_by(|a, b| {
-            let level_a = task_map
-                .get(*a)
-                .map(|t| level_priority(&t.level))
-                .unwrap_or(3);
-            let level_b = task_map
-                .get(*b)
-                .map(|t| level_priority(&t.level))
-                .unwrap_or(3);
-            level_a.cmp(&level_b).then_with(|| a.cmp(b))
-        });
-    }
+    sort_ids_by_level(&mut root_ids, &renderer.tasks);
 
     let mut output = String::new();
-
-    // Render each root and its subtree
     for (i, root_id) in root_ids.iter().enumerate() {
-        let is_last = i == root_ids.len() - 1;
-        render_node(
+        renderer.render(
             &mut output,
             root_id,
-            &task_map,
-            &children_map,
-            "",
-            is_last,
-            true, // is_root
+            TreeNodePrefix {
+                prefix: "",
+                is_last: i == root_ids.len() - 1,
+                is_root: true,
+            },
         );
     }
 
-    // Remove trailing newline
     if output.ends_with('\n') {
         output.pop();
     }
@@ -267,7 +240,6 @@ pub fn format_task_tree(tasks: &[TaskSummary], parent_map: &HashMap<String, Stri
     output
 }
 
-/// Get sorting priority for hierarchy levels (lower is higher priority).
 fn level_priority(level: &str) -> u8 {
     match level {
         "epic" => 0,
@@ -277,96 +249,10 @@ fn level_priority(level: &str) -> u8 {
     }
 }
 
-/// Render a node and its children recursively.
-#[expect(
-    clippy::too_many_arguments,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn render_node(
-    output: &mut String,
-    task_id: &str,
-    task_map: &HashMap<&str, &TaskSummary>,
-    children_map: &HashMap<&str, Vec<&str>>,
-    prefix: &str,
-    is_last: bool,
-    is_root: bool,
-) {
-    let Some(task) = task_map.get(task_id) else {
-        return;
-    };
-
-    // Build the line prefix with tree characters
-    let connector = if is_root {
-        ""
-    } else if is_last {
-        "`-- "
-    } else {
-        "|-- "
-    };
-
-    // Format task fields
-    let level_display = format!("{:8}", task.level);
-    let workflow_display = format!("{:14}", format_workflow_position_display(task));
-    let run_display = format!("{:10}", format_run_state_display(task));
-    let title_display = truncate(&task.title, MAX_TITLE_WIDTH);
-    let archived_display = if task.archived { " [A]" } else { "" };
-
-    // Write the line
-    output.push_str(&format!(
-        "{}{}{:<8} {} {} {} {}{}",
-        prefix,
-        connector,
-        task.id,
-        level_display,
-        workflow_display,
-        run_display,
-        title_display,
-        archived_display
-    ));
-    output.push('\n');
-
-    // Get children
-    let children = children_map.get(task_id).cloned().unwrap_or_default();
-
-    // Calculate prefix for children
-    let child_prefix = if is_root {
-        "".to_string()
-    } else if is_last {
-        format!("{}    ", prefix)
-    } else {
-        format!("{}|   ", prefix)
-    };
-
-    // For root nodes, we need to add initial indentation for children
-    let actual_child_prefix = if is_root && !children.is_empty() {
-        "".to_string()
-    } else {
-        child_prefix
-    };
-
-    // Render children
-    for (i, child_id) in children.iter().enumerate() {
-        let child_is_last = i == children.len() - 1;
-        render_node(
-            output,
-            child_id,
-            task_map,
-            children_map,
-            &actual_child_prefix,
-            child_is_last,
-            false,
-        );
-    }
-}
-
-/// Format the archived status indicator.
-///
-/// Returns "[A]" if archived is true, otherwise returns an empty string.
 fn format_archived_status(archived: bool) -> &'static str {
     if archived { "[A]" } else { "" }
 }
 
-/// Format tags as a comma-separated string.
 fn format_tags(tags: &[String]) -> String {
     if tags.is_empty() {
         "-".to_string()
@@ -379,897 +265,135 @@ fn format_tags(tags: &[String]) -> String {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_format_empty_tasks() {
-        let tasks: Vec<TaskSummary> = vec![];
-        let result = format_task_table(&tasks);
-        assert_eq!(result, "No tasks found.");
-    }
-
-    #[test]
-    fn test_format_single_task() {
-        let tasks = vec![TaskSummary {
-            id: "abc123".to_string(),
-            title: "Test Task".to_string(),
-            level: "task".to_string(),
+    fn summary(id: &str, level: &str, title: &str) -> TaskSummary {
+        TaskSummary {
+            id: id.to_string(),
+            title: title.to_string(),
+            level: level.to_string(),
             workflow_name: Some("default".to_string()),
             step_name: Some("in_progress".to_string()),
             run_state: None,
             active_task_run_id: None,
             latest_step_execution_id: None,
-            priority: Some("high".to_string()),
-            tags: vec!["backend".to_string()],
+            priority: None,
+            tags: vec![],
             archived: false,
             parent_id: None,
-        }];
+        }
+    }
 
-        let result = format_task_table(&tasks);
-        let lines: Vec<&str> = result.lines().collect();
+    #[test]
+    fn truncate_preserves_width_and_grapheme_bounds() {
+        let long = "a".repeat(60);
+        let samples = [
+            "",
+            "hello",
+            "hello world",
+            long.as_str(),
+            "cafe\u{0301}🚀日本語",
+        ];
+        for sample in samples {
+            for max_width in 0..=35 {
+                let out = truncate(sample, max_width);
+                assert!(
+                    display_width(&out) <= max_width,
+                    "truncate({sample:?}, {max_width}) = {out:?} exceeded width"
+                );
+                if display_width(sample) <= max_width {
+                    assert_eq!(out, sample);
+                } else if max_width > 3 {
+                    assert!(out.ends_with("..."));
+                }
+            }
+        }
+        assert_eq!(truncate("hello world", 8), "hello...");
+        assert_eq!(truncate("hello", 3), "hel");
+    }
 
-        // Should have header, separator, and 1 data row
-        assert_eq!(lines.len(), 3, "Expected 3 lines: header, separator, data");
+    #[test]
+    fn format_task_table_invariants() {
+        assert_eq!(format_task_table(&[]), "No tasks found.");
 
-        // Verify header columns
-        let header_parts: Vec<&str> = lines[0].split_whitespace().collect();
+        let mut t1 = summary(
+            "a1b2c3",
+            "epic",
+            "This is a very long task title that should be truncated",
+        );
+        t1.priority = Some("high".to_string());
+        t1.tags = vec![
+            "backend".to_string(),
+            "api".to_string(),
+            "v2".to_string(),
+            "extra-long-tag".to_string(),
+        ];
+        t1.archived = true;
+
+        let t2 = summary("d4e5f6", "task", "Plain");
+        let table = format_task_table(&[t1, t2]);
+        let lines: Vec<&str> = table.lines().collect();
+
+        assert_eq!(lines.len(), 4);
         assert_eq!(
-            header_parts,
+            lines[0].split_whitespace().collect::<Vec<_>>(),
             vec![
                 "ID", "Level", "Workflow", "Run", "Priority", "Title", "Tags", "[A]"
             ]
         );
-
-        // Verify separator line contains dashes
         assert!(lines[1].chars().all(|c| c == '-' || c == ' '));
 
-        // Verify data row columns
-        let data_parts: Vec<&str> = lines[2].split_whitespace().collect();
-        assert_eq!(data_parts[0], "abc123", "ID column");
-        assert_eq!(data_parts[1], "task", "Level column");
-        assert_eq!(data_parts[2], "default:in_progress", "Workflow column");
-        assert_eq!(data_parts[3], "idle", "Run column");
-        assert_eq!(data_parts[4], "high", "Priority column");
-        assert_eq!(data_parts[5], "Test", "Title column (first word)");
-        assert_eq!(data_parts[6], "Task", "Title column (second word)");
-        assert_eq!(data_parts[7], "backend", "Tags column");
+        let expected_width = display_width(lines[0]);
+        for line in &lines {
+            assert_eq!(display_width(line), expected_width);
+        }
+
+        assert!(lines[2].contains("This is a very long task ti..."));
+        assert!(!table.contains("that should be truncated"));
+        assert!(lines[2].contains("[A]"));
+        assert!(!lines[3].contains("[A]"));
+        assert!(lines[3].contains(" - "));
     }
 
     #[test]
-    fn test_format_multiple_tasks() {
+    fn format_task_tree_hierarchy_ordering_and_orphans() {
+        assert_eq!(format_task_tree(&[], &HashMap::new()), "No tasks found.");
+
+        let mut archived = summary("t2", "task", "Archived Task");
+        archived.archived = true;
+
         let tasks = vec![
-            TaskSummary {
-                id: "a1b2c3".to_string(),
-                title: "Epic Task".to_string(),
-                level: "epic".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: Some("critical".to_string()),
-                tags: vec!["urgent".to_string(), "backend".to_string()],
-                archived: false,
-                parent_id: None,
-            },
-            TaskSummary {
-                id: "d4e5f6".to_string(),
-                title: "Simple Task".to_string(),
-                level: "task".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
+            summary("t1", "task", "First Task"),
+            archived,
+            summary("e1", "epic", "Root Epic"),
+            summary("k1", "ticket", "Child Ticket"),
+            summary("o1", "task", "Orphan With Missing Parent"),
         ];
+        let parent_map = HashMap::from([
+            ("k1".to_string(), "e1".to_string()),
+            ("t1".to_string(), "k1".to_string()),
+            ("t2".to_string(), "k1".to_string()),
+            ("o1".to_string(), "missing-parent".to_string()),
+        ]);
 
-        let result = format_task_table(&tasks);
-        let lines: Vec<&str> = result.lines().collect();
+        let tree = format_task_tree(&tasks, &parent_map);
+        let lines: Vec<&str> = tree.lines().collect();
 
-        // Should have header, separator, and 2 data rows
-        assert_eq!(lines.len(), 4);
+        assert_eq!(lines.len(), tasks.len());
+        assert!(lines[0].starts_with("e1"));
+        assert!(lines[1].starts_with("`-- k1"));
+        assert!(lines[2].starts_with("    |-- t1"));
+        assert!(lines[3].starts_with("    `-- t2"));
+        assert!(lines[3].contains("[A]"));
+        assert!(lines[4].starts_with("o1"));
 
-        // Verify header
-        let header_parts: Vec<&str> = lines[0].split_whitespace().collect();
-        assert_eq!(header_parts[0], "ID");
-
-        // Verify separator contains dashes
-        assert!(lines[1].chars().all(|c| c == '-' || c == ' '));
-
-        // Verify first data row
-        let row1_parts: Vec<&str> = lines[2].split_whitespace().collect();
-        assert_eq!(row1_parts[0], "a1b2c3", "First row ID");
-
-        // Verify second data row
-        let row2_parts: Vec<&str> = lines[3].split_whitespace().collect();
-        assert_eq!(row2_parts[0], "d4e5f6", "Second row ID");
-    }
-
-    #[test]
-    fn test_format_task_no_priority() {
-        let tasks = vec![TaskSummary {
-            id: "abc123".to_string(),
-            title: "No Priority".to_string(),
-            level: "task".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("in_progress".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: None,
-            tags: vec![],
-            archived: false,
-            parent_id: None,
-        }];
-
-        let result = format_task_table(&tasks);
-        let lines: Vec<&str> = result.lines().collect();
-
-        // Verify data row - priority column (4th column, index 3) should be "-"
-        let data_parts: Vec<&str> = lines[2].split_whitespace().collect();
-        assert_eq!(data_parts[4], "-", "Priority column should be '-' for None");
-    }
-
-    #[test]
-    fn test_format_task_no_tags() {
-        let tasks = vec![TaskSummary {
-            id: "abc123".to_string(),
-            title: "No Tags".to_string(),
-            level: "task".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("in_progress".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: Some("low".to_string()),
-            tags: vec![],
-            archived: false,
-            parent_id: None,
-        }];
-
-        let result = format_task_table(&tasks);
-        let lines: Vec<&str> = result.lines().collect();
-
-        // Verify data row - tags column (last column) should be "-"
-        let data_parts: Vec<&str> = lines[2].split_whitespace().collect();
-        // Data parts: abc123, task, todo, low, No, Tags, -
-        let last_part = data_parts.last().unwrap();
-        assert_eq!(*last_part, "-", "Tags column should be '-' for empty tags");
-    }
-
-    #[test]
-    fn test_format_tags_empty() {
-        let tags: Vec<String> = vec![];
-        assert_eq!(format_tags(&tags), "-");
-    }
-
-    #[test]
-    fn test_format_tags_single() {
-        let tags = vec!["backend".to_string()];
-        assert_eq!(format_tags(&tags), "backend");
-    }
-
-    #[test]
-    fn test_format_tags_multiple() {
-        let tags = vec!["backend".to_string(), "api".to_string(), "v2".to_string()];
-        assert_eq!(format_tags(&tags), "backend, api, v2");
-    }
-
-    #[test]
-    fn test_truncate_short_string() {
-        assert_eq!(truncate("hello", 10), "hello");
-    }
-
-    #[test]
-    fn test_truncate_exact_length() {
-        assert_eq!(truncate("hello", 5), "hello");
-    }
-
-    #[test]
-    fn test_truncate_long_string() {
-        assert_eq!(truncate("hello world", 8), "hello...");
-    }
-
-    #[test]
-    fn test_truncate_very_short_max() {
-        assert_eq!(truncate("hello", 3), "hel");
-        assert_eq!(truncate("hello", 2), "he");
-        assert_eq!(truncate("hello", 1), "h");
-    }
-
-    #[test]
-    fn test_truncate_empty() {
-        assert_eq!(truncate("", 10), "");
-    }
-
-    #[test]
-    fn test_format_long_title_truncated() {
-        let tasks = vec![TaskSummary {
-            id: "abc123".to_string(),
-            title: "This is a very long task title that should be truncated".to_string(),
-            level: "task".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("in_progress".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: None,
-            tags: vec![],
-            archived: false,
-            parent_id: None,
-        }];
-        let result = format_task_table(&tasks);
-        let lines: Vec<&str> = result.lines().collect();
-
-        // Verify the truncated title appears with ellipsis
-        // MAX_TITLE_WIDTH is 30, so the title should be truncated to 27 chars + "..."
-        let expected_truncated = truncate(
-            "This is a very long task title that should be truncated",
-            MAX_TITLE_WIDTH,
-        );
-        // Verify truncation function produces expected result
-        assert_eq!(expected_truncated, "This is a very long task ti...");
-        assert!(
-            lines[2].contains(&expected_truncated),
-            "Data row should contain truncated title"
-        );
-
-        // Original full title should not appear
-        assert!(
-            !result.contains("that should be truncated"),
-            "Full title should not appear in output"
-        );
-    }
-
-    #[test]
-    fn test_format_long_tags_truncated() {
-        let tags_input = vec![
-            "backend".to_string(),
-            "frontend".to_string(),
-            "infrastructure".to_string(),
-            "urgent".to_string(),
-        ];
-        let tasks = vec![TaskSummary {
-            id: "abc123".to_string(),
-            title: "Task".to_string(),
-            level: "task".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("in_progress".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: None,
-            tags: tags_input.clone(),
-            archived: false,
-            parent_id: None,
-        }];
-        let result = format_task_table(&tasks);
-        let lines: Vec<&str> = result.lines().collect();
-
-        // The tags should be truncated to MAX_TAGS_WIDTH (20)
-        let full_tags = format_tags(&tags_input);
-        let expected_truncated = truncate(&full_tags, MAX_TAGS_WIDTH);
-        assert_eq!(expected_truncated, "backend, frontend...");
-        assert!(
-            lines[2].contains(&expected_truncated),
-            "Data row should contain truncated tags"
-        );
-    }
-
-    #[test]
-    fn test_column_alignment() {
-        let tasks = vec![
-            TaskSummary {
-                id: "a".to_string(),
-                title: "Short".to_string(),
-                level: "epic".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: Some("high".to_string()),
-                tags: vec!["x".to_string()],
-                archived: false,
-                parent_id: None,
-            },
-            TaskSummary {
-                id: "abcdef".to_string(),
-                title: "Longer Title".to_string(),
-                level: "subtask".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: Some("critical".to_string()),
-                tags: vec!["backend".to_string(), "api".to_string()],
-                archived: false,
-                parent_id: None,
-            },
-        ];
-
-        let result = format_task_table(&tasks);
-        let lines: Vec<&str> = result.lines().collect();
-
-        // Verify header row
-        let header_parts: Vec<&str> = lines[0].split_whitespace().collect();
-        assert_eq!(header_parts[0], "ID");
-
-        // Verify separator contains only dashes and spaces
-        assert!(lines[1].chars().all(|c| c == '-' || c == ' '));
-
-        // Verify column alignment by checking that columns have consistent spacing
-        // All lines should have the same length (properly aligned)
-        let header_len = lines[0].len();
-        let sep_len = lines[1].len();
         assert_eq!(
-            header_len, sep_len,
-            "Header and separator should have same length"
+            ["epic", "ticket", "task", "unknown"].map(level_priority),
+            [0, 1, 2, 3]
         );
-    }
-
-    #[test]
-    fn test_max_title_width_constant() {
-        assert_eq!(MAX_TITLE_WIDTH, 30);
-    }
-
-    #[test]
-    fn test_max_tags_width_constant() {
-        assert_eq!(MAX_TAGS_WIDTH, 20);
-    }
-
-    #[test]
-    fn test_format_all_statuses() {
-        let step_names = ["backlog", "in_progress", "done", "rejected"];
-
-        for step_name in step_names {
-            let tasks = vec![TaskSummary {
-                id: "abc".to_string(),
-                title: "Test".to_string(),
-                level: "task".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some(step_name.to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            }];
-            let result = format_task_table(&tasks);
-            assert!(result.contains(step_name));
-        }
-    }
-
-    #[test]
-    fn test_format_all_levels() {
-        let levels = ["epic", "ticket", "task", "subtask"];
-
-        for level in levels {
-            let tasks = vec![TaskSummary {
-                id: "abc".to_string(),
-                title: "Test".to_string(),
-                level: level.to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            }];
-            let result = format_task_table(&tasks);
-            assert!(result.contains(level));
-        }
-    }
-
-    #[test]
-    fn test_format_all_priorities() {
-        let priorities = ["low", "medium", "high", "critical"];
-
-        for priority in priorities {
-            let tasks = vec![TaskSummary {
-                id: "abc".to_string(),
-                title: "Test".to_string(),
-                level: "task".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: Some(priority.to_string()),
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            }];
-            let result = format_task_table(&tasks);
-            assert!(result.contains(priority));
-        }
-    }
-
-    // ========================================
-    // Tree format tests
-    // ========================================
-
-    #[test]
-    fn test_format_task_tree_empty() {
-        let tasks: Vec<TaskSummary> = vec![];
-        let parent_map = HashMap::new();
-        let result = format_task_tree(&tasks, &parent_map);
-        assert_eq!(result, "No tasks found.");
-    }
-
-    #[test]
-    fn test_format_task_tree_single_root() {
-        let tasks = vec![TaskSummary {
-            id: "abc123".to_string(),
-            title: "Epic Task".to_string(),
-            level: "epic".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("in_progress".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: None,
-            tags: vec![],
-            archived: false,
-            parent_id: None,
-        }];
-        let parent_map = HashMap::new();
-
-        let result = format_task_tree(&tasks, &parent_map);
-        let lines: Vec<&str> = result.lines().collect();
-
-        assert_eq!(lines.len(), 1);
-        assert!(lines[0].contains("abc123"));
-        assert!(lines[0].contains("epic"));
-        assert!(lines[0].contains("in_progress"));
-        assert!(lines[0].contains("Epic Task"));
-    }
-
-    #[test]
-    fn test_format_task_tree_parent_child() {
-        let tasks = vec![
-            TaskSummary {
-                id: "epic1".to_string(),
-                title: "Epic Task".to_string(),
-                level: "epic".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-            TaskSummary {
-                id: "ticket1".to_string(),
-                title: "Ticket Task".to_string(),
-                level: "ticket".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-        ];
-
-        let mut parent_map = HashMap::new();
-        parent_map.insert("ticket1".to_string(), "epic1".to_string());
-
-        let result = format_task_tree(&tasks, &parent_map);
-        let lines: Vec<&str> = result.lines().collect();
-
-        assert_eq!(lines.len(), 2);
-        // First line should be the epic (root)
-        assert!(lines[0].contains("epic1"));
-        // Second line should be the ticket (child) with tree connector
-        assert!(
-            lines[1].contains("`-- ") || lines[1].contains("|-- "),
-            "Child should have tree connector"
-        );
-        assert!(lines[1].contains("ticket1"));
-    }
-
-    #[test]
-    fn test_format_task_tree_multiple_children() {
-        let tasks = vec![
-            TaskSummary {
-                id: "epic1".to_string(),
-                title: "Epic".to_string(),
-                level: "epic".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-            TaskSummary {
-                id: "ticket1".to_string(),
-                title: "Ticket 1".to_string(),
-                level: "ticket".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-            TaskSummary {
-                id: "ticket2".to_string(),
-                title: "Ticket 2".to_string(),
-                level: "ticket".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-        ];
-
-        let mut parent_map = HashMap::new();
-        parent_map.insert("ticket1".to_string(), "epic1".to_string());
-        parent_map.insert("ticket2".to_string(), "epic1".to_string());
-
-        let result = format_task_tree(&tasks, &parent_map);
-        let lines: Vec<&str> = result.lines().collect();
-
-        assert_eq!(lines.len(), 3);
-        // Epic should be first (root)
-        assert!(lines[0].contains("epic1"));
-        // First child should use |--
-        assert!(lines[1].contains("|-- ") || lines[1].contains("`-- "));
-        // Last child should use `--
-        assert!(lines[2].contains("`-- "));
-    }
-
-    #[test]
-    fn test_format_task_tree_nested_hierarchy() {
-        let tasks = vec![
-            TaskSummary {
-                id: "epic1".to_string(),
-                title: "Epic".to_string(),
-                level: "epic".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-            TaskSummary {
-                id: "ticket1".to_string(),
-                title: "Ticket".to_string(),
-                level: "ticket".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-            TaskSummary {
-                id: "task1".to_string(),
-                title: "Task".to_string(),
-                level: "task".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-        ];
-
-        let mut parent_map = HashMap::new();
-        parent_map.insert("ticket1".to_string(), "epic1".to_string());
-        parent_map.insert("task1".to_string(), "ticket1".to_string());
-
-        let result = format_task_tree(&tasks, &parent_map);
-        let lines: Vec<&str> = result.lines().collect();
-
-        assert_eq!(lines.len(), 3);
-        assert!(lines[0].contains("epic1"), "Epic should be at root");
-        assert!(lines[1].contains("ticket1"), "Ticket should be second");
-        assert!(lines[2].contains("task1"), "Task should be third");
-    }
-
-    #[test]
-    fn test_format_task_tree_orphan_tasks() {
-        // Test that tasks without parents in the map appear at root level
-        let tasks = vec![
-            TaskSummary {
-                id: "task1".to_string(),
-                title: "Orphan Task".to_string(),
-                level: "task".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-            TaskSummary {
-                id: "epic1".to_string(),
-                title: "Epic".to_string(),
-                level: "epic".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-        ];
-
-        let parent_map = HashMap::new();
-
-        let result = format_task_tree(&tasks, &parent_map);
-        let lines: Vec<&str> = result.lines().collect();
-
-        // Both should be at root level (no tree connectors at start)
-        assert_eq!(lines.len(), 2);
-        // Epic should come first (sorted by level priority)
-        assert!(lines[0].contains("epic1"));
-        assert!(lines[1].contains("task1"));
-    }
-
-    #[test]
-    fn test_format_task_tree_parent_not_in_results() {
-        // When parent is not in the results, child should appear as root
-        let tasks = vec![TaskSummary {
-            id: "ticket1".to_string(),
-            title: "Orphan Ticket".to_string(),
-            level: "ticket".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("in_progress".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: None,
-            tags: vec![],
-            archived: false,
-            parent_id: None,
-        }];
-
-        let mut parent_map = HashMap::new();
-        parent_map.insert("ticket1".to_string(), "epic_not_in_results".to_string());
-
-        let result = format_task_tree(&tasks, &parent_map);
-        let lines: Vec<&str> = result.lines().collect();
-
-        assert_eq!(lines.len(), 1);
-        // No tree connector since parent is not in results
-        assert!(!lines[0].starts_with("|"));
-        assert!(!lines[0].starts_with("`"));
-        assert!(lines[0].contains("ticket1"));
-    }
-
-    #[test]
-    fn test_format_task_tree_includes_task_title() {
-        let tasks = vec![TaskSummary {
-            id: "task1".to_string(),
-            title: "Needs Review".to_string(),
-            level: "task".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("pending_review".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: None,
-            tags: vec![],
-            archived: false,
-            parent_id: None,
-        }];
-
-        let parent_map = HashMap::new();
-
-        let result = format_task_tree(&tasks, &parent_map);
-        assert!(result.contains("Needs Review"));
-    }
-
-    #[test]
-    fn test_level_priority() {
-        assert_eq!(level_priority("epic"), 0);
-        assert_eq!(level_priority("ticket"), 1);
-        assert_eq!(level_priority("task"), 2);
-        assert_eq!(level_priority("unknown"), 3);
-    }
-
-    #[test]
-    fn test_tree_node_clone() {
-        let node = TreeNode {
-            task: TaskSummary {
-                id: "test".to_string(),
-                title: "Test".to_string(),
-                level: "task".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-            children: vec![],
-        };
-
-        let cloned = node.clone();
-        assert_eq!(cloned.task.id, "test");
-        assert!(cloned.children.is_empty());
-    }
-
-    #[test]
-    fn test_tree_node_debug() {
-        let node = TreeNode {
-            task: TaskSummary {
-                id: "test".to_string(),
-                title: "Test".to_string(),
-                level: "task".to_string(),
-                workflow_name: Some("default".to_string()),
-                step_name: Some("in_progress".to_string()),
-                run_state: None,
-                active_task_run_id: None,
-                latest_step_execution_id: None,
-                priority: None,
-                tags: vec![],
-                archived: false,
-                parent_id: None,
-            },
-            children: vec![],
-        };
-
-        let debug_str = format!("{:?}", node);
-        assert!(debug_str.contains("TreeNode"));
-        assert!(debug_str.contains("test"));
-    }
-
-    #[test]
-    fn test_format_archived_status() {
-        assert_eq!(format_archived_status(true), "[A]");
-        assert_eq!(format_archived_status(false), "");
-    }
-
-    #[test]
-    fn test_format_task_table_with_archived_indicator() {
-        let tasks = vec![TaskSummary {
-            id: "abc123".to_string(),
-            title: "Archived Task".to_string(),
-            level: "task".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("done".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: None,
-            tags: vec![],
-            archived: true,
-            parent_id: None,
-        }];
-
-        let result = format_task_table(&tasks);
-        assert!(
-            result.contains("[A]"),
-            "Output should contain [A] indicator for archived task"
-        );
-    }
-
-    #[test]
-    fn test_format_task_table_without_archived_indicator() {
-        let tasks = vec![TaskSummary {
-            id: "abc123".to_string(),
-            title: "Active Task".to_string(),
-            level: "task".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("in_progress".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: None,
-            tags: vec![],
-            archived: false,
-            parent_id: None,
-        }];
-
-        let result = format_task_table(&tasks);
-        let lines: Vec<&str> = result.lines().collect();
-        let data_row = lines[2];
-        let data_parts: Vec<&str> = data_row.split_whitespace().collect();
-        let has_archived_indicator = data_parts.last().is_some_and(|&s| s == "[A]");
-        assert!(
-            !has_archived_indicator,
-            "Data row should not have [A] indicator when archived is false"
-        );
-    }
-
-    #[test]
-    fn test_format_task_tree_with_archived_indicator() {
-        let tasks = vec![TaskSummary {
-            id: "task1".to_string(),
-            title: "Archived Task".to_string(),
-            level: "task".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("done".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: None,
-            tags: vec![],
-            archived: true,
-            parent_id: None,
-        }];
-
-        let parent_map = HashMap::new();
-        let result = format_task_tree(&tasks, &parent_map);
-        assert!(
-            result.contains("[A]"),
-            "Tree output should show [A] indicator for archived task"
-        );
-    }
-
-    #[test]
-    fn test_format_task_tree_with_both_review_and_archived() {
-        let tasks = vec![TaskSummary {
-            id: "task1".to_string(),
-            title: "Review and Archived".to_string(),
-            level: "task".to_string(),
-            workflow_name: Some("default".to_string()),
-            step_name: Some("pending_review".to_string()),
-            run_state: None,
-            active_task_run_id: None,
-            latest_step_execution_id: None,
-            priority: None,
-            tags: vec![],
-            archived: true,
-            parent_id: None,
-        }];
-
-        let parent_map = HashMap::new();
-        let result = format_task_tree(&tasks, &parent_map);
-        assert!(
-            result.contains("[A]"),
-            "Tree output should show [A] indicator"
+        assert_eq!(format_tags(&[]), "-");
+        assert_eq!(format_tags(&["a".into(), "b".into()]), "a, b");
+        assert_eq!(
+            (format_archived_status(true), format_archived_status(false)),
+            ("[A]", "")
         );
     }
 }

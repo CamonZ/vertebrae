@@ -365,18 +365,50 @@ async fn workflow_bundles_should_match_canonical_semantics(world: &mut SmokeWorl
     );
 }
 
-#[then("the roundtrip bundles should preserve the authored execute step")]
-async fn roundtrip_bundles_should_preserve_authored_execute_step(world: &mut SmokeWorld) {
+fn for_roundtrip_bundles(
+    world: &SmokeWorld,
+    mut check: impl FnMut(&str, &WorkflowBundleManifest, &[&vertebrae_core::StepManifest]),
+) {
     for key in [
         "source_workflow_bundle_path",
         "destination_workflow_bundle_path",
     ] {
         let bundle = read_workflow_bundle(world, key);
-        let execute_steps: Vec<_> = bundle
-            .workflows
+        let steps: Vec<_> = bundle.workflows.iter().flat_map(|w| &w.steps).collect();
+        check(key, &bundle, &steps);
+    }
+}
+
+fn step_by_name<'a>(
+    steps: &[&'a vertebrae_core::StepManifest],
+    key: &str,
+    name: &str,
+) -> &'a vertebrae_core::StepManifest {
+    steps
+        .iter()
+        .copied()
+        .find(|s| s.name == name)
+        .unwrap_or_else(|| panic!("{key} must contain step {name}"))
+}
+
+fn step_by_type<'a>(
+    steps: &[&'a vertebrae_core::StepManifest],
+    key: &str,
+    step_type: vertebrae_core::StepType,
+) -> &'a vertebrae_core::StepManifest {
+    steps
+        .iter()
+        .copied()
+        .find(|s| s.step_type == step_type)
+        .unwrap_or_else(|| panic!("{key} must contain a {step_type:?} step"))
+}
+
+#[then("the roundtrip bundles should preserve the authored execute step")]
+async fn roundtrip_bundles_should_preserve_authored_execute_step(world: &mut SmokeWorld) {
+    for_roundtrip_bundles(world, |key, _, steps| {
+        let execute_steps: Vec<_> = steps
             .iter()
-            .flat_map(|workflow| &workflow.steps)
-            .filter(|step| step.step_type == vertebrae_core::StepType::Execute)
+            .filter(|s| s.step_type == vertebrae_core::StepType::Execute)
             .collect();
         assert_eq!(
             execute_steps.len(),
@@ -389,118 +421,71 @@ async fn roundtrip_bundles_should_preserve_authored_execute_step(world: &mut Smo
         assert_eq!(step.harness, None);
         assert_eq!(step.config, Some(execute_roundtrip_config()));
         assert!(step.config.as_ref().unwrap().get("context").is_none());
-    }
+    });
 }
 
 #[then("the roundtrip bundles should preserve the route session directive")]
 async fn roundtrip_bundles_should_preserve_route_session(world: &mut SmokeWorld) {
-    for key in [
-        "source_workflow_bundle_path",
-        "destination_workflow_bundle_path",
-    ] {
-        let bundle = read_workflow_bundle(world, key);
-        let steps: Vec<_> = bundle
-            .workflows
-            .iter()
-            .flat_map(|workflow| &workflow.steps)
-            .collect();
-        let step_ref_named = |name: &str| {
-            steps
-                .iter()
-                .find(|step| step.name == name)
-                .unwrap_or_else(|| panic!("{key} must contain step {name}"))
-                .step_ref
-                .clone()
-        };
-        let route = steps
-            .iter()
-            .find(|step| step.step_type == vertebrae_core::StepType::Route)
-            .unwrap_or_else(|| panic!("{key} must contain the route step"));
+    for_roundtrip_bundles(world, |key, _, steps| {
+        let route = step_by_type(steps, key, vertebrae_core::StepType::Route);
         let rule = route.config.as_ref().unwrap()["route_config"]["rules"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|rule| rule["id"] == "revise")
+            .find(|r| r["id"] == "revise")
             .unwrap_or_else(|| panic!("{key} must keep the revise rule"));
         assert_eq!(
             rule["session"],
-            json!({"mode": "resume", "step_ref": step_ref_named("Start")}),
+            json!({"mode": "resume", "step_ref": step_by_name(steps, key, "Start").step_ref}),
             "{key} must write the session step as a portable step_ref"
         );
         assert_eq!(
             rule["transition"]["step_ref"],
-            json!(step_ref_named("Revise"))
+            json!(step_by_name(steps, key, "Revise").step_ref)
         );
-    }
+    });
 }
 
 #[then("the roundtrip bundles should preserve the cross-run session directives")]
 async fn roundtrip_bundles_should_preserve_cross_run_sessions(world: &mut SmokeWorld) {
-    for key in [
-        "source_workflow_bundle_path",
-        "destination_workflow_bundle_path",
-    ] {
-        let bundle = read_workflow_bundle(world, key);
-        let steps: Vec<_> = bundle
-            .workflows
-            .iter()
-            .flat_map(|workflow| &workflow.steps)
-            .collect();
-        let start = steps
-            .iter()
-            .find(|step| step.name == "Start")
-            .unwrap_or_else(|| panic!("{key} must contain step Start"));
-        let route = steps
-            .iter()
-            .find(|step| step.step_type == vertebrae_core::StepType::Route)
-            .unwrap_or_else(|| panic!("{key} must contain the route step"));
+    for_roundtrip_bundles(world, |key, _, steps| {
+        let start = step_by_name(steps, key, "Start");
+        let route = step_by_type(steps, key, vertebrae_core::StepType::Route);
         let handoff = route.config.as_ref().unwrap()["route_config"]["rules"]
             .as_array()
             .unwrap()
             .iter()
-            .find(|rule| rule["transition"]["type"] == "inter_workflow")
+            .find(|r| r["transition"]["type"] == "inter_workflow")
             .unwrap_or_else(|| panic!("{key} must keep the inter_workflow rule"));
         assert_eq!(
             handoff["session"],
             json!({"mode": "resume", "step_ref": start.step_ref}),
             "{key} must write the inter_workflow session step as a portable step_ref"
         );
-        let wait = steps
-            .iter()
-            .find(|step| step.step_type == vertebrae_core::StepType::WaitChildren)
-            .unwrap_or_else(|| panic!("{key} must contain the wait_children step"));
+        let wait = step_by_type(steps, key, vertebrae_core::StepType::WaitChildren);
         assert_eq!(
             wait.config.as_ref().unwrap()["session"],
             json!({"mode": "fork", "step_ref": start.step_ref}),
             "{key} must write the wait_children session step as a portable step_ref"
         );
-    }
+    });
 }
 
 #[then("the roundtrip bundles should preserve the edge session directive")]
 async fn roundtrip_bundles_should_preserve_edge_session(world: &mut SmokeWorld) {
-    for key in [
-        "source_workflow_bundle_path",
-        "destination_workflow_bundle_path",
-    ] {
-        let bundle = read_workflow_bundle(world, key);
-        let review = bundle
-            .workflows
-            .iter()
-            .flat_map(|workflow| &workflow.steps)
-            .find(|step| step.name == "Review")
-            .unwrap_or_else(|| panic!("{key} must contain step Review"));
+    for_roundtrip_bundles(world, |key, bundle, steps| {
+        let review = step_by_name(steps, key, "Review");
         let retry = bundle
             .step_edges
             .iter()
-            .find(|edge| edge.label.as_deref() == Some("retry"))
+            .find(|e| e.label.as_deref() == Some("retry"))
             .unwrap_or_else(|| panic!("{key} must keep the retry edge"));
         assert_eq!(
             serde_json::to_value(&retry.session).unwrap(),
             json!({"mode": "fork", "step_ref": review.step_ref}),
             "{key} must write the edge session step as a portable step_ref"
         );
-    }
+    });
 }
 
 fn mapped_id<'a>(mappings: &'a Map<String, Value>, reference: &str) -> &'a str {
@@ -789,6 +774,32 @@ async fn destination_workflow_graph_should_match_import_mappings(world: &mut Smo
     assert_eq!(actual_workflow_edges, expected_workflow_edges);
 }
 
+fn parse_last_json(world: &SmokeWorld, ctx: &str) -> Value {
+    serde_json::from_str(&world.last_stdout).unwrap_or_else(|e| {
+        panic!(
+            "{ctx} was not JSON: {e}\nstdout: {}\nstderr: {}",
+            world.last_stdout, world.last_stderr
+        )
+    })
+}
+
+fn current_task_or_lifecycle_id(world: &SmokeWorld) -> String {
+    world
+        .task_id
+        .as_ref()
+        .or(world.lifecycle_task_id.as_ref())
+        .expect("no task ID stored")
+        .clone()
+}
+
+fn current_workflow_id(world: &SmokeWorld) -> String {
+    world
+        .workflow_id
+        .as_ref()
+        .expect("no workflow ID stored")
+        .clone()
+}
+
 #[then(expr = "the workflow import JSON status should be {string}")]
 async fn workflow_import_json_status_should_be(world: &mut SmokeWorld, expected: String) {
     assert_eq!(
@@ -796,15 +807,15 @@ async fn workflow_import_json_status_should_be(world: &mut SmokeWorld, expected:
         "workflow import failed: {}{}",
         world.last_stdout, world.last_stderr
     );
-    let value: serde_json::Value =
-        serde_json::from_str(&world.last_stdout).expect("workflow import should produce JSON");
-    assert_eq!(value["status"], expected);
+    assert_eq!(
+        parse_last_json(world, "workflow import")["status"],
+        expected
+    );
 }
 
 #[then("the workflow import JSON should contain complete mappings")]
 async fn workflow_import_json_should_contain_complete_mappings(world: &mut SmokeWorld) {
-    let value: serde_json::Value =
-        serde_json::from_str(&world.last_stdout).expect("workflow import should produce JSON");
+    let value = parse_last_json(world, "workflow import");
     assert_eq!(value["workflow_mappings"].as_object().unwrap().len(), 2);
     assert_eq!(value["step_mappings"].as_object().unwrap().len(), 2);
     assert_eq!(value["workflow_count"], 2);
@@ -815,8 +826,7 @@ async fn workflow_import_json_should_contain_complete_mappings(world: &mut Smoke
 
 #[then("the workflow import JSON should contain no generated mappings")]
 async fn workflow_import_json_should_contain_no_generated_mappings(world: &mut SmokeWorld) {
-    let value: serde_json::Value =
-        serde_json::from_str(&world.last_stdout).expect("workflow import should produce JSON");
+    let value = parse_last_json(world, "workflow import");
     assert!(value.get("workflow_mappings").is_none());
     assert!(value.get("step_mappings").is_none());
 }
@@ -837,22 +847,17 @@ async fn remember_workflow_export_stdout(world: &mut SmokeWorld, workflow_id: St
 
 #[when("I export the workflow to a file")]
 async fn export_workflow_to_file(world: &mut SmokeWorld) {
-    let path = world.write_temp_file("");
-    world.stored_ids.insert(
-        "workflow_export_path".to_string(),
-        path.display().to_string(),
-    );
-    let workflow_id = world
-        .workflow_id
-        .clone()
-        .expect("no workflow ID stored for export");
-    let path = path.to_string_lossy().to_string();
+    let path = world.write_temp_file("").to_string_lossy().into_owned();
+    world
+        .stored_ids
+        .insert("workflow_export_path".to_string(), path.clone());
+    let wf_id = current_workflow_id(world);
     world
         .run_vtb(&[
             "workflow",
             "export",
             "--workflow",
-            &workflow_id,
+            &wf_id,
             "--output",
             &path,
         ])
@@ -861,38 +866,20 @@ async fn export_workflow_to_file(world: &mut SmokeWorld) {
 
 #[then("the workflow export stdout should be a valid workflow bundle")]
 async fn workflow_export_stdout_should_be_valid(world: &mut SmokeWorld) {
-    let bundle: serde_json::Value = serde_json::from_str(&world.last_stdout).unwrap_or_else(|e| {
-        panic!(
-            "workflow export stdout was not JSON: {e}\nstdout: {}\nstderr: {}",
-            world.last_stdout, world.last_stderr
-        )
-    });
+    let bundle = parse_last_json(world, "workflow export");
     assert!(bundle.get("schema_version").is_none());
     assert!(bundle["workflows"].is_array());
 }
 
 #[then("the workflow export stdout should contain both selected workflows")]
 async fn workflow_export_stdout_should_contain_both_selected_workflows(world: &mut SmokeWorld) {
-    let bundle: serde_json::Value =
-        serde_json::from_str(&world.last_stdout).expect("workflow export should be valid JSON");
-    let workflows = bundle["workflows"]
-        .as_array()
-        .expect("workflow bundle should contain a workflow array");
-    assert_eq!(
-        workflows.len(),
-        2,
-        "bundle should contain exactly two selected workflows"
-    );
-
-    let mut names = workflows
+    let bundle = parse_last_json(world, "workflow export");
+    let workflows = bundle["workflows"].as_array().expect("workflows array");
+    assert_eq!(workflows.len(), 2);
+    let mut names: Vec<_> = workflows
         .iter()
-        .map(|workflow| {
-            workflow["name"]
-                .as_str()
-                .expect("each workflow should have a name")
-                .to_string()
-        })
-        .collect::<Vec<_>>();
+        .map(|w| w["name"].as_str().unwrap().to_string())
+        .collect();
     names.sort();
     assert_eq!(names, vec!["Selected First WF", "Selected Second WF"]);
     assert_eq!(bundle["workflow_edges"].as_array().unwrap().len(), 1);
@@ -910,8 +897,7 @@ async fn workflow_export_stdout_should_not_contain_persistence_fields(world: &mu
     ] {
         assert!(
             !world.last_stdout.contains(&format!("\"{field}\"")),
-            "workflow export unexpectedly contains structural field {field}: {}",
-            world.last_stdout
+            "unexpected field {field}"
         );
     }
 }
@@ -920,64 +906,38 @@ async fn workflow_export_stdout_should_not_contain_persistence_fields(world: &mu
 async fn workflow_export_file_should_equal_stdout(world: &mut SmokeWorld) {
     assert!(
         world.last_stdout.is_empty(),
-        "file export should leave stdout empty, got: {}",
+        "expected empty stdout, got: {}",
         world.last_stdout
     );
-    let path = world
-        .stored_ids
-        .get("workflow_export_path")
-        .expect("no workflow export path stored");
-    let bytes = std::fs::read_to_string(path).expect("read workflow export file");
-    let expected = world
-        .stored_ids
-        .get("workflow_export_stdout")
-        .expect("no workflow export stdout stored");
-    assert_eq!(
-        &bytes, expected,
-        "file export bytes differ from stdout export"
-    );
+    let bytes = std::fs::read_to_string(&world.stored_ids["workflow_export_path"])
+        .expect("read export file");
+    assert_eq!(&bytes, &world.stored_ids["workflow_export_stdout"]);
 }
 
 #[then("the workflow export stdout should equal the remembered stdout")]
 async fn workflow_export_stdout_should_equal_stdout(world: &mut SmokeWorld) {
-    let expected = world
-        .stored_ids
-        .get("workflow_export_stdout")
-        .expect("no workflow export stdout stored");
     assert_eq!(
-        &world.last_stdout, expected,
-        "repeated workflow export bytes differ"
+        &world.last_stdout,
+        &world.stored_ids["workflow_export_stdout"]
     );
 }
 
 #[given(expr = "a second workflow {string} with steps {string}")]
 async fn given_second_workflow_with_steps(world: &mut SmokeWorld, name: String, steps_str: String) {
-    let mut args: Vec<String> = vec!["workflow".to_string(), "add".to_string(), name];
-    let steps: Vec<String> = steps_str
-        .split(", ")
-        .map(|s| s.trim().to_string())
-        .collect();
-    for s in &steps {
+    let mut args = vec!["workflow".to_string(), "add".to_string(), name];
+    for s in steps_str.split(", ") {
         args.push("--step".to_string());
-        args.push(format!("{}:default", s));
+        args.push(format!("{}:default", s.trim()));
     }
-
-    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    world.run_vtb(&arg_refs).await;
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    world.run_vtb(&refs).await;
     assert_eq!(
         world.last_exit_code, 0,
-        "failed to create second workflow: {}{}",
+        "create second workflow failed: {}{}",
         world.last_stdout, world.last_stderr
     );
 
-    // Extract workflow ID from output
-    let stdout = world.last_stdout.trim();
-    let wf_id = if let Some(rest) = stdout.strip_prefix("Created workflow: ") {
-        rest.trim().to_string()
-    } else {
-        panic!("unexpected workflow create output: {}", stdout);
-    };
-
+    let wf_id = extract_workflow_id(&world.last_stdout);
     world.created_workflow_ids.push(wf_id.clone());
     world
         .stored_ids
@@ -986,12 +946,7 @@ async fn given_second_workflow_with_steps(world: &mut SmokeWorld, name: String, 
 
 #[when(expr = "I transition the task to step {string}")]
 async fn when_transition_task_to_step(world: &mut SmokeWorld, step_name: String) {
-    let task_id = world
-        .task_id
-        .as_ref()
-        .or(world.lifecycle_task_id.as_ref())
-        .expect("no task ID stored")
-        .clone();
+    let task_id = current_task_or_lifecycle_id(world);
     world
         .run_vtb(&["transition-to", &task_id, &step_name])
         .await;
@@ -999,12 +954,7 @@ async fn when_transition_task_to_step(world: &mut SmokeWorld, step_name: String)
 
 #[when(expr = "I transition the task to step {string} with --skip-validation")]
 async fn when_transition_task_skip_validation(world: &mut SmokeWorld, step_name: String) {
-    let task_id = world
-        .task_id
-        .as_ref()
-        .or(world.lifecycle_task_id.as_ref())
-        .expect("no task ID stored")
-        .clone();
+    let task_id = current_task_or_lifecycle_id(world);
     world
         .run_vtb(&["transition-to", &task_id, &step_name, "--skip-validation"])
         .await;
@@ -1016,14 +966,7 @@ async fn when_transition_task_of_workflow(
     step_name: String,
     _wf_name: String,
 ) {
-    let task_id = world
-        .task_id
-        .as_ref()
-        .or(world.lifecycle_task_id.as_ref())
-        .expect("no task ID stored")
-        .clone();
-    // The transition-to command resolves by step name within the task's current workflow.
-    // For cross-workflow transitions, the CLI resolves by step name across all workflows.
+    let task_id = current_task_or_lifecycle_id(world);
     world
         .run_vtb(&["transition-to", &task_id, &step_name])
         .await;
@@ -1034,56 +977,46 @@ async fn when_transition_lifecycle_task_through(world: &mut SmokeWorld, target_s
     let task_id = world
         .lifecycle_task_id
         .as_ref()
-        .expect("no lifecycle task ID stored")
+        .expect("no lifecycle task ID")
         .clone();
-    let wf_id = world
-        .workflow_id
-        .as_ref()
-        .expect("no workflow ID stored")
-        .clone();
-    // Get the step list to find the path from current to target (use full UUID — step commands don't resolve short IDs)
+    let wf_id = current_workflow_id(world);
     let json = world
         .run_vtb_json(&["step", "list", &wf_id])
         .await
-        .expect("failed to list workflow steps as JSON");
+        .expect("list steps");
 
-    let steps_arr = json.as_array().expect("expected array of steps");
-    let mut ordered: Vec<(String, String, u64)> = steps_arr
+    let mut ordered: Vec<(String, String, u64)> = json
+        .as_array()
+        .expect("steps array")
         .iter()
         .map(|s| {
             (
-                s["id"].as_str().unwrap().to_string(),
-                s["name"].as_str().unwrap().to_string(),
+                s["id"].as_str().unwrap().into(),
+                s["name"].as_str().unwrap().into(),
                 s["order"].as_u64().unwrap_or(0),
             )
         })
         .collect();
     ordered.sort_by_key(|(_, _, order)| *order);
 
-    // Get current step via show --json
     let task_json = world
         .run_vtb_json(&["show", &task_id])
         .await
-        .expect("failed to show task as JSON");
-
-    let current_step_name = task_json
+        .expect("show task");
+    let current_name = task_json
         .get("step_name")
-        .and_then(|v| v.as_str())
+        .and_then(Value::as_str)
         .unwrap_or("");
-
     let current_idx = ordered
         .iter()
-        .position(|(_, name, _)| name == current_step_name)
+        .position(|(_, n, _)| n == current_name)
         .unwrap_or(0);
-
     let target_idx = ordered
         .iter()
-        .position(|(_, name, _)| *name == target_step_name)
-        .unwrap_or_else(|| panic!("step '{}' not found in workflow", target_step_name));
+        .position(|(_, n, _)| *n == target_step_name)
+        .unwrap_or_else(|| panic!("step '{target_step_name}' not found"));
 
-    // Walk through each step from current+1 to target
-    for i in (current_idx + 1)..=target_idx {
-        let step_name = &ordered[i].1;
+    for (_, step_name, _) in &ordered[(current_idx + 1)..=target_idx] {
         world
             .run_vtb(&["transition-to", &task_id, step_name, "--skip-validation"])
             .await;
@@ -1093,79 +1026,47 @@ async fn when_transition_lifecycle_task_through(world: &mut SmokeWorld, target_s
     }
 }
 
-// ============================================================================
-// Workflow creation with table
-// ============================================================================
-
 pub async fn do_create_workflow(
     world: &mut SmokeWorld,
     name: &str,
     step: &cucumber::gherkin::Step,
 ) {
     let table = step.table.as_ref().expect("expected a data table");
-
-    let mut args: Vec<String> = vec!["workflow".to_string(), "add".to_string(), name.to_string()];
-
-    // Default to one step if none provided in the table
+    let mut args = vec!["workflow".to_string(), "add".to_string(), name.to_string()];
     let mut has_steps = false;
 
     for row in &table.rows {
-        let key = row[0].as_str();
         let value = world.resolve_vars(row[1].as_str());
-        match key {
-            "description" => {
-                args.push("--description".to_string());
-                args.push(value);
-            }
+        match row[0].as_str() {
+            "description" => args.extend(["--description".into(), value]),
+            "kanban_column" => args.extend(["--kanban-column".into(), value]),
+            "factory_name" => args.extend(["--factory-name".into(), value]),
+            "default" if value == "true" => args.push("--default".into()),
+            "default" => {}
             "steps" => {
                 has_steps = true;
                 for s in value.split(", ") {
-                    args.push("--step".to_string());
-                    args.push(format!("{}:default", s.trim()));
+                    args.extend(["--step".into(), format!("{}:default", s.trim())]);
                 }
             }
-            "kanban_column" => {
-                args.push("--kanban-column".to_string());
-                args.push(value);
-            }
-            "factory_name" => {
-                args.push("--factory-name".to_string());
-                args.push(value);
-            }
-            "default" => {
-                if value == "true" {
-                    args.push("--default".to_string());
-                }
-            }
-            other => panic!("unsupported table key in create workflow: '{}'", other),
+            other => panic!("unsupported table key in create workflow: '{other}'"),
         }
     }
 
     if !has_steps {
-        args.push("--step".to_string());
-        args.push("default_step:default".to_string());
+        args.extend(["--step".into(), "default_step:default".into()]);
     }
 
-    let arg_refs: Vec<&str> = args.iter().map(|s| s.as_str()).collect();
-    world.run_vtb(&arg_refs).await;
-
+    let refs: Vec<&str> = args.iter().map(String::as_str).collect();
+    world.run_vtb(&refs).await;
     if world.last_exit_code == 0 {
-        let wf_id = extract_workflow_id(&world.last_stdout);
-        world.track_workflow(wf_id);
+        world.track_workflow(extract_workflow_id(&world.last_stdout));
     }
 }
 
 #[when(expr = "I create a workflow {string} with:")]
-async fn when_create_workflow_with_table(
-    world: &mut SmokeWorld,
-    name: String,
-    step: &cucumber::gherkin::Step,
-) {
-    do_create_workflow(world, &name, step).await;
-}
-
 #[given(expr = "I create a workflow {string} with:")]
-async fn given_create_workflow_with_table(
+async fn create_workflow_with_table(
     world: &mut SmokeWorld,
     name: String,
     step: &cucumber::gherkin::Step,
@@ -1173,22 +1074,14 @@ async fn given_create_workflow_with_table(
     do_create_workflow(world, &name, step).await;
 }
 
-// ============================================================================
-// Workflow field assertions (via --json)
-// ============================================================================
-
-async fn get_workflow_json(world: &mut SmokeWorld) -> serde_json::Value {
-    let wf_id = world
-        .workflow_id
-        .as_ref()
-        .expect("no workflow ID stored")
-        .clone();
+async fn get_workflow_json(world: &mut SmokeWorld) -> Value {
+    let wf_id = current_workflow_id(world);
     world
         .run_vtb_json(&["workflow", "show", &wf_id])
         .await
         .unwrap_or_else(|| {
             panic!(
-                "failed to show workflow as JSON: {}{}",
+                "show workflow JSON failed: {}{}",
                 world.last_stdout, world.last_stderr
             )
         })
@@ -1197,100 +1090,50 @@ async fn get_workflow_json(world: &mut SmokeWorld) -> serde_json::Value {
 #[then(expr = "the workflow {word} should be {string}")]
 async fn workflow_field_should_be(world: &mut SmokeWorld, field: String, expected: String) {
     let json = get_workflow_json(world).await;
-
-    let actual = json[&field].as_str().unwrap_or("");
     assert_eq!(
-        actual,
+        json[&field].as_str().unwrap_or(""),
         expected,
-        "workflow {} mismatch: expected '{}', got '{}'\nJSON: {}",
-        field,
-        expected,
-        actual,
-        serde_json::to_string_pretty(&json).unwrap_or_default()
+        "JSON: {json}"
     );
 }
 
 #[then(expr = "the workflow {word} should be true")]
 async fn workflow_bool_field_should_be_true(world: &mut SmokeWorld, field: String) {
     let json = get_workflow_json(world).await;
-    let val = &json[&field];
-    assert_eq!(
-        val.as_bool(),
-        Some(true),
-        "expected workflow {} to be true, got: {}\nJSON: {}",
-        field,
-        val,
-        serde_json::to_string_pretty(&json).unwrap_or_default()
-    );
+    assert_eq!(json[&field].as_bool(), Some(true), "JSON: {json}");
 }
 
 #[then(expr = "the workflow {word} should be false")]
 async fn workflow_bool_field_should_be_false(world: &mut SmokeWorld, field: String) {
     let json = get_workflow_json(world).await;
-    let val = &json[&field];
-    assert_eq!(
-        val.as_bool(),
-        Some(false),
-        "expected workflow {} to be false, got: {}\nJSON: {}",
-        field,
-        val,
-        serde_json::to_string_pretty(&json).unwrap_or_default()
-    );
+    assert_eq!(json[&field].as_bool(), Some(false), "JSON: {json}");
 }
 
 #[then(expr = "the workflow JSON steps should include ids for {string}")]
 async fn workflow_json_steps_should_include_ids(world: &mut SmokeWorld, step_names: String) {
     let json = get_workflow_json(world).await;
-    let steps = json["steps"].as_array().unwrap_or_else(|| {
-        panic!(
-            "expected workflow steps to be an array\nJSON: {}",
-            serde_json::to_string_pretty(&json).unwrap_or_default()
-        )
-    });
-
+    let steps = json["steps"].as_array().expect("workflow steps array");
     for expected_name in step_names.split(", ").map(str::trim) {
         let step = steps
             .iter()
-            .find(|step| step["name"].as_str() == Some(expected_name))
-            .unwrap_or_else(|| {
-                panic!(
-                    "expected workflow JSON to include step '{}'\nJSON: {}",
-                    expected_name,
-                    serde_json::to_string_pretty(&json).unwrap_or_default()
-                )
-            });
-
-        let id = step["id"].as_str().unwrap_or("");
+            .find(|s| s["name"].as_str() == Some(expected_name))
+            .unwrap_or_else(|| panic!("step '{expected_name}' missing in {json}"));
         assert!(
-            !id.is_empty(),
-            "expected workflow JSON step '{}' to include a non-empty id\nStep: {}",
-            expected_name,
-            serde_json::to_string_pretty(step).unwrap_or_default()
+            !step["id"].as_str().unwrap_or("").is_empty(),
+            "empty id in {step}"
         );
     }
 }
 
-// ============================================================================
-// Workflow update steps
-// ============================================================================
-
 #[when(expr = "I update the workflow with {word}")]
 async fn when_update_workflow_with_flag(world: &mut SmokeWorld, flag: String) {
-    let wf_id = world
-        .workflow_id
-        .as_ref()
-        .expect("no workflow ID stored")
-        .clone();
+    let wf_id = current_workflow_id(world);
     world.run_vtb(&["workflow", "update", &wf_id, &flag]).await;
 }
 
 #[when(expr = "I update the workflow with --factory-name {string}")]
 async fn when_update_workflow_factory_name(world: &mut SmokeWorld, factory_name: String) {
-    let wf_id = world
-        .workflow_id
-        .as_ref()
-        .expect("no workflow ID stored")
-        .clone();
+    let wf_id = current_workflow_id(world);
     world
         .run_vtb(&[
             "workflow",
@@ -1305,12 +1148,9 @@ async fn when_update_workflow_factory_name(world: &mut SmokeWorld, factory_name:
 #[then(expr = "the workflow {word} should be empty")]
 async fn workflow_field_should_be_empty(world: &mut SmokeWorld, field: String) {
     let json = get_workflow_json(world).await;
-
     let val = &json[&field];
     assert!(
         val.is_null() || val.as_str() == Some(""),
-        "expected workflow {} to be empty, got: {}",
-        field,
-        val
+        "expected {field} empty, got {val}"
     );
 }

@@ -112,15 +112,13 @@ fn print_json<T: Serialize>(value: &T) -> Result<(), ServiceError> {
     Ok(())
 }
 
-#[expect(
-    clippy::wildcard_enum_match_arm,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
 fn print_command_result(result: CommandResult) {
     match result {
         CommandResult::Raw(value) => print!("{value}"),
         CommandResult::NoOutput => {}
-        other => println!("{other}"),
+        CommandResult::Message(_) | CommandResult::Table(_) | CommandResult::Json(_) => {
+            println!("{result}");
+        }
     }
 }
 
@@ -128,500 +126,124 @@ fn print_command_result(result: CommandResult) {
 mod tests {
     use super::*;
 
-    #[test]
-    fn test_args_parsing() {
-        // Test that CliArgs can be parsed with default values
-        let args = CliArgs::try_parse_from(["vtb"]).unwrap();
-        assert!(args.command.is_none());
-    }
+    const ID1: &str = "a1b2c3d4-0000-4000-8000-000000000001";
+    const ID2: &str = "a1b2c3d4-0000-4000-8000-000000000002";
+    const WF1: &str = "a1b2c3d4-0000-4000-8000-000000000006";
 
     #[test]
-    fn test_args_with_add_command() {
-        let args = CliArgs::try_parse_from(["vtb", "add", "My task"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_add_with_all_options() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "add",
-            "Task title",
-            "--level",
-            "epic",
-            "--priority",
-            "high",
-            "-t",
-            "backend",
-            "-t",
-            "api",
-        ])
-        .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_add_command_requires_title() {
-        // Add command without title should fail
-        let result = CliArgs::try_parse_from(["vtb", "add"]);
-        match result {
-            Err(e) => {
-                let err = e.to_string();
-                assert!(
-                    err.contains("required") || err.contains("<TITLE>"),
-                    "Error should mention the required title argument, got: {}",
-                    err
-                );
-            }
-            Ok(_) => panic!("Expected error for missing title"),
-        }
-    }
-
-    #[test]
-    fn test_add_command_invalid_level() {
-        let result = CliArgs::try_parse_from(["vtb", "add", "Task", "--level", "invalid"]);
-        match result {
-            Err(e) => {
-                let err = e.to_string();
-                assert!(
-                    err.contains("level") || err.contains("invalid"),
-                    "Error should mention the level argument, got: {}",
-                    err
-                );
-            }
-            Ok(_) => panic!("Expected error for invalid level"),
-        }
-    }
-
-    #[test]
-    fn test_add_command_invalid_priority() {
-        let result = CliArgs::try_parse_from(["vtb", "add", "Task", "--priority", "wrong"]);
-        match result {
-            Err(e) => {
-                let err = e.to_string();
-                assert!(
-                    err.contains("priority") || err.contains("wrong"),
-                    "Error should mention the priority argument, got: {}",
-                    err
-                );
-            }
-            Ok(_) => panic!("Expected error for invalid priority"),
-        }
-    }
-
-    #[test]
-    fn test_args_debug() {
-        let args = CliArgs::try_parse_from(["vtb", "add", "Test task title"]).unwrap();
-        // CliArgs does not derive Debug, but Command does - verify Command debug works
-        if let Some(cmd) = &args.command {
-            let cmd_debug = format!("{:?}", cmd);
-            assert!(
-                cmd_debug.contains("Add") && cmd_debug.contains("Test task title"),
-                "Command debug should contain Add variant and title field value"
-            );
-        }
-    }
-
-    #[test]
-    fn test_args_with_multiple_tags() {
-        let args = CliArgs::try_parse_from([
-            "vtb", "add", "My task", "-t", "tag1", "-t", "tag2", "-t", "tag3",
-        ])
-        .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_with_show_command() {
-        let args = CliArgs::try_parse_from(["vtb", "show", "a1b2c3d4-0000-4000-8000-000000000001"])
-            .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_with_list_command() {
-        let args = CliArgs::try_parse_from(["vtb", "list"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_with_delete_command() {
-        let args =
-            CliArgs::try_parse_from(["vtb", "delete", "a1b2c3d4-0000-4000-8000-000000000001"])
-                .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_with_update_command() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--title",
-            "New title",
-        ])
-        .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_with_depend_command() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "depend",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--on",
-            "a1b2c3d4-0000-4000-8000-000000000002",
-        ])
-        .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_with_workflow_command() {
-        let args = CliArgs::try_parse_from(["vtb", "workflow", "list"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_with_multiple_filters() {
-        let args =
-            CliArgs::try_parse_from(["vtb", "list", "--level", "epic", "--status", "backlog"])
-                .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_various_subcommands() {
-        let commands = vec![
-            vec!["vtb", "add", "Task"],
+    fn parses_valid_subcommands_and_options() {
+        let long_title = "a".repeat(500);
+        let valid_cases: Vec<Vec<&str>> = vec![
+            vec!["vtb", "add", "My task"],
+            vec!["vtb", "add", ""],
+            vec!["vtb", "add", "Task with special chars !@#$%^&*()"],
+            vec!["vtb", "add", &long_title],
+            vec![
+                "vtb",
+                "add",
+                "Task title",
+                "--level",
+                "epic",
+                "--priority",
+                "high",
+                "-d",
+                "desc",
+                "-t",
+                "backend",
+                "-t",
+                "api",
+                "-t",
+                "v2",
+            ],
             vec!["vtb", "list"],
-            vec!["vtb", "show", "a1b2c3d4-0000-4000-8000-000000000001"],
-            vec!["vtb", "delete", "a1b2c3d4-0000-4000-8000-000000000001"],
+            vec!["vtb", "list", "--level", "epic", "--status", "backlog"],
+            vec!["vtb", "show", ID1],
+            vec!["vtb", "delete", ID1],
+            vec![
+                "vtb",
+                "update",
+                ID1,
+                "--title",
+                "New title",
+                "--priority",
+                "high",
+            ],
+            vec!["vtb", "depend", ID1, "--on", ID2],
+            vec!["vtb", "blockers", ID1],
             vec!["vtb", "ready"],
-            vec!["vtb", "blockers", "a1b2c3d4-0000-4000-8000-000000000001"],
+            vec!["vtb", "workflow", "list"],
+            vec!["vtb", "workflow", "show", WF1],
+            vec![
+                "vtb",
+                "workflow",
+                "update",
+                WF1,
+                "--factory-name",
+                "Shared Factory",
+            ],
+            vec!["vtb", "workflow", "update", WF1, "--factory-name", ""],
         ];
 
-        for cmd in &commands {
-            let args = CliArgs::try_parse_from(cmd.clone()).unwrap();
-            assert!(args.command.is_some(), "Failed to parse: {:?}", cmd);
+        for argv in valid_cases {
+            let args = CliArgs::try_parse_from(&argv).unwrap();
+            assert!(args.command.is_some(), "expected command for {argv:?}");
+            assert!(!args.json);
+        }
+
+        let bare = CliArgs::try_parse_from(["vtb"]).unwrap();
+        assert!(bare.command.is_none());
+        assert!(!bare.json);
+
+        let add = CliArgs::try_parse_from(["vtb", "add", "Test task title"]).unwrap();
+        let debug = format!("{:?}", add.command.unwrap());
+        assert!(debug.contains("Add") && debug.contains("Test task title"));
+    }
+
+    #[test]
+    fn rejects_invalid_commands_and_flags() {
+        let invalid_cases: &[(&[&str], Option<&str>)] = &[
+            (&["vtb", "add"], Some("required")),
+            (
+                &["vtb", "add", "Task", "--level", "invalid"],
+                Some("invalid"),
+            ),
+            (
+                &["vtb", "add", "Task", "--priority", "wrong"],
+                Some("wrong"),
+            ),
+            (&["vtb", "ADD", "Task"], None),
+            (&["vtb", "daemon", "status"], None),
+            (&["vtb", "--help"], None),
+            (&["vtb", "--version"], None),
+        ];
+
+        for (argv, expected_substr) in invalid_cases {
+            let err = CliArgs::try_parse_from(*argv).err().unwrap().to_string();
+            if let Some(needle) = expected_substr {
+                assert!(
+                    err.to_lowercase().contains(needle),
+                    "expected '{needle}' in error for {argv:?}, got: {err}"
+                );
+            }
         }
     }
 
     #[test]
-    fn test_args_with_no_arguments() {
-        let args = CliArgs::try_parse_from(["vtb"]).unwrap();
-        assert!(args.command.is_none());
-    }
+    fn global_json_flag_accepted_in_any_position() {
+        let cases: &[&[&str]] = &[
+            &["vtb", "--json", "list"],
+            &["vtb", "list", "--json"],
+            &["vtb", "--json", "show", ID1],
+            &["vtb", "--json", "add", "My task"],
+            &["vtb", "blockers", ID1, "--json"],
+            &["vtb", "--json", "sections", ID1],
+            &["vtb", "refs", "--json", ID1],
+        ];
 
-    #[test]
-    fn test_args_add_minimal() {
-        let args = CliArgs::try_parse_from(["vtb", "add", "Minimal task"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_add_with_single_tag() {
-        let args = CliArgs::try_parse_from(["vtb", "add", "Task", "-t", "urgent"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_add_with_level_only() {
-        let args = CliArgs::try_parse_from(["vtb", "add", "Task", "--level", "epic"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_add_with_priority_only() {
-        let args = CliArgs::try_parse_from(["vtb", "add", "Task", "--priority", "high"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_add_with_description() {
-        let args =
-            CliArgs::try_parse_from(["vtb", "add", "Task", "-d", "This is a description"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_show_command() {
-        let args = CliArgs::try_parse_from(["vtb", "show", "a1b2c3d4-0000-4000-8000-000000000003"])
-            .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_delete_command() {
-        let args =
-            CliArgs::try_parse_from(["vtb", "delete", "a1b2c3d4-0000-4000-8000-000000000003"])
-                .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_list_command_no_filters() {
-        let args = CliArgs::try_parse_from(["vtb", "list"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_list_with_level_filter() {
-        let args = CliArgs::try_parse_from(["vtb", "list", "--level", "task"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_list_with_status_filter() {
-        let args = CliArgs::try_parse_from(["vtb", "list", "--status", "backlog"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_update_basic() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--title",
-            "New Title",
-        ])
-        .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_update_with_priority() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--priority",
-            "high",
-        ])
-        .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_depend_command() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "depend",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--on",
-            "a1b2c3d4-0000-4000-8000-000000000002",
-        ])
-        .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_blockers_command() {
-        let args =
-            CliArgs::try_parse_from(["vtb", "blockers", "a1b2c3d4-0000-4000-8000-000000000001"])
-                .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_ready_command() {
-        let args = CliArgs::try_parse_from(["vtb", "ready"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_help_flag() {
-        let result = CliArgs::try_parse_from(["vtb", "--help"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_args_version_flag() {
-        let result = CliArgs::try_parse_from(["vtb", "--version"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_args_with_empty_title() {
-        let result = CliArgs::try_parse_from(["vtb", "add", ""]);
-        // Empty title should still parse but might be rejected by validation
-        let args = result.unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_command_case_sensitivity() {
-        // Commands should be case-sensitive
-        let result = CliArgs::try_parse_from(["vtb", "ADD", "Task"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_args_with_special_characters_in_title() {
-        let args =
-            CliArgs::try_parse_from(["vtb", "add", "Task with special chars !@#$%^&*()"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_add_with_long_title() {
-        let long_title = "a".repeat(500);
-        let args = CliArgs::try_parse_from(["vtb", "add", &long_title]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_add_with_many_tags() {
-        let mut cmd: Vec<&str> = vec!["vtb", "add", "Task"];
-        let tag_strings: Vec<String> = (0..10).map(|i| format!("tag{}", i)).collect();
-        for tag_str in &tag_strings {
-            cmd.push("-t");
-            cmd.push(tag_str);
+        for argv in cases {
+            let args = CliArgs::try_parse_from(*argv).unwrap();
+            assert!(args.json, "expected json=true for {argv:?}");
+            assert!(args.command.is_some());
         }
-        let args = CliArgs::try_parse_from(&cmd).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_workflow_list() {
-        let args = CliArgs::try_parse_from(["vtb", "workflow", "list"]).unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_workflow_show() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "workflow",
-            "show",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-        ])
-        .unwrap();
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_workflow_update_factory_name() {
-        let set_args = CliArgs::try_parse_from([
-            "vtb",
-            "workflow",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--factory-name",
-            "Shared Factory",
-        ])
-        .unwrap();
-        assert!(set_args.command.is_some());
-
-        let clear_args = CliArgs::try_parse_from([
-            "vtb",
-            "workflow",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--factory-name",
-            "",
-        ])
-        .unwrap();
-        assert!(clear_args.command.is_some());
-    }
-
-    #[test]
-    fn test_args_daemon_command_is_not_available() {
-        let result = CliArgs::try_parse_from(["vtb", "daemon", "status"]);
-        assert!(
-            result.is_err(),
-            "daemon command family should not be part of the CLI surface"
-        );
-    }
-
-    #[test]
-    fn test_json_flag_defaults_to_false() {
-        let args = CliArgs::try_parse_from(["vtb"]).unwrap();
-        assert!(!args.json, "json flag should default to false");
-    }
-
-    #[test]
-    fn test_json_flag_before_subcommand() {
-        let args = CliArgs::try_parse_from(["vtb", "--json", "list"]).unwrap();
-        assert!(
-            args.json,
-            "json flag should be true when --json is passed before subcommand"
-        );
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_json_flag_after_subcommand() {
-        let args = CliArgs::try_parse_from(["vtb", "list", "--json"]).unwrap();
-        assert!(
-            args.json,
-            "json flag should be true when --json is passed after subcommand (global flag)"
-        );
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_json_flag_with_show_command() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "--json",
-            "show",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-        ])
-        .unwrap();
-        assert!(args.json, "json flag should be true");
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_json_flag_with_add_command() {
-        let args = CliArgs::try_parse_from(["vtb", "--json", "add", "My task"]).unwrap();
-        assert!(args.json, "json flag should be true");
-        assert!(args.command.is_some());
-    }
-
-    #[test]
-    fn test_json_flag_with_blockers_command() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "blockers",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-            "--json",
-        ])
-        .unwrap();
-        assert!(
-            args.json,
-            "json flag should be true when passed after blockers subcommand args"
-        );
-    }
-
-    #[test]
-    fn test_json_flag_with_sections_command() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "--json",
-            "sections",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-        ])
-        .unwrap();
-        assert!(args.json, "json flag should be true");
-    }
-
-    #[test]
-    fn test_json_flag_with_refs_command() {
-        let args = CliArgs::try_parse_from([
-            "vtb",
-            "refs",
-            "--json",
-            "a1b2c3d4-0000-4000-8000-000000000001",
-        ])
-        .unwrap();
-        assert!(
-            args.json,
-            "json flag should be true when passed between subcommand and args"
-        );
     }
 }

@@ -203,56 +203,24 @@ impl SectionsCommand {
     /// Returns `ServiceError` if:
     /// - The task with the given ID does not exist
     /// - Service operations fail
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub async fn execute(&self, services: &GraphqlClient) -> Result<SectionsResult, ServiceError> {
-        // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
-
-        // Fetch task using service
         let task = services
             .get_task(crate::commands::id(&id)?)
             .await
             .map_err(|_e| ServiceError::task_not_found(&self.id))?;
 
-        // Use the task's sections directly
         let mut sections = task.sections;
-
-        // Apply type filter if specified
         if let Some(ref filter_type) = self.section_type {
             sections.retain(|s| &s.section_type == filter_type);
         }
 
-        // Sort sections by:
-        // 1. Positive/negative space (positive first)
-        // 2. Type order within each space
-        // 3. Ordinal within type
-        sections.sort_by(|a, b| {
-            let a_positive = is_positive_space(&a.section_type);
-            let b_positive = is_positive_space(&b.section_type);
-
-            // Positive space comes first
-            match (a_positive, b_positive) {
-                (true, false) => std::cmp::Ordering::Less,
-                (false, true) => std::cmp::Ordering::Greater,
-                _ => {
-                    // Same space, sort by type order
-                    let a_type_order = type_sort_order(&a.section_type);
-                    let b_type_order = type_sort_order(&b.section_type);
-
-                    match a_type_order.cmp(&b_type_order) {
-                        std::cmp::Ordering::Equal => {
-                            // Same type, sort by ordinal
-                            let a_order = a.order.unwrap_or(u32::MAX);
-                            let b_order = b.order.unwrap_or(u32::MAX);
-                            a_order.cmp(&b_order)
-                        }
-                        other => other,
-                    }
-                }
-            }
+        sections.sort_by_key(|s| {
+            (
+                !is_positive_space(&s.section_type),
+                type_sort_order(&s.section_type),
+                s.order.unwrap_or(u32::MAX),
+            )
         });
 
         Ok(SectionsResult {

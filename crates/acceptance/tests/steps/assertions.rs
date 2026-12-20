@@ -1,44 +1,76 @@
 use cucumber::then;
 use regex::Regex;
+use serde_json::Value;
 
 use crate::SmokeWorld;
 
-#[then(expr = "the output should contain {string}")]
-async fn output_should_contain(world: &mut SmokeWorld, expected: String) {
-    let expected = world.resolve_vars(&expected);
-    let output = world.combined_output();
+fn current_task_id(world: &SmokeWorld) -> String {
+    world.task_id.as_ref().expect("no task ID stored").clone()
+}
+
+async fn run_task_json(world: &mut SmokeWorld, cmd: &str, task_id: &str) -> Value {
+    world
+        .run_vtb_json(&[cmd, task_id])
+        .await
+        .unwrap_or_else(|| {
+            panic!(
+                "failed to run '{cmd}' as JSON: {}{}",
+                world.last_stdout, world.last_stderr
+            )
+        })
+}
+
+async fn current_task_sections(world: &mut SmokeWorld) -> (Value, Vec<Value>) {
+    let task_id = current_task_id(world);
+    let json = run_task_json(world, "sections", &task_id).await;
+    let sections = json["sections"].as_array().cloned().unwrap_or_default();
+    (json, sections)
+}
+
+async fn current_task_refs(world: &mut SmokeWorld) -> (Value, Vec<Value>) {
+    let task_id = current_task_id(world);
+    let json = run_task_json(world, "refs", &task_id).await;
+    let refs = json["refs"].as_array().cloned().unwrap_or_default();
+    (json, refs)
+}
+
+fn assert_output_contains(world: &SmokeWorld, expected: &str, label: &str) {
+    let expected = world.resolve_vars(expected);
     assert!(
-        output.contains(&expected),
-        "expected output to contain '{}', but got:\nstdout: '{}'\nstderr: '{}'",
-        expected,
+        world.combined_output().contains(&expected),
+        "expected {label} to contain '{expected}', got:\nstdout: '{}'\nstderr: '{}'",
         world.last_stdout,
         world.last_stderr
     );
 }
 
-#[then(expr = "the output should not contain {string}")]
-async fn output_should_not_contain(world: &mut SmokeWorld, expected: String) {
-    let expected = world.resolve_vars(&expected);
-    let output = world.combined_output();
+fn assert_output_not_contains(world: &SmokeWorld, unexpected: &str, label: &str) {
+    let unexpected = world.resolve_vars(unexpected);
     assert!(
-        !output.contains(&expected),
-        "expected output NOT to contain '{}', but it did.\nstdout: '{}'\nstderr: '{}'",
-        expected,
+        !world.combined_output().contains(&unexpected),
+        "expected {label} NOT to contain '{unexpected}', got:\nstdout: '{}'\nstderr: '{}'",
         world.last_stdout,
         world.last_stderr
     );
+}
+
+#[then(expr = "the output should contain {string}")]
+async fn output_should_contain(world: &mut SmokeWorld, expected: String) {
+    assert_output_contains(world, &expected, "output");
+}
+
+#[then(expr = "the output should not contain {string}")]
+async fn output_should_not_contain(world: &mut SmokeWorld, expected: String) {
+    assert_output_not_contains(world, &expected, "output");
 }
 
 #[then(expr = "the output should match {string}")]
 async fn output_should_match(world: &mut SmokeWorld, pattern: String) {
     let pattern = world.resolve_vars(&pattern);
-    let output = world.combined_output();
-    let re = Regex::new(&pattern)
-        .unwrap_or_else(|e| panic!("invalid regex pattern '{}': {}", pattern, e));
+    let re = Regex::new(&pattern).unwrap_or_else(|e| panic!("invalid regex '{pattern}': {e}"));
     assert!(
-        re.is_match(&output),
-        "expected output to match pattern '{}', but got:\nstdout: '{}'\nstderr: '{}'",
-        pattern,
+        re.is_match(&world.combined_output()),
+        "expected output to match '{pattern}', got:\nstdout: '{}'\nstderr: '{}'",
         world.last_stdout,
         world.last_stderr
     );
@@ -48,7 +80,7 @@ async fn output_should_match(world: &mut SmokeWorld, pattern: String) {
 async fn command_should_succeed(world: &mut SmokeWorld) {
     assert_eq!(
         world.last_exit_code, 0,
-        "expected command to succeed (exit 0), but got exit {}.\nstdout: '{}'\nstderr: '{}'",
+        "expected exit 0, got {}.\nstdout: '{}'\nstderr: '{}'",
         world.last_exit_code, world.last_stdout, world.last_stderr
     );
 }
@@ -57,183 +89,85 @@ async fn command_should_succeed(world: &mut SmokeWorld) {
 async fn command_should_fail(world: &mut SmokeWorld) {
     assert_ne!(
         world.last_exit_code, 0,
-        "expected command to fail, but it succeeded (exit 0).\nstdout: '{}'\nstderr: '{}',",
+        "expected failure, got exit 0.\nstdout: '{}'\nstderr: '{}'",
         world.last_stdout, world.last_stderr
     );
 }
 
 #[then(expr = "the command should fail with {string}")]
 async fn command_should_fail_with(world: &mut SmokeWorld, expected: String) {
-    let expected = world.resolve_vars(&expected);
-    assert_ne!(
-        world.last_exit_code, 0,
-        "expected command to fail, but it succeeded (exit 0).\nstdout: '{}'\nstderr: '{}'",
-        world.last_stdout, world.last_stderr
-    );
-    let combined = world.combined_output();
-    assert!(
-        combined.contains(&expected),
-        "expected error output to contain '{}', but got:\nstdout: '{}'\nstderr: '{}'",
-        expected,
-        world.last_stdout,
-        world.last_stderr
-    );
+    command_should_fail(world).await;
+    assert_output_contains(world, &expected, "error output");
 }
 
 #[then(expr = "the error should not contain {string}")]
 async fn error_should_not_contain(world: &mut SmokeWorld, unexpected: String) {
-    let unexpected = world.resolve_vars(&unexpected);
-    let combined = world.combined_output();
-    assert!(
-        !combined.contains(&unexpected),
-        "expected error NOT to contain '{}', but it did.\nstdout: '{}'\nstderr: '{}'",
-        unexpected,
-        world.last_stdout,
-        world.last_stderr
-    );
+    assert_output_not_contains(world, &unexpected, "error");
 }
 
 #[then(expr = "the error should contain {string}")]
 async fn error_should_contain(world: &mut SmokeWorld, expected: String) {
-    let expected = world.resolve_vars(&expected);
-    let combined = world.combined_output();
-    assert!(
-        combined.contains(&expected),
-        "expected error to contain '{}', but got:\nstdout: '{}'\nstderr: '{}'",
-        expected,
-        world.last_stdout,
-        world.last_stderr
-    );
+    assert_output_contains(world, &expected, "error");
 }
 
 #[then(expr = "the hint should contain {string}")]
 async fn hint_should_contain(world: &mut SmokeWorld, expected: String) {
-    let expected = world.resolve_vars(&expected);
-    let combined = world.combined_output();
-    assert!(
-        combined.contains(&expected),
-        "expected hint to contain '{}', but got:\nstdout: '{}'\nstderr: '{}'",
-        expected,
-        world.last_stdout,
-        world.last_stderr
-    );
+    assert_output_contains(world, &expected, "hint");
 }
 
 #[then(expr = "the task {word} should be {string}")]
 async fn task_field_should_be(world: &mut SmokeWorld, field: String, expected: String) {
     let expected = world.resolve_vars(&expected);
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["show", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to show task as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
+    let task_id = current_task_id(world);
+    let json = run_task_json(world, "show", &task_id).await;
 
     let actual = match field.as_str() {
-        "title" => json["title"].as_str().unwrap_or("").to_string(),
-        "level" => json["level"].as_str().unwrap_or("").to_string(),
-        "priority" => json["priority"].as_str().unwrap_or("").to_string(),
-        "description" => json["description"].as_str().unwrap_or("").to_string(),
-        "worktree" => json["worktree"].as_str().unwrap_or("").to_string(),
-        "archived" => {
-            if json["archived"].as_bool().unwrap_or(false) {
-                "true".to_string()
-            } else {
-                "false".to_string()
-            }
+        "title" | "level" | "priority" | "description" | "worktree" => {
+            json[&field].as_str().unwrap_or("").to_string()
         }
-        other => panic!("unsupported task field for assertion: '{}'", other),
+        "archived" => json["archived"].as_bool().unwrap_or(false).to_string(),
+        other => panic!("unsupported task field for assertion: '{other}'"),
     };
 
-    assert_eq!(
-        actual,
-        expected,
-        "task {} mismatch: expected '{}', got '{}'\nJSON: {}",
-        field,
-        expected,
-        actual,
-        serde_json::to_string_pretty(&json).unwrap_or_default()
-    );
+    assert_eq!(actual, expected, "task {field} mismatch\nJSON: {json}");
 }
 
 #[then(expr = "the task {word} should be empty")]
 async fn task_field_should_be_empty(world: &mut SmokeWorld, field: String) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["show", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to show task as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
+    let task_id = current_task_id(world);
+    let json = run_task_json(world, "show", &task_id).await;
 
     match field.as_str() {
-        "description" => {
-            let val = &json["description"];
+        "description" | "worktree" => {
+            let val = &json[&field];
             assert!(
                 val.is_null() || val.as_str() == Some(""),
-                "expected description to be empty, got: {}",
-                val
+                "expected {field} empty, got: {val}"
             );
         }
-        "parent_id" => {
-            let val = &json["parent_id"];
-            assert!(
-                val.is_null(),
-                "expected parent_id to be empty, got: {}",
-                val
-            );
-        }
-        "worktree" => {
-            let val = &json["worktree"];
-            assert!(
-                val.is_null() || val.as_str() == Some(""),
-                "expected worktree to be empty, got: {}",
-                val
-            );
-        }
-        other => panic!("unsupported task field for empty assertion: '{}'", other),
+        "parent_id" => assert!(
+            json["parent_id"].is_null(),
+            "expected parent_id null, got: {}",
+            json["parent_id"]
+        ),
+        other => panic!("unsupported task field for empty assertion: '{other}'"),
     }
 }
 
 #[then(expr = "the task should exist with title {string}")]
 async fn task_exists_with_title(world: &mut SmokeWorld, expected_title: String) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["show", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to show task as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let actual_title = json["title"].as_str().unwrap_or("");
-    assert_eq!(
-        actual_title, expected_title,
-        "task title mismatch: expected '{}', got '{}'",
-        expected_title, actual_title
-    );
+    let task_id = current_task_id(world);
+    let json = run_task_json(world, "show", &task_id).await;
+    assert_eq!(json["title"].as_str().unwrap_or(""), expected_title);
 }
 
 #[then("the task should no longer exist")]
 async fn task_does_not_exist(world: &mut SmokeWorld) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
+    let task_id = current_task_id(world);
     world.run_vtb(&["show", &task_id]).await;
     assert_ne!(
         world.last_exit_code, 0,
-        "expected task '{}' to not exist, but show succeeded",
-        task_id
+        "expected task '{task_id}' to not exist"
     );
 }
 
@@ -243,8 +177,7 @@ async fn task_ref_should_not_exist(world: &mut SmokeWorld, task_ref: String) {
     world.run_vtb(&["show", &task_id]).await;
     assert_ne!(
         world.last_exit_code, 0,
-        "expected task '{}' to not exist, but show succeeded",
-        task_id
+        "expected task '{task_id}' to not exist"
     );
 }
 
@@ -254,29 +187,18 @@ async fn task_ref_should_still_exist(world: &mut SmokeWorld, task_ref: String) {
     world.run_vtb(&["show", &task_id]).await;
     assert_eq!(
         world.last_exit_code, 0,
-        "expected task '{}' to still exist, but show failed: {}{}",
-        task_id, world.last_stdout, world.last_stderr
+        "expected task '{task_id}' to exist: {}{}",
+        world.last_stdout, world.last_stderr
     );
 }
 
 #[then(expr = "task {string} should have no parent")]
 async fn task_ref_should_have_no_parent(world: &mut SmokeWorld, task_ref: String) {
     let task_id = world.resolve_vars(&task_ref);
-
-    let json = world
-        .run_vtb_json(&["show", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to show task as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
+    let json = run_task_json(world, "show", &task_id).await;
     assert!(
         json["parent_id"].is_null(),
-        "expected task '{}' to have no parent, but parent_id is {}",
-        task_id,
+        "expected no parent, got {}",
         json["parent_id"]
     );
 }
@@ -284,125 +206,61 @@ async fn task_ref_should_have_no_parent(world: &mut SmokeWorld, task_ref: String
 #[then(expr = "the task parent_id should match {string}")]
 async fn task_parent_id_should_match(world: &mut SmokeWorld, expected_ref: String) {
     let expected = world.resolve_vars(&expected_ref);
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["show", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to show task as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
+    let task_id = current_task_id(world);
+    let json = run_task_json(world, "show", &task_id).await;
     let actual = json["parent_id"].as_str().unwrap_or("");
     assert!(
         actual.starts_with(&expected),
-        "task parent_id mismatch: expected to start with '{}', got '{}'",
-        expected,
-        actual
+        "expected parent_id starting with '{expected}', got '{actual}'"
     );
 }
 
 #[then(expr = "the task should have tags {string}")]
 async fn task_should_have_tags(world: &mut SmokeWorld, expected_tags_str: String) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["show", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to show task as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let mut expected_tags: Vec<String> = expected_tags_str
+    let task_id = current_task_id(world);
+    let json = run_task_json(world, "show", &task_id).await;
+    let mut expected: Vec<String> = expected_tags_str
         .split(", ")
         .map(|s| s.trim().to_string())
         .collect();
-    expected_tags.sort();
-
-    let mut actual_tags: Vec<String> = json["tags"]
+    expected.sort();
+    let mut actual: Vec<String> = json["tags"]
         .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
+        .map(|a| {
+            a.iter()
+                .filter_map(|v| v.as_str().map(str::to_string))
                 .collect()
         })
         .unwrap_or_default();
-    actual_tags.sort();
-
-    assert_eq!(
-        actual_tags, expected_tags,
-        "tag mismatch: expected {:?}, got {:?}",
-        expected_tags, actual_tags
-    );
+    actual.sort();
+    assert_eq!(actual, expected);
 }
 
 #[then(expr = "the task should not have tag {string}")]
 async fn task_should_not_have_tag(world: &mut SmokeWorld, tag: String) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["show", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to show task as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let tags: Vec<String> = json["tags"]
+    let task_id = current_task_id(world);
+    let json = run_task_json(world, "show", &task_id).await;
+    let has_tag = json["tags"]
         .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v.as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-
+        .is_some_and(|a| a.iter().any(|v| v.as_str() == Some(tag.as_str())));
     assert!(
-        !tags.contains(&tag),
-        "expected task NOT to have tag '{}', but tags are: {:?}",
-        tag,
-        tags
+        !has_tag,
+        "expected task NOT to have tag '{tag}', JSON: {json}"
     );
 }
 
 #[then(expr = "the task should be blocked by {string}")]
 async fn task_should_be_blocked_by(world: &mut SmokeWorld, blocker_ref: String) {
-    let expected_blocker = world.resolve_vars(&blocker_ref);
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["show", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to show task as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let blockers: Vec<String> = json["blocked_by"]
-        .as_array()
-        .map(|arr| {
-            arr.iter()
-                .filter_map(|v| v["id"].as_str().map(|s| s.to_string()))
-                .collect()
-        })
-        .unwrap_or_default();
-
-    // Check if any blocker ID starts with the expected short ID
-    let found = blockers.iter().any(|id| id.starts_with(&expected_blocker));
+    let expected = world.resolve_vars(&blocker_ref);
+    let task_id = current_task_id(world);
+    let json = run_task_json(world, "show", &task_id).await;
+    let found = json["blocked_by"].as_array().is_some_and(|a| {
+        a.iter()
+            .any(|v| v["id"].as_str().is_some_and(|id| id.starts_with(&expected)))
+    });
     assert!(
         found,
-        "expected task '{}' to be blocked by '{}', but blockers are: {:?}",
-        task_id, expected_blocker, blockers
+        "expected task '{task_id}' to be blocked by '{expected}', JSON: {json}"
     );
 }
 
@@ -412,33 +270,14 @@ async fn task_should_have_n_sections(
     expected_count: usize,
     section_type_str: String,
 ) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["sections", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to list sections as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let empty_sections = vec![];
-    let sections = json["sections"].as_array().unwrap_or(&empty_sections);
-    let actual_count = sections
+    let (json, sections) = current_task_sections(world).await;
+    let actual = sections
         .iter()
         .filter(|s| s["type"].as_str() == Some(&section_type_str))
         .count();
-
     assert_eq!(
-        actual_count,
-        expected_count,
-        "expected {} {} sections, but found {}.\nJSON: {}",
-        expected_count,
-        section_type_str,
-        actual_count,
-        serde_json::to_string_pretty(&json).unwrap_or_default()
+        actual, expected_count,
+        "expected {expected_count} {section_type_str} sections\nJSON: {json}"
     );
 }
 
@@ -448,32 +287,13 @@ async fn section_content_should_be(
     section_type_str: String,
     expected_content: String,
 ) {
-    let expected_content = world.resolve_vars(&expected_content);
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["sections", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to list sections as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let empty_sections = vec![];
-    let sections = json["sections"].as_array().unwrap_or(&empty_sections);
+    let expected = world.resolve_vars(&expected_content);
+    let (_, sections) = current_task_sections(world).await;
     let section = sections
         .iter()
         .find(|s| s["type"].as_str() == Some(&section_type_str))
-        .unwrap_or_else(|| panic!("no {} section found on task", section_type_str));
-
-    let actual = section["content"].as_str().unwrap_or("");
-    assert_eq!(
-        actual, expected_content,
-        "section '{}' content mismatch: expected '{}', got '{}'",
-        section_type_str, expected_content, actual
-    );
+        .unwrap_or_else(|| panic!("no {section_type_str} section found"));
+    assert_eq!(section["content"].as_str().unwrap_or(""), expected);
 }
 
 #[then(expr = "the task should have a {word} section with content {string}")]
@@ -482,93 +302,39 @@ async fn task_should_have_section_with_content(
     section_type_str: String,
     expected_content: String,
 ) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["sections", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to list sections as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let empty_sections = vec![];
-    let sections = json["sections"].as_array().unwrap_or(&empty_sections);
+    let (_, sections) = current_task_sections(world).await;
     let section = sections
         .iter()
         .find(|s| s["type"].as_str() == Some(&section_type_str))
-        .unwrap_or_else(|| panic!("no {} section found on task", section_type_str));
-
-    let actual = section["content"].as_str().unwrap_or("");
-    assert_eq!(
-        actual, expected_content,
-        "section '{}' content mismatch: expected '{}', got '{}'",
-        section_type_str, expected_content, actual
-    );
+        .unwrap_or_else(|| panic!("no {section_type_str} section found"));
+    assert_eq!(section["content"].as_str().unwrap_or(""), expected_content);
 }
 
 #[then(expr = "the task should have a {word} section")]
 async fn task_should_have_section_of_type(world: &mut SmokeWorld, section_type_str: String) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["sections", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to list sections as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let empty_sections = vec![];
-    let sections = json["sections"].as_array().unwrap_or(&empty_sections);
-    let count = sections
-        .iter()
-        .filter(|s| s["type"].as_str() == Some(&section_type_str))
-        .count();
-
+    let (json, sections) = current_task_sections(world).await;
     assert!(
-        count > 0,
-        "expected task to have at least one {} section, but found 0.\nJSON: {}",
-        section_type_str,
-        serde_json::to_string_pretty(&json).unwrap_or_default()
+        sections
+            .iter()
+            .any(|s| s["type"].as_str() == Some(&section_type_str)),
+        "expected at least one {section_type_str} section\nJSON: {json}"
     );
 }
 
 #[then(expr = "checklist item {int} should not be done")]
 async fn checklist_item_should_not_be_done(world: &mut SmokeWorld, index: usize) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["sections", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to list sections as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let empty_sections = vec![];
-    let sections = json["sections"].as_array().unwrap_or(&empty_sections);
-    let mut items: Vec<&serde_json::Value> = sections
+    let (_, sections) = current_task_sections(world).await;
+    let mut items: Vec<&Value> = sections
         .iter()
         .filter(|s| s["type"].as_str() == Some("checklist_item"))
         .collect();
     items.sort_by_key(|s| s["order"].as_u64().unwrap_or(u64::MAX));
-
     let item = items
         .get(index - 1)
-        .unwrap_or_else(|| panic!("checklist item {} not found", index));
-
-    let done = item["done"].as_bool().unwrap_or(false);
+        .unwrap_or_else(|| panic!("checklist item {index} not found"));
     assert!(
-        !done,
-        "expected checklist item {} to NOT be done, but it was",
-        index
+        !item["done"].as_bool().unwrap_or(false),
+        "expected checklist item {index} not done"
     );
 }
 
@@ -578,31 +344,12 @@ async fn ref_should_have_path_and_line_start(
     expected_path: String,
     expected_line: i32,
 ) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["refs", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to list refs as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let empty_refs = vec![];
-    let refs = json["refs"].as_array().unwrap_or(&empty_refs);
-    let found = refs.iter().any(|r| {
-        r["path"].as_str() == Some(&expected_path)
-            && r["line_start"].as_i64() == Some(expected_line as i64)
-    });
-
+    let (json, refs) = current_task_refs(world).await;
     assert!(
-        found,
-        "expected a code ref with path='{}' and line_start={}, but refs are: {}",
-        expected_path,
-        expected_line,
-        serde_json::to_string_pretty(&json).unwrap_or_default()
+        refs.iter()
+            .any(|r| r["path"].as_str() == Some(&expected_path)
+                && r["line_start"].as_i64() == Some(expected_line as i64)),
+        "ref not found in {json}"
     );
 }
 
@@ -613,88 +360,31 @@ async fn ref_should_have_path_and_line_range(
     expected_start: i32,
     expected_end: i32,
 ) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["refs", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to list refs as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let empty_refs = vec![];
-    let refs = json["refs"].as_array().unwrap_or(&empty_refs);
-    let found = refs.iter().any(|r| {
-        r["path"].as_str() == Some(&expected_path)
-            && r["line_start"].as_i64() == Some(expected_start as i64)
-            && r["line_end"].as_i64() == Some(expected_end as i64)
-    });
-
+    let (json, refs) = current_task_refs(world).await;
     assert!(
-        found,
-        "expected a code ref with path='{}', line_start={}, line_end={}, but refs are: {}",
-        expected_path,
-        expected_start,
-        expected_end,
-        serde_json::to_string_pretty(&json).unwrap_or_default()
+        refs.iter().any(|r| {
+            r["path"].as_str() == Some(&expected_path)
+                && r["line_start"].as_i64() == Some(expected_start as i64)
+                && r["line_end"].as_i64() == Some(expected_end as i64)
+        }),
+        "ref range not found in {json}"
     );
 }
 
 #[then(expr = "the ref should have description {string}")]
 async fn ref_should_have_description(world: &mut SmokeWorld, expected_desc: String) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["refs", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to list refs as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let empty_refs = vec![];
-    let refs = json["refs"].as_array().unwrap_or(&empty_refs);
-    let found = refs
-        .iter()
-        .any(|r| r["description"].as_str() == Some(&expected_desc));
-
+    let (json, refs) = current_task_refs(world).await;
     assert!(
-        found,
-        "expected a code ref with description='{}', but refs are: {}",
-        expected_desc,
-        serde_json::to_string_pretty(&json).unwrap_or_default()
+        refs.iter()
+            .any(|r| r["description"].as_str() == Some(&expected_desc)),
+        "desc not found in {json}"
     );
 }
 
 #[then(expr = "the task should have {int} refs")]
 async fn task_should_have_n_refs(world: &mut SmokeWorld, expected_count: usize) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["refs", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to list refs as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let empty_refs = vec![];
-    let refs = json["refs"].as_array().unwrap_or(&empty_refs);
-    assert_eq!(
-        refs.len(),
-        expected_count,
-        "expected {} refs, but found {}. Refs: {}",
-        expected_count,
-        refs.len(),
-        serde_json::to_string_pretty(&json).unwrap_or_default()
-    );
+    let (json, refs) = current_task_refs(world).await;
+    assert_eq!(refs.len(), expected_count, "refs: {json}");
 }
 
 #[then(expr = "the refs should appear in order: {string}, {string}, {string}")]
@@ -704,38 +394,17 @@ async fn refs_should_appear_in_order(
     second: String,
     third: String,
 ) {
-    let task_id = world.task_id.as_ref().expect("no task ID stored").clone();
-
-    let json = world
-        .run_vtb_json(&["refs", &task_id])
-        .await
-        .unwrap_or_else(|| {
-            panic!(
-                "failed to list refs as JSON: {}{}",
-                world.last_stdout, world.last_stderr
-            )
-        });
-
-    let empty_refs = vec![];
-    let refs = json["refs"].as_array().unwrap_or(&empty_refs);
-    let actual_specs: Vec<String> = refs
+    let (_, refs) = current_task_refs(world).await;
+    let actual: Vec<String> = refs
         .iter()
         .map(|r| {
             let path = r["path"].as_str().unwrap_or("");
-            let line_start = r["line_start"].as_u64();
-            let line_end = r["line_end"].as_u64();
-            match (line_start, line_end) {
-                (Some(start), Some(end)) => format!("{}:L{}-{}", path, start, end),
-                (Some(line), None) => format!("{}:L{}", path, line),
+            match (r["line_start"].as_u64(), r["line_end"].as_u64()) {
+                (Some(s), Some(e)) => format!("{path}:L{s}-{e}"),
+                (Some(l), None) => format!("{path}:L{l}"),
                 _ => path.to_string(),
             }
         })
         .collect();
-
-    let expected = vec![first.clone(), second.clone(), third.clone()];
-    assert_eq!(
-        actual_specs, expected,
-        "expected refs in order {:?}, but got {:?}",
-        expected, actual_specs
-    );
+    assert_eq!(actual, vec![first, second, third]);
 }

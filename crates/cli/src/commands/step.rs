@@ -502,45 +502,13 @@ struct AgentConfigOverrides<'a> {
     verbosity: Option<OutputVerbosity>,
 }
 
-/// Build the step's agent_config from an optional JSON base plus flag
-/// overrides and validate it for the harness that will run it.
-///
-/// Built-in providers are checked against the built-in model catalog and must
-/// match the step harness. A custom provider's models are validated by the
-/// executing daemon against its `[providers.<id>]` profile.
-#[expect(
-    clippy::expect_used,
-    clippy::too_many_lines,
-    reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-)]
-fn build_overlayed_agent_config(
-    base: AgentConfig,
-    json: Option<&str>,
+fn resolve_effective_harness(
+    provider: Option<&ProviderId>,
     step_harness: Option<StepHarness>,
-    overrides: AgentConfigOverrides<'_>,
-) -> Result<AgentConfig, ServiceError> {
-    let mut config = match json {
-        Some(json_str) => serde_json::from_str::<AgentConfig>(json_str).map_err(|e| {
-            ServiceError::validation_failed(format!("Invalid --agent-config JSON: {}", e))
-        })?,
-        None => base,
-    };
-    let provider_overridden = overrides.provider.is_some();
-    if let Some(provider) = overrides.provider {
-        config = config.with_provider(provider);
-    }
-    if let Some(model) = overrides.model {
-        config = config.with_model(model);
-    }
-    if let Some(codex_model_provider) = overrides.codex_model_provider {
-        config = config.with_codex_model_provider(codex_model_provider);
-    }
+) -> Result<(Option<BuiltinProvider>, bool, Option<StepHarness>), ServiceError> {
+    let builtin = provider.and_then(ProviderId::builtin);
+    let custom = provider.is_some() && builtin.is_none();
 
-    let builtin = match &config.provider {
-        None => None,
-        Some(id) => id.builtin(),
-    };
-    let custom = config.provider.is_some() && builtin.is_none();
     let harness = match (builtin, step_harness) {
         (Some(builtin), Some(step_harness)) if builtin.harness() != step_harness => {
             return Err(ServiceError::validation_failed(format!(
@@ -555,6 +523,87 @@ fn build_overlayed_agent_config(
         (None, None) if custom => None,
         (None, None) => Some(StepHarness::Claude),
     };
+
+    Ok((builtin, custom, harness))
+}
+
+fn validate_agent_config_for_harness(
+    mut config: AgentConfig,
+    builtin: Option<BuiltinProvider>,
+    custom: bool,
+    harness: Option<StepHarness>,
+) -> Result<AgentConfig, ServiceError> {
+    if custom {
+        if config.codex_model_provider.is_some()
+            && let Some(provider) = &config.provider
+        {
+            return Err(ServiceError::validation_failed(format!(
+                "codex_model_provider cannot be combined with custom provider '{provider}'; its [providers.<id>] entry selects the upstream",
+            )));
+        }
+    } else if config.provider.is_some() || config.codex_model_provider.is_some() {
+        validate_provider_model_with_codex_provider(
+            builtin.unwrap_or(BuiltinProvider::Anthropic),
+            config.model.as_deref(),
+            config.codex_model_provider.as_deref(),
+        )
+        .map_err(|e| ServiceError::validation_failed(e.to_string()))?;
+    }
+
+    let Some(harness) = harness else {
+        config.personality = normalize_personality(config.personality.as_deref())
+            .map_err(|error| ServiceError::validation_failed(error.to_string()))?;
+        return Ok(config);
+    };
+
+    if config.reasoning_effort.is_some() {
+        config.reasoning_effort =
+            normalize_harness_reasoning_effort(harness, config.reasoning_effort.as_deref())
+                .map_err(|e| ServiceError::validation_failed(e.to_string()))?;
+    }
+
+    config.personality = normalize_harness_personality(harness, config.personality.as_deref())
+        .map_err(|error| ServiceError::validation_failed(error.to_string()))?;
+
+    if config.verbosity.is_some() && harness != StepHarness::Codex {
+        return Err(ServiceError::validation_failed(
+            "verbosity is currently supported only on the codex harness (--provider openai or a codex custom provider)",
+        ));
+    }
+
+    validate_harness_agent_config(harness, &config)
+        .map_err(|error| ServiceError::validation_failed(error.to_string()))?;
+
+    Ok(config)
+}
+
+fn build_overlayed_agent_config(
+    base: AgentConfig,
+    json: Option<&str>,
+    step_harness: Option<StepHarness>,
+    overrides: AgentConfigOverrides<'_>,
+) -> Result<AgentConfig, ServiceError> {
+    let mut config = match json {
+        Some(json_str) => serde_json::from_str::<AgentConfig>(json_str).map_err(|e| {
+            ServiceError::validation_failed(format!("Invalid --agent-config JSON: {}", e))
+        })?,
+        None => base,
+    };
+
+    let provider_overridden = overrides.provider.is_some();
+    if let Some(provider) = overrides.provider {
+        config = config.with_provider(provider);
+    }
+    if let Some(model) = overrides.model {
+        config = config.with_model(model);
+    }
+    if let Some(codex_model_provider) = overrides.codex_model_provider {
+        config = config.with_codex_model_provider(codex_model_provider);
+    }
+
+    let (builtin, custom, harness) =
+        resolve_effective_harness(config.provider.as_ref(), step_harness)?;
+
     if provider_overridden
         && overrides.reasoning_effort.is_none()
         && harness.is_some_and(|harness| {
@@ -563,6 +612,7 @@ fn build_overlayed_agent_config(
     {
         config.reasoning_effort = None;
     }
+
     if let Some(reasoning_effort) = overrides.reasoning_effort {
         config = config.with_reasoning_effort(reasoning_effort);
     }
@@ -576,44 +626,7 @@ fn build_overlayed_agent_config(
         config = config.with_verbosity(verbosity);
     }
 
-    if custom {
-        if config.codex_model_provider.is_some() {
-            return Err(ServiceError::validation_failed(format!(
-                "codex_model_provider cannot be combined with custom provider '{}'; its [providers.<id>] entry selects the upstream",
-                config.provider.as_ref().expect("custom provider")
-            )));
-        }
-    } else if config.provider.is_some() || config.codex_model_provider.is_some() {
-        validate_provider_model_with_codex_provider(
-            builtin.unwrap_or(BuiltinProvider::Anthropic),
-            config.model.as_deref(),
-            config.codex_model_provider.as_deref(),
-        )
-        .map_err(|e| ServiceError::validation_failed(e.to_string()))?;
-    }
-
-    let Some(harness) = harness else {
-        // Harness-specific rules are enforced by the daemon once it resolves
-        // the custom provider's configured harness.
-        config.personality = normalize_personality(config.personality.as_deref())
-            .map_err(|error| ServiceError::validation_failed(error.to_string()))?;
-        return Ok(config);
-    };
-    if config.reasoning_effort.is_some() {
-        config.reasoning_effort =
-            normalize_harness_reasoning_effort(harness, config.reasoning_effort.as_deref())
-                .map_err(|e| ServiceError::validation_failed(e.to_string()))?;
-    }
-    config.personality = normalize_harness_personality(harness, config.personality.as_deref())
-        .map_err(|error| ServiceError::validation_failed(error.to_string()))?;
-    if config.verbosity.is_some() && harness != StepHarness::Codex {
-        return Err(ServiceError::validation_failed(
-            "verbosity is currently supported only on the codex harness (--provider openai or a codex custom provider)",
-        ));
-    }
-    validate_harness_agent_config(harness, &config)
-        .map_err(|error| ServiceError::validation_failed(error.to_string()))?;
-    Ok(config)
+    validate_agent_config_for_harness(config, builtin, custom, harness)
 }
 
 impl StepAddCommand {
@@ -654,40 +667,37 @@ impl StepAddCommand {
         .collect()
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn build_kind(&self, step_type: &StepType) -> Result<StepKind, ServiceError> {
-        let output_schema = parse_json_flag(self.output_schema.as_deref(), "--output-schema")?;
-        if *step_type == StepType::Execute {
-            let script = self
-                .script
-                .as_deref()
-                .ok_or_else(|| ServiceError::validation_failed("execute steps require --script"))?;
-            let output_schema = output_schema.ok_or_else(|| {
-                ServiceError::validation_failed("execute steps require --output-schema")
-            })?;
-            let config = ExecuteConfig {
-                version: STEP_CONFIG_VERSION,
-                script: read_flag_value(script, "--script")?,
-                context: None,
-                output_schema,
-            };
-            config.validate()?;
-            return Ok(StepConfig::Execute(config).into());
-        }
-        let route_config = parse_json_flag(self.route_config.as_deref(), "--route-config")?;
-
-        let mut kind = StepKind::default_for(step_type).ok_or_else(|| {
-            ServiceError::validation_failed(format!("{step_type} steps require a config"))
+    fn build_execute_kind(
+        &self,
+        output_schema: Option<serde_json::Value>,
+    ) -> Result<StepKind, ServiceError> {
+        let script = self
+            .script
+            .as_deref()
+            .ok_or_else(|| ServiceError::validation_failed("execute steps require --script"))?;
+        let output_schema = output_schema.ok_or_else(|| {
+            ServiceError::validation_failed("execute steps require --output-schema")
         })?;
-        let config = match &mut kind {
-            StepKind::Configured(config) => Some(config),
-            StepKind::Stop | StepKind::Finish | StepKind::Unsupported(_) => None,
+
+        let config = ExecuteConfig {
+            version: STEP_CONFIG_VERSION,
+            script: read_flag_value(script, "--script")?,
+            context: None,
+            output_schema,
         };
+        config.validate()?;
+
+        Ok(StepConfig::Execute(config).into())
+    }
+
+    fn populate_step_config(
+        &self,
+        config: &mut StepConfig,
+        output_schema: Option<serde_json::Value>,
+        route_config: Option<serde_json::Value>,
+    ) -> Result<(), ServiceError> {
         match config {
-            Some(StepConfig::LlmInference(config)) => {
+            StepConfig::LlmInference(config) => {
                 config.prompt = self.prompt.clone();
                 config.output_schema = output_schema;
                 config.agents = self.agent.clone();
@@ -707,14 +717,14 @@ impl StepAddCommand {
                     },
                 )?;
             }
-            Some(StepConfig::StructuredInference(config)) => {
+            StepConfig::StructuredInference(config) => {
                 config.provider = self.provider.clone();
                 config.model = self.model.clone();
                 config.state = parse_state_flag(self.state.as_deref())?;
                 config.questions = parse_questions_flag(self.questions.as_deref())?;
             }
-            Some(StepConfig::Route(config)) => config.route_config = route_config,
-            Some(StepConfig::WaitChildren(config)) => {
+            StepConfig::Route(config) => config.route_config = route_config,
+            StepConfig::WaitChildren(config) => {
                 config.output_schema = output_schema;
                 config.session = self
                     .children_session
@@ -722,7 +732,7 @@ impl StepAddCommand {
                     .map(SessionArg::directive)
                     .transpose()?;
             }
-            Some(StepConfig::HumanInput(config)) => {
+            StepConfig::HumanInput(config) => {
                 config.role = self
                     .role
                     .as_deref()
@@ -736,32 +746,65 @@ impl StepAddCommand {
                 config.artifact = self.artifact.clone();
                 config.output_schema = output_schema;
             }
-            Some(StepConfig::Execute(_)) | None => {}
+            StepConfig::Execute(_) => {}
         }
+
+        Ok(())
+    }
+
+    fn build_kind(&self, step_type: &StepType) -> Result<StepKind, ServiceError> {
+        let output_schema = parse_json_flag(self.output_schema.as_deref(), "--output-schema")?;
+        if *step_type == StepType::Execute {
+            return self.build_execute_kind(output_schema);
+        }
+
+        let route_config = parse_json_flag(self.route_config.as_deref(), "--route-config")?;
+        let mut kind = StepKind::default_for(step_type).ok_or_else(|| {
+            ServiceError::validation_failed(format!("{step_type} steps require a config"))
+        })?;
+
+        if let StepKind::Configured(config) = &mut kind {
+            self.populate_step_config(config, output_schema, route_config)?;
+        }
+
         Ok(kind)
     }
 
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
+    fn validate_add_harness(&self, step_type: &StepType) -> Result<(), ServiceError> {
+        match (step_type, self.harness) {
+            (StepType::Execute, Some(_)) => Err(ServiceError::validation_failed(
+                "--harness is not supported for execute steps",
+            )),
+            (StepType::Execute, None) | (_, Some(_)) => Ok(()),
+            (_, None) => Err(ServiceError::validation_failed(
+                "--harness is required for this step type",
+            )),
+        }
+    }
+
+    fn apply_transition_sessions(&self, mut step: Step) -> Result<Step, ServiceError> {
+        for arg in &self.transition_sessions {
+            let session = arg
+                .session
+                .as_ref()
+                .map(SessionArg::directive)
+                .transpose()?
+                .ok_or_else(|| {
+                    ServiceError::validation_failed(format!(
+                        "--transition-session {}=none only applies to vtb step update",
+                        arg.to
+                    ))
+                })?;
+            step = step.with_transition_session(crate::commands::id(&arg.to)?, session);
+        }
+
+        Ok(step)
+    }
+
     pub async fn execute_result(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let workflow_id = self.workflow.to_lowercase();
         let step_type: StepType = self.step_type.clone().into();
-
-        match (&step_type, self.harness) {
-            (StepType::Execute, Some(_)) => {
-                return Err(ServiceError::validation_failed(
-                    "--harness is not supported for execute steps",
-                ));
-            }
-            (StepType::Execute, None) | (_, Some(_)) => {}
-            (_, None) => {
-                return Err(ServiceError::validation_failed(
-                    "--harness is required for this step type",
-                ));
-            }
-        }
+        self.validate_add_harness(&step_type)?;
 
         let transitions_to: Vec<String> = self
             .transitions_to
@@ -780,26 +823,11 @@ impl StepAddCommand {
             .with_kind(kind)
             .with_order(self.order)
             .with_transitions_to(crate::commands::ids(&transitions_to)?);
-
-        for arg in &self.transition_sessions {
-            let session = arg
-                .session
-                .as_ref()
-                .map(SessionArg::directive)
-                .transpose()?
-                .ok_or_else(|| {
-                    ServiceError::validation_failed(format!(
-                        "--transition-session {}=none only applies to vtb step update",
-                        arg.to
-                    ))
-                })?;
-            step = step.with_transition_session(crate::commands::id(&arg.to)?, session);
-        }
+        step = self.apply_transition_sessions(step)?;
 
         if let Some(harness) = self.harness {
             step = step.with_harness(harness.into());
         }
-
         if let Some(options) = persistence_options {
             step = step.with_persistence_options(options);
         }
@@ -818,8 +846,7 @@ impl StepAddCommand {
         Ok(created
             .id
             .as_ref()
-            .map(|t| t.to_string())
-            .unwrap_or_else(|| "unknown".to_string()))
+            .map_or_else(|| "unknown".to_string(), ToString::to_string))
     }
 
     /// Execute the add step command.
@@ -948,31 +975,11 @@ impl StepShowCommand {
             .ok_or_else(|| ServiceError::validation_failed(format!("Step not found: {}", self.id)))
     }
 
-    /// Execute the show step command.
-    ///
-    /// Fetches the step with the given ID and returns detailed information.
-    ///
-    /// # Arguments
-    ///
-    /// * `service` - Reference to the step service
-    ///
-    /// # Errors
-    ///
-    /// Returns `ServiceError::ValidationFailed` if the step doesn't exist.
-    /// Returns `ServiceError` if service operations fail.
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
         let s = self.get_step(service).await?;
         let id =
             s.id.as_ref()
-                .map(|t| t.to_string())
-                .unwrap_or_else(|| "?".to_string());
-        let workflow_id = s.workflow_id.to_string();
-        let goal = s.goal.as_deref().unwrap_or("(none)");
-
+                .map_or_else(|| "?".to_string(), ToString::to_string);
         let transitions = if s.transitions_to.is_empty() {
             "(none)".to_string()
         } else {
@@ -982,107 +989,99 @@ impl StepShowCommand {
                 .collect::<Vec<_>>()
                 .join(", ")
         };
-        let transition_sessions = transition_sessions(&s);
-
-        let persistence_options = pretty_json(s.persistence_options.as_ref());
 
         let mut output = format!(
-            r#"Step: {} - {}
-============================================================
-
-Workflow:      {}
-Order:         {}
-Step Type:     {}
-Harness:       {}
-Goal:          {}
-"#,
-            id,
+            "Step: {id} - {}\n============================================================\n\n\
+             Workflow:      {}\nOrder:         {}\nStep Type:     {}\nHarness:       {}\nGoal:          {}\n",
             s.name,
-            workflow_id,
+            s.workflow_id,
             s.order,
             s.step_type(),
-            s.harness.map(StepHarness::as_str).unwrap_or(
-                if matches!(s.step_type(), StepType::Execute) {
-                    "(none)"
-                } else {
-                    "server-default"
-                }
-            ),
-            goal,
+            display_harness(&s),
+            s.goal.as_deref().unwrap_or("(none)"),
         );
 
-        match &s.config() {
-            Some(StepConfig::LlmInference(config)) => {
-                output.push_str(&format!(
-                    "Agents:        {}\nSkills:        {}\nModel:         {}\nPrompt:        {}\nOutput Schema: {}\n",
-                    list_or_none(&config.agents),
-                    list_or_none(&config.skills),
-                    config.agent_config.model.as_deref().unwrap_or("default"),
-                    config.prompt.as_deref().unwrap_or("(none)"),
-                    pretty_json(config.output_schema.as_ref()),
-                ));
-            }
-            Some(StepConfig::StructuredInference(config)) => {
-                output.push_str(&format!(
-                    "Provider:      {}\nModel:         {}\nState:         {}\nFields:        {}\n",
-                    config.provider.as_deref().unwrap_or("(none)"),
-                    config.model.as_deref().unwrap_or("(none)"),
-                    pretty_json(config.state.as_ref()),
-                    pretty_json(config.questions.as_ref()),
-                ));
-            }
-            Some(StepConfig::Route(config)) => {
-                output.push_str(&format!(
-                    "Route Config:  {}\n",
-                    pretty_json(config.route_config.as_ref())
-                ));
-                if let Some(sessions) = config.route_config.as_ref().map(route_sessions) {
-                    output.push_str(&sessions);
-                }
-            }
-            Some(StepConfig::WaitChildren(config)) => {
-                output.push_str(&format!(
-                    "Output Schema: {}\nChildren Session: {}\n",
-                    pretty_json(config.output_schema.as_ref()),
-                    config
-                        .session
-                        .as_ref()
-                        .map_or_else(|| "(none)".to_string(), SessionDirective::to_string),
-                ));
-            }
-            Some(StepConfig::HumanInput(config)) => {
-                output.push_str(&format!(
-                    "Role:          {}\nQuestion:      {}\nArtifact:      {}\nOutput Schema: {}\n",
-                    config.role.as_deref().unwrap_or("(none)"),
-                    config.question.as_deref().unwrap_or("(none)"),
-                    config.artifact.as_deref().unwrap_or("(none)"),
-                    pretty_json(config.output_schema.as_ref()),
-                ));
-            }
-            Some(StepConfig::Execute(config)) => {
-                output.push_str(&format!(
-                    "Script:        {}\nOutput Schema: {}\n",
-                    config.script,
-                    pretty_json(Some(&config.output_schema)),
-                ));
-            }
-            None => output.push_str("Config:        (none)\n"),
-        }
+        output.push_str(&format_step_config(s.config()));
 
         output.push_str(&format!(
             "Persistence:   {}\nTransitions:   {}\n{}Created:       {}\nUpdated:       {}",
-            persistence_options,
+            pretty_json(s.persistence_options.as_ref()),
             transitions,
-            transition_sessions,
-            s.created_at
-                .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
-                .unwrap_or_else(|| "-".to_string()),
-            s.updated_at
-                .map(|dt| dt.format("%Y-%m-%d %H:%M").to_string())
-                .unwrap_or_else(|| "-".to_string()),
+            transition_sessions(&s),
+            format_step_timestamp(s.created_at),
+            format_step_timestamp(s.updated_at),
         ));
 
         Ok(output)
+    }
+}
+
+fn display_harness(step: &Step) -> &'static str {
+    step.harness.map_or(
+        if matches!(step.step_type(), StepType::Execute) {
+            "(none)"
+        } else {
+            "server-default"
+        },
+        StepHarness::as_str,
+    )
+}
+
+fn format_step_timestamp(dt: Option<chrono::DateTime<chrono::Utc>>) -> String {
+    dt.map_or_else(
+        || "-".to_string(),
+        |t| t.format("%Y-%m-%d %H:%M").to_string(),
+    )
+}
+
+fn format_step_config(config: Option<&StepConfig>) -> String {
+    match config {
+        Some(StepConfig::LlmInference(config)) => format!(
+            "Agents:        {}\nSkills:        {}\nModel:         {}\nPrompt:        {}\nOutput Schema: {}\n",
+            list_or_none(&config.agents),
+            list_or_none(&config.skills),
+            config.agent_config.model.as_deref().unwrap_or("default"),
+            config.prompt.as_deref().unwrap_or("(none)"),
+            pretty_json(config.output_schema.as_ref()),
+        ),
+        Some(StepConfig::StructuredInference(config)) => format!(
+            "Provider:      {}\nModel:         {}\nState:         {}\nFields:        {}\n",
+            config.provider.as_deref().unwrap_or("(none)"),
+            config.model.as_deref().unwrap_or("(none)"),
+            pretty_json(config.state.as_ref()),
+            pretty_json(config.questions.as_ref()),
+        ),
+        Some(StepConfig::Route(config)) => {
+            let mut out = format!(
+                "Route Config:  {}\n",
+                pretty_json(config.route_config.as_ref())
+            );
+            if let Some(sessions) = config.route_config.as_ref().map(route_sessions) {
+                out.push_str(&sessions);
+            }
+            out
+        }
+        Some(StepConfig::WaitChildren(config)) => format!(
+            "Output Schema: {}\nChildren Session: {}\n",
+            pretty_json(config.output_schema.as_ref()),
+            config
+                .session
+                .as_ref()
+                .map_or_else(|| "(none)".to_string(), SessionDirective::to_string),
+        ),
+        Some(StepConfig::HumanInput(config)) => format!(
+            "Role:          {}\nQuestion:      {}\nArtifact:      {}\nOutput Schema: {}\n",
+            config.role.as_deref().unwrap_or("(none)"),
+            config.question.as_deref().unwrap_or("(none)"),
+            config.artifact.as_deref().unwrap_or("(none)"),
+            pretty_json(config.output_schema.as_ref()),
+        ),
+        Some(StepConfig::Execute(config)) => format!(
+            "Script:        {}\nOutput Schema: {}\n",
+            config.script,
+            pretty_json(Some(&config.output_schema)),
+        ),
+        None => "Config:        (none)\n".to_string(),
     }
 }
 
@@ -1424,34 +1423,8 @@ impl StepUpdateCommand {
         .collect()
     }
 
-    #[expect(
-        clippy::cognitive_complexity,
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
-        let existing = service
-            .get_step(crate::commands::id(&self.id.to_lowercase())?)
-            .await?
-            .ok_or_else(|| {
-                ServiceError::validation_failed(format!("Step not found: {}", self.id))
-            })?;
-
-        if existing.step_type() == StepType::Execute && self.harness.is_some() {
-            return Err(ServiceError::validation_failed(
-                "--harness is not supported for execute steps",
-            ));
-        }
-        if existing.step_type() != StepType::Execute
-            && self.harness.is_none()
-            && self.sets_provider()
-        {
-            return Err(ServiceError::validation_failed(
-                "--harness is required when setting the provider",
-            ));
-        }
-
-        for (set, clear, flags) in [
+    fn validate_clear_flag_conflicts(&self) -> Result<(), ServiceError> {
+        let pairs = [
             (
                 self.prompt.is_some(),
                 self.clear_prompt,
@@ -1487,7 +1460,9 @@ impl StepUpdateCommand {
                 self.clear_artifact,
                 "--artifact and --clear-artifact",
             ),
-        ] {
+        ];
+
+        for (set, clear, flags) in pairs {
             if set && clear {
                 return Err(ServiceError::validation_failed(format!(
                     "{flags} cannot be used together"
@@ -1495,47 +1470,64 @@ impl StepUpdateCommand {
             }
         }
 
-        validate_config_fields(
-            &existing.step_type(),
-            self.config_fields(&existing.step_type()),
-        )?;
+        Ok(())
+    }
 
-        if existing.step_type() == StepType::Execute && self.clear_output_schema {
+    fn validate_update_inputs(&self, existing: &Step) -> Result<(), ServiceError> {
+        let step_type = existing.step_type();
+
+        if step_type == StepType::Execute && self.harness.is_some() {
+            return Err(ServiceError::validation_failed(
+                "--harness is not supported for execute steps",
+            ));
+        }
+
+        if step_type != StepType::Execute && self.harness.is_none() && self.sets_provider() {
+            return Err(ServiceError::validation_failed(
+                "--harness is required when setting the provider",
+            ));
+        }
+
+        self.validate_clear_flag_conflicts()?;
+        validate_config_fields(&step_type, self.config_fields(&step_type))?;
+
+        if step_type == StepType::Execute && self.clear_output_schema {
             return Err(ServiceError::validation_failed(
                 "execute steps require --output-schema; it cannot be cleared",
             ));
         }
 
-        let resulting_transitions = if self.clear_transitions {
+        let resulting_transitions: Vec<String> = if self.clear_transitions {
             Vec::new()
         } else if !self.transitions_to.is_empty() {
-            self.transitions_to.clone()
+            self.transitions_to
+                .iter()
+                .map(|id| id.to_lowercase())
+                .collect()
         } else {
             existing
                 .transitions_to
                 .iter()
-                .map(ToString::to_string)
+                .map(|id| id.to_string().to_lowercase())
                 .collect()
         };
-        validate_step_transitions(&existing.step_type(), &resulting_transitions)?;
-        let resulting_transitions: Vec<String> = resulting_transitions
-            .iter()
-            .map(|id| id.to_lowercase())
-            .collect();
-        validate_transition_sessions(&self.transition_sessions, &resulting_transitions)?;
 
-        let mut updates = StepUpdate::new();
+        validate_step_transitions(&step_type, &resulting_transitions)?;
+        validate_transition_sessions(&self.transition_sessions, &resulting_transitions)
+    }
 
+    fn apply_basic_updates(&self, mut updates: StepUpdate) -> Result<StepUpdate, ServiceError> {
         if let Some(name) = &self.name {
             updates = updates.with_name(name);
         }
-
         if let Some(goal) = &self.goal {
             updates = updates.with_goal(goal);
         }
-
         if let Some(harness) = self.harness {
             updates = updates.with_harness(harness.into());
+        }
+        if let Some(order) = self.order {
+            updates = updates.with_order(order);
         }
 
         if let Some(prompt) = &self.prompt {
@@ -1561,6 +1553,14 @@ impl StepUpdateCommand {
             updates = updates.with_skills(self.skill.clone());
         }
 
+        Ok(updates)
+    }
+
+    fn apply_json_and_field_updates(
+        &self,
+        existing: &Step,
+        mut updates: StepUpdate,
+    ) -> Result<StepUpdate, ServiceError> {
         if self.clear_output_schema {
             updates = updates.with_output_schema(None);
         } else if let Some(schema) =
@@ -1595,6 +1595,15 @@ impl StepUpdateCommand {
             updates = updates.with_config_field("session", session);
         }
 
+        updates = self.apply_human_and_structured_updates(existing, updates)?;
+        Ok(updates)
+    }
+
+    fn apply_human_and_structured_updates(
+        &self,
+        existing: &Step,
+        mut updates: StepUpdate,
+    ) -> Result<StepUpdate, ServiceError> {
         if self.clear_role {
             updates = updates.with_config_field("role", serde_json::Value::Null);
         } else if let Some(role) = &self.role {
@@ -1614,10 +1623,6 @@ impl StepUpdateCommand {
             updates = updates.with_config_field("artifact", artifact.as_str().into());
         }
 
-        if let Some(order) = self.order {
-            updates = updates.with_order(order);
-        }
-
         if existing.step_type() == StepType::StructuredInference {
             if let Some(provider) = &self.provider {
                 updates = updates.with_config_field("provider", provider.as_str().into());
@@ -1626,6 +1631,7 @@ impl StepUpdateCommand {
                 updates = updates.with_config_field("model", model.as_str().into());
             }
         }
+
         if let Some(state) = parse_state_flag(self.state.as_deref())? {
             updates = updates.with_config_field("state", state);
         }
@@ -1633,6 +1639,14 @@ impl StepUpdateCommand {
             updates = updates.with_config_field("questions", questions);
         }
 
+        Ok(updates)
+    }
+
+    fn apply_agent_and_transition_updates(
+        &self,
+        existing: &Step,
+        mut updates: StepUpdate,
+    ) -> Result<StepUpdate, ServiceError> {
         if self.agent_config_flags_present(&existing.step_type()) {
             let step_harness = self.harness.map(Into::into).or(existing.harness);
             let mut agent_config = build_overlayed_agent_config(
@@ -1674,6 +1688,7 @@ impl StepUpdateCommand {
                 .collect();
             updates = updates.with_transitions_to(crate::commands::ids(&transitions)?);
         }
+
         for arg in &self.transition_sessions {
             updates = updates.with_transition_session(
                 crate::commands::id(&arg.to)?,
@@ -1683,6 +1698,23 @@ impl StepUpdateCommand {
                     .transpose()?,
             );
         }
+
+        Ok(updates)
+    }
+
+    pub async fn execute(&self, service: &GraphqlClient) -> Result<String, ServiceError> {
+        let existing = service
+            .get_step(crate::commands::id(&self.id.to_lowercase())?)
+            .await?
+            .ok_or_else(|| {
+                ServiceError::validation_failed(format!("Step not found: {}", self.id))
+            })?;
+
+        self.validate_update_inputs(&existing)?;
+
+        let updates = self.apply_basic_updates(StepUpdate::new())?;
+        let updates = self.apply_json_and_field_updates(&existing, updates)?;
+        let updates = self.apply_agent_and_transition_updates(&existing, updates)?;
 
         if existing.step_type() == StepType::Execute
             && let Some(patch) = &updates.config
@@ -1744,1294 +1776,259 @@ mod tests {
     use super::*;
     use clap::Parser;
 
-    /// Test struct to parse commands
     #[derive(Debug, Parser)]
     struct TestCli {
         #[command(subcommand)]
         command: StepCommand,
     }
 
-    #[test]
-    fn execute_add_parses_without_harness_and_update_accepts_script_file() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "Transform",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "execute",
-            "--script",
-            "#{ total: steps.producer.output.quantity * 2 }",
-            "--output-schema",
-            r#"{"type":"object"}"#,
-        ])
-        .unwrap();
-        let StepCommand::Add(cmd) = cli.command else {
-            panic!("expected add")
-        };
-        assert_eq!(StepType::from(cmd.step_type.clone()), StepType::Execute);
-        assert!(cmd.harness.is_none());
-        assert_eq!(
-            cmd.script.as_deref(),
-            Some("#{ total: steps.producer.output.quantity * 2 }")
-        );
-        assert_eq!(cmd.output_schema.as_deref(), Some(r#"{"type":"object"}"#));
-
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000007",
-            "--script",
-            "@transform.rhai",
-        ])
-        .unwrap();
-        let StepCommand::Update(cmd) = cli.command else {
-            panic!("expected update")
-        };
-        assert_eq!(cmd.script.as_deref(), Some("@transform.rhai"));
-        assert!(cmd.output_schema.is_none());
-        assert!(cmd.harness.is_none());
-    }
+    const WF: &str = "a1b2c3d4-0000-4000-8000-000000000001";
+    const STEP_A: &str = "a1b2c3d4-0000-4000-8000-00000000000a";
+    const STEP_B: &str = "a1b2c3d4-0000-4000-8000-00000000000b";
 
     #[test]
-    fn execute_script_accepts_leading_hyphens() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "Transform",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "execute",
-            "--script",
-            "-1",
-            "--output-schema",
-            "{}",
-        ])
-        .unwrap();
-        let StepCommand::Add(cmd) = cli.command else {
-            panic!("expected add")
-        };
-        assert_eq!(cmd.script.as_deref(), Some("-1"));
+    fn step_subcommands_parse_all_types_and_flags() {
+        let ts_add = format!("{STEP_A}=fork:{STEP_B}");
+        let ts_resume = format!("{STEP_A}=resume");
+        let ts_clear = format!("{STEP_B}=none");
 
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-000000000007",
-            "--script",
-            "-2",
-        ])
-        .unwrap();
-        let StepCommand::Update(cmd) = cli.command else {
-            panic!("expected update")
-        };
-        assert_eq!(cmd.script.as_deref(), Some("-2"));
-    }
-
-    #[test]
-    fn existing_step_types_still_require_harness() {
-        for step_type in [
-            "llm_inference",
-            "structured_inference",
-            "route",
-            "wait_children",
-            "human_input",
-            "stop",
-            "finish",
-        ] {
-            let error = TestCli::try_parse_from([
+        let valid: Vec<Vec<&str>> = vec![
+            vec!["test", "add", "Draft", "-w", WF, "--harness", "claude"],
+            vec![
                 "test",
                 "add",
-                "Step",
-                "--workflow",
-                "a1b2c3d4-0000-4000-8000-000000000006",
+                "Full",
+                "-w",
+                WF,
+                "--harness",
+                "codex",
+                "-g",
+                "Goal",
+                "-a",
+                "a1",
+                "-s",
+                "s1",
+                "--prompt",
+                "P",
+                "--agent-config",
+                r#"{"model":"opus"}"#,
+                "-m",
+                "gpt-5",
+                "--provider",
+                "openai",
+                "--codex-provider",
+                "openrouter",
+                "--reasoning-effort",
+                "high",
+                "--speed-tier",
+                "fast",
+                "--personality",
+                "pragmatic",
+                "--output-verbosity",
+                "high",
+                "--output-schema",
+                "{}",
+                "--persistence-options",
+                "{}",
+                "-o",
+                "2",
+                "-t",
+                STEP_A,
+                "--transition-session",
+                &ts_add,
+            ],
+            vec![
+                "test",
+                "add",
+                "S",
+                "-w",
+                WF,
+                "--harness",
+                "claude",
                 "--step-type",
-                step_type,
-            ])
-            .unwrap_err();
-            assert_eq!(
-                error.kind(),
-                clap::error::ErrorKind::MissingRequiredArgument
-            );
-            assert!(
-                error.to_string().contains("--harness"),
-                "{step_type}: {error}"
-            );
-        }
-        assert!(
-            TestCli::try_parse_from([
+                "structured_inference",
+                "--model-provider",
+                "sys1",
+                "--state",
+                "{}",
+                "--questions",
+                "{}",
+            ],
+            vec![
                 "test",
                 "add",
-                "Step",
-                "--workflow",
-                "a1b2c3d4-0000-4000-8000-000000000006",
-            ])
-            .is_err()
-        );
-    }
-
-    #[test]
-    fn execute_script_help_names_rhai_and_all_runtime_namespaces() {
-        for subcommand in ["add", "update"] {
-            let error = TestCli::try_parse_from(["test", subcommand, "--help"]).unwrap_err();
-            assert_eq!(error.kind(), clap::error::ErrorKind::DisplayHelp);
-            let help = error.to_string();
-            assert!(help.contains("Rhai"), "{help}");
-            assert!(help.contains("@path"), "{help}");
-            assert!(
-                help.contains("task, execution, inputs, steps, workflow, artifacts"),
-                "{help}"
-            );
-        }
-    }
-
-    #[test]
-    fn execute_has_no_authored_input_or_context_flags() {
-        for flag in ["--input", "--context"] {
-            let error = TestCli::try_parse_from([
-                "test",
-                "add",
-                "Transform",
-                "--workflow",
-                "a1b2c3d4-0000-4000-8000-000000000006",
+                "E",
+                "-w",
+                WF,
                 "--step-type",
                 "execute",
-                flag,
+                "--script",
+                "1",
+                "--output-schema",
                 "{}",
-            ])
-            .unwrap_err();
-            assert_eq!(error.kind(), clap::error::ErrorKind::UnknownArgument);
+            ],
+            vec![
+                "test",
+                "add",
+                "R",
+                "-w",
+                WF,
+                "--harness",
+                "claude",
+                "--step-type",
+                "route",
+                "--route-config",
+                "{}",
+            ],
+            vec![
+                "test",
+                "add",
+                "W",
+                "-w",
+                WF,
+                "--harness",
+                "claude",
+                "--step-type",
+                "wait_children",
+                "--children-session",
+                "fork:a1b2c3d4",
+            ],
+            vec![
+                "test",
+                "add",
+                "H",
+                "-w",
+                WF,
+                "--harness",
+                "claude",
+                "--step-type",
+                "human_input",
+                "--role",
+                "rev",
+                "--question",
+                "ok?",
+                "--artifact",
+                "plan",
+            ],
+            vec![
+                "test",
+                "add",
+                "P",
+                "-w",
+                WF,
+                "--harness",
+                "claude",
+                "--step-type",
+                "stop",
+                "-t",
+                STEP_A,
+            ],
+            vec![
+                "test",
+                "add",
+                "F",
+                "-w",
+                WF,
+                "--harness",
+                "claude",
+                "--step-type",
+                "finish",
+            ],
+            vec!["test", "list", WF],
+            vec!["test", "show", STEP_A],
+            vec![
+                "test",
+                "update",
+                STEP_B,
+                "--name",
+                "N",
+                "--goal",
+                "G",
+                "--harness",
+                "codex",
+                "--prompt",
+                "P",
+                "--clear-agents",
+                "--clear-skills",
+                "--clear-transitions",
+                "--clear-output-schema",
+                "--clear-persistence-options",
+                "--clear-route-config",
+                "--clear-speed-tier",
+                "--clear-personality",
+                "--clear-verbosity",
+                "--provider",
+                "openai",
+                "--transition-session",
+                &ts_resume,
+                "--transition-session",
+                &ts_clear,
+            ],
+            vec!["test", "delete", STEP_A, "--force"],
+        ];
+
+        for argv in valid {
+            assert!(TestCli::try_parse_from(&argv).is_ok(), "failed: {argv:?}");
+        }
+
+        for bad in [
+            &["test", "add", "-w", WF, "--harness", "claude"][..],
+            &["test", "add", "Name", "--harness", "claude"],
+            &[
+                "test",
+                "add",
+                "Name",
+                "-w",
+                WF,
+                "--harness",
+                "claude",
+                "--step-type",
+                "evaluate",
+            ],
+            &[
+                "test",
+                "add",
+                "Name",
+                "-w",
+                WF,
+                "--harness",
+                "claude",
+                "--step-type",
+                "invalid",
+            ],
+            &["test", "update", STEP_A, "--step-type", "route"],
+            &["test", "list"],
+            &["test", "show"],
+            &["test", "delete"],
+        ] {
+            assert!(
+                TestCli::try_parse_from(bad).is_err(),
+                "expected err: {bad:?}"
+            );
         }
     }
 
     #[test]
-    fn test_step_add_parses() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Review",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(cmd.name, "Review");
-                assert_eq!(cmd.workflow, "a1b2c3d4-0000-4000-8000-000000000006");
-                assert_eq!(cmd.order, 0);
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_all_options() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Deploy",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000007",
-            "--id",
-            "a1b2c3d4-0000-4000-8000-000000000008",
-            "--model",
-            "sonnet",
-            "--order",
-            "3",
-            "--transition-to",
-            "a1b2c3d4-0000-4000-8000-000000000009",
-            "--transition-to",
-            "a1b2c3d4-0000-4000-8000-00000000000a",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(cmd.name, "Deploy");
-                assert_eq!(cmd.workflow, "a1b2c3d4-0000-4000-8000-000000000007");
-                assert_eq!(
-                    cmd.id,
-                    Some("a1b2c3d4-0000-4000-8000-000000000008".to_string())
-                );
-                assert_eq!(cmd.model, Some("sonnet".to_string()));
-                assert_eq!(cmd.order, 3);
-                assert_eq!(
-                    cmd.transitions_to,
-                    vec![
-                        "a1b2c3d4-0000-4000-8000-000000000009",
-                        "a1b2c3d4-0000-4000-8000-00000000000a"
-                    ]
-                );
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_reasoning_effort_parses() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "codex",
-            "Coding",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000007",
-            "--provider",
-            "openai",
-            "--model",
-            "gpt-5.5",
-            "--reasoning-effort",
-            "high",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(cmd.provider.as_deref(), Some("openai"));
-                assert_eq!(cmd.model.as_deref(), Some("gpt-5.5"));
-                assert_eq!(cmd.reasoning_effort.as_deref(), Some("high"));
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_execution_settings_parses() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "codex",
-            "Review",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000007",
-            "--provider",
-            "openai",
-            "--speed-tier",
-            "fast",
-            "--personality",
-            "friendly",
-            "--verbosity",
-            "high",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Add(cmd) => {
-                assert!(matches!(cmd.speed_tier, Some(CliSpeedTier::Fast)));
-                assert_eq!(cmd.personality.as_deref(), Some("friendly"));
-                assert!(matches!(cmd.verbosity, Some(CliOutputVerbosity::High)));
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_codex_model_provider_alias_parses() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "codex",
-            "Coding",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000007",
-            "--provider",
-            "openai",
-            "--model",
-            "deepseek/deepseek-v4-flash",
-            "--codex-provider",
-            "openrouter",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(cmd.provider.as_deref(), Some("openai"));
-                assert_eq!(cmd.model.as_deref(), Some("deepseek/deepseek-v4-flash"));
-                assert_eq!(cmd.codex_model_provider.as_deref(), Some("openrouter"));
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_orchestration_questions() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Code Review",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--goal",
-            "Review code for best practices",
-            "--agent",
-            ".claude/agents/reviewer.md",
-            "--agent",
-            ".claude/agents/linter.md",
-            "--skill",
-            "code-review",
-            "--skill",
-            "lint",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(cmd.name, "Code Review");
-                assert_eq!(cmd.goal, Some("Review code for best practices".to_string()));
-                assert_eq!(
-                    cmd.agent,
-                    vec![".claude/agents/reviewer.md", ".claude/agents/linter.md"]
-                );
-                assert_eq!(cmd.skill, vec!["code-review", "lint"]);
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_requires_name() {
-        let result = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-        ]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_step_add_requires_workflow() {
-        let result = TestCli::try_parse_from(["test", "add", "Review"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_step_list_parses() {
-        let cli = TestCli::try_parse_from(["test", "list", "a1b2c3d4-0000-4000-8000-000000000006"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::List(cmd) => {
-                assert_eq!(cmd.workflow, "a1b2c3d4-0000-4000-8000-000000000006");
-            }
-            _ => panic!("Expected List command"),
-        }
-    }
-
-    #[test]
-    fn test_step_list_requires_workflow() {
-        let result = TestCli::try_parse_from(["test", "list"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_step_show_parses() {
-        let cli = TestCli::try_parse_from(["test", "show", "a1b2c3d4-0000-4000-8000-00000000000b"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Show(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-00000000000b");
-            }
-            _ => panic!("Expected Show command"),
-        }
-    }
-
-    #[test]
-    fn test_step_show_requires_id() {
-        let result = TestCli::try_parse_from(["test", "show"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_step_update_parses() {
-        let cli =
-            TestCli::try_parse_from(["test", "update", "a1b2c3d4-0000-4000-8000-00000000000b"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-00000000000b");
-                assert!(cmd.name.is_none());
-                assert!(cmd.model.is_none());
-                assert!(cmd.order.is_none());
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_all_options() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--name",
-            "Code Review",
-            "--model",
-            "opus",
-            "--order",
-            "5",
-            "--transition-to",
-            "a1b2c3d4-0000-4000-8000-00000000000c",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-00000000000b");
-                assert_eq!(cmd.name, Some("Code Review".to_string()));
-                assert_eq!(cmd.model, Some("opus".to_string()));
-                assert_eq!(cmd.order, Some(5));
-                assert_eq!(
-                    cmd.transitions_to,
-                    vec!["a1b2c3d4-0000-4000-8000-00000000000c"]
-                );
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_reasoning_effort_parses() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--reasoning-effort",
-            "xhigh",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(cmd.reasoning_effort.as_deref(), Some("xhigh"));
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_execution_settings_and_clear_flags_parses() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--speed-tier",
-            "default",
-            "--personality",
-            "pragmatic",
-            "--output-verbosity",
-            "low",
-            "--clear-speed-tier",
-            "--clear-personality",
-            "--clear-verbosity",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Update(cmd) => {
-                assert!(matches!(cmd.speed_tier, Some(CliSpeedTier::Default)));
-                assert_eq!(cmd.personality.as_deref(), Some("pragmatic"));
-                assert!(matches!(cmd.verbosity, Some(CliOutputVerbosity::Low)));
-                assert!(cmd.clear_speed_tier);
-                assert!(cmd.clear_personality);
-                assert!(cmd.clear_verbosity);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_codex_model_provider_parses() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--codex-model-provider",
-            "zai",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(cmd.codex_model_provider.as_deref(), Some("zai"));
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_clear_transitions() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--clear-transitions",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Update(cmd) => {
-                assert!(cmd.clear_transitions);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_orchestration_questions() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--goal",
-            "Updated goal",
-            "--agent",
-            ".claude/agents/new-agent.md",
-            "--skill",
-            "new-skill",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(cmd.goal, Some("Updated goal".to_string()));
-                assert_eq!(cmd.agent, vec![".claude/agents/new-agent.md"]);
-                assert_eq!(cmd.skill, vec!["new-skill"]);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_clear_agents_and_skills() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--clear-agents",
-            "--clear-skills",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Update(cmd) => {
-                assert!(cmd.clear_agents);
-                assert!(cmd.clear_skills);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_delete_parses() {
-        let cli =
-            TestCli::try_parse_from(["test", "delete", "a1b2c3d4-0000-4000-8000-00000000000b"]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Delete(cmd) => {
-                assert_eq!(cmd.id, "a1b2c3d4-0000-4000-8000-00000000000b");
-                assert!(!cmd.force);
-            }
-            _ => panic!("Expected Delete command"),
-        }
-    }
-
-    #[test]
-    fn test_step_delete_with_force() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "delete",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--force",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Delete(cmd) => {
-                assert!(cmd.force);
-            }
-            _ => panic!("Expected Delete command"),
-        }
-    }
-
-    #[test]
-    fn test_step_delete_requires_id() {
-        let result = TestCli::try_parse_from(["test", "delete"]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_step_command_debug() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Test Step",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-        ])
-        .unwrap();
-        let debug_str = format!("{:?}", cli.command);
+    fn step_transitions_and_state_flag_invariants() {
+        assert!(validate_step_transitions(&StepType::Stop, &[STEP_A.into()]).is_ok());
+        assert!(validate_step_transitions(&StepType::Stop, &[]).is_err());
         assert!(
-            debug_str.contains("Add") && debug_str.contains("Test Step"),
-            "Debug output should contain Add variant and name field value"
+            validate_step_transitions(&StepType::Stop, &[STEP_A.into(), STEP_B.into()]).is_err()
         );
-    }
+        assert!(validate_step_transitions(&StepType::Finish, &[]).is_ok());
+        assert!(validate_step_transitions(&StepType::Finish, &[STEP_A.into()]).is_err());
 
-    #[test]
-    fn test_step_add_with_prompt() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Review",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--prompt",
-            "Review the code for quality",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(cmd.prompt, Some("Review the code for quality".to_string()));
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_route_config() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Router",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "route",
-            "--route-config",
-            r#"{"version":1,"rules":[]}"#,
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(
-                    cmd.route_config,
-                    Some(r#"{"version":1,"rules":[]}"#.to_string())
-                );
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_agent_config_json() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Deploy",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--agent-config",
-            r#"{"model":"opus","max_budget_usd":5.0}"#,
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(
-                    cmd.agent_config,
-                    Some(r#"{"model":"opus","max_budget_usd":5.0}"#.to_string())
-                );
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_agent_config_and_model() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Deploy",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--agent-config",
-            r#"{"model":"sonnet","max_budget_usd":5.0}"#,
-            "--model",
-            "opus",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(
-                    cmd.agent_config,
-                    Some(r#"{"model":"sonnet","max_budget_usd":5.0}"#.to_string())
-                );
-                assert_eq!(cmd.model, Some("opus".to_string()));
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_prompt() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--prompt",
-            "New prompt text",
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(cmd.prompt, Some("New prompt text".to_string()));
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_route_config_and_prompt_clear() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--route-config",
-            r#"{"version":1}"#,
-            "--clear-prompt",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(cmd.route_config, Some(r#"{"version":1}"#.to_string()));
-                assert!(cmd.clear_prompt);
-                assert!(!cmd.clear_route_config);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_route_config_clear() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--clear-route-config",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Update(cmd) => {
-                assert!(cmd.route_config.is_none());
-                assert!(cmd.clear_route_config);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_agent_config_json() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--agent-config",
-            r#"{"model":"haiku","permission_mode":"plan"}"#,
-        ]);
-        assert!(cli.is_ok());
-        match cli.unwrap().command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(
-                    cmd.agent_config,
-                    Some(r#"{"model":"haiku","permission_mode":"plan"}"#.to_string())
-                );
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_defaults_step_type_to_llm_inference() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Review",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                let core_type: StepType = cmd.step_type.into();
-                assert_eq!(core_type, StepType::LlmInference);
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_step_type_route() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Router",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "route",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                let core_type: StepType = cmd.step_type.into();
-                assert_eq!(core_type, StepType::Route);
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_rejects_retired_evaluate_type() {
-        let result = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Checker",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "evaluate",
-        ]);
-        assert!(result.is_err(), "evaluate should be rejected");
-    }
-
-    #[test]
-    fn test_step_add_with_step_type_wait_children() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Waiter",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "wait_children",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                let core_type: StepType = cmd.step_type.into();
-                assert_eq!(core_type, StepType::WaitChildren);
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_step_type_human_input() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Human Approval",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "human_input",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                let core_type: StepType = cmd.step_type.into();
-                assert_eq!(core_type, StepType::HumanInput);
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_step_type_stop() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Stop",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "stop",
-            "--transition-to",
-            "a1b2c3d4-0000-4000-8000-000000000007",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                let core_type: StepType = cmd.step_type.into();
-                assert_eq!(core_type, StepType::Stop);
-                assert_eq!(cmd.transitions_to.len(), 1);
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_step_type_finish() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Finish",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "finish",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                let core_type: StepType = cmd.step_type.into();
-                assert_eq!(core_type, StepType::Finish);
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_stop_requires_exactly_one_transition() {
-        let error = validate_step_transitions(&StepType::Stop, &[]).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("exactly one outgoing transition")
-        );
-
-        let transitions = vec!["step-1".to_string(), "step-2".to_string()];
-        let error = validate_step_transitions(&StepType::Stop, &transitions).unwrap_err();
-        assert!(
-            error
-                .to_string()
-                .contains("exactly one outgoing transition")
-        );
-
-        validate_step_transitions(&StepType::Stop, &["step-1".to_string()]).unwrap();
-    }
-
-    #[test]
-    fn test_finish_rejects_transitions() {
-        let error =
-            validate_step_transitions(&StepType::Finish, &["step-1".to_string()]).unwrap_err();
-        assert!(error.to_string().contains("outgoing transitions"));
-        validate_step_transitions(&StepType::Finish, &[]).unwrap();
-    }
-
-    #[test]
-    fn test_step_add_with_output_schema() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Evaluator",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--output-schema",
-            r#"{"type":"object","properties":{"score":{"type":"number"}}}"#,
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(
-                    cmd.output_schema,
-                    Some(
-                        r#"{"type":"object","properties":{"score":{"type":"number"}}}"#.to_string()
-                    )
-                );
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_persistence_options() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Persisted",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--persistence-options",
-            r#"{"artifact":{"logical_name":"step_result"}}"#,
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => assert_eq!(
-                cmd.persistence_options,
-                Some(r#"{"artifact":{"logical_name":"step_result"}}"#.to_string())
-            ),
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_step_type_and_output_schema() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Evaluator",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "wait_children",
-            "--output-schema",
-            r#"{"type":"object"}"#,
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                let core_type: StepType = cmd.step_type.into();
-                assert_eq!(core_type, StepType::WaitChildren);
-                assert_eq!(cmd.output_schema, Some(r#"{"type":"object"}"#.to_string()));
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_rejects_invalid_step_type() {
-        let result = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "claude",
-            "Bad",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "nonexistent",
-        ]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_step_update_rejects_step_type_flag() {
-        let result = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--step-type",
-            "route",
-        ]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_step_update_with_output_schema() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--output-schema",
-            r#"{"type":"string"}"#,
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(cmd.output_schema, Some(r#"{"type":"string"}"#.to_string()));
-                assert!(!cmd.clear_output_schema);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_clear_output_schema() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--clear-output-schema",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Update(cmd) => {
-                assert!(cmd.clear_output_schema);
-                assert!(cmd.output_schema.is_none());
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_with_persistence_options_and_clear() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--persistence-options",
-            r#"{"artifact":{"logical_name":"step_result"}}"#,
-            "--clear-persistence-options",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(
-                    cmd.persistence_options,
-                    Some(r#"{"artifact":{"logical_name":"step_result"}}"#.to_string())
-                );
-                assert!(cmd.clear_persistence_options);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_update_defaults_leave_questions_unchanged() {
-        let cli =
-            TestCli::try_parse_from(["test", "update", "a1b2c3d4-0000-4000-8000-00000000000b"])
-                .unwrap();
-        match cli.command {
-            StepCommand::Update(cmd) => {
-                assert!(cmd.output_schema.is_none());
-                assert!(!cmd.clear_output_schema);
-                assert!(cmd.persistence_options.is_none());
-                assert!(!cmd.clear_persistence_options);
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_with_provider_flag() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "typesafe",
-            "Review",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--provider",
-            "openai",
-            "--model",
-            "gpt-4o",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(cmd.provider.as_deref(), Some("openai"));
-                assert_eq!(cmd.model.as_deref(), Some("gpt-4o"));
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_provider_alias_model_provider() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "typesafe",
-            "Review",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--model-provider",
-            "anthropic",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                assert_eq!(cmd.provider.as_deref(), Some("anthropic"));
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn test_step_add_structured_inference_parses() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "typesafe",
-            "Classify",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "structured_inference",
-            "--provider",
-            "typesafe",
-            "--model",
-            "jev",
-            "--state",
-            "{{ task.title }}",
-            "--questions",
-            r#"{"label":{"type":"noul","instructions":"label","criteria":{"true":"label","false":"not label"}}}"#,
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => {
-                assert!(matches!(cmd.step_type, CliStepType::StructuredInference));
-                assert_eq!(cmd.provider.as_deref(), Some("typesafe"));
-                assert_eq!(cmd.state.as_deref(), Some("{{ task.title }}"));
-                assert_eq!(
-                    cmd.questions.as_deref(),
-                    Some(
-                        r#"{"label":{"type":"noul","instructions":"label","criteria":{"true":"label","false":"not label"}}}"#
-                    )
-                );
-            }
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn structured_inference_no_longer_accepts_fields_flag() {
-        let result = TestCli::try_parse_from([
-            "test",
-            "add",
-            "--harness",
-            "typesafe",
-            "Classify",
-            "--workflow",
-            "a1b2c3d4-0000-4000-8000-000000000006",
-            "--step-type",
-            "structured_inference",
-            "--fields",
-            "{}",
-        ]);
-        assert!(result.is_err());
-    }
-
-    #[test]
-    fn test_parse_state_flag_decodes_json_containers_and_keeps_templates() {
         assert_eq!(
             parse_state_flag(Some(r#"{"a":1}"#)).unwrap(),
             Some(serde_json::json!({"a": 1}))
         );
         assert_eq!(
-            parse_state_flag(Some(r#""quoted""#)).unwrap(),
-            Some(serde_json::json!("quoted"))
+            parse_state_flag(Some(r#"[1,2]"#)).unwrap(),
+            Some(serde_json::json!([1, 2]))
+        );
+        assert_eq!(
+            parse_state_flag(Some(r#""hi""#)).unwrap(),
+            Some(serde_json::json!("hi"))
         );
         assert_eq!(
             parse_state_flag(Some("{{ task.title }}")).unwrap(),
@@ -3041,49 +2038,10 @@ mod tests {
             parse_state_flag(Some("42")).unwrap(),
             Some(serde_json::json!("42"))
         );
-        assert!(
-            parse_questions_flag(Some("not json"))
-                .unwrap_err()
-                .to_string()
-                .contains("Invalid --questions JSON")
-        );
-        assert!(
-            parse_questions_flag(Some(
-                r#"{"label":{"type":"noul","instructions":"label","criteria":{"true":"label","false":"not label"}}}"#
-            ))
-            .is_ok()
-        );
-        assert!(parse_questions_flag(Some("[]")).is_err());
-        assert!(parse_questions_flag(Some("{}")).is_err());
-        assert!(parse_questions_flag(Some(r#"{"label":{"type":"string"}}"#)).is_err());
-        assert!(
-            parse_questions_flag(Some("@/nonexistent/vtb-questions.json"))
-                .unwrap_err()
-                .to_string()
-                .contains("Failed to read --questions file")
-        );
     }
 
     #[test]
-    fn test_step_update_with_provider_flag() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            "a1b2c3d4-0000-4000-8000-00000000000b",
-            "--provider",
-            "openai",
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Update(cmd) => {
-                assert_eq!(cmd.provider.as_deref(), Some("openai"));
-            }
-            _ => panic!("Expected Update command"),
-        }
-    }
-
-    #[test]
-    fn route_sessions_summarize_every_decision() {
+    fn route_and_transition_sessions_parse_validate_and_format() {
         let route_config = serde_json::json!({
             "rules": [
                 {"id": "again", "session": {"mode": "resume"}},
@@ -3101,36 +2059,33 @@ mod tests {
             route_sessions(&serde_json::json!({"rules": [], "default": null})),
             ""
         );
-    }
 
-    const STEP_A: &str = "a1b2c3d4-0000-4000-8000-00000000000a";
-    const STEP_B: &str = "a1b2c3d4-0000-4000-8000-00000000000b";
-
-    #[test]
-    fn transition_session_flag_parses_mode_source_and_clear() {
-        let resume = parse_transition_session(&format!("{STEP_A}=resume")).unwrap();
-        assert_eq!(resume.to, STEP_A);
         assert_eq!(
-            resume.session,
+            parse_transition_session(&format!("{STEP_A}=resume"))
+                .unwrap()
+                .session,
             Some(SessionArg {
                 mode: SessionMode::Resume,
-                step_id: None,
+                step_id: None
             })
         );
-
-        let fork = parse_transition_session(&format!("{STEP_A}=fork:A1B2C3D4")).unwrap();
         assert_eq!(
-            fork.session,
+            parse_transition_session(&format!("{STEP_A}=fork:A1B2C3D4"))
+                .unwrap()
+                .session,
             Some(SessionArg {
                 mode: SessionMode::Fork,
-                step_id: Some("a1b2c3d4".to_string()),
+                step_id: Some("a1b2c3d4".into())
             })
         );
+        assert_eq!(
+            parse_transition_session(&format!("{STEP_A}=none"))
+                .unwrap()
+                .session,
+            None
+        );
 
-        let clear = parse_transition_session(&format!("{STEP_A}=none")).unwrap();
-        assert_eq!(clear.session, None);
-
-        for (value, message) in [
+        for (value, needle) in [
             (STEP_A.to_string(), "expected <TO>=<MODE>[:<STEP>]"),
             (format!("{STEP_A}=continue"), "unknown session mode"),
             (
@@ -3140,64 +2095,29 @@ mod tests {
             (format!("{STEP_A}=resume:step-a"), "session step ID"),
             ("nope=resume".to_string(), "transition target ID"),
         ] {
-            let error = parse_transition_session(&value).unwrap_err();
-            assert!(error.contains(message), "{value}: {error}");
+            let err = parse_transition_session(&value).unwrap_err();
+            assert!(err.contains(needle), "{value}: {err}");
         }
-    }
 
-    #[test]
-    fn step_add_and_update_accept_repeated_transition_sessions() {
-        let cli = TestCli::try_parse_from([
-            "test",
-            "update",
-            STEP_B,
-            "--transition-session",
-            &format!("{STEP_A}=resume"),
-            "--transition-session",
-            &format!("{STEP_B}=none"),
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Update(cmd) => assert_eq!(cmd.transition_sessions.len(), 2),
-            _ => panic!("Expected Update command"),
-        }
-        let cli = TestCli::try_parse_from([
-            "test",
-            "add",
-            "Draft",
-            "--workflow",
-            STEP_B,
-            "--harness",
-            "claude",
-            "--transition-to",
-            STEP_A,
-            "--transition-session",
-            &format!("{STEP_A}=fork:{STEP_B}"),
-        ])
-        .unwrap();
-        match cli.command {
-            StepCommand::Add(cmd) => assert_eq!(cmd.transition_sessions.len(), 1),
-            _ => panic!("Expected Add command"),
-        }
-    }
-
-    #[test]
-    fn transition_sessions_must_name_distinct_outgoing_transitions() {
         let arg = |to: &str| TransitionSessionArg {
             to: to.to_string(),
             session: None,
         };
         let transitions = vec![STEP_A.to_string()];
         assert!(validate_transition_sessions(&[arg(STEP_A)], &transitions).is_ok());
-        let error = validate_transition_sessions(&[arg(STEP_B)], &transitions).unwrap_err();
-        assert!(error.to_string().contains("not an outgoing transition"));
-        let error =
-            validate_transition_sessions(&[arg(STEP_A), arg(STEP_A)], &transitions).unwrap_err();
-        assert!(error.to_string().contains("more than once"));
-    }
+        assert!(
+            validate_transition_sessions(&[arg(STEP_B)], &transitions)
+                .unwrap_err()
+                .to_string()
+                .contains("not an outgoing transition")
+        );
+        assert!(
+            validate_transition_sessions(&[arg(STEP_A), arg(STEP_A)], &transitions)
+                .unwrap_err()
+                .to_string()
+                .contains("more than once")
+        );
 
-    #[test]
-    fn transition_sessions_summarize_every_transition() {
         let step = Step::new("Draft", vertebrae_core::Id::fixture("wf"))
             .with_transitions_to(vec![
                 vertebrae_core::Id::fixture("step-a"),

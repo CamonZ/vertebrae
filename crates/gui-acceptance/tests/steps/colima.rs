@@ -15,7 +15,7 @@ pub async fn before_scenario(world: &mut GuiWorld, name: &str) {
 
 #[given("the fresh Colima GUI is on project setup")]
 async fn on_setup(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::wait_for_js(
         &client,
@@ -30,7 +30,7 @@ async fn on_setup(world: &mut GuiWorld) {
 
 #[then("I can select Docker in the visible container runtime control")]
 async fn select_docker(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     let selector = client
         .wait()
@@ -73,7 +73,7 @@ async fn select_docker(world: &mut GuiWorld) {
 
 #[then("the setup form should stay above its footer in small windows")]
 async fn small_window_layout(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     for (width, height) in [(640, 480), (800, 600)] {
         client.set_window_size(width, height).await.unwrap();
@@ -88,7 +88,7 @@ async fn small_window_layout(world: &mut GuiWorld) {
 
 #[when("I refresh container runtimes using the setup screen")]
 async fn refresh(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::click_when_ready(
         &client,
@@ -103,7 +103,7 @@ async fn refresh(world: &mut GuiWorld) {
 async fn choose_folder(world: &mut GuiWorld) {
     let folder = PathBuf::from(std::env::var_os("HOME").unwrap()).join("colima-project");
     std::fs::create_dir_all(&folder).unwrap();
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::click_when_ready(
         &client,
@@ -143,7 +143,7 @@ async fn choose_folder(world: &mut GuiWorld) {
 
 #[then("the Create project button should be unobstructed")]
 async fn create_unobstructed(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     let hit = client
         .execute(
@@ -163,7 +163,7 @@ async fn create_unobstructed(world: &mut GuiWorld) {
 
 #[when("I enter the Colima project name through the setup form")]
 async fn name_project(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::click_when_ready(&client, Locator::Css("#project-name"), "Project name input")
         .await;
@@ -177,7 +177,7 @@ async fn name_project(world: &mut GuiWorld) {
 
 #[then(expr = "the GUI should finish Colima project setup within {int} seconds")]
 async fn setup_finished(world: &mut GuiWorld, seconds: u64) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::wait_for_js(&client, "project setup completed or failed", "return !!document.querySelector('[data-testid=\"ignition-screen\"]') || !!document.querySelector('[data-testid=\"project-phase-error\"]');", vec![], Duration::from_secs(seconds)).await;
     let error = client.execute("return document.querySelector('[data-testid=\"project-phase-error\"]')?.textContent ?? '';", vec![]).await.unwrap();
@@ -198,7 +198,7 @@ async fn setup_finished(world: &mut GuiWorld, seconds: u64) {
 
 #[then("the Colima project should be selected in the sidebar")]
 async fn selected(world: &mut GuiWorld) {
-    let wd = world.webdriver.as_ref().unwrap().clone();
+    let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::wait_for_js(&client, "Colima project active in sidebar", "return document.querySelector('[data-testid=\"topbar-breadcrumb-project\"]')?.getAttribute('aria-label') === 'Switch project, current: colima-project';", vec![], Duration::from_secs(30)).await;
     gui_acceptance::wait_for_page(&client, "/tasks", Some("colima-project")).await;

@@ -187,20 +187,12 @@ impl InitCommand {
     /// 4. Derives project slug from folder name
     /// 5. Checks if project exists in Sacrum, creates if not
     /// 6. Registers project in global config
-    /// 7. Copies skills from source to target directory
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    pub async fn execute(&self) -> Result<InitResult, InitError> {
-        // Load existing global config (or default if none exists)
+    fn resolve_sacrum_credentials(&self) -> Result<(String, String), InitError> {
         let mut config_file = load_config_file().map_err(|e| InitError::ConfigError {
             reason: e.to_string(),
         })?;
 
-        // Resolve API token: --token flag takes precedence, then existing config
         let api_token = if let Some(ref token) = self.token {
-            // Update config with the provided token
             config_file.sacrum.token = Some(token.clone());
             token.clone()
         } else {
@@ -214,14 +206,10 @@ impl InitCommand {
             })?
         };
 
-        // Update URL if provided via --url flag
         if let Some(ref url) = self.url {
             config_file.sacrum.url = url.clone();
         }
 
-        let base_url = config_file.sacrum.url.clone();
-
-        // Save config if --token or --url were provided (bootstrap the [sacrum] section)
         if self.token.is_some() || self.url.is_some() {
             save_config_file(&config_file).map_err(|e| InitError::WriteConfig {
                 path: config_path().unwrap_or_default(),
@@ -229,12 +217,16 @@ impl InitCommand {
             })?;
         }
 
-        // Get current directory
+        Ok((config_file.sacrum.url, api_token))
+    }
+
+    pub async fn execute(&self) -> Result<InitResult, InitError> {
+        let (base_url, api_token) = self.resolve_sacrum_credentials()?;
+
         let current_dir = std::env::current_dir().map_err(|e| InitError::CurrentDir {
             reason: e.to_string(),
         })?;
 
-        // Derive project slug from current directory name
         let folder_name = current_dir
             .file_name()
             .and_then(|n| n.to_str())
@@ -242,21 +234,17 @@ impl InitCommand {
                 reason: "Failed to extract folder name".to_string(),
             })?
             .to_string();
-
         let project_slug = self.derive_slug(&folder_name)?;
 
-        // Create Sacrum client and check/create project
         let config = SacrumConfig::new(base_url, api_token, "temp".to_string());
         let client = GraphqlClient::new(config);
-
         let (project, created) = self
             .get_or_create_project(&client, &folder_name, &project_slug)
             .await?;
 
-        // Register project in global config
         let project_path = current_dir
             .canonicalize()
-            .unwrap_or(current_dir.clone())
+            .unwrap_or_else(|_| current_dir.clone())
             .to_string_lossy()
             .to_string();
 
@@ -267,7 +255,6 @@ impl InitCommand {
             }
         })?;
 
-        // Copy skills
         let skills_target = current_dir.join(&self.skills_target);
         let skills_copied = install_embedded_skills(&skills_target).map_err(InitError::from)?;
 

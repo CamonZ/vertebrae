@@ -171,11 +171,7 @@ async fn entity_conversations(world: &mut GuiWorld, step: &cucumber::gherkin::St
         sessions.push(session);
     }
 
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let persist_sessions_script = r#"
@@ -212,11 +208,7 @@ async fn entity_conversations(world: &mut GuiWorld, step: &cucumber::gherkin::St
 
 #[when("I open the entity conversation browser")]
 async fn open_browser(world: &mut GuiWorld) {
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     gui_acceptance::click_when_ready(
@@ -245,11 +237,7 @@ async fn open_browser(world: &mut GuiWorld) {
 
 #[when("I toggle completed entity conversations")]
 async fn toggle_completed(world: &mut GuiWorld) {
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     gui_acceptance::set_show_completed(&client, None).await;
@@ -274,11 +262,7 @@ async fn assert_hierarchy(world: &mut GuiWorld, step: &cucumber::gherkin::Step) 
         })
         .collect();
 
-    let wd = world
-        .webdriver
-        .as_ref()
-        .expect("WebDriver initialized")
-        .clone();
+    let wd = world.wd();
     let client = wd.lock().await;
 
     let hierarchy_script = r#"

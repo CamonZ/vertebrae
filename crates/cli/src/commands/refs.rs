@@ -28,56 +28,49 @@ pub struct RefsResult {
     pub refs: Vec<CodeRef>,
 }
 
-impl std::fmt::Display for RefsResult {
-    #[expect(
-        clippy::too_many_lines,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
-    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        if self.refs.is_empty() {
-            return write!(f, "No code references defined");
-        }
-
-        // Header
-        writeln!(f, "Code references for: {} \"{}\"", self.id, self.title)?;
-        writeln!(f, "{}", "\u{2550}".repeat(60))?;
-        writeln!(f)?;
-
-        // Calculate column widths
-        let file_width = self
+impl RefsResult {
+    fn column_widths(&self) -> (usize, usize, usize) {
+        let file = self
             .refs
             .iter()
             .map(|r| r.path.len())
             .max()
             .unwrap_or(4)
-            .max(4); // Minimum "File" width
-
-        let lines_width = self
+            .max(4);
+        let lines = self
             .refs
             .iter()
             .map(|r| format_lines(r.line_start, r.line_end).len())
             .max()
             .unwrap_or(5)
-            .max(5); // Minimum "Lines" width
-
-        let name_width = self
+            .max(5);
+        let name = self
             .refs
             .iter()
-            .filter_map(|r| r.name.as_ref().map(|n| n.len()))
+            .filter_map(|r| r.name.as_ref().map(String::len))
             .max()
             .unwrap_or(4)
-            .max(4); // Minimum "Name" width
+            .max(4);
+        (file, lines, name)
+    }
+}
 
-        // Table header
+impl std::fmt::Display for RefsResult {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.refs.is_empty() {
+            return write!(f, "No code references defined");
+        }
+
+        writeln!(f, "Code references for: {} \"{}\"", self.id, self.title)?;
+        writeln!(f, "{}", "\u{2550}".repeat(60))?;
+        writeln!(f)?;
+
+        let (file_width, lines_width, name_width) = self.column_widths();
+
         writeln!(
             f,
             "{:<file_width$}  {:<lines_width$}  {:<name_width$}  Description",
-            "File",
-            "Lines",
-            "Name",
-            file_width = file_width,
-            lines_width = lines_width,
-            name_width = name_width
+            "File", "Lines", "Name",
         )?;
         writeln!(
             f,
@@ -88,22 +81,14 @@ impl std::fmt::Display for RefsResult {
             "\u{2500}".repeat(23)
         )?;
 
-        // Table rows
         for code_ref in &self.refs {
             let lines = format_lines(code_ref.line_start, code_ref.line_end);
             let name = code_ref.name.as_deref().unwrap_or("-");
             let description = code_ref.description.as_deref().unwrap_or("");
-
             writeln!(
                 f,
-                "{:<file_width$}  {:<lines_width$}  {:<name_width$}  {}",
-                code_ref.path,
-                lines,
-                name,
-                description,
-                file_width = file_width,
-                lines_width = lines_width,
-                name_width = name_width
+                "{:<file_width$}  {:<lines_width$}  {:<name_width$}  {description}",
+                code_ref.path, lines, name,
             )?;
         }
 
@@ -131,34 +116,18 @@ impl RefsCommand {
     /// Returns `ServiceError` if:
     /// - The task with the given ID does not exist
     /// - Service operations fail
-    #[expect(
-        clippy::wildcard_enum_match_arm,
-        reason = "RATCHET: pre-existing violation grandfathered by the strict lint ratchet; fix and remove"
-    )]
     pub async fn execute(&self, services: &GraphqlClient) -> Result<RefsResult, ServiceError> {
-        // Normalize ID to lowercase for case-insensitive lookup
         let id = self.id.to_lowercase();
-
-        // Fetch task using service
         let task = services
             .get_task(crate::commands::id(&id)?)
             .await
             .map_err(|_e| ServiceError::task_not_found(&self.id))?;
 
-        // Use the task's code_refs directly
         let mut refs = task.code_refs;
-
-        // Sort by file path, then by line_start
         refs.sort_by(|a, b| {
-            match a.path.cmp(&b.path) {
-                std::cmp::Ordering::Equal => {
-                    // Same file, sort by line number
-                    let a_line = a.line_start.unwrap_or(0);
-                    let b_line = b.line_start.unwrap_or(0);
-                    a_line.cmp(&b_line)
-                }
-                other => other,
-            }
+            a.path
+                .cmp(&b.path)
+                .then_with(|| a.line_start.unwrap_or(0).cmp(&b.line_start.unwrap_or(0)))
         });
 
         Ok(RefsResult {
