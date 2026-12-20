@@ -9,6 +9,8 @@ pub mod install;
 #[allow(dead_code)]
 pub(crate) mod local_backend;
 pub(crate) mod local_chat;
+pub mod local_daemon;
+pub mod machine_assets;
 mod private_file;
 pub mod project_config;
 pub(crate) mod review_anchors;
@@ -275,6 +277,11 @@ macro_rules! registered_commands {
             commands::diagnose_gui_update_check,
             install::installation_status,
             install::install_components,
+            machine_assets::machine_assets_status,
+            machine_assets::provision_machine_assets,
+            local_daemon::local_daemon_status,
+            local_daemon::register_local_daemon,
+            local_daemon::start_local_daemon_service,
             update::apply_approved_component_update,
             update::relaunch_application,
             vertebrae_model::get_vertebrae_model,
@@ -392,7 +399,7 @@ fn setup_application(
     }
 
     let provider_profiles = init_startup_telemetry_and_providers(app);
-    provision_startup_assets();
+    app.manage(machine_assets::MachineAssetsState::provisioned());
 
     let project_config = ProjectConfig::new()
         .map_err(|error| format!("Failed to initialize project config: {error}"))?;
@@ -481,23 +488,6 @@ fn init_startup_telemetry_and_providers(
     provider_profiles
 }
 
-fn provision_startup_assets() {
-    match provision_managed_skills() {
-        Ok((root, installed)) => log::info!(
-            "[STARTUP] Staged {installed} managed skill files in {}",
-            root.display()
-        ),
-        Err(error) => log::warn!("[STARTUP] Failed to stage managed skills: {error}"),
-    }
-    match provision_agent_context_docs() {
-        Ok((root, installed)) => log::info!(
-            "[STARTUP] Staged {installed} agent-context docs in {}",
-            root.display()
-        ),
-        Err(error) => log::warn!("[STARTUP] Failed to stage agent-context docs: {error}"),
-    }
-}
-
 fn resolve_compatibility_working_dir(
     project_config: &ProjectConfig,
     current_slug: Option<&str>,
@@ -582,21 +572,6 @@ fn handle_run_event(app_handle: &tauri::AppHandle, event: RunEvent) {
         log::info!("[SHUTDOWN] Flushing configured OpenTelemetry exporters");
         telemetry.shutdown();
     }
-}
-
-fn provision_managed_skills() -> Result<(PathBuf, usize), String> {
-    let root =
-        vertebrae_installer::provision_installed_skills_dir().map_err(|error| error.to_string())?;
-    let installed = vertebrae_skills_assets::install_embedded_skills(&root)
-        .map_err(|error| error.to_string())?;
-    Ok((root, installed))
-}
-
-fn provision_agent_context_docs() -> Result<(PathBuf, usize), String> {
-    let root =
-        vertebrae_installer::installed_agent_context_dir().map_err(|error| error.to_string())?;
-    let installed = vertebrae_agent_context::install(&root).map_err(|error| error.to_string())?;
-    Ok((root, installed))
 }
 
 #[cfg(test)]

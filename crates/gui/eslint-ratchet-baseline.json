@@ -2532,9 +2532,6 @@
       "@typescript-eslint/no-unsafe-assignment": 2,
       "max-lines": 1
     },
-    "src/router.tsx": {
-      "@typescript-eslint/no-floating-promises": 7
-    },
     "src/test/dropdown.ts": {
       "@typescript-eslint/no-unnecessary-condition": 1
     },

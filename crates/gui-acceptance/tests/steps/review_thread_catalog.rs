@@ -109,7 +109,11 @@ fn peer_home() -> tempfile::TempDir {
     let config = vertebrae_sacrum_client::config_path().unwrap();
     let isolated_config = home.path().join(".config/vertebrae");
     fs::create_dir_all(&isolated_config).unwrap();
-    fs::copy(config, isolated_config.join("config.toml")).unwrap();
+    fs::copy(&config, isolated_config.join("config.toml")).unwrap();
+    let enrollment = config.with_file_name("daemon.toml");
+    if enrollment.is_file() {
+        fs::copy(enrollment, isolated_config.join("daemon.toml")).unwrap();
+    }
 
     let bin = home.path().join(".local/bin");
     fs::create_dir_all(&bin).unwrap();

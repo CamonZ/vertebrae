@@ -1,4 +1,4 @@
-//! Step definitions for the first-run installer welcome flow
+//! Step definitions for first-run machine setup
 //! (`features/first_run_install.feature`, tagged `@first_run`).
 //!
 //! These mirror the fantoccini/WebDriver style in `navigation.rs`: they drive
@@ -7,12 +7,11 @@
 //! additionally verifies real filesystem side effects under `$HOME/.local`.
 
 use std::path::PathBuf;
+use std::time::Duration;
 
-use cucumber::{given, then, when};
-use fantoccini::Locator;
+use cucumber::{given, then};
 
 use crate::GuiWorld;
-use crate::steps::navigation::navigate_to;
 
 /// Resolve `$HOME/.local/bin/<name>` — the user-facing symlink the installer
 /// creates. Mirrors `vertebrae_installer::symlink_path` for the Linux/test
@@ -22,109 +21,47 @@ fn cli_symlink_path(name: &str) -> PathBuf {
     PathBuf::from(home).join(".local").join("bin").join(name)
 }
 
-/// Navigate to the app root. On a `@first_run` scenario the installed markers
-/// have been removed, so `InstallationGuard` redirects to `/welcome`.
-#[given("the GUI is on the welcome install screen")]
-async fn gui_on_welcome_screen(world: &mut GuiWorld) {
-    navigate_to(world, "/welcome", "nav-welcome").await;
-}
-
-/// Uncheck a checkbox identified by its `data-testid`. Used to deselect the
-/// daemon so the installer runs the path that skips OS service registration
-/// (no systemd in the container) while still staging the local chat tools.
-#[when(expr = "I uncheck the install component {string}")]
-async fn uncheck_install_component(world: &mut GuiWorld, test_id: String) {
+/// Load the app root. On a `@first_run` scenario the managed links have been
+/// removed, so the machine setup checklist opens and installs the tools.
+#[given("the GUI is open on a clean machine")]
+async fn gui_open_on_clean_machine(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
 
-    let checkbox = client
-        .wait()
-        .at_most(std::time::Duration::from_secs(10))
-        .for_element(Locator::Css(&format!("[data-testid=\"{}\"]", test_id)))
+    let url = format!("{}/", gui_acceptance::tauri_base_url());
+    client
+        .goto(&url)
         .await
-        .unwrap_or_else(|_| {
-            panic!(
-                "checkbox with test id '{}' not found within 10 seconds",
-                test_id
-            )
-        });
-
-    // Only click when currently checked, so the step is idempotent regardless
-    // of the page's default checkbox state.
-    let is_checked = checkbox
-        .is_selected()
-        .await
-        .expect("failed to read checkbox selected state");
-
-    if is_checked {
-        gui_acceptance::wait_actionable(&checkbox).await;
-        checkbox
-            .click()
-            .await
-            .unwrap_or_else(|_| panic!("failed to uncheck '{}'", test_id));
-    }
-
-    world
-        .screenshot(&client, &format!("after-uncheck-{test_id}"))
-        .await;
-
-    gui_acceptance::wait_until(
-        "unchecked install component",
-        std::time::Duration::from_secs(10),
-        || async {
-            checkbox
-                .is_selected()
-                .await
-                .map(|checked| !checked)
-                .map_err(|error| error.to_string())
-        },
+        .expect("failed to open the app root");
+    gui_acceptance::wait_for_js(
+        &client,
+        "app rendered",
+        "return !!document.querySelector('main');",
+        vec![],
+        Duration::from_secs(30),
     )
-    .await
-    .unwrap_or_else(|error| panic!("{error}"));
-    let still_checked = checkbox
-        .is_selected()
-        .await
-        .expect("failed to re-read checkbox selected state");
-    assert!(
-        !still_checked,
-        "expected checkbox '{}' to be unchecked after the step, but it is still checked",
-        test_id
-    );
+    .await;
+    world.screenshot(&client, "first-run-open").await;
 }
 
-/// Assert the URL no longer contains `needle` within `timeout` seconds. Used to
-/// confirm a successful install navigated the app away from `/welcome`.
-#[then(expr = "the URL should not contain {string} within {int} seconds")]
-async fn url_should_not_contain_within(world: &mut GuiWorld, needle: String, timeout: u64) {
+/// Once the tools are installed and this machine already has a backend and a
+/// registered daemon, the checklist gives way to the app.
+#[then(expr = "the GUI should leave machine setup within {int} seconds")]
+async fn gui_leaves_machine_setup(world: &mut GuiWorld, timeout: u64) {
     let wd = world.wd();
     let client = wd.lock().await;
 
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(timeout);
-    let poll_interval = std::time::Duration::from_millis(250);
-
-    loop {
-        let url = client
-            .current_url()
-            .await
-            .expect("failed to read current URL");
-        let url_str = url.as_str();
-        if !url_str.contains(&needle) {
-            world
-                .screenshot(&client, &format!("after-assert-url-not-contains-{needle}"))
-                .await;
-            return;
-        }
-        if tokio::time::Instant::now() >= deadline {
-            world
-                .screenshot(&client, &format!("fail-url-not-contains-{needle}"))
-                .await;
-            panic!(
-                "expected URL to NOT contain '{}' within {} seconds, but current URL is '{}'",
-                needle, timeout, url_str
-            );
-        }
-        tokio::time::sleep(poll_interval).await;
-    }
+    gui_acceptance::wait_for_js(
+        &client,
+        "machine setup finished",
+        "return !!document.querySelector('main') && \
+            !document.querySelector('[data-testid=\"machine-setup-checklist\"]') && \
+            !document.body.innerText.includes('Checking this machine');",
+        vec![],
+        Duration::from_secs(timeout),
+    )
+    .await;
+    world.screenshot(&client, "first-run-finished").await;
 }
 
 /// Assert the installer created the `$HOME/.local/bin/<name>` symlink. Polls
@@ -132,14 +69,14 @@ async fn url_should_not_contain_within(world: &mut GuiWorld, needle: String, tim
 #[then(expr = "the installed CLI binary {string} should exist on the filesystem")]
 async fn installed_binary_should_exist(world: &mut GuiWorld, name: String) {
     let path = cli_symlink_path(&name);
-    let deadline = tokio::time::Instant::now() + std::time::Duration::from_secs(15);
+    let deadline = tokio::time::Instant::now() + Duration::from_secs(30);
     loop {
         // `symlink_metadata` so we see the symlink itself, dangling or not.
         if std::fs::symlink_metadata(&path).is_ok() {
             return;
         }
         if tokio::time::Instant::now() >= deadline {
-            // Surface the welcome screen state to help diagnose a failed install.
+            // Surface the machine setup state to help diagnose a failed install.
             if let Some(wd) = world.webdriver.clone() {
                 let client = wd.lock().await;
                 world
@@ -153,16 +90,4 @@ async fn installed_binary_should_exist(world: &mut GuiWorld, name: String) {
         }
         tokio::time::sleep(std::time::Duration::from_millis(250)).await;
     }
-}
-
-/// Assert the installer did NOT create `$HOME/.local/bin/<name>`. Used to prove
-/// that unchecking a component left it uninstalled.
-#[then(expr = "the installed CLI binary {string} should not exist on the filesystem")]
-async fn installed_binary_should_not_exist(_world: &mut GuiWorld, name: String) {
-    let path = cli_symlink_path(&name);
-    assert!(
-        std::fs::symlink_metadata(&path).is_err(),
-        "expected no installed CLI binary at '{}', but one was found",
-        path.display()
-    );
 }

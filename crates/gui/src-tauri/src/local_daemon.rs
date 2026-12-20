@@ -1,0 +1,482 @@
+use std::io::Write;
+use std::path::{Path, PathBuf};
+use std::process::{Command, Stdio};
+use std::time::Duration;
+
+use serde::{Deserialize, Serialize};
+use vertebrae_installer::ServiceRelaunch;
+use vertebrae_sacrum_client::{DaemonBootstrap, DaemonServiceError, GraphqlClient, SacrumConfig};
+
+use crate::commands::CommandError;
+use crate::install::resolve_component;
+
+const DAEMON_BINARY: &str = "vtb-daemon";
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum DaemonEnrollment {
+    NotEnrolled,
+    Enrolled { daemon_id: String, endpoint: String },
+    Retired { daemon_id: String, endpoint: String },
+    Legacy { daemon_id: String, endpoint: String },
+}
+
+#[derive(Debug, Clone, Serialize, specta::Type)]
+pub struct LocalDaemonStatus {
+    pub enrollment: DaemonEnrollment,
+    pub computer_name: String,
+    pub registered_name: Option<String>,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn local_daemon_status() -> Result<LocalDaemonStatus, CommandError> {
+    let status = run_blocking(read_status).await?;
+    Ok(with_registered_name(status).await)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn start_local_daemon_service() -> Result<(), CommandError> {
+    let binary = daemon_binary()?;
+    run_blocking(move || start_service(&binary)).await
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn register_local_daemon() -> Result<LocalDaemonStatus, CommandError> {
+    let binary = daemon_binary()?;
+    let config = SacrumConfig::load_account()
+        .map_err(|error| failure(format!("No backend is configured: {error}")))?;
+    let binary_for_service = binary.clone();
+    let replace_existing = run_blocking({
+        let binary = binary.clone();
+        move || enrollment_status(&binary)
+    })
+    .await?
+        != DaemonEnrollment::NotEnrolled;
+
+    let client = GraphqlClient::new(config.clone());
+    let bootstrap = create_named_daemon(&client, &computer_name())
+        .await
+        .map_err(|error| {
+            failure(format!(
+                "The backend could not register this computer: {error}"
+            ))
+        })?;
+    let daemon_id = bootstrap.daemon.id.clone();
+    let bootstrap_name = bootstrap.daemon.display_name.clone();
+
+    let enrolled = run_blocking({
+        let daemon_id = daemon_id.clone();
+        move || {
+            enroll(
+                &binary,
+                &config.base_url,
+                &daemon_id,
+                &bootstrap.enrollment_token,
+                replace_existing,
+            )
+        }
+    })
+    .await;
+    if let Err(error) = enrolled {
+        if let Err(cleanup) = client.unregister_daemon(&daemon_id).await {
+            log::warn!("[LOCAL_DAEMON] Could not remove unenrolled daemon {daemon_id}: {cleanup}");
+        }
+        return Err(error);
+    }
+
+    log::info!("[LOCAL_DAEMON] Enrolled this computer as daemon {daemon_id}");
+    if let Err(error) = run_blocking(move || start_service(&binary_for_service)).await {
+        log::warn!(
+            "[LOCAL_DAEMON] Could not start the daemon service: {}",
+            error.message
+        );
+    }
+    let status = run_blocking(read_status).await?;
+    Ok(LocalDaemonStatus {
+        registered_name: Some(bootstrap_name),
+        ..status
+    })
+}
+
+fn read_status() -> Result<LocalDaemonStatus, CommandError> {
+    Ok(LocalDaemonStatus {
+        enrollment: enrollment_status(&daemon_binary()?)?,
+        computer_name: computer_name(),
+        registered_name: None,
+    })
+}
+
+const NAME_LOOKUP_TIMEOUT: Duration = Duration::from_secs(2);
+
+async fn with_registered_name(status: LocalDaemonStatus) -> LocalDaemonStatus {
+    let DaemonEnrollment::Enrolled { daemon_id, .. } = &status.enrollment else {
+        return status;
+    };
+    let Ok(config) = SacrumConfig::load_account() else {
+        return status;
+    };
+
+    let client = GraphqlClient::new(config);
+    let lookup = tokio::time::timeout(NAME_LOOKUP_TIMEOUT, client.get_daemon(daemon_id)).await;
+    let registered_name = match lookup {
+        Ok(Ok(daemon)) => daemon.map(|daemon| daemon.display_name),
+        Ok(Err(error)) => {
+            log::warn!("[LOCAL_DAEMON] Could not read the registered daemon name: {error}");
+            None
+        }
+        Err(_) => None,
+    };
+    LocalDaemonStatus {
+        registered_name,
+        ..status
+    }
+}
+
+fn daemon_binary() -> Result<PathBuf, CommandError> {
+    resolve_component(DAEMON_BINARY).ok_or_else(|| failure("vtb-daemon is not installed"))
+}
+
+fn enrollment_status(binary: &Path) -> Result<DaemonEnrollment, CommandError> {
+    let output = Command::new(binary)
+        .arg("enrollment-status")
+        .output()
+        .map_err(|error| failure(format!("Could not run vtb-daemon: {error}")))?;
+    if output.status.code() == Some(USAGE_ERROR) {
+        return Err(failure(OUTDATED_DAEMON));
+    }
+    if !output.status.success() {
+        return Err(failure(error_line(
+            &output.stderr,
+            "vtb-daemon could not read its enrollment",
+        )));
+    }
+
+    serde_json::from_slice(&output.stdout).map_err(|error| {
+        failure(format!(
+            "vtb-daemon reported an unreadable enrollment: {error}"
+        ))
+    })
+}
+
+fn enroll(
+    binary: &Path,
+    endpoint: &str,
+    daemon_id: &str,
+    token: &str,
+    replace_existing: bool,
+) -> Result<(), CommandError> {
+    let mut command = Command::new(binary);
+    command
+        .args([
+            "enroll",
+            "--endpoint",
+            endpoint,
+            "--daemon-id",
+            daemon_id,
+            "--token-stdin",
+        ])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .stderr(Stdio::piped());
+    if replace_existing {
+        command.arg("--replace-existing");
+    }
+
+    let mut child = command
+        .spawn()
+        .map_err(|error| failure(format!("Could not run vtb-daemon: {error}")))?;
+    if let Some(mut stdin) = child.stdin.take() {
+        stdin
+            .write_all(token.as_bytes())
+            .map_err(|error| failure(format!("Could not hand the token to vtb-daemon: {error}")))?;
+    }
+
+    let output = child
+        .wait_with_output()
+        .map_err(|error| failure(format!("vtb-daemon did not finish enrolling: {error}")))?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        Err(failure(error_line(
+            &output.stderr,
+            "vtb-daemon could not enroll this computer",
+        )))
+    }
+}
+
+const USAGE_ERROR: i32 = 2;
+const OUTDATED_DAEMON: &str =
+    "This vtb-daemon is too old to report its registration. Install it again from Tools.";
+
+fn start_service(binary: &Path) -> Result<(), CommandError> {
+    let relaunch = vertebrae_installer::relaunch_service_if_registered()
+        .map_err(|error| failure(format!("Could not restart the daemon service: {error}")))?;
+    if relaunch != ServiceRelaunch::NotRegistered {
+        log::info!("[LOCAL_DAEMON] Service relaunched: {relaunch:?}");
+        return Ok(());
+    }
+
+    let report = vertebrae_installer::install_service(binary).map_err(|error| {
+        failure(format!(
+            "Could not set the daemon to start at login: {error}"
+        ))
+    })?;
+    log::info!("[LOCAL_DAEMON] Service set to start at login: {report:?}");
+    Ok(())
+}
+
+const DAEMON_NAME_MAX_CHARS: usize = 100;
+
+fn computer_name() -> String {
+    whoami::devicename().unwrap_or_default()
+}
+
+const DAEMON_NAME_ATTEMPTS: usize = 20;
+
+async fn create_named_daemon(
+    client: &GraphqlClient,
+    computer: &str,
+) -> Result<DaemonBootstrap, DaemonServiceError> {
+    let mut names = name_candidates(computer);
+    let Some(first) = names.next() else {
+        return client.create_daemon(None).await;
+    };
+
+    let mut result = client.create_daemon(Some(&first)).await;
+    for name in names {
+        if !is_name_taken(&result) {
+            break;
+        }
+        result = client.create_daemon(Some(&name)).await;
+    }
+    result
+}
+
+fn is_name_taken<T>(result: &Result<T, DaemonServiceError>) -> bool {
+    matches!(result, Err(DaemonServiceError::InvalidName(message)) if message.contains("taken"))
+}
+
+fn name_candidates(computer: &str) -> impl Iterator<Item = String> + '_ {
+    (1..=DAEMON_NAME_ATTEMPTS).filter_map(move |attempt| {
+        let suffix = if attempt == 1 {
+            String::new()
+        } else {
+            format!(" {attempt}")
+        };
+        let base = daemon_name(computer, DAEMON_NAME_MAX_CHARS - suffix.chars().count())?;
+        Some(format!("{base}{suffix}"))
+    })
+}
+
+fn daemon_name(computer: &str, max_chars: usize) -> Option<String> {
+    let name: String = computer.trim().chars().take(max_chars).collect();
+    let name = name.trim_end();
+
+    (!name.is_empty()).then(|| name.to_string())
+}
+
+fn error_line(stderr: &[u8], fallback: &str) -> String {
+    let stderr = String::from_utf8_lossy(stderr);
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect();
+
+    lines
+        .iter()
+        .rev()
+        .find_map(|line| line.strip_prefix("error: "))
+        .or_else(|| lines.last().copied())
+        .map_or_else(|| fallback.to_string(), str::to_string)
+}
+
+fn failure(message: impl Into<String>) -> CommandError {
+    CommandError {
+        message: message.into(),
+    }
+}
+
+async fn run_blocking<T, F>(work: F) -> Result<T, CommandError>
+where
+    F: FnOnce() -> Result<T, CommandError> + Send + 'static,
+    T: Send + 'static,
+{
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|error| failure(format!("Background task failed: {error}")))?
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::os::unix::fs::PermissionsExt;
+
+    fn fake_daemon(dir: &Path, script: &str) -> PathBuf {
+        let path = dir.join("vtb-daemon");
+        std::fs::write(&path, format!("#!/bin/sh\n{script}\n")).unwrap();
+        std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o755)).unwrap();
+        path
+    }
+
+    #[test]
+    fn enrollment_status_parses_what_the_daemon_reports() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = fake_daemon(
+            dir.path(),
+            r#"echo '{"state":"enrolled","daemon_id":"d-1","endpoint":"http://127.0.0.1:4400"}'"#,
+        );
+
+        assert_eq!(
+            enrollment_status(&binary).unwrap(),
+            DaemonEnrollment::Enrolled {
+                daemon_id: "d-1".to_string(),
+                endpoint: "http://127.0.0.1:4400".to_string(),
+            }
+        );
+    }
+
+    #[test]
+    fn enrollment_status_surfaces_the_daemon_error() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = fake_daemon(
+            dir.path(),
+            "echo 'error: daemon config is corrupt' >&2; exit 1",
+        );
+
+        assert_eq!(
+            enrollment_status(&binary).unwrap_err().message,
+            "daemon config is corrupt"
+        );
+    }
+
+    #[test]
+    fn an_outdated_daemon_is_named_instead_of_its_usage_text() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = fake_daemon(
+            dir.path(),
+            "echo \"error: unrecognized subcommand 'enrollment-status'\" >&2; echo >&2; echo \"For more information, try '--help'.\" >&2; exit 2",
+        );
+
+        assert_eq!(
+            enrollment_status(&binary).unwrap_err().message,
+            OUTDATED_DAEMON
+        );
+    }
+
+    #[test]
+    fn enroll_passes_the_token_on_stdin_and_never_as_an_argument() {
+        let dir = tempfile::tempdir().unwrap();
+        let record = dir.path().join("record");
+        let binary = fake_daemon(
+            dir.path(),
+            &format!(
+                r#"echo "$@" > '{0}.args'; cat > '{0}.stdin'"#,
+                record.display()
+            ),
+        );
+
+        enroll(
+            &binary,
+            "http://127.0.0.1:4400",
+            "d-1",
+            "one-time-secret",
+            true,
+        )
+        .unwrap();
+
+        let args = std::fs::read_to_string(record.with_extension("args")).unwrap();
+        assert_eq!(
+            args.trim(),
+            "enroll --endpoint http://127.0.0.1:4400 --daemon-id d-1 --token-stdin --replace-existing"
+        );
+        assert!(!args.contains("one-time-secret"));
+        assert_eq!(
+            std::fs::read_to_string(record.with_extension("stdin")).unwrap(),
+            "one-time-secret"
+        );
+    }
+
+    #[test]
+    fn a_failed_enrollment_reports_the_error_line_not_the_trailing_hint() {
+        let dir = tempfile::tempdir().unwrap();
+        let binary = fake_daemon(
+            dir.path(),
+            "cat > /dev/null; echo 'warming up' >&2; echo 'error: token expired' >&2; echo 'For more information, try --help.' >&2; exit 1",
+        );
+
+        let error = enroll(&binary, "http://127.0.0.1:4400", "d-1", "secret", false).unwrap_err();
+
+        assert_eq!(error.message, "token expired");
+    }
+
+    #[hegel::test(test_cases = 100)]
+    fn name_candidates_are_distinct_trimmed_and_within_the_backend_limit(tc: hegel::TestCase) {
+        use hegel::generators as gs;
+
+        let computer = tc.draw(gs::text().max_size(DAEMON_NAME_MAX_CHARS + 20));
+        let candidates: Vec<String> = name_candidates(&computer).collect();
+        let Some(base) = daemon_name(&computer, DAEMON_NAME_MAX_CHARS) else {
+            assert!(candidates.is_empty());
+            return;
+        };
+
+        assert_eq!(candidates.first(), Some(&base));
+        assert_eq!(candidates.len(), DAEMON_NAME_ATTEMPTS);
+        assert!(candidates
+            .iter()
+            .all(|name| name.chars().count() <= DAEMON_NAME_MAX_CHARS));
+        assert!(candidates.iter().all(|name| name.trim() == name));
+        let unique: std::collections::HashSet<_> = candidates.iter().collect();
+        assert_eq!(unique.len(), candidates.len());
+    }
+
+    #[tokio::test]
+    async fn a_taken_name_falls_back_to_the_next_numbered_name() {
+        use serde_json::json;
+        use wiremock::matchers::{body_string_contains, method};
+        use wiremock::{Mock, MockServer, ResponseTemplate};
+
+        let server = MockServer::start().await;
+        let taken = json!({ "errors": [{
+            "message": "name: has already been taken",
+            "path": ["createDaemon"],
+            "field": "name"
+        }]});
+        Mock::given(method("POST"))
+            .and(body_string_contains(r#""name":"Studio""#))
+            .respond_with(ResponseTemplate::new(200).set_body_json(taken))
+            .expect(1)
+            .mount(&server)
+            .await;
+        Mock::given(method("POST"))
+            .and(body_string_contains(r#""name":"Studio 2""#))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "createDaemon": {
+                    "daemon": {
+                        "id": "d-2", "status": "pending", "name": "Studio 2",
+                        "display_name": "Studio 2", "inserted_at": "2026-09-05T10:00:00Z",
+                        "updated_at": "2026-09-05T10:00:00Z"
+                    },
+                    "enrollment_token": "one-time",
+                    "expires_at": "2026-09-05T12:00:00Z"
+                }}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let client = GraphqlClient::new(SacrumConfig::new(
+            server.uri(),
+            "account".into(),
+            "project".into(),
+        ));
+        let bootstrap = create_named_daemon(&client, " Studio ").await.unwrap();
+
+        assert_eq!(bootstrap.daemon.name.as_deref(), Some("Studio 2"));
+        server.verify().await;
+    }
+}

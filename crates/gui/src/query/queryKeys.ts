@@ -40,6 +40,15 @@ export const queryKeys = {
     [...queryKeys.project(scope), "currentProject"] as const,
   sacrumConnection: () => ["sacrumConnection"] as const,
   homeDirectory: () => ["homeDirectory"] as const,
+  machine: {
+    root: ["machine"] as const,
+    tools: ["machine", "tools"] as const,
+    agents: ["machine", "agents"] as const,
+    backend: ["machine", "backend"] as const,
+    daemon: ["machine", "daemon"] as const,
+    assets: ["machine", "assets"] as const,
+    runtimes: ["machine", "runtimes"] as const,
+  },
   daemons: {
     unresolved: "unresolved",
     all: (connectionId: string) => ["sacrum", connectionId, "daemons"] as const,

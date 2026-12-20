@@ -13,50 +13,47 @@ pub async fn before_scenario(world: &mut GuiWorld, name: &str) {
     world.webdriver = Some(gui_acceptance::webdriver().await);
 }
 
-#[given("the fresh Colima GUI is on project setup")]
-async fn on_setup(world: &mut GuiWorld) {
+#[given("the fresh Colima GUI is on machine setup")]
+async fn on_machine_setup(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
     gui_acceptance::wait_for_js(
         &client,
         "fresh backend choice",
-        "return !!document.querySelector('[data-testid=\"backend-choice-local\"]');",
+        "return !!document.querySelector('#machine-backend-runtime');",
         vec![],
         Duration::from_secs(30),
     )
     .await;
-    world.screenshot(&client, "fresh-colima-setup").await;
+    world
+        .screenshot(&client, "fresh-colima-machine-setup")
+        .await;
 }
 
 #[then("I can select Docker in the visible container runtime control")]
 async fn select_docker(world: &mut GuiWorld) {
     let wd = world.wd();
     let client = wd.lock().await;
-    let selector = client
-        .wait()
-        .at_most(Duration::from_secs(30))
-        .for_element(Locator::Css("#local-container-runtime"))
-        .await
-        .expect("visible runtime selector must exist");
-    gui_acceptance::wait_actionable(&selector).await;
-    let option = client
-        .find(Locator::Css(
-            "#local-container-runtime option[value='docker']",
-        ))
-        .await
-        .unwrap();
-    assert!(
-        option.is_enabled().await.unwrap(),
-        "Docker must be available without Podman"
-    );
-    option
-        .click()
-        .await
-        .expect("select Docker through the native select control");
-    assert_eq!(
-        selector.prop("value").await.unwrap().as_deref(),
-        Some("docker")
-    );
+    gui_acceptance::click_when_ready(
+        &client,
+        Locator::Css("#machine-backend-runtime"),
+        "Container runtime control",
+    )
+    .await;
+    gui_acceptance::click_when_ready(
+        &client,
+        Locator::XPath("//*[@role='option'][normalize-space()='Docker']"),
+        "Docker runtime option",
+    )
+    .await;
+    gui_acceptance::wait_for_js(
+        &client,
+        "Docker chosen",
+        "return document.querySelector('#machine-backend-runtime')?.textContent.trim() === 'Docker';",
+        vec![],
+        Duration::from_secs(10),
+    )
+    .await;
     assert_eq!(
         client
             .execute(
@@ -69,6 +66,53 @@ async fn select_docker(world: &mut GuiWorld) {
         "Docker setup must not instruct the user to install optional Podman"
     );
     world.screenshot(&client, "docker-runtime-selectable").await;
+}
+
+#[when("I start the local backend from machine setup")]
+async fn start_local_backend(world: &mut GuiWorld) {
+    let wd = world.wd();
+    let client = wd.lock().await;
+    gui_acceptance::click_when_ready(
+        &client,
+        Locator::XPath("//button[normalize-space()='Start local backend']"),
+        "Start local backend button",
+    )
+    .await;
+    world
+        .screenshot(&client, "colima-local-backend-started")
+        .await;
+}
+
+#[then(expr = "machine setup should finish within {int} seconds")]
+async fn machine_setup_finished(world: &mut GuiWorld, seconds: u64) {
+    let wd = world.wd();
+    let client = wd.lock().await;
+    gui_acceptance::wait_for_js(
+        &client,
+        "machine setup finished or the backend failed",
+        "return !!document.querySelector('[data-testid=\"add-first-project\"]') || \
+            document.querySelector('[data-testid=\"machine-row-backend-state\"]')?.textContent === 'Failed';",
+        vec![],
+        Duration::from_secs(seconds),
+    )
+    .await;
+    world
+        .screenshot(&client, "colima-machine-setup-result")
+        .await;
+    let backend = client
+        .execute(
+            "return document.querySelector('[data-testid=\"machine-row-backend\"]')?.innerText ?? '';",
+            vec![],
+        )
+        .await
+        .unwrap();
+    assert!(
+        client
+            .find(Locator::Css("[data-testid='add-first-project']"))
+            .await
+            .is_ok(),
+        "machine setup did not finish: {backend}"
+    );
 }
 
 #[then("the setup form should stay above its footer in small windows")]
@@ -84,19 +128,6 @@ async fn small_window_layout(world: &mut GuiWorld) {
             .screenshot(&client, &format!("setup-layout-{width}-{height}"))
             .await;
     }
-}
-
-#[when("I refresh container runtimes using the setup screen")]
-async fn refresh(world: &mut GuiWorld) {
-    let wd = world.wd();
-    let client = wd.lock().await;
-    gui_acceptance::click_when_ready(
-        &client,
-        Locator::XPath("//button[normalize-space()='Refresh runtimes']"),
-        "Refresh runtimes button",
-    )
-    .await;
-    gui_acceptance::wait_for_js(&client, "runtime refresh completed", "return document.querySelector('#local-container-runtime')?.disabled === false && !document.body.innerText.includes('Checking container runtimes');", vec![], Duration::from_secs(30)).await;
 }
 
 #[when("I choose the Colima project folder using the native dialog")]

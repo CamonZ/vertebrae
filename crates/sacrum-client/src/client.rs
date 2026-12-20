@@ -597,6 +597,7 @@ mod tests {
                 "rule": "reference must exist",
                 "field_path": "$.rules[0].transition.step_id"
             })),
+            field: None,
             fields: None,
             missing: None,
         };

@@ -5,7 +5,7 @@ use vertebrae_sacrum_client::{GraphqlClient, SacrumConfig};
 
 use crate::GuiWorld;
 
-/// Paths of the managed `~/.local/bin` symlinks the `InstallationGuard`
+/// Paths of the managed `~/.local/bin` symlinks machine setup
 /// probes (`installed_at_symlink`). MUST match `vertebrae_installer::symlink_path`.
 fn installed_link_paths() -> Vec<PathBuf> {
     let home = std::env::var_os("HOME").expect("HOME must be set");
@@ -19,7 +19,7 @@ fn installed_link_paths() -> Vec<PathBuf> {
 
 /// Restore the installer-managed symlinks to the binaries preinstalled by the
 /// GUI acceptance runner. Every non-`@first_run` scenario relies on this —
-/// without it the clean container would be redirected to `/welcome`.
+/// without it the clean container would open machine setup.
 fn restore_installed_links() {
     let home = std::env::var_os("HOME").expect("HOME must be set");
     let data_bin = PathBuf::from(home)
@@ -63,7 +63,7 @@ fn restore_installed_links() {
 }
 
 /// Remove the managed symlinks so a `@first_run` scenario sees the genuine
-/// first-run state (nothing installed) and the guard redirects to `/welcome`.
+/// first-run state (nothing installed) and the app opens machine setup.
 fn clear_installed_links() {
     for path in installed_link_paths() {
         let _ = std::fs::remove_file(&path);
@@ -118,9 +118,9 @@ async fn create_and_register_project(base_url: &str, api_token: &str) -> (String
 /// wait for the GUI's initial /setup route, select the project, and wait for redirect.
 ///
 /// `first_run` is `true` for scenarios tagged `@first_run`. For those we
-/// REMOVE the managed symlinks (so the welcome screen appears) and do NOT
+/// REMOVE the managed symlinks (so machine setup opens) and do NOT
 /// drive the project-selection flow — the first-run scenarios assert on the
-/// welcome screen itself. For every other scenario we RESTORE the managed
+/// machine setup itself. For every other scenario we RESTORE the managed
 /// symlinks to the binaries preinstalled by the runner and run the usual
 /// project selection.
 ///
@@ -139,8 +139,8 @@ pub async fn before_scenario(
     world.scenario_name = scenario_name.to_string();
 
     if first_run {
-        // Genuine first-run state: nothing installed, so InstallationGuard
-        // routes to /welcome. The scenario steps navigate and assert from
+        // Genuine first-run state: nothing installed, so the app opens
+        // machine setup. The scenario steps navigate and assert from
         // there, so we still need the shared WebDriver session — just not the
         // project flow.
         clear_installed_links();

@@ -6,6 +6,7 @@ import { SettingsNavTree } from "../components/settings/SettingsNavTree";
 import { SharedConfigSettings, type ConfigSection } from "../components/settings/SharedConfigSettings";
 import { VertebraeModelSettings } from "../components/settings/vertebraeModel/VertebraeModelSettings";
 import { useGuiUpdateStore, type GuiUpdateInfo, type GuiUpdateState, type LocalBackendUpdateInfo } from "../stores/guiUpdateStore";
+import { MachineSetupChecklist } from "../machineSetup/MachineSetupChecklist";
 import { useUIStore } from "../stores/uiStore";
 import { adoptLocalBackend, applyApprovedGuiUpdate, applyApprovedLocalBackendUpdate, refreshLocalBackendUpdateState } from "../update";
 import { AppearanceSection } from "./settings/AppearanceSection";
@@ -77,6 +78,7 @@ function buildNavGroups(updateIsAvailable: boolean) {
     {
       label: "System",
       items: [
+        { section: "machine" as const, label: "This machine", testId: "settings-nav-machine" },
         { section: "connection" as const, label: "Connection", testId: "settings-nav-connection" },
         {
           section: "updates" as const,
@@ -107,6 +109,7 @@ function SettingsSectionBody(p: {
     );
   }
   if (p.activeSection === "appearance") return <AppearanceSection onSaved={p.onSaved} />;
+  if (p.activeSection === "machine") return <div className="mt-7"><MachineSetupChecklist /></div>;
   if (p.activeSection === "code_editor") {
     return (
       <CodeEditorSection

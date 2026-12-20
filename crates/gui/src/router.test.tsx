@@ -4,6 +4,7 @@ import { QueryClientProvider } from "@tanstack/react-query";
 import { render, screen, waitFor } from "@testing-library/react";
 import { createMemoryRouter, Navigate, RouterProvider } from "react-router-dom";
 import * as React from "react";
+import { isValidElement } from "react";
 import { queryClient } from "./query/queryClient";
 
 // The Workflow Atlas (the /design page) lays out via async ELK and is covered
@@ -37,7 +38,6 @@ vi.mock("./bindings", () => ({
     listStepsForWorkflow: vi.fn(),
     listWorkflowTransitions: vi.fn(),
     getTaskExecutions: vi.fn(),
-    installationStatus: vi.fn(),
   },
   events: {
     workflowChangedEvent: {
@@ -77,8 +77,8 @@ import { commands } from "./bindings";
 import { WorkflowAtlas } from "./components/WorkflowAtlas";
 import { TasksPage } from "./pages/TasksPage";
 import { DaemonsPage } from "./pages/DaemonsPage";
-import { hasAllRequiredBinaries } from "./utils/installation";
 import { appRoutes } from "./router";
+import { MachineGuard } from "./machineSetup/FirstRun";
 import { chooseDropdownValue } from "./test/dropdown";
 
 /**
@@ -150,41 +150,6 @@ describe("Router Acceptance Tests", () => {
       status: "ok",
       data: [],
     });
-
-    // Default: components already on PATH so the InstallationGuard never
-    // redirects to /welcome in the bulk of the routing tests.
-    (commands.installationStatus as ReturnType<typeof vi.fn>).mockResolvedValue(
-      {
-        status: "ok",
-        data: {
-          cli: {
-            installed_at_symlink: true,
-            needs_refresh: false,
-            symlink_path: "/home/user/.local/bin/vtb",
-            on_path: true,
-          },
-          daemon: {
-            installed_at_symlink: true,
-            needs_refresh: false,
-            symlink_path: "/home/user/.local/bin/vtb-daemon",
-            on_path: true,
-          },
-          gate: {
-            installed_at_symlink: true,
-            needs_refresh: false,
-            symlink_path: "/home/user/.local/bin/vtb-gate",
-            on_path: true,
-          },
-          scorer: {
-            installed_at_symlink: true,
-            needs_refresh: false,
-            symlink_path: "/home/user/.local/bin/vtb-scorer",
-            on_path: true,
-          },
-          service: { kind: "not_loaded" },
-        },
-      }
-    );
 
     (commands.getTask as ReturnType<typeof vi.fn>).mockResolvedValue({
       status: "ok",
@@ -523,6 +488,20 @@ describe("Router Acceptance Tests", () => {
     });
   });
 
+  describe("Machine-level routes", () => {
+    it("settings and daemons need a ready machine but no project", () => {
+      const children = appRoutes.flatMap((route) => route.children ?? []);
+      const guardOf = (path: string) => {
+        const element = children.find((child) => child.path === path)?.element;
+        return isValidElement(element) ? element.type : null;
+      };
+
+      expect(guardOf("settings")).toBe(MachineGuard);
+      expect(guardOf("daemons")).toBe(MachineGuard);
+      expect(guardOf("tasks")).not.toBe(MachineGuard);
+    });
+  });
+
   describe("Removed routes", () => {
     it("the app route config has no top-level board route", () => {
       // The Kanban board is a factory-scoped view inside the Workflow Atlas.
@@ -570,81 +549,6 @@ describe("Router Acceptance Tests", () => {
       expect(
         screen.queryByRole("heading", { name: "Tasks" })
       ).not.toBeInTheDocument();
-    });
-  });
-
-  describe("InstallationGuard required binary predicate", () => {
-    type Comp = { installed_at_symlink: boolean; on_path: boolean };
-    const comp = (installed: boolean, onPath: boolean): Comp => ({
-      installed_at_symlink: installed,
-      on_path: onPath,
-    });
-
-    it("returns false when nothing is installed or on-path", () => {
-      expect(
-        hasAllRequiredBinaries({
-          cli: comp(false, false),
-          daemon: comp(false, false),
-          gate: comp(false, false),
-        })
-      ).toBe(false);
-    });
-
-    it("returns false when only vtb-gate is missing", () => {
-      expect(
-        hasAllRequiredBinaries({
-          cli: comp(true, true),
-          daemon: comp(true, true),
-          gate: comp(false, false),
-        })
-      ).toBe(false);
-    });
-
-    it("returns true when each component is installed or on PATH", () => {
-      expect(
-        hasAllRequiredBinaries({
-          cli: comp(false, true),
-          daemon: comp(true, false),
-          gate: comp(false, true),
-        })
-      ).toBe(true);
-    });
-
-    it("returns true when all components are symlinked", () => {
-      expect(
-        hasAllRequiredBinaries({
-          cli: comp(true, false),
-          daemon: comp(true, false),
-          gate: comp(true, false),
-        })
-      ).toBe(true);
-    });
-
-    it("does not require the optional vtb-scorer", () => {
-      const status = {
-        cli: comp(true, false),
-        daemon: comp(true, false),
-        gate: comp(true, false),
-        scorer: comp(false, false),
-      };
-      expect(hasAllRequiredBinaries(status)).toBe(true);
-    });
-
-    it("ignores managed refresh state — stale installs are refreshed silently, not gated", () => {
-      // Full ComponentStatus shape: the predicate must not gate on needs_refresh.
-      const staleCli = {
-        installed_at_symlink: true,
-        needs_refresh: true,
-        symlink_path: "/home/user/.local/bin/vtb",
-        on_path: true,
-      };
-      expect(
-        hasAllRequiredBinaries({
-          cli: staleCli,
-          daemon: comp(true, true),
-          gate: comp(false, true),
-        })
-      ).toBe(true);
     });
   });
 });

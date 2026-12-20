@@ -29,6 +29,7 @@ vertebrae-worktree-changes = { path = "../../worktree-changes" }
 vertebrae-syntax = { path = "../../syntax", features = ["specta"] }
 vertebrae-credentials = { path = "../../credentials" }
 serde_json = { version = "1.0", features = ["preserve_order"] }
+whoami = "2.1"
 serde = { version = "1.0", features = ["derive"] }
 semver = "1"
 git2 = { version = "0.21", default-features = false }
