@@ -1,17 +1,22 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { JsonValue, PipelineSummary, PipelineWorkflow, RouteConfig } from "../../bindings";
 import { usePipelineSummary } from "../../hooks/usePipelineSummary";
+import { useShellHeader } from "../../hooks/useShellHeader";
 import { useSteps } from "../../hooks/useStep";
+import { isWorkflowEntity } from "../../stores/panels";
 import { useProjectScopeGeneration } from "../../stores/projectSelection";
 import { useSelectedProjectEntitySelection } from "../../stores/uiSelectors";
 import { useUIStore } from "../../stores/uiStore";
 import {
   factoryScopeExists,
+  factoryScopeOf,
   filterByFactory,
   isNoFactoryScope,
   type FactoryFilterValue,
 } from "../../utils/workflowFactory";
+import { Button } from "../atoms/Button";
 import { FactoryFilter } from "../FactoryFilter";
+import { draftFactoryName } from "../WorkflowPanel/workflowFields";
 import { KanbanBoard } from "../KanbanBoard";
 import { Dropdown } from "../molecules/Dropdown";
 import { SearchInput } from "../molecules/SearchInput";
@@ -167,6 +172,15 @@ export function WorkflowAtlas() {
   const { summary, isLoading, error } = usePipelineSummary();
   const st = useAtlasScopeState(summary, projectGeneration);
   const entitySelection = useSelectedProjectEntitySelection();
+  const openWorkflowDraft = useUIStore((s) => s.openWorkflowDraft);
+  const draftFactory = draftFactoryName(st.factoryFilter);
+
+  const headerActions = useMemo(() => (
+    <Button size="sm" variant="primary" data-testid="atlas-new-workflow" onClick={() => { openWorkflowDraft(draftFactory); }}>
+      New workflow
+    </Button>
+  ), [openWorkflowDraft, draftFactory]);
+  useShellHeader(headerActions);
 
   const onRootPage = summary !== null && st.factoryFilter === null && !st.rootWorkflow;
   const showBoard = st.view === "board" && st.factoryFilter !== null;
@@ -206,12 +220,14 @@ export function WorkflowAtlas() {
   }, [st, summary]);
 
   useEffect(() => {
-    if (!entitySelection || entitySelection.type === "task" || entitySelection.type === "draft") return;
+    if (!isWorkflowEntity(entitySelection) || !entitySelection.workflowId) return;
     const workflows = showFlow ? graphWorkflows : scopedSummary?.workflows;
-    if (workflows && entitySelection.workflowId && !workflows.some((wf) => wf.id === entitySelection.workflowId)) {
-      useUIStore.getState().close();
-    }
-  }, [entitySelection, showFlow, graphWorkflows, scopedSummary]);
+    if (!workflows || workflows.some((wf) => wf.id === entitySelection.workflowId)) return;
+
+    const selected = summary?.workflows.find((wf) => wf.id === entitySelection.workflowId);
+    if (selected && st.factoryFilter !== null) st.setFactoryFilter(factoryScopeOf(selected.factory_name));
+    else useUIStore.getState().close();
+  }, [entitySelection, showFlow, graphWorkflows, scopedSummary, summary, st]);
 
   const readySummary = isLoading || error ? null : summary;
   const factoryLabel = st.factoryFilter === null ? null : isNoFactoryScope(st.factoryFilter) ? "No Factory" : st.factoryFilter;

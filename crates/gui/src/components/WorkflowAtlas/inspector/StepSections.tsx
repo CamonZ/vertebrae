@@ -8,10 +8,9 @@ import type {
 import { PanelCode } from "../../shared/PanelCode";
 import { LiquidHighlight } from "../../StepDetail/LiquidHighlight";
 import { SchemaTree } from "../../StepDetail/SchemaTree";
-import type { AtlasStep, AtlasWorkflow } from "../layout/types";
+import type { AtlasStep } from "../layout/types";
 import { RhaiScript } from "./RhaiScript";
 import { routeDecisions, type RouteDecision, type SessionEntry } from "./routeSessions";
-import type { AtlasSelection } from "./selection";
 
 export function SessionTag({
   entry, testId, stepName,
@@ -199,15 +198,15 @@ export function SchemaAndQuestionsSections({
 }
 
 export function ConversationSection({
-  entries, stepName, wfById, selectStep,
+  entries, stepName, workflowName, selectStep,
 }: {
   entries: SessionEntry[];
   stepName: (id: string) => string;
-  wfById: Map<string, AtlasWorkflow>;
+  workflowName: (id: string) => string;
   selectStep: (id: string) => void;
 }) {
   const targetLabel = (d: RouteDecision): string =>
-    d.targetStepId ? stepName(d.targetStepId) : d.targetWorkflowId ? (wfById.get(d.targetWorkflowId)?.name ?? d.targetWorkflowId) : d.label;
+    d.targetStepId ? stepName(d.targetStepId) : d.targetWorkflowId ? workflowName(d.targetWorkflowId) : d.label;
 
   return (
     <section className="wfd-sec" data-testid="step-conversation-section">
@@ -237,14 +236,14 @@ export function ConversationSection({
 }
 
 export function RouteSections({
-  route, isLoading, stepName, wfById, selectStep, onSelect,
+  route, isLoading, stepName, workflowName, selectStep, openWorkflow,
 }: {
   route: RouteConfig | null;
   isLoading: boolean;
   stepName: (id: string) => string;
-  wfById: Map<string, AtlasWorkflow>;
+  workflowName: (id: string) => string;
   selectStep: (id: string) => void;
-  onSelect: (sel: AtlasSelection) => void;
+  openWorkflow: (id: string) => void;
 }) {
   const hasRouteConfig = route?.route_config != null;
   const decisions = hasRouteConfig ? routeDecisions(route.route_config) : [];
@@ -265,8 +264,8 @@ export function RouteSections({
                       <span className="arr">→</span>{stepName(sid)}
                     </button>
                   ) : wid ? (
-                    <button className="wfd-trans" onClick={() => { onSelect({ type: "workflow", workflowId: wid }); }} type="button">
-                      <span className="arr">→</span>{wfById.get(wid)?.name ?? wid}
+                    <button className="wfd-trans" onClick={() => { openWorkflow(wid); }} type="button">
+                      <span className="arr">→</span>{workflowName(wid)}
                     </button>
                   ) : null}
                   <SessionTag entry={entry} testId="route-decision-session" stepName={stepName} />

@@ -20,12 +20,9 @@ export type {
 } from "./GraphEdge";
 export { GraphMarkers } from "./GraphMarkers";
 
-export { WorkflowInspector } from "./inspector/WorkflowInspector";
-export type { WorkflowInspectorProps } from "./inspector/WorkflowInspector";
 export { StepInspector } from "./inspector/StepInspector";
 export type { StepInspectorProps } from "./inspector/StepInspector";
 export { kindClass } from "./inspector/selection";
-export type { AtlasSelection } from "./inspector/selection";
 
 export { RunConsole } from "./RunConsole";
 export type { RunConsoleProps } from "./RunConsole";

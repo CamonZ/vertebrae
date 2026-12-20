@@ -18,6 +18,8 @@ interface DeleteConfirmationProps {
   children?: ReactNode;
   /** Stable selector for integration and acceptance tests */
   testId?: string;
+  /** Whether the item can be deleted right now */
+  canConfirm?: boolean;
 }
 
 /**
@@ -33,6 +35,7 @@ export function DeleteConfirmation({
   onCancel,
   children,
   testId,
+  canConfirm = true,
 }: DeleteConfirmationProps) {
   return (
     <div
@@ -58,8 +61,8 @@ export function DeleteConfirmation({
         <div className="flex gap-2">
           <button
             onClick={onConfirm}
-            disabled={isDeleting}
-            className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-secondary font-medium bg-[var(--color-err-wash)] text-[var(--color-err)] hover:bg-[color-mix(in_oklch,var(--color-err)_25%,transparent)] disabled:opacity-50 cursor-pointer"
+            disabled={isDeleting || !canConfirm}
+            className="flex items-center gap-1.5 rounded px-2.5 py-1.5 text-secondary font-medium bg-[var(--color-err-wash)] text-[var(--color-err)] hover:bg-[color-mix(in_oklch,var(--color-err)_25%,transparent)] disabled:opacity-50 cursor-pointer disabled:cursor-default"
           >
             {isDeleting ? (
               <>

@@ -27,7 +27,7 @@ function parentRef(tasks: readonly Task[], parentId: string | null): ParentRef |
   return parent ? { id: parent.id, title: parent.title, level: parent.level } : null;
 }
 
-function DiscardNotice({ onDiscard, onKeep }: { onDiscard: () => void; onKeep: () => void }) {
+export function DiscardNotice({ onDiscard, onKeep }: { onDiscard: () => void; onKeep: () => void }) {
   return (
     <div role="status" className="mx-4 mt-3 flex items-center gap-3 rounded-[var(--radius-md)] bg-[var(--color-bg-2)] px-3 py-2 text-secondary text-[var(--color-fg-soft)]">
       <span className="flex-1">This draft has unsaved changes. Press Esc again to discard it.</span>

@@ -2,21 +2,24 @@ import { OverflowMenu } from "../../molecules/OverflowMenu";
 import { CloseIcon, IconButton } from "../../panels";
 import { IdChip } from "../../shared/HearthPrimitives";
 import type { AtlasStep } from "../layout/types";
-import type { Step, StepHarness } from "../../../bindings";
+import type { PipelineStep, Step, StepHarness } from "../../../bindings";
 import { PanelCode } from "../../shared/PanelCode";
 import { AcpStepProviderFields } from "./AcpStepProviderFields";
 import { StepReasoningEffortField } from "./StepReasoningEffortField";
+import { StepTransitionsPicker } from "./StepTransitionsPicker";
 import { StructuredInferenceQuestions } from "./StructuredInferenceQuestions";
 import { STEP_HARNESS_LABELS } from "./stepHarnessOptions";
 import type { StepDraft } from "./stepDraft";
 
 export function StepHeader({
-  step, idx, kindCls, editing, canEdit, onToggleEdit, onDelete, onClose,
+  step, idx, kindCls, workflowName, editing, canEdit, onOpenWorkflow, onToggleEdit, onDelete, onClose,
 }: {
   step: AtlasStep;
   idx: number;
   kindCls: string;
+  workflowName: string;
   editing: boolean;
+  onOpenWorkflow: () => void;
   canEdit: boolean;
   onToggleEdit: () => void;
   onDelete: () => void;
@@ -25,7 +28,9 @@ export function StepHeader({
   return (
     <div className="wfd-hd pane-head">
       <div className="wfd-hd-top">
-        <span className="wfd-eyebrow"><span className="dot" />Step configuration</span>
+        <button type="button" className="wfd-eyebrow wfd-crumb" title={`Open workflow ${workflowName}`} onClick={onOpenWorkflow}>
+          <span className="dot" />{workflowName} <span aria-hidden="true">›</span> Step
+        </button>
         <button className="wfd-action" disabled={!canEdit} onClick={onToggleEdit} type="button">
           {editing ? "Cancel" : "Edit"}
         </button>
@@ -40,7 +45,7 @@ export function StepHeader({
       <div className="wfd-step-id">
         <span className={"wfd-num " + kindCls}>{idx + 1}</span>
         <div className="wfd-step-name">
-          <div className="wfd-title mono">{step.name}</div>
+          <div className="wfd-title">{step.name}</div>
           <IdChip id={step.stepId} kind="step" testId="step-detail-id" />
         </div>
       </div>
@@ -49,6 +54,8 @@ export function StepHeader({
 }
 
 interface StepEditorFormProps {
+  stepId: string;
+  workflowSteps: readonly Pick<PipelineStep, "id" | "name">[];
   draft: StepDraft;
   stepType: Step["step_type"] | undefined;
   stepTypeLabel: string;
@@ -142,7 +149,7 @@ function StepTypeSpecificFields({
 }
 
 export function StepEditorForm({
-  draft, stepType, stepTypeLabel, saving, error, onChange, onSave,
+  stepId, workflowSteps, draft, stepType, stepTypeLabel, saving, error, onChange, onSave,
 }: StepEditorFormProps) {
   const isExecute = stepType === "execute";
   const hasOutputConfig = stepType === "llm_inference" || stepType === "wait_children";
@@ -176,10 +183,14 @@ export function StepEditorForm({
         </label>
       )}
       <StepTypeSpecificFields stepType={stepType} draft={draft} error={error} fieldError={fieldError} onChange={onChange} />
-      <label>
-        Transitions <span className="wfd-help">stop requires exactly one</span>
-        <input value={draft.transitionsTo} onChange={(e) => { onChange({ transitionsTo: e.target.value }); }} />
-      </label>
+      <StepTransitionsPicker
+        label="Next steps"
+        {...(stepType === "stop" ? { help: "stop requires exactly one", limit: 1 } : {})}
+        steps={workflowSteps}
+        selfId={stepId}
+        value={draft.transitionsTo}
+        onChange={(transitionsTo) => { onChange({ transitionsTo }); }}
+      />
       {hasOutputConfig && (
         <CodeField label="Output schema" language="json" source={draft.outputSchema} onChange={(outputSchema) => { onChange({ outputSchema }); }} error={fieldError("output schema")} />
       )}

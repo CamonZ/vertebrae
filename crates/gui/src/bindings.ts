@@ -682,11 +682,34 @@ async deleteWorkflowTransition(scope: ProjectScope, fromWorkflowId: string, toWo
 }
 },
 /**
+ * Create a workflow without steps and return its ID. Sacrum broadcasts the change.
+ */
+async createWorkflow(scope: ProjectScope, options: CreateWorkflowOptions) : Promise<Result<string, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("create_workflow", { scope, options }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
  * Update an existing workflow. Only fields that are Some will be updated.
  */
 async updateWorkflow(scope: ProjectScope, options: UpdateWorkflowOptions) : Promise<Result<null, CommandError>> {
     try {
     return { status: "ok", data: await TAURI_INVOKE("update_workflow", { scope, options }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+/**
+ * Delete a workflow with its steps and transitions. Sacrum leaves the tasks
+ * that were assigned to it without a workflow and broadcasts the change.
+ */
+async deleteWorkflow(scope: ProjectScope, workflowId: string) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("delete_workflow", { scope, workflowId }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -2536,6 +2559,10 @@ harness?: StepHarness | null;
  * defaults; must be null for stop and finish steps.
  */
 config?: Partial<{ [key in string]: JsonValue }> | null; persistence_options?: JsonValue | null }
+/**
+ * Fields of a workflow created from the GUI.
+ */
+export type CreateWorkflowOptions = { name: string; description: string | null; order: number; is_default: boolean; kanban_column: string | null; factory_name: string | null }
 export type Daemon = { id: string; status: string; name: string | null; display_name: string; max_concurrency: number | null; enrolled_at: string | null; removed_at: string | null; inserted_at: string | null; updated_at: string | null; daemon_version?: string | null; os?: string | null; architecture?: string | null; host?: string | null; started_at?: string | null; last_seen_at?: string | null; report_version?: number | null; capabilities?: JsonValue | null; connection_status?: string | null; health?: string | null; health_reason?: string | null }
 export type DaemonBootstrap = { daemon: Daemon; enrollment_token: string; expires_at: string }
 export type DaemonBootstrapResult = { connection_id: string; bootstrap: DaemonBootstrap }
@@ -4601,9 +4628,10 @@ export type UpdateTransactionState = "preflight" | "downloading" | "verifying" |
 /**
  * Options for updating a workflow from the GUI.
  * 
- * Only fields that are Some will be updated.
+ * Only fields that are Some will be updated; a `clear_*` flag removes an
+ * optional field when no new value is given.
  */
-export type UpdateWorkflowOptions = { workflow_id: string; name: string | null; description: string | null; order: number | null; is_default: boolean | null; kanban_column: string | null; factory_name: string | null; clear_factory_name: boolean }
+export type UpdateWorkflowOptions = { workflow_id: string; name: string | null; description: string | null; clear_description?: boolean; order: number | null; is_default: boolean | null; kanban_column: string | null; clear_kanban_column?: boolean; factory_name: string | null; clear_factory_name?: boolean }
 export type UserQuestion = { question: string; header: string; options: UserQuestionOption[]; multi_select: boolean }
 export type UserQuestionOption = { label: string; description: string }
 /**

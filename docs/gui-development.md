@@ -307,7 +307,7 @@ native read-only policy and the mounted session/worktree's lifetime.
 
 ### Workflow step harness selection
 
-The Workflow Atlas authoring form (`WorkflowInspector.tsx`) sets a step's
+The workflow panel's add-step form (`AddStepForm.tsx`) sets a step's
 optional `harness` when creating it. `StepInspector.tsx` edits the same field
 and displays the stored choice, or `Sacrum default` when it is unset. The
 selector values are the generated `StepHarness` contract: `claude`, `codex`,

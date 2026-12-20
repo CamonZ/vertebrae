@@ -11,12 +11,19 @@ export type EntityPanelSelection =
   | { type: "task"; taskId: string; target: ProjectTarget }
   | { type: "draft"; parentId: string | null; target: ProjectTarget }
   | { type: "workflow"; workflowId: string; target: ProjectTarget }
+  | { type: "workflow_draft"; factoryName: string | null; target: ProjectTarget }
   | {
       type: "step";
       stepId: string;
       workflowId?: string | null;
       target: ProjectTarget;
     };
+
+export type WorkflowEntitySelection = Extract<EntityPanelSelection, { type: "workflow" | "step" }>;
+
+export function isWorkflowEntity(selection: EntityPanelSelection | null): selection is WorkflowEntitySelection {
+  return selection?.type === "workflow" || selection?.type === "step";
+}
 
 export type EntityArtifactSelection =
   | { kind: "file"; id: string; target: ProjectTarget }

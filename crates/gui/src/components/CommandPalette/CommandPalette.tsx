@@ -19,6 +19,7 @@ import {
 import { ChatsTreeList } from "./ChatsTree";
 import { PaletteSearch } from "./PaletteSearch";
 import { PROJECT_SWITCHER_SHORTCUT } from "../ProjectSwitcher/projectSwitcherModel";
+import { draftFactoryName } from "../WorkflowPanel/workflowFields";
 import {
   openDestination,
   RAIL_DESTINATIONS,
@@ -300,6 +301,16 @@ function PaletteDialog({
         label: "New artifact",
         keywords: "create add file document note markdown json html",
         run: () => { useUIStore.getState().openArtifactDraft(null); },
+      },
+      {
+        id: "action-new-workflow",
+        scope: "actions",
+        label: "New workflow",
+        keywords: "create add workflow factory steps pipeline",
+        run: () => {
+          const { project, openWorkflowDraft } = useUIStore.getState();
+          openWorkflowDraft(draftFactoryName(project.factoryName));
+        },
       },
       {
         id: "action-switch-project",

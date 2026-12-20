@@ -482,6 +482,7 @@ async fn configure_mock_local_chat_reply_with_task_link(world: &mut GuiWorld) {
     write_mock_chat_reply(&format!("Open [the linked task](vtb://task/{id})"));
 }
 
+#[given("I configure the mock local chat reply with a link to the current workflow")]
 #[when("I configure the mock local chat reply with a link to the current workflow")]
 async fn configure_mock_local_chat_reply_with_workflow_link(world: &mut GuiWorld) {
     let id = world
@@ -491,6 +492,7 @@ async fn configure_mock_local_chat_reply_with_workflow_link(world: &mut GuiWorld
     write_mock_chat_reply(&format!("Open [the linked workflow](vtb://workflow/{id})"));
 }
 
+#[given("I configure the mock local chat reply with a link to the current step")]
 #[when("I configure the mock local chat reply with a link to the current step")]
 async fn configure_mock_local_chat_reply_with_step_link(world: &mut GuiWorld) {
     let id = world.step_id.as_deref().expect("no current step ID stored");

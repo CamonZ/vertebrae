@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from "react";
 import {
   commands,
   type LlmInferenceConfig,
+  type PipelineWorkflow,
   type RouteConfig,
   type Step,
   type WaitChildrenConfig,
@@ -16,21 +17,24 @@ import {
 } from "../../../query/projectTarget";
 import { requireProjectScope, useProjectScopeGeneration } from "../../../stores/projectSelection";
 import { PanelCode } from "../../shared/PanelCode";
-import type { AtlasModel, AtlasStep, AtlasWorkflow } from "../layout/types";
+import { orderedSteps } from "../../WorkflowPanel/workflowSteps";
+import { useWorkflowNavigation, type WorkflowNavigation } from "../../WorkflowPanel/workflowNavigation";
+import { atlasStepOf } from "../adapter/buildAtlasModel";
+import type { AtlasStep } from "../layout/types";
 import {
   childSessionEntriesFor,
   sessionEntriesFor,
   transitionSessionEntriesFor,
   type SessionEntry,
 } from "./routeSessions";
-import { kindClass, type AtlasSelection } from "./selection";
+import { kindClass } from "./selection";
 import {
   backendTypeForKind,
   buildStepUpdate,
   draftFromStep,
   EMPTY_STEP_DRAFT,
   extractOutputSchema,
-  resolveStepTransitions,
+  stepTransitions,
   stepTypeLabelFor,
   type StepDraft,
   type StepTransition,
@@ -47,11 +51,10 @@ import {
 } from "./StepSections";
 
 export interface StepInspectorProps {
-  model: AtlasModel;
-  workflowId: string;
+  workflows: readonly PipelineWorkflow[];
+  workflow: PipelineWorkflow;
   stepId: string;
   target?: ProjectTarget;
-  onSelect: (sel: AtlasSelection) => void;
   onClose: () => void;
   onDeleted?: () => void;
 }
@@ -59,19 +62,18 @@ export interface StepInspectorProps {
 export function StepInspector(props: StepInspectorProps) {
   const generation = useProjectScopeGeneration();
   const scopePart = props.target !== undefined ? projectTargetKey(props.target) : String(generation);
-  return <StepInspectorContent key={`${scopePart}:${props.workflowId}:${props.stepId}`} {...props} />;
+  return <StepInspectorContent key={`${scopePart}:${props.workflow.id}:${props.stepId}`} {...props} />;
 }
 
 function useStepSessionEntries(
-  model: AtlasModel,
-  workflowId: string,
+  workflowSteps: readonly AtlasStep[],
   stepId: string,
   cfg: Step | null | undefined,
   target: ProjectTarget | undefined,
 ): SessionEntry[] {
   const sessionStepIds = useMemo(
-    () => model.steps.filter((s) => s.workflowId === workflowId && (s.kind === "route" || s.kind === "wait")).map((s) => s.stepId),
-    [model.steps, workflowId],
+    () => workflowSteps.filter((s) => s.kind === "route" || s.kind === "wait").map((s) => s.stepId),
+    [workflowSteps],
   );
   const sessionSteps = useSteps(sessionStepIds, cfg?.step_type === "llm_inference", ...(target !== undefined ? [target] : []));
   if (cfg?.step_type !== "llm_inference") return [];
@@ -90,18 +92,23 @@ function useStepSessionEntries(
         session: sessionSteps[i]?.step_type === "wait_children" ? ((sessionSteps[i]?.config as WaitChildrenConfig | null)?.session ?? null) : null,
       })),
     ),
-    ...transitionSessionEntriesFor(stepId, model.steps.filter((s) => s.workflowId === workflowId)),
+    ...transitionSessionEntriesFor(stepId, [...workflowSteps]),
   ];
 }
 
-function TransitionsSection({ transitions }: { transitions: StepTransition[] }) {
+function TransitionsSection({ transitions, navigation, workflowId }: { transitions: StepTransition[]; navigation: WorkflowNavigation; workflowId: string }) {
+  const open = ({ target }: StepTransition) => {
+    if (target.kind === "step") navigation.openStep(workflowId, target.stepId);
+    else navigation.openWorkflow(target.workflowId);
+  };
+
   return (
     <section className="wfd-sec">
       <div className="wfd-lbl">Transitions <span className="n">{transitions.length}</span></div>
       {transitions.length ? (
         <div className="wfd-chiprow">
           {transitions.map((tr) => (
-            <button key={tr.key} className={"wfd-trans" + (tr.loop ? " loop" : "")} onClick={tr.onClick} type="button">
+            <button key={tr.key} className={"wfd-trans" + (tr.loop ? " loop" : "")} onClick={() => { open(tr); }} type="button">
               <span className="arr">→</span>{tr.label}
               {tr.session && (
                 <span data-testid="step-transition-session" className={"wfd-tag wfd-session " + tr.session.mode}>
@@ -142,7 +149,6 @@ function OverviewSection({ step, kindCls, stepTypeLabel }: { step: AtlasStep; ki
       <div className="wfd-lbl">Overview</div>
       <div className="wfd-rows">
         <div className="wfd-row"><span className="rk">Type</span><span data-testid="step-type-badge" className={"wfd-tag " + kindCls}>{stepTypeLabel}</span></div>
-        <div className="wfd-row"><span className="rk">Order</span><span className="wfd-pill">{step.order}</span></div>
         <div className="wfd-row"><span className="rk">Tasks parked</span><span className="wfd-pill">{step.total}</span></div>
         <div className="wfd-row"><span className="rk">Running</span>{running}</div>
       </div>
@@ -175,19 +181,19 @@ function StepAgentsAndSkills({ cfg }: { cfg: Step | null | undefined }) {
 }
 
 function StepDetailsBody({
-  cfg, step, isLoading, kindCls, stepTypeLabel, transitions, sessionEntries, wfById, stepName, selectStep, onSelect,
+  cfg, step, workflowId, isLoading, kindCls, stepTypeLabel, transitions, sessionEntries, navigation, stepName, selectStep,
 }: {
   cfg: Step | null | undefined;
   step: AtlasStep;
+  workflowId: string;
   isLoading: boolean;
   kindCls: string;
   stepTypeLabel: string;
   transitions: StepTransition[];
   sessionEntries: SessionEntry[];
-  wfById: Map<string, AtlasWorkflow>;
+  navigation: WorkflowNavigation;
   stepName: (id: string) => string;
   selectStep: (id: string) => void;
-  onSelect: (sel: AtlasSelection) => void;
 }) {
   return (
     <div className="wfd-body">
@@ -195,14 +201,17 @@ function StepDetailsBody({
       <StepBodyPrompt cfg={cfg} step={step} isLoading={isLoading} />
       <OverviewSection step={step} kindCls={kindCls} stepTypeLabel={stepTypeLabel} />
       <StepAgentsAndSkills cfg={cfg} />
-      <TransitionsSection transitions={transitions} />
+      <TransitionsSection transitions={transitions} navigation={navigation} workflowId={workflowId} />
       <ModelSection cfg={cfg} />
       <SchemaAndQuestionsSections cfg={cfg} isLoading={isLoading} outputSchema={extractOutputSchema(cfg)} />
       <PersistenceSection cfg={cfg} isLoading={isLoading} />
-      {cfg?.step_type === "llm_inference" && <ConversationSection entries={sessionEntries} stepName={stepName} wfById={wfById} selectStep={selectStep} />}
+      {cfg?.step_type === "llm_inference" && <ConversationSection entries={sessionEntries} stepName={stepName} workflowName={navigation.workflowName} selectStep={selectStep} />}
       <ChildrenSessionSection cfg={cfg} isLoading={isLoading} stepName={stepName} selectStep={selectStep} />
       {cfg?.step_type === "route" && (
-        <RouteSections route={cfg.config as RouteConfig | null} isLoading={isLoading} stepName={stepName} wfById={wfById} selectStep={selectStep} onSelect={onSelect} />
+        <RouteSections
+          route={cfg.config as RouteConfig | null} isLoading={isLoading} stepName={stepName}
+          workflowName={navigation.workflowName} selectStep={selectStep} openWorkflow={navigation.openWorkflow}
+        />
       )}
     </div>
   );
@@ -249,20 +258,21 @@ function useStepMutations(
   return { saving, error, setError, save, remove };
 }
 
-function useStepInspectorData(model: AtlasModel, workflowId: string, stepId: string, target: ProjectTarget | undefined) {
+function useStepInspectorData(workflows: readonly PipelineWorkflow[], workflow: PipelineWorkflow, stepId: string, target: ProjectTarget | undefined) {
   const effectiveTarget = target ?? SELECTED_PROJECT_TARGET;
   const { scope } = useProjectQueryTarget(effectiveTarget);
-  const wfById = useMemo(() => new Map(model.workflows.map((w) => [w.id, w])), [model.workflows]);
-  const wf = wfById.get(workflowId);
-  const idx = wf ? wf.stepIds.indexOf(stepId) : -1;
-  const step = model.steps.find((s) => s.id === `${workflowId}.${stepId}`) ?? null;
+  const navigation = useWorkflowNavigation(workflows, effectiveTarget);
+  const workflowSteps = useMemo(() => orderedSteps(workflow).map((s, index) => atlasStepOf(workflow.id, s, index)), [workflow]);
+  const idx = workflowSteps.findIndex((s) => s.stepId === stepId);
+  const step = workflowSteps.at(idx) ?? null;
   const { step: cfg, isLoading } = useStep(stepId, effectiveTarget);
-  const sessionEntries = useStepSessionEntries(model, workflowId, stepId, cfg, target);
-  return { scope, wfById, wf, idx, step, cfg, isLoading, sessionEntries };
+  const sessionEntries = useStepSessionEntries(workflowSteps, stepId, cfg, target);
+
+  return { scope, navigation, workflowSteps, idx, step, cfg, isLoading, sessionEntries };
 }
 
-function StepInspectorContent({ model, workflowId, stepId, target, onSelect, onClose, onDeleted }: StepInspectorProps) {
-  const { scope, wfById, wf, idx, step, cfg, isLoading, sessionEntries } = useStepInspectorData(model, workflowId, stepId, target);
+function StepInspectorContent({ workflows, workflow, stepId, target, onClose, onDeleted }: StepInspectorProps) {
+  const { scope, navigation, workflowSteps, idx, step, cfg, isLoading, sessionEntries } = useStepInspectorData(workflows, workflow, stepId, target);
   const [editing, setEditing] = useState(false);
   const [draft, setDraft] = useState<StepDraft>(EMPTY_STEP_DRAFT);
   const { saving, error, setError, save, remove } = useStepMutations(scope, cfg, step, draft, () => { setEditing(false); }, onDeleted);
@@ -270,15 +280,13 @@ function StepInspectorContent({ model, workflowId, stepId, target, onSelect, onC
   useEffect(() => { setEditing(false); setError(null); }, [stepId, setError]);
   useEffect(() => { if (cfg && !editing) setDraft(draftFromStep(cfg)); }, [cfg, editing]);
 
-  const transitions = useMemo(
-    () => (wf && step ? resolveStepTransitions(model, wf, step, idx, wfById, onSelect) : []),
-    [model, wf, step, idx, wfById, onSelect],
-  );
+  const transitions = useMemo(() => stepTransitions(workflows, workflow, stepId), [workflows, workflow, stepId]);
+  const pickerSteps = useMemo(() => workflowSteps.map((s) => ({ id: s.stepId, name: s.name })), [workflowSteps]);
 
-  if (!wf || !step) return null;
+  if (!step) return null;
 
-  const stepName = (id: string) => model.steps.find((s) => s.id === `${wf.id}.${id}`)?.name ?? id;
-  const selectStep = (id: string) => { onSelect({ type: "step", workflowId: wf.id, stepId: id }); };
+  const stepName = (id: string) => workflowSteps.find((s) => s.stepId === id)?.name ?? id;
+  const selectStep = (id: string) => { navigation.openStep(workflow.id, id); };
   const kindCls = kindClass(step.kind);
   const stepTypeLabel = stepTypeLabelFor(step.stepType) ?? stepTypeLabelFor(cfg?.step_type) ?? backendTypeForKind(step.kind);
   const canEdit = !saving && !isLoading && Boolean(cfg);
@@ -287,18 +295,22 @@ function StepInspectorContent({ model, workflowId, stepId, target, onSelect, onC
     <div className={"wfd kindspine " + kindCls} data-no-pan>
       <StepHeader
         step={step} idx={idx} kindCls={kindCls} editing={editing} canEdit={canEdit}
+        workflowName={navigation.workflowName(workflow.id)} onOpenWorkflow={() => { navigation.openWorkflow(workflow.id); }}
         onToggleEdit={() => { setEditing((v) => !v); }} onDelete={() => { void remove(); }} onClose={onClose}
       />
+
       {editing && (
         <StepEditorForm
+          stepId={step.stepId} workflowSteps={pickerSteps}
           draft={draft} stepType={cfg?.step_type} stepTypeLabel={stepTypeLabel} saving={saving} error={error}
           onChange={(patch) => { setDraft((prev) => ({ ...prev, ...patch })); }} onSave={() => { void save(); }}
         />
       )}
+
       <StepDetailsBody
-        cfg={cfg} step={step} isLoading={isLoading} kindCls={kindCls} stepTypeLabel={stepTypeLabel}
-        transitions={transitions} sessionEntries={sessionEntries} wfById={wfById}
-        stepName={stepName} selectStep={selectStep} onSelect={onSelect}
+        cfg={cfg} step={step} workflowId={workflow.id} isLoading={isLoading} kindCls={kindCls} stepTypeLabel={stepTypeLabel}
+        transitions={transitions} sessionEntries={sessionEntries} navigation={navigation}
+        stepName={stepName} selectStep={selectStep}
       />
     </div>
   );

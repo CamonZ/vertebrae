@@ -30,5 +30,8 @@ export function matchesFactory(
   return isNoFactoryScope(selectedFactory) ? factoryName == null : factoryName === selectedFactory;
 }
 
+export const factoryScopeOf = (factoryName: string | null | undefined): FactoryFilterValue =>
+  factoryName ?? NO_FACTORY_SCOPE;
+
 export const filterByFactory = <T extends FactoryNamed>(items: readonly T[], selectedFactory: FactoryFilterValue): T[] =>
   items.filter((item) => matchesFactory(item.factory_name, selectedFactory));

@@ -13,6 +13,7 @@ import {
 import { useResolvedProjectTarget } from "./shared/vtbEntityScope";
 import { TaskDetailPanel } from "./TaskDetail";
 import { TaskDraftPanel } from "./TaskDetail/TaskDraftPanel";
+import { WorkflowDraftPanel } from "./WorkflowPanel/WorkflowDraftPanel";
 import "./WorkflowAtlas/WorkflowAtlas.css";
 
 function panelIdForSelection(
@@ -119,6 +120,19 @@ function PrimaryEntityPanel() {
   }, [resolvedTarget, selection, selectionRevision]);
 
   if (!panelMounted || !activeSelection) return null;
+
+  if (activeSelection.type === "workflow_draft") {
+    return (
+      <WorkflowDraftPanel
+        key={`workflow-draft:${projectTargetKey(resolvedTarget)}:${String(selectionRevision)}`}
+        factoryName={activeSelection.factoryName}
+        target={resolvedTarget}
+        closing={panelClosing}
+        onExitAnimationEnd={panelOnAnimationEnd}
+        onClose={close}
+      />
+    );
+  }
 
   if (activeSelection.type === "task" || activeSelection.type === "draft") {
     return (
