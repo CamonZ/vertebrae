@@ -33,10 +33,7 @@
       "complexity": 1
     },
     "src/components/Artifacts/ArtifactPreviewBody.test.tsx": {
-      "@typescript-eslint/no-non-null-assertion": 6
-    },
-    "src/components/Artifacts/ArtifactPreviewBody.tsx": {
-      "complexity": 1
+      "@typescript-eslint/no-non-null-assertion": 5
     },
     "src/components/Artifacts/StatechartViewer.test.tsx": {
       "@typescript-eslint/no-non-null-assertion": 4

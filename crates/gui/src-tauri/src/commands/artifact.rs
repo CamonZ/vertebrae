@@ -99,6 +99,87 @@ async fn save_chat_diagram(
     service.create_artifact(input).await.map_err(Into::into)
 }
 
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, specta::Type)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub enum ArtifactAttachment {
+    Project,
+    Task { task_id: String },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct NewArtifact {
+    pub filename: String,
+    pub body: String,
+    pub attachment: ArtifactAttachment,
+    pub metadata: vertebrae_core::ArtifactLinkMetadata,
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn create_artifact(
+    state: State<'_, AppState>,
+    artifact: NewArtifact,
+    scope: crate::events::ProjectScope,
+) -> Result<Artifact, CommandError> {
+    use vertebrae_core::CreateArtifactInput;
+
+    let NewArtifact {
+        filename,
+        body,
+        attachment,
+        metadata,
+    } = artifact;
+    let filename = valid_filename(&filename)?;
+    let service = state.read_services(Some(&scope)).await?;
+
+    let (subject_type, subject_id) = match attachment {
+        ArtifactAttachment::Project => ("project", scope.project_id.clone()),
+        ArtifactAttachment::Task { task_id } => {
+            require_active_task(&service, &scope.project_id, &task_id, "Artifacts").await?;
+            ("task", task_id)
+        }
+    };
+
+    let input = CreateArtifactInput::new(filename, body)
+        .with_subject(subject_type, subject_id)
+        .with_metadata(metadata);
+
+    service.create_artifact(input).await.map_err(Into::into)
+}
+
+#[tauri::command]
+#[specta::specta]
+pub async fn update_artifact(
+    state: State<'_, AppState>,
+    artifact_id: String,
+    body: String,
+    scope: crate::events::ProjectScope,
+) -> Result<Artifact, CommandError> {
+    use vertebrae_core::UpdateArtifactInput;
+
+    let id = crate::commands::parse_id(&artifact_id)?;
+    let service = state.read_services(Some(&scope)).await?;
+    let input = UpdateArtifactInput::new().with_body(body);
+
+    service.update_artifact(id, input).await.map_err(Into::into)
+}
+
+fn valid_filename(filename: &str) -> Result<&str, CommandError> {
+    let filename = filename.trim();
+    let invalid = |message: &str| CommandError {
+        message: message.to_owned(),
+    };
+
+    if filename.is_empty() {
+        return Err(invalid("Name the artifact before saving it."));
+    }
+    if filename.contains('\0') {
+        return Err(invalid("An artifact name cannot contain a NUL character."));
+    }
+
+    Ok(filename)
+}
+
 pub(crate) async fn require_active_task(
     service: &GraphqlClient,
     project_id: &str,
@@ -409,6 +490,184 @@ mod tests {
             .await
             .unwrap()
             .is_empty());
+    }
+
+    fn new_artifact(
+        filename: &str,
+        body: &str,
+        attachment: ArtifactAttachment,
+        format: &str,
+    ) -> NewArtifact {
+        NewArtifact {
+            filename: filename.into(),
+            body: body.into(),
+            attachment,
+            metadata: vertebrae_core::ArtifactLinkMetadata::new(
+                "document", format, "gui", "rendered",
+            ),
+        }
+    }
+
+    async fn task_in_project(app: &tauri::App<tauri::test::MockRuntime>, level: &str) -> String {
+        crate::commands::create_task(
+            app.state(),
+            crate::commands::test_support::test_scope(),
+            format!("{level} with artifacts"),
+            None,
+            Some(level.into()),
+            None,
+        )
+        .await
+        .expect("create task")
+    }
+
+    #[tokio::test]
+    async fn created_artifacts_attach_to_the_project_or_a_task() {
+        let app = crate::commands::test_support::build_app_with_services();
+        let scope = crate::commands::test_support::test_scope;
+        let task_id = task_in_project(&app, "task").await;
+
+        let notes = create_artifact(
+            app.state(),
+            new_artifact(
+                " notes/plan.md ",
+                "# Plan",
+                ArtifactAttachment::Project,
+                "markdown",
+            ),
+            scope(),
+        )
+        .await
+        .expect("create project artifact");
+        let report = create_artifact(
+            app.state(),
+            new_artifact(
+                "report.html",
+                "<p>Report</p>",
+                ArtifactAttachment::Task {
+                    task_id: task_id.clone(),
+                },
+                "html",
+            ),
+            scope(),
+        )
+        .await
+        .expect("create task artifact");
+
+        let project = list_project_artifacts(app.state(), None).await.unwrap();
+        let attached = list_task_artifacts(app.state(), task_id, None)
+            .await
+            .unwrap();
+
+        assert_eq!(notes.filename, "notes/plan.md");
+        assert!(project.iter().any(|artifact| artifact.id == notes.id));
+        assert_eq!(attached.len(), 1);
+        assert_eq!(attached[0].id, report.id);
+        assert_eq!(attached[0].body, "<p>Report</p>");
+
+        let metadata = attached[0].metadata.as_ref().expect("attachment metadata");
+        assert_eq!(metadata.content_kind, "document");
+        assert_eq!(metadata.format, "html");
+        assert_eq!(metadata.origin, "gui");
+    }
+
+    #[tokio::test]
+    async fn creating_rejects_blank_names_and_unknown_tasks() {
+        let app = crate::commands::test_support::build_app_with_services();
+        let scope = crate::commands::test_support::test_scope;
+
+        let blank = create_artifact(
+            app.state(),
+            new_artifact("  ", "body", ArtifactAttachment::Project, "markdown"),
+            scope(),
+        )
+        .await;
+        let unknown = create_artifact(
+            app.state(),
+            new_artifact(
+                "notes.md",
+                "body",
+                ArtifactAttachment::Task {
+                    task_id: "missing-task".into(),
+                },
+                "markdown",
+            ),
+            scope(),
+        )
+        .await;
+
+        assert_eq!(
+            blank.unwrap_err().message,
+            "Name the artifact before saving it."
+        );
+        assert!(unknown.is_err());
+        assert!(list_project_artifacts(app.state(), None)
+            .await
+            .unwrap()
+            .is_empty());
+    }
+
+    #[tokio::test]
+    async fn updating_replaces_the_body_and_keeps_the_attachment() {
+        let app = crate::commands::test_support::build_app_with_services();
+        let scope = crate::commands::test_support::test_scope;
+        let ticket_id = task_in_project(&app, "ticket").await;
+
+        let created = create_artifact(
+            app.state(),
+            new_artifact(
+                "data.json",
+                "{}",
+                ArtifactAttachment::Task {
+                    task_id: ticket_id.clone(),
+                },
+                "json",
+            ),
+            scope(),
+        )
+        .await
+        .unwrap();
+        let updated = update_artifact(
+            app.state(),
+            created.id.to_string(),
+            "{\"a\": 1}".into(),
+            scope(),
+        )
+        .await
+        .expect("update artifact");
+
+        let attached = list_task_artifacts(app.state(), ticket_id, None)
+            .await
+            .unwrap();
+
+        assert_eq!(updated.id, created.id);
+        assert_eq!(updated.filename, "data.json");
+        assert_eq!(attached[0].body, "{\"a\": 1}");
+        assert_eq!(attached[0].metadata.as_ref().unwrap().format, "json");
+    }
+
+    #[tokio::test]
+    async fn writing_artifacts_requires_a_selected_project() {
+        let app = build_app_without_services();
+        let scope = crate::commands::test_support::test_scope;
+
+        assert_no_project_error(
+            create_artifact(
+                app.state(),
+                new_artifact("notes.md", "body", ArtifactAttachment::Project, "markdown"),
+                scope(),
+            )
+            .await,
+        );
+        assert_no_project_error(
+            update_artifact(
+                app.state(),
+                vertebrae_core::fixture_id("artifact"),
+                "body".into(),
+                scope(),
+            )
+            .await,
+        );
     }
 
     #[tokio::test]

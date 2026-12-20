@@ -5,8 +5,10 @@ import { EmptyState } from "../components/molecules/EmptyState";
 import { ScopeChip } from "../components/molecules/ScopeChip";
 import { TreeNode } from "../components/molecules/TreeNode";
 import { Spinner } from "../components/Spinner";
+import { Button } from "../components/atoms/Button";
 import { useExpandedNodes } from "../hooks/useExpandedNodes";
 import { useProjectArtifacts } from "../hooks/useProjectArtifacts";
+import { useShellHeader } from "../hooks/useShellHeader";
 import { useSelectedProjectArtifactId } from "../stores/uiSelectors";
 import { useUIStore } from "../stores/uiStore";
 import {
@@ -183,6 +185,7 @@ export function ArtifactsPage() {
   const expandedNodes = useExpandedNodes();
   const selectedArtifactId = useSelectedProjectArtifactId();
   const openArtifact = useUIStore((s) => s.openArtifact);
+  const openArtifactDraft = useUIStore((s) => s.openArtifactDraft);
   const tree = useMemo(() => buildArtifactTree(artifacts), [artifacts]);
   const folderIds = useMemo(() => collectArtifactFolderIds(tree), [tree]);
   const visibleLeaves = useMemo(() => flattenVisibleArtifactLeaves(tree, expandedNodes.expandedNodeIds), [tree, expandedNodes.expandedNodeIds]);
@@ -192,6 +195,13 @@ export function ArtifactsPage() {
   const [searchParams] = useSearchParams();
   const linkedArtifactId = searchParams.get("artifactId");
   useEffect(() => { if (linkedArtifactId) openArtifact(linkedArtifactId); }, [linkedArtifactId, openArtifact]);
+
+  const headerActions = useMemo(() => (
+    <Button size="sm" variant="primary" data-testid="artifacts-new-artifact" onClick={() => { openArtifactDraft(null); }}>
+      New artifact
+    </Button>
+  ), [openArtifactDraft]);
+  useShellHeader(headerActions);
 
   const onListKeyDown = useCallback((event: React.KeyboardEvent<HTMLDivElement>) => {
     if (event.key !== "ArrowDown" && event.key !== "ArrowUp") return;

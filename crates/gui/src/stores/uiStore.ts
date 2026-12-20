@@ -4,12 +4,14 @@ import type { FactoryFilterValue } from "../utils/workflowFactory";
 import type { ReactNode } from "react";
 import { create } from "zustand";
 import { combine } from "zustand/middleware";
-import { sameProjectTarget, SELECTED_PROJECT_TARGET, type ProjectTarget } from "../query/projectTarget";
+import { SELECTED_PROJECT_TARGET, type ProjectTarget } from "../query/projectTarget";
 import {
   columnActions,
   type SideColumnState,
   raise,
-  keepsTaskArtifact,
+  artifactReplaced,
+  artifactShown,
+  keepsArtifact,
   EMPTY_CHAT_LAYOUT,
   EMPTY_DETAIL_LAYOUT,
   type EntityPanelState,
@@ -110,7 +112,7 @@ type Chrome = PanelLayoutState &
     chatPanelPresentation: ChatPanelPresentation;
     sideColumnExpandedFor: string | null;
   };
-const emptyPanel = { selection: null, artifact: null, hoveredEdgeId: null };
+const emptyPanel = { selection: null, artifact: null, artifactDirty: false, artifactLeave: null, hoveredEdgeId: null };
 const emptyFactory = { factoryName: null, lastFactoryName: null };
 const emptyLayout = {
   chat: EMPTY_CHAT_LAYOUT,
@@ -164,7 +166,7 @@ export const useUIStore = create(
     };
     function select(selection: EntityPanelSelection) {
       const state = get().project;
-      const keep = selection.type === "task" && keepsTaskArtifact(state, selection.taskId, selection.target);
+      const keep = keepsArtifact(state, selection);
       project({
         selection,
         selectionRevision: state.selectionRevision + 1,
@@ -209,17 +211,18 @@ export const useUIStore = create(
         }); },
       expandForSideColumn: (sideColumnExpandedFor: string) =>
         { chrome({ chatPanelPresentation: "expanded", sideColumnExpandedFor }); },
-      openArtifact: (id: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) => {
-        const { selection, artifactRevision } = get().project;
-        project({
-          artifact: { id, target },
-          artifactRevision: artifactRevision + 1,
-          selection:
-            selection?.type === "task" && sameProjectTarget(selection.target, target) ? selection : null,
-          hoveredEdgeId: null,
-        });
+      openArtifact: (id: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
+        { project(artifactReplaced(get().project, { kind: "file", id, target })); },
+      openArtifactDraft: (taskId: string | null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
+        { project(artifactReplaced(get().project, { kind: "draft", taskId, target })); },
+      closeArtifact: () => { project(artifactReplaced(get().project, null)); },
+      setArtifactDirty: (artifactDirty: boolean) =>
+        { if (get().project.artifactDirty !== artifactDirty) project({ artifactDirty }); },
+      confirmArtifactLeave: () => {
+        const state = get().project;
+        if (state.artifactLeave) project(artifactShown(state, state.artifactLeave.next));
       },
-      closeArtifact: () => { project({ artifact: null }); },
+      cancelArtifactLeave: () => { project({ artifactLeave: null }); },
       openTask: (taskId: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { select({ type: "task", taskId, target }); },
       openDraft: (parentId: string | null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>

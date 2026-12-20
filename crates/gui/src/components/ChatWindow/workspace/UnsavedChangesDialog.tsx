@@ -5,6 +5,7 @@ export interface UnsavedChangesDialogProps {
   /** Dirty documents the action would leave; the dialog is open when set. */
   paths: readonly string[] | null;
   busy: boolean;
+  problem?: string | null;
   onSave(): void;
   onDiscard(): void;
   onCancel(): void;
@@ -14,6 +15,7 @@ export interface UnsavedChangesDialogProps {
 export function UnsavedChangesDialog({
   paths,
   busy,
+  problem = null,
   onSave,
   onDiscard,
   onCancel,
@@ -32,6 +34,11 @@ export function UnsavedChangesDialog({
           ? `${paths?.length} files have unsaved changes.`
           : `${paths?.[0] ?? "This file"} has unsaved changes.`}
       </p>
+      {problem && (
+        <p role="alert" className="mt-2 text-secondary text-[var(--color-err)]">
+          {problem}
+        </p>
+      )}
       <div className="mt-4 flex justify-end gap-2">
         <Button variant="ghost" size="sm" disabled={busy} onClick={onCancel}>
           Cancel
@@ -44,7 +51,7 @@ export function UnsavedChangesDialog({
         >
           Discard
         </Button>
-        <Button variant="primary" size="sm" loading={busy} onClick={onSave}>
+        <Button variant="primary" size="sm" loading={busy} disabled={problem !== null} onClick={onSave}>
           {many ? "Save all" : "Save"}
         </Button>
       </div>

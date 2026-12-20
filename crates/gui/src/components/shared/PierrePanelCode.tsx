@@ -41,11 +41,11 @@ export default function PierrePanelCode({
   label,
   onChange,
   error,
+  document = false,
 }: PanelCodeProps) {
   const inferred = filename ? getFiletypeFromFileName(filename) : null;
-  const lang = useResolvedLanguage(
-    inferred && inferred !== "markdown" ? inferred : panelLanguage(language)
-  );
+  const requested = inferred && inferred !== "markdown" ? inferred : panelLanguage(language);
+  const lang = useResolvedLanguage(requested);
   const editable = !!onChange;
   const theme = usePierreThemeOptions();
   const host = useRef<HTMLDivElement>(null);
@@ -53,7 +53,7 @@ export default function PierrePanelCode({
   const [initialFile] = useState(() => ({
     name: label,
     contents: source,
-    lang: panelLanguage(language),
+    lang: requested,
   }));
   const file = useMemo(
     () => (editable ? initialFile : { name: label, contents: source, lang }),
@@ -63,10 +63,10 @@ export default function PierrePanelCode({
     () => ({
       ...theme,
       disableFileHeader: true,
-      disableLineNumbers: editable,
+      disableLineNumbers: editable && !document,
       overflow: editable ? ("scroll" as const) : ("wrap" as const),
     }),
-    [theme, editable]
+    [theme, editable, document]
   );
 
   // Pierre names its shadow-DOM textbox from file.name. Error descriptions

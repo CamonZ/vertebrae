@@ -2,7 +2,7 @@ Feature: Artifact GUI surfaces
   Project and task artifact projections are rendered from the real Sacrum API
   and converge through the active project's CDC connection.
 
-  Scenario: Project artifacts render supported formats and raw fallbacks
+  Scenario: Project artifacts render supported formats, raw fallbacks and source views
     Given the GUI is showing project artifacts
     When I create project artifact "artifact-markdown.md" of kind "markdown" via the CLI
     And I create project artifact "artifact-data.json" of kind "json" via the CLI
@@ -23,7 +23,7 @@ Feature: Artifact GUI surfaces
     When I click on the element containing text "artifact-malformed.json"
     Then the GUI should show "This artifact declares JSON content" within 5 seconds
     When I click on the element containing text "artifact-unknown.yaml"
-    Then the GUI should show "Unsupported artifact presentation" within 5 seconds
+    Then the GUI should show an element with test id "artifact-code-preview" within 5 seconds
     When I delete the current artifact via the CLI
     Then the GUI should not show "artifact-unknown.yaml" within 10 seconds
 

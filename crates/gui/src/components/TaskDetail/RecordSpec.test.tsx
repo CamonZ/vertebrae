@@ -53,7 +53,7 @@ describe("RecordSpec", () => {
     mocks.addSection.mockResolvedValue({ status: "ok", data: section("goal", "Ship it", 0) });
     renderSpec([]);
 
-    await userEvent.click(screen.getByRole("button", { name: "Add section or relation" }));
+    await userEvent.click(screen.getByRole("button", { name: "Add section, relation or artifact" }));
     await userEvent.click(screen.getByRole("menuitem", { name: "Goal" }));
     await userEvent.type(screen.getByRole("textbox", { name: "Goal" }), "Ship it");
     await userEvent.keyboard("{Meta>}{Enter}{/Meta}");

@@ -12,6 +12,7 @@ export interface PanelCodeProps {
   /** Snapshot at editor mount. Remount on entity changes or explicit replacement. */
   onChange?: (source: string) => void;
   error?: string | null;
+  document?: boolean;
 }
 
 class CodeBoundary extends Component<
@@ -42,8 +43,12 @@ export function PanelCode(props: PanelCodeProps) {
   ) : (
     <pre className="p-3 whitespace-pre-wrap">{props.source}</pre>
   );
+  const size = props.document ? "h-full min-h-0" : "max-h-96";
+
   return (
-    <div className="min-w-0 max-w-full max-h-96 overflow-auto rounded-md border border-border bg-bg text-secondary">
+    <div
+      className={`min-w-0 max-w-full ${size} overflow-auto rounded-md border border-border bg-bg text-secondary`}
+    >
       <CodeBoundary fallback={fallback}>
         <Suspense fallback={fallback}>
           <PierrePanelCode {...props} />

@@ -31,11 +31,7 @@ interface ResolvedArtifactPanelProps {
   >["onAnimationEnd"];
 }
 
-function artifactPanelStatus(
-  target: ProjectTarget,
-  presentation: ReturnType<typeof useArtifactPresentation>,
-  hasArtifact: boolean
-) {
+function projectStatus(target: ProjectTarget) {
   if (target.kind === "unavailable") {
     return (
       <p role="alert">
@@ -44,7 +40,22 @@ function artifactPanelStatus(
     );
   }
 
-  if (target.kind === "loading" || presentation.isLoading) {
+  if (target.kind === "loading") {
+    return <p role="status">Loading artifact…</p>;
+  }
+
+  return null;
+}
+
+function artifactPanelStatus(
+  target: ProjectTarget,
+  presentation: ReturnType<typeof useArtifactPresentation>,
+  hasArtifact: boolean
+) {
+  const status = projectStatus(target);
+  if (status) return status;
+
+  if (presentation.isLoading) {
     return <p role="status">Loading artifact…</p>;
   }
 
@@ -82,7 +93,8 @@ function shouldCloseDetachedTask(
   const state = useUIStore.getState();
 
   return (
-    state.project.artifact?.id === artifactId &&
+    state.project.artifact?.kind === "file" &&
+    state.project.artifact.id === artifactId &&
     sameProjectTarget(state.project.artifact.target, target) &&
     state.project.selection?.type === "task" &&
     state.project.selection.taskId === taskId &&
@@ -145,7 +157,8 @@ function ResolvedArtifactPanel({
 
   const panel = (
     <ArtifactInspectorPanel
-      artifact={artifact}
+      subject={artifact && { kind: "file", artifact }}
+      target={target}
       projectLabel={crossProjectLabel}
       status={status}
       closing={closing}
@@ -168,6 +181,61 @@ function ResolvedArtifactPanel({
   }
 
   return panel;
+}
+
+interface DraftArtifactPanelProps {
+  taskId: string | null;
+  target: ProjectTarget;
+  closing: boolean;
+  onExitAnimationEnd: ResolvedArtifactPanelProps["onExitAnimationEnd"];
+}
+
+function DraftArtifactPanel({
+  taskId,
+  target: rawTarget,
+  closing,
+  onExitAnimationEnd,
+}: DraftArtifactPanelProps) {
+  const target = useResolvedProjectTarget(rawTarget);
+  const crossProjectLabel = useCrossProjectLabel(target);
+  const closeArtifact = useUIStore((state) => state.closeArtifact);
+  const besideTask = useUIStore(
+    (state) =>
+      taskId !== null &&
+      state.project.selection?.type === "task" &&
+      state.project.selection.taskId === taskId &&
+      sameProjectTarget(state.project.selection.target, rawTarget)
+  );
+
+  const panel = (
+    <ArtifactInspectorPanel
+      subject={{ kind: "draft", taskId }}
+      target={target}
+      projectLabel={crossProjectLabel}
+      status={projectStatus(target)}
+      closing={closing}
+      onClose={closeArtifact}
+      onExitAnimationEnd={onExitAnimationEnd}
+      position={besideTask ? "left-of-task" : "right"}
+    />
+  );
+
+  if (target.kind === "project") {
+    return (
+      <VtbEntityScopeProvider value={target}>{panel}</VtbEntityScopeProvider>
+    );
+  }
+
+  return panel;
+}
+
+function selectionKey(selection: EntityArtifactSelection): string {
+  const subject =
+    selection.kind === "file"
+      ? selection.id
+      : `draft:${selection.taskId ?? "project"}`;
+
+  return `${projectTargetKey(selection.target)}:${subject}`;
 }
 
 function ArtifactPanelPresence() {
@@ -196,9 +264,21 @@ function ArtifactPanelPresence() {
   const active = artifact ?? lastArtifact.current;
   if (!mounted || !active) return null;
 
+  if (active.kind === "draft") {
+    return (
+      <DraftArtifactPanel
+        key={selectionKey(active)}
+        taskId={active.taskId}
+        target={active.target}
+        closing={closing}
+        onExitAnimationEnd={onAnimationEnd}
+      />
+    );
+  }
+
   return (
     <ResolvedArtifactPanel
-      key={`${projectTargetKey(active.target)}:${active.id}`}
+      key={selectionKey(active)}
       artifactId={active.id}
       target={active.target}
       closing={closing}

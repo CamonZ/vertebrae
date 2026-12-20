@@ -110,6 +110,8 @@ export const PANEL_WIDE_SHORTCUT: ChatShortcutDefinition = {
 
 export const DRAFT_CREATE_SHORTCUT = def(["meta"], ["Enter"], "↵", "Create the record");
 
+export const ARTIFACT_SAVE_SHORTCUT = def(["meta"], ["s", "S"], "S", "Save the artifact", ["KeyS"]);
+
 export const SIDE_COLUMN_SHORTCUTS = {
   toggle: def(["meta", "shift"], ["b", "B"], "B", "Show or hide the side column", ["KeyB"]),
   changes: def(["ctrl", "meta"], ["1"], "1", "Show or hide Changes", ["Digit1"]),
