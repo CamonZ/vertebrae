@@ -39,7 +39,7 @@ describe("RunsInChatButton", () => {
     rollups = { ...emptyRollups, totalRuns: 10, totalAttempts: 104 };
   });
 
-  it("renders pluralized live subtree counts and disables when empty", () => {
+  it("renders pluralized live subtree counts and hides when there are no runs", () => {
     const { rerender } = render(<RunsInChatButton taskId="task-1" />);
     expect(screen.getByTestId("task-detail-runs-in-chat")).toHaveTextContent(
       "Open in chat · 10 subtree runs · 104 executions",
@@ -53,7 +53,7 @@ describe("RunsInChatButton", () => {
 
     rollups = emptyRollups;
     rerender(<RunsInChatButton taskId="task-1" />);
-    expect(screen.getByTestId("task-detail-runs-in-chat")).toBeDisabled();
+    expect(screen.queryByTestId("task-detail-runs-in-chat")).not.toBeInTheDocument();
   });
 
   it("opens the resolved run in chat and closes the detail panel", async () => {

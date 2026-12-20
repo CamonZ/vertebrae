@@ -453,6 +453,14 @@ pub const UPSERT_SECTION: &str = r#"
     }
 "#;
 
+pub const REORDER_SECTION: &str = r#"
+    mutation ReorderSection($id: Uuid4!, $section_order: Int!) {
+        update_section(id: $id, section_order: $section_order) {
+            id
+        }
+    }
+"#;
+
 pub const UPDATE_SECTION: &str = r#"
     mutation UpdateSection(
         $id: Uuid4!,

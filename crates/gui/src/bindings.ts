@@ -470,15 +470,17 @@ async editSection(scope: ProjectScope, taskId: string, sectionType: string, ordi
     else return { status: "error", error: e  as any };
 }
 },
-/**
- * Toggle the completion status of a checklist item
- * 
- * Marks a checklist item as done or not done by toggling its done flag.
- * For checklist item sections only (other types will return an error).
- */
-async toggleChecklistItemDone(scope: ProjectScope, taskId: string, ordinal: number) : Promise<Result<Section, CommandError>> {
+async toggleSectionDone(scope: ProjectScope, taskId: string, sectionType: string, ordinal: number) : Promise<Result<Section, CommandError>> {
     try {
-    return { status: "ok", data: await TAURI_INVOKE("toggle_checklist_item_done", { scope, taskId, ordinal }) };
+    return { status: "ok", data: await TAURI_INVOKE("toggle_section_done", { scope, taskId, sectionType, ordinal }) };
+} catch (e) {
+    if(e instanceof Error) throw e;
+    else return { status: "error", error: e  as any };
+}
+},
+async swapSections(scope: ProjectScope, taskId: string, sectionType: string, ordinals: [number, number]) : Promise<Result<null, CommandError>> {
+    try {
+    return { status: "ok", data: await TAURI_INVOKE("swap_sections", { scope, taskId, sectionType, ordinals }) };
 } catch (e) {
     if(e instanceof Error) throw e;
     else return { status: "error", error: e  as any };
@@ -3343,24 +3345,24 @@ export type LocalChatReasoningEffortOption = { id: string; label: string }
 export type LocalChatSessionEndEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id: string; thread_id?: string | null; is_root: boolean; duration_ms: number; cost_usd: number; num_turns: number; result: string; is_error: boolean; context_tokens: number; context_window: number; item_id?: string | null; completion_status?: string | null }
 export type LocalChatSessionError = { SessionExists: string } | { SessionNotFound: string } | { SendFailed: string } | { CompactionFailed: string } | { SpawnFailed: string } | { StartFailed: string } | { UnavailableHarness: { harness: LocalChatHarnessKind; reason: string | null } } | { UnsupportedHarness: LocalChatHarnessKind } | { InvalidChatSessionId: string } | { InvalidRecordingWorktree: string } | { RunFailed: string } | { RunStopped: Record<string, never> }
 export type LocalChatSessionErrorEvent = { backend_session_id: string; harness: LocalChatHarnessKind; turn_id?: string | null; thread_id?: string | null; is_root?: boolean; error: string; item_id?: string | null }
-export type LocalChatSessionIndexEntry = ({ label: string; title: string | null; titleStatus: string | null; titleConfidence: number | null; titleUserMessageCount: number; harness: LocalChatHarnessKind;
+export type LocalChatSessionIndexEntry = ({ label: string; title: string | null; titleStatus: string | null; titleConfidence: number | null; titleUserMessageCount: number; harness: LocalChatHarnessKind; 
 /**
  * Provider the session was started with; absent means the harness's
  * built-in provider.
  */
-providerId?: string | null; model: string | null; selectedModelId: string | null; selectedReasoningEffort: string | null; selectedSpeedTier?: string | null; selectedPersonality: string | null; permissionMode: PermissionMode | null; createdAt: string; updatedAt: string; providerResumeId: string | null;
+providerId?: string | null; model: string | null; selectedModelId: string | null; selectedReasoningEffort: string | null; selectedSpeedTier?: string | null; selectedPersonality: string | null; permissionMode: PermissionMode | null; createdAt: string; updatedAt: string; providerResumeId: string | null; 
 /**
  * Provider lineage used to group history without opening conversations.
  */
-providerParentResumeId?: string | null; threadTotalTokens: number | null; messageCount: number; hasUserMessage?: boolean | null; lifecycle: string; status: string }) & { activityStatus?: LocalChatActivityStatus;
+providerParentResumeId?: string | null; threadTotalTokens: number | null; messageCount: number; hasUserMessage?: boolean | null; lifecycle: string; status: string }) & { activityStatus?: LocalChatActivityStatus; 
 /**
  * Optional association metadata; no raw tool payloads.
  */
-association?: JsonValue | null; id: string; discussionBinding?: LocalChatDiscussionBinding | null; projectPath: string | null;
+association?: JsonValue | null; id: string; discussionBinding?: LocalChatDiscussionBinding | null; projectPath: string | null; 
 /**
  * Local steering attribution for provider transcripts without turn boundaries.
  */
-steeringTurnIds?: Partial<{ [key in string]: string }> | null; queuedMessages?: string[] | null; parentChatId?: string | null;
+steeringTurnIds?: Partial<{ [key in string]: string }> | null; queuedMessages?: string[] | null; parentChatId?: string | null; 
 /**
  * Waiting `human_input` gate the chat resolves; Resolve reopens the chat
  * bound to the same run and step.
@@ -4551,11 +4553,11 @@ title: string | null;
 /**
  * New description (if provided, null clears it)
  */
-description: string | null; 
+description?: string | null; 
 /**
  * New priority (if provided, null clears it)
  */
-priority: string | null; 
+priority?: string | null; 
 /**
  * Tags to add
  */

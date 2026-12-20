@@ -12,6 +12,7 @@ import {
 } from "./AtlasEntityPanel";
 import { useResolvedProjectTarget } from "./shared/vtbEntityScope";
 import { TaskDetailPanel } from "./TaskDetail";
+import { TaskDraftPanel } from "./TaskDetail/TaskDraftPanel";
 import "./WorkflowAtlas/WorkflowAtlas.css";
 
 function panelIdForSelection(
@@ -19,13 +20,64 @@ function panelIdForSelection(
   target: ProjectTarget
 ): string {
   if (
-    selection.type === "task" &&
+    (selection.type === "task" || selection.type === "draft") &&
     target.kind !== "unavailable" &&
     target.kind !== "loading"
   ) {
     return TASK_DETAIL_PANEL_ID;
   }
   return GLOBAL_ENTITY_PANEL_ID;
+}
+
+type TaskSlotSelection = Extract<EntityPanelSelection, { type: "task" } | { type: "draft" }>;
+
+function TaskSlotPanel({
+  selection,
+  selectionRevision,
+  target,
+  closing,
+  onExitAnimationEnd,
+  onClose,
+  onTaskSelect,
+}: {
+  selection: TaskSlotSelection;
+  selectionRevision: number;
+  target: ProjectTarget;
+  closing: boolean;
+  onExitAnimationEnd: (event: { target: EventTarget; currentTarget: EventTarget }) => void;
+  onClose: () => void;
+  onTaskSelect: (taskId: string) => void;
+}) {
+  const exit = { closing, onExitAnimationEnd, onClose };
+
+  if (target.kind === "loading") {
+    return <StatusEntityPanel title="Loading" message="Resolving conversation project..." {...exit} />;
+  }
+
+  if (target.kind === "unavailable") {
+    return <StatusEntityPanel title="Project unavailable" message={UNAVAILABLE_PROJECT_MESSAGE} {...exit} />;
+  }
+
+  if (selection.type === "draft") {
+    return (
+      <TaskDraftPanel
+        key={`draft:${projectTargetKey(target)}:${String(selectionRevision)}`}
+        parentId={selection.parentId}
+        target={target}
+        {...exit}
+      />
+    );
+  }
+
+  return (
+    <TaskDetailPanel
+      key={`task:${projectTargetKey(target)}:${selection.taskId}`}
+      taskId={selection.taskId}
+      target={target}
+      onTaskSelect={onTaskSelect}
+      {...exit}
+    />
+  );
 }
 
 function PrimaryEntityPanel() {
@@ -68,41 +120,16 @@ function PrimaryEntityPanel() {
 
   if (!panelMounted || !activeSelection) return null;
 
-  if (activeSelection.type === "task") {
-    if (resolvedTarget.kind === "loading") {
-      return (
-        <StatusEntityPanel
-          title="Loading"
-          message="Resolving conversation project..."
-          closing={panelClosing}
-          onExitAnimationEnd={panelOnAnimationEnd}
-          onClose={close}
-        />
-      );
-    }
-    if (resolvedTarget.kind === "unavailable") {
-      return (
-        <StatusEntityPanel
-          title="Project unavailable"
-          message={UNAVAILABLE_PROJECT_MESSAGE}
-          closing={panelClosing}
-          onExitAnimationEnd={panelOnAnimationEnd}
-          onClose={close}
-        />
-      );
-    }
-
+  if (activeSelection.type === "task" || activeSelection.type === "draft") {
     return (
-      <TaskDetailPanel
-        key={`task:${projectTargetKey(resolvedTarget)}:${activeSelection.taskId}`}
-        taskId={activeSelection.taskId}
+      <TaskSlotPanel
+        selection={activeSelection}
+        selectionRevision={selectionRevision}
         target={resolvedTarget}
         closing={panelClosing}
         onExitAnimationEnd={panelOnAnimationEnd}
         onClose={close}
-        onTaskSelect={(nextTaskId) => {
-          openTask(nextTaskId, resolvedTarget);
-        }}
+        onTaskSelect={(nextTaskId) => { openTask(nextTaskId, resolvedTarget); }}
       />
     );
   }

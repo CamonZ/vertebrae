@@ -34,6 +34,7 @@
   background: var(--surface-content);
   border-radius: var(--r-lg);
   animation: panel-drill-right var(--t-slow) var(--ease);
+  transition: border-color var(--t-fast) var(--ease);
 }
 
 /* Notifications are deliberately independent of the side-panel stack: keep
@@ -68,18 +69,6 @@
   touch-action: none;
 }
 
-.detail.detail-float .detail-resize-handle::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: transparent;
-  transition: background var(--t-fast, 120ms) var(--ease, ease);
-}
-
-.detail.detail-float .detail-resize-handle:hover::after,
-.detail.detail-float .detail-resize-handle[data-resizing]::after {
-  background: var(--fg-mute);
+.detail.detail-float:has(.detail-resize-handle:is(:hover, [data-resizing])) {
+  border-left-color: var(--line-strong);
 }

@@ -102,6 +102,14 @@ export const WORKSPACE_SHORTCUTS = {
 
 export type WorkspaceShortcutId = keyof typeof WORKSPACE_SHORTCUTS;
 
+export const PANEL_WIDE_SHORTCUT: ChatShortcutDefinition = {
+  modifiers: ["meta", "shift"],
+  ...BACKSLASH,
+  label: "Widen or restore the side panel",
+};
+
+export const DRAFT_CREATE_SHORTCUT = def(["meta"], ["Enter"], "↵", "Create the record");
+
 export const SIDE_COLUMN_SHORTCUTS = {
   toggle: def(["meta", "shift"], ["b", "B"], "B", "Show or hide the side column", ["KeyB"]),
   changes: def(["ctrl", "meta"], ["1"], "1", "Show or hide Changes", ["Digit1"]),

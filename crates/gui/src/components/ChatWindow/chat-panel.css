@@ -133,7 +133,8 @@
   transition:
     left var(--t-slow) var(--ease),
     right var(--t-slow) var(--ease),
-    box-shadow var(--t-base) var(--ease);
+    box-shadow var(--t-base) var(--ease),
+    border-color var(--t-fast) var(--ease);
 }
 .hc-panel[data-resizing],
 .hc-panel.is-closing {
@@ -158,15 +159,17 @@
 .hc-panel .hc-history-resize-handle::after {
   content: "";
   position: absolute;
-  top: 0;
-  bottom: 0;
-  left: 3px;
-  width: 2px;
+  top: var(--s-3);
+  bottom: var(--s-3);
+  left: 4px;
+  width: 1px;
   background: transparent;
   transition: background var(--t-fast, 120ms) var(--ease, ease);
 }
 .hc-panel .hc-history-resize-handle:hover::after,
-.hc-panel .hc-history-resize-handle[data-resizing]::after,
+.hc-panel .hc-history-resize-handle[data-resizing]::after {
+  background: var(--line-strong);
+}
 .hc-panel .hc-history-resize-handle:focus-visible::after {
   background: var(--fg-mute);
 }
@@ -288,19 +291,8 @@
   cursor: ew-resize;
   touch-action: none;
 }
-.hc-panel .hc-resize-handle::after {
-  content: "";
-  position: absolute;
-  left: 0;
-  top: 0;
-  bottom: 0;
-  width: 2px;
-  background: transparent;
-  transition: background var(--t-fast, 120ms) var(--ease, ease);
-}
-.hc-panel .hc-resize-handle:hover::after,
-.hc-panel .hc-resize-handle[data-resizing]::after {
-  background: var(--fg-mute);
+.hc-panel:has(.hc-resize-handle:is(:hover, [data-resizing])) {
+  border-left-color: var(--line-strong);
 }
 
 /* ── Chat header + footer ───────────────────────────────────────────────────

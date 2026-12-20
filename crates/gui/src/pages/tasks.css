@@ -546,6 +546,7 @@
 .tasks-v2-detail-shell .t-detail-head {
   flex-shrink: 0;
   gap: var(--s-2h);
+  border-bottom: none;
 }
 
 .tasks-v2-detail-shell .t-detail-head h3 {
@@ -565,7 +566,6 @@
 
 .tasks-v2-detail-shell .accordion {
   border: none;
-  border-bottom: 1px solid var(--line);
   background: transparent;
 }
 
@@ -573,16 +573,30 @@
   /* Non-sticky (override the shared SectionGroup `sticky top-0`): the reference
      detail body scrolls section headers away with the content (no pinned bar),
      and a pinned transparent header would let scrolled content bleed through it.
-     Transparent fill so the header reads as the same surface as the panel. */
-  position: static;
-  padding: 10px var(--s-5);
+     Transparent fill so the header reads as the same surface as the panel;
+     relative so the caret can sit in the left gutter. */
+  position: relative;
+  padding: var(--s-2) var(--s-5);
   background: transparent;
+  color: var(--fg-mute);
+  transition: color var(--t-fast) var(--ease);
 }
 
+/* Group headings stay quiet: the caret only shows while hovering an open group,
+   and a collapsed group keeps it so its hidden content stays discoverable. */
 .tasks-v2-detail-shell .accordion > button:hover {
-  /* Subtle translucent hover so the affordance reads against the transparent
-     resting state without snapping to an opaque band. */
-  background: color-mix(in oklch, var(--fg) 6%, transparent);
+  background: transparent;
+  color: var(--fg);
+}
+
+.tasks-v2-detail-shell .accordion > button > span:first-child {
+  position: absolute;
+  left: calc(var(--s-5) - var(--s-3h));
+  transition: opacity var(--t-fast) var(--ease), transform var(--t-base) var(--ease);
+}
+
+.tasks-v2-detail-shell .accordion > button[aria-expanded="true"]:not(:hover, :focus-visible) > span:first-child {
+  opacity: 0;
 }
 
 .tasks-v2-detail-shell .accordion > div > div {
@@ -599,11 +613,14 @@
   display: none;
 }
 
-/* Compact traces entry point at the foot of the detail body
-   (docs/design tasks-detail.jsx `.t-traces`): a solid-outlined full-width button
-   that turns to an accent outline on hover. */
+.tasks-v2-detail-shell .accordion > button[aria-expanded="true"] + div {
+  overflow: visible;
+}
+
+/* Quiet run entry point at the foot of the detail body: plain text that takes
+   the accent on hover instead of an outlined card. */
 .tasks-v2-detail-shell .t-traces-slot {
-  padding: var(--s-3) var(--s-5) var(--s-5);
+  padding: var(--s-2) var(--s-5) var(--s-5);
 }
 
 .tasks-v2-detail-shell .t-traces {
@@ -612,9 +629,9 @@
   justify-content: space-between;
   gap: var(--s-3);
   width: 100%;
-  padding: var(--s-2) var(--s-3);
+  padding: var(--s-1h) 0;
   background: transparent;
-  border: 1px solid var(--line-strong);
+  border: none;
   border-radius: var(--r-sm);
   font-family: var(--sans);
   font-size: var(--text-secondary);
@@ -624,15 +641,12 @@
 }
 
 .tasks-v2-detail-shell .t-traces:hover {
-  border-style: solid;
-  border-color: var(--accent);
   color: var(--accent);
-  background: var(--accent-wash);
 }
 
 /* Counts are sans tabular figures: the serif italic zero read as a stray "o". */
 .tasks-v2-detail-shell .t-traces em {
-  color: var(--fg);
+  color: inherit;
   font-family: var(--sans);
   font-style: normal;
   font-variant-numeric: tabular-nums;

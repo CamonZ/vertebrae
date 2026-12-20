@@ -382,6 +382,41 @@ async fn update_task_clears_priority() {
 }
 
 #[tokio::test]
+async fn update_task_applies_tag_changes() {
+    let app = build_app_with_services();
+    let state = app.state::<AppState>();
+    let services = state.services.read().await.clone().unwrap();
+    let id = services
+        .create_task(vertebrae_core::CreateTaskOptions::new("Task".to_string()).with_tag("old"))
+        .await
+        .unwrap();
+
+    let opts = crate::types::UpdateTaskOptions {
+        add_tags: vec!["ui".to_string()],
+        remove_tags: vec!["old".to_string()],
+        ..Default::default()
+    };
+    update_task(state, test_scope(), id.clone().to_string(), opts)
+        .await
+        .unwrap();
+
+    let task = services.get_task(id).await.unwrap();
+    assert_eq!(task.tags, vec!["ui".to_string()]);
+}
+
+#[test]
+fn update_options_read_null_as_clear_and_absent_as_unchanged() {
+    let cleared: crate::types::UpdateTaskOptions =
+        serde_json::from_str(r#"{"title":null,"description":null,"priority":null,"level":null,"archived":null,"worktree":null}"#).unwrap();
+    let untouched: crate::types::UpdateTaskOptions = serde_json::from_str("{}").unwrap();
+
+    assert_eq!(cleared.priority, Some(None));
+    assert_eq!(cleared.description, Some(None));
+    assert_eq!(untouched.priority, None);
+    assert_eq!(untouched.description, None);
+}
+
+#[tokio::test]
 async fn update_task_nonexistent_returns_error() {
     let app = build_app_with_services();
     let state = app.state::<AppState>();
@@ -851,7 +886,7 @@ async fn remove_section_invalid_type_returns_error() {
 }
 
 #[tokio::test]
-async fn toggle_checklist_item_done_toggles_item() {
+async fn toggle_section_done_toggles_only_the_named_section_type() {
     let app = build_app_with_services();
     let state: tauri::State<'_, AppState> = app.state();
     let id = create_task(
@@ -865,22 +900,87 @@ async fn toggle_checklist_item_done_toggles_item() {
     .await
     .unwrap();
 
-    add_section(
+    for section_type in ["checklist_item", "testing_criterion"] {
+        add_section(
+            state.clone(),
+            test_scope(),
+            id.clone(),
+            section_type.to_string(),
+            Some("Do it".to_string()),
+        )
+        .await
+        .unwrap();
+    }
+
+    toggle_section_done(
         state.clone(),
         test_scope(),
         id.clone(),
-        "checklist_item".to_string(),
-        Some("Do it".to_string()),
+        "testing_criterion".to_string(),
+        0,
     )
     .await
     .unwrap();
 
-    toggle_checklist_item_done(state.clone(), test_scope(), id.clone(), 0)
+    let task = get_task(state, id, None).await.unwrap();
+    let done = |section_type: vertebrae_core::SectionType| {
+        task.sections
+            .iter()
+            .find(|section| section.section_type == section_type)
+            .and_then(|section| section.done)
+    };
+    assert_eq!(
+        done(vertebrae_core::SectionType::TestingCriterion),
+        Some(true)
+    );
+    assert_ne!(done(vertebrae_core::SectionType::ChecklistItem), Some(true));
+}
+
+#[tokio::test]
+async fn swap_sections_exchanges_the_two_orders() {
+    let app = build_app_with_services();
+    let state: tauri::State<'_, AppState> = app.state();
+    let id = create_task(
+        state.clone(),
+        test_scope(),
+        "Task".to_string(),
+        None,
+        None,
+        None,
+    )
+    .await
+    .unwrap();
+
+    for content in ["First", "Second"] {
+        add_section(
+            state.clone(),
+            test_scope(),
+            id.clone(),
+            "constraint".to_string(),
+            Some(content.to_string()),
+        )
         .await
         .unwrap();
+    }
+
+    swap_sections(
+        state.clone(),
+        test_scope(),
+        id.clone(),
+        "constraint".to_string(),
+        (0, 1),
+    )
+    .await
+    .unwrap();
 
     let task = get_task(state, id, None).await.unwrap();
-    assert_eq!(task.sections[0].done, Some(true));
+    let mut constraints: Vec<_> = task
+        .sections
+        .iter()
+        .map(|section| (section.order, section.content.as_str()))
+        .collect();
+    constraints.sort();
+    assert_eq!(constraints, vec![(Some(0), "Second"), (Some(1), "First")]);
 }
 
 // ========================================================================

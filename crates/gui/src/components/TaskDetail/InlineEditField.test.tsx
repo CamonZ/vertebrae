@@ -1,181 +1,111 @@
-import { describe, it, expect, vi, beforeEach } from "vitest";
+import { describe, it, expect, vi } from "vitest";
 import { render, screen, fireEvent, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { InlineEditField } from "./InlineEditField";
 
+function renderField(props: Partial<React.ComponentProps<typeof InlineEditField>> = {}) {
+  const onSave = vi.fn().mockResolvedValue(undefined);
+  const view = render(
+    <div>
+      <InlineEditField label="Field" value="Test value" onSave={onSave} {...props} />
+      <button type="button">Elsewhere</button>
+    </div>,
+  );
+
+  return { ...view, onSave: props.onSave ?? onSave };
+}
+
 describe("InlineEditField", () => {
-  const defaultProps = {
-    value: "Test value",
-    onSave: vi.fn(),
-  };
+  it("shows the value, or an action-worded placeholder, and edits in place on click or Enter", async () => {
+    const { rerender } = render(<InlineEditField label="Tags" value="" onSave={vi.fn()} />);
+    expect(screen.getByRole("button", { name: "Add tags" })).toBeInTheDocument();
 
-  beforeEach(() => {
-    vi.clearAllMocks();
+    rerender(<InlineEditField label="Tags" value="alpha" onSave={vi.fn()} />);
+    screen.getByRole("button", { name: "alpha" }).focus();
+    await userEvent.keyboard("{Enter}");
+
+    expect(screen.getByRole("textbox", { name: "Tags" })).toHaveValue("alpha");
+    expect(screen.getByRole("textbox", { name: "Tags" })).toHaveFocus();
   });
 
-  it("renders value or placeholder and enters edit mode on click", async () => {
-    const { rerender } = render(<InlineEditField {...defaultProps} value="" />);
-    expect(screen.getByText("Click to edit")).toBeInTheDocument();
+  it("keeps a single-line field free of buttons: Enter saves, Escape reverts", async () => {
+    const { onSave } = renderField();
 
-    rerender(<InlineEditField {...defaultProps} />);
     await userEvent.click(screen.getByText("Test value"));
+    expect(screen.queryByRole("button", { name: /save|cancel/i })).not.toBeInTheDocument();
 
-    expect(screen.getByRole("textbox")).toHaveValue("Test value");
-    expect(screen.getByRole("button", { name: /save/i })).toBeInTheDocument();
-    expect(screen.getByRole("button", { name: /cancel/i })).toBeInTheDocument();
-    expect(document.querySelector(".bg-warn")).toBeInTheDocument();
-  });
-
-  it("saves on check click or Enter, skips unchanged, and cancels on Cancel or Escape", async () => {
-    const onSave = vi.fn().mockResolvedValue(undefined);
-    render(<InlineEditField {...defaultProps} onSave={onSave} />);
-
-    // Unchanged does not call onSave
-    await userEvent.click(screen.getByText("Test value"));
-    await userEvent.click(screen.getByRole("button", { name: /save/i }));
-    expect(onSave).not.toHaveBeenCalled();
-
-    // Cancel reverts
-    await userEvent.click(screen.getByText("Test value"));
     await userEvent.clear(screen.getByRole("textbox"));
-    await userEvent.type(screen.getByRole("textbox"), "Discard");
-    await userEvent.click(screen.getByRole("button", { name: /cancel/i }));
+    await userEvent.type(screen.getByRole("textbox"), "Discard{Escape}");
     expect(screen.getByText("Test value")).toBeInTheDocument();
 
-    // Escape cancels
-    await userEvent.click(screen.getByText("Test value"));
-    await userEvent.keyboard("{Escape}");
-    expect(screen.queryByRole("textbox")).not.toBeInTheDocument();
-
-    // Enter saves
     await userEvent.click(screen.getByText("Test value"));
     await userEvent.clear(screen.getByRole("textbox"));
     await userEvent.type(screen.getByRole("textbox"), "New value{Enter}");
-    await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith("New value");
-    });
+    await waitFor(() => { expect(onSave).toHaveBeenCalledWith("New value"); });
   });
 
-  it("supports multiline textarea with resize, monospace, and Ctrl+Enter save", async () => {
-    const onSave = vi.fn().mockResolvedValue(undefined);
-    const { rerender } = render(
-      <InlineEditField {...defaultProps} onSave={onSave} multiline rows={4} monospace />,
-    );
+  it("saves when focus leaves the field and abandons a blank draft without an error", async () => {
+    const { onSave } = renderField({ allowEmpty: false });
+
+    await userEvent.click(screen.getByText("Test value"));
+    await userEvent.type(screen.getByRole("textbox"), " more");
+    await userEvent.click(screen.getByRole("button", { name: "Elsewhere" }));
+    await waitFor(() => { expect(onSave).toHaveBeenCalledWith("Test value more"); });
+
+    await userEvent.click(screen.getByText("Test value"));
+    await userEvent.clear(screen.getByRole("textbox"));
+    await userEvent.click(screen.getByRole("button", { name: "Elsewhere" }));
+    expect(screen.queryByRole("alert")).not.toBeInTheDocument();
+    expect(onSave).toHaveBeenCalledTimes(1);
+  });
+
+  it("gives multiline fields a footer with the shortcut, and saves on Command-Enter, not Enter", async () => {
+    const onDelete = vi.fn();
+    const { onSave } = renderField({ multiline: true, onDelete });
 
     await userEvent.click(screen.getByText("Test value"));
     const textarea = screen.getByRole("textbox");
     expect(textarea.tagName).toBe("TEXTAREA");
-    expect(textarea).toHaveAttribute("rows", "4");
-    expect(textarea).toHaveClass("resize-y", "font-mono");
+    expect(screen.getByText(/to save · Esc to cancel/)).toBeInTheDocument();
 
-    await userEvent.clear(textarea);
-    await userEvent.type(textarea, "Line 1{Enter}");
+    await userEvent.type(textarea, "{Enter}Line 2");
     expect(onSave).not.toHaveBeenCalled();
 
-    fireEvent.keyDown(textarea, { key: "Enter", ctrlKey: true });
-    await waitFor(() => {
-      expect(onSave).toHaveBeenCalled();
-    });
+    fireEvent.keyDown(textarea, { key: "Enter", metaKey: true });
+    await waitFor(() => { expect(onSave).toHaveBeenCalledWith("Test value\nLine 2"); });
 
-    rerender(<InlineEditField {...defaultProps} multiline resize="none" />);
-    await userEvent.click(screen.getByText("Test value"));
-    expect(screen.getByRole("textbox")).toHaveClass("resize-none");
+    await userEvent.click(screen.getByText(/Test value/));
+    await userEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(onDelete).toHaveBeenCalled();
   });
 
-  it("validates empty and custom rules, clearing error on change", async () => {
-    const validate = vi.fn().mockReturnValue("Invalid input");
-    const { rerender } = render(<InlineEditField {...defaultProps} allowEmpty={false} />);
+  it("keeps editing with the error shown, marked invalid, when validation or saving fails", async () => {
+    const onSave = vi.fn().mockRejectedValueOnce(new Error("Save failed"));
+    renderField({ onSave, validate: (value) => (value === "bad" ? "Not allowed" : null) });
 
     await userEvent.click(screen.getByText("Test value"));
     await userEvent.clear(screen.getByRole("textbox"));
-    await userEvent.click(screen.getByRole("button", { name: /save/i }));
-    expect(screen.getByText("This field cannot be empty")).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox"), "bad{Enter}");
+    expect(screen.getByRole("alert")).toHaveTextContent("Not allowed");
+    expect(screen.getByRole("textbox")).toHaveAttribute("aria-invalid", "true");
 
-    await userEvent.type(screen.getByRole("textbox"), "Ok");
-    expect(screen.queryByText("This field cannot be empty")).not.toBeInTheDocument();
-
-    rerender(<InlineEditField {...defaultProps} validate={validate} startInEditMode />);
-    await userEvent.click(screen.getByRole("button", { name: /save/i }));
-    expect(screen.getByText("Invalid input")).toBeInTheDocument();
+    await userEvent.type(screen.getByRole("textbox"), "ly fine{Enter}");
+    await waitFor(() => { expect(screen.getByRole("alert")).toHaveTextContent("Save failed"); });
+    expect(screen.getByRole("textbox")).toHaveValue("badly fine");
   });
 
-  it("shows error messages when onSave rejects", async () => {
-    const onSave = vi
-      .fn()
-      .mockRejectedValueOnce(new Error("Save failed"))
-      .mockRejectedValueOnce("Unknown error");
-    render(<InlineEditField {...defaultProps} onSave={onSave} startInEditMode />);
-
-    await userEvent.click(screen.getByRole("button", { name: /save/i }));
-    await waitFor(() => {
-      expect(screen.getByText("Save failed")).toBeInTheDocument();
-    });
-
-    await userEvent.click(screen.getByRole("button", { name: /save/i }));
-    await waitFor(() => {
-      expect(screen.getByText("Failed to save")).toBeInTheDocument();
-    });
-  });
-
-  it("disables controls and shows spinner while submitting", async () => {
-    const onSave = vi.fn().mockImplementation(() => new Promise(() => {}));
-    render(<InlineEditField {...defaultProps} onSave={onSave} startInEditMode />);
-
-    await userEvent.click(screen.getByRole("button", { name: /save/i }));
-    await waitFor(() => {
-      expect(screen.getByRole("textbox")).toBeDisabled();
-      expect(screen.getByRole("button", { name: /save/i })).toBeDisabled();
-      expect(screen.getByRole("button", { name: /cancel/i })).toBeDisabled();
-      expect(document.querySelector(".animate-spin")).toBeInTheDocument();
-    });
-  });
-
-  it("supports startInEditMode, onCancel, clearOnSave, compact, prefix, and onDelete", async () => {
-    const onSave = vi.fn().mockResolvedValue(undefined);
-    const onCancel = vi.fn();
-    const onDelete = vi.fn();
-
-    const { rerender } = render(
-      <InlineEditField
-        value=""
-        onSave={onSave}
-        onCancel={onCancel}
-        onDelete={onDelete}
-        startInEditMode
-        clearOnSave
-        compact
-        prefix={<span data-testid="custom-prefix">Prefix</span>}
-      />,
-    );
+  it("keeps focus while saving and stays open to add the next item when clearing on save", async () => {
+    let resolve = () => {};
+    const onSave = vi.fn().mockImplementation(() => new Promise<void>((done) => { resolve = done; }));
+    renderField({ value: "", onSave, startInEditMode: true, clearOnSave: true });
 
     const input = screen.getByRole("textbox");
-    expect(input).toHaveFocus();
-    expect(input).toHaveClass("px-2", "py-1");
-    expect(screen.getByTestId("custom-prefix")).toBeInTheDocument();
-
     await userEvent.type(input, "Added{Enter}");
-    await waitFor(() => {
-      expect(onSave).toHaveBeenCalledWith("Added");
-      expect(input).toHaveValue("");
-    });
+    expect(input).toHaveAttribute("aria-busy", "true");
+    expect(screen.getByLabelText("Saving")).toBeInTheDocument();
 
-    await userEvent.click(screen.getByRole("button", { name: /delete/i }));
-    expect(onDelete).toHaveBeenCalled();
-
-    input.focus();
-    await userEvent.keyboard("{Escape}");
-    expect(onCancel).toHaveBeenCalled();
-
-    rerender(
-      <InlineEditField
-        {...defaultProps}
-        onDelete={onDelete}
-        isDeleting
-      />,
-    );
-    await userEvent.click(screen.getByText("Test value"));
-    expect(screen.getByRole("textbox")).toBeDisabled();
-    expect(screen.getByRole("button", { name: /save/i })).toBeDisabled();
-    expect(screen.getByRole("button", { name: /delete/i }).querySelector(".animate-spin")).toBeInTheDocument();
+    resolve();
+    await waitFor(() => { expect(input).toHaveValue(""); });
+    expect(input).toHaveFocus();
   });
 });

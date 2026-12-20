@@ -710,6 +710,10 @@ select.ctl.ctl-field {
   border-radius: var(--r-lg);
   background: var(--bg-2);
 }
+.ovf[data-align="start"] .ovf-menu {
+  right: auto;
+  left: 0;
+}
 .ovf-item {
   display: flex;
   width: 100%;

@@ -222,6 +222,8 @@ export const useUIStore = create(
       closeArtifact: () => { project({ artifact: null }); },
       openTask: (taskId: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { select({ type: "task", taskId, target }); },
+      openDraft: (parentId: string | null, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
+        { select({ type: "draft", parentId, target }); },
       openWorkflow: (workflowId: string, target: ProjectTarget = SELECTED_PROJECT_TARGET) =>
         { select({ type: "workflow", workflowId, target }); },
       openStep: (

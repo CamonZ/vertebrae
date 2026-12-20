@@ -780,43 +780,83 @@ impl GraphqlClient {
             .await?)
     }
 
-    pub async fn toggle_checklist_item_done(
+    pub async fn toggle_section_done(
         &self,
         id: TaskId,
+        section_type: SectionType,
         section_order: u32,
     ) -> ServiceResult<Section> {
-        in_memory!(self, toggle_checklist_item_done(id, section_order));
+        in_memory!(self, toggle_section_done(id, section_type, section_order));
         let (_, rows) = self.fetch_task_with_row_ids(id).await?;
 
         let section = rows
             .sections
             .iter()
-            .find(|s| s.is(&SectionType::ChecklistItem, section_order))
+            .find(|s| s.is(&section_type, section_order))
             .ok_or_else(|| {
                 ServiceError::validation_failed(format!(
-                    "Checklist item section with section_order {} not found",
+                    "Section {} with order {} not found",
+                    section_type.as_str(),
                     section_order
                 ))
             })?;
 
-        let currently_done = section.done.unwrap_or(false);
-        let new_done = !currently_done;
-
-        let mut variables = json!({
+        let new_done = !section.done.unwrap_or(false);
+        let done_at = new_done.then(|| chrono::Utc::now().to_rfc3339());
+        let variables = json!({
             "id": section.id,
             "done": new_done,
+            "done_at": done_at,
         });
-
-        if new_done {
-            let now = chrono::Utc::now().to_rfc3339();
-            variables["done_at"] = json!(now);
-        } else {
-            variables["done_at"] = Value::Null;
-        }
 
         Ok(self
             .execute(tasks::UPDATE_SECTION, variables, "update_section")
             .await?)
+    }
+
+    pub async fn swap_section_orders(
+        &self,
+        id: TaskId,
+        section_type: SectionType,
+        first: u32,
+        second: u32,
+    ) -> ServiceResult<()> {
+        in_memory!(self, swap_section_orders(id, section_type, first, second));
+        let (_, rows) = self.fetch_task_with_row_ids(id).await?;
+
+        let find = |ordinal: u32| {
+            rows.sections
+                .iter()
+                .find(|s| s.is(&section_type, ordinal))
+                .ok_or_else(|| {
+                    ServiceError::validation_failed(format!(
+                        "Section {} with order {} not found",
+                        section_type.as_str(),
+                        ordinal
+                    ))
+                })
+        };
+        let first_row = find(first)?;
+        let second_row = find(second)?;
+
+        let parking_order = rows
+            .sections
+            .iter()
+            .filter(|s| s.section_type == section_type.as_str())
+            .filter_map(|s| s.section_order)
+            .max()
+            .unwrap_or(0)
+            + 1;
+
+        for (row, order) in [
+            (first_row, Some(parking_order)),
+            (second_row, first_row.section_order),
+            (first_row, second_row.section_order),
+        ] {
+            let variables = json!({ "id": row.id, "section_order": order });
+            self.execute_void(tasks::REORDER_SECTION, variables).await?;
+        }
+        Ok(())
     }
 
     pub async fn add_code_ref(&self, id: TaskId, code_ref: CodeRef) -> ServiceResult<()> {
@@ -2703,7 +2743,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn test_toggle_checklist_item_done_success() {
+    async fn test_toggle_section_done_success() {
         let server = MockServer::start().await;
 
         let mut task_data = gql_task_data("task-1", "Task");
@@ -2740,10 +2780,65 @@ mod tests {
 
         let service = create_wiremock_service(&server.uri());
         let result = service
-            .toggle_checklist_item_done(Id::fixture("task-1"), 0)
+            .toggle_section_done(Id::fixture("task-1"), SectionType::ChecklistItem, 0)
             .await;
 
         assert!(result.is_ok());
+    }
+
+    #[tokio::test]
+    async fn test_swap_section_orders_parks_first_section_past_the_last_order() {
+        let server = MockServer::start().await;
+
+        let mut task_data = gql_task_data("task-1", "Task");
+        task_data["sections"] = json!([
+            { "id": fid("sec-a"), "section_type": "constraint", "content": "A", "section_order": 0 },
+            { "id": fid("sec-b"), "section_type": "constraint", "content": "B", "section_order": 1 },
+            { "id": fid("sec-c"), "section_type": "constraint", "content": "C", "section_order": 4 },
+            { "id": fid("sec-g"), "section_type": "goal", "content": "G", "section_order": 9 }
+        ]);
+
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("GetTask"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "task": task_data }
+            })))
+            .mount(&server)
+            .await;
+
+        Mock::given(method("POST"))
+            .and(path("/graphql"))
+            .and(body_string_contains("ReorderSection"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "data": { "update_section": { "id": fid("sec-a") } }
+            })))
+            .expect(3)
+            .mount(&server)
+            .await;
+
+        let service = create_wiremock_service(&server.uri());
+        service
+            .swap_section_orders(Id::fixture("task-1"), SectionType::Constraint, 0, 1)
+            .await
+            .unwrap();
+
+        let reorders: Vec<(String, i64)> = server
+            .received_requests()
+            .await
+            .unwrap()
+            .iter()
+            .filter_map(|request| {
+                let body: Value = serde_json::from_slice(&request.body).ok()?;
+                let variables = body.get("variables")?;
+                let order = variables.get("section_order")?.as_i64()?;
+                Some((variables.get("id")?.as_str()?.to_string(), order))
+            })
+            .collect();
+        assert_eq!(
+            reorders,
+            vec![(fid("sec-a"), 5), (fid("sec-b"), 0), (fid("sec-a"), 1)]
+        );
     }
 
     #[tokio::test]

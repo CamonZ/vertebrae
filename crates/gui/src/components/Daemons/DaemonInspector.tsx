@@ -273,9 +273,9 @@ export function DaemonInspector({
                   <DetailEditorRow label="Name">
                     <div data-testid="daemon-inspector-name-editor">
                       <InlineEditField
+                        label="Name"
                         value={daemon.name ?? ""}
                         placeholder="Unnamed"
-                        compact
                         allowEmpty
                         disabled={actionBusy}
                         validate={(value) => validateDaemonName(value)}
@@ -296,13 +296,13 @@ export function DaemonInspector({
                   <DetailEditorRow label="Max concurrency">
                     <div data-testid="daemon-inspector-max-concurrency-editor">
                       <InlineEditField
+                        label="Max concurrency"
                         value={
                           daemon.max_concurrency == null
                             ? ""
                             : String(daemon.max_concurrency)
                         }
                         placeholder="Unlimited"
-                        compact
                         allowEmpty
                         monospace
                         disabled={actionBusy}

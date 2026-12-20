@@ -1,179 +1,258 @@
-import { useState, useCallback, useRef, useEffect, type KeyboardEvent, type ChangeEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FocusEvent, type KeyboardEvent, type ReactNode } from "react";
+import { Button } from "../atoms/Button";
+import { Spinner } from "../Spinner";
+import { commentShortcutText } from "../ChatWindow/chatShortcuts";
+import { decideCommit, type CommitTrigger } from "./inlineEditModel";
 
 export interface InlineEditFieldProps {
+  label: string;
   value: string;
   placeholder?: string;
   multiline?: boolean;
   rows?: number;
-  resize?: "none" | "vertical" | "horizontal" | "both";
+  resize?: "none" | "vertical";
   onSave: (value: string) => Promise<void>;
   validate?: (value: string) => string | null;
   allowEmpty?: boolean;
-  displayClassName?: string;
-  displayPadding?: string;
   startInEditMode?: boolean;
   onCancel?: () => void;
   clearOnSave?: boolean;
-  prefix?: React.ReactNode;
-  compact?: boolean;
   onDelete?: () => void;
-  isDeleting?: boolean;
   monospace?: boolean;
   disabled?: boolean;
-  renderDisplay?: (value: string) => React.ReactNode;
+  renderDisplay?: (value: string) => ReactNode;
+  inputClassName?: string;
 }
 
-const RESIZE_CLASSES = { none: "resize-none", vertical: "resize-y", horizontal: "resize-x", both: "resize" } as const;
+const SHELL = "-mx-1.5 min-w-0 rounded-[var(--radius-sm)] border px-1.5 py-0.5";
+const TEXT = "text-content text-[var(--color-fg)]";
 
-const SpinnerIcon = () => (
-  <svg className="h-4 w-4 animate-spin" fill="none" viewBox="0 0 24 24">
-    <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
-    <path className="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z" />
-  </svg>
-);
+type FieldElement = HTMLInputElement | HTMLTextAreaElement;
 
-function ActionButtons({
-  compact, multiline, disabled, isSubmitting, isDeleting, onSave, onCancel, onDelete,
-}: {
-  compact: boolean; multiline: boolean; disabled: boolean; isSubmitting: boolean; isDeleting: boolean;
-  onSave: () => void; onCancel: () => void; onDelete: (() => void) | undefined;
-}) {
-  const pad = compact ? "p-1" : "p-1.5";
-  const busy = disabled || isSubmitting || isDeleting;
-  return (
-    <div className={`flex-shrink-0 flex items-center gap-1 ${compact ? "mt-0.5" : "mt-1.5"}`}>
-      <button type="button" onClick={onSave} disabled={busy} className={`${pad} rounded text-warn hover:bg-warn/10 transition-colors disabled:opacity-50 cursor-pointer`} title={multiline ? "Save (Ctrl+Enter)" : "Save (Enter)"} aria-label="Save">
-        {isSubmitting ? <SpinnerIcon /> : (
-          <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M5 13l4 4L19 7" /></svg>
-        )}
-      </button>
-      <button type="button" onClick={onCancel} disabled={isSubmitting || isDeleting} className={`${pad} rounded text-fg-mute hover:bg-bg-2 hover:text-fg transition-colors disabled:opacity-50 cursor-pointer`} title="Cancel (Esc)" aria-label="Cancel">
-        <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" /></svg>
-      </button>
-      {onDelete && (
-        <button type="button" onClick={onDelete} disabled={busy} className={`${pad} rounded text-fg-mute hover:bg-err/10 hover:text-err transition-colors disabled:opacity-50 cursor-pointer`} title="Delete" aria-label="Delete">
-          {isDeleting ? <SpinnerIcon /> : (
-            <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path strokeLinecap="round" strokeLinejoin="round" strokeWidth={1.5} d="M19 7l-.867 12.142A2 2 0 0116.138 21H7.862a2 2 0 01-1.995-1.858L5 7m5 4v6m4-6v6m1-10V4a1 1 0 00-1-1h-4a1 1 0 00-1 1v3M4 7h16" /></svg>
-          )}
-        </button>
-      )}
-    </div>
-  );
-}
+function useInlineEdit(props: InlineEditFieldProps) {
+  const { value, allowEmpty = true, validate, onSave, onCancel, startInEditMode = false, clearOnSave = false, disabled = false } = props;
 
-function EditView({
-  editValue, placeholder, multiline, rows, resize, prefix, compact, monospace, inputDisabled,
-  isSubmitting, isDeleting, disabled, error, inputRef, onChange, onKeyDown, onSave, onCancel, onDelete,
-}: {
-  editValue: string; placeholder: string; multiline: boolean; rows: number; resize: keyof typeof RESIZE_CLASSES;
-  prefix: React.ReactNode; compact: boolean; monospace: boolean; inputDisabled: boolean; isSubmitting: boolean;
-  isDeleting: boolean; disabled: boolean; error: string | null;
-  inputRef: React.RefObject<HTMLInputElement | HTMLTextAreaElement | null>;
-  onChange: (e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
-  onKeyDown: (e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => void;
-  onSave: () => void; onCancel: () => void; onDelete: (() => void) | undefined;
-}) {
-  const sharedClass = `flex-1 bg-bg-1 border border-border rounded ${compact ? "px-2 py-1" : "px-3 py-2"} text-content ${monospace ? "font-mono" : ""} text-fg placeholder-text-muted disabled:opacity-50`;
-  return (
-    <div className="flex-1 min-w-0">
-      <div className="flex items-start gap-2">
-        <span className={`${compact ? "mt-1.5" : "mt-2.5"} h-2 w-2 flex-shrink-0 rounded-full bg-warn`} />
-        {prefix}
-        {multiline ? (
-          <textarea ref={inputRef as React.RefObject<HTMLTextAreaElement>} value={editValue} onChange={onChange} onKeyDown={onKeyDown} disabled={inputDisabled} placeholder={placeholder} rows={rows} className={`min-h-0 ${sharedClass} ${RESIZE_CLASSES[resize]}`} />
-        ) : (
-          <input ref={inputRef as React.RefObject<HTMLInputElement>} type="text" value={editValue} onChange={onChange} onKeyDown={onKeyDown} disabled={inputDisabled} placeholder={placeholder} className={sharedClass} />
-        )}
-        <ActionButtons compact={compact} multiline={multiline} disabled={disabled} isSubmitting={isSubmitting} isDeleting={isDeleting} onSave={onSave} onCancel={onCancel} onDelete={onDelete} />
-      </div>
-      {error && <p className="text-secondary text-err ml-4 mt-1">{error}</p>}
-    </div>
-  );
-}
-
-export function InlineEditField({
-  value, placeholder = "Click to edit", multiline = false, rows = 4, resize = "vertical",
-  onSave, validate, allowEmpty = true, displayClassName = "", displayPadding = "p-2",
-  startInEditMode = false, onCancel, clearOnSave = false, prefix, compact = false,
-  onDelete, isDeleting = false, monospace = false, disabled = false, renderDisplay,
-}: InlineEditFieldProps) {
   const [isEditing, setIsEditing] = useState(startInEditMode);
-  const [editValue, setEditValue] = useState(value);
-  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [draft, setDraft] = useState(value);
+  const [isSaving, setIsSaving] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const inputRef = useRef<HTMLInputElement | HTMLTextAreaElement>(null);
 
-  useEffect(() => { if (!isEditing) setEditValue(value); }, [value, isEditing]);
   useEffect(() => {
-    if (isEditing && inputRef.current) {
-      inputRef.current.focus();
-      if (!startInEditMode && inputRef.current instanceof HTMLInputElement) inputRef.current.select();
-    }
-  }, [isEditing, startInEditMode]);
+    if (!isEditing) setDraft(value);
+  }, [value, isEditing]);
 
-  const handleEdit = useCallback(() => {
+  const edit = useCallback(() => {
     if (disabled) return;
-    setEditValue(value);
-    setIsEditing(true);
+    setDraft(value);
     setError(null);
+    setIsEditing(true);
   }, [disabled, value]);
 
-  const handleCancel = useCallback(() => {
+  const cancel = useCallback(() => {
     setIsEditing(false);
-    setEditValue(value);
+    setDraft(value);
     setError(null);
     onCancel?.();
   }, [value, onCancel]);
 
-  const handleSave = useCallback(async () => {
-    const trimmed = editValue.trim();
-    if (!allowEmpty && !trimmed) { setError("This field cannot be empty"); return; }
-    const validationError = validate?.(trimmed);
-    if (validationError) { setError(validationError); return; }
-    if (!startInEditMode && trimmed === value) { setIsEditing(false); setError(null); return; }
+  const finishSave = useCallback((trigger: CommitTrigger) => {
+    if (clearOnSave) setDraft("");
+    if (!clearOnSave || trigger === "blur") setIsEditing(false);
+  }, [clearOnSave]);
 
-    setIsSubmitting(true);
+  const commit = useCallback(async (trigger: CommitTrigger) => {
+    const decision = decideCommit(draft, { value, allowEmpty, alwaysSave: startInEditMode, validate }, trigger);
+
+    if (decision.kind === "close") { cancel(); return; }
+    if (decision.kind === "reject") { setError(decision.error); return; }
+
+    setIsSaving(true);
     setError(null);
     try {
-      await onSave(trimmed);
-      if (clearOnSave) setEditValue("");
-      else setIsEditing(false);
+      await onSave(decision.value);
+      finishSave(trigger);
     } catch (err) {
       setError(err instanceof Error ? err.message : "Failed to save");
     } finally {
-      setIsSubmitting(false);
+      setIsSaving(false);
     }
-  }, [editValue, value, allowEmpty, validate, onSave, startInEditMode, clearOnSave]);
+  }, [draft, value, allowEmpty, startInEditMode, validate, onSave, cancel, finishSave]);
 
-  const handleKeyDown = useCallback((e: KeyboardEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    if (e.key === "Escape") { e.stopPropagation(); handleCancel(); }
-    else if (e.key === "Enter" && (!multiline || e.ctrlKey)) { e.preventDefault(); void handleSave(); }
-  }, [handleCancel, handleSave, multiline]);
+  const change = useCallback((next: string) => {
+    setDraft(next);
+    setError(null);
+  }, []);
 
-  const handleChange = useCallback((e: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => {
-    setEditValue(e.target.value);
-    if (error) setError(null);
-  }, [error]);
+  return { isEditing, draft, isSaving, error, edit, cancel, commit, change };
+}
 
-  if (isEditing) {
-    return (
-      <EditView
-        editValue={editValue} placeholder={placeholder} multiline={multiline} rows={rows} resize={resize}
-        prefix={prefix} compact={compact} monospace={monospace} inputDisabled={disabled || isSubmitting || isDeleting}
-        isSubmitting={isSubmitting} isDeleting={isDeleting} disabled={disabled} error={error} inputRef={inputRef}
-        onChange={handleChange} onKeyDown={handleKeyDown} onSave={() => { void handleSave(); }} onCancel={handleCancel} onDelete={onDelete}
-      />
-    );
-  }
+function EditFooter({ isSaving, onSave, onCancel, onDelete }: {
+  isSaving: boolean;
+  onSave: () => void;
+  onCancel: () => void;
+  onDelete: (() => void) | undefined;
+}) {
+  const keepFocus = (event: React.MouseEvent) => { event.preventDefault(); };
 
-  const isEmpty = !value;
   return (
-    <div onClick={handleEdit} className={`cursor-pointer rounded ${displayPadding} hover:bg-bg-hover transition-colors ${displayClassName}`} title="Click to edit">
-      {!isEmpty && renderDisplay ? renderDisplay(value) : (
-        <p className={`text-content ${monospace && !isEmpty ? "font-mono" : ""} ${isEmpty ? "text-fg-mute italic" : "text-fg-soft whitespace-pre-wrap leading-relaxed"}`}>
-          {value || placeholder}
+    <div className="mt-1.5 flex items-center gap-2" onMouseDown={keepFocus}>
+      {onDelete && (
+        <Button variant="ghost" size="sm" onClick={onDelete} disabled={isSaving}>
+          Remove
+        </Button>
+      )}
+      <span className="flex-1 text-secondary text-[var(--color-fg-mute)]">
+        {commentShortcutText()} to save · Esc to cancel
+      </span>
+      <Button variant="ghost" size="sm" onClick={onCancel} disabled={isSaving}>
+        Cancel
+      </Button>
+      <Button variant="primary" size="sm" onClick={onSave} loading={isSaving}>
+        Save
+      </Button>
+    </div>
+  );
+}
+
+const FIELD_DEFAULTS = {
+  placeholder: "",
+  multiline: false,
+  rows: 4,
+  resize: "vertical",
+  monospace: false,
+  disabled: false,
+  inputClassName: "",
+} as const;
+
+type EditState = ReturnType<typeof useInlineEdit>;
+
+function isSubmitKey(event: KeyboardEvent<FieldElement>, multiline: boolean): boolean {
+  return event.key === "Enter" && (!multiline || event.metaKey || event.ctrlKey);
+}
+
+function fieldClassName(monospace: boolean, extra: string): string {
+  return `block w-full min-w-0 border-0 bg-transparent p-0 ${TEXT} placeholder:text-[var(--color-fg-faint)] disabled:opacity-60 read-only:opacity-60 ${monospace ? "font-mono" : ""} ${extra}`;
+}
+
+function FieldInput({ props, state }: { props: InlineEditFieldProps; state: EditState }) {
+  const { label, placeholder, multiline, rows, resize, monospace, disabled, inputClassName } = { ...FIELD_DEFAULTS, ...props };
+  const inputRef = useRef<FieldElement>(null);
+
+  useEffect(() => {
+    const input = inputRef.current;
+    if (!input) return;
+    input.focus();
+    if (input instanceof HTMLInputElement) input.select();
+  }, []);
+
+  const onKeyDown = (event: KeyboardEvent<FieldElement>) => {
+    if (event.key === "Escape") {
+      event.stopPropagation();
+      state.cancel();
+    } else if (isSubmitKey(event, multiline)) {
+      event.preventDefault();
+      void state.commit("submit");
+    }
+  };
+
+  const shared = {
+    "aria-label": label,
+    "aria-invalid": state.error ? true : undefined,
+    "aria-busy": state.isSaving || undefined,
+    value: state.draft,
+    placeholder,
+    disabled,
+    readOnly: state.isSaving,
+    onChange: (event: React.ChangeEvent<FieldElement>) => { state.change(event.target.value); },
+    onKeyDown,
+  };
+
+  return multiline ? (
+    <textarea ref={inputRef as React.RefObject<HTMLTextAreaElement>} rows={rows} {...shared} className={`${fieldClassName(monospace, inputClassName)} ${resize === "none" ? "resize-none" : "resize-y"}`} />
+  ) : (
+    <input ref={inputRef as React.RefObject<HTMLInputElement>} type="text" {...shared} className={fieldClassName(monospace, inputClassName)} />
+  );
+}
+
+function EditView({ props, state }: { props: InlineEditFieldProps; state: EditState }) {
+  const multiline = props.multiline === true;
+
+  const onBlur = (event: FocusEvent<HTMLDivElement>) => {
+    const leftWindow = event.target === document.activeElement;
+    const stayedInside = event.currentTarget.contains(event.relatedTarget as Node | null);
+    if (leftWindow || stayedInside || state.isSaving) return;
+    void state.commit("blur");
+  };
+
+  return (
+    <div className="min-w-0 flex-1" data-owns-escape="" onBlur={onBlur}>
+      <div className={`relative ${SHELL} border-[var(--color-line-strong)] bg-bg-1`} data-focus-halo="within">
+        <FieldInput props={props} state={state} />
+        {!multiline && state.isSaving && (
+          <span className="absolute right-1.5 top-1/2 -translate-y-1/2 text-[var(--color-fg-mute)]" aria-label="Saving">
+            <Spinner />
+          </span>
+        )}
+      </div>
+
+      {multiline && (
+        <EditFooter isSaving={state.isSaving} onSave={() => { void state.commit("submit"); }} onCancel={state.cancel} onDelete={props.onDelete} />
+      )}
+
+      {state.error && (
+        <p role="alert" className="mt-1 text-secondary text-[var(--color-err)]">
+          {state.error}
         </p>
       )}
     </div>
   );
+}
+
+function DisplayContent({ props }: { props: InlineEditFieldProps }) {
+  const { value, placeholder, monospace, multiline, renderDisplay } = { ...FIELD_DEFAULTS, placeholder: `Add ${props.label.toLowerCase()}`, ...props };
+
+  if (value === "") {
+    return <span className={`${TEXT} text-[var(--color-fg-mute)]`}>{placeholder}</span>;
+  }
+
+  if (renderDisplay) return <>{renderDisplay(value)}</>;
+
+  return (
+    <span className={`${TEXT} ${monospace ? "font-mono" : ""} ${multiline ? "whitespace-pre-wrap" : ""}`}>
+      {value}
+    </span>
+  );
+}
+
+function isActivationKey(event: KeyboardEvent<HTMLDivElement>): boolean {
+  return event.target === event.currentTarget && (event.key === "Enter" || event.key === " ");
+}
+
+function DisplayView({ props, onEdit }: { props: InlineEditFieldProps; onEdit: () => void }) {
+  const disabled = props.disabled === true;
+
+  return (
+    <div
+      role="button"
+      tabIndex={disabled ? -1 : 0}
+      aria-disabled={disabled || undefined}
+      title={`Edit ${props.label.toLowerCase()}`}
+      data-inline-edit={props.label}
+      onClick={onEdit}
+      onKeyDown={(event) => {
+        if (!isActivationKey(event)) return;
+        event.preventDefault();
+        onEdit();
+      }}
+      className={`${SHELL} border-transparent transition-colors ${disabled ? "" : "cursor-text hover:bg-bg-hover"}`}
+    >
+      <DisplayContent props={props} />
+    </div>
+  );
+}
+
+export function InlineEditField(props: InlineEditFieldProps) {
+  const state = useInlineEdit(props);
+
+  return state.isEditing ? <EditView props={props} state={state} /> : <DisplayView props={props} onEdit={state.edit} />;
 }

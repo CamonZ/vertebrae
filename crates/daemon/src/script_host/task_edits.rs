@@ -113,7 +113,9 @@ fn set_item_done(
         if done {
             services.mark_checklist_item_done(id, order).await
         } else {
-            services.toggle_checklist_item_done(id, order).await
+            services
+                .toggle_section_done(id, SectionType::ChecklistItem, order)
+                .await
         }
     })?;
     Ok(section_value(&updated))

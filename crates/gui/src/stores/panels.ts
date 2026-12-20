@@ -6,8 +6,10 @@ export const TASK_DETAIL_PANEL_ID = "task-detail";
 export const GLOBAL_ENTITY_PANEL_ID = "global-entity-panel";
 export const ARTIFACT_INSPECTOR_PANEL_ID = "artifact-inspector";
 
+
 export type EntityPanelSelection =
   | { type: "task"; taskId: string; target: ProjectTarget }
+  | { type: "draft"; parentId: string | null; target: ProjectTarget }
   | { type: "workflow"; workflowId: string; target: ProjectTarget }
   | {
       type: "step";
@@ -64,6 +66,8 @@ export const SIDE_PANEL_INSET_PX = 6;
 /** Mirrors `--frame-inset`; the chrome strip that separates adjacent sheets. */
 export const SIDE_PANEL_GAP_PX = 6;
 export const CHAT_PANEL_ID = "chat";
+/** Mirrors `--page-min-width`, the narrowest the page gets while side panels push it. */
+export const PAGE_MIN_WIDTH_PX = 360;
 
 export interface ChatPanelLayout {
   /** True while the chat surface is visible, including its exit animation. */

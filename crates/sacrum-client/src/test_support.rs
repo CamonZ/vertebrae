@@ -192,6 +192,12 @@ impl Memory {
         if let Some(worktree) = &options.worktree {
             task.worktree = worktree.clone();
         }
+        for tag in &options.add_tags {
+            if !task.tags.contains(tag) {
+                task.tags.push(tag.clone());
+            }
+        }
+        task.tags.retain(|tag| !options.remove_tags.contains(tag));
         task.updated_at = Some(Utc::now());
         Ok(())
     }
@@ -573,9 +579,10 @@ impl Memory {
         Err(ServiceError::validation_failed("Checklist item not found"))
     }
 
-    pub(crate) async fn toggle_checklist_item_done(
+    pub(crate) async fn toggle_section_done(
         &self,
         id: TaskId,
+        section_type: SectionType,
         ordinal: u32,
     ) -> ServiceResult<Section> {
         let mut s = self.state.lock().unwrap();
@@ -583,19 +590,45 @@ impl Memory {
             .tasks
             .get_mut(&id)
             .ok_or_else(|| ServiceError::task_not_found(id))?;
-        for sec in &mut task.sections {
-            if sec.section_type == SectionType::ChecklistItem && sec.order == Some(ordinal) {
-                let currently_done = sec.done.unwrap_or(false);
-                if currently_done {
-                    sec.done = Some(false);
-                    sec.done_at = None;
-                } else {
-                    sec.mark_done();
-                }
-                return Ok(sec.clone());
-            }
+        let section = task
+            .sections
+            .iter_mut()
+            .find(|sec| sec.section_type == section_type && sec.order == Some(ordinal))
+            .ok_or_else(|| ServiceError::validation_failed("Section not found"))?;
+
+        if section.done.unwrap_or(false) {
+            section.done = Some(false);
+            section.done_at = None;
+        } else {
+            section.mark_done();
         }
-        Err(ServiceError::validation_failed("Checklist item not found"))
+        Ok(section.clone())
+    }
+
+    pub(crate) async fn swap_section_orders(
+        &self,
+        id: TaskId,
+        section_type: SectionType,
+        first: u32,
+        second: u32,
+    ) -> ServiceResult<()> {
+        let mut s = self.state.lock().unwrap();
+        let task = s
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| ServiceError::task_not_found(id))?;
+        let position = |ordinal: u32| {
+            task.sections
+                .iter()
+                .position(|sec| sec.section_type == section_type && sec.order == Some(ordinal))
+                .ok_or_else(|| ServiceError::validation_failed("Section not found"))
+        };
+        let first_index = position(first)?;
+        let second_index = position(second)?;
+
+        task.sections[first_index].order = Some(second);
+        task.sections[second_index].order = Some(first);
+        Ok(())
     }
 
     pub(crate) async fn add_code_ref(&self, id: TaskId, code_ref: CodeRef) -> ServiceResult<()> {

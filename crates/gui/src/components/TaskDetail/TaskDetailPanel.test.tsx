@@ -73,7 +73,7 @@ vi.mock("../../bindings", () => ({
     listTasks: vi.fn().mockResolvedValue({ status: "ok", data: [] }),
     getTaskRunTrace: (...a: unknown[]) => mocks.getTaskRunTrace(...a) as Promise<unknown>,
     getExecutionLogs: (...a: unknown[]) => mocks.getExecutionLogs(...a) as Promise<unknown>,
-    toggleChecklistItemDone: vi.fn(),
+    toggleSectionDone: vi.fn(),
     getTask: vi.fn().mockResolvedValue({ status: "error", error: "not mocked" }),
   },
   events: {
@@ -183,7 +183,7 @@ describe("TaskDetailPanel", () => {
     }
   });
 
-  it("renders header metadata, parent link, and Escape close behavior", () => {
+  it("renders header metadata, the property row, and Escape close behavior", () => {
     const onClose = vi.fn();
     const onTaskSelect = vi.fn();
     queryClient.setQueryData(queryKeys.tasks.list(getSelectedProjectScope(), null), [
@@ -194,16 +194,18 @@ describe("TaskDetailPanel", () => {
 
     expect(screen.getByTestId("task-detail-id")).toHaveTextContent("860cde1b");
     expect(screen.getByTestId("task-detail-location")).toHaveTextContent("In progress");
-    expect(screen.getByTestId("task-detail-level")).toHaveTextContent("Task");
+    expect(screen.getByTestId("property-level")).toHaveTextContent("Task");
+    expect(screen.getByTestId("property-priority")).toHaveTextContent("Medium");
+    expect(screen.getByTestId("property-tags")).toHaveTextContent("tag1");
 
-    fireEvent.click(screen.getByTestId("task-detail-parent-link"));
+    fireEvent.click(screen.getByTestId("property-parent"));
+    fireEvent.click(screen.getByRole("menuitem", { name: "Open parent" }));
     expect(onTaskSelect).toHaveBeenCalledWith("parent-1");
 
-    fireEvent.click(screen.getByText("Test Task"));
-    fireEvent.keyDown(window, { key: "Escape" });
+    fireEvent.click(screen.getByRole("button", { name: "Test Task" }));
+    fireEvent.keyDown(screen.getByRole("textbox", { name: "Title" }), { key: "Escape" });
     expect(onClose).not.toHaveBeenCalled();
 
-    fireEvent.keyDown(screen.getByDisplayValue("Test Task"), { key: "Escape" });
     fireEvent.keyDown(window, { key: "Escape" });
     expect(onClose).toHaveBeenCalledTimes(1);
   });
@@ -237,7 +239,7 @@ describe("TaskDetailPanel", () => {
 
     renderPanel({ dependency_ids: ["dep-1"] }, null, vi.fn(), onTaskSelect);
 
-    for (const id of ["spec-section-wrapper", "criteria-section", "children-section", "dependencies-section", "code-section", "details-section"]) {
+    for (const id of ["spec-section-wrapper", "children-section", "task-relations", "code-section", "details-section"]) {
       expect(screen.getByTestId(id)).toBeInTheDocument();
     }
 
@@ -246,11 +248,22 @@ describe("TaskDetailPanel", () => {
     expect(screen.getByText("L42-50")).toBeInTheDocument();
 
     fireEvent.click(screen.getByRole("button", { name: /toggle details section/i }));
-    expect(screen.getByText("medium")).toBeInTheDocument();
-    expect(screen.getByText("tag1")).toBeInTheDocument();
+    expect(screen.getByText("Created")).toBeInTheDocument();
 
     fireEvent.click(screen.getByTestId("child-task-child-1"));
     expect(onTaskSelect).toHaveBeenCalledWith("child-1");
+  });
+
+  it("hides empty relations and adds one from the single Add menu", () => {
+    renderPanel();
+    expect(screen.queryByTestId("task-relations")).not.toBeInTheDocument();
+
+    fireEvent.click(screen.getByRole("button", { name: "Add section or relation" }));
+    fireEvent.click(screen.getByTestId("relation-add-blockedBy"));
+
+    const relations = screen.getByTestId("task-relations");
+    expect(within(relations).getByText("Blocked by")).toBeInTheDocument();
+    expect(within(relations).getByRole("combobox", { name: "Add blocker" })).toHaveFocus();
   });
 
   it("handles delete confirmation with cascade option for parent tasks", async () => {
@@ -261,6 +274,7 @@ describe("TaskDetailPanel", () => {
     const onClose = vi.fn();
     renderPanel({}, null, onClose);
 
+    fireEvent.click(screen.getByRole("button", { name: "More actions" }));
     fireEvent.click(screen.getByTestId("task-detail-delete-button"));
     const dialog = screen.getByTestId("task-delete-confirmation");
     fireEvent.click(within(dialog).getByRole("radio", { name: "Delete all child tasks" }));

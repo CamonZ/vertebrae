@@ -114,14 +114,24 @@ impl From<TaskFilterOptions> for vertebrae_core::TaskFilter {
     }
 }
 
+fn present_or_null<'de, D, T>(deserializer: D) -> Result<Option<Option<T>>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: Deserialize<'de>,
+{
+    Option::<T>::deserialize(deserializer).map(Some)
+}
+
 /// Options for updating a task - allows updating multiple fields at once
 #[derive(Debug, Clone, Default, Serialize, Deserialize, specta::Type)]
 pub struct UpdateTaskOptions {
     /// New title (if provided)
     pub title: Option<String>,
     /// New description (if provided, null clears it)
+    #[serde(default, deserialize_with = "present_or_null")]
     pub description: Option<Option<String>>,
     /// New priority (if provided, null clears it)
+    #[serde(default, deserialize_with = "present_or_null")]
     pub priority: Option<Option<String>>,
     /// Tags to add
     #[serde(default)]

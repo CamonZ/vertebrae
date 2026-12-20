@@ -12,7 +12,7 @@ const FULL_TASK_ID = "860cde1b-9093-42ff-a19d-7453f3b7891b";
 
 const mocks = vi.hoisted(() => ({
   updateTask: vi.fn().mockResolvedValue({ status: "ok", data: null }),
-  toggleChecklistItemDone: vi.fn().mockResolvedValue({
+  toggleSectionDone: vi.fn().mockResolvedValue({
     status: "ok",
     data: { type: "testing_criterion", content: "Done", order: 0, done: true, done_at: null },
   }),
@@ -58,8 +58,7 @@ vi.mock("../../hooks/useTask", () => ({
 vi.mock("../../bindings", () => ({
   commands: {
     updateTask: (...args: unknown[]) => mocks.updateTask(...args) as Promise<unknown>,
-    toggleChecklistItemDone: (...args: unknown[]) =>
-      mocks.toggleChecklistItemDone(...args) as Promise<unknown>,
+    toggleSectionDone: (...args: unknown[]) => mocks.toggleSectionDone(...args) as Promise<unknown>,
     deleteTask: vi.fn().mockResolvedValue({ status: "ok", data: null }),
     runWorkflow: (...args: unknown[]) => mocks.runWorkflow(...args) as Promise<unknown>,
     stopRun: vi.fn().mockResolvedValue({ status: "ok", data: null }),
@@ -110,15 +109,14 @@ describe("TaskDetailPanel - Inline Editing Integration", () => {
     render(<TaskDetailPanel taskId="task-123" onClose={vi.fn()} />);
 
     // Title click enters edit mode
-    await userEvent.click(screen.getByText("Test Task"));
-    expect(screen.getByDisplayValue("Test Task")).toHaveAttribute("type", "text");
+    await userEvent.click(screen.getByRole("button", { name: "Test Task" }));
+    expect(screen.getByRole("textbox", { name: "Title" })).toHaveValue("Test Task");
     await userEvent.keyboard("{Escape}");
 
     // Description edit + Escape cancel
     await userEvent.click(screen.getByText("Test Description for inline editing"));
     const textarea = screen.getByRole("textbox");
     expect(textarea.tagName).toBe("TEXTAREA");
-    expect(document.querySelector(".bg-warn")).toBeInTheDocument();
     await userEvent.clear(textarea);
     await userEvent.type(textarea, "Discard me");
     await userEvent.keyboard("{Escape}");
@@ -155,24 +153,19 @@ describe("TaskDetailPanel - Inline Editing Integration", () => {
     expect(screen.getByText("No regressions").className).toContain("line-through");
     expect(screen.getByText("Feature works end to end").className).not.toContain("line-through");
 
-    const toggleButton = screen
-      .getAllByRole("button")
-      .find((btn) => btn.getAttribute("aria-label")?.includes("Mark criterion"));
-    expect(toggleButton).toBeDefined();
-    if (toggleButton) await userEvent.click(toggleButton);
+    await userEvent.click(screen.getByRole("checkbox", { name: /Mark done: testing criterion “Feature works end to end”/ }));
 
     await waitFor(() => {
-      expect(mocks.toggleChecklistItemDone).toHaveBeenCalled();
+      expect(mocks.toggleSectionDone).toHaveBeenCalledWith(expect.anything(), "task-123", "testing_criterion", 0);
     });
   });
 
-  it("orders populated sections canonically and hides empty ones", () => {
+  it("orders populated sections canonically and hides empty ones, relations included", () => {
     const { rerender } = render(<TaskDetailPanel taskId="task-123" onClose={vi.fn()} />);
     const text1 = document.body.textContent;
-    expect(text1.indexOf("Spec")).toBeLessThan(text1.indexOf("Test criteria"));
-    expect(text1.indexOf("Test criteria")).toBeLessThan(text1.lastIndexOf("Details"));
+    expect(text1.indexOf("Testing criteria")).toBeLessThan(text1.lastIndexOf("Details"));
+    expect(screen.queryByTestId("task-relations")).not.toBeInTheDocument();
     expect(screen.queryByTestId("children-section")).not.toBeInTheDocument();
-    expect(screen.queryByTestId("dependencies-section")).not.toBeInTheDocument();
     expect(screen.queryByTestId("code-section")).not.toBeInTheDocument();
 
     seedTaskList([
@@ -186,7 +179,7 @@ describe("TaskDetailPanel - Inline Editing Integration", () => {
     ]);
     rerender(<TaskDetailPanel taskId="task-123" onClose={vi.fn()} />);
     const text2 = document.body.textContent;
-    expect(text2.indexOf("Test criteria")).toBeLessThan(text2.indexOf("Children"));
+    expect(text2.indexOf("Testing criteria")).toBeLessThan(text2.indexOf("Children"));
     expect(text2.indexOf("Children")).toBeLessThan(text2.lastIndexOf("Details"));
   });
 });
