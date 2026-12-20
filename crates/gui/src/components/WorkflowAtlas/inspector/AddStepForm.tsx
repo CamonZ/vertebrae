@@ -1,7 +1,8 @@
-import { useState } from "react";
+import { useState, type FormEvent } from "react";
 import {
   commands,
   type JsonValue,
+  type PipelineStep,
   type StepHarness,
   type StepType,
 } from "../../../bindings";
@@ -13,10 +14,13 @@ import {
   structuredInferenceConfig,
   type StructuredInferenceInput,
 } from "../../../utils/stepConfig";
-import type { AtlasWorkflow } from "../layout/types";
+import { nextStepOrder } from "../../WorkflowPanel/workflowSteps";
+import { kindFor } from "../adapter/buildAtlasModel";
+import { KIND_LABELS } from "../stepKinds";
 import { AcpStepProviderFields } from "./AcpStepProviderFields";
 import { STEP_HARNESS_LABELS, stepReasoningEffort } from "./stepHarnessOptions";
 import { StepReasoningEffortField } from "./StepReasoningEffortField";
+import { StepTransitionsPicker } from "./StepTransitionsPicker";
 import { StructuredInferenceQuestions } from "./StructuredInferenceQuestions";
 
 interface NewStepDraft {
@@ -26,7 +30,7 @@ interface NewStepDraft {
   acpProvider: string;
   acpModel: string;
   reasoningEffort: string;
-  transition: string;
+  transitions: string[];
   structured: StructuredInferenceInput;
 }
 
@@ -37,7 +41,7 @@ const EMPTY_NEW_STEP: NewStepDraft = {
   acpProvider: "",
   acpModel: "",
   reasoningEffort: "",
-  transition: "",
+  transitions: [],
   structured: EMPTY_STRUCTURED_INPUT,
 };
 
@@ -99,13 +103,17 @@ function AddStepTypeFields({ draft, patch }: { draft: NewStepDraft; patch: (p: P
 }
 
 export function AddStepForm({
-  wf,
+  workflowId,
+  steps,
   scope,
   onCreated,
+  onCancel,
 }: {
-  wf: AtlasWorkflow;
+  workflowId: string;
+  steps: readonly PipelineStep[];
   scope: ReturnType<typeof useProjectQueryTarget>["scope"];
   onCreated: (stepId: string | null) => void;
+  onCancel: () => void;
 }) {
   const [draft, setDraft] = useState<NewStepDraft>(EMPTY_NEW_STEP);
   const [error, setError] = useState<string | null>(null);
@@ -113,9 +121,8 @@ export function AddStepForm({
   const patch = (p: Partial<NewStepDraft>) => { setDraft((prev) => ({ ...prev, ...p })); };
 
   const submit = async () => {
-    const transition = draft.transition.trim();
     if (!draft.name.trim()) { setError("Step name is required."); return; }
-    if (draft.type === "stop" && !transition) { setError("Stop steps require exactly one outgoing transition."); return; }
+    if (draft.type === "stop" && draft.transitions.length !== 1) { setError("Stop steps require exactly one outgoing transition."); return; }
     const cfgRes = buildCreateStepConfig(draft);
     if (!cfgRes.ok) { setError(cfgRes.error); return; }
 
@@ -125,12 +132,12 @@ export function AddStepForm({
       const created = await unwrapCommand(
         commands.createStep(
           {
-            workflow_id: wf.id,
+            workflow_id: workflowId,
             name: draft.name.trim(),
             goal: null,
             config: cfgRes.config,
-            order: wf.stepIds.length,
-            transitions_to: transition ? [transition] : [],
+            order: nextStepOrder(steps),
+            transitions_to: draft.transitions,
             step_type: draft.type,
             harness: draft.harness,
           },
@@ -146,8 +153,13 @@ export function AddStepForm({
     }
   };
 
+  const onSubmit = (event: FormEvent) => {
+    event.preventDefault();
+    void submit();
+  };
+
   return (
-    <div className="wfd-editor" data-testid="step-create-editor">
+    <form className="wfd-editor" data-testid="step-create-editor" onSubmit={onSubmit} aria-label="New step">
       <label>
         Name
         <input value={draft.name} onChange={(e) => { patch({ name: e.target.value }); }} placeholder="Step name" />
@@ -158,7 +170,7 @@ export function AddStepForm({
           value={typeof draft.type === "string" ? draft.type : "llm_inference"}
           onChange={(e) => { patch({ type: e.target.value as StepType }); }}
         >
-          {STEP_TYPE_OPTIONS.map((t) => <option key={t} value={t}>{t}</option>)}
+          {STEP_TYPE_OPTIONS.map((t) => <option key={t} value={t}>{KIND_LABELS[kindFor({ step_type: t })]}</option>)}
         </select>
       </label>
       <label>
@@ -173,18 +185,22 @@ export function AddStepForm({
         </select>
       </label>
       <AddStepTypeFields draft={draft} patch={patch} />
-      <label>
-        Transition target
-        <input
-          value={draft.transition}
-          onChange={(e) => { patch({ transition: e.target.value }); }}
-          placeholder={draft.type === "stop" ? "Required step id" : "Optional step id"}
-        />
-      </label>
+      <StepTransitionsPicker
+        label="Next steps"
+        help={draft.type === "stop" ? "stop requires exactly one" : "optional; defaults to the step after it"}
+        {...(draft.type === "stop" ? { limit: 1 } : {})}
+        steps={steps}
+        selfId={null}
+        value={draft.transitions}
+        onChange={(transitions) => { patch({ transitions }); }}
+      />
       {error && <div className="wfd-error">{error}</div>}
-      <button className="wfd-save" disabled={busy || !draft.name.trim()} onClick={() => { void submit(); }} type="button">
-        {busy ? "Creating…" : "Create step"}
-      </button>
-    </div>
+      <div className="wfd-editor-actions">
+        <button className="wfd-action" onClick={onCancel} type="button">Cancel</button>
+        <button className="wfd-save" disabled={busy || !draft.name.trim()} type="submit">
+          {busy ? "Creating…" : "Create step"}
+        </button>
+      </div>
+    </form>
   );
 }

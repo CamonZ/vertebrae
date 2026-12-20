@@ -151,44 +151,86 @@ pub struct UpdateTaskOptions {
 // Workflow Types
 // ============================================================================
 
+/// Fields of a workflow created from the GUI.
+#[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
+pub struct CreateWorkflowOptions {
+    pub name: String,
+    pub description: Option<String>,
+    pub order: i32,
+    pub is_default: bool,
+    pub kanban_column: Option<String>,
+    pub factory_name: Option<String>,
+}
+
+impl From<CreateWorkflowOptions> for vertebrae_core::CreateWorkflowOptions {
+    fn from(opts: CreateWorkflowOptions) -> Self {
+        Self {
+            name: opts.name,
+            description: opts.description,
+            steps: Vec::new(),
+            order: opts.order,
+            is_default: opts.is_default,
+            kanban_column: opts.kanban_column,
+            factory_name: opts.factory_name,
+        }
+    }
+}
+
 /// Options for updating a workflow from the GUI.
 ///
-/// Only fields that are Some will be updated.
+/// Only fields that are Some will be updated; a `clear_*` flag removes an
+/// optional field when no new value is given.
 #[derive(Debug, Clone, Serialize, Deserialize, specta::Type)]
 pub struct UpdateWorkflowOptions {
     pub workflow_id: String,
     pub name: Option<String>,
     pub description: Option<String>,
+    #[serde(default)]
+    pub clear_description: bool,
     pub order: Option<i32>,
     pub is_default: Option<bool>,
     pub kanban_column: Option<String>,
+    #[serde(default)]
+    pub clear_kanban_column: bool,
     pub factory_name: Option<String>,
+    #[serde(default)]
     pub clear_factory_name: bool,
 }
 
 impl From<UpdateWorkflowOptions> for vertebrae_core::UpdateWorkflowOptions {
     fn from(opts: UpdateWorkflowOptions) -> Self {
         let mut update = vertebrae_core::UpdateWorkflowOptions::new();
+
         if let Some(name) = opts.name {
             update = update.with_name(name);
         }
+
         if let Some(description) = opts.description {
             update = update.with_description(description);
+        } else if opts.clear_description {
+            update = update.clear_description();
         }
+
         if let Some(order) = opts.order {
             update = update.with_order(order);
         }
+
         if let Some(is_default) = opts.is_default {
             update = update.with_is_default(is_default);
         }
+
         if let Some(kanban_column) = opts.kanban_column {
             update = update.with_kanban_column(kanban_column);
+        } else if opts.clear_kanban_column {
+            update = update.clear_kanban_column();
         }
+
         if let Some(factory_name) = opts.factory_name {
             update = update.with_factory_name(factory_name);
         } else if opts.clear_factory_name {
             update = update.clear_factory_name();
         }
+
         update
     }
 }
@@ -531,6 +573,48 @@ impl From<UpdateStepOptions> for vertebrae_core::StepUpdate {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use hegel::{generators as gs, TestCase};
+
+    fn draw_edit(tc: &TestCase) -> (Option<String>, bool) {
+        let value = tc.draw(gs::optional(gs::text().max_size(8)));
+        let clear = tc.draw(gs::booleans());
+        (value, clear)
+    }
+
+    fn expected_edit((value, clear): &(Option<String>, bool)) -> Option<Option<String>> {
+        match value {
+            Some(value) => Some(Some(value.clone())),
+            None => clear.then_some(None),
+        }
+    }
+
+    /// A given value always wins; a clear flag only clears when no value is given.
+    #[hegel::test(test_cases = 200)]
+    fn workflow_update_sets_or_clears_each_optional_field(tc: TestCase) {
+        let description = draw_edit(&tc);
+        let kanban_column = draw_edit(&tc);
+        let factory_name = draw_edit(&tc);
+
+        let update = vertebrae_core::UpdateWorkflowOptions::from(UpdateWorkflowOptions {
+            workflow_id: "wf".into(),
+            name: None,
+            description: description.0.clone(),
+            clear_description: description.1,
+            order: None,
+            is_default: None,
+            kanban_column: kanban_column.0.clone(),
+            clear_kanban_column: kanban_column.1,
+            factory_name: factory_name.0.clone(),
+            clear_factory_name: factory_name.1,
+        });
+
+        assert_eq!(update.description, expected_edit(&description));
+        assert_eq!(update.kanban_column, expected_edit(&kanban_column));
+        assert_eq!(update.factory_name, expected_edit(&factory_name));
+        assert_eq!(update.name, None);
+        assert_eq!(update.order, None);
+        assert_eq!(update.is_default, None);
+    }
 
     #[test]
     fn task_filter_from_gui_maps_empty_and_populated_fields() {

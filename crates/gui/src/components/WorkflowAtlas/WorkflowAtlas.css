@@ -423,7 +423,7 @@
 }
 
 /* ──────────────────────────────────────────────────────────────────
-   Inspector content (.wfd) — WorkflowInspector / StepInspector.
+   Inspector content (.wfd) — StepInspector and the workflow step forms.
 
    This is the CONTENT inside a right-docked FloatingDetailPanel; the panel
    shell already owns the float positioning, opaque surface, resize handle, and
@@ -465,6 +465,21 @@
   font-size: var(--text-secondary);
   font-weight: 500;
   color: var(--fg-mute);
+}
+.wfd-crumb {
+  min-width: 0;
+  padding: 2px var(--s-1);
+  margin-left: calc(var(--s-1) * -1);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.wfd-crumb:hover {
+  color: var(--fg);
+  background: var(--bg-3);
 }
 .wfd-eyebrow .dot {
   width: 6px;
@@ -542,11 +557,6 @@
   color: var(--fg);
   line-height: 1.28;
   letter-spacing: -0.01em;
-}
-.wfd-title.mono {
-  font-family: var(--mono);
-  font-size: var(--text-content);
-  font-weight: 500;
 }
 .wfd-sub {
   margin-top: var(--s-1h);
@@ -655,7 +665,8 @@
   max-height: 48vh;
   overflow-y: auto;
 }
-.wfd-editor label {
+.wfd-editor label,
+.wfd-editor .wfd-field {
   display: grid;
   gap: var(--s-1);
   color: var(--fg-mute);
@@ -698,12 +709,12 @@
   border-radius: var(--r-xs);
   background: var(--accent-wash);
   color: var(--accent);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
   cursor: pointer;
 }
 .wfd-save:disabled {
-  cursor: wait;
+  cursor: default;
   opacity: 0.55;
 }
 .wfd-error {
@@ -1048,10 +1059,9 @@
   display: inline-flex;
   align-items: center;
   gap: var(--s-1h);
-  font-family: var(--mono);
+  font-family: var(--sans);
   font-size: var(--text-meta);
-  /* brighter accent foreground — matches the route badges in WorkflowInspector
-     (.wfd-tr .lab), not the muddy --accent-mute. */
+  /* brighter accent foreground, not the muddy --accent-mute. */
   color: var(--accent);
   padding: 2px var(--s-2);
   background: var(--accent-wash);
@@ -1069,6 +1079,36 @@
      the green loop chip. */
   color: currentColor;
   opacity: 0.7;
+}
+.wfd-trans-chip {
+  cursor: default;
+}
+.wfd-trans-option {
+  border-style: dashed;
+  background: transparent;
+  color: var(--fg-mute);
+}
+.wfd-trans-option:hover {
+  border-style: solid;
+  color: var(--fg);
+}
+.wfd-chip-remove {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 18px;
+  min-height: 18px;
+  margin-right: calc(var(--s-1) * -1);
+  border: 0;
+  border-radius: var(--r-xs);
+  background: transparent;
+  color: currentColor;
+  cursor: pointer;
+  opacity: 0.7;
+}
+.wfd-chip-remove:hover {
+  opacity: 1;
+  background: color-mix(in oklch, currentColor 15%, transparent);
 }
 .wfd-trans.loop {
   color: var(--step-route-fg);

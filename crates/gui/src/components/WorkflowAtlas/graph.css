@@ -249,7 +249,7 @@
 }
 
 /* ── Kind carrier ───────────────────────────────────────────────────────────
-   The inspector (WorkflowInspector / StepInspector) pairs `.kindspine` with a
+   The inspectors (WorkflowPanel / StepInspector) pair `.kindspine` with a
    `.k-<kind>` carrier so its accents (eyebrow dot, chips) read --kc; workflow
    panels fall back to the accent when no kind is set. The class is retained as
    the positioning context / kind carrier — the left ember line was removed. */

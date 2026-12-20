@@ -3,6 +3,7 @@ import type {
   ExecuteConfig,
   JsonValue,
   LlmInferenceConfig,
+  PipelineWorkflow,
   RouteConfig,
   SessionMode,
   Step,
@@ -15,9 +16,9 @@ import {
   structuredInferenceInput,
   type StructuredInferenceInput,
 } from "../../../utils/stepConfig";
-import { splitRef } from "../layout/geometry";
-import type { AtlasModel, AtlasStep, AtlasWorkflow } from "../layout/types";
-import type { AtlasSelection } from "./selection";
+import { orderedSteps } from "../../WorkflowPanel/workflowSteps";
+import { kindFor, resolveSourceStep } from "../adapter/buildAtlasModel";
+import type { AtlasStep } from "../layout/types";
 import { stepReasoningEffort } from "./stepHarnessOptions";
 
 export type UpdateStepPayload = Parameters<typeof commands.updateStep>[0];
@@ -30,8 +31,8 @@ export interface StepDraft {
   script: string;
   agentsText: string;
   skillsText: string;
-  transitionsTo: string;
-  seededTransitionsTo: string;
+  transitionsTo: string[];
+  seededTransitionsTo: string[];
   acpProvider: string;
   modelValue: string;
   reasoningEffort: string;
@@ -43,16 +44,20 @@ export interface StepDraft {
 
 export const EMPTY_STEP_DRAFT: StepDraft = {
   name: "", goal: "", harness: null, prompt: "", script: "", agentsText: "", skillsText: "",
-  transitionsTo: "", seededTransitionsTo: "", acpProvider: "", modelValue: "", reasoningEffort: "",
+  transitionsTo: [], seededTransitionsTo: [], acpProvider: "", modelValue: "", reasoningEffort: "",
   outputSchema: "", routeConfig: "", persistenceOptions: "", structured: EMPTY_STRUCTURED_INPUT,
 };
+
+export type TransitionTarget =
+  | { kind: "step"; stepId: string }
+  | { kind: "workflow"; workflowId: string };
 
 export interface StepTransition {
   key: string;
   label: string;
   loop: boolean;
   session: { mode: SessionMode; source: string | null } | null;
-  onClick: () => void;
+  target: TransitionTarget;
 }
 
 const BACKEND_TYPES: Record<string, string> = {
@@ -115,7 +120,7 @@ function stepSpecificDraft(cfg: Step) {
 }
 
 export function draftFromStep(cfg: Step): StepDraft {
-  const seeded = cfg.transitions_to.join(", ");
+  const seeded = cfg.transitions_to;
   const inf = cfg.step_type === "llm_inference" ? (cfg.config as LlmInferenceConfig | null) : null;
   return {
     ...inferenceDraft(inf),
@@ -223,8 +228,8 @@ export function buildStepUpdate(
   cfg: Step | null | undefined,
   step: AtlasStep,
 ): { ok: true; input: UpdateStepPayload } | { ok: false; error: string } {
-  const nextTransitions = listValue(draft.transitionsTo);
-  const transitionsChanged = nextTransitions.join("\n") !== listValue(draft.seededTransitionsTo).join("\n");
+  const nextTransitions = draft.transitionsTo;
+  const transitionsChanged = nextTransitions.join("\n") !== draft.seededTransitionsTo.join("\n");
   const preErr = validateStepTransitionAndAcp(draft, cfg?.step_type, nextTransitions);
   if (preErr) return { ok: false, error: preErr };
   const cfgRes = parseStepConfig(draft, cfg);
@@ -247,74 +252,48 @@ export function buildStepUpdate(
   };
 }
 
-function addStopTransitions(
-  list: StepTransition[],
-  ref: string,
-  wfId: string,
-  step: AtlasStep,
-  nameOf: (id: string) => string,
-  sessionTo: (id: string) => StepTransition["session"],
-  selectStep: (id: string) => () => void,
-): void {
-  if (step.kind !== "stop") return;
-  for (const tid of step.transitionsTo) {
-    const key = `${ref}->${wfId}.${tid}`;
-    if (!list.some((t) => t.key === key)) {
-      list.push({ key, label: nameOf(tid), loop: false, session: sessionTo(tid), onClick: selectStep(tid) });
-    }
-  }
-}
-
-function explicitTransitions(
-  model: AtlasModel,
-  wf: AtlasWorkflow,
-  ref: string,
-  wfById: Map<string, AtlasWorkflow>,
-  nameOf: (id: string) => string,
-  sessionTo: (id: string) => StepTransition["session"],
-  onSelect: (sel: AtlasSelection) => void,
+export function stepTransitions(
+  workflows: readonly PipelineWorkflow[],
+  workflow: PipelineWorkflow,
+  stepId: string,
 ): StepTransition[] {
-  const out: StepTransition[] = [];
-  for (const e of model.edges) {
-    if (e.from !== ref) continue;
-    const [tw, ts] = splitRef(e.to);
-    const intra = tw === wf.id;
-    out.push({
-      key: e.id,
-      label: intra ? nameOf(ts) : (wfById.get(tw)?.name ?? tw),
-      loop: e.kind === "loop",
-      session: intra ? sessionTo(ts) : null,
-      onClick: () => {
-        onSelect(intra ? { type: "step", workflowId: wf.id, stepId: ts } : { type: "workflow", workflowId: tw });
-      },
-    });
-  }
-  return out;
-}
+  const ordered = orderedSteps(workflow);
+  const index = ordered.findIndex((candidate) => candidate.id === stepId);
+  const step = ordered.at(index);
+  if (!step) return [];
 
-export function resolveStepTransitions(
-  model: AtlasModel,
-  wf: AtlasWorkflow,
-  step: AtlasStep,
-  idx: number,
-  wfById: Map<string, AtlasWorkflow>,
-  onSelect: (sel: AtlasSelection) => void,
-): StepTransition[] {
-  const ref = `${wf.id}.${step.stepId}`;
-  const nameOf = (id: string) => model.steps.find((s) => s.id === `${wf.id}.${id}`)?.name ?? id;
-  const selectStep = (id: string) => () => { onSelect({ type: "step", workflowId: wf.id, stepId: id }); };
-  const sessionTo = (targetId: string): StepTransition["session"] => {
-    const s = step.transitionSessions[targetId];
-    return s ? { mode: s.mode, source: s.step_id && s.step_id !== targetId ? nameOf(s.step_id) : null } : null;
+  const indexOf = new Map(ordered.map((candidate, at) => [candidate.id, at]));
+  const nameOf = (id: string) => ordered.find((candidate) => candidate.id === id)?.name ?? id;
+  const sessionTo = (id: string): StepTransition["session"] => {
+    const session = step.transition_sessions[id];
+    return session ? { mode: session.mode, source: session.step_id && session.step_id !== id ? nameOf(session.step_id) : null } : null;
   };
-  const list: StepTransition[] = [];
-  const nextStepId = idx >= 0 && idx < wf.stepIds.length - 1 ? wf.stepIds[idx + 1] : undefined;
-  if (nextStepId && step.kind !== "finish" && step.kind !== "stop") {
-    list.push({ key: "next", label: nameOf(nextStepId), loop: false, session: sessionTo(nextStepId), onClick: selectStep(nextStepId) });
-  }
-  list.push(...explicitTransitions(model, wf, ref, wfById, nameOf, sessionTo, onSelect));
-  addStopTransitions(list, ref, wf.id, step, nameOf, sessionTo, selectStep);
-  return list;
+
+  const toStep = (id: string, key: string): StepTransition => ({
+    key,
+    label: nameOf(id),
+    loop: (indexOf.get(id) ?? Number.POSITIVE_INFINITY) <= index,
+    session: sessionTo(id),
+    target: { kind: "step", stepId: id },
+  });
+
+  const kind = kindFor(step);
+  const next = ordered.at(index + 1);
+  const implicit = next && kind !== "finish" && kind !== "stop" && !step.transitions_to.includes(next.id) ? [toStep(next.id, "next")] : [];
+  const explicit = step.transitions_to.filter((id) => indexOf.has(id)).map((id) => toStep(id, `${step.id}->${id}`));
+
+  const workflowName = (id: string) => workflows.find((candidate) => candidate.id === id)?.name ?? id;
+  const routes = resolveSourceStep(workflow) === step.id
+    ? workflow.transitions.map((transition): StepTransition => ({
+        key: `route-${transition.id}`,
+        label: workflowName(transition.to_workflow_id),
+        loop: false,
+        session: null,
+        target: { kind: "workflow", workflowId: transition.to_workflow_id },
+      }))
+    : [];
+
+  return [...implicit, ...explicit, ...routes];
 }
 
 export function extractOutputSchema(cfg: Step | null | undefined): Record<string, unknown> | null {

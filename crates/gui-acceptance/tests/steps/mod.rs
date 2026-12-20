@@ -18,3 +18,4 @@ pub mod selection_discussions;
 pub mod local_chat_hierarchy;
 
 pub mod review_thread_catalog;
+pub mod workflow_panel;

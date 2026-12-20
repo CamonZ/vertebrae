@@ -191,6 +191,37 @@ pub async fn update_workflow(
     Ok(())
 }
 
+/// Create a workflow without steps and return its ID. Sacrum broadcasts the change.
+#[tauri::command]
+#[specta::specta]
+pub async fn create_workflow(
+    state: State<'_, AppState>,
+    scope: crate::events::ProjectScope,
+    options: crate::types::CreateWorkflowOptions,
+) -> Result<String, CommandError> {
+    let service = state.read_services(Some(&scope)).await?;
+    let workflow_id = service.create_workflow(options.into()).await?;
+
+    Ok(workflow_id.to_string())
+}
+
+/// Delete a workflow with its steps and transitions. Sacrum leaves the tasks
+/// that were assigned to it without a workflow and broadcasts the change.
+#[tauri::command]
+#[specta::specta]
+pub async fn delete_workflow(
+    state: State<'_, AppState>,
+    scope: crate::events::ProjectScope,
+    workflow_id: String,
+) -> Result<(), CommandError> {
+    let service = state.read_services(Some(&scope)).await?;
+    service
+        .delete_workflow(crate::commands::parse_id(&workflow_id)?)
+        .await?;
+
+    Ok(())
+}
+
 /// Get a workflow with its associated tasks
 ///
 /// Returns the workflow along with all tasks that reference this workflow.
@@ -506,6 +537,81 @@ mod tests {
             .await
             .unwrap();
         assert!(result.tasks.is_empty());
+    }
+
+    #[tokio::test]
+    async fn create_update_and_delete_workflow_through_commands() {
+        let app = build_app_with_services();
+        let state: tauri::State<'_, AppState> = app.state();
+        let scope = crate::commands::test_support::test_scope;
+
+        let id = create_workflow(
+            state.clone(),
+            scope(),
+            crate::types::CreateWorkflowOptions {
+                name: "Review".into(),
+                description: Some("Checks a change".into()),
+                order: 3,
+                is_default: false,
+                kanban_column: Some("Review".into()),
+                factory_name: Some("Delivery".into()),
+            },
+        )
+        .await
+        .unwrap();
+
+        let created = get_workflow(state.clone(), id.clone()).await.unwrap();
+        assert_eq!(created.name, "Review");
+        assert_eq!(created.description.as_deref(), Some("Checks a change"));
+        assert_eq!(created.order, 3);
+        assert_eq!(created.kanban_column.as_deref(), Some("Review"));
+        assert_eq!(created.factory_name.as_deref(), Some("Delivery"));
+
+        update_workflow(
+            state.clone(),
+            scope(),
+            crate::types::UpdateWorkflowOptions {
+                workflow_id: id.clone(),
+                name: None,
+                description: None,
+                clear_description: true,
+                order: None,
+                is_default: None,
+                kanban_column: None,
+                clear_kanban_column: true,
+                factory_name: None,
+                clear_factory_name: false,
+            },
+        )
+        .await
+        .unwrap();
+
+        let cleared = get_workflow(state.clone(), id.clone()).await.unwrap();
+        assert_eq!(cleared.description, None);
+        assert_eq!(cleared.kanban_column, None);
+        assert_eq!(cleared.factory_name.as_deref(), Some("Delivery"));
+
+        delete_workflow(state.clone(), scope(), id.clone())
+            .await
+            .unwrap();
+        assert!(list_workflows(state.clone(), None)
+            .await
+            .unwrap()
+            .is_empty());
+        assert!(get_workflow(state, id).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn delete_workflow_rejects_an_invalid_id() {
+        let app = build_app_with_services();
+        let state: tauri::State<'_, AppState> = app.state();
+        let result = delete_workflow(
+            state,
+            crate::commands::test_support::test_scope(),
+            "not-a-workflow".into(),
+        )
+        .await;
+        assert!(result.is_err());
     }
 
     // ========================================================================

@@ -1,4 +1,5 @@
 import { useState } from "react";
+import { isWorkflowEntity } from "../../../stores/panels";
 import { useSelectedProjectEntitySelection } from "../../../stores/uiSelectors";
 import { useUIStore } from "../../../stores/uiStore";
 import type { DiagramTimeline } from "../../MachineDiagram/flow/compile";
@@ -26,7 +27,7 @@ function findSelectedParts(
   selection: ReturnType<typeof useSelectedProjectEntitySelection>,
 ): Set<string> {
   const selected = new Set<string>();
-  if (!selection) return selected;
+  if (!isWorkflowEntity(selection)) return selected;
   for (const [id, entity] of model.selections) {
     const sameStep = entity.type !== "step" || (selection.type === "step" && entity.stepId === selection.stepId);
     if (entity.type === selection.type && entity.workflowId === selection.workflowId && sameStep) selected.add(id);

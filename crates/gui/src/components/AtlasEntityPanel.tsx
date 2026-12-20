@@ -1,30 +1,16 @@
-import { useUIStore } from "../stores/uiStore";
 import { useEffect, useMemo, useRef } from "react";
+import type { PipelineWorkflow } from "../bindings";
 import { usePipelineSummary } from "../hooks/usePipelineSummary";
 import { projectTargetKey, type ProjectTarget } from "../query/projectTarget";
-import { GLOBAL_ENTITY_PANEL_ID, type EntityPanelSelection } from "../stores/panels";
+import { GLOBAL_ENTITY_PANEL_ID, type WorkflowEntitySelection } from "../stores/panels";
 import { useCrossProjectLabel } from "./shared/vtbEntityScope";
-import {
-  buildAtlasModel,
-  StepInspector,
-  WorkflowInspector,
-  type AtlasModel,
-  type AtlasSelection,
-} from "./WorkflowAtlas";
-import { selectionFromWorkflowTarget } from "./WorkflowAtlas/inspector/selection";
+import { StepInspector } from "./WorkflowAtlas";
+import { resolveWorkflowSelection, type WorkflowPanelSelection } from "./WorkflowAtlas/inspector/selection";
+import { WorkflowPanel } from "./WorkflowPanel/WorkflowPanel";
 import { CloseIcon, FloatingDetailPanel, IconButton } from "./panels";
 
 export const UNAVAILABLE_PROJECT_MESSAGE =
   "This conversation is not associated with an available project.";
-
-function setAtlasSelection(selection: AtlasSelection, target: ProjectTarget) {
-  const store = useUIStore.getState();
-  if (selection.type === "workflow") {
-    store.openWorkflow(selection.workflowId, target);
-  } else {
-    store.openStep(selection.stepId, selection.workflowId, target);
-  }
-}
 
 function EmptyAtlasPanel({
   title,
@@ -97,8 +83,8 @@ function renderAtlasPanelContent(input: {
   target: ProjectTarget;
   isLoading: boolean;
   error: string | null;
-  model: AtlasModel | null;
-  atlasSelection: AtlasSelection | null;
+  workflows: readonly PipelineWorkflow[] | null;
+  resolved: WorkflowPanelSelection | null;
   close: () => void;
   onHoverEdge: (edgeId: string | null) => void;
 }) {
@@ -113,24 +99,20 @@ function renderAtlasPanelContent(input: {
     return empty("Loading", "Loading workflow topology...");
   }
   if (input.error) return empty("Could not load entity", input.error);
-  if (!input.model || !input.atlasSelection) {
+  if (!input.workflows || !input.resolved) {
     return empty(
       "Entity not found",
       "The linked workflow or step is not available in this project."
     );
   }
 
-  const onSelect = (next: AtlasSelection) => {
-    setAtlasSelection(next, input.target);
-  };
-
-  if (input.atlasSelection.type === "workflow") {
+  if (input.resolved.type === "workflow") {
     return (
-      <WorkflowInspector
-        model={input.model}
-        workflowId={input.atlasSelection.workflowId}
+      <WorkflowPanel
+        key={input.resolved.workflow.id}
+        workflow={input.resolved.workflow}
+        workflows={input.workflows}
         target={input.target}
-        onSelect={onSelect}
         onClose={input.close}
         onHoverEdge={input.onHoverEdge}
       />
@@ -139,11 +121,10 @@ function renderAtlasPanelContent(input: {
 
   return (
     <StepInspector
-      model={input.model}
-      workflowId={input.atlasSelection.workflowId}
-      stepId={input.atlasSelection.stepId}
+      workflows={input.workflows}
+      workflow={input.resolved.workflow}
+      stepId={input.resolved.stepId}
       target={input.target}
-      onSelect={onSelect}
       onClose={input.close}
       onDeleted={input.close}
     />
@@ -158,7 +139,7 @@ export function AtlasEntityPanel({
   closing,
   onExitAnimationEnd,
 }: {
-  selection: Exclude<EntityPanelSelection, { type: "task" } | { type: "draft" }>;
+  selection: WorkflowEntitySelection;
   target: ProjectTarget;
   close: () => void;
   onHoverEdge: (edgeId: string | null) => void;
@@ -170,13 +151,10 @@ export function AtlasEntityPanel({
 }) {
   const { summary, isLoading, error } = usePipelineSummary(target);
   const crossProjectLabel = useCrossProjectLabel(target);
-  const model = useMemo(
-    () => (summary ? buildAtlasModel(summary) : null),
-    [summary]
-  );
-  const atlasSelection = useMemo(
-    () => (model ? selectionFromWorkflowTarget(model, selection) : null),
-    [model, selection]
+  const workflows = summary?.workflows ?? null;
+  const resolved = useMemo(
+    () => (workflows ? resolveWorkflowSelection(workflows, selection) : null),
+    [workflows, selection]
   );
   const selectionKey = `${projectTargetKey(target)}:${selection.type}:${
     selection.type === "workflow"
@@ -188,24 +166,24 @@ export function AtlasEntityPanel({
   useEffect(() => {
     if (target.kind === "unavailable" || target.kind === "loading") return;
 
-    if (atlasSelection) {
+    if (resolved) {
       resolvedSelectionKey.current = selectionKey;
     } else if (
-      model &&
+      workflows &&
       !isLoading &&
       !error &&
       resolvedSelectionKey.current === selectionKey
     ) {
       close();
     }
-  }, [atlasSelection, close, error, isLoading, model, target.kind, selectionKey]);
+  }, [resolved, close, error, isLoading, workflows, target.kind, selectionKey]);
 
   const content = renderAtlasPanelContent({
     target,
     isLoading,
     error,
-    model,
-    atlasSelection,
+    workflows,
+    resolved,
     close,
     onHoverEdge,
   });

@@ -154,6 +154,7 @@ async fn create_workflow_with_table(world: &mut GuiWorld, step: &cucumber::gherk
 }
 
 #[given(expr = "a workflow {string} exists via the CLI")]
+#[given(expr = "I create a workflow {string} via the CLI")]
 #[when(expr = "I create a workflow {string} via the CLI")]
 async fn create_workflow_via_cli(world: &mut GuiWorld, name: String) {
     world
@@ -287,6 +288,38 @@ async fn create_step_in_workflow_via_cli(
         .await;
     if let Some(id) = world.extract_step_id_from_output() {
         world.track_step(id);
+    }
+}
+
+#[given(expr = "I create the steps {string} in order in the workflow {string} via the CLI")]
+async fn create_ordered_steps_via_cli(
+    world: &mut GuiWorld,
+    step_names: String,
+    workflow_name: String,
+) {
+    let workflow_id = world.workflow_id_required(&workflow_name);
+
+    for (order, step_name) in step_names.split(',').map(str::trim).enumerate() {
+        let order = order.to_string();
+        world
+            .run_vtb_ok(
+                &[
+                    "step",
+                    "add",
+                    "--workflow",
+                    &workflow_id,
+                    "--harness",
+                    "claude",
+                    "--order",
+                    &order,
+                    step_name,
+                ],
+                "vtb step add",
+            )
+            .await;
+        if let Some(id) = world.extract_step_id_from_output() {
+            world.track_step(id);
+        }
     }
 }
 

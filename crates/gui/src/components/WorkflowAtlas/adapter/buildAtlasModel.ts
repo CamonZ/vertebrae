@@ -37,6 +37,26 @@ export function roleFor(kind: Kind, isFirst: boolean): Role {
   return kind === "route" || kind === "finish" ? "exit" : "process";
 }
 
+export function atlasStepOf(workflowId: string, step: PipelineStep, index: number): AtlasStep {
+  const kind = kindFor(step);
+  const counts = step.pipeline_counts;
+
+  return {
+    id: stepRef(workflowId, step.id),
+    stepId: step.id,
+    workflowId,
+    name: step.name,
+    stepType: step.step_type,
+    kind,
+    role: roleFor(kind, index === 0),
+    order: step.step_order,
+    transitionsTo: step.transitions_to,
+    transitionSessions: step.transition_sessions,
+    total: counts.epic + counts.ticket + counts.task,
+    running: counts.active,
+  };
+}
+
 const phaseOf = (wf: PipelineWorkflow): string =>
   wf.kanban_column === null || wf.kanban_column.trim() === "" ? UNPHASED : wf.kanban_column;
 
@@ -65,7 +85,7 @@ function orderPhases(workflows: PipelineWorkflow[]): { name: string; members: Pi
     });
 }
 
-function resolveSourceStep(wf: PipelineWorkflow): string | null {
+export function resolveSourceStep(wf: PipelineWorkflow): string | null {
   if (wf.workflow_steps.length === 0) return wf.initial_step_id;
   const ordered = wf.workflow_steps.slice().sort((a, b) => a.step_order - b.step_order);
   const rev = [...ordered].reverse();
@@ -134,17 +154,11 @@ export function buildAtlasModel(
     let totalSum = 0;
     let runningSum = 0;
     ordered.forEach((s, i) => {
-      const kind = kindFor(s);
-      const c = s.pipeline_counts;
-      const total = c.epic + c.ticket + c.task;
-      totalSum += total;
-      runningSum += c.active;
-      steps.push({
-        id: stepRef(wf.id, s.id), stepId: s.id, workflowId: wf.id, name: s.name, stepType: s.step_type,
-        kind, role: roleFor(kind, i === 0), order: s.step_order, transitionsTo: s.transitions_to,
-        transitionSessions: s.transition_sessions, total, running: c.active,
-      });
-      addIntraEdges(wf.id, s, i, kind, ordered, orderIndex, routeConfigs, edges, forwardLabels);
+      const step = atlasStepOf(wf.id, s, i);
+      totalSum += step.total;
+      runningSum += step.running;
+      steps.push(step);
+      addIntraEdges(wf.id, s, i, step.kind, ordered, orderIndex, routeConfigs, edges, forwardLabels);
     });
     workflows.push({
       id: wf.id, name: wf.name.trim() || "Unnamed workflow", description: wf.description,
